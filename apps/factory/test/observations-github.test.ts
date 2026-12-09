@@ -12,6 +12,7 @@ import {
 import { command } from '../src/platform/index.js';
 import { controlledObservations } from './fixtures/observations.js';
 import { protocol } from './fixtures/setup.js';
+import { syncedEvidence } from './fixtures/synced.js';
 import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './helpers/tags.js';
 
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
@@ -111,7 +112,15 @@ it(
         cancel: () => Effect.succeed({ kind: 'rejected' as const }),
       };
       const input = await Effect.runPromise(
-        githubPlanning({ project: host.repository, base: host.base, prerequisites: [] }, job).read()
+        githubPlanning(
+          {
+            project: host.repository,
+            base: host.base,
+            prerequisites: [],
+            synced: syncedEvidence({ project: host.repository }),
+          },
+          job
+        ).read()
       );
       expect(input.issues[0]?.metadata).toMatchObject({
         projectPriority: 'P2',

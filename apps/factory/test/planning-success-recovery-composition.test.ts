@@ -170,7 +170,7 @@ it.each([false, true])(
         ).length;
       const discoveryCount = async () =>
         (await host.calls()).filter(
-          (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
+          (call) => call.binary === 'gh' && call.args.join(' ').includes('projectV2(number:7)')
         ).length;
       const faults = faultCount(),
         discoveries = await discoveryCount();

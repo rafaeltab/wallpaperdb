@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import {
   admissible,
+  type AdmissionCheck,
   implementationBaseSuperseded,
   type ImplementationPublication,
   type Issues,
@@ -68,6 +69,8 @@ export interface ActionRunner {
     action: ImplementationAction,
     plan: readonly ActionRecord[]
   ): Effect.Effect<Resolution, Unavailable>;
+  /** The fresh admission check for a resolved action, immediately before its reservation. */
+  checkAdmission(action: ImplementationAction): Effect.Effect<AdmissionCheck, Unavailable>;
   readPublication(
     action: ImplementationAction
   ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
@@ -126,6 +129,8 @@ export function actionRunner(
           },
         };
       }),
+    checkAdmission: (action: ImplementationAction) =>
+      issues.checkAdmission?.(action.issue) ?? Effect.succeed({ kind: 'admitted' as const }),
     readPublication: (action: ImplementationAction) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
@@ -178,7 +183,10 @@ export function actionRunner(
             : ({ kind: 'pending' } as const);
         return implementationOutcome(action, started);
       }),
-  } satisfies Pick<ActionRunner, 'readPublication' | 'rejectUnclaimedLaunch' | 'resolve' | 'run'>;
+  } satisfies Pick<
+    ActionRunner,
+    'checkAdmission' | 'readPublication' | 'rejectUnclaimedLaunch' | 'resolve' | 'run'
+  >;
   return {
     ...implementation,
     repairEnabled: ciRepair !== undefined,

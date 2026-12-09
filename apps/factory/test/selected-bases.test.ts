@@ -333,10 +333,6 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
         blockersReady: true,
         prerequisite: { base: head },
       });
-      const unrecordedReview = { ...intermediateAssertion, reviewedCommit: head };
-      expect(await read({ ...twoRebases, prerequisites: [unrecordedReview] })).toMatchObject({
-        blockersReady: false,
-      });
 
       failure = true;
       expect(await read()).toMatchObject({ blockersReady: false });

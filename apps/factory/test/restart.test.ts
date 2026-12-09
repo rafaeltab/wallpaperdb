@@ -73,7 +73,7 @@ it(
     let child = launch();
     try {
       await ready();
-      await client.start(577, 'Read only');
+      await client.startWhenFree(577, 'Read only');
       await vi.waitFor(
         async () =>
           expect(await observedJob()).toMatchObject({
@@ -179,8 +179,9 @@ it(
       });
       expect(
         (await host.calls()).filter(
+          // One worker; planning over the Project starts its own thread.
           (call) =>
-            call.binary === 't3' && call.args[1] === 'start' && !call.args.includes('--help')
+            call.binary === 't3' && call.args[1] === 'start' && call.args.includes('--worktree')
         )
       ).toHaveLength(1);
       expect(board.entities.actions['action:start/issue:rafaeltab/wallpaperdb/577']).toMatchObject({

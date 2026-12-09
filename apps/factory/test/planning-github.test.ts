@@ -16,9 +16,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { protocol } from './fixtures/setup.js';
+import { syncedEvidence } from './fixtures/synced.js';
 import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './helpers/tags.js';
 it(
-  'collects full trusted scope, fallback blockers, parent context and job state',
+  'collects requirements, fallback blockers, parent context and job state from the sync',
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol({ origin: true });
@@ -64,7 +65,12 @@ it(
         },
       });
       const source = githubPlanning(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        {
+          project: host.repository,
+          base: host.base,
+          prerequisites: [],
+          synced: syncedEvidence({ project: host.repository }),
+        },
         {
           retry: () => Effect.die('Unexpected fresh retry in this fixture'),
           readPublication: () => Effect.succeed(undefined),
@@ -75,11 +81,13 @@ it(
         }
       );
       const result = await Effect.runPromise(source.read());
+      // The sync carries requirements and context, never comment bodies.
       expect(result.issues.find((i) => i.number === 580)).toMatchObject({
         blockers: [577],
         parents: [571],
         blockersReady: false,
-        comments: [{ author: 'zero-two-rafaeltab', body: 'Only preview' }],
+        comments: [],
+        metadata: { commentCount: 2 },
       });
       expect(result.issues.find((i) => i.number === 571)?.body).toBe('Full spec');
       expect(result.issues.find((i) => i.number === 577)?.body).toBe(
@@ -95,6 +103,13 @@ it(
               number: 577,
               url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
               body: '',
+            },
+            {
+              ...issue,
+              number: 571,
+              url: 'https://github.com/rafaeltab/wallpaperdb/issues/571',
+              body: 'Full spec',
+              labels: [{ name: 'spec' }],
             },
           ],
         },
@@ -701,6 +716,7 @@ it(
     const head = 'b'.repeat(40);
     const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
     const prerequisite = { issue: 573, pr: 591, commit };
+    const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
     try {
       await host.save({
         planning: {
@@ -709,7 +725,7 @@ it(
             {
               number: 573,
               title: 'Published issue',
-              body: `${url} ${commit}`,
+              body: '',
               state: 'OPEN',
               url: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
               author: { login: 'rafaeltab' },
@@ -717,41 +733,71 @@ it(
               comments: [],
             },
           ],
+          openPulls: [
+            {
+              __typename: 'PullRequest',
+              number: 591,
+              url,
+              state: 'OPEN',
+              mergeable: 'MERGEABLE',
+              headRefOid: head,
+              headRefName: 'topic',
+              baseRefOid: commit,
+              baseRefName: 'release',
+              reviewDecision: null,
+              reviews: connection([]),
+              closingIssuesReferences: connection([]),
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: head,
+                      statusCheckRollup: {
+                        state: 'PENDING',
+                        contexts: connection([
+                          {
+                            __typename: 'CheckRun',
+                            id: 'build',
+                            name: 'Build, Lint, and Test',
+                            status: 'IN_PROGRESS',
+                            conclusion: null,
+                          },
+                        ]),
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
         },
       });
+      const managedRebases = [
+        {
+          pr: 591,
+          url,
+          head,
+          previousHead: commit,
+          branch: 'topic',
+          previousTarget: 'main',
+          target: 'release',
+          onto: commit,
+          previousChecks: [],
+        },
+      ];
       const source = githubPlanning(
         {
           project: host.repository,
           base: commit,
-          prerequisites: [prerequisite],
-          managedRebases: Effect.succeed([
-            {
-              pr: 591,
-              url,
-              head,
-              previousHead: commit,
-              branch: 'topic',
-              previousTarget: 'main',
-              target: 'release',
-              onto: commit,
-              previousChecks: [],
-            },
-          ]),
-          read: (args, signal) =>
-            args[0] === 'pr' && args[1] === 'view' && args[2] === '591'
-              ? Promise.resolve({
-                  url,
-                  headRefOid: head,
-                  headRefName: 'topic',
-                  baseRefName: 'release',
-                  baseRefOid: commit,
-                  state: 'OPEN',
-                  mergeable: 'MERGEABLE',
-                  statusCheckRollup: [
-                    { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
-                  ],
-                })
-              : host.readGitHub(args, signal),
+          prerequisites: [],
+          managedRebases: Effect.succeed(managedRebases),
+          read: host.readGitHub,
+          synced: syncedEvidence({
+            project: host.repository,
+            read: host.readGitHub,
+            published: Effect.succeed([prerequisite]),
+            ci: Effect.succeed({ ignored: [], failures: [], managedRebases }),
+          }),
         },
         {
           retry: () => Effect.die('Unexpected fresh retry in this fixture'),
@@ -847,14 +893,14 @@ it(
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
-      const issue = (number: number, body: string) => ({
+      const issue = (number: number, body: string, labels = ['ready-for-agent']) => ({
         number,
         url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
         title: `Issue ${number}`,
         body,
         state: 'OPEN',
         author: { login: 'rafaeltab' },
-        labels: [{ name: 'ready-for-agent' }],
+        labels: labels.map((name) => ({ name })),
         comments: [],
       });
       await host.save({
@@ -863,9 +909,9 @@ it(
           issues: [
             issue(1, 'Parent: #3\nBlocked by: #3'),
             issue(2, 'Parent: #3\nBlocked by: #3'),
-            issue(3, 'Parent: #4'),
-            issue(4, 'Parent: #1\nBlocked by: #5\nArbitrary mention #99'),
-            issue(5, 'Ancestor blocker'),
+            issue(3, 'Parent: #4', []),
+            issue(4, 'Parent: #1\nBlocked by: #5\nArbitrary mention #99', []),
+            issue(5, 'Ancestor blocker', []),
           ],
           openPulls: [
             {
@@ -899,7 +945,12 @@ it(
       expect(result.issues.map((i) => i.number)).toEqual([1, 2, 3, 4, 5]);
       const planning = await Effect.runPromise(
         githubPlanning(
-          { project: host.repository, base: host.base, prerequisites: [] },
+          {
+            project: host.repository,
+            base: host.base,
+            prerequisites: [],
+            synced: syncedEvidence({ project: host.repository }),
+          },
           {
             retry: () => Effect.die('Unexpected fresh retry in this fixture'),
             readPublication: () => Effect.succeed(undefined),

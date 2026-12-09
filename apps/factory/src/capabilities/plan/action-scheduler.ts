@@ -511,13 +511,13 @@ export function actionScheduler({
               }).pipe(Effect.as({ kind: 'blocked' as const }))
             )
           );
-          if (resolved.kind === 'failed') {
-            yield* Effect.gen(function* () {
+          const fail = (failure: { readonly kind: 'failed'; readonly reason: string }) =>
+            Effect.gen(function* () {
               const abandonedJob =
                 action.base.kind !== 'main'
                   ? yield* runner.rejectUnclaimedLaunch(action)
                   : undefined;
-              yield* updateAction(action.id, { ...resolved, abandonedJob });
+              yield* updateAction(action.id, { ...failure, abandonedJob });
             }).pipe(
               Effect.catch((error) =>
                 Effect.logWarning('Unclaimed implementation retirement remains unavailable', {
@@ -526,10 +526,35 @@ export function actionScheduler({
                 })
               )
             );
-          }
+          if (resolved.kind === 'failed') yield* fail(resolved);
           if (resolved.kind !== 'resolved') return undefined;
+          // One fresh read guards the admission. An unreadable check never admits, and a
+          // rejection ends this action so the next sync and plan reconsider the issue.
+          const admitted = Effect.gen(function* () {
+            const check = yield* runner.checkAdmission(action).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning('Fresh admission check unavailable', {
+                  id: action.id,
+                  issue: action.issue,
+                  operation: error.operation,
+                }).pipe(Effect.as(undefined))
+              )
+            );
+            if (check?.kind !== 'rejected') return check !== undefined;
+            yield* Effect.logWarning('Fresh admission check rejected planner action', {
+              id: action.id,
+              issue: action.issue,
+              reason: check.reason,
+            });
+            yield* fail({
+              kind: 'failed',
+              reason: `Fresh admission check rejected the admission: ${check.reason}`,
+            });
+            return false;
+          });
           return yield* reservations.withPermits(1)(
             Effect.gen(function* () {
+              let admission: boolean | undefined;
               let current = yield* snapshot();
               for (;;) {
                 if (
@@ -537,6 +562,8 @@ export function actionScheduler({
                   !localPrerequisitesReady(current, included, unobservedIssues(current))
                 )
                   return 'waiting-for-admission' as const;
+                admission ??= yield* admitted;
+                if (!admission) return undefined;
                 if (yield* reserve(resolved.command, current))
                   return (yield* store.read()).admissions.find(
                     (candidate) => candidate.actionId === action.id

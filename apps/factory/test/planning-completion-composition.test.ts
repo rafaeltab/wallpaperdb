@@ -20,7 +20,7 @@ it(
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {
       await host.save({
-        holds: ['planning-discovery', 'prerequisite-verification'],
+        holds: ['planning-discovery', 'fresh-admission-check'],
         planning: {
           issues: [
             {
@@ -81,29 +81,18 @@ it(
       // Model time cannot be consumed while quota-paced discovery is still held.
       vi.setSystemTime(Date.now() + 11 * 60_000);
       await writeFile(`${host.directory}/release-planning-discovery`, 'release discovery');
+      // The accepted action's fresh admission check is the only GitHub read left
+      // between the plan and its admission.
       await vi.waitFor(
         async () => {
-          expect(await readFile(`${host.directory}/held-prerequisite-verification`, 'utf8')).toBe(
-            'prerequisite-verification'
+          expect(await readFile(`${host.directory}/held-fresh-admission-check`, 'utf8')).toBe(
+            'fresh-admission-check'
           );
         },
         { timeout: 5000, interval: 20 }
       );
-      await vi.waitFor(
-        async () => {
-          const activity = (
-            await requireFixture(running, 'running').app.inject('/api/v2/board')
-          ).json().meta.activity;
-          expect(activity.items).toContainEqual(
-            expect.objectContaining({
-              category: 'checking-plan-freshness',
-              startedAt: expect.any(String),
-            })
-          );
-        },
-        { timeout: 5000, interval: 20 }
-      );
-      await writeFile(`${host.directory}/release-prerequisite-verification`, 'continue');
+      expect((await requireFixture(running, 'running').schedule()).state.admissions).toEqual([]);
+      await writeFile(`${host.directory}/release-fresh-admission-check`, 'continue');
       await vi.waitFor(
         async () => {
           expect(await requireFixture(running, 'running').schedule()).toMatchObject({
@@ -134,7 +123,7 @@ it(
     } finally {
       await writeFile(`${host.directory}/release`, 'cleanup');
       await writeFile(`${host.directory}/release-planning-discovery`, 'cleanup');
-      await writeFile(`${host.directory}/release-prerequisite-verification`, 'cleanup');
+      await writeFile(`${host.directory}/release-fresh-admission-check`, 'cleanup');
       await running?.close();
       vi.useRealTimers();
       process.env.PATH = previous.path;
@@ -165,7 +154,7 @@ it(
       FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     };
-    const boundaries = ['planning-discovery', 'planner-observation', 'prerequisite-verification'];
+    const boundaries = ['planning-discovery', 'planner-observation'];
     const held = async (boundary: string) =>
       vi.waitFor(
         async () => {
@@ -268,28 +257,7 @@ it(
       expect(deadline).toBeLessThanOrEqual(Date.now() + 600_000);
       vi.setSystemTime(Date.now() + 9 * 60_000);
       await release('planner-observation');
-      await held('prerequisite-verification');
-      await vi.waitFor(
-        async () => {
-          expect(await details()).toMatchObject({ phase: 'freshness' });
-        },
-        { timeout: 5000, interval: 20 }
-      );
-      await vi.waitFor(
-        async () => {
-          const activity = (
-            await requireFixture(running, 'running').app.inject('/api/v2/board')
-          ).json().meta.activity;
-          expect(activity.items).toContainEqual(
-            expect.objectContaining({
-              category: 'checking-plan-freshness',
-              startedAt: expect.any(String),
-            })
-          );
-        },
-        { timeout: 5000, interval: 20 }
-      );
-      await release('prerequisite-verification');
+      // Freshness compares against the latest sync, so it has no GitHub read to hold.
       await vi.waitFor(
         async () => {
           expect(await details()).toMatchObject({
@@ -331,11 +299,10 @@ it(
         { timeout: 5000, interval: 20 }
       );
       expect((await running.schedule()).state.admissions).toEqual([]);
+      // Planning reads the sync; it asks GitHub about no single issue.
       expect(
-        (await host.calls()).filter(
-          (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
-        )
-      ).toHaveLength(1);
+        (await host.calls()).filter((call) => call.binary === 'gh' && call.args[0] === 'issue')
+      ).toEqual([]);
       vi.setSystemTime(Date.now() + 11 * 60_000);
       await running.close();
       running = await startFactory(configuration);

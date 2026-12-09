@@ -2924,6 +2924,16 @@ it(
                 prerequisites: [],
               },
             }),
+            issueObservation(4, {
+              blockers: [2],
+              evaluation: {
+                allowed: false,
+                blockersReady: false,
+                verifiedAt: 2000,
+                reason: 'Prerequisite #2 is open without a pull request published by the factory.',
+                prerequisites: [],
+              },
+            }),
           ],
           pullRequests: [pullObservation(42, { linkedIssues: [2] })],
         },
@@ -2948,6 +2958,19 @@ it(
         snapshot.entities.actions['action:start/issue:rafaeltab/wallpaperdb/3'].availability.state
       ).toBe('disabled');
       expect(snapshot.entities.relationships['relationship:parent/9/1'].kind).toBe('parent');
+      // The synced verdict's own reason explains the disabled Start.
+      expect(snapshot.entities.issues['issue:rafaeltab/wallpaperdb/4'].eligibility).toMatchObject({
+        state: 'blocked',
+        reasons: [
+          {
+            code: 'blocked',
+            message: 'Prerequisite #2 is open without a pull request published by the factory.',
+          },
+        ],
+      });
+      expect(
+        snapshot.entities.actions['action:start/issue:rafaeltab/wallpaperdb/4'].availability.state
+      ).toBe('disabled');
     } finally {
       await app.close();
     }

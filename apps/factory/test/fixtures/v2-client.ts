@@ -74,5 +74,17 @@ export function factoryClient(origin: string) {
     receipt,
     start: (issue: number, context = '') =>
       submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`),
+    /** Start and settle, retrying while an automatic planning cycle occupies the scheduler. */
+    startWhenFree: (issue: number, context = '') =>
+      vi.waitFor(
+        async () => {
+          const settled = await finish(
+            await submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`)
+          );
+          expect((settled.reasons ?? []).map(({ code }) => code)).not.toContain('occupied');
+          return settled;
+        },
+        { timeout: 15000, interval: 100 }
+      ),
   };
 }

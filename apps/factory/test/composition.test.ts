@@ -168,7 +168,7 @@ it(
   'recovers incomplete implementation checks and then follows implement, review-loop and publish exactly once',
   serviceCompositionTests,
   async () => {
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;
@@ -270,7 +270,7 @@ it(
   'continues admitted work through publication without an operations-page observer',
   serviceCompositionTests,
   async () => {
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;
@@ -333,24 +333,8 @@ it(
           }),
         deliveryObservation
       );
-      // Discovery must derive the prerequisite assertion from this completed job.
-      // Missing issue evidence still prevents a child launch.
-      await host.save({
-        complete: true,
-        base: host.base,
-        blockers: [{ number: 577, state: 'open' }],
-        prHead: host.base,
-      });
+      // Start decides from the Project sync, which does not report this dependent.
       expect(await running.start(578)).toMatchObject({ kind: 'rejected' });
-      expect(
-        (await host.calls()).some(
-          (call) =>
-            call.binary === 'gh' &&
-            call.args[0] === 'pr' &&
-            call.args[1] === 'view' &&
-            call.args[2] === '999'
-        )
-      ).toBe(true);
       const pr = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
       pr.statusCheckRollup.push(
         { name: ignored, status: 'COMPLETED', conclusion: 'FAILURE' },

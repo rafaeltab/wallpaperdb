@@ -22,6 +22,7 @@ export { attemptIntent } from './restart.js';
 export { stageDeliveryIndex } from './delivery.js';
 
 export type {
+  AdmissionCheck,
   ObserveAdmission,
   Control,
   WaitState,

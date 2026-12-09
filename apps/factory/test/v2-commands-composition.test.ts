@@ -1869,11 +1869,10 @@ it(
         expect(replay.statusCode).toBe(200);
         expect(replay.json()).toEqual(result);
         const calls = await host.calls();
-        expect(
-          calls.filter(
-            (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
-          )
-        ).toHaveLength(1);
+        // Planning reads the sync; it asks GitHub about no single issue.
+        expect(calls.filter((call) => call.binary === 'gh' && call.args[0] === 'issue')).toEqual(
+          []
+        );
         expect(
           calls.filter(
             (c) =>

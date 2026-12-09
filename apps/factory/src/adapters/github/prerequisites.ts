@@ -23,6 +23,7 @@ import {
 } from '../../capabilities/rebase/index.js';
 import { ancestor } from './ancestry.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
+import { prerequisiteVerdict, type AdmissionEvidence } from '../../capabilities/admission/index.js';
 export interface VerifiedPrerequisite {
   readonly issue: number;
   readonly pr: number;
@@ -35,16 +36,16 @@ export interface VerifiedPrerequisite {
   readonly owningThreadId?: string;
 }
 /** Return the policy and retained failures from the revision used to record the raw observation. */
+/** Admission evidence whose published record keeps the factory's review and ownership context. */
+export type SyncedEvidence = AdmissionEvidence & {
+  readonly published: readonly VerifiedPrerequisite[];
+};
 export type RecordCiFailure = (
   observation: ObservedCiFailure
 ) => Effect.Effect<CiEvidence, Unavailable>;
 const issue = z.object({
   number: z.number(),
   state: z.enum(['OPEN', 'CLOSED']),
-  body: z.string(),
-  comments: z
-    .array(z.object({ author: z.object({ login: z.string() }).nullable(), body: z.string() }))
-    .optional(),
 });
 const pr = z.object({
   url: z.string(),
@@ -69,8 +70,50 @@ interface Readiness {
 interface OpenPrerequisiteObservation {
   readonly assertion: VerifiedPrerequisite;
   readonly current: z.infer<typeof pr>;
-  readonly evidence: string;
   readonly startedAt: number | undefined;
+}
+type OpenPrerequisite = Parameters<typeof selectBase>[1][number];
+
+/** Satisfaction comes from the admission verdict over one complete sync, without GitHub reads. */
+async function syncedReadiness(
+  config: {
+    project: string;
+    fetchIncludedCode?: boolean;
+    base: string;
+    prBase?: string;
+    prerequisites: readonly VerifiedPrerequisite[];
+  },
+  synced: SyncedEvidence,
+  numbers: readonly number[],
+  signal: AbortSignal | undefined,
+  candidate: { readonly base: string; readonly prBase?: string } | undefined
+): Promise<Readiness> {
+  const verdict = prerequisiteVerdict(numbers, { ...synced, published: config.prerequisites });
+  if (!verdict.ready) return { blockersReady: false, blockedReason: verdict.reason };
+  const verified: OpenPrerequisite[] = [];
+  const landed: LandedPrerequisite[] = [];
+  for (const proof of verdict.proofs) {
+    if (proof.basis === 'verified-landed') {
+      const { issue, pr, url, branch, tip, mergeCommit, commit } = proof;
+      landed.push({ issue, pr, commit: mergeCommit, originalHead: commit, url, branch, tip });
+      continue;
+    }
+    const assertion = config.prerequisites.find(
+      (item) => item.issue === proof.issue && item.pr === proof.pr
+    );
+    if (!assertion) return { blockersReady: false };
+    const { commit, branch, url, parent, prBase } = proof;
+    verified.push({ ...assertion, commit, branch, url, parent, prBase });
+    if (config.fetchIncludedCode)
+      await command(
+        'git',
+        ['fetch', '--no-write-fetch-head', 'origin', commit],
+        config.project,
+        signal
+      );
+  }
+  const readiness = await selectBase(config, verified, landed, signal);
+  return candidateReadiness(config, readiness, [...verified, ...landed], candidate, signal);
 }
 
 export async function prerequisiteReadiness(
@@ -85,6 +128,8 @@ export async function prerequisiteReadiness(
     recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
+    /** Verify from the latest complete sync. Absent for work that is already admitted. */
+    syncedEvidence?: SyncedEvidence;
   },
   numbers: readonly number[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
@@ -92,6 +137,8 @@ export async function prerequisiteReadiness(
   candidate?: { readonly base: string; readonly prBase?: string }
 ): Promise<Readiness> {
   if (numbers.length > 100) return { blockersReady: false };
+  if (config.syncedEvidence)
+    return syncedReadiness(config, config.syncedEvidence, numbers, signal, candidate);
   const observations = [];
   const rebases = await runInContext(config.managedRebases ?? Effect.succeed([]), signal);
   const landed: LandedPrerequisite[] = [];
@@ -105,7 +152,7 @@ export async function prerequisiteReadiness(
           '--repo',
           'rafaeltab/wallpaperdb',
           '--json',
-          'number,state,author,url,body,labels,comments',
+          'number,state',
         ],
         signal
       )
@@ -117,14 +164,7 @@ export async function prerequisiteReadiness(
       landed.push(delivery);
       continue;
     }
-    const accepted = await openPrerequisite(
-      config,
-      number,
-      issueEvidence(observed),
-      rebases,
-      gh,
-      signal
-    );
+    const accepted = await openPrerequisite(config, number, rebases, gh, signal);
     if (!accepted) return { blockersReady: false };
     observations.push(accepted);
   }
@@ -158,7 +198,6 @@ async function openPrerequisite(
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
-  evidence: string,
   rebases: readonly PublishedRebase[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal?: AbortSignal
@@ -197,7 +236,7 @@ async function openPrerequisite(
     if (failure) ci = await runInContext(config.recordCiFailure(failure), signal);
   }
   ci ??= await runInContext(readCi, signal);
-  const observation = { assertion, current, evidence, startedAt: observedAfterRevision };
+  const observation = { assertion, current, startedAt: observedAfterRevision };
   const prerequisite = verifyOpenPrerequisite(observation, ci, rebases);
   if (!prerequisite) return null;
   if (config.fetchIncludedCode)
@@ -239,7 +278,7 @@ function prerequisiteCiFailure(
 }
 
 function verifyOpenPrerequisite(
-  { assertion, current, evidence, startedAt }: OpenPrerequisiteObservation,
+  { assertion, current, startedAt }: OpenPrerequisiteObservation,
   ci: CiEvidence,
   rebases: readonly PublishedRebase[]
 ) {
@@ -258,7 +297,7 @@ function verifyOpenPrerequisite(
         })
       : [];
   const knownFailures = retainedApplicableChecks(ci, assertion.pr, current.headRefOid);
-  if (!valid(assertion, current, evidence, ci.ignored, lineage, knownFailures)) return null;
+  if (!valid(assertion, current, ci.ignored, lineage, knownFailures)) return null;
   return {
     ...assertion,
     commit: current.headRefOid,
@@ -332,12 +371,10 @@ function configuredReadiness(
 function valid(
   assertion: VerifiedPrerequisite,
   current: z.infer<typeof pr>,
-  body: string,
   ignored: readonly string[],
   lineage: readonly PublishedRebase[],
   knownFailures: readonly string[]
 ) {
-  const reviewed = reviewedPrerequisiteCommit(assertion, lineage);
   const accepted =
     current.headRefOid === assertion.commit ||
     lineage.some(({ previousHead }) => previousHead === assertion.commit);
@@ -347,20 +384,9 @@ function valid(
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
     accepted &&
     eligiblePrerequisitePullRequest(assertion, current, lineage) &&
-    (recordedEvidence(body, current.url, assertion.commit) ||
-      (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
     retainedChecksPassed(checks, knownFailures) &&
     usableChecks(checks, knownFailures.length ? [] : reusableChecks(lineage), ignored)
   );
-}
-function reviewedPrerequisiteCommit(
-  assertion: VerifiedPrerequisite,
-  lineage: readonly PublishedRebase[]
-) {
-  const original = lineage.at(-1)?.previousHead;
-  return lineage.length
-    ? (assertion.reviewedCommit ?? original ?? assertion.commit)
-    : assertion.commit;
 }
 function eligiblePrerequisitePullRequest(
   assertion: Pick<VerifiedPrerequisite, 'pr'>,
@@ -375,18 +401,6 @@ function eligiblePrerequisitePullRequest(
       ? validBranchName(current.headRefName)
       : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName))
   );
-}
-function recordedEvidence(body: string, url: string, commit: string) {
-  return body.includes(url) && body.includes(commit);
-}
-function issueEvidence(observed: z.infer<typeof issue>) {
-  return [
-    observed.body,
-    ...(observed.comments ?? []).filter(trustedComment).map((comment) => comment.body),
-  ].join('\n');
-}
-function trustedComment(comment: { author: { login: string } | null }) {
-  return comment.author && ['rafaeltab', 'zero-two-rafaeltab'].includes(comment.author.login);
 }
 
 async function candidateReadiness(

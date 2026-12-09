@@ -276,7 +276,10 @@ function commandResult(result: import('../capabilities/job/index.js').StartResul
       reasons: [
         {
           code: result.kind,
-          message: 'Factory policy rejected this operation. Refresh current state.',
+          message:
+            result.kind === 'rejected' && result.reason
+              ? `Factory policy rejected this operation: ${result.reason}`
+              : 'Factory policy rejected this operation. Refresh current state.',
         },
       ],
     };

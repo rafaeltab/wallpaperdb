@@ -1,30 +1,15 @@
-import { nativeDependencyPages } from './handback.js';
 import { Effect } from 'effect';
-import { z } from 'zod';
 import { Unavailable, type Issues, type Job } from '../../capabilities/job/index.js';
 import {
   matchesImplementationBase,
   type PlanningSource,
   type PlanningIssue,
 } from '../../capabilities/plan/index.js';
-import { contextualPromise, runInContext } from './context.js';
-import { observeIssue } from './observations.js';
+import { contextualPromise } from './context.js';
+import type { Facts } from '../../capabilities/observe/index.js';
 import { command } from '../../platform/index.js';
 import { prerequisiteReadiness } from './prerequisites.js';
-import { githubIssues, blockerNumbers } from './implementation.js';
-const trusted = (author: string) => ['rafaeltab', 'zero-two-rafaeltab'].includes(author);
-const issueSchema = z.object({
-  number: z.number().int().positive(),
-  url: z.string().url(),
-  title: z.string(),
-  body: z.string(),
-  state: z.enum(['OPEN', 'CLOSED']),
-  author: z.object({ login: z.string() }),
-  labels: z.array(z.object({ name: z.string() })),
-  comments: z.array(
-    z.object({ author: z.object({ login: z.string() }).nullable(), body: z.string() })
-  ),
-});
+import { githubIssues } from './implementation.js';
 type InspectedIssue = Effect.Success<ReturnType<Issues['inspect']>>;
 
 function explicitBaseProblem(
@@ -68,135 +53,21 @@ export function githubPlanning(
       ),
     read: () =>
       Effect.gen(function* () {
-        // Cache only this refresh. Freshness validation creates an independent cache.
-        const pending = new Map<string, Promise<unknown>>();
-        const read = (args: string[], signal?: AbortSignal) => {
-          const canonical =
-            args[0] === 'issue' && args[1] === 'view'
-              ? [...args.slice(0, -1), 'number,url,title,body,state,author,labels,comments']
-              : args;
-          const key = JSON.stringify(canonical);
-          let value = pending.get(key);
-          if (!value) {
-            value = gh(canonical, signal);
-            pending.set(key, value);
-          }
-          return value;
-        };
-        const prerequisites = config.readyPrerequisites
-          ? yield* Effect.cached(config.readyPrerequisites())
-          : undefined;
-        const issues = githubIssues(
-          { ...config, readyPrerequisites: prerequisites ? () => prerequisites : undefined },
-          read
-        );
-        const currentCode = [
-          ...(prerequisites
-            ? yield* contextualPromise({
-                try: (signal) => runInContext(prerequisites, signal),
-                catch: (cause) => new Unavailable({ operation: 'planning-code-context', cause }),
-              })
-            : []),
-          ...config.prerequisites,
-        ];
+        // Planning reads only the latest complete sync; it makes no GitHub request of its own.
+        const synced = yield* config.synced?.() ?? Effect.succeed(undefined);
+        if (!synced)
+          return yield* Effect.fail(
+            new Unavailable({ operation: 'planning-discovery', cause: 'No complete sync' })
+          );
+        const issues = githubIssues({ ...config, synced: () => Effect.succeed(synced) });
+        const currentCode = synced.published;
         const owningIssues = contextIssues ? yield* contextIssues() : [];
-        const collected = yield* Effect.tryPromise({
-          try: async (signal) => {
-            const candidates = z
-              .array(z.object({ number: z.number().int().positive() }))
-              .parse(
-                await read(
-                  [
-                    'issue',
-                    'list',
-                    '--repo',
-                    'rafaeltab/wallpaperdb',
-                    '--state',
-                    'open',
-                    '--label',
-                    'ready-for-agent',
-                    '--limit',
-                    '1000',
-                    '--json',
-                    'number',
-                  ],
-                  signal
-                )
-              );
-            if (candidates.length >= 1000) throw new Error('Discovery exceeds supported bound');
-            const queue = [
-              ...candidates.map((i) => i.number),
+        const collected = yield* Effect.try({
+          try: () =>
+            planningIssues(synced.facts, [
               ...currentCode.map((item) => item.issue),
               ...owningIssues,
-            ];
-            const result: Omit<PlanningIssue, 'blockersReady' | 'prerequisiteEvidence'>[] = [];
-            const seen = new Set<number>();
-            while (queue.length) {
-              const batch = [...new Set(queue.splice(0))].filter((n) => !seen.has(n));
-              if (seen.size + batch.length > 1000)
-                throw new Error('Context exceeds supported bound');
-              for (const n of batch) seen.add(n);
-              const values = [];
-              for (let start = 0; start < batch.length; start += 4)
-                values.push(
-                  ...(await Promise.all(
-                    batch.slice(start, start + 4).map(async (number) => {
-                      if (result.length >= 1000) throw new Error('Context exceeds supported bound');
-                      const [rawIssue, rawNative, rawParent] = await Promise.all([
-                        read(
-                          [
-                            'issue',
-                            'view',
-                            String(number),
-                            '--repo',
-                            'rafaeltab/wallpaperdb',
-                            '--json',
-                            'number,url,title,body,state,author,labels,comments',
-                          ],
-                          signal
-                        ),
-                        nativeDependencyPages(read, number, signal),
-                        observeIssue(
-                          config.project,
-                          number,
-                          candidates.some((i) => i.number === number),
-                          signal,
-                          read
-                        ),
-                      ]);
-                      const issue = issueSchema.parse(rawIssue);
-                      if (
-                        issue.number !== number ||
-                        issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`
-                      )
-                        throw new Error('Mismatched issue context');
-                      const native = z
-                        .array(z.array(z.object({ number: z.number().int().positive() })))
-                        .parse(rawNative)
-                        .flat();
-                      if (issue.comments.length !== rawParent.metadata.commentCount)
-                        throw new Error('Incomplete comments');
-                      const translated = planningContext(issue, rawParent.metadata.parents, native);
-                      return {
-                        ...translated,
-                        metadata: {
-                          ...rawParent.metadata,
-                          pullRequests: rawParent.pullRequests.map(({ number, url, state }) => ({
-                            number,
-                            url,
-                            state,
-                          })),
-                        },
-                      };
-                    })
-                  ))
-                );
-              result.push(...values);
-              for (const translated of values)
-                queue.push(...translated.blockers, ...translated.parents);
-            }
-            return result;
-          },
+            ]),
           catch: (cause) => new Unavailable({ operation: 'planning-discovery', cause }),
         }).pipe(
           Effect.tapError((error) => Effect.logError(error)),
@@ -218,7 +89,7 @@ export function githubPlanning(
                 blockedReason: readiness.blockedReason,
                 prerequisite: readiness.prerequisite,
                 prerequisiteEvidence: JSON.stringify(
-                  config.prerequisites.filter((p) => issue.blockers.includes(p.issue))
+                  currentCode.filter((p) => issue.blockers.includes(p.issue))
                 ),
               };
             }),
@@ -237,9 +108,10 @@ export function githubPlanning(
                         ...config,
                         prerequisites: currentCode,
                         managedRebases: Effect.succeed(rebases),
+                        syncedEvidence: synced,
                       },
                       [assertion.issue],
-                      read,
+                      gh,
                       signal
                     );
                     return verified.prerequisite?.pullRequest === assertion.pr
@@ -268,25 +140,55 @@ export function githubPlanning(
   };
 }
 
-function planningContext(
-  issue: z.infer<typeof issueSchema>,
-  parents: readonly number[],
-  native: readonly { number: number }[]
-) {
-  const number = issue.number;
-  const blockers = blockerNumbers(native, issue.body);
-  return {
-    number,
-    url: issue.url,
-    title: issue.title,
-    body: issue.body,
-    author: issue.author.login,
-    open: issue.state === 'OPEN',
-    labels: issue.labels.map((l) => l.name),
-    comments: issue.comments
-      .filter((c) => c.author && trusted(c.author.login))
-      .map((c) => ({ author: c.author?.login ?? '', body: c.body })),
-    blockers,
-    parents,
-  };
+type PlanningContext = Omit<PlanningIssue, 'blockersReady' | 'prerequisiteEvidence'>;
+
+/** Ready issues with their owning, parent and blocker context, all from one complete sync. */
+function planningIssues(facts: Facts, context: readonly number[]): PlanningContext[] {
+  const candidates = facts.issues.filter((issue) => issue.open && issue.candidate);
+  if (candidates.length >= 1000) throw new Error('Discovery exceeds supported bound');
+  const queue = [...candidates.map((issue) => issue.number), ...context];
+  const result: PlanningContext[] = [];
+  const seen = new Set<number>();
+  while (queue.length) {
+    const number = queue.shift();
+    if (number === undefined || seen.has(number)) continue;
+    seen.add(number);
+    if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+    const issue = facts.issues.find((item) => item.number === number);
+    if (!issue?.author) throw new Error(`Issue ${number} is not in the latest complete sync`);
+    result.push({
+      number,
+      url: issue.url,
+      title: issue.title,
+      body: issue.body ?? '',
+      author: issue.author,
+      open: issue.open,
+      labels: issue.labels,
+      // The sync carries no comment bodies. The planner fetches the comments it needs.
+      comments: [],
+      blockers: issue.blockers,
+      parents: issue.parents,
+      metadata: {
+        number,
+        url: issue.url,
+        title: issue.title,
+        open: issue.open,
+        candidate: issue.candidate,
+        labels: issue.labels,
+        assignees: issue.assignees,
+        projectStatus: issue.projectStatus,
+        projectPriority: issue.projectPriority,
+        projectSize: issue.projectSize,
+        commentCount: issue.commentCount,
+        blockers: issue.blockers,
+        parents: issue.parents,
+        pullRequests: issue.pullRequests.flatMap((pr) => {
+          const pull = facts.pullRequests.find((item) => item.number === pr);
+          return pull ? [{ number: pull.number, url: pull.url, state: pull.state }] : [];
+        }),
+      },
+    });
+    queue.push(...issue.blockers, ...issue.parents);
+  }
+  return result;
 }

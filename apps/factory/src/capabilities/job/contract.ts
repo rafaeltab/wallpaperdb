@@ -319,8 +319,16 @@ export interface Issues {
     },
     Unavailable
   >;
+  /** The fresh admission check: reread the candidate and its direct blockers in one batched
+   * request and compare them with the sync the decision was planned from. It rejects only
+   * when an admission rule fails, a blocker was added or a direct blocker's pull request
+   * changed its head or state. An unreadable check fails; it never admits. */
+  checkAdmission?(issue: number): Effect.Effect<AdmissionCheck, Unavailable>;
 }
 export const Issues = Context.Service<Issues>('wallpaperdb.factory.Issues');
+export type AdmissionCheck =
+  | { readonly kind: 'admitted' }
+  | { readonly kind: 'rejected'; readonly reason: string };
 /** Launch may have succeeded on every failure. Observe must identify the exact title,
  * branch, model and isolated worktree; absence never authorizes a second launch. */
 export interface Execution {
@@ -404,7 +412,7 @@ export type Status =
 export type StartResult =
   | Status
   | { kind: 'occupied'; readonly launchDeferred?: true }
-  | { kind: 'rejected' };
+  | { kind: 'rejected'; readonly reason?: string };
 export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
   /** Deferred launch means the selected PR is held before claiming any worker launch. */

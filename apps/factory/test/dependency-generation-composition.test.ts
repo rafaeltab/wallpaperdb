@@ -10,7 +10,7 @@ it(
   'starts a new job and worktree from a fresh journal while retaining the abandoned intent across restart',
   serviceCompositionTests,
   async () => {
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;

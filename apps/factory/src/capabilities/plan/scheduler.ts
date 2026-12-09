@@ -637,7 +637,7 @@ export const SchedulerLive = Layer.effect(
         Effect.gen(function* () {
           if (rejectsManualStart(command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(command.issue);
-          if (!admissible(issue)) return { kind: 'rejected' as const };
+          if (!admissible(issue)) return { kind: 'rejected' as const, reason: issue.blockedReason };
           const snapshot = yield* status();
           if (
             snapshot.state.cycle ||
@@ -658,6 +658,16 @@ export const SchedulerLive = Layer.effect(
             )
           )
             return { kind: 'rejected' as const };
+          // One fresh read guards the admission. A rejection reserves nothing.
+          const check = yield* issues.checkAdmission?.(command.issue) ??
+            Effect.succeed({ kind: 'admitted' as const });
+          if (check.kind === 'rejected') {
+            yield* Effect.logWarning('Fresh admission check rejected manual start', {
+              issue: command.issue,
+              reason: check.reason,
+            });
+            return { kind: 'rejected' as const, reason: check.reason };
+          }
           const resolved = prerequisiteStart(command, issue.prerequisite);
           if (!(yield* reserve(resolved, snapshot))) return { kind: 'occupied' as const };
           const admission = (yield* store.read()).admissions.find(

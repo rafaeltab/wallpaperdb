@@ -70,7 +70,8 @@ it(
       import { runProtocol } from ${JSON.stringify(pathToFileURL(original).href)};
       const args = process.argv.slice(2);
       const phaseFile = ${JSON.stringify(phaseFile)};
-      if (args[0] === 'issue' && args[1] === 'list' && existsSync(phaseFile)) {
+      const sync = args.join(' ').includes('projectV2(number:7)') && !args.join(' ').includes('FactoryStartupProject');
+      if (sync && existsSync(phaseFile)) {
         const phase = Number(readFileSync(phaseFile, 'utf8'));
         const config = JSON.parse(readFileSync(process.env.FACTORY_FIXTURE, 'utf8'));
         config.planning.projectItems[0].priority = phase === 0

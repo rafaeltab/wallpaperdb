@@ -225,6 +225,8 @@ async function exercise(
     const originalHeads = { 101: publishedA.commit, 102: publishedB.commit };
     const provider = {
       ...settings,
+      // The dependent stays discoverable on the Project, so planning keeps running.
+      planner: { proposal: { selected: [], deferred: [] } },
       ...(clean
         ? {}
         : {

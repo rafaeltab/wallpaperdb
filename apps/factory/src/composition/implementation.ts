@@ -35,7 +35,6 @@ import {
   Issues,
   Job,
   JobLive,
-  admissible,
   JobStore,
   Time,
   Unavailable,
@@ -88,6 +87,7 @@ import {
 } from '../capabilities/plan/index.js';
 import {
   githubIssues,
+  syncedAdmission,
   githubPlanning,
   githubObservations,
   githubRequests,
@@ -334,12 +334,46 @@ export async function startFactory(
       repairComparisons: currentCiRepairComparisons(state.actions ?? []),
     });
     const ciEvidence = scheduleStore.read().pipe(Effect.map(ciSnapshot));
+    const observationStore = sqliteObservations(configuration.FACTORY_STATE);
+    let retainedSchedule:
+      | (() => Effect.Effect<
+          import('../capabilities/observe/index.js').ScheduleSnapshot,
+          Unavailable
+        >)
+      | undefined;
+    // The factory's own durable record of the pull requests it published. Read from
+    // retained local state, so deciding admission never observes a job or GitHub.
+    const publishedRecord = Effect.gen(function* () {
+      if (!retainedSchedule)
+        return yield* Effect.fail(
+          new Unavailable({ operation: 'published-record', cause: 'Factory is starting' })
+        );
+      const { state, jobs } = yield* retainedSchedule();
+      const rebases = publishedRebases(state.actions ?? []);
+      return [
+        ...jobs.flatMap((job) => readyAssertion(job, rebases) ?? []),
+        ...configuration.FACTORY_PREREQUISITES,
+      ];
+    });
+    let refreshObservations: (() => Effect.Effect<void, Unavailable>) | undefined;
+    const admissionEvidence = syncedAdmission({
+      project,
+      // Facts exist as soon as a sync starts reporting; only a completed sync is evidence.
+      facts: Effect.map(observationStore.read(), (state) =>
+        state.observedAt === undefined ? undefined : state.facts
+      ),
+      published: publishedRecord,
+      ci: Effect.map(scheduleStore.read(), ciSnapshot),
+      now: systemTime.now(),
+      refresh: () => refreshObservations?.() ?? Effect.void,
+    });
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
     ): Parameters<typeof githubIssues>[0] => ({
       project,
       read,
+      synced: admissionEvidence.current,
       registerStack: stackRegistrations.schedule,
       ignoredCiChecks,
       ciEvidence,
@@ -357,7 +391,6 @@ export async function startFactory(
       readyPrerequisites: prerequisites,
       managedRebases,
     });
-    const observationStore = sqliteObservations(configuration.FACTORY_STATE);
     const reportingRuntime = ManagedRuntime.make(
       JobReportingLive.pipe(
         Layer.provideMerge(
@@ -616,13 +649,30 @@ export async function startFactory(
                 capacity: { concurrency: state.concurrency, admission: state.allowance },
               };
             });
-          return {
-            verify: source.verify,
-            read,
-            // The automatic tick owns cycle admission. Its own reconciliation
-            // costs must not reject the discovery that follows in that cycle.
-            poll: read,
-          };
+          // The planner runs right after a complete sync, so a cycle plans from the
+          // freshest snapshot. A failed or partial sync stops that cycle's planning.
+          const poll = () =>
+            Effect.gen(function* () {
+              if (!refreshObservations)
+                return yield* Effect.fail(
+                  new Unavailable({ operation: 'planning-discovery', cause: 'Factory is starting' })
+                );
+              yield* refreshObservations();
+              const synced = yield* observationStore.read();
+              if (
+                synced.error !== undefined ||
+                synced.observedAt === undefined ||
+                (synced.startedAt ?? 0) > synced.observedAt
+              )
+                return yield* Effect.fail(
+                  new Unavailable({
+                    operation: 'planning-discovery',
+                    cause: synced.error ?? 'Sync did not complete',
+                  })
+                );
+              return yield* read();
+            });
+          return { verify: source.verify, read, poll };
         })
       ),
       Layer.succeed(IPlanner, planner)
@@ -640,22 +690,7 @@ export async function startFactory(
               project,
               () =>
                 Effect.map(scheduleStore.read(), (state) => state.admissions.map((a) => a.issue)),
-              permissions.automationBlocked
-                ? undefined
-                : Effect.gen(function* () {
-                    const prerequisites = yield* Effect.cached(readyPrerequisites());
-                    const issues = githubIssues(githubConfig(metadataGithub, () => prerequisites));
-                    return (number: number) =>
-                      Effect.gen(function* () {
-                        const observed = yield* issues.inspect(number);
-                        return {
-                          allowed: admissible(observed),
-                          blockersReady: observed.blockersReady,
-                          verifiedAt: yield* systemTime.now(),
-                          evidence: observed.prerequisite?.evidence,
-                        };
-                      });
-                  }),
+              permissions.automationBlocked ? undefined : admissionEvidence.evaluate,
               metadataGithub,
               {
                 directory: configuration.FACTORY_STATE,
@@ -715,6 +750,8 @@ export async function startFactory(
     const discovery = await runtime.runPromise(PlanningDiscovery);
     const planningSafety = await runtime.runPromise(PlanningSafety);
     const observations = await runtime.runPromise(Observations);
+    retainedSchedule = observations.schedule;
+    refreshObservations = observations.refresh;
     const threadService = await runtime.runPromise(Threads);
     const threads = {
       ...threadService,

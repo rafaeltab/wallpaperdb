@@ -200,9 +200,10 @@ it(
             call.args[2] === '{}'
         );
       const startupCatalogReads = (await catalogReads()).length;
+      // Planning discovers work by syncing the Project, as the metadata collection does.
       const discoveries = async () =>
         (await host.calls()).filter(
-          (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
+          (call) => call.binary === 'gh' && call.args.join(' ').includes('projectV2(number:7)')
         );
       const settled = () =>
         waitForIO(async () => {
@@ -230,9 +231,11 @@ it(
         expect(await catalogReads()).toHaveLength(startupCatalogReads + 2);
       });
       await settled();
-      expect(await discoveries()).toHaveLength(0);
+      const collected = (await discoveries()).length;
+      // Only the one initial metadata collection has run so far.
+      expect(collected).toBe(1);
       await vi.advanceTimersByTimeAsync(500);
-      await waitForIO(async () => expect((await discoveries()).length).toBeGreaterThan(0));
+      await waitForIO(async () => expect((await discoveries()).length).toBeGreaterThan(collected));
     } finally {
       vi.useRealTimers();
       await running?.close();
@@ -373,8 +376,10 @@ it.each([
         await running.app.inject('/api/v2/board');
         await vi.advanceTimersByTimeAsync(120_000);
         if (remaining === 1000) {
+          // Planning synced the Project itself, so GitHub facts exist before the
+          // quota-starved metadata collection gets its turn.
           const waiting = (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-          expect(waiting.entities.sources['source:github'].observedAt).toBeNull();
+          expect(waiting.entities.sources['source:github'].observedAt).toEqual(expect.any(String));
           // Move past the retained CI requests' quota charge within the same window.
           // The pending quota timer still has to wake and authorize collection.
           vi.setSystemTime(startedAt + 12 * 60_000);
@@ -429,7 +434,7 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
     });
     const discoveries = async () =>
       (await host.calls()).filter(
-        (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
+        (call) => call.binary === 'gh' && call.args.join(' ').includes('projectV2(number:7)')
       );
     await vi.advanceTimersByTimeAsync(1000);
     await vi.waitFor(async () => expect(await discoveries()).toHaveLength(1), {
@@ -623,7 +628,7 @@ it(
   'exposes acknowledged delivery through local HTTP while the provider observation remains blocked',
   serviceCompositionTests,
   async () => {
-    const host = await protocol();
+    const host = await protocol({ manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;

@@ -68,8 +68,10 @@ it(
     try {
       await ready();
       await host.save({ manualIssues: [579] });
-      const started = await client.start(579, 'Only the selected issue. Preserve this scope.');
-      const receipt = await client.finish(started);
+      const receipt = await client.startWhenFree(
+        579,
+        'Only the selected issue. Preserve this scope.'
+      );
       expect(['succeeded', 'uncertain'], JSON.stringify(receipt.reasons)).toContain(receipt.state);
       const initial = await vi.waitFor(
         async () => {
@@ -132,7 +134,8 @@ it(
       await status();
       const calls = await host.calls();
       expect(
-        calls.filter((call) => call.args[1] === 'start' && !call.args.includes('--help'))
+        // One worker; planning over the Project starts its own thread.
+        calls.filter((call) => call.args[1] === 'start' && call.args.includes('--worktree'))
       ).toHaveLength(1);
       const sends = calls.filter(
         (call) => call.args[0] === 'acp-mcp-call' && call.args[1] === 't3_thread_send'

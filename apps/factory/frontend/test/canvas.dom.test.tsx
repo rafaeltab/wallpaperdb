@@ -694,6 +694,93 @@ it('marks a saved provider that T3 no longer offers as unavailable', componentTe
   expect(ultracode.selectedOptions[0].textContent).toBe('off (verify on save)');
 });
 
+it(
+  'switches to Antigravity choices, clears unsupported provider options, and saves Antigravity',
+  componentTests,
+  async () => {
+    const { user, commands } = await openExecutionSettings({
+      execution: {
+        provider: 'claudeAgent',
+        model: 'claude-opus-5-5',
+        effort: 'max',
+        mode: 'fast',
+        ultracode: true,
+        permissionLevel: 'auto',
+      },
+      executionCatalog: {
+        providers: [
+          ...bothProviders.providers,
+          {
+            id: 'antigravity',
+            models: [
+              { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'xhigh'], modes: [] },
+              { id: 'gemini-pro-orchestrator-neon', efforts: [], modes: [] },
+            ],
+            permissionLevels: ['approval-required', 'auto-accept-edits', 'full-access'],
+          },
+        ],
+      },
+    });
+    const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+    const provider = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Provider' });
+    expect(Array.from(provider.options, (option) => option.textContent)).toEqual([
+      'Codex',
+      'Claude',
+      'Antigravity',
+    ]);
+    await user.selectOptions(provider, 'Antigravity');
+    expect(execution.queryByRole('combobox', { name: 'Ultracode' })).toBeNull();
+    const model = execution.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+    expect(model.value).toBe('gemini-4-neon');
+    expect(Array.from(model.list?.options ?? [], (option) => option.value)).toEqual([
+      'gemini-4-neon',
+      'gemini-pro-orchestrator-neon',
+    ]);
+    const effort = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+    const mode = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+    const permission = execution.getByRole<HTMLSelectElement>('combobox', {
+      name: 'Permission level',
+    });
+    expect(Array.from(mode.options, (option) => option.textContent)).toEqual(['Inherited/default']);
+    expect([effort.value, mode.value, permission.value]).toEqual(['', '', '']);
+    await user.selectOptions(effort, 'xhigh');
+    await user.selectOptions(permission, 'Automatically approve edits');
+    await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+    await screen.findByText('Command succeeded');
+    expect(commands[0].kind === 'configure' && commands[0].payload.execution).toEqual({
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
+      mode: null,
+      permissionLevel: 'auto-accept-edits',
+    });
+  }
+);
+
+it('marks an unavailable saved Antigravity provider in Settings', componentTests, async () => {
+  await openExecutionSettings({
+    execution: {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'high',
+      mode: null,
+      permissionLevel: 'full-access',
+    },
+    executionCatalog: {
+      providers: [
+        {
+          id: 'codex',
+          models: [{ id: 'gpt-6.1-sol', efforts: [], modes: [] }],
+          permissionLevels: ['auto'],
+        },
+      ],
+    },
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  const provider = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Provider' });
+  expect(provider.selectedOptions[0].textContent).toBe('Antigravity (unavailable)');
+});
+
 it('keeps scheduling editable when execution choices are unavailable', componentTests, async () => {
   const { user, commands } = await openExecutionSettings({
     execution: { model: 'saved-model', effort: 'high', mode: 'fast', permissionLevel: 'auto' },

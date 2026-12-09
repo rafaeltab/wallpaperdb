@@ -132,3 +132,34 @@ it(
     ).toBeDefined();
   }
 );
+
+it('shows Antigravity captured and reported execution without ultracode', componentTests, () => {
+  render(
+    <ExecutionSummary
+      settings={{
+        provider: 'antigravity',
+        model: 'gemini-4-neon',
+        effort: 'xhigh',
+        mode: null,
+        permissionLevel: 'full-access',
+      }}
+      observed={{
+        provider: 'antigravity',
+        model: 'gemini-4-neon',
+        effort: 'xhigh',
+        serviceTier: null,
+        permissionLevel: 'full-access',
+      }}
+    />
+  );
+  expect(
+    screen.getByText(
+      'Captured provider: Antigravity. Model: gemini-4-neon. Effort: xhigh. Mode: Inherited/default. Permission level: Full access without approvals.'
+    )
+  ).toBeDefined();
+  expect(
+    screen.getByText(
+      'Observed provider: Antigravity. Model: gemini-4-neon. Effort: xhigh. Mode: Inherited/default (effective value unknown). Permission level: full-access.'
+    )
+  ).toBeDefined();
+});

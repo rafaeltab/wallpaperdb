@@ -15,9 +15,6 @@
         "noAssignInExpressions": "off",
         "noArrayIndexKey": "warn"
       },
-      "style": {
-        "noNonNullAssertion": "off"
-      },
       "correctness": {
         "useExhaustiveDependencies": "off"
       },

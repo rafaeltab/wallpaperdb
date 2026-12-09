@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { childEnvironment } from '../../platform/index.js';
 import { cliDiagnostic, type RequestDiagnostic } from './request-diagnostics.js';
 
 export interface RateResponse {
@@ -51,7 +52,7 @@ export function requestProcess(project: string, args: readonly string[], signal:
       failure: string | undefined;
     const child = spawn('gh', [...args], {
       cwd: project,
-      env: { ...process.env, GH_DEBUG: 'api' },
+      env: childEnvironment({ GH_DEBUG: 'api' }),
       stdio: ['ignore', 'pipe', 'pipe'],
       signal,
       killSignal: 'SIGKILL',

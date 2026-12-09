@@ -65,7 +65,7 @@ function isolatedRepository() {
 	for (const workspace of workspaces) {
 		const target = join(directory, workspace);
 		mkdirSync(target, { recursive: true });
-		for (const file of ["package.json", "biome.json"])
+		for (const file of ["package.json", "biome.json", "turbo.json"])
 			if (existsSync(join(repository, workspace, file)))
 				copyFileSync(join(repository, workspace, file), join(target, file));
 		if (existsSync(join(repository, workspace, "node_modules")))
@@ -601,6 +601,77 @@ test(
 			}
 			const result = makeLint(directory, "root");
 			expect(result.status, result.output).toBe(0);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
+	"workspace lint enforces non-null assertion and process.env boundaries and invalidates Turbo cache on biome.json edits",
+	serviceCompositionTests,
+	() => {
+		const directory = isolatedRepository();
+		try {
+			const assetCapability = join(
+				directory,
+				"apps/asset/src/capabilities/probe/handler.ts",
+			);
+			const assetConfig = join(directory, "apps/asset/src/config.ts");
+			const assetTest = join(directory, "apps/asset/test/probe.ts");
+			mkdirSync(dirname(assetCapability), { recursive: true });
+			mkdirSync(dirname(assetTest), { recursive: true });
+			writeFileSync(
+				assetCapability,
+				"export function readValue(value?: string) {\n  if (value === undefined) return '';\n  return value;\n}\n",
+			);
+			writeFileSync(
+				assetConfig,
+				"export function loadPort() {\n  return process.env.PORT ?? '3000';\n}\n",
+			);
+			writeFileSync(
+				assetTest,
+				"export function probe(value?: string) {\n  return process.env.PROBE ?? value!;\n}\n",
+			);
+			const cleanAsset = makeLint(directory, "asset", false);
+			expect(cleanAsset.status, cleanAsset.output).toBe(0);
+
+			writeFileSync(
+				assetCapability,
+				"export function bad(value?: string) {\n  return process.env.SECRET ?? value!;\n}\n",
+			);
+			const rejectedAsset = makeLint(directory, "asset", false);
+			expect(rejectedAsset.status, rejectedAsset.output).not.toBe(0);
+			expect(rejectedAsset.output).toMatch(/lint\/style\/noNonNullAssertion/);
+			expect(rejectedAsset.output).toMatch(/lint\/style\/noProcessEnv/);
+
+			const rootBiomePath = join(directory, "biome.json");
+			const originalBiome = readFileSync(rootBiomePath, "utf8");
+			const relaxedBiome = JSON.parse(originalBiome);
+			relaxedBiome.linter.rules.style.noProcessEnv = "off";
+			writeFileSync(rootBiomePath, JSON.stringify(relaxedBiome, null, 2));
+
+			for (const workspace of ["gateway", "ingestor"] as const) {
+				const probe = join(
+					directory,
+					`apps/${workspace}/src/capabilities/probe/cache.ts`,
+				);
+				mkdirSync(dirname(probe), { recursive: true });
+				writeFileSync(probe, "export const value = process.env.CACHE_PROBE;\n");
+				const first = makeLint(directory, workspace, false);
+				expect(first.status, first.output).toBe(0);
+				const cached = makeLint(directory, workspace, false);
+				expect(cached.status, cached.output).toBe(0);
+				expect(cached.output).toMatch(/cache hit/);
+			}
+
+			writeFileSync(rootBiomePath, originalBiome);
+
+			for (const workspace of ["gateway", "ingestor"] as const) {
+				const invalidated = makeLint(directory, workspace, false);
+				expect(invalidated.status, invalidated.output).not.toBe(0);
+				expect(invalidated.output).toMatch(/lint\/style\/noProcessEnv/);
+			}
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}

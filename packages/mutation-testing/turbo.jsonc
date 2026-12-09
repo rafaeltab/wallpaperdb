@@ -6,10 +6,6 @@
 		"build": {
 			"extends": false,
 			"inputs": ["package.json"]
-		},
-		"test:unit": {
-			"dependsOn": ["^build"],
-			"outputs": ["coverage/unit/**"]
 		}
 	}
 }

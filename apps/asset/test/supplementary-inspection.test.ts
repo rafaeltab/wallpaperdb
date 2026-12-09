@@ -196,21 +196,44 @@ describe('native supplementary inspection', drivenAdapterIntegrationTests, () =>
   it('keeps HDR and gain-map signalled characteristics unknown', async () => {
     const r = runtime();
     try {
+      const pngWithCicp = (base: Buffer, cicp: readonly [number, number, number, number]) => {
+        const body = Buffer.from(cicp);
+        const chunk = Buffer.concat([Buffer.from([0, 0, 0, 4]), Buffer.from('cICP'), body]);
+        const crc = Buffer.alloc(4);
+        crc.writeInt32BE(zlibCrc(Buffer.concat([Buffer.from('cICP'), body])));
+        return Buffer.concat([base.subarray(0, 33), chunk, crc, base.subarray(33)]);
+      };
       const png = await sharp({
         create: { width: 8, height: 8, channels: 3, background: '#000000' },
       })
         .png()
         .toBuffer();
-      const chunk = Buffer.concat([
-        Buffer.from([0, 0, 0, 4]),
-        Buffer.from('cICP'),
-        Buffer.from([9, 16, 0, 1]),
-      ]);
-      const crc = Buffer.alloc(4);
-      crc.writeInt32BE(zlibCrc(Buffer.concat([Buffer.from('cICP'), Buffer.from([9, 16, 0, 1])])));
-      const pq = Buffer.concat([png.subarray(0, 33), chunk, crc, png.subarray(33)]);
+      const pq = pngWithCicp(png, [9, 16, 0, 1]);
       expect(await inspect(r, await work('pq-png', pq, 'image/png'))).toMatchObject({
         facts: { range: null, gamut: 'rec2020', depth: { kind: 'single', bits: 8 } },
+      });
+      // PNG cICP primaries take precedence over embedded iCCP and never fall back when unknown.
+      const p3IccPng = await sharp({
+        create: { width: 8, height: 8, channels: 3, background: '#000000' },
+      })
+        .withIccProfile('p3')
+        .png()
+        .toBuffer();
+      expect(
+        await inspect(
+          r,
+          await work('cicp-overrides-iccp', pngWithCicp(p3IccPng, [9, 16, 0, 1]), 'image/png')
+        )
+      ).toMatchObject({
+        facts: { range: null, gamut: 'rec2020', depth: { kind: 'single', bits: 8 } },
+      });
+      expect(
+        await inspect(
+          r,
+          await work('cicp-unknown-no-fallback', pngWithCicp(p3IccPng, [2, 13, 0, 1]), 'image/png')
+        )
+      ).toMatchObject({
+        facts: { range: 'sdr', gamut: null, depth: { kind: 'single', bits: 8 } },
       });
       const jpeg = await sharp({
         create: { width: 8, height: 8, channels: 3, background: '#000000' },

@@ -34,12 +34,20 @@ const directory = fileURLToPath(
 );
 const pluginDirectory = join(directory, "cli-plugins");
 mkdirSync(pluginDirectory, { recursive: true, mode: 0o700 });
+function errorCode(caught: unknown) {
+	return typeof caught === "object" &&
+		caught !== null &&
+		"code" in caught &&
+		typeof caught.code === "string"
+		? caught.code
+		: undefined;
+}
+
 function link(target: string, path: string) {
 	try {
 		symlinkSync(target, path);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		if (errorCode(caught) !== "EEXIST") throw caught;
 	}
 }
 for (const [name, path] of plugins) link(path, join(pluginDirectory, name));
@@ -59,7 +67,6 @@ try {
 		mode: 0o600,
 	});
 } catch (caught) {
-	const error = caught as NodeJS.ErrnoException & { status?: number };
-	if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	if (errorCode(caught) !== "EEXIST") throw caught;
 }
 console.log(directory);

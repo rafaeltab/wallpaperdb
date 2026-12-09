@@ -244,9 +244,9 @@ function releaseSlotFile(slotFilePath: string) {
 		unlinkSync(slotFilePath);
 		console.log(`  Slot file released: ${slotFilePath}`);
 	} catch (caught) {
-		const err = caught as NodeJS.ErrnoException & { status?: number };
+		const message = caught instanceof Error ? caught.message : String(caught);
 		console.warn(
-			`  Warning: Could not delete slot file ${slotFilePath}: ${err.message}`,
+			`  Warning: Could not delete slot file ${slotFilePath}: ${message}`,
 		);
 	}
 }

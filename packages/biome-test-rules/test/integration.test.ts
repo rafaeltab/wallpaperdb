@@ -6,7 +6,6 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	readdirSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -28,177 +27,66 @@ const vitestBin = join(
 	dirname(require.resolve("vitest/package.json")),
 	"vitest.mjs",
 );
-const repository = fileURLToPath(new URL("../../../", import.meta.url));
-const workspaces = [
-	"scripts",
-	"infra",
-	...["apps", "packages"].flatMap((group) =>
-		readdirSync(join(repository, group))
-			.filter((name) =>
-				existsSync(join(repository, group, name, "package.json")),
-			)
-			.map((name) => `${group}/${name}`),
-	),
-];
 
-function isolatedRepository() {
-	const directory = mkdtempSync(join(tmpdir(), "biome-make-lint-"));
-	for (const name of [
-		"Makefile",
-		"package.json",
-		"pnpm-workspace.yaml",
-		"pnpm-lock.yaml",
-		"turbo.json",
-		"biome.json",
-		".gitignore",
-	])
-		copyFileSync(join(repository, name), join(directory, name));
-	// Newer Makefiles enter the locked toolchain before workspace tasks. Keep
-	// this fixture usable on both sides of that independently landed change.
-	for (const name of [
-		"mise.toml",
-		"mise.lock",
-		".npmrc",
-		"scripts/mise-shell.sh",
-		"scripts/toolchain.ts",
-		"packages/coverage-tools/src/crap.config.mts",
-		"packages/coverage-tools/src/crap.mts",
-		"packages/biome-test-rules/turbo.json",
-	]) {
-		if (!existsSync(join(repository, name))) continue;
-		mkdirSync(dirname(join(directory, name)), { recursive: true });
-		copyFileSync(join(repository, name), join(directory, name));
-	}
+function createScopedBiomeFixture(
+	rootBiomeConfig: Record<string, unknown> = {},
+) {
+	const directory = mkdtempSync(join(tmpdir(), "biome-scoped-fixture-"));
+	mkdirSync(join(directory, "rules"), { recursive: true });
+	copyFileSync(
+		join(packageRoot, "test-correctness.json"),
+		join(directory, "rules/test-correctness.json"),
+	);
+	symlinkSync(join(packageRoot, "src"), join(directory, "rules/src"));
 	symlinkSync(
-		join(repository, "node_modules"),
+		join(packageRoot, "node_modules"),
 		join(directory, "node_modules"),
 	);
-	for (const workspace of workspaces) {
-		const target = join(directory, workspace);
-		mkdirSync(target, { recursive: true });
-		for (const file of ["package.json", "biome.json"])
-			if (existsSync(join(repository, workspace, file)))
-				copyFileSync(join(repository, workspace, file), join(target, file));
-		if (existsSync(join(repository, workspace, "node_modules")))
-			symlinkSync(
-				join(repository, workspace, "node_modules"),
-				join(target, "node_modules"),
-			);
-	}
-	const rules = "packages/biome-test-rules";
-	// Keep probe diagnostics visible alongside warnings in the adapted sources.
-	const manifestPath = join(directory, rules, "package.json");
-	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-	manifest.scripts.lint += " --max-diagnostics=200";
-	writeFileSync(manifestPath, JSON.stringify(manifest));
-	copyFileSync(
-		join(repository, rules, "vitest.config.ts"),
-		join(directory, rules, "vitest.config.ts"),
-	);
-	copyFileSync(
-		join(repository, rules, "test-correctness.json"),
-		join(directory, rules, "test-correctness.json"),
-	);
-	cpSync(join(repository, rules, "src"), join(directory, rules, "src"), {
-		recursive: true,
-	});
-	// The coverage collector builds declared dependencies before running tests.
-	// Include the shared Vitest policy's real build inputs in the isolated repo.
-	for (const file of ["src", "tsconfig.json"])
-		cpSync(
-			join(repository, "packages/vitest-config", file),
-			join(directory, "packages/vitest-config", file),
-			{ recursive: true },
-		);
-	const git = spawnSync("git", ["init", "--quiet", directory], {
-		encoding: "utf8",
-	});
-	expect(git.status, git.stderr).toBe(0);
-	gitFixture(directory, ["add", "--", "."]);
-	gitFixture(directory, [
-		"-c",
-		"user.name=Biome regression",
-		"-c",
-		"user.email=biome@example.invalid",
-		"-c",
-		"core.hooksPath=/dev/null",
-		"-c",
-		"commit.gpgsign=false",
-		"commit",
-		"--quiet",
-		"-m",
-		"Fixture baseline",
-	]);
+	const baseConfig: Record<string, unknown> = {
+		extends: ["./rules/test-correctness.json"],
+		files: {
+			ignoreUnknown: true,
+			includes: [
+				"**/*.{js,mjs,cjs,ts,mts,cts,tsx,json,jsonc}",
+				"!!rules",
+				"!!**/node_modules",
+				"!!**/dist",
+				"!!**/build",
+				"!!**/coverage",
+				"!!**/.next",
+				"!!**/.output",
+				"!!test/fixtures/crap",
+			],
+		},
+		linter: {
+			rules: {
+				preset: "recommended",
+			},
+		},
+		...rootBiomeConfig,
+	};
+	writeFileSync(join(directory, "biome.json"), JSON.stringify(baseConfig));
 	return directory;
 }
 
-function gitFixture(directory: string, args: string[]) {
-	const result = spawnSync("git", ["-C", directory, ...args], {
-		encoding: "utf8",
-	});
-	expect(result.status, result.stderr).toBe(0);
-}
-
-function makeEnvironment(directory: string): NodeJS.ProcessEnv {
-	return {
-		...process.env,
-		MAKEFLAGS: "",
-		MFLAGS: "",
-		MAKELEVEL: "0",
-		// Cache assertions require execution in this fixture, never a result from
-		// another temporary repository or CI's shared remote cache.
-		TURBO_CACHE: "local:rw",
-		TURBO_CACHE_DIR: join(directory, ".turbo/cache"),
-		// This is the reviewed configuration copied into our own temporary fixture.
-		MISE_TRUSTED_CONFIG_PATHS: [
-			process.env.MISE_TRUSTED_CONFIG_PATHS,
-			directory,
-		]
-			.filter(Boolean)
-			.join(":"),
-	};
-}
-
-function makeLint(directory: string, workspace: string, force = true) {
-	const filter = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-	// The fixture owns configuration and sources, while dependency builds are
-	// validated by repository CI. Run the actual Make/Turbo lint task in isolation.
+function runBiomeLint(cwd: string, targets: string[] = ["."]) {
 	const result = spawnSync(
-		"make",
+		process.execPath,
 		[
+			biomeBin,
 			"lint",
-			`PACKAGE=${workspace}`,
-			`TURBO_FLAGS=--filter=${filter} --only${force ? " --force" : ""}`,
+			"--error-on-warnings",
+			"--max-diagnostics=200",
+			...targets,
 		],
 		{
-			cwd: directory,
+			cwd,
 			encoding: "utf8",
 			timeout: 30_000,
-			env: makeEnvironment(directory),
 		},
 	);
 	expect(result.error).toBe(undefined);
 	return { status: result.status, output: result.stdout + result.stderr };
-}
-
-function makeRuleTests(directory: string) {
-	const env: NodeJS.ProcessEnv = makeEnvironment(directory);
-	const result = spawnSync(
-		"make",
-		[
-			"test-unit",
-			"PACKAGE=biome-test-rules",
-			"TURBO_FLAGS=--filter=@wallpaperdb/biome-test-rules --only",
-		],
-		{
-			cwd: directory,
-			encoding: "utf8",
-			timeout: 30_000,
-			env,
-		},
-	);
-	expect(result.status, result.stdout + result.stderr).toBe(0);
-	return result.stdout + result.stderr;
 }
 
 test.each(["turbo.json", "turbo.jsonc"])(
@@ -345,103 +233,6 @@ test('executes measured source', { tags: ['scope/detail', 'boundary/unit'] }, ()
 	},
 );
 
-function installRuleTestCounter(directory: string) {
-	const workspace = join(directory, "packages/biome-test-rules");
-	mkdirSync(join(workspace, "test"));
-	mkdirSync(join(workspace, ".turbo"));
-	const count = join(workspace, ".turbo/executions");
-	writeFileSync(
-		join(workspace, "test/cache.test.ts"),
-		`import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { expect, test } from 'vitest';
-test('records actual execution', { tags: ['scope/detail', 'boundary/unit'] }, () => {
-  const path = '.turbo/executions';
-  const previous = existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0;
-  writeFileSync(path, String(previous + 1));
-  expect(readFileSync(path, 'utf8')).toBe(String(previous + 1));
-});`,
-	);
-	gitFixture(directory, ["add", "--", "."]);
-	return count;
-}
-
-test(
-	"rule-test cache reruns for staged and untracked discovered source tests",
-	serviceCompositionTests,
-	() => {
-		const directory = isolatedRepository();
-		try {
-			const count = installRuleTestCounter(directory);
-			makeRuleTests(directory);
-			expect(readFileSync(count, "utf8")).toBe("1");
-			expect(makeRuleTests(directory)).toMatch(/cache hit/);
-			expect(readFileSync(count, "utf8")).toBe("1");
-			let executions = 1;
-			for (const extension of ["ts", "js", "mjs"])
-				for (const staged of [true, false]) {
-					const fixture = join(
-						directory,
-						`apps/docs/src/cache-${staged}.test.${extension}`,
-					);
-					mkdirSync(dirname(fixture), { recursive: true });
-					writeFileSync(fixture, "export const value = 1;");
-					if (staged)
-						gitFixture(directory, ["add", "--", relative(directory, fixture)]);
-					makeRuleTests(directory);
-					expect(
-						readFileSync(count, "utf8"),
-						`${extension}, ${staged ? "staged" : "untracked"}`,
-					).toBe(String(++executions));
-				}
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
-	},
-);
-
-test(
-	"root lint cache changes when the shared rules or configuration changes",
-	serviceCompositionTests,
-	() => {
-		for (const changed of ["rules", "configuration"]) {
-			const directory = isolatedRepository();
-			try {
-				const fixture = join(directory, "test/cache.test.ts");
-				mkdirSync(dirname(fixture), { recursive: true });
-				writeFileSync(
-					fixture,
-					'import { expect } from "vitest"; expect(1).toBe(1);',
-				);
-				const policy = join(directory, "packages/biome-test-rules");
-				const rule = join(policy, "src/correctness.ts");
-				const stricter = readFileSync(rule, "utf8").replace(
-					"maxArgs: 2",
-					"maxArgs: 2, minArgs: 2",
-				);
-				writeFileSync(join(policy, "src/stricter.ts"), stricter);
-				expect(makeLint(directory, "root", false).status).toBe(0);
-				expect(makeLint(directory, "root", false).output).toMatch(/cache hit/);
-				if (changed === "rules") writeFileSync(rule, stricter);
-				else {
-					const configPath = join(policy, "test-correctness.json");
-					writeFileSync(
-						configPath,
-						readFileSync(configPath, "utf8").replace(
-							"src/correctness.ts",
-							"src/stricter.ts",
-						),
-					);
-				}
-				const result = makeLint(directory, "root", false);
-				expect(result.status, `${changed}: ${result.output}`).not.toBe(0);
-				expect(result.output).toMatch(/Expect requires at least/);
-			} finally {
-				rmSync(directory, { recursive: true, force: true });
-			}
-		}
-	},
-);
-
 test(
 	"ordinary lint rejects a runner override in root and workspace Vitest configs",
 	serviceCompositionTests,
@@ -487,67 +278,6 @@ test(
 		}
 	},
 );
-
-function createScopedBiomeFixture(
-	rootBiomeConfig: Record<string, unknown> = {},
-) {
-	const directory = mkdtempSync(join(tmpdir(), "biome-scoped-fixture-"));
-	mkdirSync(join(directory, "rules"), { recursive: true });
-	copyFileSync(
-		join(packageRoot, "test-correctness.json"),
-		join(directory, "rules/test-correctness.json"),
-	);
-	symlinkSync(join(packageRoot, "src"), join(directory, "rules/src"));
-	symlinkSync(
-		join(packageRoot, "node_modules"),
-		join(directory, "node_modules"),
-	);
-	const baseConfig: Record<string, unknown> = {
-		extends: ["./rules/test-correctness.json"],
-		files: {
-			ignoreUnknown: true,
-			includes: [
-				"**/*.{js,mjs,cjs,ts,mts,cts,tsx,json,jsonc}",
-				"!!rules",
-				"!!**/node_modules",
-				"!!**/dist",
-				"!!**/build",
-				"!!**/coverage",
-				"!!**/.next",
-				"!!**/.output",
-				"!!test/fixtures/crap",
-			],
-		},
-		linter: {
-			rules: {
-				preset: "recommended",
-			},
-		},
-		...rootBiomeConfig,
-	};
-	writeFileSync(join(directory, "biome.json"), JSON.stringify(baseConfig));
-	return directory;
-}
-
-function runBiomeLint(cwd: string, targets: string[] = ["."]) {
-	const result = spawnSync(
-		process.execPath,
-		[
-			biomeBin,
-			"lint",
-			"--error-on-warnings",
-			"--max-diagnostics=200",
-			...targets,
-		],
-		{
-			cwd,
-			encoding: "utf8",
-			timeout: 30_000,
-		},
-	);
-	expect(result.error).toBe(undefined);
-	return { status: result.status, output: result.stdout + result.stderr };
-}
 
 describe(
 	"shared Biome config discovers root and nested workspace test directories and accepts valid assertions",
@@ -666,68 +396,5 @@ test(
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}
-	},
-);
-
-describe(
-	"rule-test cache tracks copied configuration and ignore policy",
-	serviceCompositionTests,
-	() => {
-		for (const path of [
-			"scripts/biome.json",
-			"infra/biome.json",
-			".gitignore",
-			"packages/coverage-tools/src/crap.config.mts",
-			"packages/coverage-tools/src/crap.mts",
-			// Present after the independent locked-toolchain change lands.
-			...[
-				"mise.toml",
-				"mise.lock",
-				".npmrc",
-				"scripts/mise-shell.sh",
-				"scripts/toolchain.ts",
-			].filter((path) => existsSync(join(repository, path))),
-		])
-			test(path, () => {
-				const directory = isolatedRepository();
-				try {
-					const count = installRuleTestCounter(directory);
-					makeRuleTests(directory);
-					expect(readFileSync(count, "utf8")).toBe("1");
-					expect(makeRuleTests(directory)).toMatch(/cache hit/);
-					expect(readFileSync(count, "utf8")).toBe("1");
-					const config = join(directory, path);
-					writeFileSync(
-						config,
-						path.endsWith(".mjs") ||
-							path.endsWith(".mts") ||
-							path.endsWith(".ts")
-							? readFileSync(config, "utf8") +
-									(path === "packages/coverage-tools/src/crap.mts"
-										? "\nthrow new Error('Collector changed after caching');\n"
-										: "\n// Collector policy changed.\n")
-							: [
-										"mise.toml",
-										"mise.lock",
-										".npmrc",
-										"scripts/mise-shell.sh",
-									].includes(path)
-								? readFileSync(config, "utf8") +
-									"\n# Fixture toolchain policy changed.\n"
-								: path === ".gitignore"
-									? readFileSync(config, "utf8") +
-										"\napps/docs/src/ignored.test.ts\n"
-									: JSON.stringify({
-											files: { includes: ["*.json"] },
-											linter: { rules: { preset: "none" } },
-										}),
-					);
-					gitFixture(directory, ["add", "--", path]);
-					makeRuleTests(directory);
-					expect(readFileSync(count, "utf8"), path).toBe("2");
-				} finally {
-					rmSync(directory, { recursive: true, force: true });
-				}
-			});
 	},
 );

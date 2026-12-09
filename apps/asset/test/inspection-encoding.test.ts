@@ -120,7 +120,7 @@ describe('container encoding signals', functionalDetailTests, () => {
     expect(encodingSignals('png', withPngChunk(png8, 'mDCV', Buffer.alloc(24))).hdr).toBe(true);
   });
 
-  it('reads JPEG precision and gain-map signalling', async () => {
+  it('reads JPEG gain-map signalling across APP1, APP2, extended XMP and inter-scan markers', async () => {
     const jpeg = await image().jpeg().toBuffer();
     expect(encodingSignals('jpg', jpeg)).toEqual({ bits: 8, hdr: false, gainMap: false });
     const exifWithHdrgmText = withJpegSegment(
@@ -182,6 +182,27 @@ describe('container encoding signals', functionalDetailTests, () => {
       extSegment(0, extendedBody.subarray(0, splitAt))
     );
     expect(encodingSignals('jpg', incompleteExtendedXmp).gainMap).toBe(false);
+    // Progressive JPEGs can place APP1/APP2 segments between scans after the first SOS (0xDA).
+    const eoi = jpeg.subarray(jpeg.length - 2);
+    const interScanApp2 = Buffer.from('urn:iso:std:iso:ts:21496:-1\0payload');
+    const app2Header = Buffer.from([0xff, 0xe2, 0, 0]);
+    app2Header.writeUInt16BE(interScanApp2.length + 2, 2);
+    const progressiveInterScan = Buffer.concat([
+      jpeg.subarray(0, jpeg.length - 2),
+      Buffer.from([0xff, 0x00]),
+      app2Header,
+      interScanApp2,
+      eoi,
+    ]);
+    expect(encodingSignals('jpg', progressiveInterScan)).toEqual({
+      bits: 8,
+      hdr: false,
+      gainMap: true,
+    });
+  });
+
+  it('handles JPEG marker fill bytes, standalone markers and truncated segments', async () => {
+    const jpeg = await image().jpeg().toBuffer();
     // ITU-T T.81 allows 0xFF marker fill bytes and standalone markers (TEM/RSTn) before SOF.
     const padded = Buffer.concat([
       jpeg.subarray(0, 2),
@@ -200,6 +221,19 @@ describe('container encoding signals', functionalDetailTests, () => {
       gainMap: false,
     });
     expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toEqual({
+      bits: null,
+      hdr: false,
+      gainMap: false,
+    });
+    // A truncated SOF0 claiming 17 bytes with only 1 payload byte must not be trusted.
+    expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08]))).toEqual(
+      {
+        bits: null,
+        hdr: false,
+        gainMap: false,
+      }
+    );
+    expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff, 0xd8]))).toEqual({
       bits: null,
       hdr: false,
       gainMap: false,

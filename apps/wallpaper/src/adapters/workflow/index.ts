@@ -1,7 +1,7 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { WallpaperPublishedSchema } from '@wallpaperdb/events/schemas';
 import { randomUUID, createHash } from 'node:crypto';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import { and, eq, lte, or, sql, isNull, ne } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -29,6 +29,9 @@ interface Options {
   readonly retryDelayMs: number;
   readonly leaseMs: number;
 }
+class WorkflowPersistenceError extends Data.TaggedError('WorkflowPersistenceError')<{
+  readonly message: string;
+}> {}
 class WorkflowDecisionDefect {
   constructor(readonly cause: unknown) {}
 }
@@ -84,7 +87,7 @@ export function workflowPostgresLayer(options: Options) {
             try {
               if (signal.aborted) {
                 abort();
-                throw new Error('Wallpaper operation cancelled');
+                throw new WorkflowPersistenceError({ message: 'Wallpaper operation cancelled' });
               }
               const result = await run(drizzle(client));
               if (connectionFailure) throw connectionFailure;
@@ -164,7 +167,7 @@ export function workflowPostgresLayer(options: Options) {
         if (current?.attentionRequired) wallpaper.attentionRequired = true;
         if (registration) {
           if (!current || wallpaper.id !== current.id)
-            throw new Error('Invalid Source registration target');
+            throw new WorkflowPersistenceError({ message: 'Invalid Source registration target' });
           await tx
             .insert(sourceIntents)
             .values({
@@ -295,7 +298,10 @@ export function workflowPostgresLayer(options: Options) {
                     eq(wallpaperIntents.key, key)
                   )
                 );
-              if (!rows[0]) throw new Error('Creation identity reservation missing');
+              if (!rows[0])
+                throw new WorkflowPersistenceError({
+                  message: 'Creation identity reservation missing',
+                });
               return rows[0].state;
             })
           ),

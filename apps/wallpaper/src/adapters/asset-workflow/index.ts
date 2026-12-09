@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Cause, Effect, Fiber, Layer, Ref } from 'effect';
+import { Cause, Data, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import {
   Creation,
@@ -10,6 +10,12 @@ import {
 import type { WorkflowConfig } from '../../workflow-config.js';
 import { decodeConfirmation, type Confirmation } from './translation.js';
 import { observeWorkflow } from './observation.js';
+class OperatorNotificationRejectedError extends Data.TaggedError(
+  'OperatorNotificationRejectedError'
+)<{
+  readonly message: string;
+}> {}
+
 interface Options extends WorkflowConfig {
   readonly natsUrl: string;
 }
@@ -184,7 +190,10 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
                 signal: AbortSignal.timeout(2000),
               });
               await response.body?.cancel();
-              if (!response.ok) throw new Error('Operator destination rejected notification');
+              if (!response.ok)
+                throw new OperatorNotificationRejectedError({
+                  message: 'Operator destination rejected notification',
+                });
             });
             yield* delivery.alerted(alert);
           }

@@ -126,6 +126,7 @@ it(
     const pipe = join(host.directory, 'authorization.pipe');
     execFileSync('mkfifo', [pipe]);
     // The writer lets a regression finish rather than leaving a blocked open in the test worker.
+    // biome-ignore lint/plugin/noTestSetTimeout: safety deadline unblocking FIFO pipe open if a regression hangs
     const release = setTimeout(async () => {
       const file = await open(pipe, constants.O_WRONLY | constants.O_NONBLOCK).catch(
         () => undefined

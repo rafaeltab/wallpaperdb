@@ -1,6 +1,5 @@
 import { Effect } from 'effect';
 import { readFile, writeFile } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { t3Planner } from '../src/adapters/t3/index.js';
 import { fileScheduleStore, sqliteObservations } from '../src/adapters/store/index.js';
@@ -255,12 +254,13 @@ it(
       const previewFinished = vi.fn();
       pendingPreview = preview.then(previewFinished, previewFinished);
       const waitWhilePending = async (ready: () => Promise<boolean>, failure: string) => {
-        const timeout = performance.now() + 5000;
-        while (!(await ready())) {
-          expect(previewFinished).not.toHaveBeenCalled();
-          if (performance.now() >= timeout) throw new Error(failure);
-          await delay(20);
-        }
+        await vi.waitFor(
+          async () => {
+            expect(previewFinished).not.toHaveBeenCalled();
+            expect(await ready(), failure).toBe(true);
+          },
+          { timeout: 5000, interval: 20 }
+        );
       };
       const marker = `${host.directory}/held-planner-settle`;
       await waitWhilePending(async () => {

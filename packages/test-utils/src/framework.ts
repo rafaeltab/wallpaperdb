@@ -107,7 +107,7 @@ class TesterBuilder<TTesters extends TupleOfTesters = []> {
     for (const tester of this._testers) {
       ctor = tester.addMethods(ctor);
     }
-    return ctor as any as AddMethodsType<[...TTesters]>;
+    return ctor as unknown as AddMethodsType<[...TTesters]>;
   }
 }
 

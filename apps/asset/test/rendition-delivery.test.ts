@@ -14,6 +14,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { sourcePostgresLayer, sourceStorageLayer } from '../src/adapters/sources/index.js';
 import { parseAuthority } from '../src/authority.js';
 import { Availability } from '../src/capabilities/availability/index.js';
@@ -81,7 +82,7 @@ beforeAll(async () => {
           accessKeyId: s3.options.accessKey,
           secretAccessKey: s3.options.secretKey,
           bucket: 'rendition-private',
-        })
+        }).pipe(Layer.provide(nativeWorkLayer(authority.nativeProcessing)))
       )
     )
   );

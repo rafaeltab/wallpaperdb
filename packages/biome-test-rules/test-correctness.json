@@ -18,6 +18,14 @@
 			"includes": ["**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}"]
 		},
 		{
+			"path": "./src/capability-messages.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/src/capabilities/**/*.ts",
+				"!**/src/capabilities/**/messages.ts"
+			]
+		},
+		{
 			"path": "./src/coverage-branches.ts",
 			"resolutionKind": "config",
 			"includes": [

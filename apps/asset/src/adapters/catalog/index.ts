@@ -10,7 +10,7 @@ import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { and, asc, eq, gte, lt, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import {
   availableFormat,
@@ -35,6 +35,10 @@ import {
   wallpapers,
 } from '../../db/schema.js';
 
+class CatalogPersistenceError extends Data.TaggedError('CatalogPersistenceError')<{
+  readonly message: string;
+}> {}
+
 export interface CatalogPostgresConfig {
   readonly databaseUrl: string;
   readonly assetBuckets?: {
@@ -58,7 +62,7 @@ function resolveInput(input: ProjectionInput, buckets: CatalogPostgresConfig['as
       ...input,
       wallpaper: resolveAsset(input.wallpaper, (reference) => {
         if (reference.id !== input.wallpaper.id)
-          throw new Error('Original reference identity mismatch');
+          throw new CatalogPersistenceError({ message: 'Original reference identity mismatch' });
         return resolveOriginalAsset(reference, input.wallpaper.mimeType, buckets?.wallpapers ?? '');
       }),
     };
@@ -74,7 +78,8 @@ function resolveInput(input: ProjectionInput, buckets: CatalogPostgresConfig['as
     ...input,
     asset: asset
       ? resolveAsset(asset, (reference) => {
-          if (reference.id !== asset.id) throw new Error('Picture reference identity mismatch');
+          if (reference.id !== asset.id)
+            throw new CatalogPersistenceError({ message: 'Picture reference identity mismatch' });
           return resolveProfilePictureAsset(
             reference,
             input.profile.id,
@@ -111,7 +116,7 @@ async function withConnection<A>(
   try {
     if (deadline.aborted) {
       abort();
-      throw new Error('Catalog operation cancelled');
+      throw new CatalogPersistenceError({ message: 'Catalog operation cancelled' });
     }
     return await run(drizzle(client));
   } finally {
@@ -264,7 +269,10 @@ const implementations = Layer.effectContext(
                     .from(wallpapers)
                     .where(eq(wallpapers.id, input.wallpaper.id))
                     .limit(1);
-                  if (!stored) throw new Error('Committed wallpaper is missing');
+                  if (!stored)
+                    throw new CatalogPersistenceError({
+                      message: 'Committed wallpaper is missing',
+                    });
                   output = notification({
                     ...input,
                     wallpaper: { ...stored, createdAt: stored.createdAt.toISOString() },

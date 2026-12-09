@@ -13,7 +13,7 @@ import {
 	staticMemberPropertyName,
 	unquoteStringToken,
 	unwrapExpression,
-} from "./backend-effect-scope.ts";
+} from "./ast-helpers.ts";
 
 const GLOBAL_TIMER_OBJECTS = new Set([
 	"globalThis",

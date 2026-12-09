@@ -461,17 +461,14 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
     // five-minute scheduler delay. It must not run on every one-second tick.
     // Advance scheduler time between I/O completions so the metadata turn
     // can finish and the following cycle can see its updated quota window.
-    let ticks = 0;
-    await vi.waitFor(
-      async () => {
-        if (ticks < 120) {
-          ticks++;
-          await vi.advanceTimersByTimeAsync(1000);
-        }
-        expect((await discoveries()).length).toBeGreaterThan(1);
-      },
-      { timeout: 10_000, interval: 20 }
-    );
+    for (let second = 0; second < 120 && (await discoveries()).length === 1; second++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await new Promise((resolve) =>
+        // biome-ignore lint/plugin/noTestSetTimeout: yields for real child-process I/O between explicit 1s fake-timer advances
+        setTimeout(resolve, 20)
+      );
+    }
+    expect((await discoveries()).length).toBeGreaterThan(1);
     expect(
       (await host.calls()).filter(
         (call) => call.binary === 't3' && call.args.includes('--worktree')

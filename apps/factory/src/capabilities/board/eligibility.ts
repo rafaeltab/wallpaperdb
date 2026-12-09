@@ -25,7 +25,8 @@ export function issueEligibility(issue: IssueObservation, state: ScheduleState):
       issue.evaluation.allowed ? 'allowed' : 'blocked',
       issue.evaluation.allowed
         ? ''
-        : 'Current factory policy or prerequisite verification prevents admission.'
+        : (issue.evaluation.reason ??
+            'Current factory policy or prerequisite verification prevents admission.')
     );
   if (issue.blockers.length || !issue.author)
     return decision('unknown', 'Current factory eligibility verification is unavailable.');

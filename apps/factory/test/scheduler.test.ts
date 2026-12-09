@@ -261,6 +261,9 @@ function fixture(
   let issues = [1, 2, 3, 4].map(issue);
   // Status observed by the admission-time reread, when it differs from the planning snapshot.
   let freshStatuses: Record<number, string | null> = {};
+  // Outcome of the fresh admission check; an absent entry admits.
+  let admissionChecks: Record<number, string | 'unavailable'> = {};
+  const admissionChecked: number[] = [];
   const source = {
     verify: () => Effect.sync(onVerify).pipe(Effect.as(undefined)),
     read: () =>
@@ -356,6 +359,20 @@ function fixture(
             })
           )
         ),
+      checkAdmission: (number) =>
+        Effect.suspend(() => {
+          admissionChecked.push(number);
+          const outcome = admissionChecks[number];
+          if (outcome === 'unavailable')
+            return Effect.fail(
+              new Unavailable({ operation: 'controlled-admission-check', cause: 'offline' })
+            );
+          return Effect.succeed(
+            outcome === undefined
+              ? { kind: 'admitted' as const }
+              : { kind: 'rejected' as const, reason: outcome }
+          );
+        }),
       pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
     }),
     Layer.succeed(ScheduleStore, store),
@@ -495,6 +512,10 @@ function fixture(
     setFreshStatuses: (next: Record<number, string | null>) => {
       freshStatuses = next;
     },
+    setAdmissionChecks: (next: Record<number, string | 'unavailable'>) => {
+      admissionChecks = next;
+    },
+    admissionChecked,
     run: <A>(
       f: (s: Scheduler) => Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable>
     ) => runtime.runPromise(Effect.flatMap(Scheduler, f)),
@@ -1110,6 +1131,105 @@ it.each(['In Progress', null])(
       f.setFreshStatuses({});
       await f.run((s) => s.tick(base));
       expect(f.launches).toEqual([1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'rejects a planner action at the fresh admission check without consuming an admission, then reconsiders it next cycle',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      f.setAdmissionChecks({ 1: 'Blocker #7 was added since the sync.' });
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toEqual([]);
+      expect(f.admissionChecked).toEqual([1]);
+      expect(f.snapshot().actions).toMatchObject([
+        {
+          state: 'failed',
+          reason:
+            'Fresh admission check rejected the admission: Blocker #7 was added since the sync.',
+        },
+      ]);
+      f.setAdmissionChecks({});
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([1]);
+      expect(f.snapshot().admissions.map((admission) => admission.issue)).toEqual([1]);
+      expect(f.admissionChecked).toEqual([1, 1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'never admits a planner action while the fresh admission check is unreadable',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      f.setAdmissionChecks({ 1: 'unavailable' });
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toEqual([]);
+      expect(f.snapshot().actions).toMatchObject([{ state: 'queued' }]);
+      f.setAdmissionChecks({});
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'rejects a manual start at the fresh admission check with its reason and no admission',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      f.setAdmissionChecks({ 1: 'Project status must be Planned for admission.' });
+      expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
+        kind: 'rejected',
+        reason: 'Project status must be Planned for admission.',
+      });
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toEqual([]);
+      f.setAdmissionChecks({ 1: 'unavailable' });
+      await expect(f.run((s) => s.start({ issue: 1, base, context: '' }))).rejects.toThrow();
+      expect(f.snapshot().admissions).toEqual([]);
+      f.setAdmissionChecks({});
+      expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toMatchObject({
+        kind: 'job',
+      });
+      expect(f.launches).toEqual([1]);
+      expect(f.admissionChecked).toEqual([1, 1, 1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'runs the fresh admission check only for an admission the snapshot allows',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      f.setIssues([withProjectStatus(1, 'In Progress')]);
+      expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toMatchObject({
+        kind: 'rejected',
+      });
+      expect(f.admissionChecked).toEqual([]);
     } finally {
       await f.runtime.dispose();
     }

@@ -8,7 +8,7 @@ it(
   'bounds HTTP draining and cancels held observer subscriptions while preserving external work',
   serviceCompositionTests,
   async () => {
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, manualIssues: [576] });
     const oldPath = process.env.PATH;
     const oldFixture = process.env.FACTORY_FIXTURE;
     process.env.PATH = `${host.directory}:${oldPath}`;

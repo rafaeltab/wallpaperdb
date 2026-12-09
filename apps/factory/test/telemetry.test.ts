@@ -136,7 +136,7 @@ it.each([false, true])(
   'bounds a stalled collector with blocked worker %s during cleanup without leaving exporter sockets',
   serviceCompositionTests,
   async (blockedWorker) => {
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, manualIssues: [576] });
     const prior = process.env.FACTORY_FIXTURE;
     const priorPath = process.env.PATH;
     process.env.PATH = `${host.directory}:${priorPath}`;

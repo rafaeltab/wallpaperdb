@@ -11,7 +11,7 @@ it(
   'exports actual scheduler failure while liveness succeeds, then recovers through an intentional pause and owning question',
   serviceCompositionTests,
   async () => {
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, manualIssues: [988588] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;

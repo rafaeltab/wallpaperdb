@@ -26,7 +26,13 @@ async function readTrace(path: string, files: TraceFiles) {
 }
 
 export async function protocol(
-  options: { origin?: boolean; persistentT3Reads?: boolean; traceFiles?: TraceFiles } = {}
+  options: {
+    origin?: boolean;
+    persistentT3Reads?: boolean;
+    traceFiles?: TraceFiles;
+    /** Issues the controlled WallpaperDB Project sync reports as ready, so they can be started. */
+    manualIssues?: readonly number[];
+  } = {}
 ) {
   const traceFiles = options.traceFiles ?? { readFile };
   const directory = await mkdtemp(join(tmpdir(), 'factory-protocol-'));
@@ -56,6 +62,7 @@ export async function protocol(
     directory,
     repository,
     lost: true,
+    ...(options.manualIssues ? { manualIssues: options.manualIssues } : {}),
     githubQuotaReset: Math.ceil(Date.now() / 1000) + 3600,
   };
   await writeFile(configFile, JSON.stringify(config));

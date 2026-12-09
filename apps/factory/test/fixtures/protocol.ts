@@ -127,15 +127,76 @@ export async function runProtocol(
       args[0] === 'api' && args.includes('PATCH')
         ? /^repos\/rafaeltab\/wallpaperdb\/pulls\/(\d+)$/.exec(args[1])
         : null;
+    const planningFixture = Boolean(config.planning);
+    // The Project these fixtures sync also feeds the planner. Unless a test scripts
+    // its planner, it proposes nothing and leaves the work to the test.
+    if (!planningFixture && !config.planner && (config.manualIssues?.length || config.join))
+      config.planner = { proposal: { selected: [], deferred: [] } };
+    const joinStatePath = join(config.directory, 'join-live.json');
+    const readJoinState = () =>
+      existsSync(joinStatePath) ? JSON.parse(readFileSync(joinStatePath, 'utf8')) : config.join;
+    // The join fixture's one view of a pull request, served to `pr view` and to the sync.
+    // biome-ignore lint/suspicious/noExplicitAny: controlled fixture state is free-form JSON
+    const joinPullView = (state: any, number: number, needs: (field: string) => boolean) => {
+      const git = (...values: string[]) =>
+        execFileSync('git', ['-C', config.repository, ...values], { encoding: 'utf8' }).trim();
+      const item = state.prs[String(number)];
+      const looseOrigin = config.joinLooseHeadOrigin;
+      const readHead = () =>
+        (looseOrigin && looseOrigin === join(config.directory, 'remote.git')
+          ? readLooseHead(looseOrigin, item.branch)
+          : undefined) ??
+        git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0];
+      const head =
+        needs('headRefOid') || needs('statusCheckRollup') ? (item.head ?? readHead()) : undefined;
+      const pending =
+        config.pendingChecks?.[number] === 'always' ||
+        (config.pendingChecks?.[number] === 'rewritten' &&
+          head !== state.originalHeads?.[String(number)]);
+      return {
+        number,
+        isCrossRepository: false,
+        url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
+        closingIssuesReferences: config.missingClosingLink
+          ? []
+          : [{ url: `https://github.com/rafaeltab/wallpaperdb/issues/${number - 100}` }],
+        headRefOid: head,
+        headRefName: item.branch,
+        baseRefName: item.base,
+        baseRefOid: needs('baseRefOid')
+          ? item.observeRemoteBase
+            ? git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(/\s/)[0]
+            : git('rev-parse', item.base)
+          : undefined,
+        author: item.author === undefined ? { login: 'rafaeltab' } : item.author,
+        body: item.body ?? '',
+        comments: item.comments ?? [],
+        state: item.state ?? 'OPEN',
+        isDraft: false,
+        mergeable: 'MERGEABLE',
+        statusCheckRollup: ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map(
+          (name: string) => ({
+            name,
+            status: pending ? 'IN_PROGRESS' : 'COMPLETED',
+            conclusion: pending
+              ? null
+              : head === state.originalHeads?.[String(number)] ||
+                  (state.failingCheck && state.failingCheck !== name)
+                ? 'SUCCESS'
+                : (state.newCI ?? 'SUCCESS'),
+          })
+        ),
+      };
+    };
     // Manual-operation fixtures still serve the background observation queries.
     // Reuse the project protocol without inventing discoverable admissions.
-    const observationQuery =
-      !config.planning &&
+    const syncQuery =
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
       args[1] === 'graphql' &&
       (args.join(' ').includes('projectV2(number:7)') ||
-        /[ip]\d+:(?:issue|pullRequest)\(number:/.test(args.join(' ')));
+        /[ip]\d+:(?:issue|pullRequest)\(number:|c\d+:node\(id:/.test(args.join(' ')));
+    const observationQuery = !config.planning && syncQuery;
     if (observationQuery)
       config.planning = {
         issues: [
@@ -160,6 +221,161 @@ export async function runProtocol(
           comments: [],
         })),
       };
+    // The join fixture's issues and pull requests are on the Project the sync reads.
+    if (syncQuery && config.join) {
+      const state = readJoinState();
+      const connection = (nodes: unknown[]) => ({ nodes, pageInfo: { hasNextPage: false } });
+      const pulls = Object.keys(state.prs ?? {}).flatMap((key) => {
+        let view: ReturnType<typeof joinPullView>;
+        try {
+          view = joinPullView(state, Number(key), () => true);
+        } catch {
+          // A pull request whose branches this fixture never published is not on the Project.
+          return [];
+        }
+        const conclusions = view.statusCheckRollup.map((check) => check.conclusion);
+        return [
+          {
+            __typename: 'PullRequest',
+            number: view.number,
+            url: view.url,
+            state: view.state,
+            mergeable: view.mergeable,
+            headRefOid: view.headRefOid,
+            headRefName: view.headRefName,
+            baseRefOid: view.baseRefOid,
+            baseRefName: view.baseRefName,
+            reviewDecision: null,
+            reviews: connection([]),
+            closingIssuesReferences: connection(
+              view.closingIssuesReferences.map(({ url }) => ({
+                number: Number(url.split('/').at(-1)),
+                url,
+              }))
+            ),
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: view.headRefOid,
+                    statusCheckRollup: {
+                      state: conclusions.includes(null)
+                        ? 'PENDING'
+                        : conclusions.every((conclusion) => conclusion === 'SUCCESS')
+                          ? 'SUCCESS'
+                          : 'FAILURE',
+                      contexts: connection(
+                        view.statusCheckRollup.map((check) => ({
+                          __typename: 'CheckRun',
+                          id: `${view.number}-${check.name}`,
+                          ...check,
+                        }))
+                      ),
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ];
+      });
+      const consumers = Object.keys(state.issueBodyContext ?? {}).map(Number);
+      const owners = config.missingClosingLink ? [] : pulls.map((pull) => pull.number - 100);
+      // A test that declares its own planning issues keeps them; the owners its pull
+      // requests close must still exist for the sync to hydrate.
+      const declared = new Set<number>(
+        planningFixture
+          ? config.planning.issues.map((issue: { number: number }) => issue.number)
+          : []
+      );
+      const joined = [...new Set([...(planningFixture ? [] : consumers), ...owners])].filter(
+        (number) => !declared.has(number)
+      );
+      config.planning.issues = [
+        ...config.planning.issues.filter(
+          (issue: { number: number }) => !joined.includes(issue.number)
+        ),
+        ...joined.map((number) => ({
+          number,
+          url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+          title: config.issueTitle ?? 'Controlled issue',
+          updatedAt: '2026-11-13T00:00:00Z',
+          body: state.evidence + (state.issueBodyContext?.[number] ?? ''),
+          state:
+            config.issueStates?.[number] ??
+            (state.closedIssues?.includes(number) ? 'CLOSED' : 'OPEN'),
+          author:
+            state.issueAuthors?.[number] === undefined
+              ? { login: 'rafaeltab' }
+              : state.issueAuthors[number],
+          // Only dependents wait to be admitted; the owners of published work already were.
+          labels: consumers.includes(number)
+            ? [{ id: 'ready', name: 'ready-for-agent', color: 'abcdef' }]
+            : [],
+          assignees: [],
+          comments: [],
+        })),
+      ];
+      const listed = new Set(pulls.map((pull) => pull.number));
+      config.planning.openPulls = [
+        ...(config.planning.openPulls ?? []).filter(
+          (pull: { number: number }) => !listed.has(pull.number)
+        ),
+        ...pulls,
+      ];
+    }
+    // One GitHub answers both reads: a prerequisite pull request served to `pr view`
+    // is the same open pull request the project sync collects.
+    if (config.planning && basename(process.argv[1]) === 'gh' && config.prerequisiteHeads) {
+      const declared = new Set(
+        [
+          ...(config.planning.openPulls ?? []),
+          ...Object.values(config.planning.nativePulls ?? {}).flat(),
+        ]
+          .map((pull: { number: number }) => pull.number)
+          .concat(Object.keys(config.planning.hydratedPulls ?? {}).map(Number))
+      );
+      const connection = (nodes: unknown[]) => ({ nodes, pageInfo: { hasNextPage: false } });
+      const implied = Object.entries(config.prerequisiteHeads)
+        .filter(([number, head]) => head && !declared.has(Number(number)))
+        .map(([number, head]) => ({
+          __typename: 'PullRequest',
+          number: Number(number),
+          url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
+          state: 'OPEN',
+          mergeable: 'MERGEABLE',
+          headRefOid: head,
+          headRefName: `factory/pr-${number}`,
+          baseRefOid: config.base ?? 'a'.repeat(40),
+          baseRefName: 'main',
+          reviewDecision: null,
+          reviews: connection([]),
+          closingIssuesReferences: connection([]),
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  oid: head,
+                  statusCheckRollup: {
+                    state: config.prerequisiteCI ?? 'SUCCESS',
+                    contexts: connection(
+                      ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map((name) => ({
+                        __typename: 'CheckRun',
+                        id: `${number}-${name}`,
+                        name,
+                        status: 'COMPLETED',
+                        conclusion: config.prerequisiteCI ?? 'SUCCESS',
+                      }))
+                    ),
+                  },
+                },
+              },
+            ],
+          },
+        }));
+      if (implied.length)
+        config.planning.openPulls = [...(config.planning.openPulls ?? []), ...implied];
+    }
     const stageHeld = (resource: { stage?: string; status?: string } | null) =>
       !['failed', 'interrupted', 'cancelled'].includes(
         config.overrides?.status ?? resource?.status
@@ -310,9 +526,28 @@ export async function runProtocol(
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
       args[1] === 'graphql' &&
-      args.join(' ').includes('projectV2(number:7)')
+      args
+        .join(' ')
+        .includes('number url state body author { login } labels(first:100) { nodes { name }')
     )
+      await hold('fresh-admission-check');
+    if (
+      basename(process.argv[1]) === 'gh' &&
+      args[0] === 'api' &&
+      args[1] === 'graphql' &&
+      args.join(' ').includes('projectV2(number:7)')
+    ) {
       await hold('github-observation');
+      // Planning discovers work from the sync, so its boundaries hold the project read.
+      if (planningFixture) {
+        await hold('planning-read');
+        await hold(
+          existsSync(join(config.directory, 'planner.json'))
+            ? 'planning-freshness'
+            : 'planning-discovery'
+        );
+      }
+    }
     if (basename(process.argv[1]) === 'gh' && process.env.GH_DEBUG === 'api') {
       appendFileSync(
         join(config.directory, 'github-requests.jsonl'),
@@ -1075,11 +1310,33 @@ export async function runProtocol(
       console.log(JSON.stringify({ object: { sha: config.authenticatedMain ?? sha } }));
       process.exit(0);
     }
-    if (config.join && basename(process.argv[1]) === 'gh' && !observationQuery) {
-      const statePath = join(config.directory, 'join-live.json');
-      const state = existsSync(statePath)
-        ? JSON.parse(readFileSync(statePath, 'utf8'))
-        : config.join;
+    // The sync compares stacked pull requests; the join fixture answers from its repository.
+    const comparison =
+      config.join && basename(process.argv[1]) === 'gh' && args[0] === 'api'
+        ? /\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})$/.exec(args[1] ?? '')
+        : null;
+    if (comparison) {
+      const [, base, tip] = comparison;
+      let mergeBase: string | undefined;
+      try {
+        mergeBase = execFileSync('git', ['-C', config.repository, 'merge-base', base, tip], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+      } catch {
+        // Commits this repository never fetched share no known history.
+      }
+      console.log(
+        JSON.stringify({
+          status: mergeBase === base ? 'ahead' : 'diverged',
+          merge_base_commit: { sha: mergeBase ?? base },
+        })
+      );
+      process.exit(0);
+    }
+    if (config.join && basename(process.argv[1]) === 'gh' && !syncQuery) {
+      const statePath = joinStatePath;
+      const state = readJoinState();
       const number = managedEdit
         ? Number(managedEdit[1])
         : args[0] === 'pr' && args[1] === 'list'
@@ -1209,55 +1466,9 @@ export async function runProtocol(
           ],
         ];
       else if (args[0] === 'pr' && ['view', 'list'].includes(args[1])) {
-        const item = state.prs[String(number)];
         const requested = args.includes('--json') ? flag('--json')?.split(',') : undefined;
         const needs = (field: string) => !requested || requested.includes(field);
-        const looseOrigin = config.joinLooseHeadOrigin;
-        const readHead = () =>
-          (looseOrigin && looseOrigin === join(config.directory, 'remote.git')
-            ? readLooseHead(looseOrigin, item.branch)
-            : undefined) ??
-          git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0];
-        const head =
-          needs('headRefOid') || needs('statusCheckRollup') ? (item.head ?? readHead()) : undefined;
-        const pending =
-          config.pendingChecks?.[number] === 'always' ||
-          (config.pendingChecks?.[number] === 'rewritten' &&
-            head !== state.originalHeads?.[String(number)]);
-        const pullRequest = {
-          number,
-          isCrossRepository: false,
-          url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
-          closingIssuesReferences: config.missingClosingLink
-            ? []
-            : [{ url: `https://github.com/rafaeltab/wallpaperdb/issues/${number - 100}` }],
-          headRefOid: head,
-          headRefName: item.branch,
-          baseRefName: item.base,
-          baseRefOid: needs('baseRefOid')
-            ? item.observeRemoteBase
-              ? git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(/\s/)[0]
-              : git('rev-parse', item.base)
-            : undefined,
-          author: item.author === undefined ? { login: 'rafaeltab' } : item.author,
-          body: item.body ?? '',
-          comments: item.comments ?? [],
-          state: item.state ?? 'OPEN',
-          isDraft: false,
-          mergeable: 'MERGEABLE',
-          statusCheckRollup: ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map(
-            (name: string) => ({
-              name,
-              status: pending ? 'IN_PROGRESS' : 'COMPLETED',
-              conclusion: pending
-                ? null
-                : head === state.originalHeads?.[String(number)] ||
-                    (state.failingCheck && state.failingCheck !== name)
-                  ? 'SUCCESS'
-                  : (state.newCI ?? 'SUCCESS'),
-            })
-          ),
-        };
+        const pullRequest = joinPullView(state, number, needs);
         result = requested
           ? Object.fromEntries(Object.entries(pullRequest).filter(([field]) => needs(field)))
           : pullRequest;
@@ -1359,12 +1570,6 @@ export async function runProtocol(
     const reply = (value: unknown) => console.log(JSON.stringify(value));
     if (config.planning && basename(process.argv[1]) === 'gh' && args[0] !== 'pr') {
       if (args[1] === 'list') {
-        await hold('planning-read');
-        await hold(
-          existsSync(join(config.directory, 'planner.json'))
-            ? 'planning-freshness'
-            : 'planning-discovery'
-        );
         reply(
           (
             config.planning.candidates ??
@@ -1452,6 +1657,16 @@ export async function runProtocol(
           reply([
             {
               data: {
+                ...(config.defaultBranch?.tip
+                  ? {
+                      repository: {
+                        defaultBranchRef: {
+                          name: config.defaultBranch.name ?? 'main',
+                          target: { oid: config.defaultBranch.tip },
+                        },
+                      },
+                    }
+                  : {}),
                 user: {
                   projectV2: {
                     id: 'P7',
@@ -1586,8 +1801,6 @@ export async function runProtocol(
           })),
         ]);
       else {
-        if (existsSync(join(config.directory, 'planner.json')))
-          await hold('prerequisite-verification');
         reply(
           config.planning.issues.find((i: { number: number }) => i.number === Number(args[2])) ??
             config.planning.context

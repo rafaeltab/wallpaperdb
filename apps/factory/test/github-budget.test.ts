@@ -1407,7 +1407,7 @@ it(
 );
 
 it(
-  'creates fresh shared prerequisite evidence once per metadata collection',
+  'evaluates each complete metadata collection once from its own facts',
   drivenAdapterIntegrationTests,
   async () =>
     withGithub(async (host) => {
@@ -1427,18 +1427,27 @@ it(
           openPulls: [],
         },
       });
-      let proofsRead = 0;
-      const evaluation = Effect.gen(function* () {
-        const proof = yield* Effect.cached(Effect.sync(() => ++proofsRead));
-        return (_number: number) =>
-          Effect.map(proof, (verifiedAt) => ({ allowed: true, blockersReady: true, verifiedAt }));
-      });
-      const source = githubObservations(host.repository, () => Effect.succeed([]), evaluation);
+      let evaluations = 0;
+      const source = githubObservations(
+        host.repository,
+        () => Effect.succeed([]),
+        (facts) =>
+          Effect.sync(() => {
+            const verifiedAt = ++evaluations;
+            return {
+              ...facts,
+              issues: facts.issues.map((issue) => ({
+                ...issue,
+                evaluation: { allowed: true, blockersReady: true, verifiedAt, prerequisites: [] },
+              })),
+            };
+          })
+      );
       const first = await Effect.runPromise(source.read());
       expect(first.issues.map((issue) => issue.evaluation?.verifiedAt)).toEqual([1, 1]);
       const second = await Effect.runPromise(source.read());
       expect(second.issues.map((issue) => issue.evaluation?.verifiedAt)).toEqual([2, 2]);
-      expect(proofsRead).toBe(2);
+      expect(evaluations).toBe(2);
     })
 );
 

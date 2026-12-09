@@ -54,21 +54,36 @@ const projectPage = z.object({
   }),
 });
 type ProjectPage = z.infer<typeof projectPage>;
+const defaultBranch = z.object({
+  defaultBranchRef: z.object({
+    name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/),
+    target: z.object({ oid: z.string().regex(/^[a-f0-9]{40}$/) }),
+  }),
+});
 const response = z.array(
   z.object({
-    data: z.object({ user: z.object({ projectV2: projectPage }) }),
+    data: z.object({
+      repository: defaultBranch.nullish(),
+      user: z.object({ projectV2: projectPage }),
+    }),
   })
 );
 
 function parseProjectPages(raw: unknown, previousProjectId: string | undefined) {
-  const pages = response.parse(raw).map((page) => page.data.user.projectV2);
+  const parsed = response.parse(raw);
+  const pages = parsed.map((page) => page.data.user.projectV2);
+  const branch = parsed[0]?.data.repository?.defaultBranchRef;
   const last = pages.at(-1);
   if (!last || last.items.pageInfo.hasNextPage)
     throw new Error('Incomplete project synchronization');
   const projectId = pages[0].id;
   if (previousProjectId !== undefined && previousProjectId !== projectId)
     throw new Error('Project synchronization identity changed');
-  return { projectId, pages };
+  return {
+    projectId,
+    pages,
+    defaultBranch: branch ? { name: branch.name, tip: branch.target.oid } : undefined,
+  };
 }
 
 function parseProjectMember(raw: ProjectPage['items']['nodes'][number]) {
@@ -142,6 +157,55 @@ function reusableDetail(
   return cached.fetchedAt >= settledAt ? cached : undefined;
 }
 
+/** The most issues and pull requests one batched content request names. */
+export const contentBatchSize = 20;
+
+export interface ContentRequest {
+  readonly kind: 'Issue' | 'PullRequest';
+  readonly number: number;
+  readonly fields: string;
+}
+
+/**
+ * Read up to one batch of issues and pull requests in a single uncached request.
+ * Results are keyed by `Issue/<number>` or `PullRequest/<number>`; absent content fails.
+ */
+export async function fetchContentBatch(
+  read: Read,
+  requests: readonly ContentRequest[],
+  signal?: AbortSignal
+): Promise<Map<string, unknown>> {
+  if (requests.length > contentBatchSize) throw new Error('Content batch exceeds supported bound');
+  const result = new Map<string, unknown>();
+  if (!requests.length) return result;
+  const alias = ({ kind, number }: ContentRequest) => `${kind === 'Issue' ? 'i' : 'p'}${number}`;
+  const selection = requests
+    .map(
+      (request) =>
+        `${alias(request)}:${request.kind === 'Issue' ? 'issue' : 'pullRequest'}(number:${request.number}) { ${request.fields} }`
+    )
+    .join(' ');
+  const raw = z
+    .object({ data: z.object({ repository: z.record(z.unknown()) }) })
+    .parse(
+      await read(
+        [
+          'api',
+          'graphql',
+          '-f',
+          `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { ${selection} } }`,
+        ],
+        signal
+      )
+    );
+  for (const request of requests) {
+    const value = raw.data.repository[alias(request)];
+    if (!value) throw new Error('Missing project content');
+    result.set(`${request.kind}/${request.number}`, value);
+  }
+  return result;
+}
+
 /** A private GitHub transport cache. It cannot authorize planning or execution. */
 export function projectSynchronization(options: ProjectSynchronizationOptions = {}) {
   const recordName = options.content
@@ -179,7 +243,7 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
         ? ''
         : `updated:>=${new Date(previous.checkpoint - 86_400_000).toISOString().slice(0, 10)}`;
       const filter = [typeFilter, updatedFilter].filter(Boolean).join(' ');
-      const { projectId, pages } = parseProjectPages(
+      const { projectId, pages, defaultBranch } = parseProjectPages(
         await read(
           [
             'api',
@@ -187,7 +251,7 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
             '--paginate',
             '--slurp',
             '-f',
-            `query=query($endCursor:String) { user(login:"rafaeltab") { projectV2(number:7) { id items(first:100,after:$endCursor,query:${JSON.stringify(filter)}) { nodes { id updatedAt isArchived content { __typename ${contentSelection} } } pageInfo { hasNextPage endCursor } } } } }`,
+            `query=query($endCursor:String) { repository(owner:"rafaeltab",name:"wallpaperdb") { defaultBranchRef { name target { ... on Commit { oid } } } } user(login:"rafaeltab") { projectV2(number:7) { id items(first:100,after:$endCursor,query:${JSON.stringify(filter)}) { nodes { id updatedAt isArchived content { __typename ${contentSelection} } } pageInfo { hasNextPage endCursor } } } } }`,
           ],
           signal
         ),
@@ -205,6 +269,8 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
       const { contents, pointers } = indexProjectContentsAndPruneDetails(next);
       return {
         members: contents,
+        /** The authenticated default branch read with the membership page. */
+        defaultBranch,
         hydrate: async (
           kind: 'Issue' | 'PullRequest',
           numbers: readonly number[],
@@ -219,33 +285,15 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
             if (cached) result.set(number, cached.value);
             else pending.push(number);
           }
-          const { aliasPrefix, objectField } =
-            kind === 'Issue'
-              ? { aliasPrefix: 'i', objectField: 'issue' }
-              : { aliasPrefix: 'p', objectField: 'pullRequest' };
-          for (let offset = 0; offset < pending.length; offset += 20) {
-            const batch = pending.slice(offset, offset + 20);
-            const selection = batch
-              .map(
-                (number) => `${aliasPrefix}${number}:${objectField}(number:${number}) { ${fields} }`
-              )
-              .join(' ');
-            const raw = z
-              .object({ data: z.object({ repository: z.record(z.unknown()) }) })
-              .parse(
-                await read(
-                  [
-                    'api',
-                    'graphql',
-                    '-f',
-                    `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { ${selection} } }`,
-                  ],
-                  signal
-                )
-              );
+          for (let offset = 0; offset < pending.length; offset += contentBatchSize) {
+            const batch = pending.slice(offset, offset + contentBatchSize);
+            const values = await fetchContentBatch(
+              read,
+              batch.map((number) => ({ kind, number, fields })),
+              signal
+            );
             for (const number of batch) {
-              const value = raw.data.repository[`${aliasPrefix}${number}`];
-              if (!value) throw new Error('Missing project content');
+              const value = values.get(`${kind}/${number}`);
               result.set(number, value);
               const key = `${kind}/${number}`;
               const pointer = pointers.get(key);

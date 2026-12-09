@@ -38,8 +38,11 @@
     },
     "test:e2e": {
       "extends": false,
+      "cache": true,
       "dependsOn": ["^build", "build"],
-      "cache": false
+      "inputs": ["$TURBO_DEFAULT$", "!README.md", "!GLOSSARY.md", "!OPERATIONS.md", "!docs/**"],
+      "outputs": [],
+      "env": ["FACTORY_DEMO_DIRECTORY"]
     }
   }
 }

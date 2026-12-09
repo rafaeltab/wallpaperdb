@@ -269,17 +269,8 @@ jobs:
       - name: Install factory Chromium headless shell
         run: make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium
 
-      - name: &container-test-step Run container E2E tests
-        run: |
-          if [[ -n "${CI_PERFORMANCE_CAPTURE_DIR:-}" ]]; then
-            node scripts/ci-performance/capture.ts turbo-cache "$CAPTURE_STEP_NAME" ||
-              echo '::warning title=CI performance capture::Could not record Turbo cache settings.'
-          fi
-          make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'
-        env:
-          CAPTURE_STEP_NAME: *container-test-step
-          TURBO_TOKEN: ''
-          TURBO_TEAM: ''
+      - name: Run container E2E tests
+        run: make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'
 
       - name: Finish CI performance capture
         if: always() && env.CI_PERFORMANCE_CAPTURE == 'true' && steps.checkout.outcome == 'success'
@@ -290,6 +281,5 @@ jobs:
           source-files: vitest-tests.jsonl
           docker-runtime: 'true'
           turbo-summaries: 'true'
-          turbo-cache-override-step: *container-test-step
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

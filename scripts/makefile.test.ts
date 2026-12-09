@@ -656,6 +656,135 @@ test(
 			task.resolvedTaskDefinition.cache,
 			"source hashes cannot prove that the deployed application, infrastructure, and credentials are unchanged",
 		).toBe(false);
+		const webE2eTurbo = JSON.parse(
+			readFileSync("apps/web-e2e/turbo.json", "utf8"),
+		);
+		expect(webE2eTurbo.tasks["test:e2e"].cache).toBe(false);
+		const rootTurbo = JSON.parse(readFileSync("turbo.json", "utf8"));
+		expect(rootTurbo.tasks["test:e2e"].cache).toBe(false);
+	},
+);
+
+test.each([
+	{
+		workspace: "testcontainers",
+		expectedDependencies: ["@wallpaperdb/testcontainers#build"],
+		expectedInputs: [
+			"src/containers/nats.ts",
+			"test/nats-container.test.ts",
+			"test/fixtures/start-container.ts",
+		],
+		excludedInputs: ["README.md"],
+		expectedOutputs: ["coverage/all/**"],
+	},
+	{
+		workspace: "test-utils",
+		expectedDependencies: [
+			"@wallpaperdb/test-utils#build",
+			"@wallpaperdb/testcontainers#build",
+		],
+		expectedInputs: [
+			"src/builders/PostgresTesterBuilder.ts",
+			"tests/postgres.test.ts",
+		],
+		excludedInputs: ["README.md"],
+		expectedOutputs: ["coverage/all/**"],
+	},
+	{
+		workspace: "factory",
+		expectedDependencies: [
+			"@wallpaperdb/factory#build",
+			"@wallpaperdb/core#build",
+		],
+		expectedInputs: ["src/composition/index.ts", "test/operations.test.ts"],
+		excludedInputs: ["README.md", "GLOSSARY.md", "OPERATIONS.md"],
+		expectedOutputs: [],
+	},
+])(
+	"$workspace hermetic E2E suite enables Turbo caching with accurate inputs, outputs, and build dependencies",
+	serviceCompositionTests,
+	({
+		workspace,
+		expectedDependencies,
+		expectedInputs,
+		excludedInputs,
+		expectedOutputs,
+	}) => {
+		const task = plannedTask("test-e2e", workspace, "test:e2e");
+		expect(task.resolvedTaskDefinition.cache).toBe(true);
+		expect(task.resolvedTaskDefinition.dependsOn).toEqual(
+			expect.arrayContaining(["build", "^build"]),
+		);
+		expect(task.dependencies).toEqual(
+			expect.arrayContaining(expectedDependencies),
+		);
+		expect(task.resolvedTaskDefinition.outputs).toStrictEqual(expectedOutputs);
+		for (const input of expectedInputs) {
+			expect(
+				Object.hasOwn(task.inputs, input),
+				`${input} must invalidate @wallpaperdb/${workspace}#test:e2e`,
+			).toBe(true);
+		}
+		for (const excluded of excludedInputs) {
+			expect(
+				Object.hasOwn(task.inputs, excluded),
+				`${excluded} must not invalidate @wallpaperdb/${workspace}#test:e2e`,
+			).toBe(false);
+		}
+	},
+);
+
+test(
+	"factory E2E cache key distinguishes demo video recording runs",
+	serviceCompositionTests,
+	() => {
+		const hashes = [undefined, "/tmp/factory-demo-output"].map((demoDir) => {
+			const childEnv = { ...env };
+			if (demoDir === undefined) delete childEnv.FACTORY_DEMO_DIRECTORY;
+			else childEnv.FACTORY_DEMO_DIRECTORY = demoDir;
+			const result = spawnSync(
+				"make",
+				[
+					"--no-print-directory",
+					"test-e2e",
+					"PACKAGE=factory",
+					"TURBO_FLAGS=--filter=@wallpaperdb/factory --dry=json",
+				],
+				{ encoding: "utf8", env: childEnv },
+			);
+			expect(result.status, result.stderr).toBe(0);
+			const task = JSON.parse(result.stdout).tasks.find(
+				(entry: { taskId: string }) =>
+					entry.taskId === "@wallpaperdb/factory#test:e2e",
+			);
+			expect(task).toBeTruthy();
+			return task.hash;
+		});
+		expect(hashes[0]).not.toBe(hashes[1]);
+	},
+);
+
+test(
+	"E2E workflow enables Vercel Remote Cache for container E2E while keeping browser E2E uncached",
+	serviceCompositionTests,
+	() => {
+		const source = readFileSync(".github/workflows/e2e.yml", "utf8");
+		const jobs = Object.fromEntries(
+			source
+				.split(/^ {2}(?=[\w-]+:\n)/m)
+				.slice(1)
+				.map((block) => [block.slice(0, block.indexOf(":")), block]),
+		);
+		expect(jobs.e2e).toBeTruthy();
+		expect(jobs.container_e2e).toBeTruthy();
+
+		expect(jobs.e2e).toMatch(/TURBO_TOKEN:\s*''/);
+		expect(jobs.e2e).toMatch(/TURBO_TEAM:\s*''/);
+		expect(jobs.e2e).toMatch(/turbo-cache-override-step:/);
+
+		expect(jobs.container_e2e).not.toMatch(/TURBO_TOKEN:\s*''/);
+		expect(jobs.container_e2e).not.toMatch(/TURBO_TEAM:\s*''/);
+		expect(jobs.container_e2e).not.toMatch(/turbo-cache-override-step:/);
 	},
 );
 

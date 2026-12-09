@@ -82,6 +82,29 @@
 				"!**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
 				"!**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"
 			]
+		},
+		{
+			"path": "./src/no-about-blank-problem-type.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**",
+				"!**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"
+			]
+		},
+		{
+			"path": "./src/no-test-set-timeout.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**"
+			]
 		}
 	],
 	"overrides": [

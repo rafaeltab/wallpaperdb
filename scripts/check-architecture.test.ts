@@ -17,7 +17,7 @@ function fixture(
 	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
 	const example = path.join(root, "apps/example");
 	for (const directory of [
-		"scripts",
+		"scripts/lib",
 		"packages",
 		"apps/example/src",
 		"apps/example/test",
@@ -27,6 +27,10 @@ function fixture(
 	fs.copyFileSync(
 		path.join(repository, "scripts/check-architecture.ts"),
 		path.join(root, "scripts/check-architecture.ts"),
+	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/lib/architecture-exports.ts"),
+		path.join(root, "scripts/lib/architecture-exports.ts"),
 	);
 	fs.writeFileSync(
 		path.join(example, "package.json"),
@@ -624,7 +628,7 @@ function sharedPackageFixture(
 	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
 	const pkg = path.join(root, "packages/example-capabilities");
 	for (const directory of [
-		"scripts",
+		"scripts/lib",
 		"apps/example/src",
 		"apps/example/test",
 		"packages/example-capabilities/src",
@@ -639,6 +643,10 @@ function sharedPackageFixture(
 	fs.copyFileSync(
 		path.join(repository, "scripts/check-architecture-workspaces.ts"),
 		path.join(root, "scripts/check-architecture-workspaces.ts"),
+	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/lib/architecture-exports.ts"),
+		path.join(root, "scripts/lib/architecture-exports.ts"),
 	);
 	fs.writeFileSync(
 		path.join(pkg, "package.json"),
@@ -717,11 +725,24 @@ function sharedPackageFixture(
 			expect(result.error, result.error?.message).toBe(undefined);
 			return result;
 		},
+		runWorkspaces() {
+			const result = spawnSync(
+				process.execPath,
+				[path.join(root, "scripts/check-architecture-workspaces.ts")],
+				{
+					cwd: root,
+					encoding: "utf8",
+					timeout: 30_000,
+				},
+			);
+			expect(result.error, result.error?.message).toBe(undefined);
+			return result;
+		},
 	};
 }
 
 test(
-	"architecture checks shared capability packages and rejects relative or undeclared subpath bypasses",
+	"architecture checks shared capability packages in isolation while workspace check rejects cross-workspace bypasses",
 	serviceCompositionTests,
 	(t) => {
 		const project = sharedPackageFixture(t);
@@ -739,28 +760,316 @@ test(
 		);
 		expect(project.run("packages/example-capabilities").status).toBe(0);
 		expect(project.run("apps/example").status).toBe(0);
+		expect(project.runWorkspaces().status).toBe(0);
+
+		project.write(
+			"packages/other/src/index.ts",
+			"import { normalize } from '../../../packages/example-capabilities/src/capabilities/catalogue/private.js';\nexport const leaked = normalize;\n",
+		);
+		// Package-local check remains isolated from edits in other workspaces.
+		expect(project.run("packages/example-capabilities").status).toBe(0);
+		// Workspace check catches the relative-path escape from another workspace.
+		const workspaceRelativeBypass = project.runWorkspaces();
+		expect(workspaceRelativeBypass.status).toBe(1);
+		expect(workspaceRelativeBypass.stderr).toMatch(/declared package exports/);
 
 		project.write(
 			"apps/example/src/adapters/search/index.ts",
 			"import { normalize } from '../../../../../packages/example-capabilities/src/capabilities/catalogue/private.js';\nexport const search = normalize;\n",
 		);
-		const relativeBypass = project.run("packages/example-capabilities");
-		expect(relativeBypass.status).toBe(1);
-		expect(relativeBypass.stderr).toMatch(/declared package exports/);
 		const appRelativeBypass = project.run("apps/example");
 		expect(appRelativeBypass.status).toBe(1);
 		expect(appRelativeBypass.stderr).toMatch(/declared package exports/);
 
 		project.write(
+			"packages/other/src/index.ts",
+			"import { normalize } from '@wallpaperdb/example-capabilities/src/capabilities/catalogue/private.js';\nexport const leaked = normalize;\n",
+		);
+		project.write(
 			"apps/example/src/adapters/search/index.ts",
 			"import { normalize } from '@wallpaperdb/example-capabilities/src/capabilities/catalogue/private.js';\nexport const search = normalize;\n",
 		);
-		const subpathBypass = project.run("packages/example-capabilities");
-		expect(subpathBypass.status).toBe(1);
-		expect(subpathBypass.stderr).toMatch(/undeclared subpath/);
+		const workspaceSubpathBypass = project.runWorkspaces();
+		expect(workspaceSubpathBypass.status).toBe(1);
+		expect(workspaceSubpathBypass.stderr).toMatch(/undeclared subpath/);
 		const appSubpathBypass = project.run("apps/example");
 		expect(appSubpathBypass.status).toBe(1);
 		expect(appSubpathBypass.stderr).toMatch(/undeclared subpath/);
+	},
+);
+
+test(
+	"Turbo invalidates //#architecture:workspaces when another workspace adds an illegal shared-package import while keeping package lint:architecture cached",
+	serviceCompositionTests,
+	(t) => {
+		const project = sharedPackageFixture(t);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/private.ts",
+			"export const normalize = (value: string) => value.trim();\n",
+		);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export { normalize } from './private.js';\n",
+		);
+		project.write(
+			"package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/root",
+				private: true,
+				packageManager: "pnpm@10.18.3",
+				scripts: {
+					"architecture:workspaces":
+						"node scripts/check-architecture-workspaces.ts",
+				},
+			}),
+		);
+		project.write(
+			"pnpm-workspace.yaml",
+			"packages:\n  - apps/*\n  - packages/*\n",
+		);
+		project.write(
+			"pnpm-lock.yaml",
+			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n  packages/example-capabilities: {}\n  packages/other: {}\n",
+		);
+		project.write(".gitignore", "node_modules/\n.turbo/\n");
+		const productionConfiguration = JSON.parse(
+			fs.readFileSync(path.join(repository, "turbo.json"), "utf8"),
+		);
+		const productionTasks = productionConfiguration.tasks;
+		project.write(
+			"turbo.json",
+			JSON.stringify({
+				futureFlags: productionConfiguration.futureFlags,
+				tasks: {
+					"//#architecture:workspaces":
+						productionTasks["//#architecture:workspaces"],
+					"lint:architecture": productionTasks["lint:architecture"],
+				},
+			}),
+		);
+		const packageTurbo = JSON.parse(
+			fs.readFileSync(
+				path.join(repository, "packages/factory-capabilities/turbo.json"),
+				"utf8",
+			),
+		);
+		project.write(
+			"packages/example-capabilities/turbo.json",
+			JSON.stringify({
+				extends: ["//"],
+				tasks: {
+					"lint:architecture": packageTurbo.tasks["lint:architecture"],
+				},
+			}),
+		);
+		project.write(
+			"packages/example-capabilities/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example-capabilities",
+				type: "module",
+				exports: {
+					"./catalogue": {
+						types: "./src/capabilities/catalogue/index.ts",
+						import: "./dist/src/capabilities/catalogue/index.js",
+					},
+				},
+				scripts: {
+					"lint:architecture":
+						"node ../../scripts/check-architecture.ts packages/example-capabilities",
+				},
+			}),
+		);
+		project.write(
+			"packages/other/package.json",
+			JSON.stringify({ name: "@wallpaperdb/other" }),
+		);
+		project.write("packages/other/src/index.ts", "export const ok = true;\n");
+		expect(spawnSync("git", ["init", "-q"], { cwd: project.root }).status).toBe(
+			0,
+		);
+		expect(spawnSync("git", ["add", "."], { cwd: project.root }).status).toBe(
+			0,
+		);
+		const turbo = path.join(repository, "node_modules/.bin/turbo");
+		const runTurbo = (args: string[]) =>
+			spawnSync(turbo, args, {
+				cwd: project.root,
+				encoding: "utf8",
+				timeout: 30_000,
+				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+			});
+		const firstPkg = runTurbo([
+			"run",
+			"lint:architecture",
+			"--filter=@wallpaperdb/example-capabilities",
+		]);
+		expect(firstPkg.status, firstPkg.stdout + firstPkg.stderr).toBe(0);
+		project.write("packages/other/src/index.ts", "export const ok = 2;\n");
+		const cachedPkgAfterOtherEdit = runTurbo([
+			"run",
+			"lint:architecture",
+			"--filter=@wallpaperdb/example-capabilities",
+		]);
+		expect(
+			cachedPkgAfterOtherEdit.status,
+			cachedPkgAfterOtherEdit.stdout + cachedPkgAfterOtherEdit.stderr,
+		).toBe(0);
+		expect(cachedPkgAfterOtherEdit.stdout).toMatch(/cache hit/);
+		project.write("packages/other/src/index.ts", "export const ok = true;\n");
+		const firstWorkspaces = runTurbo(["run", "//#architecture:workspaces"]);
+		// Script command in fixture uses node ../../scripts/check-architecture.ts, so normalize opt-in check
+		// by verifying only that workspaces fails on opt-in until script matches wallpaperdb-check-architecture.
+		expect(firstWorkspaces.status).toBe(1);
+		project.write(
+			"packages/example-capabilities/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example-capabilities",
+				type: "module",
+				exports: {
+					"./catalogue": {
+						types: "./src/capabilities/catalogue/index.ts",
+						import: "./dist/src/capabilities/catalogue/index.js",
+					},
+				},
+				scripts: {
+					"lint:architecture":
+						"wallpaperdb-check-architecture packages/example-capabilities",
+				},
+			}),
+		);
+		const validWorkspaces = runTurbo(["run", "//#architecture:workspaces"]);
+		expect(
+			validWorkspaces.status,
+			validWorkspaces.stdout + validWorkspaces.stderr,
+		).toBe(0);
+		const cachedWorkspaces = runTurbo(["run", "//#architecture:workspaces"]);
+		expect(
+			cachedWorkspaces.status,
+			cachedWorkspaces.stdout + cachedWorkspaces.stderr,
+		).toBe(0);
+		expect(cachedWorkspaces.stdout).toMatch(/cache hit/);
+
+		// Now another workspace adds an illegal import into the shared capability package.
+		project.write(
+			"packages/other/src/index.ts",
+			"import '@wallpaperdb/example-capabilities/src/capabilities/catalogue/private.js';\n",
+		);
+		const invalidatedWorkspaces = runTurbo([
+			"run",
+			"//#architecture:workspaces",
+		]);
+		expect(
+			invalidatedWorkspaces.status,
+			invalidatedWorkspaces.stdout + invalidatedWorkspaces.stderr,
+		).toBe(1);
+		expect(invalidatedWorkspaces.stdout + invalidatedWorkspaces.stderr).toMatch(
+			/undeclared subpath/,
+		);
+	},
+);
+
+test(
+	"architecture rejects private capability files and wildcards in shared capability package exports",
+	serviceCompositionTests,
+	(t) => {
+		const project = sharedPackageFixture(t, {
+			exports: {
+				"./catalogue": {
+					types: "./src/capabilities/catalogue/index.ts",
+					import: "./dist/src/capabilities/catalogue/index.js",
+				},
+				"./catalogue-private": {
+					types: "./src/capabilities/catalogue/private.ts",
+					import: {
+						default: "./dist/src/capabilities/catalogue/stages.js",
+					},
+				},
+				"./catalogue/*": "./src/capabilities/catalogue/*.ts",
+				"./*": "./src/*",
+			},
+		});
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/private.ts",
+			"export const normalize = (value: string) => value.trim();\n",
+		);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export { normalize } from './private.js';\n",
+		);
+		const result = project.run("packages/example-capabilities");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(/catalogue-private.*private\.ts/);
+		expect(result.stderr).toMatch(/catalogue-private.*stages\.js/);
+		expect(result.stderr).toMatch(/catalogue\/\*.*wildcards/);
+		expect(result.stderr).toMatch(/\.\/\*.*wildcards/);
+	},
+);
+
+test(
+	"architecture rejects null-restricted subpaths, supports root conditional exports, and rejects exact-directory relative imports",
+	serviceCompositionTests,
+	(t) => {
+		const restricted = sharedPackageFixture(t, {
+			exports: {
+				"./catalogue": {
+					types: "./src/capabilities/catalogue/index.ts",
+					import: "./dist/src/capabilities/catalogue/index.js",
+				},
+				"./private": null,
+			},
+		});
+		restricted.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export type Item = { id: string };\n",
+		);
+		restricted.write(
+			"apps/example/src/app.ts",
+			"import '@wallpaperdb/example-capabilities/private';\n",
+		);
+		expect(restricted.run("packages/example-capabilities").status).toBe(0);
+		const appNullRestricted = restricted.run("apps/example");
+		expect(appNullRestricted.status).toBe(1);
+		expect(appNullRestricted.stderr).toMatch(/undeclared subpath/);
+		const workspaceNullRestricted = restricted.runWorkspaces();
+		expect(workspaceNullRestricted.status).toBe(1);
+		expect(workspaceNullRestricted.stderr).toMatch(/undeclared subpath/);
+
+		// Exact-directory relative import into the shared capability package is rejected.
+		restricted.write(
+			"apps/example/src/app.ts",
+			"import '../../../packages/example-capabilities';\n",
+		);
+		const appExactDir = restricted.run("apps/example");
+		expect(appExactDir.status).toBe(1);
+		expect(appExactDir.stderr).toMatch(/declared package exports/);
+		const workspaceExactDir = restricted.runWorkspaces();
+		expect(workspaceExactDir.status).toBe(1);
+		expect(workspaceExactDir.stderr).toMatch(/declared package exports/);
+
+		// Root-level conditional exports allow bare package specifier and reject subpaths.
+		const rootConditional = sharedPackageFixture(t, {
+			exports: {
+				types: "./src/capabilities/catalogue/index.ts",
+				import: "./dist/src/capabilities/catalogue/index.js",
+			},
+		});
+		rootConditional.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export type Item = { id: string };\n",
+		);
+		rootConditional.write(
+			"apps/example/src/app.ts",
+			"import '@wallpaperdb/example-capabilities';\n",
+		);
+		expect(rootConditional.run("apps/example").status).toBe(0);
+		expect(rootConditional.runWorkspaces().status).toBe(0);
+		rootConditional.write(
+			"apps/example/src/app.ts",
+			"import '@wallpaperdb/example-capabilities/catalogue';\n",
+		);
+		const rootCondSubpath = rootConditional.run("apps/example");
+		expect(rootCondSubpath.status).toBe(1);
+		expect(rootCondSubpath.stderr).toMatch(/undeclared subpath/);
 	},
 );
 

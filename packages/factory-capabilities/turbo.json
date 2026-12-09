@@ -6,7 +6,11 @@
     },
     "lint:architecture": {
       "dependsOn": [],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/check-architecture.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/check-architecture.ts",
+        "$TURBO_ROOT$/scripts/lib/architecture-exports.ts"
+      ]
     },
     "test:unit": {
       "dependsOn": ["build", "^build"],

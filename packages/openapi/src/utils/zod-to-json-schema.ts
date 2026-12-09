@@ -40,7 +40,8 @@ export function zodToJsonSchema(
     target: target ?? "openApi3",
     $refStrategy: "none",
   });
-  return (name ? namedDefinition(result, name) : result) as JsonSchema;
+  const selected = name ? namedDefinition(result, name) : result;
+  return Object.fromEntries(Object.entries(selected));
 }
 
 function namedDefinition(result: ReturnType<typeof zodToJsonSchemaLib>, name: string) {

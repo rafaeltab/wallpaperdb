@@ -337,7 +337,7 @@ export class NatsTesterBuilder extends BaseTesterBuilder<
                   this._natsConfig?.streams.push(stream);
                   logger.debug({ stream }, 'Created NATS stream');
                 } catch (error) {
-                  if (!(error as Error).message.includes('already exists')) {
+                  if (!(error instanceof Error && error.message.includes('already exists'))) {
                     throw error;
                   }
                 }

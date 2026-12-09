@@ -98,7 +98,7 @@ export const isStringNode = (node: SyntaxNode, specifics?: string) =>
 export const getAccessorValue = (accessor: SyntaxNode) =>
 	accessor.type === AST_NODE_TYPES.Identifier
 		? accessor.name
-		: (stringValue(accessor) as string);
+		: String(stringValue(accessor));
 /**
  * Gets the value of the given `StringNode`.
  *

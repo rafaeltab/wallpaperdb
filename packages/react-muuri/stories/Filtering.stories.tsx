@@ -291,10 +291,10 @@ export const MultiSelectFilter: Story = {
           filter((item) => {
             const el = item.getElement();
             if (!el) return false;
-            const cat = el
-              .querySelector('[data-category]')
-              ?.getAttribute('data-category') as Category;
-            return newSelected.has(cat);
+            const cat = el.querySelector('[data-category]')?.getAttribute('data-category');
+            return (
+              cat !== null && cat !== undefined && Array.from(newSelected).some((s) => s === cat)
+            );
           });
         }
       };

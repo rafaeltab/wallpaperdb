@@ -50,9 +50,9 @@ function importedRegistrationName(
 	binding: Extract<NonNullable<Binding>, { type: "ImportBinding" }>["node"],
 	members: RegistrationMember[],
 ) {
-	return binding.type === "ImportNamespaceSpecifier"
-		? (members.at(-1) as string)
-		: binding.imported.name;
+	if (binding.type !== "ImportNamespaceSpecifier") return binding.imported.name;
+	const member = members.at(-1);
+	return typeof member === "string" ? member : "";
 }
 
 function optionKey(property: SyntaxNode) {

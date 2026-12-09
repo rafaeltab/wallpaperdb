@@ -2,6 +2,7 @@ import { expect, type Page, type Response, test } from "@playwright/test";
 import sharp from "sharp";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
+import { journeyTests } from "./tags.ts";
 
 test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
 
@@ -120,111 +121,119 @@ async function validator(response: Response) {
   return (await response.request().allHeaders())["if-none-match"];
 }
 
-test("A cached Asset URL revalidates to the replaced picture", async ({
-  page,
-}) => {
-  test.setTimeout(120000);
-  await withDisposableOwner(process.env, async ({ email, password }) => {
-    await page.goto("/web/sign-in");
-    await page.getByTestId("sign-in-email-input").fill(email);
-    await page.getByTestId("sign-in-password-input").fill(password);
-    await page.getByTestId("sign-in-submit-button").click();
-    await expect(page).not.toHaveURL(/\/sign-in(?:\?|$)/, { timeout: 30000 });
+test(
+  "A cached Asset URL revalidates to the replaced picture",
+  journeyTests,
+  async ({ page }) => {
+    test.setTimeout(120000);
+    await withDisposableOwner(process.env, async ({ email, password }) => {
+      await page.goto("/web/sign-in");
+      await page.getByTestId("sign-in-email-input").fill(email);
+      await page.getByTestId("sign-in-password-input").fill(password);
+      await page.getByTestId("sign-in-submit-button").click();
+      await expect(page).not.toHaveURL(/\/sign-in(?:\?|$)/, { timeout: 30000 });
 
-    const profile = await call(page, "/user/profile/me/ensure", {
-      method: "POST",
-    });
-    expect(profile.status).toBe(200);
-    const started = await call(page, "/user/profile/me/picture-attachments", {
-      method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
-      json: { expectedVersion: profile.body?.version },
-    });
-    expect(started.status).toBe(202);
-    const attachment = `/user/profile/me/picture-attachments/${String(started.body?.attachmentId)}`;
-    let assetId = "";
-    await expect
-      .poll(
-        async () => {
-          const status = await call(page, attachment);
-          assetId = String(status.body?.assetId);
-          return status.body?.state;
-        },
-        { timeout: 30000 },
-      )
-      .toBe("awaiting-source");
-
-    const red = await sharp({
-      create: { width: 512, height: 512, channels: 3, background: "#ff0000" },
-    })
-      .webp({ lossless: true })
-      .toBuffer();
-    const first = await propose(page, assetId, "add", "0", red);
-    const intentId = crypto.randomUUID();
-    expect(
-      (
-        await call(page, `${attachment}/first-source`, {
-          method: "PUT",
-          json: { candidateId: first.candidateId, intentId },
-        })
-      ).status,
-    ).toBe(202);
-    const accepted = await call(
-      page,
-      `/asset/assets/${assetId}/source-candidates/${first.candidateId}/accept`,
-      {
+      const profile = await call(page, "/user/profile/me/ensure", {
         method: "POST",
-        headers: { "X-Correlation-ID": intentId },
-        json: first.intent,
-      },
-    );
-    expect(accepted.body).toMatchObject({ status: "accepted" });
-    await expect
-      .poll(async () => (await call(page, attachment)).body?.state, {
-        timeout: 30000,
-      })
-      .toBe("attached");
-
-    const url = `/asset/assets/${assetId}`;
-    const initial = await displayed(page, url);
-    expect(initial.pixel).toEqual([255, 0, 0]);
-    expect(initial.response.status()).toBe(200);
-    const etag = initial.response.headers().etag;
-    expect(initial.response.headers()["cache-control"]).toBe("no-cache");
-    expect(etag).toMatch(/^"/);
-
-    // A new document reuses the cached bytes only after the origin confirms the validator.
-    const unchanged = await displayed(page, url);
-    expect(unchanged.pixel).toEqual([255, 0, 0]);
-    expect(await validator(unchanged.response)).toBe(etag);
-    // Chromium reports a revalidated cache hit as 200; an origin 304 transfers no body.
-    expect((await unchanged.response.request().sizes()).responseBodySize).toBe(
-      0,
-    );
-
-    const blue = await sharp({
-      create: { width: 512, height: 512, channels: 3, background: "#0000ff" },
-    })
-      .webp({ lossless: true })
-      .toBuffer();
-    const replacement = await propose(page, assetId, "replace-set", "1", blue);
-    expect(
-      (
-        await call(
-          page,
-          `/asset/assets/${assetId}/source-candidates/${replacement.candidateId}/accept`,
-          { method: "POST", json: replacement.intent },
+      });
+      expect(profile.status).toBe(200);
+      const started = await call(page, "/user/profile/me/picture-attachments", {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        json: { expectedVersion: profile.body?.version },
+      });
+      expect(started.status).toBe(202);
+      const attachment = `/user/profile/me/picture-attachments/${String(started.body?.attachmentId)}`;
+      let assetId = "";
+      await expect
+        .poll(
+          async () => {
+            const status = await call(page, attachment);
+            assetId = String(status.body?.assetId);
+            return status.body?.state;
+          },
+          { timeout: 30000 },
         )
-      ).body,
-    ).toMatchObject({ status: "accepted" });
+        .toBe("awaiting-source");
 
-    const replaced = await displayed(page, url);
-    expect(await validator(replaced.response)).toBe(etag);
-    expect(replaced.response.status()).toBe(200);
-    expect(
-      (await replaced.response.request().sizes()).responseBodySize,
-    ).toBeGreaterThan(0);
-    expect(replaced.response.headers().etag).not.toBe(etag);
-    expect(replaced.pixel).toEqual([0, 0, 255]);
-  });
-});
+      const red = await sharp({
+        create: { width: 512, height: 512, channels: 3, background: "#ff0000" },
+      })
+        .webp({ lossless: true })
+        .toBuffer();
+      const first = await propose(page, assetId, "add", "0", red);
+      const intentId = crypto.randomUUID();
+      expect(
+        (
+          await call(page, `${attachment}/first-source`, {
+            method: "PUT",
+            json: { candidateId: first.candidateId, intentId },
+          })
+        ).status,
+      ).toBe(202);
+      const accepted = await call(
+        page,
+        `/asset/assets/${assetId}/source-candidates/${first.candidateId}/accept`,
+        {
+          method: "POST",
+          headers: { "X-Correlation-ID": intentId },
+          json: first.intent,
+        },
+      );
+      expect(accepted.body).toMatchObject({ status: "accepted" });
+      await expect
+        .poll(async () => (await call(page, attachment)).body?.state, {
+          timeout: 30000,
+        })
+        .toBe("attached");
+
+      const url = `/asset/assets/${assetId}`;
+      const initial = await displayed(page, url);
+      expect(initial.pixel).toEqual([255, 0, 0]);
+      expect(initial.response.status()).toBe(200);
+      const etag = initial.response.headers().etag;
+      expect(initial.response.headers()["cache-control"]).toBe("no-cache");
+      expect(etag).toMatch(/^"/);
+
+      // A new document reuses the cached bytes only after the origin confirms the validator.
+      const unchanged = await displayed(page, url);
+      expect(unchanged.pixel).toEqual([255, 0, 0]);
+      expect(await validator(unchanged.response)).toBe(etag);
+      // Chromium reports a revalidated cache hit as 200; an origin 304 transfers no body.
+      expect(
+        (await unchanged.response.request().sizes()).responseBodySize,
+      ).toBe(0);
+
+      const blue = await sharp({
+        create: { width: 512, height: 512, channels: 3, background: "#0000ff" },
+      })
+        .webp({ lossless: true })
+        .toBuffer();
+      const replacement = await propose(
+        page,
+        assetId,
+        "replace-set",
+        "1",
+        blue,
+      );
+      expect(
+        (
+          await call(
+            page,
+            `/asset/assets/${assetId}/source-candidates/${replacement.candidateId}/accept`,
+            { method: "POST", json: replacement.intent },
+          )
+        ).body,
+      ).toMatchObject({ status: "accepted" });
+
+      const replaced = await displayed(page, url);
+      expect(await validator(replaced.response)).toBe(etag);
+      expect(replaced.response.status()).toBe(200);
+      expect(
+        (await replaced.response.request().sizes()).responseBodySize,
+      ).toBeGreaterThan(0);
+      expect(replaced.response.headers().etag).not.toBe(etag);
+      expect(replaced.pixel).toEqual([0, 0, 255]);
+    });
+  },
+);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeRenditionRequest } from '../src/capabilities/sources/index.js';
+import { functionalDetailTests } from './helpers/tags.js';
 
 const defaults = {
   width: 'inherit',
@@ -12,7 +13,7 @@ const defaults = {
   transparency: 'preserve',
 };
 
-describe('normalizeRenditionRequest', () => {
+describe('normalizeRenditionRequest', functionalDetailTests, () => {
   it('applies every default once for an empty request', () => {
     expect(normalizeRenditionRequest({})).toEqual({ kind: 'valid', request: defaults });
   });

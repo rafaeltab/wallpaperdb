@@ -121,8 +121,12 @@ it.each(['authorization', 'storage-open'] as const)(
   }
 );
 
-it('never opens storage for longer than the recorded reservation when the clock steps back', async () => {
-  const { outcome, requestedLifetimes } = await openOriginal('authorization', 970);
-  expect(outcome).toMatchObject({ kind: 'original' });
-  expect(requestedLifetimes).toEqual([100]);
-});
+it(
+  'never opens storage for longer than the recorded reservation when the clock steps back',
+  capabilityTests,
+  async () => {
+    const { outcome, requestedLifetimes } = await openOriginal('authorization', 970);
+    expect(outcome).toMatchObject({ kind: 'original' });
+    expect(requestedLifetimes).toEqual([100]);
+  }
+);

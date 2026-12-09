@@ -22,6 +22,7 @@ import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { sourcesLayer } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { serviceCompositionTests } from './helpers/tags.js';
 
 const authority = parseAuthority(authorityFixture());
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
@@ -199,7 +200,10 @@ const photograph = () =>
 const reservations = async () =>
   Number((await pool.query('SELECT count(*) FROM source_reads')).rows[0].count);
 
-it('revalidates the same Asset URL across replacement, deletion and a fresh Asset', async () => {
+it('revalidates the same Asset URL across replacement, deletion and a fresh Asset', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
   const assetId = await createAsset('picture');
   const url = `/assets/${assetId}`;
   expect((await app.inject({ url })).statusCode).toBe(404);
@@ -248,7 +252,11 @@ it('revalidates the same Asset URL across replacement, deletion and a fresh Asse
 
   await deleteAsset(assetId, 'picture');
   for (const method of ['GET', 'HEAD'] as const) {
-    const deleted = await app.inject({ method, url, headers: { 'if-none-match': replacementTag } });
+    const deleted = await app.inject({
+      method,
+      url,
+      headers: { 'if-none-match': replacementTag },
+    });
     expect(deleted.statusCode).toBe(404);
     expect(deleted.headers['cache-control']).toBe('no-store');
     expect(deleted.headers.etag).toBeUndefined();
@@ -266,9 +274,12 @@ it('revalidates the same Asset URL across replacement, deletion and a fresh Asse
   expect(recreated.rawPayload).toEqual(green);
   expect(recreated.headers['content-disposition']).toBe(`inline; filename="${fresh}.webp"`);
   expect((await app.inject({ url })).statusCode).toBe(404);
-}, 120000);
+});
 
-it('reports a storage outage as temporary and recovers unchanged bytes at the same URL', async () => {
+it('reports a storage outage as temporary and recovers unchanged bytes at the same URL', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
   const assetId = await createAsset('wallpaper');
   const bytes = await photograph();
   await accept(assetId, 'add', '0', bytes);
@@ -296,9 +307,12 @@ it('reports a storage outage as temporary and recovers unchanged bytes at the sa
     'content-type': 'image/jpeg',
     'content-disposition': `inline; filename="${assetId}.jpg"`,
   });
-}, 120000);
+});
 
-it('releases the read reservation when a client cancels a streaming response', async () => {
+it('releases the read reservation when a client cancels a streaming response', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
   const assetId = await createAsset('wallpaper');
   const noise = Buffer.alloc(2048 * 2048 * 3);
   for (let index = 0; index < noise.length; index++) noise[index] = (index * 2654435761) >>> 24;
@@ -322,4 +336,4 @@ it('releases the read reservation when a client cancels a streaming response', a
   });
   expect(received).toBeLessThan(bytes.length);
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
-}, 120000);
+});

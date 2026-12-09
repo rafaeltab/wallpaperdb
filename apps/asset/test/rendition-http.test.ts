@@ -13,6 +13,7 @@ import {
   type SourcesPort,
 } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
+import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 const rendition = {
   sourceId: 'source_1',
@@ -75,7 +76,7 @@ const bytes = (close: () => void = () => {}) => ({
   close: () => Effect.sync(close),
 });
 
-describe('GET /assets/:assetId', () => {
+describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
   it('streams an exact Rendition without owner credentials', async () => {
     let closed = false;
     const { app, calls } = await service(() =>

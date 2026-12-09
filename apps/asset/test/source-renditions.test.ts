@@ -15,6 +15,7 @@ import {
   type SourceState,
 } from '../src/capabilities/sources/index.js';
 import { controlledSources } from './fixtures/controlled-sources.js';
+import { capabilityTests } from './helpers/tags.js';
 
 const owner = { namespace: 'clerk', subject: 'owner' };
 const normalizedDefault = normalizeRenditionRequest({});
@@ -145,7 +146,7 @@ async function selected(
   }
 }
 
-describe('Sources.deliver', () => {
+describe('Sources.deliver', capabilityTests, () => {
   it('streams the Default Source exactly and releases its read protection on close', async () => {
     const { deliver, reads, closed, protections, runtime } = harness(asset([source('default')]));
     try {

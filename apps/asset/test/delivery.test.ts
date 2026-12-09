@@ -405,10 +405,8 @@ describe('asset delivery', capabilityTests, () => {
         return yield* Metric.snapshot;
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
     );
-    expect(
-      snapshots.filter((metric) => metric.id === 'asset.variant_selection.total')
-    ).toMatchObject([
-      { type: 'Counter', attributes: { result: 'no_resize' }, state: { count: 1 } },
+    expect(snapshots.filter((metric) => metric.type === 'Counter')).toMatchObject([
+      { attributes: { result: 'no_resize' }, state: { count: 1 } },
     ]);
     expect(f.queries).toEqual([]);
   });

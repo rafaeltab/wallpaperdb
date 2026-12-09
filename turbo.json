@@ -76,6 +76,7 @@
                 "@wallpaperdb/mutation-testing#coverage",
                 "@wallpaperdb/profile-markdown#coverage",
                 "@wallpaperdb/react-muuri#coverage",
+                "@wallpaperdb/telemetry#coverage",
                 "@wallpaperdb/url-ipv4-resolver#coverage",
                 "@wallpaperdb/scripts#coverage"
             ],

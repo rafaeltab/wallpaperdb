@@ -8,9 +8,10 @@
     },
     "test:e2e": {
       "extends": false,
-      "cache": false,
+      "cache": true,
       "dependsOn": ["build", "^build"],
-      "outputs": ["coverage/**", "playwright-report/**", "test-results/**"]
+      "inputs": ["$TURBO_DEFAULT$", "!README.md"],
+      "outputs": ["coverage/all/**"]
     },
     "test:unit": {
       "dependsOn": ["build", "^build"],

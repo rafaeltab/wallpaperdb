@@ -1,4 +1,6 @@
-import { expect, test } from "vitest";
+import type { RuleContext } from "@biomejs/runtime/plugin";
+import { beforeEach, expect, test } from "vitest";
+import { diagnostics, loadRules } from "./biome-boundary.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
 import { lint } from "./lint.ts";
 
@@ -9,11 +11,9 @@ function reported(source: string, filename = implementation) {
 	const lines = source.split("\n");
 	return lint(source, {}, filename)
 		.filter(({ message }) => message.includes("noProseOutsideMessages:"))
-		.map((diagnostic) => {
-			const { start, end } = diagnostic.location as unknown as {
-				start: { line: number; column: number };
-				end: { line: number; column: number };
-			};
+		.map(({ location }) => {
+			const start = location?.start ?? { line: 0, column: 0 };
+			const end = location?.end ?? start;
 			expect(start.line).toBe(end.line);
 			return lines[start.line - 1].slice(start.column - 1, end.column - 1);
 		});
@@ -30,6 +30,8 @@ test(
 					`const long = { _tag: 'Rejected', reason: \`at most \${limit} Unicode characters\` };`,
 					"const sizes = [{ id: 'small', label: 'Small preview' }];",
 					"const state = ready ? 'Ready to publish' : 'draft';",
+					`const found = \`\${count} wallpapers\`;`,
+					"const missing = reject('Not a number');",
 				].join("\n"),
 			),
 		).toEqual([
@@ -37,6 +39,8 @@ test(
 			`\`at most \${limit} Unicode characters\``,
 			"'Small preview'",
 			"'Ready to publish'",
+			`\`\${count} wallpapers\``,
+			"'Not a number'",
 		]);
 	},
 );
@@ -79,6 +83,8 @@ test("allows the message of an Error", functionalDetailTests, () => {
 				"const offline = new Error('The store did not answer');",
 				`const invalid = new TypeError(\`Expected a Handle, got \${value}\`);`,
 				"const failure = new ProfileUnavailable({ operation: 'read', cause: new Error('connection lost') });",
+				"const either = new Error(missing ? 'The store did not answer' : (reason ?? 'The store refused'));",
+				"const detailed = new errors.StoreError('The store failed: ' + detail);",
 			].join("\n"),
 		),
 	).toEqual([]);
@@ -121,9 +127,16 @@ test(
 					"  return 'No Profile has that Handle';",
 					"});",
 					"const logged = Effect.logInfo(describe('Profile was found'));",
+					"const recounted = recount('pictures were skipped');",
+					"const mistaken = errorText('That Handle is already taken');",
 				].join("\n"),
 			),
-		).toEqual(["'No Profile has that Handle'", "'Profile was found'"]);
+		).toEqual([
+			"'No Profile has that Handle'",
+			"'Profile was found'",
+			"'pictures were skipped'",
+			"'That Handle is already taken'",
+		]);
 	},
 );
 
@@ -136,3 +149,130 @@ test.each([
 		reported("const taken = reject('That Handle is already taken');", filename),
 	).toEqual([]);
 });
+
+// Biome runs plugins in its own process, where coverage cannot see them. These
+// cases run the rule in this process on the node shapes Biome passes it.
+const rules = await loadRules();
+type Literal = Parameters<typeof rules.noProseOutsideMessages.run>[0];
+
+beforeEach(() => {
+	diagnostics.length = 0;
+});
+
+const text = (value?: string) => ({
+	kind: "JS_STRING_LITERAL_EXPRESSION",
+	valueToken: value === undefined ? undefined : `'${value}'`,
+});
+const template = (chunks: (string | null)[], tag?: object) => ({
+	kind: "JS_TEMPLATE_EXPRESSION",
+	tag,
+	elements: chunks.map((chunk) =>
+		chunk === null
+			? { kind: "JS_TEMPLATE_ELEMENT" }
+			: { kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: chunk },
+	),
+});
+const named = (name: string) => ({
+	kind: "JS_STATIC_MEMBER_EXPRESSION",
+	text: name,
+});
+const call = (callee: object | undefined, kind = "JS_CALL_EXPRESSION") => ({
+	kind,
+	callee,
+});
+
+/** Runs the rule on a literal that sits inside the given parents, innermost first. */
+function runOn(
+	literal: object,
+	parents: object[] = [],
+	filePath = implementation,
+) {
+	let child = literal as { parent?: object };
+	for (const parent of parents) {
+		child.parent = parent;
+		child = parent as { parent?: object };
+	}
+	rules.noProseOutsideMessages.run(
+		literal as unknown as Literal,
+		{
+			filePath,
+		} as RuleContext,
+	);
+	return diagnostics.map(({ node }) => node);
+}
+
+const argumentOf = (callee: object | undefined, kind?: string) => [
+	{ kind: "JS_CALL_ARGUMENT_LIST" },
+	{ kind: "JS_CALL_ARGUMENTS" },
+	call(callee, kind),
+];
+
+test.each([
+	["text passed to nothing", text("That Handle is already taken"), []],
+	[
+		"text passed to a call that is not exempt",
+		text("That Handle is already taken"),
+		argumentOf(named("reject")),
+	],
+	[
+		"text passed to a call without a callee",
+		text("That Handle is already taken"),
+		argumentOf(undefined),
+	],
+	[
+		"text a wrapped function returns",
+		text("No Profile has that Handle"),
+		[{ kind: "JS_RETURN_STATEMENT" }, ...argumentOf(named("Effect.fn"))],
+	],
+	[
+		"a template whose insertion is one of its words",
+		template([null, " wallpapers"]),
+		[],
+	],
+])("reports %s", functionalDetailTests, (_name, literal, parents) => {
+	expect(runOn(literal, parents)).toEqual([literal]);
+});
+
+test.each([
+	["a code", text("upscale_avoided"), [], implementation],
+	["a literal without a value", text(), [], implementation],
+	[
+		"a tagged template",
+		template(["select the profile"], named("sql")),
+		[],
+		implementation,
+	],
+	[
+		"text in Factory",
+		text("That Handle is already taken"),
+		[],
+		"apps\\factory\\src\\capabilities\\board\\implementation.ts",
+	],
+	[
+		"a log message",
+		text("Initial picture import failed"),
+		argumentOf(named("Effect.logError")),
+		implementation,
+	],
+	[
+		"an Error message chosen by a condition",
+		text("The store did not answer"),
+		[
+			{ kind: "JS_CONDITIONAL_EXPRESSION" },
+			...argumentOf(named("Error"), "JS_NEW_EXPRESSION"),
+		],
+		implementation,
+	],
+	[
+		"a service key given to the second call",
+		text("the profile service"),
+		argumentOf(call(named("Context.Service"))),
+		implementation,
+	],
+])(
+	"leaves %s alone",
+	functionalDetailTests,
+	(_name, literal, parents, filePath) => {
+		expect(runOn(literal, parents, filePath)).toEqual([]);
+	},
+);

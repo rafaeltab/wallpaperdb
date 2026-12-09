@@ -26,29 +26,29 @@ export const ASPECT_RATIO_CATEGORIES = {
 export const RESOLUTION_PRESETS: Record<AspectRatioCategory, ResolutionPreset[]> = {
   // Standard (16:9) - monitors and TVs
   standard: [
-    { width: 3840, height: 2160, label: messages.uhd4kLabel },
-    { width: 2560, height: 1440, label: messages.qhdLabel },
-    { width: 1920, height: 1080, label: messages.fhdLabel },
-    { width: 1600, height: 900, label: messages.hdPlusLabel },
-    { width: 1280, height: 720, label: messages.hdLabel },
-    { width: 854, height: 480, label: messages.sdLabel },
-    { width: 640, height: 360, label: messages.nhdLabel },
+    { width: 3840, height: 2160, label: messages.label4k },
+    { width: 2560, height: 1440, label: messages.label1440p },
+    { width: 1920, height: 1080, label: messages.label1080p },
+    { width: 1600, height: 900, label: messages.label900p },
+    { width: 1280, height: 720, label: messages.label720p },
+    { width: 854, height: 480, label: messages.label480p },
+    { width: 640, height: 360, label: messages.label360p },
   ],
 
   // Ultrawide (21:9) - gaming monitors
   ultrawide: [
-    { width: 5120, height: 2160, label: messages.ultrawide5kLabel },
-    { width: 3440, height: 1440, label: messages.uwqhdLabel },
-    { width: 2560, height: 1080, label: messages.uwfhdLabel },
+    { width: 5120, height: 2160, label: messages.labelUltrawide5k },
+    { width: 3440, height: 1440, label: messages.labelUwqhd },
+    { width: 2560, height: 1080, label: messages.labelUwfhd },
   ],
 
   // Phone (9:16 and taller) - mobile devices
   phone: [
-    { width: 1440, height: 3200, label: messages.qhdPlusPhoneLabel },
-    { width: 1080, height: 2400, label: messages.fhdPlusPhoneLabel },
-    { width: 1080, height: 1920, label: messages.fhdPhoneLabel },
-    { width: 720, height: 1280, label: messages.hdPhoneLabel },
-    { width: 480, height: 854, label: messages.sdPhoneLabel },
+    { width: 1440, height: 3200, label: messages.labelQhdPlusPhone },
+    { width: 1080, height: 2400, label: messages.labelFhdPlusPhone },
+    { width: 1080, height: 1920, label: messages.labelFhdPhone },
+    { width: 720, height: 1280, label: messages.labelHdPhone },
+    { width: 480, height: 854, label: messages.labelSdPhone },
   ],
 };
 

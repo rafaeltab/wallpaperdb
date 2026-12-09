@@ -6,9 +6,9 @@ export const expectedVersionNotPositiveInteger =
 export const displayNameBlank = 'Display name must not be blank';
 export const displayNameTooLong = (limit: number) =>
   `Display name must be at most ${limit} characters`;
-// A Profile without a display name gets one word from each list.
-export const displayNameAdjectives = ['quiet', 'bright', 'silver', 'wild'];
-export const displayNameNouns = ['aurora', 'canvas', 'horizon', 'pixel'];
+// A Profile without a display name gets one word from each list. The capability picks among four.
+export const displayNameAdjectives = ['quiet', 'bright', 'silver', 'wild'] as const;
+export const displayNameNouns = ['aurora', 'canvas', 'horizon', 'pixel'] as const;
 export const fallbackDisplayName = (adjective: string, noun: string) => `${adjective} ${noun}`;
 export const biographyInvalid = 'Biography Markdown is invalid';
 export const biographyWallpaperNotOwned =

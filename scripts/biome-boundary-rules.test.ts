@@ -946,7 +946,7 @@ describe(
 			],
 			[
 				"template literal message only",
-				"export function log(Effect: { logError: (m: string) => unknown }, id: string) { return Effect.logError(`Failed for ${id}`); }\n",
+				`export function log(Effect: { logError: (m: string) => unknown }, id: string) { return Effect.logError(\`Failed for \${id}\`); }\n`,
 			],
 			[
 				"string concatenation message",

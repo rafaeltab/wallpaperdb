@@ -73,38 +73,55 @@ export async function readFreshAdmission(
       signal
     ))
       values.set(key, value);
-  const issue = candidate.parse(values.get(`Issue/${scope.issue}`));
-  if (issue.number !== scope.issue || issue.url !== issueUrl(issue.number))
-    throw new Error('Mismatched admission candidate');
+  const issue = identified(
+    candidate.parse(values.get(`Issue/${scope.issue}`)),
+    scope.issue,
+    issueUrl,
+    'candidate'
+  );
   if (issue.blockedBy.nodes.some((item) => item.url !== issueUrl(item.number)))
     throw new Error('Unsupported foreign blocker');
-  const status = issue.projectItems.nodes.find(
-    (item) => item.project.number === 7 && item.project.owner.login === 'rafaeltab'
-  );
   return {
     issue: {
       number: issue.number,
       open: issue.state === 'OPEN',
       author: issue.author.login,
       labels: issue.labels.nodes.map((label) => label.name),
-      projectStatus: status?.fieldValueByName?.name ?? null,
+      projectStatus: projectStatus(issue),
       blockers: blockerNumbers(issue.blockedBy.nodes, issue.body),
     },
     blockers: requests
       .filter((request) => request.kind === 'Issue' && request.number !== scope.issue)
       .map(({ number }) => {
-        const observed = blocker.parse(values.get(`Issue/${number}`));
-        if (observed.number !== number || observed.url !== issueUrl(number))
-          throw new Error('Mismatched admission blocker');
+        const key = `Issue/${number}`;
+        const observed = identified(blocker.parse(values.get(key)), number, issueUrl, 'blocker');
         return { number, open: observed.state === 'OPEN' };
       }),
     pullRequests: requests
       .filter((request) => request.kind === 'PullRequest')
       .map(({ number }) => {
-        const observed = pull.parse(values.get(`PullRequest/${number}`));
-        if (observed.number !== number || observed.url !== pullUrl(number))
-          throw new Error('Mismatched admission pull request');
+        const key = `PullRequest/${number}`;
+        const observed = identified(pull.parse(values.get(key)), number, pullUrl, 'pull request');
         return { number, state: observed.state, head: observed.headRefOid };
       }),
   };
+}
+
+/** GitHub answered for the item that was asked for. */
+function identified<T extends { number: number; url: string }>(
+  observed: T,
+  number: number,
+  url: (number: number) => string,
+  subject: string
+): T {
+  if (observed.number !== number || observed.url !== url(number))
+    throw new Error(`Mismatched admission ${subject}`);
+  return observed;
+}
+
+function projectStatus(issue: z.infer<typeof candidate>) {
+  const item = issue.projectItems.nodes.find(
+    ({ project }) => project.number === 7 && project.owner.login === 'rafaeltab'
+  );
+  return item?.fieldValueByName?.name ?? null;
 }

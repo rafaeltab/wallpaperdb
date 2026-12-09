@@ -639,13 +639,7 @@ export const SchedulerLive = Layer.effect(
           if (rejectsManualStart(command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(command.issue);
           if (!admissible(issue))
-            return {
-              kind: 'rejected' as const,
-              // An unready prerequisite carries its own reason; otherwise name the failed rule.
-              reason:
-                (issue.blockersReady ? undefined : issue.blockedReason) ??
-                admissionRuleFailure(issue),
-            };
+            return { kind: 'rejected' as const, reason: inadmissibleReason(issue) };
           const snapshot = yield* status();
           if (
             snapshot.state.cycle ||
@@ -666,16 +660,8 @@ export const SchedulerLive = Layer.effect(
             )
           )
             return { kind: 'rejected' as const };
-          // One fresh read guards the admission. A rejection reserves nothing.
-          const check = yield* issues.checkAdmission?.(command.issue) ??
-            Effect.succeed({ kind: 'admitted' as const });
-          if (check.kind === 'rejected') {
-            yield* Effect.logWarning('Fresh admission check rejected manual start', {
-              issue: command.issue,
-              reason: check.reason,
-            });
-            return { kind: 'rejected' as const, reason: check.reason };
-          }
+          const refusal = yield* freshAdmissionRefusal(issues, command.issue);
+          if (refusal) return refusal;
           const resolved = prerequisiteStart(command, issue.prerequisite);
           if (!(yield* reserve(resolved, snapshot))) return { kind: 'occupied' as const };
           const admission = (yield* store.read()).admissions.find(
@@ -727,6 +713,31 @@ export const SchedulerLive = Layer.effect(
   })
 );
 
+/** An unready prerequisite carries its own reason; otherwise name the failed rule. */
+function inadmissibleReason(
+  issue: Parameters<typeof admissionRuleFailure>[0] & {
+    blockersReady: boolean;
+    blockedReason?: string;
+  }
+) {
+  return (issue.blockersReady ? undefined : issue.blockedReason) ?? admissionRuleFailure(issue);
+}
+/** One fresh read guards a manual admission. A rejection reserves nothing. */
+function freshAdmissionRefusal(issues: Issues, issue: number) {
+  return (issues.checkAdmission?.(issue) ?? Effect.succeed({ kind: 'admitted' as const })).pipe(
+    Effect.tap((check) =>
+      check.kind === 'rejected'
+        ? Effect.logWarning('Fresh admission check rejected manual start', {
+            issue,
+            reason: check.reason,
+          })
+        : Effect.void
+    ),
+    Effect.map((check) =>
+      check.kind === 'rejected' ? { kind: 'rejected' as const, reason: check.reason } : undefined
+    )
+  );
+}
 function prepareHandbackRelease(state: ScheduleState, jobs: readonly Status[]) {
   const released: NonNullable<ScheduleState['released']>[number][] = [];
   const guards: HandbackGuard[] = [];

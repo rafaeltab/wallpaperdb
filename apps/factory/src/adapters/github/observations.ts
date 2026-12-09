@@ -357,6 +357,71 @@ function verifyPullAssociationStates(
       throw new Error('Inconsistent related PR observation');
 }
 
+type Merge = { mergedAt: string; commit: string };
+type MergedLayer = { pr: PullObservation; merge: Merge };
+
+function mergeOf(parsed: ParsedPull): Merge | undefined {
+  return parsed.state === 'MERGED' && parsed.mergedAt && parsed.mergeCommit
+    ? { mergedAt: parsed.mergedAt, commit: parsed.mergeCommit.oid }
+    : undefined;
+}
+
+/**
+ * Merged pull requests that close a prerequisite without landing on the default branch
+ * themselves. Only these need stack delivery evidence.
+ */
+function stackMergedProofs(
+  issues: readonly IssueObservation[],
+  pulls: Iterable<PullObservation>,
+  merges: ReadonlyMap<number, Merge>
+): MergedLayer[] {
+  const prerequisites = new Set(issues.flatMap((issue) => issue.blockers));
+  return [...pulls].flatMap((pr) => {
+    const merge = merges.get(pr.number);
+    return merge && !pr.landing && pr.linkedIssues.some((linked) => prerequisites.has(linked))
+      ? [{ pr, merge }]
+      : [];
+  });
+}
+
+/** Record delivery for each layer its stack has landed. A failed read fails only that pull. */
+async function publishStackLandings(
+  layers: readonly MergedLayer[],
+  landed: (layer: MergedLayer) => Promise<boolean>,
+  publish: (pull: PullObservation) => void,
+  failed: (key: string, cause: unknown) => void
+) {
+  for (const layer of layers) {
+    try {
+      if (await landed(layer)) publish({ ...layer.pr, landing: { commit: layer.merge.commit } });
+    } catch (cause) {
+      failed(`pull:${layer.pr.number}`, cause);
+    }
+  }
+}
+
+/**
+ * A stack merge delivers a layer whose own target is another layer. Delivery never
+ * reverts, so remember it; an absent record can still appear shortly after the merge.
+ */
+function stackLandingReader(gh: GitHubRead, now: () => number) {
+  const read = new Map<number, { landed: boolean; readAt: number }>();
+  return async ({ pr, merge }: MergedLayer, branch: string | undefined, signal: AbortSignal) => {
+    if (!branch) return false;
+    const known = read.get(pr.number);
+    const at = now();
+    if (known && (known.landed || at - known.readAt < negativeLandingRetentionMs))
+      return known.landed;
+    const landed = await readStackLanding(
+      gh,
+      { number: pr.number, branch, head: pr.head, mergedAt: merge.mergedAt },
+      signal
+    );
+    read.set(pr.number, { landed, readAt: at });
+    return landed;
+  };
+}
+
 /** Decorate one complete collection from its own facts. It must not read GitHub. */
 type EvaluateFacts = (facts: Facts) => Effect.Effect<Facts, Unavailable>;
 const negativeLandingRetentionMs = 15 * 60_000;
@@ -388,27 +453,7 @@ export function githubObservations(
           : undefined,
   });
   const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false } };
-  // A stack merge delivers a layer whose own target is another layer. Delivery never
-  // reverts, so remember it; an absent record can still appear shortly after the merge.
-  const stackLandings = new Map<number, { landed: boolean; readAt: number }>();
-  const readStackLandingOnce = async (
-    pr: PullObservation,
-    mergedAt: string,
-    branch: string,
-    signal: AbortSignal
-  ) => {
-    const now = (synchronization.now ?? Date.now)();
-    const known = stackLandings.get(pr.number);
-    if (known && (known.landed || now - known.readAt < negativeLandingRetentionMs))
-      return known.landed;
-    const landed = await readStackLanding(
-      gh,
-      { number: pr.number, branch, head: pr.head, mergedAt },
-      signal
-    );
-    stackLandings.set(pr.number, { landed, readAt: now });
-    return landed;
-  };
+  const readStackLandingOnce = stackLandingReader(gh, synchronization.now ?? Date.now);
   const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
   return {
     read: (publish) =>
@@ -552,7 +597,7 @@ export function githubObservations(
               };
               // Reviews, mergeability, heads and checks are independently mutable. Refresh
               // every relevant PR in bounded batches, regardless of project timestamps.
-              const merges = new Map<number, { mergedAt: string; commit: string }>();
+              const merges = new Map<number, Merge>();
               const requestedPulls = new Map<number, Promise<void>>();
               const hydratePulls = async (numbers: readonly number[]): Promise<void> => {
                 if (pulls.size + numbers.length > 1000)
@@ -597,11 +642,8 @@ export function githubObservations(
                         signal
                       );
                       if (!complete) throw new Error('Missing complete pull');
-                      if (parsed.state === 'MERGED' && parsed.mergedAt && parsed.mergeCommit)
-                        merges.set(n, {
-                          mergedAt: parsed.mergedAt,
-                          commit: parsed.mergeCommit.oid,
-                        });
+                      const merge = mergeOf(parsed);
+                      if (merge) merges.set(n, merge);
                       publishPull(complete);
                     } catch (cause) {
                       failed(`pull:${n}`, cause);
@@ -687,25 +729,12 @@ export function githubObservations(
                 );
               }
               await initialPulls;
-              // Only a prerequisite's closing pull request needs stack delivery evidence.
-              const prerequisites = new Set(issues.flatMap((issue) => issue.blockers));
-              for (const pr of [...pulls.values()]) {
-                const merge = merges.get(pr.number);
-                const branch = snapshot.defaultBranch?.name;
-                if (
-                  !merge ||
-                  !branch ||
-                  pr.landing ||
-                  !pr.linkedIssues.some((linked) => prerequisites.has(linked))
-                )
-                  continue;
-                try {
-                  if (await readStackLandingOnce(pr, merge.mergedAt, branch, signal))
-                    publishPull({ ...pr, landing: { commit: merge.commit } });
-                } catch (cause) {
-                  failed(`pull:${pr.number}`, cause);
-                }
-              }
+              await publishStackLandings(
+                stackMergedProofs(issues, pulls.values(), merges),
+                (layer) => readStackLandingOnce(layer, snapshot.defaultBranch?.name, signal),
+                publishPull,
+                failed
+              );
               const facts: Facts = {
                 unobserved,
                 defaultBranch: snapshot.defaultBranch,

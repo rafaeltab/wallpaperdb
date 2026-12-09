@@ -177,15 +177,23 @@ export async function prerequisiteReadiness(
     candidate,
     signal
   );
-  if (config.ciEvidence && observations.length) {
-    const ci = await runInContext(config.ciEvidence, signal);
-    const stillVerified = observations.every(({ observation, prerequisite }) => {
-      const current = verifyOpenPrerequisite(observation, ci, rebases);
-      return current !== null && current.parent === prerequisite.parent;
-    });
-    if (!stillVerified) return { blockersReady: false };
-  }
-  return selected;
+  return (await stillVerified(config.ciEvidence, observations, rebases, signal))
+    ? selected
+    : { blockersReady: false };
+}
+/** CI can move while the base is selected; the accepted prerequisites must still verify. */
+async function stillVerified(
+  ciEvidence: Effect.Effect<CiEvidence, Unavailable> | undefined,
+  observations: readonly NonNullable<Awaited<ReturnType<typeof openPrerequisite>>>[],
+  rebases: readonly PublishedRebase[],
+  signal?: AbortSignal
+) {
+  if (!ciEvidence || !observations.length) return true;
+  const ci = await runInContext(ciEvidence, signal);
+  return observations.every(({ observation, prerequisite }) => {
+    const current = verifyOpenPrerequisite(observation, ci, rebases);
+    return current !== null && current.parent === prerequisite.parent;
+  });
 }
 async function openPrerequisite(
   config: {

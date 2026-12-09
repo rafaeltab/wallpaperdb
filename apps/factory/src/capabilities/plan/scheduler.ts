@@ -18,6 +18,7 @@ import {
   ExecutionConfiguration,
   supportsExecutionSettings,
   admissible,
+  admissionRuleFailure,
   type Start,
   type Retry,
   type Job,
@@ -637,7 +638,14 @@ export const SchedulerLive = Layer.effect(
         Effect.gen(function* () {
           if (rejectsManualStart(command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(command.issue);
-          if (!admissible(issue)) return { kind: 'rejected' as const, reason: issue.blockedReason };
+          if (!admissible(issue))
+            return {
+              kind: 'rejected' as const,
+              // An unready prerequisite carries its own reason; otherwise name the failed rule.
+              reason:
+                (issue.blockersReady ? undefined : issue.blockedReason) ??
+                admissionRuleFailure(issue),
+            };
           const snapshot = yield* status();
           if (
             snapshot.state.cycle ||

@@ -21,6 +21,7 @@ import {
   ObservationCheckpoints,
   ObservationSource,
   LocalSnapshot,
+  type Facts,
   type LocalWork,
 } from '../capabilities/observe/index.js';
 import { homedir } from 'node:os';
@@ -356,12 +357,17 @@ export async function startFactory(
       ];
     });
     let refreshObservations: (() => Effect.Effect<void, Unavailable>) | undefined;
+    let automaticCycles = 0;
+    let metadataAfterCycle = -1;
+    let completeFacts: Facts | undefined;
     const admissionEvidence = syncedAdmission({
       project,
-      // Facts exist as soon as a sync starts reporting; only a completed sync is evidence.
-      facts: Effect.map(observationStore.read(), (state) =>
-        state.observedAt === undefined ? undefined : state.facts
-      ),
+      // A running sync replaces facts piece by piece. Evidence is the latest complete sync
+      // only, held until the next one completes; with none held, admission syncs first.
+      facts: Effect.map(observationStore.read(), (state) => {
+        if (completedSync(state)) completeFacts = state.facts;
+        return completeFacts;
+      }),
       published: publishedRecord,
       ci: Effect.map(scheduleStore.read(), ciSnapshot),
       now: systemTime.now(),
@@ -659,17 +665,15 @@ export async function startFactory(
                 );
               yield* refreshObservations();
               const synced = yield* observationStore.read();
-              if (
-                synced.error !== undefined ||
-                synced.observedAt === undefined ||
-                (synced.startedAt ?? 0) > synced.observedAt
-              )
+              if (synced.error !== undefined || !completedSync(synced))
                 return yield* Effect.fail(
                   new Unavailable({
                     operation: 'planning-discovery',
                     cause: synced.error ?? 'Sync did not complete',
                   })
                 );
+              // This sync also serves the cycle's metadata turn, so a cycle syncs once.
+              metadataAfterCycle = automaticCycles;
               return yield* read();
             });
           return { verify: source.verify, read, poll };
@@ -769,8 +773,6 @@ export async function startFactory(
     startupCleanup.push(() => inventory.close());
     let observing: Promise<unknown> | undefined;
     let recoveringPlanner: Promise<unknown> | undefined;
-    let automaticCycles = 0;
-    let metadataAfterCycle = -1;
     let metadataWaiting = false;
     const refreshes = observationWorker(() =>
       runtime.runPromise(
@@ -1123,6 +1125,11 @@ function restoreRetainedExecutionObservations(
     if (control.manualRepair?.threadId)
       observations.retainForIssue(intent.issue, control.manualRepair.threadId);
   }
+}
+
+/** Whether the stored facts are one complete sync rather than a sync still reporting. */
+function completedSync(state: { startedAt?: number; observedAt?: number }) {
+  return state.observedAt !== undefined && (state.startedAt ?? 0) <= state.observedAt;
 }
 
 function readyAssertion(

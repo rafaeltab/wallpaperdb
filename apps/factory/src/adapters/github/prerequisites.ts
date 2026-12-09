@@ -35,11 +35,11 @@ export interface VerifiedPrerequisite {
   readonly context?: string;
   readonly owningThreadId?: string;
 }
-/** Return the policy and retained failures from the revision used to record the raw observation. */
 /** Admission evidence whose published record keeps the factory's review and ownership context. */
 export type SyncedEvidence = AdmissionEvidence & {
   readonly published: readonly VerifiedPrerequisite[];
 };
+/** Return the policy and retained failures from the revision used to record the raw observation. */
 export type RecordCiFailure = (
   observation: ObservedCiFailure
 ) => Effect.Effect<CiEvidence, Unavailable>;

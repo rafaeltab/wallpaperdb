@@ -1,3 +1,4 @@
+import type { AdmissionCheck } from '../job/index.js';
 import type { Facts } from '../observe/index.js';
 import type { CiFailureEvidence } from '../plan/index.js';
 import type { PublishedRebase } from '../rebase/index.js';
@@ -92,6 +93,4 @@ export interface FreshAdmissionScope {
   readonly pullRequests: readonly number[];
 }
 
-export type FreshAdmissionDecision =
-  | { readonly kind: 'admitted' }
-  | { readonly kind: 'rejected'; readonly reason: string };
+export type FreshAdmissionDecision = AdmissionCheck;

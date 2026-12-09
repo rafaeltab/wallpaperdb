@@ -334,7 +334,10 @@ it(
         deliveryObservation
       );
       // Start decides from the Project sync, which does not report this dependent.
-      expect(await running.start(578)).toMatchObject({ kind: 'rejected' });
+      expect(await running.start(578)).toEqual({
+        kind: 'rejected',
+        reason: 'Issue is not on the WallpaperDB Project in the latest sync.',
+      });
       const pr = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
       pr.statusCheckRollup.push(
         { name: ignored, status: 'COMPLETED', conclusion: 'FAILURE' },

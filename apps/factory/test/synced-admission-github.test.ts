@@ -330,6 +330,39 @@ it(
 );
 
 it(
+  'checks freshness against the sync the inspection decided on, not a later one',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const head = publishedHead(host, 'factory/issue-2');
+      await host.save(project(host, head));
+      const published = [{ issue: 2, pr: 20, commit: head }];
+      let evidence = await evidenceOf(host, published)();
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        prerequisites: [],
+        synced: () => Effect.succeed(evidence),
+      });
+      const inspected = await Effect.runPromise(issues.inspect(1));
+      expect(inspected.blockers).toEqual([2, 3]);
+
+      // The blocker's pull request moves and a later sync already shows the new head.
+      await host.save(project(host, 'd'.repeat(40)));
+      evidence = await evidenceOf(host, published)();
+
+      expect(
+        await Effect.runPromise(
+          issues.checkAdmission?.(1) ?? Effect.die('Missing fresh admission check')
+        )
+      ).toEqual({
+        kind: 'rejected',
+        reason: 'Pull request #20 of blocker #2 changed its head or state since the sync.',
+      });
+    })
+);
+
+it(
   'fails the fresh admission check closed when GitHub cannot be read',
   drivenAdapterIntegrationTests,
   () =>

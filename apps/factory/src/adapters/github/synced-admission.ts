@@ -1,5 +1,9 @@
 import { Effect } from 'effect';
-import { admissionVerdict, type AdmissionCi } from '../../capabilities/admission/index.js';
+import {
+  admissionVerdict,
+  rebaseSupersedes,
+  type AdmissionCi,
+} from '../../capabilities/admission/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import type { Facts } from '../../capabilities/observe/index.js';
 import { command } from '../../platform/index.js';
@@ -31,14 +35,14 @@ export function syncedAdmission(config: {
       try: async (signal) => {
         const target = facts.defaultBranch;
         if (!target) return;
-        const prerequisites = new Set(facts.issues.flatMap((issue) => issue.blockers));
         for (const pull of facts.pullRequests) {
           const commit = pull.landing?.commit;
           if (
             !commit ||
             contained.has(commit) ||
             absent.has(`${target.tip}:${commit}`) ||
-            !pull.linkedIssues.some((issue) => prerequisites.has(issue))
+            // Any delivered issue can be named as included code, blocker or not.
+            !pull.linkedIssues.length
           )
             continue;
           if (!fetched.has(target.tip)) {
@@ -74,12 +78,7 @@ export function syncedAdmission(config: {
   const resynced = new Set<string>();
   const rebasedSince = ({ facts, ci }: SyncedEvidence) =>
     ci.managedRebases.flatMap((rebase) =>
-      facts.pullRequests.some(
-        (pull) =>
-          pull.number === rebase.pr &&
-          pull.head === rebase.previousHead &&
-          pull.head !== rebase.head
-      )
+      facts.pullRequests.some((pull) => rebaseSupersedes(rebase, pull))
         ? [`${rebase.pr}:${rebase.head}`]
         : []
     );

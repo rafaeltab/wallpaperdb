@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import {
   retainedWaitDelivery,
   retainIssuePullRequests,
+  retainIssueVerdict,
   retainUnobservedFacts,
 } from '../../src/capabilities/observe/index.js';
 import type {
@@ -111,13 +112,14 @@ export function controlledObservations(
               ? { observedAt: previous?.observedAt, failedAt: item.at, error: item.error }
               : { observedAt: item.at }),
           };
-          if (item.kind === 'issue')
+          if (item.kind === 'issue') {
+            const before = issues.get(item.value.number);
+            const current = retainIssueVerdict(item.value, before);
             issues.set(
-              item.value.number,
-              item.pullRequestsUnobserved
-                ? retainIssuePullRequests(item.value, issues.get(item.value.number))
-                : item.value
+              current.number,
+              item.pullRequestsUnobserved ? retainIssuePullRequests(current, before) : current
             );
+          }
           if (item.kind === 'pull') {
             const previousPull = pulls.get(item.value.number);
             pulls.set(item.value.number, {

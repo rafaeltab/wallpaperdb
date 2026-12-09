@@ -1061,6 +1061,7 @@ it(
       f.setIssues([{ ...issue(1), author: 'outside' }]);
       expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
         kind: 'rejected',
+        reason: 'Issue author is not a trusted maintainer.',
       });
       expect(f.snapshot().admissions).toEqual([]);
       f.setIssues([issue(1)]);
@@ -1081,6 +1082,7 @@ it.each(['In Progress', 'In Review', 'Planning', null])(
       f.setIssues([withProjectStatus(1, status)]);
       expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
         kind: 'rejected',
+        reason: 'Project status must be Planned for admission.',
       });
       expect(f.snapshot().admissions).toEqual([]);
       expect(f.launches).toEqual([]);

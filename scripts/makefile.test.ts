@@ -305,26 +305,26 @@ test.each([
 	["test", "test"],
 	["test-integration", "test:integration"],
 ])(
-	"Ingestor %s builds telemetry fixtures before Vitest starts",
+	"Ingestor %s builds its own workspace without cross-app build dependencies",
 	serviceCompositionTests,
 	(target, taskName) => {
 		const task = plannedTask(target, "ingestor", taskName);
-		expect(task.dependencies).toEqual(
-			expect.arrayContaining([
-				"@wallpaperdb/ingestor#build",
-				"@wallpaperdb/gateway#build",
-				"@wallpaperdb/asset#build",
-				"@wallpaperdb/user#build",
-				"@wallpaperdb/tags#build",
-				"@wallpaperdb/color-extractor#build",
-				"@wallpaperdb/variant-generator#build",
-			]),
-		);
+		expect(task.dependencies).toContain("@wallpaperdb/ingestor#build");
+		for (const crossAppBuild of [
+			"@wallpaperdb/gateway#build",
+			"@wallpaperdb/asset#build",
+			"@wallpaperdb/user#build",
+			"@wallpaperdb/tags#build",
+			"@wallpaperdb/color-extractor#build",
+			"@wallpaperdb/variant-generator#build",
+		]) {
+			expect(task.dependencies).not.toContain(crossAppBuild);
+		}
 	},
 );
 
 test(
-	"Ingestor caches distinguish scheduling modes only for instrumentation tasks",
+	"Ingestor caches retain identity regardless of GITHUB_ACTIONS",
 	serviceCompositionTests,
 	() => {
 		const plans = [undefined, "true"].map((hosted) => {
@@ -354,15 +354,9 @@ test(
 				plans[0].has(id) && plans[1].has(id),
 				`${id} must be planned`,
 			).toBeTruthy();
-			if (task === "test" || task === "test:integration") {
-				expect(plans[0].get(id), `${id} must hash scheduling mode`).not.toBe(
-					plans[1].get(id),
-				);
-			} else {
-				expect(plans[0].get(id), `${id} must retain its cache identity`).toBe(
-					plans[1].get(id),
-				);
-			}
+			expect(plans[0].get(id), `${id} must retain its cache identity`).toBe(
+				plans[1].get(id),
+			);
 		}
 	},
 );

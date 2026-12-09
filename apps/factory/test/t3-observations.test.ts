@@ -93,6 +93,7 @@ it(
       checkpoints,
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retainJob(819, 'archive-job', 'owner');
@@ -240,6 +241,7 @@ it.each(['owner', 'child'])(
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retainJob(819, 'watcher-job', 'owner');
@@ -402,6 +404,7 @@ it(
       },
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('owner');
@@ -479,6 +482,7 @@ it(
           expiresAt: Date.now() + 86400000,
         }),
         report: () => undefined,
+        run: Effect.runPromise,
       });
       try {
         reopened.retain('owner');
@@ -567,6 +571,7 @@ it(
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('root');
@@ -697,6 +702,7 @@ it(
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       expect(observer.retainJob(819, 'existing-job', 'owner')).toBe(true);
@@ -836,6 +842,7 @@ it.each([
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retainJob(1044, 'limited-job', 'owner');

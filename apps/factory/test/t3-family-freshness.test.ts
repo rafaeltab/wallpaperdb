@@ -3,6 +3,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import promiseTimers from 'node:timers/promises';
+import { Effect } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/adapters/t3/index.js';
@@ -116,6 +117,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('owner');

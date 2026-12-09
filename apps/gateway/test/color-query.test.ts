@@ -30,6 +30,16 @@ describe('Catalogue color query admission', capabilityTests, () => {
       sortOrder: 'desc',
     });
   });
+  it('resolves a color one step from black to the black anchor', async () => {
+    const { read, catalogue } = await setup();
+    expect(
+      await Effect.runPromise(catalogue.search({ color: { targets: [{ color: '#010101' }] } }))
+    ).toMatchObject({ _tag: 'Found' });
+    expect(read.selections[0]?.color).toEqual({
+      utilities: [{ key: 'r0000_v_q050_w1', multiplicity: 1 }],
+      targetCount: 1,
+    });
+  });
   it.each(['relaxed', 'favorite', 'strict'] as const)(
     'preserves independent proportions with %s quality',
     async (quality) => {
@@ -100,6 +110,8 @@ describe('Catalogue color query admission', capabilityTests, () => {
     { targets: [{ color: '#ff0000', name: 'red' }] },
     { targets: [{ color: '#f00' }] },
     { targets: [{ color: '#zz0000' }] },
+    { targets: [{ color: '#ff00000' }] },
+    { targets: [{ color: 'x#ff0000' }] },
     { targets: [{ name: 'unknown' }] },
     { targets: [{ color: '#ff0000', percent: 20 }] },
     ...[undefined, -10, 110, 15, Number.NaN, Infinity].map((percent) => ({

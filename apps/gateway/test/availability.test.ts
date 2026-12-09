@@ -58,13 +58,14 @@ describe('gateway availability', capabilityTests, () => {
           availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
         )
       );
+      yield* TestClock.adjust('1 second');
       const pending = yield* Effect.forkChild(availability.health(false));
       yield* TestClock.adjust('250 millis');
       const result = yield* Fiber.join(pending);
       expect(result).toEqual({
         status: 'healthy',
         checks: { opensearch: true, nats: true, otel: true },
-        timestamp: '1970-01-01T00:00:00.250Z',
+        timestamp: '1970-01-01T00:00:01.250Z',
         totalDurationMs: 250,
       });
     })

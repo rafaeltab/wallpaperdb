@@ -58,6 +58,20 @@ describe('Catalogue capability', capabilityTests, () => {
       values: ['b'],
     });
   });
+  it('does not claim a following page when the lookahead result is missing', async () => {
+    const { read, catalogue } = await setup();
+    read.response = {
+      entries: ['a', 'b'].map((id) => ({ wallpaper: wallpaper(id), cursor: [id] })),
+      total: 2,
+    };
+    expect(await Effect.runPromise(catalogue.search({ first: 2 }))).toMatchObject({
+      _tag: 'Found',
+      value: {
+        wallpapers: [wallpaper('a'), wallpaper('b')],
+        pageInfo: { hasNextPage: false, hasPreviousPage: false },
+      },
+    });
+  });
   it('resumes a forward page at the signed position', async () => {
     const { read, catalogue, cursors } = await setup();
     const after = await Effect.runPromise(cursors.encode(['a']));
@@ -355,6 +369,31 @@ describe('Profile discovery capability', capabilityTests, () => {
       },
     });
     expect(read.profileSelections[1]).toEqual({ query: 'aurora', size: 11, searchAfter: [6, 'b'] });
+  });
+  it('does not claim a following Profile page when the lookahead result is missing', async () => {
+    const { catalogue, read } = await setup();
+    read.profileResponse = {
+      entries: ['a', 'b'].map((id) => ({ profile: profile(id), cursor: [6, id] })),
+    };
+    expect(
+      await Effect.runPromise(catalogue.searchProfiles({ query: 'aurora', first: 2 }))
+    ).toMatchObject({
+      _tag: 'Found',
+      value: {
+        profiles: [profile('a'), profile('b')],
+        pageInfo: { hasNextPage: false, hasPreviousPage: false },
+      },
+    });
+  });
+  it.each([
+    { query: '@ Aurora', normalized: 'aurora' },
+    { query: 'art@home', normalized: 'art@home' },
+  ])('removes only a leading @ and its padding from $query', async ({ query, normalized }) => {
+    const { catalogue, read } = await setup();
+    expect(await Effect.runPromise(catalogue.searchProfiles({ query }))).toMatchObject({
+      _tag: 'Found',
+    });
+    expect(read.profileSelections).toEqual([{ query: normalized, size: 11 }]);
   });
   it.each([undefined, 1, 50])(
     'bounds Profile pages with one lookahead result: %s',

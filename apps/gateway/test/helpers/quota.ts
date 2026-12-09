@@ -2,6 +2,7 @@ import { DateTime, Effect, Layer, Ref } from 'effect';
 import {
   AdmissionTelemetry,
   Quota,
+  type AdmissionEvent,
   type AdmissionResult,
 } from '../../src/capabilities/admission/index.js';
 
@@ -50,3 +51,14 @@ export const memoryQuotaLayer: Layer.Layer<Quota> = Layer.effect(
 export const quietAdmissionTelemetry = Layer.succeed(AdmissionTelemetry, {
   record: () => Effect.void,
 });
+
+/** Controlled telemetry that keeps every recorded admission transition in order. */
+export function recordingAdmissionTelemetry() {
+  const events: AdmissionEvent[] = [];
+  return {
+    events,
+    layer: Layer.succeed(AdmissionTelemetry, {
+      record: (event) => Effect.sync(() => void events.push(event)),
+    }),
+  };
+}

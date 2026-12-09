@@ -2,9 +2,9 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileStore, fileScheduleStore, jobStateDirectory } from '../src/adapters/store/index.js';
-import type { Intent } from '../src/capabilities/job/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'starts a new job and worktree from a fresh journal while retaining the abandoned intent across restart',

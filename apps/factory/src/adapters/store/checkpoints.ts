@@ -1,12 +1,12 @@
 import { and, eq, lte } from 'drizzle-orm';
 import { Effect } from 'effect';
-import type { ObservationCheckpoints } from '../../capabilities/observe/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
+import type { ObservationCheckpoints } from '@wallpaperdb/factory-capabilities/observe';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import {
   stateConnection,
   observationCheckpoints,
   observationEntities,
-} from '../../platform/index.js';
+} from '@wallpaperdb/factory-platform';
 
 export function sqliteObservationCheckpoints(directory: string): ObservationCheckpoints {
   const operation = <A>(work: () => A) =>

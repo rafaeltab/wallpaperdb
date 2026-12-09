@@ -1,4 +1,4 @@
-import { initializeState } from '../platform/index.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
 export async function compatibleState(directory: string) {
   try {
     initializeState(directory, true);

@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { Effect, Option } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { fileScheduleStore, fileStore, jobStateDirectory } from '../src/adapters/store/index.js';
-import type { Start } from '../src/capabilities/job/index.js';
-import type { ImplementationAction, ProposedAction } from '../src/capabilities/plan/index.js';
+import type { Start } from '@wallpaperdb/factory-capabilities/job';
+import type { ImplementationAction, ProposedAction } from '@wallpaperdb/factory-capabilities/plan';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 async function exercise(
   classification: 'clean' | 'simple' | 'complex' | 'unclassified' | 'ci-repair' | 'ci-foreign'

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fileStore } from '../src/adapters/store/index.js';
-import type { Intent } from '../src/capabilities/job/index.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 it(
   'reserves once across independent instances and retains launch claim after reopen',
   drivenAdapterIntegrationTests,
@@ -49,8 +49,8 @@ it(
   }
 );
 
-import { storeContract } from './fixtures/store-contract.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { storeContract } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 describe('Filesystem job store contract', drivenAdapterIntegrationTests, () => {
   storeContract('filesystem store', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'factory-contract-'));

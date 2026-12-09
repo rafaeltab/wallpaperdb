@@ -1,6 +1,9 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import type { PermissionObservations, PermissionState } from '../../capabilities/plan/index.js';
+import type {
+  PermissionObservations,
+  PermissionState,
+} from '@wallpaperdb/factory-capabilities/plan';
 import type { GitHubProbedResponse, StartupPermissionProbe } from './requests.js';
 
 type StartupRead = (

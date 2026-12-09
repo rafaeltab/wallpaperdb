@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import Fastify from 'fastify';
 import { expect, it } from 'vitest';
 import { serveAssets } from '../src/http/index.js';
-import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+import { drivingAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'serves the packaged canvas and its compiled same-origin assets',

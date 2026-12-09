@@ -1,6 +1,6 @@
 import { Deferred, Effect, type Scope } from 'effect';
 import { z } from 'zod';
-import { type Issues, Unavailable } from '../../capabilities/job/index.js';
+import { type Issues, Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { contextualPromise } from './context.js';
 import { landingEvidence } from './landing.js';
 import { readStackMembership, writeStack } from './stacks.js';

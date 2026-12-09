@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { planningWorker } from '../src/composition/index.js';
-import { Unavailable } from '../src/capabilities/job/index.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { functionalDetailTests } from '@wallpaperdb/factory-test-fixtures';
 const retained = {
   id: 'retained',
   revision: 0,

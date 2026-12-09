@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { command, type Executable } from '../../platform/index.js';
+import { command, type Executable } from '@wallpaperdb/factory-platform';
 import { T3RuntimeUnavailable } from './runtime.js';
 
 /**

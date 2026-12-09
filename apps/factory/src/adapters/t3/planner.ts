@@ -1,7 +1,7 @@
 import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { requestNotAccepted } from './request-outcome.js';
-import type { ExecutionSettings } from '../../capabilities/job/index.js';
+import type { ExecutionSettings } from '@wallpaperdb/factory-capabilities/job';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { maximumPlannerPromptChars, plannerMessage } from './planner-message.js';
@@ -13,10 +13,10 @@ import {
   planningInputIdentity,
   type IPlanner,
   type AutomaticDeadlineFailure,
-} from '../../capabilities/plan/index.js';
-import { Unavailable, executionProvider } from '../../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
+import { Unavailable, executionProvider } from '@wallpaperdb/factory-capabilities/job';
 import { plannerState } from './planner-state.js';
-import { command, proposedActionSchema, type Executable } from '../../platform/index.js';
+import { command, proposedActionSchema, type Executable } from '@wallpaperdb/factory-platform';
 import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
 type PlannerInput = Parameters<IPlanner['propose']>[0];

@@ -1,16 +1,11 @@
 {
+  "capabilitiesPackage": "@wallpaperdb/factory-capabilities",
   "publicModules": [
     "adapters/store",
     "adapters/t3",
     "adapters/github",
     "http",
-    "platform",
     "composition",
     "adapters/clock"
-  ],
-  "allowedCapabilityDependencies": {
-    "board": ["observe", "job", "plan", "node:crypto"],
-    "restack": ["job"],
-    "observe": ["job", "plan"]
-  }
+  ]
 }

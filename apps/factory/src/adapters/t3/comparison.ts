@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { Intent } from '../../capabilities/job/index.js';
-import { command } from '../../platform/index.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
+import { command } from '@wallpaperdb/factory-platform';
 
 function hasGitExitCode(cause: unknown, code: number) {
   return cause instanceof Error && 'code' in cause && cause.code === code;

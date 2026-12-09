@@ -26,7 +26,6 @@ execFileSync(
 );
 try {
   await cp('dist', temporary, { recursive: true });
-  await cp('drizzle', join(temporary, 'drizzle'), { recursive: true });
   const self = join(temporary, 'node_modules/.pnpm/node_modules/@wallpaperdb/factory');
   await rm(self, { force: true });
   await symlink('../../../..', self);

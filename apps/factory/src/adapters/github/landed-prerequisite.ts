@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { command } from '../../platform/index.js';
+import { command } from '@wallpaperdb/factory-platform';
 import { ancestor } from './ancestry.js';
 import { landingEvidence } from './landing.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);

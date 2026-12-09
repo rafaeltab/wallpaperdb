@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
-import { projectStatusRequest, projectStatusResponse } from './fixtures/protocol.js';
-import { Unavailable } from '../src/capabilities/job/index.js';
+import { projectStatusRequest, projectStatusResponse } from '@wallpaperdb/factory-test-fixtures';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { expect, it } from 'vitest';
 import {
   githubIssues,
@@ -11,13 +11,16 @@ import type {
   CiFailureEvidence,
   CiRepairComparisonEvidence,
   ObservedCiFailure,
-} from '../src/capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { protocol } from './fixtures/setup.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { syncedEvidence } from './fixtures/synced.js';
-import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './helpers/tags.js';
+import {
+  drivenAdapterIntegrationTests,
+  drivenAdapterUnitTests,
+} from '@wallpaperdb/factory-test-fixtures';
 it(
   'collects requirements, fallback blockers, parent context and job state from the sync',
   drivenAdapterIntegrationTests,

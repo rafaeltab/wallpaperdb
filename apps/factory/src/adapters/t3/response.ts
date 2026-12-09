@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentResponse } from '../../capabilities/job/index.js';
+import type { AgentResponse } from '@wallpaperdb/factory-capabilities/job';
 export const receiptSchema = z.discriminatedUnion('kind', [
   z
     .object({

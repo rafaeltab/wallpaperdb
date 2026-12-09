@@ -1,13 +1,13 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { Unavailable } from '../../capabilities/job/index.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import {
   validBranchName,
   type PublishedRebase,
   type PullComparison,
   type RebaseHosting,
   type TargetHistory,
-} from '../../capabilities/rebase/index.js';
+} from '@wallpaperdb/factory-capabilities/rebase';
 import { contextualPromise } from './context.js';
 import { ciFailed, rebaseChecks, checkRollup } from './checks.js';
 import type { githubRequests } from './requests.js';

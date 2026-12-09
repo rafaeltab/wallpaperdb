@@ -1,7 +1,7 @@
 import type { FactoryV2Command, V2Data } from '@wallpaperdb/factory-http-contract';
 import { Effect, type Tracer } from 'effect';
-import type { Board } from '../../capabilities/board/index.js';
-import type { Unavailable } from '../../capabilities/job/index.js';
+import type { Board } from '@wallpaperdb/factory-capabilities/board';
+import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { type RequestHeaders, requestOperation } from '../tracing.js';
 import { boardMeta, boardProblem } from './translation.js';
 /** The driving adapter executes effects. Composition owns the worker lifetime. */

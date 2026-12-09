@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { records, stateConnection } from '../../platform/index.js';
+import { records, stateConnection } from '@wallpaperdb/factory-platform';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 export interface ProjectSynchronizationOptions {

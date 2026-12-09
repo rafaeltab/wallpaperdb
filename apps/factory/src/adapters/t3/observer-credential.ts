@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, open, rename, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { command, resolveExecutable, type Executable } from '../../platform/index.js';
+import { command, resolveExecutable, type Executable } from '@wallpaperdb/factory-platform';
 
 /** Wait before reissuing through a new runtime after a failed attempt. */
 const retryAfter = 60000;

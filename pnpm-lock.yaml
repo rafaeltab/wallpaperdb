@@ -384,9 +384,15 @@ importers:
       '@opentelemetry/sdk-trace-base':
         specifier: 2.11.0
         version: 2.11.0(@opentelemetry/api@1.9.0)
+      '@wallpaperdb/factory-capabilities':
+        specifier: workspace:*
+        version: link:../../packages/factory-capabilities
       '@wallpaperdb/factory-http-contract':
         specifier: workspace:*
         version: link:../../packages/factory-http-contract
+      '@wallpaperdb/factory-platform':
+        specifier: workspace:*
+        version: link:../../packages/factory-platform
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -430,15 +436,15 @@ importers:
       '@wallpaperdb/factory-frontend':
         specifier: workspace:*
         version: link:../../packages/factory-frontend
+      '@wallpaperdb/factory-test-fixtures':
+        specifier: workspace:*
+        version: link:../../packages/factory-test-fixtures
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../../packages/vitest-config
-      drizzle-kit:
-        specifier: 0.30.6
-        version: 0.30.6
       esbuild:
         specifier: ^0.25.12
         version: 0.25.12

@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { githubObservations, syncedAdmission } from '../../src/adapters/github/index.js';
 import type { VerifiedPrerequisite } from '../../src/adapters/github/index.js';
-import type { AdmissionCi } from '../../src/capabilities/admission/index.js';
-import type { Unavailable } from '../../src/capabilities/job/index.js';
+import type { AdmissionCi } from '@wallpaperdb/factory-capabilities/admission';
+import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 
 /**
  * Admission evidence for adapter tests: every read runs one complete general sync through

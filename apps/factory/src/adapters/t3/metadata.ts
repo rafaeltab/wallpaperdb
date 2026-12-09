@@ -1,10 +1,10 @@
 import type { McpAuthorization } from './mcp-credential.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { Unavailable } from '../../capabilities/job/index.js';
-import type { ThreadSource, ThreadMetadata } from '../../capabilities/observe/index.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import type { ThreadSource, ThreadMetadata } from '@wallpaperdb/factory-capabilities/observe';
 import { mcpCall } from './questions.js';
-import type { Executable } from '../../platform/index.js';
+import type { Executable } from '@wallpaperdb/factory-platform';
 const pull = z.object({
   repository: z.string().min(1),
   number: z.number().int().positive(),

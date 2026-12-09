@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'reconciles a retained automatic planner with changed requirements and replans after restart',

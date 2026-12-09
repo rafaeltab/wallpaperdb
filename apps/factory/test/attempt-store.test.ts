@@ -9,12 +9,12 @@ import {
   AttemptStore,
   Plan,
   IPlanner,
-} from '../src/capabilities/plan/index.js';
-import { Time } from '../src/capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
+import { Time } from '@wallpaperdb/factory-capabilities/job';
 import { expect, it } from 'vitest';
 import { sqliteAttemptStore } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'persists typed attempts across reopen, excludes competitors and preserves immutable identity and deadline',
   drivenAdapterIntegrationTests,
@@ -116,7 +116,7 @@ it(
   'SQLite attempt storage satisfies the shared application contract',
   drivenAdapterIntegrationTests,
   async () => {
-    const { attemptStoreContract } = await import('./fixtures/attempt-store-contract.js');
+    const { attemptStoreContract } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(join(tmpdir(), 'factory-attempt-contract-'));
     try {
       initializeState(directory);

@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { planningWorker } from '../src/composition/index.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import { functionalDetailTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'executes an accepted successor while predecessor terminal cleanup is still settling and drains both',
   functionalDetailTests,

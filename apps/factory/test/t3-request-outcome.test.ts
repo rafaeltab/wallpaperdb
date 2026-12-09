@@ -5,7 +5,7 @@ import {
   requestNotAccepted,
   T3RuntimeUnavailable,
 } from '../src/adapters/t3/index.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from '@wallpaperdb/factory-test-fixtures';
 
 // Failure shapes recorded from the T3 0.1.14 `acp-mcp-call` bridge against a scripted endpoint.
 const bridge = (message: string, cause = '') =>

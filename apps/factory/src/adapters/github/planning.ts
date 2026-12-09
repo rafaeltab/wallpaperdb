@@ -1,13 +1,13 @@
 import { Effect } from 'effect';
-import { Unavailable, type Issues, type Job } from '../../capabilities/job/index.js';
+import { Unavailable, type Issues, type Job } from '@wallpaperdb/factory-capabilities/job';
 import {
   matchesImplementationBase,
   type PlanningSource,
   type PlanningIssue,
-} from '../../capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
 import { contextualPromise } from './context.js';
-import type { Facts } from '../../capabilities/observe/index.js';
-import { command } from '../../platform/index.js';
+import type { Facts } from '@wallpaperdb/factory-capabilities/observe';
+import { command } from '@wallpaperdb/factory-platform';
 import { prerequisiteReadiness } from './prerequisites.js';
 import { githubIssues } from './implementation.js';
 type InspectedIssue = Effect.Success<ReturnType<Issues['inspect']>>;

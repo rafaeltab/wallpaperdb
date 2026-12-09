@@ -4,7 +4,7 @@ import { resolve, join } from 'node:path';
 import { z } from 'zod';
 import { reconcileRejectedPlanner } from './adapters/t3/index.js';
 import { startFactory } from './composition/index.js';
-import { initializeState, stateDirectory } from './platform/index.js';
+import { initializeState, stateDirectory } from '@wallpaperdb/factory-platform';
 
 const mode = process.argv[2];
 if (mode === '--migrate-only') {

@@ -9,7 +9,7 @@ import {
   T3RuntimeUnavailable,
   t3McpSessionIssuer,
 } from '../src/adapters/t3/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 type Request = { path: string; body: Record<string, unknown> };
 let directory: string;

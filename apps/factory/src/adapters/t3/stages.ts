@@ -10,8 +10,8 @@ import {
   type ReconciliationReason,
   stageDeliveryIndex,
   Unavailable,
-} from '../../capabilities/job/index.js';
-import { command } from '../../platform/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
+import { command } from '@wallpaperdb/factory-platform';
 import { verifiedComparison } from './comparison.js';
 import { receiptSchema, responseShape, latestStructured, responseValue } from './response.js';
 import { latestRunFields, type ObservedRun } from './runs.js';

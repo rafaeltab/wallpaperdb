@@ -6,14 +6,14 @@ import { resolve } from 'node:path';
 import { Effect } from 'effect';
 import { sqliteObservations } from '../src/adapters/store/index.js';
 import { expect, it, vi } from 'vitest';
-import { protocol } from './fixtures/setup.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { factoryClient } from './fixtures/v2-client.js';
 import {
   fasterObservationIntervals,
   stopOwnedProcesses,
   stopProcess as stop,
-} from './fixtures/processes.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+} from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'retains a parked job across process loss and never repeats an uncertain resume delivery',
   serviceCompositionTests,

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { plannerState } from '../src/adapters/t3/index.js';
-import { initializeState, publisher, readRecord } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState, publisher, readRecord } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'reads concurrent appended claims through warm readers, preserves historical lookup and rejects stale writers',

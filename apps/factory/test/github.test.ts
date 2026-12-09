@@ -1,9 +1,9 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/adapters/github/index.js';
-import { protocol } from './fixtures/setup.js';
-import { projectStatusRequest } from './fixtures/protocol.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { projectStatusRequest } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'translates external issue observations and rejects unverified or malformed dependency evidence',
   drivenAdapterIntegrationTests,

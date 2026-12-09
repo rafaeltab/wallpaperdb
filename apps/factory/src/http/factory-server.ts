@@ -1,7 +1,7 @@
 import { registerV2Routes, type V2Data } from '@wallpaperdb/factory-http-contract';
 import type { Effect } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { Unavailable } from '../capabilities/job/index.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { serveAssets } from './assets.js';
 import { requestOperation } from './tracing.js';
 import {

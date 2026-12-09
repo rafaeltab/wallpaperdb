@@ -2,14 +2,14 @@ import { readFile, writeFile, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { reuseGitAncestry } from './fixtures/git-ancestry.js';
+import { reuseGitAncestry } from '@wallpaperdb/factory-test-fixtures';
 import { joinFixture } from './fixtures/join.js';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
 import { t3RebaseResolver, t3Restacker, type T3Observations } from '../src/adapters/t3/index.js';
-import { managedRebase, type RebaseProgress } from '../src/capabilities/rebase/index.js';
-import { publisher, readRecord } from '../src/platform/index.js';
+import { managedRebase, type RebaseProgress } from '@wallpaperdb/factory-capabilities/rebase';
+import { publisher, readRecord } from '@wallpaperdb/factory-platform';
 // classification/uncertain: service-composition/integration — every test here: capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?
-import { serviceCompositionTests } from './helpers/tags.js';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 const fixture = async (options: Parameters<typeof joinFixture>[0] = {}) => {
   const f = await joinFixture({

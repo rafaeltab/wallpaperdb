@@ -23,11 +23,11 @@ import {
   JobStore,
   type StageRequest,
   Time,
-} from '../src/capabilities/job/index.js';
-import { initializeState } from '../src/platform/index.js';
-import { protocol } from './fixtures/setup.js';
-import { websocketProtocol } from './fixtures/websocket.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+} from '@wallpaperdb/factory-capabilities/job';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'retains a manual repair boundary from a provider run in the durable store',

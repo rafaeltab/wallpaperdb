@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { githubRequestBudget, stateConnection } from '../../platform/index.js';
+import { githubRequestBudget, stateConnection } from '@wallpaperdb/factory-platform';
 import type { RateResponse } from './request-process.js';
 
 const number = z.number().nonnegative().finite().safe();

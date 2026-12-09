@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Resolution } from '../../capabilities/restack/index.js';
+import type { Resolution } from '@wallpaperdb/factory-capabilities/restack';
 import { responseShape } from './response.js';
 
 export interface RecoveryJournal {

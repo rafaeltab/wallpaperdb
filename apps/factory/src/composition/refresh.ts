@@ -1,4 +1,4 @@
-import { observationRefreshIntervalMs } from '../capabilities/observe/index.js';
+import { observationRefreshIntervalMs } from '@wallpaperdb/factory-capabilities/observe';
 
 /** Complete lightweight T3 link inventory has an independent service lifetime. */
 export function inventoryWorker(refresh: () => Promise<unknown>) {

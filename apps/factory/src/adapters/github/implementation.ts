@@ -1,15 +1,18 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { comparisonChanged, type PublishedRebase } from '../../capabilities/rebase/index.js';
+import { comparisonChanged, type PublishedRebase } from '@wallpaperdb/factory-capabilities/rebase';
 import {
   eligible,
   type Issues,
   type ObserveAdmission,
   Unavailable,
-} from '../../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
 import { contextualPromise, runInContext } from './context.js';
-import { command } from '../../platform/index.js';
-import { freshAdmissionCheck, freshAdmissionScope } from '../../capabilities/admission/index.js';
+import { command } from '@wallpaperdb/factory-platform';
+import {
+  freshAdmissionCheck,
+  freshAdmissionScope,
+} from '@wallpaperdb/factory-capabilities/admission';
 import { readFreshAdmission } from './fresh-admission.js';
 import {
   prerequisiteReadiness,

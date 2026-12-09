@@ -4,8 +4,8 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'composes capacity, explicit code inclusion, base verification and automatic implementer launch',

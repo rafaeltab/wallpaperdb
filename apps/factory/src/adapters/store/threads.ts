@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
-import type { ThreadStore } from '../../capabilities/observe/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
-import { stateConnection, t3Observations } from '../../platform/index.js';
+import type { ThreadStore } from '@wallpaperdb/factory-capabilities/observe';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { stateConnection, t3Observations } from '@wallpaperdb/factory-platform';
 export function sqliteThreads(directory: string): ThreadStore {
   const operation = <A>(work: () => A) =>
     Effect.try({

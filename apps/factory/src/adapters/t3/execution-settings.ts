@@ -9,9 +9,9 @@ import {
   type ExecutionConfiguration,
   type ExecutionProvider,
   type ExecutionSettings,
-} from '../../capabilities/job/index.js';
-import { command, executionSettingsSchema, type Executable } from '../../platform/index.js';
-import type { PermissionObservations } from '../../capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
+import { command, executionSettingsSchema, type Executable } from '@wallpaperdb/factory-platform';
+import type { PermissionObservations } from '@wallpaperdb/factory-capabilities/plan';
 import { mcpCall, mcpHttpStatus, MissingMcpAuthorization } from './questions.js';
 import type { T3Observations } from './observations.js';
 

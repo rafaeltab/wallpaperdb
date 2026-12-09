@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubObservations } from '../src/adapters/github/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
 const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/issues/${number}`;

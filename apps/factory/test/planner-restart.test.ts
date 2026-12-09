@@ -4,10 +4,10 @@ import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { protocol } from './fixtures/setup.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { factoryClient } from './fixtures/v2-client.js';
-import { stopOwnedProcesses, stopProcess as stop } from './fixtures/processes.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { stopOwnedProcesses, stopProcess as stop } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'reattaches a durable planner run after process death without launching another planner',
   serviceCompositionTests,

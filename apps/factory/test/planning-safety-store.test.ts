@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
-import { Time } from '../src/capabilities/job/index.js';
+import { Time } from '@wallpaperdb/factory-capabilities/job';
 import { fileScheduleStore, sqlitePlanningSafety } from '../src/adapters/store/index.js';
 import {
   initialScheduleState,
@@ -11,8 +11,8 @@ import {
   PlanningSafetyLive,
   PlanningSafetyStore,
   type AutomaticDeadlineFailure,
-} from '../src/capabilities/plan/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+} from '@wallpaperdb/factory-capabilities/plan';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 const failure: AutomaticDeadlineFailure = {
   attemptId: 'attempt/failure',

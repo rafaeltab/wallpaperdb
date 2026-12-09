@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/adapters/github/index.js';
-import type { Intent } from '../src/capabilities/job/index.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
+import { drivenAdapterUnitTests } from '@wallpaperdb/factory-test-fixtures';
 const intent: Intent = {
   id: 'job',
   issue: 758,

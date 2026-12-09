@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type {
   FreshAdmissionFacts,
   FreshAdmissionScope,
-} from '../../capabilities/admission/index.js';
+} from '@wallpaperdb/factory-capabilities/admission';
 import { contentBatchSize, fetchContentBatch, type ContentRequest } from './project-sync.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;

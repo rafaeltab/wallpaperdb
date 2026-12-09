@@ -12,8 +12,8 @@ import {
   type StageRequest,
   Unavailable,
   executionProvider,
-} from '../../capabilities/job/index.js';
-import { command, type Executable } from '../../platform/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
+import { command, type Executable } from '@wallpaperdb/factory-platform';
 import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
 import { latestRunFields, type ObservedRun, readLatestRun } from './runs.js';

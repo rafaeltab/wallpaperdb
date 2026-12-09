@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { problem } from '@wallpaperdb/factory-http-contract';
 import { requestOperation } from '../tracing.js';
 import type { Effect } from 'effect';
-import type { Unavailable } from '../../capabilities/job/index.js';
-import type { ReconciliationReset } from '../../capabilities/board/index.js';
+import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import type { ReconciliationReset } from '@wallpaperdb/factory-capabilities/board';
 
 const issueParams = z.object({ issue: z.coerce.number().int().positive().safe() });
 const resetTarget = z

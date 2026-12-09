@@ -2,8 +2,8 @@ import { chromium, expect as browserExpect } from '@playwright/test';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
-import { protocol } from './fixtures/setup.js';
-import { journeyTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { journeyTests } from '@wallpaperdb/factory-test-fixtures';
 
 // classification/uncertain: journey/e2e — drives the packaged UI in Chromium against a live factory with fake gh/t3 CLIs, not the whole system; is ui-composition/integration or service-composition/integration the better fit?
 // Quarantined pending #1108 (intermittent 412 stale-action race on start command).

@@ -4,8 +4,8 @@ import { writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'exports actual scheduler failure while liveness succeeds, then recovers through an intentional pause and owning question',

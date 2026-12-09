@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { type Time, Unavailable } from '../../capabilities/job/index.js';
+import { type Time, Unavailable } from '@wallpaperdb/factory-capabilities/job';
 export const systemTime: Time = {
   now: () =>
     Effect.try({

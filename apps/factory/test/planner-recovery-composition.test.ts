@@ -5,8 +5,8 @@ import { expect, it, vi } from 'vitest';
 import { t3Planner } from '../src/adapters/t3/index.js';
 import { fileScheduleStore, sqliteObservations } from '../src/adapters/store/index.js';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
   'recovers %s independently of planning requests and discovery',

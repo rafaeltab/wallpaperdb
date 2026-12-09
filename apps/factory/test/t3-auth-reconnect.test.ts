@@ -6,9 +6,9 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/adapters/t3/index.js';
 import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
-import { websocketProtocol } from './fixtures/websocket.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'replaces a rejected observer credential and synchronizes without losing retained facts',

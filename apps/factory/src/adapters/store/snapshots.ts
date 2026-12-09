@@ -1,6 +1,6 @@
 import { jobStateDirectory } from './namespace.js';
 import { Effect } from 'effect';
-import type { LocalSnapshot } from '../../capabilities/observe/index.js';
+import type { LocalSnapshot } from '@wallpaperdb/factory-capabilities/observe';
 import { fileStore, fileScheduleStore } from './implementation.js';
 /** Translate durable namespace identities without constructing or observing job runtimes. */
 export function sqliteLocalSnapshot(directory: string): LocalSnapshot {

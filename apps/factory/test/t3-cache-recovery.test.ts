@@ -8,10 +8,10 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import { ObservationUnknown, t3Observations } from '../src/adapters/t3/index.js';
-import { Unavailable } from '../src/capabilities/job/index.js';
-import { initializeState } from '../src/platform/index.js';
-import { websocketProtocol } from './fixtures/websocket.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'replays a rejected shell checkpoint from the committed cursor before restoring readiness',

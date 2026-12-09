@@ -7,11 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from './fixtures/setup.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { fileScheduleStore, sqliteObservations } from '../src/adapters/store/index.js';
-import type { ActionRecord } from '../src/capabilities/plan/index.js';
-import { requireFixture } from './fixtures/required.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import type { ActionRecord } from '@wallpaperdb/factory-capabilities/plan';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 const deliveryObservation = { timeout: 10000, interval: 30 };
 
@@ -858,7 +858,7 @@ it.each([false, true])(
   async (invalid) => {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
-    const { initializeState, publisher } = await import('../src/platform/index.js');
+    const { initializeState, publisher } = await import('@wallpaperdb/factory-platform');
     const host = await protocol();
     try {
       const state = join(host.directory, 'state');

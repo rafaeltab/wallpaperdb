@@ -3,15 +3,15 @@ import { execFileSync } from 'node:child_process';
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { githubIssues } from '../../src/adapters/github/index.js';
-import { initializeState } from '../../src/platform/index.js';
-import { protocol } from './setup.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 export async function joinFixture(
   options: {
     inProcess?: boolean;
     persistentT3Reads?: boolean;
     looseHeadReads?: boolean;
     readExecution?: () => Promise<
-      import('../../src/capabilities/job/index.js').ExecutionSettings | undefined
+      import('@wallpaperdb/factory-capabilities/job').ExecutionSettings | undefined
     >;
     reconciliationLimit?: number;
     independentMain?: boolean | 'with-prerequisite';

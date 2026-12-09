@@ -5,13 +5,13 @@ import {
   type Issues,
   type PullRequestObservation,
   Unavailable,
-} from '../../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
 import {
   checkMustPass,
   passingChecks,
   rebaseLineage,
   type PublishedRebase,
-} from '../../capabilities/rebase/index.js';
+} from '@wallpaperdb/factory-capabilities/rebase';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext, runSyncInContext } from './context.js';
 import type { RecordCiFailure } from './prerequisites.js';

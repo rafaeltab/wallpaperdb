@@ -1,12 +1,12 @@
-import { handbackContract } from './fixtures/handback-contract.js';
+import { handbackContract } from '@wallpaperdb/factory-test-fixtures';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { Effect } from 'effect';
 import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
-import { scheduleContract } from './fixtures/schedule-contract.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { scheduleContract } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'durably reserves and compares revisions across independent filesystem store instances',
   drivenAdapterIntegrationTests,

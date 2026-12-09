@@ -1,10 +1,17 @@
-import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
+import { controlledPlanningSafetyLayer } from '@wallpaperdb/factory-test-fixtures';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
-import { Job, JobLive, JobStore, Issues, Execution, Time } from '../src/capabilities/job/index.js';
+import {
+  Job,
+  JobLive,
+  JobStore,
+  Issues,
+  Execution,
+  Time,
+} from '@wallpaperdb/factory-capabilities/job';
 import {
   Scheduler,
   SchedulerLive,
@@ -13,12 +20,12 @@ import {
   IPlanner,
   ScheduleStore,
   JobPool,
-} from '../src/capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
 import { githubIssues } from '../src/adapters/github/index.js';
 import { t3Execution } from '../src/adapters/t3/index.js';
 import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 // classification/uncertain: service-composition/integration — capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?
 it(

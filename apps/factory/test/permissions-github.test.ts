@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { githubRequests, githubPermissionObservations } from '../src/adapters/github/index.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'classifies permission denials, scoped access and unavailable GitHub evidence without writes',

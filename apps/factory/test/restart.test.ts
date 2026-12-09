@@ -6,14 +6,14 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
-import { protocol } from './fixtures/setup.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { factoryClient } from './fixtures/v2-client.js';
 import {
   fasterObservationIntervals,
   stopOwnedProcesses,
   stopProcess as stop,
-} from './fixtures/processes.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+} from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'a fresh process reconciles publication after a lost response without repeating threads, stages or PRs',
   serviceCompositionTests,

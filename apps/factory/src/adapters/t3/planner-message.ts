@@ -3,8 +3,8 @@ import {
   type ActionRecord,
   type PlanningInput,
   type PlanningIssue,
-} from '../../capabilities/plan/index.js';
-import { admissionProjectStatus, type Status } from '../../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
+import { admissionProjectStatus, type Status } from '@wallpaperdb/factory-capabilities/job';
 
 export const maximumPlannerPromptChars = 120000;
 

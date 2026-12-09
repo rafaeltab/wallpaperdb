@@ -1,10 +1,10 @@
-import { initializeState } from '../src/platform/index.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'rejects duplicate state assignments before changing the installed unit or contacting the service manager',

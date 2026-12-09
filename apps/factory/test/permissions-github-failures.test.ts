@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubPermissionObservations } from '../src/adapters/github/index.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from '@wallpaperdb/factory-test-fixtures';
 
 const successfulResponses = {
   issues: [],

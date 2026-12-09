@@ -7,9 +7,9 @@ import { z } from 'zod';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
-import type { Intent } from '../src/capabilities/job/index.js';
-import { protocol } from './fixtures/setup.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 const metricsSchema = z.object({
   resourceMetrics: z.array(

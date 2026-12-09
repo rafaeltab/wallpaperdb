@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
-import type { StartResult } from '../src/capabilities/job/index.js';
-import { completionFixture } from './fixtures/completion.js';
+import type { StartResult } from '@wallpaperdb/factory-capabilities/job';
+import { completionFixture } from '@wallpaperdb/factory-test-fixtures';
 // classification/uncertain: service-composition/integration — every test here: capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?
-import { serviceCompositionTests } from './helpers/tags.js';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it.each([undefined, 1000])(
   'persists retirement run identity independently of observed timing metadata: %s',
@@ -407,7 +407,7 @@ it(
     const store = {
       ...original,
       bindRun: (
-        request: import('../src/capabilities/job/index.js').StageRequest,
+        request: import('@wallpaperdb/factory-capabilities/job').StageRequest,
         runId: string,
         ordinal?: number
       ) =>

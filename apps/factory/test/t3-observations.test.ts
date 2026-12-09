@@ -6,10 +6,10 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import { t3Execution, t3Observations, ObservationUnknown } from '../src/adapters/t3/index.js';
 import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
-import type { ObservationCheckpointUpdate } from '../src/capabilities/observe/index.js';
-import { websocketProtocol } from './fixtures/websocket.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import type { ObservationCheckpointUpdate } from '@wallpaperdb/factory-capabilities/observe';
+import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'preserves busy archived descendants discovered while shell metadata awaits family recovery',

@@ -5,8 +5,8 @@ import Database from 'better-sqlite3';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'rolls back the cursor and all entity changes when publication is interrupted',

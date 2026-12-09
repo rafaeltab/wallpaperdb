@@ -82,27 +82,31 @@ export function sourceStoreContract(
     }
   );
 
-  it('leaves persisted state unchanged when the change returns a null state', classification, async () => {
-    const f = await open();
-    const read = () =>
-      Effect.runPromise(
-        f.port.transact('asset_contract', null, (state) => ({ state, result: state }))
-      );
-    try {
-      const before = await read();
-      expect(
-        await Effect.runPromise(
-          f.port.transact('asset_contract', null, (state) => {
-            if (!state) throw new Error('Missing Asset');
-            state.sourceSetRevision = '77';
-            state.deliveryRevision = '77';
-            return { state: null, result: 'read only' };
-          })
-        )
-      ).toBe('read only');
-      expect(await read()).toEqual(before);
-    } finally {
-      await f.close();
+  it(
+    'leaves persisted state unchanged when the change returns a null state',
+    classification,
+    async () => {
+      const f = await open();
+      const read = () =>
+        Effect.runPromise(
+          f.port.transact('asset_contract', null, (state) => ({ state, result: state }))
+        );
+      try {
+        const before = await read();
+        expect(
+          await Effect.runPromise(
+            f.port.transact('asset_contract', null, (state) => {
+              if (!state) throw new Error('Missing Asset');
+              state.sourceSetRevision = '77';
+              state.deliveryRevision = '77';
+              return { state: null, result: 'read only' };
+            })
+          )
+        ).toBe('read only');
+        expect(await read()).toEqual(before);
+      } finally {
+        await f.close();
+      }
     }
-  });
+  );
 }

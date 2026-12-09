@@ -25,7 +25,7 @@
 			"inputs": [
 				"$TURBO_DEFAULT$",
 				"$TURBO_ROOT$/apps/*/scripts/**",
-				"$TURBO_ROOT$/apps/factory/test/fixtures/protocol.ts",
+				"$TURBO_ROOT$/packages/factory-test-fixtures/src/protocol.ts",
 				"$TURBO_ROOT$/packages/testcontainers/test/fixtures/start-container.ts",
 				"$TURBO_ROOT$/.agents/skills/**/*.ts",
 				"$TURBO_ROOT$/apps/*/package.json",

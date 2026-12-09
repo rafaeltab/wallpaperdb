@@ -1,0 +1,57 @@
+{
+  "name": "@wallpaperdb/factory-test-fixtures",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared controlled test fixtures, protocol simulators, SQLite durability helpers, and Vitest tags for Factory packages",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./durable-state": {
+      "types": "./src/durable-state.ts",
+      "workspace-source": "./src/durable-state.ts",
+      "import": "./dist/src/durable-state.js"
+    },
+    "./tags": {
+      "types": "./src/tags.ts",
+      "workspace-source": "./src/tags.ts",
+      "import": "./dist/src/tags.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wallpaperdb/factory-capabilities": "workspace:*",
+    "@wallpaperdb/factory-platform": "workspace:*",
+    "better-sqlite3": "^11.10.0",
+    "drizzle-orm": "0.38.4",
+    "ws": "8.21.3",
+    "zod": "^3.24.1"
+  },
+  "peerDependencies": {
+    "vitest": "5.0.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.10.2",
+    "@types/ws": "8.18.1",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

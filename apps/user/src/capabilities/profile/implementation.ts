@@ -13,6 +13,7 @@ import type {
   RejectionReason,
 } from './contract.js';
 import { Identities, ProfileStore, Profiles, ProfileUnavailable } from './contract.js';
+import * as messages from './messages.js';
 
 const reserved = new Set([
   'admin',
@@ -49,7 +50,7 @@ export function reject(reason: RejectionReason, message: string): ProfileRejecti
 }
 
 export function versionConflict() {
-  return reject('version-conflict', 'Profile has changed since it was last loaded');
+  return reject('version-conflict', messages.profileChanged);
 }
 
 function normalizeName(value: string) {
@@ -129,9 +130,9 @@ function displayNameRejection(
   limit: number
 ): ProfileRejection | undefined {
   if (displayName !== undefined) {
-    if (!displayName) return reject('invalid-display-name', 'Display name must not be blank');
+    if (!displayName) return reject('invalid-display-name', messages.displayNameBlank);
     if ([...displayName].length > limit)
-      return reject('invalid-display-name', `Display name must be at most ${limit} characters`);
+      return reject('invalid-display-name', messages.displayNameTooLong(limit));
   }
   return undefined;
 }
@@ -143,7 +144,10 @@ function initialProfileNaming(
 ) {
   const fullName = normalizeName([identity.firstName, identity.lastName].filter(Boolean).join(' '));
   const seed = hash(profileId);
-  const fallback = `${['quiet', 'bright', 'silver', 'wild'][seed % 4]} ${['aurora', 'canvas', 'horizon', 'pixel'][Math.floor(seed / 4) % 4]}`;
+  const fallback = messages.fallbackDisplayName(
+    messages.displayNameAdjectives[seed % 4],
+    messages.displayNameNouns[Math.floor(seed / 4) % 4]
+  );
   const displayName = [...(normalizeName(identity.displayName ?? '') || fullName || fallback)]
     .slice(0, policy.profileDisplayNameMaxLength)
     .join('')
@@ -167,7 +171,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         assetId: string | null,
         authorization: PictureAuthorization
       ) {
-        if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
+        if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
           { profileId: principal.profileId, assetId, now },
@@ -185,7 +189,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
             )
               return { _tag: 'Unchanged' };
             if (assetId && isUnavailableStagedPicture(asset, principal.profileId, now))
-              return reject('picture-unavailable', 'The staged Profile picture is unavailable');
+              return reject('picture-unavailable', messages.stagedPictureUnavailable);
             return {
               _tag: 'Change',
               mutation: {
@@ -205,12 +209,9 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         expectedVersion: number,
         operation: 'reactivate' | 'schedule' | 'expire'
       ) {
-        if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
+        if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
         if (!Number.isInteger(expectedVersion) || expectedVersion < 1)
-          return reject(
-            'invalid-alias-command',
-            'Expected Profile version must be a positive integer'
-          );
+          return reject('invalid-alias-command', messages.expectedVersionNotPositiveInteger);
         const handle = requestedHandle.toLowerCase();
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
@@ -227,9 +228,9 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         requestedHandle: string,
         expectedVersion: number
       ) {
-        if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
+        if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
         if (!Number.isInteger(expectedVersion) || expectedVersion < 1)
-          return reject('invalid-handle', 'Expected Profile version must be a positive integer');
+          return reject('invalid-handle', messages.expectedVersionNotPositiveInteger);
         const handle = slugify(requestedHandle);
         if (
           handle.length < policy.profileHandleMinLength ||
@@ -237,10 +238,12 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         )
           return reject(
             'invalid-handle',
-            `Handle must contain ${policy.profileHandleMinLength}–${policy.profileHandleMaxLength} letters, numbers, or single hyphens after normalization`
+            messages.handleLengthOutOfRange(
+              policy.profileHandleMinLength,
+              policy.profileHandleMaxLength
+            )
           );
-        if (reserved.has(handle))
-          return reject('invalid-handle', 'This Handle is reserved; choose another name');
+        if (reserved.has(handle)) return reject('invalid-handle', messages.handleReserved);
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
           { profileId: principal.profileId, now, handle },
@@ -253,15 +256,12 @@ export const profilesLayer = (policy: ProfilePolicy) =>
               );
               if (now < nextHandleChangeAt)
                 return {
-                  ...reject('handle-cooldown', 'You can change your Handle once every seven days'),
+                  ...reject('handle-cooldown', messages.handleCooldown),
                   nextHandleChangeAt,
                 };
             }
             if (targetClaim && targetClaim.profileId !== principal.profileId)
-              return reject(
-                'handle-unavailable',
-                'This Handle is already in use; choose another name'
-              );
+              return reject('handle-unavailable', messages.handleInUse);
             const retained = profile.aliases.filter(
               (alias) => alias.expiresAt === null && alias.handle !== handle
             );
@@ -292,7 +292,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         changes: { displayName?: string; biographyMarkdown?: string },
         expectedVersion: number
       ) {
-        if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
+        if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
         const displayName =
           changes.displayName === undefined ? undefined : normalizeName(changes.displayName);
         const nameRejection = displayNameRejection(displayName, policy.profileDisplayNameMaxLength);
@@ -306,15 +306,12 @@ export const profilesLayer = (policy: ProfilePolicy) =>
           if (!validation.valid)
             return reject(
               'invalid-biography',
-              validation.errors[0]?.message ?? 'Biography Markdown is invalid'
+              validation.errors[0]?.message ?? messages.biographyInvalid
             );
           wallpaperIds = validation.wallpaperIds;
         }
         if (!Number.isInteger(expectedVersion) || expectedVersion < 1)
-          return reject(
-            'invalid-display-name',
-            'Expected Profile version must be a positive integer'
-          );
+          return reject('invalid-display-name', messages.expectedVersionNotPositiveInteger);
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
           { profileId: principal.profileId, now, wallpaperIds },
@@ -328,17 +325,14 @@ export const profilesLayer = (policy: ProfilePolicy) =>
             if (biographyMarkdown !== profile.biographyMarkdown && wallpaperIds.length > 0) {
               if (wallpaperOwners.some((wallpaper) => wallpaper.profileId !== principal.profileId))
                 return {
-                  ...reject(
-                    'unavailable-biography-wallpaper',
-                    'Biography images must be published wallpapers owned by this Profile.'
-                  ),
+                  ...reject('unavailable-biography-wallpaper', messages.biographyWallpaperNotOwned),
                   retryable: false,
                 };
               if (wallpaperOwners.length !== wallpaperIds.length)
                 return {
                   ...reject(
                     'unavailable-biography-wallpaper',
-                    'A referenced wallpaper is not available yet. Check the ID or wait for publication and try again.'
+                    messages.biographyWallpaperNotAvailable
                   ),
                   retryable: true,
                 };
@@ -396,7 +390,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
             )
             .pipe(Effect.map((result) => result.changed)),
         ensure: Effect.fn('profiles.ensure')(function* (principal: ProfilePrincipal) {
-          if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
+          if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
           const now = new Date(yield* Clock.currentTimeMillis);
           const existing = yield* store.read(principal.profileId, now);
           if (existing) return { _tag: 'Success', profile: existing } as const;
@@ -450,18 +444,17 @@ function decideAliasReactivation(
   handle: string,
   policy: ProfilePolicy
 ): ProfileDecision {
-  if (profile.handle === handle)
-    return reject('invalid-alias-command', 'Your current Handle cannot also be an alias');
+  if (profile.handle === handle) return reject('invalid-alias-command', messages.handleIsCurrent);
   if (!eligibleHandles.includes(handle))
-    return reject('ineligible-handle', 'This Handle is outside your retained Profile history');
+    return reject('ineligible-handle', messages.handleOutsideHistory);
   if (targetClaim && !isOwnedAlias(targetClaim, profile.id))
-    return reject('handle-unavailable', 'This Handle is already claimed');
+    return reject('handle-unavailable', messages.handleClaimed);
   if (targetClaim && !targetClaim.expiresAt) return { _tag: 'Unchanged' };
   if (
     profile.aliases.filter((alias) => alias.expiresAt === null).length >=
     policy.profileRetainedAliasLimit
   )
-    return reject('alias-limit', 'No retained alias slot is available');
+    return reject('alias-limit', messages.noAliasSlot);
   return {
     _tag: 'Change',
     mutation: {
@@ -482,7 +475,7 @@ function decideAlias(
   if (operation === 'reactivate') return decideAliasReactivation(snapshot, handle, policy);
   const { profile, targetClaim } = snapshot;
   if (!targetClaim || !isOwnedAlias(targetClaim, profile.id))
-    return reject('alias-not-found', 'This Handle is not one of your aliases');
+    return reject('alias-not-found', messages.aliasNotFound);
   if (operation === 'schedule') {
     if (targetClaim.expiresAt) return { _tag: 'Unchanged' };
     return {
@@ -490,11 +483,7 @@ function decideAlias(
       mutation: { type: 'schedule', handle, expiresAt: new Date(now.getTime() + 86400000) },
     };
   }
-  if (!targetClaim.expiresAt)
-    return reject(
-      'alias-not-scheduled',
-      'Schedule this alias for removal before expiring it immediately'
-    );
+  if (!targetClaim.expiresAt) return reject('alias-not-scheduled', messages.aliasNotScheduled);
   return {
     _tag: 'Change',
     mutation: {

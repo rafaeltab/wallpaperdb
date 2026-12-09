@@ -1,6 +1,7 @@
 import { DateTime, Effect, Layer } from 'effect';
 import type { Health, Readiness } from './contract.js';
 import { Availability, AvailabilityProbe } from './contract.js';
+import * as messages from './messages.js';
 
 export const availabilityLayer: Layer.Layer<Availability, never, AvailabilityProbe> = Layer.effect(
   Availability,
@@ -31,9 +32,9 @@ export const availabilityLayer: Layer.Layer<Availability, never, AvailabilityPro
         ready: !shuttingDown && initialized,
         timestamp: DateTime.formatIso(now),
         ...(shuttingDown
-          ? { reason: 'Service is shutting down' }
+          ? { reason: messages.shuttingDown }
           : !initialized
-            ? { reason: 'Service is not yet initialized' }
+            ? { reason: messages.notInitialized }
             : {}),
       };
     });

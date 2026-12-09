@@ -40,6 +40,7 @@ function importedName(node: NativeNode) {
 }
 
 export const getScope = (context: Context, node: SyntaxNode) =>
+	// biome-ignore lint/plugin/noTypeAssertion: node.native is an original Biome AnyJsAstNode wrapped via nativeView()
 	context.model.scope(node.native as unknown as AnyJsAstNode);
 
 export function definition(
@@ -47,6 +48,7 @@ export function definition(
 	identifier: SyntaxNode,
 ): Definition | undefined {
 	const binding = context.model.binding(
+		// biome-ignore lint/plugin/noTypeAssertion: identifier.native is an original Biome identifier node wrapped via nativeView()
 		identifier.native as unknown as AnyJsIdentifierReference,
 	);
 	if (!binding) return undefined;

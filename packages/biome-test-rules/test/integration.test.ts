@@ -685,6 +685,83 @@ test.each(["gateway", "ingestor"] as const)(
 	},
 );
 
+test(
+	"workspace lint enforces noTypeAssertion and invalidates Turbo cache when plugin changes",
+	serviceCompositionTests,
+	() => {
+		const directory = isolatedRepository();
+		try {
+			const assetCapability = join(
+				directory,
+				"apps/asset/src/capabilities/probe/cast.ts",
+			);
+			const assetTest = join(directory, "apps/asset/test/cast.test.ts");
+			mkdirSync(dirname(assetCapability), { recursive: true });
+			mkdirSync(dirname(assetTest), { recursive: true });
+			writeFileSync(
+				assetCapability,
+				[
+					'export const allowed = ["ok"] as const;',
+					"export function parse(text: string) {",
+					"  const raw = JSON.parse(text) as unknown;",
+					'  return typeof raw === "string" ? raw : "";',
+					"}",
+					"",
+				].join("\n"),
+			);
+			writeFileSync(
+				assetTest,
+				"export const fixture = ({ id: '1' } as unknown) as { id: string };\n",
+			);
+			const clean = makeLint(directory, "asset", false);
+			expect(clean.status, clean.output).toBe(0);
+			const cached = makeLint(directory, "asset", false);
+			expect(cached.status, cached.output).toBe(0);
+			expect(cached.output).toMatch(/cache hit/);
+
+			writeFileSync(
+				assetCapability,
+				"export function unsafe(input: unknown) { return input as { id: string }; }\n",
+			);
+			const rejected = makeLint(directory, "asset", false);
+			expect(rejected.status, rejected.output).not.toBe(0);
+			expect(rejected.output).toMatch(/noTypeAssertion:/);
+
+			// Verify Turbo cache invalidates for workspaces with custom lint inputs when plugin source changes.
+			const gatewayProbe = join(
+				directory,
+				"apps/gateway/src/capabilities/probe/cast.ts",
+			);
+			mkdirSync(dirname(gatewayProbe), { recursive: true });
+			writeFileSync(
+				gatewayProbe,
+				"export function safe(text: string) { return JSON.parse(text) as unknown; }\n",
+			);
+			expect(makeLint(directory, "gateway", false).status).toBe(0);
+			const gatewayCached = makeLint(directory, "gateway", false);
+			expect(gatewayCached.status, gatewayCached.output).toBe(0);
+			expect(gatewayCached.output).toMatch(/cache hit/);
+
+			const pluginPath = join(
+				directory,
+				"packages/biome-test-rules/src/no-type-assertion.ts",
+			);
+			writeFileSync(
+				pluginPath,
+				readFileSync(pluginPath, "utf8").replace(
+					'unwrapParenthesizedType(typeNode)?.kind === "TS_UNKNOWN_TYPE"',
+					"false",
+				),
+			);
+			const gatewayInvalidated = makeLint(directory, "gateway", false);
+			expect(gatewayInvalidated.status, gatewayInvalidated.output).not.toBe(0);
+			expect(gatewayInvalidated.output).toMatch(/noTypeAssertion:/);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 describe(
 	"rule-test cache tracks copied configuration and ignore policy",
 	serviceCompositionTests,

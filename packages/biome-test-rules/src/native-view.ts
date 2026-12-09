@@ -18,5 +18,6 @@ type NativeVariant<N extends AnyJsAstNode> = {
 export type NativeNode = View<AnyJsAstNode>;
 
 export function nativeView(node: AnyJsAstNode): NativeNode {
+	// biome-ignore lint/plugin/noTypeAssertion: NativeNode widens AnyJsAstNode with optional cross-variant fields for the ESTree compatibility adapter
 	return node as unknown as NativeNode;
 }

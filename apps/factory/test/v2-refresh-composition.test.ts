@@ -124,7 +124,10 @@ it(
   async () => {
     const nativeTimeout = globalThis.setTimeout;
     const pause = (milliseconds: number) =>
-      new Promise<void>((resolve) => nativeTimeout(resolve, milliseconds));
+      new Promise<void>((resolve) =>
+        // biome-ignore lint/plugin/noTestSetTimeout: polls real child-process I/O while fake timers freeze global setTimeout
+        nativeTimeout(resolve, milliseconds)
+      );
     // Child I/O must settle without advancing the clock that controls this race.
     const waitForIO = async (check: () => Promise<void>) => {
       let failure: unknown;
@@ -458,11 +461,17 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
     // five-minute scheduler delay. It must not run on every one-second tick.
     // Advance scheduler time between I/O completions so the metadata turn
     // can finish and the following cycle can see its updated quota window.
-    for (let second = 0; second < 120 && (await discoveries()).length === 1; second++) {
-      await vi.advanceTimersByTimeAsync(1000);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    expect((await discoveries()).length).toBeGreaterThan(1);
+    let ticks = 0;
+    await vi.waitFor(
+      async () => {
+        if (ticks < 120) {
+          ticks++;
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        expect((await discoveries()).length).toBeGreaterThan(1);
+      },
+      { timeout: 10_000, interval: 20 }
+    );
     expect(
       (await host.calls()).filter(
         (call) => call.binary === 't3' && call.args.includes('--worktree')

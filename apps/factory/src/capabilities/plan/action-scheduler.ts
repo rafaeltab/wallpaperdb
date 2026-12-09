@@ -548,7 +548,7 @@ export function actionScheduler({
             });
             yield* fail({
               kind: 'failed',
-              reason: `Fresh admission check rejected the admission: ${check.reason}`,
+              reason: messages.freshAdmissionCheckRejected(check.reason),
             });
             return false;
           });

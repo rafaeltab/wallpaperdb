@@ -16,13 +16,10 @@ import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fileURLToPath } from "node:url";
 import { serviceCompositionTests } from "./helpers/tags.ts";
+import { biomeCommand } from "./lint.ts";
 
 const require = createRequire(import.meta.url);
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
-const biomeBin = join(
-	dirname(require.resolve("@biomejs/biome/package.json")),
-	"bin/biome",
-);
 const vitestBin = join(
 	dirname(require.resolve("vitest/package.json")),
 	"vitest.mjs",
@@ -71,9 +68,9 @@ function createScopedBiomeFixture(
 
 function runBiomeLint(cwd: string, targets: string[] = ["."]) {
 	const result = spawnSync(
-		process.execPath,
+		biomeCommand.command,
 		[
-			biomeBin,
+			...biomeCommand.prefixArgs,
 			"lint",
 			"--error-on-warnings",
 			"--max-diagnostics=200",

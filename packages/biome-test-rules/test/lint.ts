@@ -1,12 +1,5 @@
-export interface Diagnostic {
-	category: string;
-	message: string;
-	location?: { path?: string };
-	[key: string]: unknown;
-}
-
 import { expect } from "vitest";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -20,14 +13,82 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export interface Diagnostic {
+	category: string;
+	message: string;
+	location?: { path?: string };
+	[key: string]: unknown;
+}
+
+export interface LintCase {
+	source: string;
+	filename?: string;
+	files?: Record<string, string>;
+}
+
 const require = createRequire(import.meta.url);
 const workspace = fileURLToPath(new URL("../", import.meta.url));
-const biome = join(
-	dirname(require.resolve("@biomejs/biome/package.json")),
-	"bin/biome",
-);
+const biomePackageJson = require.resolve("@biomejs/biome/package.json");
+const biomeWrapper = join(dirname(biomePackageJson), "bin/biome");
 
-export function lint(sources: readonly string[]): Diagnostic[][];
+const PLATFORM_BINARIES: Record<string, Record<string, string>> = {
+	win32: {
+		x64: "@biomejs/cli-win32-x64/biome.exe",
+		arm64: "@biomejs/cli-win32-arm64/biome.exe",
+	},
+	darwin: {
+		x64: "@biomejs/cli-darwin-x64/biome",
+		arm64: "@biomejs/cli-darwin-arm64/biome",
+	},
+	linux: {
+		x64: "@biomejs/cli-linux-x64/biome",
+		arm64: "@biomejs/cli-linux-arm64/biome",
+	},
+	"linux-musl": {
+		x64: "@biomejs/cli-linux-x64-musl/biome",
+		arm64: "@biomejs/cli-linux-arm64-musl/biome",
+	},
+	android: {
+		x64: "@biomejs/cli-android-x64/biome",
+		arm64: "@biomejs/cli-android-arm64/biome",
+	},
+};
+
+function isMuslLinux(): boolean {
+	if (process.platform !== "linux") return false;
+	try {
+		const output = execFileSync("ldd", ["--version"], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		return output.includes("musl");
+	} catch (error) {
+		const stderr =
+			error && typeof error === "object" && "stderr" in error
+				? String(error.stderr ?? "")
+				: "";
+		return stderr.includes("musl");
+	}
+}
+
+function detectBiomeCommand(): { command: string; prefixArgs: string[] } {
+	const biomeRequire = createRequire(biomePackageJson);
+	const platformKey = isMuslLinux() ? "linux-musl" : process.platform;
+	const candidate =
+		process.env.BIOME_BINARY ?? PLATFORM_BINARIES[platformKey]?.[process.arch];
+	if (candidate) {
+		try {
+			return { command: biomeRequire.resolve(candidate), prefixArgs: [] };
+		} catch {
+			// Fall back to Biome's Node wrapper when the platform binary isn't directly resolvable.
+		}
+	}
+	return { command: process.execPath, prefixArgs: [biomeWrapper] };
+}
+
+export const biomeCommand = detectBiomeCommand();
+
+export function lint(sources: readonly (string | LintCase)[]): Diagnostic[][];
 export function lint(
 	source: string,
 	files?: Record<string, string>,
@@ -41,7 +102,7 @@ export function lint(
 	reporter: "terminal",
 ): string;
 export function lint(
-	source: string | readonly string[],
+	source: string | readonly (string | LintCase)[],
 	files: Record<string, string> = {},
 	filename = "example.test.ts",
 	reporter = "json",
@@ -61,24 +122,37 @@ export function lint(
 			join(workspace, "node_modules"),
 			join(directory, "node_modules"),
 		);
-		const sources = typeof source === "string" ? [source] : source;
-		expect(sources.length).toBeGreaterThan(0);
-		const filenames = sources.map((_, index) =>
-			typeof source === "string" ? filename : join(`case-${index}`, filename),
-		);
-		for (const [index, name] of filenames.entries()) {
-			mkdirSync(dirname(join(directory, name)), { recursive: true });
-			writeFileSync(join(directory, name), sources[index]);
+		const isBatch = typeof source !== "string";
+		const cases: LintCase[] = isBatch
+			? source.map((entry) =>
+					typeof entry === "string"
+						? { source: entry, filename, files }
+						: entry,
+				)
+			: [{ source, filename, files }];
+		expect(cases.length).toBeGreaterThan(0);
+		const filenames = cases.map((entry, index) => {
+			const entryFilename = entry.filename ?? filename;
+			return isBatch ? join(`case-${index}`, entryFilename) : entryFilename;
+		});
+		for (const [index, entry] of cases.entries()) {
+			const target = filenames[index];
+			mkdirSync(dirname(join(directory, target)), { recursive: true });
+			writeFileSync(join(directory, target), entry.source);
+			const entryFiles = entry.files ?? {};
+			for (const [path, content] of Object.entries(entryFiles)) {
+				const fileTarget = isBatch ? join(`case-${index}`, path) : path;
+				mkdirSync(dirname(join(directory, fileTarget)), { recursive: true });
+				writeFileSync(join(directory, fileTarget), content);
+			}
 		}
-		for (const [path, content] of Object.entries(files))
-			writeFileSync(join(directory, path), content);
 		const result = spawnSync(
-			process.execPath,
+			biomeCommand.command,
 			[
-				biome,
+				...biomeCommand.prefixArgs,
 				"lint",
 				...(reporter === "json" ? ["--reporter=json"] : []),
-				...(typeof source === "string" ? [] : ["--max-diagnostics=none"]),
+				...(isBatch ? ["--max-diagnostics=none"] : []),
 				...filenames,
 			],
 			{
@@ -108,9 +182,9 @@ export function lint(
 			!report.diagnostics.some((d) => /Rule .* errored:/.test(d.message)),
 			JSON.stringify(report.diagnostics),
 		).toBeTruthy();
-		if (typeof source === "string") return report.diagnostics;
+		if (!isBatch) return report.diagnostics;
 		expect(report.summary.changed + report.summary.unchanged).toBe(
-			sources.length,
+			cases.length,
 		);
 		expect(report.summary.skipped).toBe(0);
 		expect(report.summary.diagnosticsNotPrinted).toBe(0);

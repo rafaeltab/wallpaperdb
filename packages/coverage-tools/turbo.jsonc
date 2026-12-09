@@ -17,32 +17,39 @@
 				"test:integration",
 				"@wallpaperdb/coverage-tools#build:tools"
 			],
-			"outputs": ["coverage/workspace/**"],
-			"cache": false
+			"outputs": ["coverage/workspace/**"]
 		},
 		"crap": {
 			"dependsOn": ["coverage"],
-			"outputs": ["coverage/crap.tsv"],
-			"cache": false
+			"outputs": ["coverage/crap.tsv"]
 		},
 		"check-crap": {
 			"dependsOn": ["coverage"],
 			"env": ["CRAP_THRESHOLD"],
-			"cache": false
+			"outputs": []
 		},
 		"test": {
 			"extends": false,
-			"dependsOn": ["build:tools", "@wallpaperdb/scripts#build"],
-			"cache": false
+			"dependsOn": ["build:tools", "^build"],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/coverage-summary.ts",
+				"!README.md"
+			],
+			"outputs": ["coverage/all/**"]
 		},
 		"test:unit": {
-			"dependsOn": ["build:tools", "@wallpaperdb/scripts#build"],
-			"cache": false,
+			"dependsOn": ["build:tools", "^build"],
+			"inputs": ["$TURBO_DEFAULT$", "!README.md"],
 			"outputs": ["coverage/unit/**"]
 		},
 		"test:integration": {
-			"dependsOn": ["build:tools", "@wallpaperdb/scripts#build"],
-			"cache": false,
+			"dependsOn": ["build:tools", "^build"],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/coverage-summary.ts",
+				"!README.md"
+			],
 			"outputs": ["coverage/integration/**"]
 		},
 		"check-types": {

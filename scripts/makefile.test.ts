@@ -796,21 +796,66 @@ test(
 for (const [target, taskName] of [
 	["test", "test"],
 	["test-unit", "test:unit"],
+	["test-integration", "test:integration"],
 ]) {
 	test(
-		`${target} prepares compiled coverage controls and repository policy`,
+		`${target} prepares compiled coverage controls and caches @wallpaperdb/coverage-tools`,
 		serviceCompositionTests,
 		() => {
 			const task = plannedTask(target, "coverage-tools", taskName);
-			expect(task.dependencies).toEqual(
-				expect.arrayContaining([
-					"@wallpaperdb/coverage-tools#build:tools",
-					"@wallpaperdb/scripts#build",
-				]),
+			expect(task.dependencies).toContain(
+				"@wallpaperdb/coverage-tools#build:tools",
 			);
+			expect(task.dependencies).not.toContain("@wallpaperdb/scripts#build");
+			expect(task.resolvedTaskDefinition.cache).toBe(true);
 		},
 	);
 }
+
+for (const [target, taskName] of [
+	["coverage", "coverage"],
+	["crap", "crap"],
+	["check-crap", "check-crap"],
+]) {
+	test(
+		`${target} caches @wallpaperdb/coverage-tools`,
+		serviceCompositionTests,
+		() => {
+			const task = plannedTask(target, "coverage-tools", taskName);
+			expect(task.resolvedTaskDefinition.cache).toBe(true);
+		},
+	);
+}
+
+test(
+	"root crap:validate caches with narrow manifest inputs",
+	serviceCompositionTests,
+	() => {
+		const result = spawnSync(
+			"make",
+			[
+				"--no-print-directory",
+				"coverage-tasks",
+				"COVERAGE_TASK=crap:validate",
+				"COVERAGE_FILTERS=--filter=// --dry=json",
+			],
+			{ encoding: "utf8", env },
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const task = JSON.parse(result.stdout).tasks.find(
+			(entry: { taskId: string }) => entry.taskId === "//#crap:validate",
+		);
+		expect(task).toBeDefined();
+		expect(task.resolvedTaskDefinition.cache).toBe(true);
+		expect(task.resolvedTaskDefinition.outputs).toEqual([]);
+		expect(Object.keys(task.inputs).sort()).toEqual([
+			"package.json",
+			"pnpm-lock.yaml",
+			"pnpm-workspace.yaml",
+			"turbo.json",
+		]);
+	},
+);
 
 test(
 	"typecheck cache inputs include test files compiled by the workspace",

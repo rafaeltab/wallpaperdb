@@ -246,6 +246,35 @@ describe('durable supplementary inspection persistence', drivenAdapterIntegratio
     expect(rows).toEqual([{ status: 'obsolete' }]);
   });
 
+  it('bounds stale-row retirement per claim while still claiming live work behind a large backlog', async () => {
+    await createAsset('asset_live_behind_backlog');
+    await accept('asset_live_behind_backlog', {
+      sourceId: 'source_live_behind_backlog',
+      facts: facts(400, 300),
+    });
+    await pool.query(
+      `INSERT INTO source_inspections (source_id, asset_id, application_id, status, attempts, available_at)
+       SELECT 'source_stale_backlog_' || n, 'asset_stale_backlog', 'wallpaper', 'pending', 0, now() - interval '2 hours'
+       FROM generate_series(1, 150) AS n`
+    );
+    const claimed = await inspection((port) => port.claim(1));
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]?.assetId).not.toBe('asset_stale_backlog');
+    const backlogStatus = async () =>
+      (
+        await pool.query(
+          `SELECT status, count(*)::int AS count FROM source_inspections
+           WHERE asset_id = 'asset_stale_backlog' GROUP BY status ORDER BY status`
+        )
+      ).rows;
+    expect(await backlogStatus()).toEqual([
+      { status: 'obsolete', count: 100 },
+      { status: 'pending', count: 50 },
+    ]);
+    await inspection((port) => port.claim(1));
+    expect(await backlogStatus()).toEqual([{ status: 'obsolete', count: 150 }]);
+  });
+
   it('never quarantines or alerts for Sources withdrawn during their final attempt', async () => {
     await createAsset('asset_final');
     await accept(

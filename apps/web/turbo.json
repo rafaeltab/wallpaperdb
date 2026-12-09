@@ -14,17 +14,58 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"]
     },
     "test:unit": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"],
-      "outputs": ["coverage/unit/**"]
+      "dependsOn": ["test:unit:node", "test:unit:browser"],
+      "inputs": ["package.json"],
+      "outputs": []
+    },
+    "test:unit:node": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png",
+        "!vitest.browser.config.ts",
+        "!test/browser/**"
+      ],
+      "outputs": ["coverage/unit/node/**"]
+    },
+    "test:unit:browser": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png",
+        "!vitest.config.ts",
+        "!test/**/*.test.{ts,tsx}",
+        "!src/**/*.test.{ts,tsx}"
+      ],
+      "outputs": ["coverage/unit/browser/**"]
     },
     "test:integration": {
+      "dependsOn": ["test:integration:node", "test:integration:browser"],
+      "inputs": ["package.json"],
+      "outputs": []
+    },
+    "test:integration:node": {
       "dependsOn": ["^build"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/pnpm-lock.yaml",
-        "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"
+        "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png",
+        "!vitest.browser.config.ts",
+        "!test/browser/**"
       ],
-      "outputs": ["coverage/integration/**"]
+      "outputs": ["coverage/integration/node/**"]
+    },
+    "test:integration:browser": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
+        "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png",
+        "!vitest.config.ts",
+        "!test/**/*.test.{ts,tsx}",
+        "!src/**/*.test.{ts,tsx}"
+      ],
+      "outputs": ["coverage/integration/browser/**"]
     }
   }
 }

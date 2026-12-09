@@ -1,0 +1,58 @@
+{
+  "name": "@wallpaperdb/factory-frontend",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Factory Project canvas React/Vite frontend and DOM/browser test suite",
+  "exports": {
+    "./package.json": "./package.json",
+    "./frontend": "./dist/frontend/index.html"
+  },
+  "files": [
+    "dist/frontend"
+  ],
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && vite build && tsc --build tsconfig.coverage.json",
+    "dev": "vite",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
+    "test:browser:install": "playwright install --with-deps chromium firefox",
+    "test:browser:install:ci": "playwright install --only-shell chromium firefox",
+    "test:browser:install:ci:chromium": "playwright install --only-shell chromium",
+    "bench:item-dependency-links": "tsx scripts/benchmark-item-dependency-links.ts",
+    "bench:project-canvas": "tsx scripts/benchmark-project-canvas.ts",
+    "bench:project-canvas-expansion": "tsx scripts/benchmark-project-canvas-expansion.ts"
+  },
+  "dependencies": {
+    "@wallpaperdb/factory-http-contract": "workspace:*",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@playwright/test": "^1.51.1",
+    "@testing-library/react": "^16.2.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.1",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "jsdom": "^25.0.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^7.2.2",
+    "vitest": "5.0.2"
+  }
+}

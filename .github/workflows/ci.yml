@@ -91,9 +91,9 @@ jobs:
           PLAYWRIGHT_BROWSERS: ${{ steps.playwright-browsers.outputs.browsers }}
         run: |
           if [[ "$PLAYWRIGHT_BROWSERS" == "chromium" ]]; then
-            make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium
+            make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium
           else
-            make run PACKAGE=factory SCRIPT=test:browser:install:ci
+            make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci
           fi
 
       - name: Run unit and integration coverage

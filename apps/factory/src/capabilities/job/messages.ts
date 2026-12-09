@@ -1,4 +1,4 @@
-// User-facing text of the Job capability. Mutation testing does not mutate this file.
+// User-facing text of the Job capability.
 export const dependencyCycleRecovery = 'Dependency cycle requires maintainer recovery.';
 export const dependenciesRecorded =
   'Dependencies recorded; attempt abandoned for ordinary scheduling.';

@@ -740,7 +740,8 @@ describe('Profiles capability', capabilityTests, () => {
     const created = await test.ensure('owner', identity('雪'));
 
     expect(created.displayName).toBe('雪');
-    expect(created.handle).toMatch(/^profile-\d+$/);
+    expect(created.handle).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    expect(created.handle.length).toBeLessThanOrEqual(20);
   });
   it('describes the picture upload limits of the policy to the owner', async () => {
     const test = controlledProfiles({

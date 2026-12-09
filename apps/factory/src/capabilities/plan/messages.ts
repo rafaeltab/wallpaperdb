@@ -1,4 +1,4 @@
-// User-facing text of the Plan capability. Mutation testing does not mutate this file.
+// User-facing text of the Plan capability.
 export const unchangedRebaseBase = 'Implementation base requires a changed rebase comparison';
 export const explicitActionsRequireEmptySelected =
   'Propose explicit actions with an empty selected list';

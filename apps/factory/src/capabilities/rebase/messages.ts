@@ -1,4 +1,4 @@
-// User-facing text of the Rebase capability. Mutation testing does not mutate this file.
+// User-facing text of the Rebase capability.
 export const destinationPullComparisonChanged =
   'Destination PR no longer has the proposed open comparison';
 export const destinationBranchMissing = 'Destination branch no longer exists';

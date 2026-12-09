@@ -11,11 +11,12 @@ import { stringValue } from "./syntax.ts";
 
 // Two words in a row, at least one of them written out. A template's insertion
 // counts as the other, and so do "a", "A" and "I".
-const insertion = "\u2022";
-const written = /[A-Za-z]{2,}/;
-const word = `(?:[A-Za-z]{2,}|\\b[aAI]\\b|${insertion})`;
-const adjacent = new RegExp(`${word}[,.:;!?]?\\s+${word}`);
-const prose = (text: string) => written.test(text) && adjacent.test(text);
+const insertion = "\0";
+const written = "[A-Za-z]{2,}";
+const word = `(?:${written}|\\b[aAI]\\b|${insertion})`;
+const prose = new RegExp(
+	`(?:${written}[,.:;!?]?\\s+${word}|${word}[,.:;!?]?\\s+${written})`,
+);
 
 function literalText(node: AnyJsAstNode) {
 	if (node.kind === "JS_STRING_LITERAL_EXPRESSION")
@@ -70,7 +71,7 @@ const exempt = [
 export const noProseOutsideMessages = defineRule({
 	query: ast("JS_STRING_LITERAL_EXPRESSION", "JS_TEMPLATE_EXPRESSION"),
 	run(literal) {
-		if (!prose(literalText(literal))) return;
+		if (!prose.test(literalText(literal))) return;
 		const name = calleeName(receivingCall(literal)?.callee) ?? "";
 		if (exempt.some((pattern) => pattern.test(name))) return;
 		registerDiagnostic(

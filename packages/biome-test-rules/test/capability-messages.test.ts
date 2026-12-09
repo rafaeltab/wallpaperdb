@@ -74,6 +74,8 @@ test("allows codes, names and single words", functionalDetailTests, () => {
 				"const word = 'Rejected';",
 				`const padded = \` \${handle} \`;`,
 				`const searched = \`\${number} \${title}\`;`,
+				`const color = \`rgb(\${r}, \${g}, \${b})\`;`,
+				`const prefixed = \`id:\${a} \${b}\`;`,
 			].join("\n"),
 		),
 	).toEqual([]);
@@ -251,6 +253,11 @@ test.each([
 	["a literal without a value", text(), []],
 	["a tagged template", template(["select the profile"], named("sql")), []],
 	["a template made only of insertions", template([null, " ", null]), []],
+	[
+		"a template whose adjacent insertions follow a prefix",
+		template(["id:", null, " ", null]),
+		[],
+	],
 	[
 		"a log message",
 		text("Initial picture import failed"),

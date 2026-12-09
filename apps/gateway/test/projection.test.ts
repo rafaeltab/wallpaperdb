@@ -51,7 +51,17 @@ function withLayer(level: number, change: (layer: MeasuredLayer) => Partial<Meas
     },
   };
 }
-function withAnchor(level: number, anchor: number, coverage: number, quality: number) {
+function withAnchor({
+  level,
+  anchor,
+  coverage,
+  quality,
+}: {
+  level: number;
+  anchor: number;
+  coverage: number;
+  quality: number;
+}) {
   return withLayer(level, (layer) => ({
     coverage: layer.coverage.map((value, index) => (index === anchor ? coverage : value)),
     quality: layer.quality.map((value, index) => (index === anchor ? quality : value)),
@@ -94,12 +104,24 @@ describe('Catalogue projection', capabilityTests, () => {
       'a quality layer with an extra anchor',
       withLayer(strictest, (layer) => ({ quality: [...layer.quality, 0] })),
     ],
-    ['a negative layer coverage', withAnchor(0, 0, -1, 0)],
-    ['a layer quality that is not a number', withAnchor(0, 0, 0, Number.NaN)],
-    ['a layer quality wider than float32', withAnchor(0, 0, 0, 0.123)],
-    ['quality without coverage', withAnchor(0, 0, 0, 1)],
-    ['coverage that grows at a stricter cutoff', withAnchor(strictest, 0, 100, 1)],
-    ['coverage whose quality misses its cutoff', withAnchor(strictest, measuredAnchor, 10000, 0.5)],
+    ['a negative layer coverage', withAnchor({ level: 0, anchor: 0, coverage: -1, quality: 0 })],
+    [
+      'a layer quality that is not a number',
+      withAnchor({ level: 0, anchor: 0, coverage: 0, quality: Number.NaN }),
+    ],
+    [
+      'a layer quality wider than float32',
+      withAnchor({ level: 0, anchor: measuredAnchor, coverage: 10000, quality: 0.123 }),
+    ],
+    ['quality without coverage', withAnchor({ level: 0, anchor: 0, coverage: 0, quality: 1 })],
+    [
+      'coverage that grows at a stricter cutoff',
+      withAnchor({ level: strictest, anchor: 0, coverage: 100, quality: 1 }),
+    ],
+    [
+      'coverage whose quality misses its cutoff',
+      withAnchor({ level: strictest, anchor: measuredAnchor, coverage: 10000, quality: 0.5 }),
+    ],
     ['another original', { original: { owner: 'ingestor' as const, id: 'another-wallpaper' } }],
     ['another anchor bank', { provenance: { ...valid.provenance, anchorsSha256: 'unsupported' } }],
     [
@@ -125,7 +147,12 @@ describe('Catalogue projection', capabilityTests, () => {
     // The extractor emits float32 qualities, and float32 0.9 is below the cutoff 0.9.
     const event = {
       ...valid,
-      ...withAnchor(strictest, measuredAnchor, 10000, Math.fround(0.9)),
+      ...withAnchor({
+        level: strictest,
+        anchor: measuredAnchor,
+        coverage: 10000,
+        quality: Math.fround(0.9),
+      }),
     };
     const outcome = await Effect.runPromise(
       ProjectCatalogue.use((projection) => projection.record(event)).pipe(

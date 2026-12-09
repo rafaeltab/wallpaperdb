@@ -571,14 +571,26 @@ export function t3Planner(config: {
         Effect.withSpan('factory.t3.planner.ownership')
       ),
     propose: (input, attempt) => {
+      const toUnavailable = (cause: unknown) =>
+        new Unavailable({
+          operation: cause instanceof ModelDeadline ? 'model-deadline' : 'planner-proposal',
+          cause,
+        });
       const step = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-        Effect.tryPromise({
-          try: work,
-          catch: (cause) =>
-            new Unavailable({
-              operation: cause instanceof ModelDeadline ? 'model-deadline' : 'planner-proposal',
-              cause,
-            }),
+        Effect.callback<A, Unavailable>((resume, signal) => {
+          let pending: Promise<A>;
+          try {
+            pending = work(signal);
+          } catch (cause) {
+            resume(Effect.fail(toUnavailable(cause)));
+            return;
+          }
+          const settled = pending.then(
+            (value) => resume(Effect.succeed(value)),
+            (cause) => resume(Effect.fail(toUnavailable(cause)))
+          );
+          // Cooperative abort: keep `busy` locked until in-flight journal/launch promises settle.
+          return Effect.promise(() => settled);
         });
       return Effect.gen(function* () {
         if (busy)

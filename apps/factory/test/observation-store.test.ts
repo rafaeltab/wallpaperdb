@@ -1,16 +1,16 @@
 import {
   observationStoreContract,
   reportingStoreContract,
-} from './fixtures/observation-contract.js';
+} from '@wallpaperdb/factory-test-fixtures';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { sqliteObservations } from '../src/adapters/store/index.js';
-import { githubRichFacts, initializeState, stateConnection } from '../src/platform/index.js';
-import { pullObservation } from './fixtures/v2.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { githubRichFacts, initializeState, stateConnection } from '@wallpaperdb/factory-platform';
+import { pullObservation } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it.each([
   { sequence: 'without begin()', begin: false },
   { sequence: 'after begin()', begin: true },

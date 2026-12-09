@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 import { Deferred, Effect, Fiber } from 'effect';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { assertResolvedComparison, rebaseSourceContract } from './fixtures/rebase-contract.js';
-import { command, commands } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { assertResolvedComparison, rebaseSourceContract } from '@wallpaperdb/factory-test-fixtures';
+import { command, commands } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 async function repository() {
   const directory = await mkdtemp(join(tmpdir(), 'factory-rebase-test-'));

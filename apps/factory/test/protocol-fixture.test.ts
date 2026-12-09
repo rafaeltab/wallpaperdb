@@ -1,13 +1,16 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
-import { initializeState } from '../src/platform/index.js';
-import { protocol } from './fixtures/setup.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
 // classification/uncertain: driven-adapter/integration — every test here tests the fake gh/t3 CLI protocol fixture itself rather than a driven adapter; no glossary scope fits fixture self-tests.
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import {
+  drivenAdapterIntegrationTests,
+  protocol,
+  sqliteProcessPath,
+} from '@wallpaperdb/factory-test-fixtures';
 
 const run = promisify(execFile);
 
@@ -182,16 +185,16 @@ it(
     try {
       initializeState(host.directory);
       await mkdir(collector);
-      const child = await run(
-        process.execPath,
-        ['dist/compiled/test/fixtures/sqlite-process.js', host.directory, 'read'],
-        { env: { ...process.env, NODE_V8_COVERAGE: collector } }
-      );
+      const child = await run(process.execPath, [sqliteProcessPath, host.directory, 'read'], {
+        env: { ...process.env, NODE_V8_COVERAGE: collector },
+      });
       expect(child.stdout.trim()).toBe('read complete');
       const sources = (await recordedSources(collector))
         .filter((url) => url.startsWith('file:'))
         .map((url) => fileURLToPath(url));
-      expect(sources).toContain(resolve('dist/compiled/src/platform/durable.js'));
+      expect(sources).toContain(
+        fileURLToPath(new URL('./durable.js', import.meta.resolve('@wallpaperdb/factory-platform')))
+      );
     } finally {
       await host.cleanup();
     }

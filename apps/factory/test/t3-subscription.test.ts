@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { t3Subscription, t3ReadRpc } from '../src/adapters/t3/index.js';
-import { websocketProtocol } from './fixtures/websocket.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'resumes by cursor and handles a batch in order, acknowledging each chunk after application',

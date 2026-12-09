@@ -2,9 +2,9 @@ import { Effect } from 'effect';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
 import { t3Planner } from '../src/adapters/t3/index.js';
-import { protocol } from './fixtures/setup.js';
-import type { AutomaticDeadlineFailure } from '../src/capabilities/plan/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import type { AutomaticDeadlineFailure } from '@wallpaperdb/factory-capabilities/plan';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it.each(['planner-run', 'background-completion-turn', 'maintainer-continuation'])(
   'settles a completed logical planning response from %s without another plan',

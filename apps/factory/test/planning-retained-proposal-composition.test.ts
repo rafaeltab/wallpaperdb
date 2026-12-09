@@ -5,9 +5,9 @@ import { format } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
-import { protocol } from './fixtures/setup.js';
-import { requireFixture } from './fixtures/required.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'processes a retained selection even when its input matches an older deferred plan',

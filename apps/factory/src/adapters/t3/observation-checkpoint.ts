@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ObservationCheckpoint } from '../../capabilities/observe/index.js';
+import type { ObservationCheckpoint } from '@wallpaperdb/factory-capabilities/observe';
 import { entity, type Projection, type Shell } from './observed-model.js';
 
 const collections = [

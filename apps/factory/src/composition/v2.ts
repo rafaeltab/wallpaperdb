@@ -7,8 +7,8 @@ import {
   type BoardCommands as Commands,
   type Action,
   type BoardCommand,
-} from '../capabilities/board/index.js';
-import { Time, Unavailable } from '../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/board';
+import { Time, Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import {
   AttemptStore,
   permissionBlockedMessage,
@@ -16,8 +16,8 @@ import {
   type PlanningSafety,
   type Scheduler,
   type AttemptSubmission,
-} from '../capabilities/plan/index.js';
-import type { ScheduleSnapshot } from '../capabilities/observe/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
+import type { ScheduleSnapshot } from '@wallpaperdb/factory-capabilities/observe';
 import { sqliteAttemptStore, sqliteBoard } from '../adapters/store/index.js';
 import { systemTime } from '../adapters/clock/index.js';
 import { liveV2Data } from '../http/index.js';
@@ -35,7 +35,7 @@ export async function v2Producer(config: {
   runSync: <A>(effect: Effect.Effect<A>) => A;
   observePlan: (
     id: string
-  ) => Promise<import('../capabilities/plan/index.js').PlannerOwnership | undefined>;
+  ) => Promise<import('@wallpaperdb/factory-capabilities/plan').PlannerOwnership | undefined>;
 }) {
   const dependencies = Layer.mergeAll(
     Layer.succeed(BoardStore, sqliteBoard(config.directory, config.scopeId)),
@@ -268,7 +268,10 @@ function commandAdapter(config: {
       }),
   };
 }
-function commandResult(result: import('../capabilities/job/index.js').StartResult, issue: number) {
+function commandResult(
+  result: import('@wallpaperdb/factory-capabilities/job').StartResult,
+  issue: number
+) {
   if (result.kind === 'rejected' || result.kind === 'occupied')
     return {
       state: 'rejected' as const,

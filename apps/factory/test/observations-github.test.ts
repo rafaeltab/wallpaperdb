@@ -1,19 +1,22 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { githubObservations, githubPlanning } from '../src/adapters/github/index.js';
-import { Time } from '../src/capabilities/job/index.js';
+import { Time } from '@wallpaperdb/factory-capabilities/job';
 import {
   LocalSnapshot,
   ObservationSource,
   ObservationStore,
   Observations,
   ObservationsLive,
-} from '../src/capabilities/observe/index.js';
-import { command } from '../src/platform/index.js';
-import { controlledObservations } from './fixtures/observations.js';
-import { protocol } from './fixtures/setup.js';
+} from '@wallpaperdb/factory-capabilities/observe';
+import { command } from '@wallpaperdb/factory-platform';
+import { controlledObservations } from '@wallpaperdb/factory-test-fixtures';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { syncedEvidence } from './fixtures/synced.js';
-import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './helpers/tags.js';
+import {
+  drivenAdapterIntegrationTests,
+  drivenAdapterUnitTests,
+} from '@wallpaperdb/factory-test-fixtures';
 
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
 const issue = {
@@ -889,7 +892,7 @@ it(
   'rejects contradictory related-PR evidence before publishing an issue as complete',
   drivenAdapterUnitTests,
   async () => {
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),
@@ -917,7 +920,7 @@ it.each([false, true])(
   'preserves valid associations when a related PR is also indexed: %s',
   drivenAdapterUnitTests,
   async (includePull) => {
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),
@@ -944,7 +947,7 @@ it.each(['issue', 'pull'] as const)(
   'reports failed %s hydration per item and preserves independent successes',
   drivenAdapterUnitTests,
   async (failure) => {
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),
@@ -975,7 +978,7 @@ it(
   'publishes a readable issue when PR access is denied and a different issue fails',
   drivenAdapterUnitTests,
   async () => {
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),
@@ -1018,7 +1021,7 @@ it(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),
@@ -1067,7 +1070,7 @@ it.each([
   drivenAdapterUnitTests,
   async ({ failOther, crossReference, field }) => {
     const transport = incrementalTransport({ issueState: 'CLOSED', crossReference });
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),
@@ -1160,7 +1163,7 @@ it.each([42, 43])(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
     const source = githubObservations(
       '/tmp',
       () => Effect.succeed([]),

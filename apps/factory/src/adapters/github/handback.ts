@@ -1,6 +1,10 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { plannedForAdmission, Unavailable, type Issues } from '../../capabilities/job/index.js';
+import {
+  plannedForAdmission,
+  Unavailable,
+  type Issues,
+} from '@wallpaperdb/factory-capabilities/job';
 import { readProjectStatus } from './project-status.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;

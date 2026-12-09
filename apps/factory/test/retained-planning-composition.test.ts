@@ -3,9 +3,9 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
-import { protocol } from './fixtures/setup.js';
-import { requireFixture } from './fixtures/required.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'plans and admits eligible work while owning-thread observation is held, retaining the occupied slot',

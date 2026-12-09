@@ -1,4 +1,4 @@
-import { threadStoreContract } from './fixtures/thread-store-contract.js';
+import { threadStoreContract } from '@wallpaperdb/factory-test-fixtures';
 import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,8 +6,8 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fileMcpAuthorization, t3Metadata } from '../src/adapters/t3/index.js';
 import { sqliteThreads } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it.each(['running', 'hibernating'])(
   'translates installed metadata-only MCP %s state, paginates and persists only allowed metadata across reopen',
   drivenAdapterIntegrationTests,

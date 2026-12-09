@@ -8,8 +8,9 @@
     "crap": "wallpaperdb-crap report",
     "check-crap": "wallpaperdb-crap check",
     "build:frontend": "rm -rf dist/frontend && node -e \"import('node:fs').then((fs) => fs.cpSync(new URL('.', import.meta.resolve('@wallpaperdb/factory-frontend/frontend')), 'dist/frontend', { recursive: true }))\"",
-    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R drizzle dist/compiled/ && mkdir -p dist/compiled/dist && cp -R dist/frontend dist/compiled/dist/",
-    "build": "pnpm run build:frontend && node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
+    "build:drizzle": "rm -rf dist/drizzle && node -e \"import('node:fs').then((fs) => fs.cpSync(new URL('..', import.meta.resolve('@wallpaperdb/factory-platform/drizzle')), 'dist/drizzle', { recursive: true }))\"",
+    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R dist/drizzle dist/compiled/drizzle && mkdir -p dist/compiled/dist && cp -R dist/frontend dist/compiled/dist/",
+    "build": "pnpm run build:frontend && pnpm run build:drizzle && node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "start": "node --env-file=.env dist/main.js",
     "format": "biome format --write .",
     "format:check": "biome format .",
@@ -26,7 +27,6 @@
     "test:e2e": "vitest run --tags-filter=boundary/e2e --coverage.enabled=false --testTimeout=30000 --maxWorkers=1",
     "service:install": "node scripts/install.ts",
     "service:activate": "node scripts/activate.ts",
-    "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/main.ts --migrate-only",
     "dev:interface-v2": "node --import tsx src/http/v2/demo.ts"
   },
@@ -40,7 +40,9 @@
     "@opentelemetry/sdk-trace-base": "2.11.0",
     "@opentelemetry/resources": "2.11.0",
     "@wallpaperdb/telemetry": "workspace:*",
+    "@wallpaperdb/factory-capabilities": "workspace:*",
     "@wallpaperdb/factory-http-contract": "workspace:*",
+    "@wallpaperdb/factory-platform": "workspace:*",
     "@opentelemetry/core": "2.11.0",
     "better-sqlite3": "^11.10.0",
     "ws": "8.21.3",
@@ -49,6 +51,7 @@
   "devDependencies": {
     "@wallpaperdb/coverage-tools": "workspace:*",
     "@wallpaperdb/factory-frontend": "workspace:*",
+    "@wallpaperdb/factory-test-fixtures": "workspace:*",
     "@wallpaperdb/scripts": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@types/node": "^22.10.2",
@@ -59,12 +62,10 @@
     "typescript": "^5.7.2",
     "vitest": "5.0.2",
     "@playwright/test": "^1.51.1",
-    "@types/better-sqlite3": "^7.6.13",
-    "drizzle-kit": "0.30.6"
+    "@types/better-sqlite3": "^7.6.13"
   },
   "exports": {},
   "files": [
-    "dist",
-    "drizzle"
+    "dist"
   ]
 }

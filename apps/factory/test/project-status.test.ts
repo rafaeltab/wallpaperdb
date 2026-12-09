@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readProjectStatus } from '../src/adapters/github/index.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from '@wallpaperdb/factory-test-fixtures';
 
 const url = 'https://github.com/rafaeltab/wallpaperdb/issues/576';
 const item = (status: string | null, number = 7, owner = 'rafaeltab') => ({

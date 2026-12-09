@@ -2,10 +2,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { T3RuntimeUnavailable, plannerState, t3Planner } from '../src/adapters/t3/index.js';
-import { protocol } from './fixtures/setup.js';
-import type { PlanningInput } from '../src/capabilities/plan/index.js';
-import type { Status } from '../src/capabilities/job/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import type { PlanningInput } from '@wallpaperdb/factory-capabilities/plan';
+import type { Status } from '@wallpaperdb/factory-capabilities/job';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'allows a fresh planner request after capabilities fail before a launch is sent',
   drivenAdapterIntegrationTests,

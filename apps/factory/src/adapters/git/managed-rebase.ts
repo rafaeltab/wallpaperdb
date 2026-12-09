@@ -2,9 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { Unavailable } from '../../capabilities/job/index.js';
-import { validBranchName, type RebaseSource } from '../../capabilities/rebase/index.js';
-import { command } from '../../platform/index.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { validBranchName, type RebaseSource } from '@wallpaperdb/factory-capabilities/rebase';
+import { command } from '@wallpaperdb/factory-platform';
 
 const sha = /^[a-f0-9]{40}$/;
 const status = (cause: unknown, code: number) =>

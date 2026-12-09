@@ -3,9 +3,9 @@ import {
   RebaseHosting,
   RebaseResolver,
   RebaseSource,
-} from '../capabilities/rebase/index.js';
+} from '@wallpaperdb/factory-capabilities/rebase';
 import { gitRebaseSource } from '../adapters/git/index.js';
-import { ExecutionConfiguration } from '../capabilities/job/index.js';
+import { ExecutionConfiguration } from '@wallpaperdb/factory-capabilities/job';
 import {
   Reporting,
   ReportingStore,
@@ -22,7 +22,7 @@ import {
   ObservationSource,
   LocalSnapshot,
   type LocalWork,
-} from '../capabilities/observe/index.js';
+} from '@wallpaperdb/factory-capabilities/observe';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
@@ -40,7 +40,7 @@ import {
   Unavailable,
   type Status,
   type ObserveAdmission,
-} from '../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
 import { systemTime } from '../adapters/clock/index.js';
 import {
   fileStore,
@@ -84,7 +84,7 @@ import {
   StartupPermissions,
   assessPermissions,
   PlanningSafetyStore,
-} from '../capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
 import {
   githubIssues,
   syncedAdmission,
@@ -116,9 +116,12 @@ import {
   T3RuntimeUnavailable,
   type T3Observations,
 } from '../adapters/t3/index.js';
-import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
+import {
+  ReconciliationReset,
+  ReconciliationResetLive,
+} from '@wallpaperdb/factory-capabilities/board';
 import { factoryServer } from '../http/index.js';
-import { command, stateDirectory } from '../platform/index.js';
+import { command, stateDirectory } from '@wallpaperdb/factory-platform';
 import { telemetry } from './telemetry.js';
 import { v2Producer } from './v2.js';
 import { planningWorker } from './planning.js';
@@ -337,7 +340,7 @@ export async function startFactory(
     const observationStore = sqliteObservations(configuration.FACTORY_STATE);
     let retainedSchedule:
       | (() => Effect.Effect<
-          import('../capabilities/observe/index.js').ScheduleSnapshot,
+          import('@wallpaperdb/factory-capabilities/observe').ScheduleSnapshot,
           Unavailable
         >)
       | undefined;
@@ -518,7 +521,9 @@ export async function startFactory(
       mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
       mcpAuthorization,
     });
-    let executionCatalog: import('../capabilities/job/index.js').ExecutionCatalog | undefined;
+    let executionCatalog:
+      | import('@wallpaperdb/factory-capabilities/job').ExecutionCatalog
+      | undefined;
     const refreshExecutionCatalog = Effect.flatMap(scheduleStore.read(), (state) =>
       executionConfiguration.catalog(state.execution)
     ).pipe(

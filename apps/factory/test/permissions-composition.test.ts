@@ -3,9 +3,9 @@ import { fileStore, sqliteAttemptStore, sqliteObservations } from '../src/adapte
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
-import { protocol } from './fixtures/setup.js';
-import { requireFixture } from './fixtures/required.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'serves permission diagnostics and issue reads while denying automatic and manual starts',

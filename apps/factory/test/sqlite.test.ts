@@ -23,8 +23,11 @@ import {
   recordNames,
   initializeState,
   durabilitySettings,
-} from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+} from '@wallpaperdb/factory-platform';
+import {
+  drivenAdapterIntegrationTests,
+  sqliteProcessPath,
+} from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'imports all legacy namespaces atomically, retains originals and reopens claims',
@@ -84,8 +87,7 @@ it(
     try {
       initializeState(root);
       const run = promisify(execFile);
-      const child = (mode: string) =>
-        run(process.execPath, ['dist/compiled/test/fixtures/sqlite-process.js', root, mode]);
+      const child = (mode: string) => run(process.execPath, [sqliteProcessPath, root, mode]);
       const results = await Promise.all([child('claim'), child('claim')]);
       expect(results.map((result) => result.stdout.trim()).sort()).toEqual(['false', 'true']);
       await expect(child('interrupt')).rejects.toMatchObject({ code: 7 });
@@ -172,7 +174,7 @@ it(
         writer.exec('BEGIN IMMEDIATE');
         const result = await promisify(execFile)(
           process.execPath,
-          ['dist/compiled/test/fixtures/sqlite-process.js', root, 'read'],
+          [sqliteProcessPath, root, 'read'],
           { timeout: 3000 }
         );
         expect(result.stdout.trim()).toBe('read complete');

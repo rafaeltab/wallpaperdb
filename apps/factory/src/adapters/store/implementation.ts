@@ -7,7 +7,7 @@ import {
   acquireCycle,
   records,
   stateConnection,
-} from '../../platform/index.js';
+} from '@wallpaperdb/factory-platform';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { Effect, Option } from 'effect';
 import { z } from 'zod';
@@ -17,14 +17,14 @@ import {
   waitSchema,
   controlSchema,
   scheduleSchema,
-} from '../../platform/index.js';
+} from '@wallpaperdb/factory-platform';
 import {
   type Intent,
   type JobStore,
   type StageRequest,
   Unavailable,
-} from '../../capabilities/job/index.js';
-import { initialScheduleState } from '../../capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
+import { initialScheduleState } from '@wallpaperdb/factory-capabilities/plan';
 
 const code = (cause: unknown, expected: string) =>
   cause instanceof Error && 'code' in cause && cause.code === expected;
@@ -48,7 +48,7 @@ export function fileStore(directory: string): JobStore {
     }
   };
   const readControl = async () => {
-    let latest: import('../../capabilities/job/index.js').Control = {
+    let latest: import('@wallpaperdb/factory-capabilities/job').Control = {
       revision: -1,
       cancelled: false,
       claimed: [],
@@ -63,7 +63,7 @@ export function fileStore(directory: string): JobStore {
     }
   };
   const saveControl = async (
-    state: import('../../capabilities/job/index.js').Control,
+    state: import('@wallpaperdb/factory-capabilities/job').Control,
     stage?: StageRequest
   ) => {
     const current = await readControl();
@@ -164,7 +164,7 @@ export function fileStore(directory: string): JobStore {
 
 export function fileScheduleStore(
   directory: string
-): import('../../capabilities/plan/index.js').ScheduleStore & {
+): import('@wallpaperdb/factory-capabilities/plan').ScheduleStore & {
   revision: Effect.Effect<number, Unavailable>;
 } {
   const publish = publisher(directory);

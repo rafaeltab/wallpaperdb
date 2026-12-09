@@ -1,9 +1,9 @@
 import { and, eq, inArray, desc } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { z } from 'zod';
-import type { AttemptStore, PlanningAttempt } from '../../capabilities/plan/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
-import { stateConnection, planningAttempts as table } from '../../platform/index.js';
+import type { AttemptStore, PlanningAttempt } from '@wallpaperdb/factory-capabilities/plan';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { stateConnection, planningAttempts as table } from '@wallpaperdb/factory-platform';
 const numbers = z.array(z.number().int().positive().safe());
 const currentResultSchema = z
   .object({

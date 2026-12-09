@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { journalGroup } from '../../platform/index.js';
+import { journalGroup } from '@wallpaperdb/factory-platform';
 
 type Gh = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 const endpoint = 'repos/rafaeltab/wallpaperdb/stacks';

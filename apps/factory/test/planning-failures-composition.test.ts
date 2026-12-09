@@ -5,10 +5,10 @@ import { expect, it, vi } from 'vitest';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
 import { startFactory } from '../src/composition/index.js';
 import { t3Planner } from '../src/adapters/t3/index.js';
-import { protocol } from './fixtures/setup.js';
-import type { BoardSnapshot } from '../src/capabilities/board/index.js';
-import { requireFixture } from './fixtures/required.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import type { BoardSnapshot } from '@wallpaperdb/factory-capabilities/board';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 async function expireModel(host: Awaited<ReturnType<typeof protocol>>, elapsed: number) {
   const at = Date.now() + elapsed;

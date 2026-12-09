@@ -3,9 +3,9 @@ import { once } from 'node:events';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { stopOwnedProcesses, stopProcess } from './fixtures/processes.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { stopOwnedProcesses, stopProcess } from '@wallpaperdb/factory-test-fixtures';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 // classification/uncertain: driven-adapter/integration — tests the fake gh/t3 CLI process fixture itself rather than a driven adapter; no glossary scope fits fixture self-tests.
 it(

@@ -5,8 +5,8 @@ import Database from 'better-sqlite3';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
-import { initializeState, readRecord } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState, readRecord } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 const commit = 'a'.repeat(40);
 const job = {

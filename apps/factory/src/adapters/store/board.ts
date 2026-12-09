@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { and, eq, sql } from 'drizzle-orm';
-import type { BoardStore } from '../../capabilities/board/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
-import { stateConnection, v2Board, v2Commands } from '../../platform/index.js';
+import type { BoardStore } from '@wallpaperdb/factory-capabilities/board';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { stateConnection, v2Board, v2Commands } from '@wallpaperdb/factory-platform';
 export function sqliteBoard(directory: string, scope = 'test'): BoardStore {
   const operation = <A>(work: () => A) =>
     Effect.try({

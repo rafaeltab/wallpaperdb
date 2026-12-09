@@ -1,4 +1,4 @@
-import { command } from '../../platform/index.js';
+import { command } from '@wallpaperdb/factory-platform';
 /** Read object ancestry without changing any branch or operator-selected pin. */
 export async function ancestor(
   project: string,

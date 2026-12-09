@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { gitPermissionObservations } from '../src/adapters/github/index.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'opens the configured Git fetch and push transports without publishing a ref or object',

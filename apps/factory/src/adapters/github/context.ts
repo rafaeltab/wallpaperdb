@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Context, Effect } from 'effect';
-import type { Unavailable } from '../../capabilities/job/index.js';
+import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 
 // Promise-based Git orchestration must retain the caller's tracer, parent span
 // and logger when it re-enters an Effect service. Each async operation is isolated.

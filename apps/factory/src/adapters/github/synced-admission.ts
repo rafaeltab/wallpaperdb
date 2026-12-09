@@ -3,10 +3,10 @@ import {
   admissionVerdict,
   rebaseSupersedes,
   type AdmissionCi,
-} from '../../capabilities/admission/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
-import type { Facts } from '../../capabilities/observe/index.js';
-import { command } from '../../platform/index.js';
+} from '@wallpaperdb/factory-capabilities/admission';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import type { Facts } from '@wallpaperdb/factory-capabilities/observe';
+import { command } from '@wallpaperdb/factory-platform';
 import { ancestor } from './ancestry.js';
 import type { SyncedEvidence, VerifiedPrerequisite } from './prerequisites.js';
 

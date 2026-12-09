@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import type { ConflictRequest, RebaseResolver } from '../../capabilities/rebase/index.js';
-import { publisher, readRecord } from '../../platform/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
+import type { ConflictRequest, RebaseResolver } from '@wallpaperdb/factory-capabilities/rebase';
+import { publisher, readRecord } from '@wallpaperdb/factory-platform';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { restackTitle, t3Restacker } from './restack.js';
 
 export function t3RebaseResolver(

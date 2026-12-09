@@ -1,10 +1,10 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
-import type { Intent } from '../src/capabilities/job/index.js';
-import type { ObservedCiFailure } from '../src/capabilities/plan/index.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
+import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'requires a unique matching PR and mandatory current checks while applying exact-name rules',
   drivenAdapterIntegrationTests,

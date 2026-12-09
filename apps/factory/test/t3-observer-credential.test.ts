@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { t3ObserverCredential } from '../src/adapters/t3/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'provisions one private read-only credential, reuses it after restart and replaces it before expiry or after rejection',

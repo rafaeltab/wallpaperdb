@@ -10,9 +10,9 @@ import {
   githubRebaseHosting,
   githubRequests,
 } from '../src/adapters/github/index.js';
-import { rebaseHostingContract } from './fixtures/rebase-contract.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { rebaseHostingContract } from '@wallpaperdb/factory-test-fixtures';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 async function withGithub(
   work: (host: Awaited<ReturnType<typeof protocol>>, stop: AbortController) => Promise<void>

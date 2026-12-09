@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import { publisher, requiredRecord } from '../../platform/index.js';
-import { plannerSchema as schema } from '../../platform/index.js';
+import { publisher, requiredRecord } from '@wallpaperdb/factory-platform';
+import { plannerSchema as schema } from '@wallpaperdb/factory-platform';
 export function plannerState(directory: string) {
   const publish = publisher(directory);
   // Published revisions are immutable. Validate each appended revision once per

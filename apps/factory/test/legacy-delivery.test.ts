@@ -4,7 +4,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
 import { t3Execution } from '../src/adapters/t3/index.js';
 import { fileStore } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
 import {
   Job,
   JobLive,
@@ -14,10 +14,10 @@ import {
   Issues,
   type Intent,
   type StageRequest,
-} from '../src/capabilities/job/index.js';
-import { protocol } from './fixtures/setup.js';
-import { requireFixture } from './fixtures/required.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+} from '@wallpaperdb/factory-capabilities/job';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'migrates a retained legacy worker once while preserving its immutable stage and observation history',

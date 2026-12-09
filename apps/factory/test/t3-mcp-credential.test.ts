@@ -11,7 +11,10 @@ import {
   type McpSessionIssuer,
 } from '../src/adapters/t3/index.js';
 import { factoryServer, type RuntimeHealth } from '../src/http/index.js';
-import { drivenAdapterIntegrationTests, drivingAdapterUnitTests } from './helpers/tags.js';
+import {
+  drivenAdapterIntegrationTests,
+  drivingAdapterUnitTests,
+} from '@wallpaperdb/factory-test-fixtures';
 
 const day = 86400000;
 let directory: string;

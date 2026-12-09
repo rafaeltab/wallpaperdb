@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { t3Execution } from '../src/adapters/t3/index.js';
-import type { Intent, StageRequest } from '../src/capabilities/job/index.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import type { Intent, StageRequest } from '@wallpaperdb/factory-capabilities/job';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 type Fixture = {
   host: Awaited<ReturnType<typeof protocol>>;
   adapter: ReturnType<typeof t3Execution>;

@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { plannerState } from '../src/adapters/t3/index.js';
-import { initializeState, readRecord } from '../src/platform/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { initializeState, readRecord } from '@wallpaperdb/factory-platform';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 const execute = promisify(execFile);
 it(
   'appends an exact operator non-launch attestation without rewriting the legacy claim or accepting a stale command',

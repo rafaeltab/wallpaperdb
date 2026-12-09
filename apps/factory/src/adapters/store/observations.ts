@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { Effect } from 'effect';
-import { Unavailable } from '../../capabilities/job/index.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import {
   jobObservationIsOlder,
   retainedWaitDelivery,
@@ -15,14 +15,14 @@ import {
   type PullObservation,
   type ReportingState,
   type ReportingStore,
-} from '../../capabilities/observe/index.js';
+} from '@wallpaperdb/factory-capabilities/observe';
 import {
   githubIssues,
   githubPulls,
   githubRichFacts,
   stateConnection,
   observationRefresh as table,
-} from '../../platform/index.js';
+} from '@wallpaperdb/factory-platform';
 export function sqliteObservations(directory: string): ObservationStore & ReportingStore {
   const operation = <A>(work: () => A) =>
     Effect.try({
@@ -515,8 +515,8 @@ function retainVerifiedEdges(
 /** The scheduler publishes only facts it has completely observed, independent of later planning. */
 export function sqliteScheduleObservations(
   directory: string,
-  time: import('../../capabilities/job/index.js').Time
-): import('../../capabilities/plan/index.js').ScheduleObservations {
+  time: import('@wallpaperdb/factory-capabilities/job').Time
+): import('@wallpaperdb/factory-capabilities/plan').ScheduleObservations {
   const store = sqliteObservations(directory);
   return {
     publish: (snapshot) => Effect.flatMap(time.now(), (now) => store.jobs(snapshot.jobs, now)),

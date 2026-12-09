@@ -1,9 +1,9 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import type { ObservedCiFailure } from '../../capabilities/plan/index.js';
-import type { Unavailable } from '../../capabilities/job/index.js';
+import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
+import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { runInContext, runSyncInContext } from './context.js';
-import { command } from '../../platform/index.js';
+import { command } from '@wallpaperdb/factory-platform';
 import {
   checkRollup,
   ciFailed,
@@ -20,10 +20,13 @@ import {
   usableChecks,
   validBranchName,
   type PublishedRebase,
-} from '../../capabilities/rebase/index.js';
+} from '@wallpaperdb/factory-capabilities/rebase';
 import { ancestor } from './ancestry.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
-import { prerequisiteVerdict, type AdmissionEvidence } from '../../capabilities/admission/index.js';
+import {
+  prerequisiteVerdict,
+  type AdmissionEvidence,
+} from '@wallpaperdb/factory-capabilities/admission';
 export interface VerifiedPrerequisite {
   readonly issue: number;
   readonly pr: number;

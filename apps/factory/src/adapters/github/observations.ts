@@ -1,14 +1,14 @@
 import { Effect, Fiber, Queue, Semaphore } from 'effect';
 import { z } from 'zod';
-import { Unavailable } from '../../capabilities/job/index.js';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import type {
   CollectedObservation,
   Facts,
   IssueObservation,
   ObservationSource,
   PullObservation,
-} from '../../capabilities/observe/index.js';
-import { command } from '../../platform/index.js';
+} from '@wallpaperdb/factory-capabilities/observe';
+import { command } from '@wallpaperdb/factory-platform';
 
 type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Cause, type Tracer } from 'effect';
-import type { Attempts } from '../capabilities/plan/index.js';
-import { Unavailable } from '../capabilities/job/index.js';
+import type { Attempts } from '@wallpaperdb/factory-capabilities/plan';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 /** Composition owns background execution independently of HTTP connections. */
 export async function planningWorker(config: {
   attempts: Attempts;

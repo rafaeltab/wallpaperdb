@@ -9,16 +9,19 @@ import {
   executionProvider,
   type AgentResponse,
   type ExecutionSettings,
-} from '../../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/job';
 import { z } from 'zod';
 import { Effect } from 'effect';
-import type { Resolution } from '../../capabilities/restack/index.js';
+import type { Resolution } from '@wallpaperdb/factory-capabilities/restack';
 import {
   recoveryReconciliation,
   reconciliationMarker,
   type RecoveryJournal,
 } from './restack-reconciliation.js';
-import { defaultAgentReconciliationLimit, Unavailable } from '../../capabilities/job/index.js';
+import {
+  defaultAgentReconciliationLimit,
+  Unavailable,
+} from '@wallpaperdb/factory-capabilities/job';
 import { pendingQuestion, mcpCall } from './questions.js';
 import { inactiveLineage } from './inactivity.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
@@ -30,7 +33,7 @@ import {
   recoveryResponse,
   responseValue,
 } from './response.js';
-import { command, type Executable } from '../../platform/index.js';
+import { command, type Executable } from '@wallpaperdb/factory-platform';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 type RestackOperation = {
   id: string;

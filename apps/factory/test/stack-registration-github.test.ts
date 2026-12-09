@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { Deferred, Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues, scheduledStackRegistrations } from '../src/adapters/github/index.js';
-import { protocol } from './fixtures/setup.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 const group = (number: number, members: readonly number[]) => ({
   number,

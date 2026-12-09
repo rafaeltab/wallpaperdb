@@ -1,7 +1,12 @@
 import { mkdirSync } from 'node:fs';
 import { and, eq } from 'drizzle-orm';
-import type { Control, StageRequest } from '../../capabilities/job/index.js';
-import { controlSchema, stageSchema, stateConnection, records } from '../../platform/index.js';
+import type { Control, StageRequest } from '@wallpaperdb/factory-capabilities/job';
+import {
+  controlSchema,
+  stageSchema,
+  stateConnection,
+  records,
+} from '@wallpaperdb/factory-platform';
 
 /** Reserve the instruction and its budget together, before any delivery claim. */
 export function saveStageControl(directory: string, state: Control, request: StageRequest) {

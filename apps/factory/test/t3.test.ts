@@ -5,10 +5,10 @@ import {
   t3Execution,
   t3ExecutionConfiguration,
 } from '../src/adapters/t3/index.js';
-import type { Intent } from '../src/capabilities/job/index.js';
-import { protocol } from './fixtures/setup.js';
-import { requireFixture } from './fixtures/required.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import type { Intent } from '@wallpaperdb/factory-capabilities/job';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'preserves inherited effort, mode and permissions on a configured model launch',
   drivenAdapterIntegrationTests,

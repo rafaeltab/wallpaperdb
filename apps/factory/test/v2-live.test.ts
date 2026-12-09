@@ -8,17 +8,21 @@ import {
   type Board,
   type BoardRecord,
   type CommandRecord,
-} from '../src/capabilities/board/index.js';
-import { Time, Unavailable } from '../src/capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/board';
+import { Time, Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { liveV2Data } from '../src/http/index.js';
-import type { ScheduleSnapshot } from '../src/capabilities/observe/index.js';
-import { AttemptStore, IPlanner, type PlanningAttempt } from '../src/capabilities/plan/index.js';
-import { requireFixture } from './fixtures/required.js';
+import type { ScheduleSnapshot } from '@wallpaperdb/factory-capabilities/observe';
+import {
+  AttemptStore,
+  IPlanner,
+  type PlanningAttempt,
+} from '@wallpaperdb/factory-capabilities/plan';
+import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import {
   capabilityTests,
   drivingAdapterIntegrationTests,
   drivingAdapterUnitTests,
-} from './helpers/tags.js';
+} from '@wallpaperdb/factory-test-fixtures';
 
 const initial: ScheduleSnapshot = {
   state: { revision: -1, paused: true, concurrency: 1, allowance: 3, admissions: [] },
@@ -112,7 +116,7 @@ it.each(['implementation', 'review', 'publication', 'babysitting', 'ci'] as cons
   'reports manual worker activity without rewinding $stage or accepting old-head checks: %s',
   drivingAdapterUnitTests,
   async (stage) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, {
       head: 'c'.repeat(40),
       evidenceHead: 'a'.repeat(40),
@@ -220,7 +224,7 @@ it.each([
   'uses only fresh matching publication heads to fence old CI: $observedAt/$base',
   drivingAdapterUnitTests,
   async ({ observedAt, base, mergeability, expected }) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, { ci: 'PENDING' });
     const input = { ...parkedSnapshot(pull, true), localWork: [] };
     const source = input.jobs[0];
@@ -259,7 +263,7 @@ it.each(['implementation', 'review', 'publication'] as const)(
   'reports a settled %s worker that still owns background work as in progress',
   drivingAdapterUnitTests,
   async (stage) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...parkedSnapshot(pullObservation(2), false) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -302,7 +306,7 @@ it(
   'keeps a settled worker without background work unverified',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...parkedSnapshot(pullObservation(2), false) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -331,7 +335,7 @@ it(
   'reports a worker waiting for a maintainer answer as a known waiting execution',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...parkedSnapshot(pullObservation(2), false) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -355,7 +359,7 @@ it.each(
   'reports a terminal $stage worker with $status without implying accepted completion or active execution',
   drivingAdapterUnitTests,
   async ({ stage, status }) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...parkedSnapshot(pullObservation(2), true) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -452,7 +456,7 @@ it.each([
   'reports matching current publication conflicts over terminal fallback: $expected $head $base $observedAt',
   drivingAdapterUnitTests,
   async ({ reported, raw, head, base, observedAt, expected }) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, { mergeability: raw });
     const input = { ...parkedSnapshot(pull, true) };
     const source = input.jobs[0];
@@ -523,7 +527,7 @@ it.each([
   'retires only inactive verified landed items despite retained OPEN metadata: %j',
   drivingAdapterUnitTests,
   async ({ active, landed, mismatch, question, recovery, visible }) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2);
     const input = { ...parkedSnapshot(pull, true) };
     const source = input.jobs[0];
@@ -620,7 +624,7 @@ it.each(['question', 'manual-recovery', 'cancelled', 'running'] as const)(
   'keeps %s reporting ahead of a known conflict',
   drivingAdapterUnitTests,
   async (guard) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, { mergeability: 'CONFLICTING', ci: 'PENDING' });
     const input = { ...parkedSnapshot(pull, true) };
     const job = input.jobs[0];
@@ -679,7 +683,7 @@ it.each([
   'reports mixed-worker activity with conflict=$conflict and sibling=$sibling',
   drivingAdapterUnitTests,
   async ({ conflict, sibling, active }) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, { mergeability: 'UNKNOWN', ci: 'PENDING' });
     const input = { ...parkedSnapshot(pull, true) };
     const source = input.jobs[0];
@@ -741,7 +745,7 @@ it(
   'shows accepted ready CI without requiring historical parent metadata',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, { ci: 'SUCCESS', review: 'REVIEW_REQUIRED' });
     const input = { ...parkedSnapshot(pull, true) };
     const source = input.jobs[0];
@@ -773,7 +777,7 @@ it(
   'retains the readiness verification time until the PR comparison changes',
   capabilityTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     function readySnapshot(head: string, jobsObservedAt: number): ScheduleSnapshot {
       const pull = pullObservation(2, { head, evidenceHead: head, ci: 'SUCCESS' });
       const input = parkedSnapshot(pull, true);
@@ -840,7 +844,7 @@ it(
   'keeps a repair on its durably owned PR when provider associations are unavailable',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(2, {
       linkedIssues: [1],
       ci: 'FAILURE',
@@ -894,7 +898,7 @@ it(
   'prioritizes failed CI over a provider review request on an unmanaged PR',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const board = await liveBoard({
       scopeId: 'failed-ci',
       initial: {
@@ -920,7 +924,7 @@ it.each(['running', 'completed'])(
   'reports an observation failure honestly after a cached %s execution',
   drivingAdapterUnitTests,
   async (status) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const source = parkedSnapshot(pullObservation(2), true);
     const worker = source.jobs[0];
     if (worker.kind !== 'job' || worker.execution.kind !== 'found')
@@ -975,7 +979,7 @@ it.each(['controlled', 'sqlite'] as const)(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { sqliteBoard } = await import('../src/adapters/store/index.js');
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-release-`);
     const input = { ...stoppedImplementationSnapshot() };
     const store =
@@ -1084,7 +1088,7 @@ it.each(['controlled', 'sqlite'] as const)(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { sqliteBoard } = await import('../src/adapters/store/index.js');
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     for (const state of ['rejected', 'succeeded'] as const) {
       const directory = await mkdtemp(`${tmpdir()}/factory-retry-claimed-`);
       const input = { ...stoppedImplementationSnapshot() };
@@ -1190,26 +1194,30 @@ it(
   async () => {
     const { mkdtemp, mkdir, readFile, writeFile, copyFile, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
-    const { join, resolve } = await import('node:path');
+    const { join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
     const { default: Database } = await import('better-sqlite3');
     const { drizzle } = await import('drizzle-orm/better-sqlite3');
     const { migrate } = await import('drizzle-orm/better-sqlite3/migrator');
-    const { initializeState } = await import('../src/platform/index.js');
+    const { initializeState } = await import('@wallpaperdb/factory-platform');
     const { sqliteBoard } = await import('../src/adapters/store/index.js');
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-upgrade-`);
     try {
       const stateDirectory = join(directory, 'state');
       const legacyMigrations = join(directory, 'legacy-migrations');
+      const drizzleDirectory = fileURLToPath(
+        new URL('..', import.meta.resolve('@wallpaperdb/factory-platform/drizzle'))
+      );
       await mkdir(stateDirectory);
       await mkdir(join(legacyMigrations, 'meta'), { recursive: true });
       const journal: { entries: { idx: number; tag: string }[] } = JSON.parse(
-        await readFile(resolve('drizzle/meta/_journal.json'), 'utf8')
+        await readFile(join(drizzleDirectory, 'meta/_journal.json'), 'utf8')
       );
       const entries = journal.entries.filter((entry) => entry.idx <= 13);
       for (const entry of entries)
         await copyFile(
-          resolve(`drizzle/${entry.tag}.sql`),
+          join(drizzleDirectory, `${entry.tag}.sql`),
           join(legacyMigrations, `${entry.tag}.sql`)
         );
       await writeFile(
@@ -1363,7 +1371,7 @@ it.each(['controlled', 'sqlite'] as const)(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { sqliteBoard } = await import('../src/adapters/store/index.js');
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-claim-`);
     const input = { ...stoppedImplementationSnapshot() };
     const shared =
@@ -1451,7 +1459,7 @@ it.each(['failed-publication', 'competing-publication'] as const)(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { sqliteBoard } = await import('../src/adapters/store/index.js');
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-publication-`);
     const original = stoppedImplementationSnapshot(),
       next = stoppedImplementationSnapshot(1);
@@ -2354,7 +2362,7 @@ type BoardFixture = {
   autoExecute?: boolean;
   attempts?: AttemptStore;
   planner?: IPlanner;
-  initialPlan?: import('../src/capabilities/board/index.js').BoardPlan;
+  initialPlan?: import('@wallpaperdb/factory-capabilities/board').BoardPlan;
 };
 
 async function boardCapability(config: BoardFixture) {
@@ -2392,7 +2400,7 @@ async function liveBoard(config: BoardFixture) {
     ...data,
     publish: (
       input: ScheduleSnapshot,
-      plan?: import('../src/capabilities/board/index.js').BoardPlan
+      plan?: import('@wallpaperdb/factory-capabilities/board').BoardPlan
     ) => Effect.runPromise(board.publish(input, plan)),
     idle: () => pending ?? Promise.resolve(),
     execute: () => Effect.runPromise(board.processPending()),
@@ -2400,7 +2408,7 @@ async function liveBoard(config: BoardFixture) {
 }
 
 it('keeps project evidence independent of rich issue metadata', capabilityTests, async () => {
-  const { issueObservation } = await import('./fixtures/v2.js');
+  const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
   const assignee = {
     id: 'U1',
     login: 'contributor',
@@ -2461,7 +2469,7 @@ it('keeps project evidence independent of rich issue metadata', capabilityTests,
 });
 
 it('keeps coverage partial until issue data is observed again', capabilityTests, async () => {
-  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const { issueObservation, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
   const facts = {
     issues: [issueObservation(1)],
     pullRequests: [pullObservation(2, { linkedIssues: [1] })],
@@ -2506,7 +2514,7 @@ it(
   'binds issue search continuations to the normalized query and current index',
   capabilityTests,
   async () => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = {
       ...initial,
       observations: {
@@ -2547,7 +2555,7 @@ it(
   'expires the oldest issue search continuation when a new one exceeds capacity',
   capabilityTests,
   async () => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const title = 'abcdefghijklmnopqrstuvwxyz0123456789';
     const board = await boardCapability({
       scopeId: 'issue-search-capacity',
@@ -2597,7 +2605,7 @@ it(
   'searches the local issue index with generation-bound pages and publishes advisory plan details',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = {
       ...initial,
       observations: {
@@ -2679,7 +2687,7 @@ it(
   'uses verified PR ancestry for linear stacks, stops at forks and retains cards after failed refresh',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = {
       ...initial,
       observations: {
@@ -2736,7 +2744,7 @@ it(
   'retains cyclic verified relationships beside a valid linear stack',
   capabilityTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const board = await boardCapability({
       scopeId: 'mixed-cyclic-stack',
       initial: {
@@ -2785,7 +2793,7 @@ it(
 );
 
 it('retains verified stack evidence until its ancestry is withdrawn', capabilityTests, async () => {
-  const { pullObservation } = await import('./fixtures/v2.js');
+  const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
   const facts = {
     issues: [],
     pullRequests: [pullObservation(10), pullObservation(11)],
@@ -2841,7 +2849,7 @@ it.each(['relationship:parent/2/1', 'relationship:prerequisite/3/1'] as const)(
   'retains reconfirmed evidence for %s',
   capabilityTests,
   async (id) => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = {
       ...initial,
       observations: {
@@ -2886,7 +2894,9 @@ it(
   'projects factory-verified prerequisites as satisfied while retaining parent grouping and policy-blocked starts',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const input = {
       ...initial,
       state: { ...initial.state, paused: false },
@@ -2981,7 +2991,7 @@ it.each(['In Progress', 'In Review', 'Planning', null])(
   'blocks starting an issue whose project status is %s and explains the Planned requirement',
   drivingAdapterUnitTests,
   async (projectStatus) => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = {
       ...initial,
       state: { ...initial.state, paused: false },
@@ -3026,7 +3036,9 @@ it(
   'projects landed prerequisite evidence only when the first matching pull request has the verified head',
   capabilityTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const head = 'a'.repeat(40);
     const base = 'c'.repeat(40);
     const pull = pullObservation(42, { state: 'MERGED', head, base, baseBranch: 'stack-parent' });
@@ -3094,7 +3106,7 @@ it(
 );
 
 it('counts parked questions once and omits private paths', drivingAdapterUnitTests, async () => {
-  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const { issueObservation, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
   const intent = {
     id: 'owner-1',
     issue: 1,
@@ -3371,7 +3383,7 @@ it.each([
   'invalidates item details when an individual check changes %j without changing the card status',
   drivingAdapterUnitTests,
   async (change) => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pr = pullObservation(42, {
       checkRuns: [
         {
@@ -3444,7 +3456,7 @@ it(
   'removes historical questions from ready Project items after the job advances',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(42, { linkedIssues: [1] });
     const input = { ...parkedSnapshot(pull, true) };
     const source = input.jobs[0];
@@ -3484,7 +3496,7 @@ it.each(['delivery', 'retained-current-stage'] as const)(
   'shows a current question using %s evidence rather than an older parked question',
   drivingAdapterUnitTests,
   async (evidence) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), true) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || !source.delivery) throw new Error('Missing job');
@@ -3519,7 +3531,7 @@ it(
   'changes the Project item version when a continuation asks a new question',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), true);
     const source = input.jobs[0];
     if (source.kind !== 'job' || !source.delivery) throw new Error('Missing job');
@@ -3555,7 +3567,7 @@ it(
   'keeps a parked owning job visible when its bound PR is closed',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42, { state: 'CLOSED', linkedIssues: [1] }), true);
     const board = await liveBoard({ scopeId: 'test', initial: input });
     const app = factoryServer(board);
@@ -3585,7 +3597,9 @@ it(
   'suppresses an issue card only while its confirmed PR card is visible',
   capabilityTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const hidden = pullObservation(41, { state: 'CLOSED', linkedIssues: [1] });
     const other = pullObservation(42);
     const facts = {
@@ -3627,7 +3641,7 @@ it(
   'keeps a closed PR visible until its owning job no longer needs manual recovery',
   capabilityTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42, { state: 'CLOSED', linkedIssues: [1] }), true);
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found' || !source.delivery)
@@ -3662,7 +3676,7 @@ it(
 );
 
 it('clears a cancelled job question from attention', drivingAdapterUnitTests, async () => {
-  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
   const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), true);
   const board = await liveBoard({ scopeId: 'test', initial: input });
   const app = factoryServer(board);
@@ -3697,7 +3711,7 @@ it(
   'shows an unbound parked job alongside another PR associated with its issue',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), false);
     const board = await liveBoard({ scopeId: 'test', initial: input });
     const app = factoryServer(board);
@@ -3724,7 +3738,7 @@ it(
   'distinguishes failed CI that needs a person from an owned automatic repair',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pull = pullObservation(42, { ci: 'FAILURE' });
     const input: ScheduleSnapshot = {
       ...initial,
@@ -3789,7 +3803,9 @@ it.each([
   'qualifies preview applicability after $change changes',
   drivingAdapterUnitTests,
   async ({ change, expected }) => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const observed = issueObservation(1, { pullRequests: [8] }),
       linked = pullObservation(8, { linkedIssues: [1] }),
       other = pullObservation(9);
@@ -3893,7 +3909,7 @@ it.each([
     const { join } = await import('node:path');
     const { sqliteBoard } = await import('../src/adapters/store/index.js');
     const directory = await mkdtemp(join(tmpdir(), 'v2-plan-basis-'));
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const observed = issueObservation(1, {
       projectPriority: 'P2',
       projectSize: 'M',
@@ -4148,7 +4164,7 @@ it.each(['startup', 'publication'])(
   'qualifies unresolved plan context in board coverage during %s',
   drivingAdapterUnitTests,
   async (phase) => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const plan: PlanningAttempt = {
       id: '00000000-0000-4000-8000-000000000024',
       revision: 1,
@@ -4231,7 +4247,9 @@ it(
   'reports complete coverage when only finished pull requests name an uncollected issue',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const facts = (open: number[]) => ({
       issues: [{ ...issueObservation(10), blockers: [14] }],
       pullRequests: [
@@ -4269,7 +4287,7 @@ it(
   'states why a pull request the factory never verified is not ready',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const board = await liveBoard({
       scopeId: 'unverified-readiness',
       initial: {
@@ -4304,7 +4322,7 @@ it(
   'explains a pull request without a review decision from its complete reviewer list',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const user = { id: 'U1', login: 'reviewer', name: null, avatarUrl: null, url: 'https://u' };
     const review = (state: 'approved' | 'changes-requested' | 'commented', head: string) => ({
       user,
@@ -4357,7 +4375,9 @@ it(
   'reports an open prerequisite without any pull request as unsatisfied',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const board = await liveBoard({
       scopeId: 'unsatisfied-prerequisite',
       initial: {
@@ -4439,7 +4459,9 @@ it(
   'updates source freshness without rewriting unchanged issue and PR versions',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const input = {
       ...initial,
       observations: {
@@ -4475,7 +4497,9 @@ it(
   'does not turn a retained publication assertion into readiness after current verification fails',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+    const { issueObservation, pullObservation } = await import(
+      '@wallpaperdb/factory-test-fixtures'
+    );
     const intent = {
       id: 'retained',
       issue: 1,
@@ -4560,7 +4584,7 @@ it(
   'accepts a bounded Unicode start context within the V2 body limit',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = {
       ...initial,
       state: { ...initial.state, paused: false },
@@ -4665,8 +4689,8 @@ it(
     const { join } = await import('node:path');
     const { eq } = await import('drizzle-orm');
     const { sqliteObservations } = await import('../src/adapters/store/index.js');
-    const { stateConnection, observationRefresh } = await import('../src/platform/index.js');
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { stateConnection, observationRefresh } = await import('@wallpaperdb/factory-platform');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(join(tmpdir(), 'v2-legacy-observation-'));
     const store = sqliteObservations(directory);
     const facts = { issues: [issueObservation(1)], pullRequests: [] };
@@ -4828,7 +4852,7 @@ it(
   'retains existing same-repository pulls in the order reported by a closing-reference thread',
   capabilityTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pullLinks = [
       ['rafaeltab/wallpaperdb', 19],
       ['another-owner/another-repo', 20],
@@ -4898,7 +4922,7 @@ it(
   'dates incremental issue facts independently and exposes retained item failures without declaring the collection fresh',
   drivingAdapterUnitTests,
   async () => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input: ScheduleSnapshot = {
       ...initial,
       observations: {
@@ -4952,7 +4976,7 @@ it.each([
   'projects current-head CI from $eligible alongside an ignored failure',
   drivingAdapterUnitTests,
   async ({ eligible, state }) => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const check = (
       name: string,
       result: 'passed' | 'failed' | 'queued' | 'skipped',
@@ -5024,7 +5048,7 @@ it.each([
   'reports $state for mixed current-head checks $runs',
   drivingAdapterUnitTests,
   async ({ runs, state }) => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const head = 'a'.repeat(40);
     const pull = pullObservation(42, {
       head,
@@ -5065,7 +5089,7 @@ it(
   'projects dated PR review evidence even when metadata and check runs are missing',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const reviewedHead = 'c'.repeat(40);
     const submittedAt = '2026-11-06T11:00:00Z';
     const pull = pullObservation(42, {
@@ -5142,7 +5166,7 @@ it.each([
   'dates PR check summaries and details from the same item evidence: $itemAt/$collectionAt',
   drivingAdapterUnitTests,
   async ({ itemAt, collectionAt }) => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input: ScheduleSnapshot = {
       ...initial,
       observations: {
@@ -5215,7 +5239,7 @@ it(
   'exposes job freshness and retained failures on jobs without a PR relationship',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42), false);
     input.observations.items = {
       'job:parked-owner': {
@@ -5248,7 +5272,7 @@ it.each([
   'dates relationship evidence from its owning issue with collection fallback: $itemAt/$collectionAt',
   drivingAdapterUnitTests,
   async ({ itemAt, collectionAt, expected }) => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input: ScheduleSnapshot = {
       ...initial,
       observations: {
@@ -5296,7 +5320,7 @@ it(
   'reports complete implementation coverage for known unfinished work',
   drivingAdapterUnitTests,
   async () => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const source = stoppedImplementationSnapshot();
     const owner = source.jobs[0];
     if (owner.kind !== 'job' || owner.execution.kind !== 'found') throw new Error('Missing owner');
@@ -5341,7 +5365,7 @@ it.each(['found', 'unverified'] as const)(
   'keeps completed manual recovery observable without claiming incomplete instrumentation: %s',
   drivingAdapterUnitTests,
   async (kind) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const source = stoppedImplementationSnapshot();
     const owner = source.jobs[0];
     if (owner.kind !== 'job' || owner.execution.kind !== 'found' || !owner.delivery)
@@ -5381,7 +5405,7 @@ it.each(['answer', 'ci', 'resume'] as const)(
   'keeps known managed %s lifecycles covered',
   drivingAdapterUnitTests,
   async (scenario) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), true);
     const owner = input.jobs[0];
     if (owner.kind !== 'job' || owner.execution.kind !== 'found' || !owner.delivery)
@@ -5435,7 +5459,7 @@ it.each([
   'retains incomplete coverage for missing lifecycle evidence: %s',
   drivingAdapterUnitTests,
   async (scenario) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = stoppedImplementationSnapshot();
     const owner = input.jobs[0];
     if (owner.kind !== 'job' || owner.execution.kind !== 'found') throw new Error('Missing owner');
@@ -5718,7 +5742,7 @@ it(
   'does not mistake retained completed jobs or unmanaged CI for current responsibility',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const retained = parkedSnapshot(pullObservation(2, { ci: 'PENDING' }), true);
     const current = retained.jobs[0];
     if (current.kind !== 'job' || !current.delivery || current.execution.kind !== 'found')
@@ -5856,7 +5880,7 @@ it.each([
   'reports current implementation responsibility for %s/%s',
   drivingAdapterUnitTests,
   async (stage, activity) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...stoppedImplementationSnapshot(2) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -5915,7 +5939,7 @@ it.each([
   'never infers implementation from a retained stage on %s execution',
   drivingAdapterUnitTests,
   async (status) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...stoppedImplementationSnapshot() };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -5949,7 +5973,7 @@ it.each([
   'does not count %s ownership as current implementation',
   drivingAdapterUnitTests,
   async (condition) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...stoppedImplementationSnapshot() };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -6014,7 +6038,7 @@ it.each([
   'reports a babysitting continuation only with current executing responsibility: %s/%s',
   drivingAdapterUnitTests,
   async (status, active, count) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...stoppedImplementationSnapshot() };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -6042,7 +6066,7 @@ it(
   'translates a current implementing item through the existing board endpoint',
   drivingAdapterUnitTests,
   async () => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...stoppedImplementationSnapshot() };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -6090,7 +6114,7 @@ it(
   'reports only current admitted publication, preserving its start and simultaneous refresh through HTTP',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), true);
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found' || !source.delivery)
@@ -6197,7 +6221,7 @@ it.each([
   'distinguishes historical and current publication parking at stage %s with CI repair %s',
   drivingAdapterUnitTests,
   async (parkedIndex, ciRepair) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = { ...parkedSnapshot(pullObservation(2), true) };
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found' || !source.delivery)
@@ -6360,7 +6384,7 @@ it.each([
   'reconciles empty initial discovery with $name without inferring eligibility',
   drivingAdapterUnitTests,
   async (scenario) => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input: ScheduleSnapshot = {
       ...initial,
       coordinationIdle: true,
@@ -6404,7 +6428,7 @@ it(
   'reports only current retained managed CI waits through the detailed endpoint',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2, { ci: 'PENDING' }), true);
     const owner = input.jobs[0];
     if (owner.kind !== 'job' || !owner.delivery) throw new Error('Expected job');
@@ -6528,7 +6552,7 @@ it(
   'classifies running CI repair stages alongside current implementation reporting',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), true);
     const owner = input.jobs[0];
     if (owner.kind !== 'job' || owner.execution.kind !== 'found' || !owner.delivery)
@@ -6596,7 +6620,7 @@ it(
   'reports retained managed answer waits independently of capacity and removes resolved responsibility',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const source = parkedSnapshot(pullObservation(2), false);
     const current = source.jobs[0];
     if (current.kind !== 'job' || !current.delivery) throw new Error('Expected managed job');
@@ -6634,7 +6658,7 @@ it.each(['answered', 'cancelled', 'retired', 'stale-stage', 'unmanaged'])(
   'excludes %s answer waits',
   drivingAdapterUnitTests,
   async (state) => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), false);
     const current = input.jobs[0];
     if (current.kind !== 'job' || current.execution.kind !== 'found')
@@ -6674,7 +6698,7 @@ it(
   'does not revive a closed parked request when execution becomes unavailable',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), false);
     const current = input.jobs[0];
     if (current.kind !== 'job') throw new Error('Expected job');
@@ -6734,7 +6758,7 @@ it(
   'reports a directly observed managed question before publication reconciliation can park it',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const source = parkedSnapshot(pullObservation(2), false);
     const current = source.jobs[0];
     if (current.kind !== 'job' || current.execution.kind !== 'found')
@@ -6784,7 +6808,7 @@ it(
   'keeps the reconciled current question ahead of an older execution question',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), false);
     const current = input.jobs[0];
     if (current.kind !== 'job' || current.execution.kind !== 'found' || !current.delivery)
@@ -6832,7 +6856,7 @@ it(
   'uses retained answer observation and timing while unavailable instead of stale execution parking',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42), false);
     const current = input.jobs[0];
     if (current.kind !== 'job') throw new Error('Expected job');
@@ -6903,7 +6927,7 @@ it(
   'applies retained answer-run freshness to reconciled delivery and legacy parked fallback',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(42), false);
     const current = input.jobs[0];
     if (current.kind !== 'job' || current.execution.kind !== 'found' || !current.delivery)
@@ -6995,7 +7019,7 @@ it(
   'retains provisional CI repair activity before delivery reconciliation',
   drivingAdapterUnitTests,
   async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const { parkedSnapshot, pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const input = parkedSnapshot(pullObservation(2), true);
     const owner = input.jobs[0];
     if (owner.kind !== 'job' || owner.execution.kind !== 'found' || !owner.delivery)
@@ -7067,7 +7091,7 @@ it.each(['running', 'waiting'])(
   'reports current independent and repair reviews with actual run starts alongside implementation and refresh: %s',
   drivingAdapterUnitTests,
   async (status) => {
-    const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+    const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const input = stoppedImplementationSnapshot();
     const source = input.jobs[0];
     if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -7177,7 +7201,7 @@ it.each([
   'interrupted',
   'rolled_back',
 ])('excludes review that is not underway: %s', drivingAdapterUnitTests, async (status) => {
-  const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+  const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
   const input = stoppedImplementationSnapshot();
   const source = input.jobs[0];
   if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -7223,7 +7247,7 @@ it.each([
   'failed-observation',
   'pending',
 ] as const)('excludes %s review ownership', drivingAdapterUnitTests, async (condition) => {
-  const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+  const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
   const input = stoppedImplementationSnapshot();
   const source = input.jobs[0];
   if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
@@ -7420,7 +7444,7 @@ it.each(['eligible', 'no-eligible'] as const)(
   'invalidates %s assessment after newer planning discovery failure and accepts a later assessment',
   drivingAdapterUnitTests,
   async (outcome) => {
-    const { issueObservation } = await import('./fixtures/v2.js');
+    const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     let now = 1000;
     const input: ScheduleSnapshot = {
       ...initial,
@@ -7495,7 +7519,9 @@ it(
       await board.publish({ ...input, reconciliation: [] });
       expect(board.snapshot().meta.activity?.items).toEqual([]);
       expect(board.snapshot().meta.activity?.uncertainty.length).toBeGreaterThan(0);
-      const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+      const { parkedSnapshot, pullObservation } = await import(
+        '@wallpaperdb/factory-test-fixtures'
+      );
       const retained = parkedSnapshot(pullObservation(20), false).jobs[0];
       if (retained.kind !== 'job' || retained.execution.kind !== 'found')
         throw new Error('Missing managed job fixture');
@@ -7538,7 +7564,7 @@ it(
   'leaves failed CI on a factory-managed comparison to the factory',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pr = pullObservation(42, { ci: 'FAILURE' });
     const old = 'c'.repeat(40);
     const board = await liveBoard({
@@ -7598,7 +7624,7 @@ it.each([
   'reports $scenario pull request without outstanding work by its GitHub state',
   drivingAdapterUnitTests,
   async ({ overrides, code }) => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const board = await liveBoard({
       scopeId: 'open-pull-status',
       initial: {
@@ -7619,7 +7645,7 @@ it.each([
 );
 
 it('keeps a pull request without collected metadata unknown', drivingAdapterUnitTests, async () => {
-  const { pullObservation } = await import('./fixtures/v2.js');
+  const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
   const board = await liveBoard({
     scopeId: 'pull-without-metadata',
     initial: {
@@ -7642,7 +7668,7 @@ it(
   'asks a person to resolve a conflicted pull request nobody is working on',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const board = await liveBoard({
       scopeId: 'conflict-attention',
       initial: {
@@ -7669,7 +7695,7 @@ it(
   'distinguishes empty current checks from old-head runs after a clean rebase',
   drivingAdapterUnitTests,
   async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
+    const { pullObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const pr = pullObservation(42, {
       ci: 'PENDING',
       review: 'REVIEW_REQUIRED',
@@ -7768,7 +7794,7 @@ it.each([
   'Provider usage limit reached. Resets at 2026-12-08T03:00:00.000Z. Held until T3 or a maintainer resumes the owning thread.',
   'Provider usage limit reached. Held until T3 or a maintainer resumes the owning thread.',
 ])('shows a provider-limited job and card: %s', drivingAdapterUnitTests, async (progress) => {
-  const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+  const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
   const input = { ...stoppedImplementationSnapshot(2) };
   const source = input.jobs[0];
   if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');

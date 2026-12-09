@@ -3,10 +3,10 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues, githubObservations, syncedAdmission } from '../src/adapters/github/index.js';
 import type { VerifiedPrerequisite } from '../src/adapters/github/index.js';
-import { admissionVerdict, prerequisiteVerdict } from '../src/capabilities/admission/index.js';
-import { protocol } from './fixtures/setup.js';
+import { admissionVerdict, prerequisiteVerdict } from '@wallpaperdb/factory-capabilities/admission';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { syncedEvidence } from './fixtures/synced.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 type Host = Awaited<ReturnType<typeof protocol>>;
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });

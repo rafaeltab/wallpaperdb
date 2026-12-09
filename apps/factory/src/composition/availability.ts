@@ -1,5 +1,5 @@
 import { Clock, Effect, Metric } from 'effect';
-import type { ScheduleStatus } from '../capabilities/plan/index.js';
+import type { ScheduleStatus } from '@wallpaperdb/factory-capabilities/plan';
 
 /** An observation is complete on either success or failure. Idle, paused and
  * question-waiting ticks succeed; blocked external operations fail or go stale. */

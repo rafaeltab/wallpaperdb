@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { command, type Executable } from '../../platform/index.js';
+import { command, type Executable } from '@wallpaperdb/factory-platform';
 import type { T3Observations } from './observations.js';
 import { MissingMcpAuthorization, type McpAuthorization } from './mcp-credential.js';
 import { McpToolRejected } from './request-outcome.js';

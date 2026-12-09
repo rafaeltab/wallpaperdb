@@ -2,12 +2,12 @@ import { z } from 'zod';
 import type {
   CiFailureEvidence,
   CiRepairComparisonEvidence,
-} from '../../capabilities/plan/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
 import {
   isCheckApplicable,
   type CheckEvidence,
   type PublishedRebase,
-} from '../../capabilities/rebase/index.js';
+} from '@wallpaperdb/factory-capabilities/rebase';
 export interface CiEvidence {
   readonly ignored: readonly string[];
   readonly failures: readonly CiFailureEvidence[];

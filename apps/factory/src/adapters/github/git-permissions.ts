@@ -1,6 +1,9 @@
 import { Effect } from 'effect';
-import type { PermissionObservations, PermissionState } from '../../capabilities/plan/index.js';
-import { command } from '../../platform/index.js';
+import type {
+  PermissionObservations,
+  PermissionState,
+} from '@wallpaperdb/factory-capabilities/plan';
+import { command } from '@wallpaperdb/factory-platform';
 
 export function gitPermissionObservations(config: {
   project: string;

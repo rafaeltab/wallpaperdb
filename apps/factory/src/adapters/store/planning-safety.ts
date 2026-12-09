@@ -6,8 +6,8 @@ import {
   initialScheduleState,
   type PlanningSafetyStore,
   type PlanningNotice,
-} from '../../capabilities/plan/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
+} from '@wallpaperdb/factory-capabilities/plan';
+import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import {
   stateConnection,
   records,
@@ -15,7 +15,7 @@ import {
   planningSafety as safety,
   planningNotices as notices,
   planningDeadlineFailures as failures,
-} from '../../platform/index.js';
+} from '@wallpaperdb/factory-platform';
 
 const timestamp = z.number().int().nonnegative().safe();
 const failureSchema = z

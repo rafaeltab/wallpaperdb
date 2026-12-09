@@ -8,11 +8,11 @@ import type {
   FactoryV2CommandReceipt,
   FactoryV2Snapshot,
 } from '../src/http/index.js';
-import { protocol } from './fixtures/setup.js';
+import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
-import type { ExecutionSettings } from '../src/capabilities/job/index.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { initializeState } from '@wallpaperdb/factory-platform';
+import type { ExecutionSettings } from '@wallpaperdb/factory-capabilities/job';
+import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 type Running = Awaited<ReturnType<typeof startFactory>>;
 async function composed(

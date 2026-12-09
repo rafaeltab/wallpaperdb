@@ -6,8 +6,8 @@ import {
   intentSchema,
   controlSchema,
   scheduleSchema,
-} from '../../platform/index.js';
-import type { ScheduleState, ScheduleStore } from '../../capabilities/plan/index.js';
+} from '@wallpaperdb/factory-platform';
+import type { ScheduleState, ScheduleStore } from '@wallpaperdb/factory-capabilities/plan';
 
 type Reader = Pick<BetterSQLite3Database, 'select'>;
 type HandbackGuards = NonNullable<Parameters<ScheduleStore['save']>[1]>;

@@ -6,13 +6,21 @@ import type { ViteUserConfig } from 'vitest/config';
 import { BaseSequencer, type ResolvedConfig, type TestSpecification } from 'vitest/node';
 
 // Package scripts select tests by TESTING_GLOSSARY.md tags rather than file names.
-const availableCores = availableParallelism();
 const integrationSelection = 'boundary/integration';
-const longRunningFiles = new Set([
-  'restack-restart.test.js',
-  'restack-provider-restart.test.js',
-  'retained-worktrees.test.js',
-]);
+// Ordered slowest-first so cold runs start long serial integration files immediately
+// instead of sorting small-but-slow composition/restart suites behind larger files.
+const longRunningFiles = [
+  'action-plan-composition.test.js',
+  'v2-commands-composition.test.js',
+  'restack-reconciliation.test.js',
+  'composition.test.js',
+  'stage-protocol.test.js',
+  'restart.test.js',
+  'v2-refresh-composition.test.js',
+  'landed-prerequisites.test.js',
+  'questions-restart.test.js',
+];
+const longRunningRank = new Map(longRunningFiles.map((file, index) => [file, index]));
 
 class ColdIntegrationSequencer extends BaseSequencer {
   override async sort(files: TestSpecification[]) {
@@ -20,18 +28,16 @@ class ColdIntegrationSequencer extends BaseSequencer {
     const config = this.ctx.config;
     const resultsPath = this.ctx.cache.results.getCachePath();
     if (!coldRunEligible(config, resultsPath, ordered.length)) return ordered;
-    return (await isWholeProjectSuite(ordered))
-      ? prioritizeRestartFixtures(ordered, config.maxWorkers)
-      : ordered;
+    return (await isWholeProjectSuite(ordered)) ? prioritizeLongRunningFiles(ordered) : ordered;
   }
 }
 
 function coldRunEligible(config: ResolvedConfig, resultsPath: string | null, files: number) {
-  return coldWorkerProfile(config) && uncachedQueueHasTail(resultsPath, files, config.maxWorkers);
-}
-
-function coldWorkerProfile(config: ResolvedConfig) {
-  return config.maxWorkers === 6 && !hasRunFilters(config);
+  return (
+    config.maxWorkers > 1 &&
+    !hasRunFilters(config) &&
+    uncachedQueueHasTail(resultsPath, files, config.maxWorkers)
+  );
 }
 
 function hasRunFilters(config: ResolvedConfig) {
@@ -76,32 +82,22 @@ function hasSpecFilters(file: TestSpecification) {
   );
 }
 
-function prioritizeRestartFixtures(ordered: readonly TestSpecification[], workers: number) {
-  // Let the largest files start first, then overlap the long restart fixtures.
-  const initial = ordered.slice(0, workers);
-  const tail = ordered.slice(workers);
-  const startsEarly = (file: TestSpecification) => longRunningFiles.has(basename(file.moduleId));
-  return [...initial, ...tail.filter(startsEarly), ...tail.filter((file) => !startsEarly(file))];
-}
-
-function explicitColdWorkers(
-  test: { maxWorkers?: number | string; sequence?: unknown } | undefined
-) {
-  return test?.maxWorkers === 6 && test.sequence === undefined;
+function prioritizeLongRunningFiles(ordered: readonly TestSpecification[]) {
+  const prioritized: TestSpecification[] = [];
+  const remaining: TestSpecification[] = [];
+  for (const file of ordered) {
+    if (longRunningRank.has(basename(file.moduleId))) prioritized.push(file);
+    else remaining.push(file);
+  }
+  prioritized.sort(
+    (left, right) =>
+      (longRunningRank.get(basename(left.moduleId)) ?? 0) -
+      (longRunningRank.get(basename(right.moduleId)) ?? 0)
+  );
+  return [...prioritized, ...remaining];
 }
 
 export const configuration = {
-  plugins: [
-    {
-      name: 'factory-cold-integration-queue',
-      config({ test }) {
-        // Opt in to the integration selection with --maxWorkers=6 on four cores.
-        if (availableCores === 4 && explicitColdWorkers(test)) {
-          return { test: { sequence: { sequencer: ColdIntegrationSequencer } } };
-        }
-      },
-    },
-  ],
   test: {
     name: 'factory',
     tags: [
@@ -113,8 +109,9 @@ export const configuration = {
     testTimeout: 60000,
     hookTimeout: 60000,
     maxConcurrency: 5,
-    // Adapter contracts also need CPU capacity for Git and protocol subprocesses.
-    maxWorkers: Math.max(1, Math.min(5, Math.floor(availableParallelism() / 2))),
+    // Use up to one worker per core (capped at 5) to keep CPU utilized across I/O-bound subprocesses.
+    maxWorkers: Math.max(1, Math.min(5, availableParallelism())),
+    sequence: { sequencer: ColdIntegrationSequencer },
     coverage: {
       enabled: true,
       provider: 'v8',

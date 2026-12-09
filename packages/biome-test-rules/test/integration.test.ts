@@ -608,7 +608,7 @@ test(
 );
 
 test(
-	"workspace lint enforces non-null assertion and process.env boundaries and invalidates Turbo cache on biome.json edits",
+	"workspace lint enforces non-null assertion and process.env boundaries",
 	serviceCompositionTests,
 	() => {
 		const directory = isolatedRepository();
@@ -644,34 +644,41 @@ test(
 			expect(rejectedAsset.status, rejectedAsset.output).not.toBe(0);
 			expect(rejectedAsset.output).toMatch(/lint\/style\/noNonNullAssertion/);
 			expect(rejectedAsset.output).toMatch(/lint\/style\/noProcessEnv/);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
+test.each(["gateway", "ingestor"] as const)(
+	"workspace lint cache invalidates for %s when root biome.json changes",
+	serviceCompositionTests,
+	(workspace) => {
+		const directory = isolatedRepository();
+		try {
 			const rootBiomePath = join(directory, "biome.json");
 			const originalBiome = readFileSync(rootBiomePath, "utf8");
 			const relaxedBiome = JSON.parse(originalBiome);
 			relaxedBiome.linter.rules.style.noProcessEnv = "off";
 			writeFileSync(rootBiomePath, JSON.stringify(relaxedBiome, null, 2));
 
-			for (const workspace of ["gateway", "ingestor"] as const) {
-				const probe = join(
-					directory,
-					`apps/${workspace}/src/capabilities/probe/cache.ts`,
-				);
-				mkdirSync(dirname(probe), { recursive: true });
-				writeFileSync(probe, "export const value = process.env.CACHE_PROBE;\n");
-				const first = makeLint(directory, workspace, false);
-				expect(first.status, first.output).toBe(0);
-				const cached = makeLint(directory, workspace, false);
-				expect(cached.status, cached.output).toBe(0);
-				expect(cached.output).toMatch(/cache hit/);
-			}
+			const probe = join(
+				directory,
+				`apps/${workspace}/src/capabilities/probe/cache.ts`,
+			);
+			mkdirSync(dirname(probe), { recursive: true });
+			writeFileSync(probe, "export const value = process.env.CACHE_PROBE;\n");
+			const first = makeLint(directory, workspace, false);
+			expect(first.status, first.output).toBe(0);
+			const cached = makeLint(directory, workspace, false);
+			expect(cached.status, cached.output).toBe(0);
+			expect(cached.output).toMatch(/cache hit/);
 
 			writeFileSync(rootBiomePath, originalBiome);
 
-			for (const workspace of ["gateway", "ingestor"] as const) {
-				const invalidated = makeLint(directory, workspace, false);
-				expect(invalidated.status, invalidated.output).not.toBe(0);
-				expect(invalidated.output).toMatch(/lint\/style\/noProcessEnv/);
-			}
+			const invalidated = makeLint(directory, workspace, false);
+			expect(invalidated.status, invalidated.output).not.toBe(0);
+			expect(invalidated.output).toMatch(/lint\/style\/noProcessEnv/);
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}

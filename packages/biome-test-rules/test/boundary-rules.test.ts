@@ -18,7 +18,25 @@ import { functionalDetailTests } from "./helpers/tags.ts";
 interface BiomeDiagnostic {
 	category: string;
 	message: string;
-	location?: { path?: string };
+	location?: {
+		path?: string;
+		start?: { line: number; column: number };
+		end?: { line: number; column: number };
+	};
+}
+
+interface BiomeJsonResult {
+	status: number | null;
+	target: string;
+	checked: number;
+	skipped: number;
+	diagnostics: BiomeDiagnostic[];
+}
+
+interface BiomeTerminalResult {
+	status: number | null;
+	target: string;
+	output: string;
 }
 
 const require = createRequire(import.meta.url);
@@ -66,8 +84,23 @@ function lintFixture(
 	workspaceDir: string,
 	filePath: string,
 	source: string,
+	reporter?: "json",
+	allowUnmatched?: boolean,
+): BiomeJsonResult;
+function lintFixture(
+	workspaceDir: string,
+	filePath: string,
+	source: string,
+	reporter: "terminal",
+	allowUnmatched?: boolean,
+): BiomeTerminalResult;
+function lintFixture(
+	workspaceDir: string,
+	filePath: string,
+	source: string,
 	reporter: "json" | "terminal" = "json",
-) {
+	allowUnmatched = false,
+): BiomeJsonResult | BiomeTerminalResult {
 	const directory = createFixtureWorkspace();
 	try {
 		const absoluteFile = join(directory, filePath);
@@ -80,7 +113,7 @@ function lintFixture(
 			[
 				biome,
 				"lint",
-				"--no-errors-on-unmatched",
+				...(allowUnmatched ? ["--no-errors-on-unmatched"] : []),
 				...(reporter === "json" ? ["--reporter=json"] : []),
 				target,
 			],
@@ -97,13 +130,24 @@ function lintFixture(
 			result.stderr,
 		).toBeTruthy();
 		if (reporter === "terminal") {
-			return { status: result.status, output: result.stdout + result.stderr };
+			return {
+				status: result.status,
+				target,
+				output: result.stdout + result.stderr,
+			};
 		}
 		expect(result.stdout, result.stderr).toBeTruthy();
-		const report: { diagnostics: BiomeDiagnostic[] } = JSON.parse(
-			result.stdout,
-		);
-		return { status: result.status, diagnostics: report.diagnostics };
+		const report: {
+			diagnostics: BiomeDiagnostic[];
+			summary: { changed: number; unchanged: number; skipped: number };
+		} = JSON.parse(result.stdout);
+		return {
+			status: result.status,
+			target,
+			checked: report.summary.changed + report.summary.unchanged,
+			skipped: report.summary.skipped,
+			diagnostics: report.diagnostics,
+		};
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -126,23 +170,36 @@ describe("non-null assertion boundary rule", functionalDetailTests, () => {
 			"apps/factory",
 			"apps/factory/src/composition/example.ts",
 		],
+		[
+			"factory v2 demo entry point",
+			"apps/factory",
+			"apps/factory/src/http/v2/demo.ts",
+		],
+		[
+			"web-e2e verify entry point",
+			"apps/web-e2e",
+			"apps/web-e2e/src/verify-environment.ts",
+		],
 		["repository script", "scripts", "scripts/example.ts"],
 	] as const)(
-		"rejects non-null assertion in %s with actionable diagnostic",
+		"rejects non-null assertion in %s with actionable diagnostic and location",
 		(_, workspaceDir, filePath) => {
 			const source =
 				"export function size(value?: string) { return value!.length; }\n";
 			const json = lintFixture(workspaceDir, filePath, source, "json");
 			expect(json.status).toBe(1);
-			expect(
-				json.diagnostics?.some(
-					(diagnostic) =>
-						diagnostic.category === "lint/style/noNonNullAssertion",
-				),
-			).toBe(true);
+			expect(json.checked).toBe(1);
+			expect(json.skipped).toBe(0);
+			const match = json.diagnostics.find(
+				(diagnostic) => diagnostic.category === "lint/style/noNonNullAssertion",
+			);
+			expect(match).toBeDefined();
+			expect(match?.location?.path).toBe(json.target);
+			expect(match?.location?.start).toEqual({ line: 1, column: 47 });
 
 			const terminal = lintFixture(workspaceDir, filePath, source, "terminal");
 			expect(terminal.status).toBe(1);
+			expect(terminal.output).toContain(`${terminal.target}:1:47`);
 			expect(terminal.output).toMatch(/Forbidden non-null assertion/);
 			expect(terminal.output).toMatch(/optional chaining|if statement/);
 		},
@@ -165,6 +222,8 @@ describe("non-null assertion boundary rule", functionalDetailTests, () => {
 			source,
 		);
 		expect(result.status).toBe(0);
+		expect(result.checked).toBe(1);
+		expect(result.skipped).toBe(0);
 		expect(result.diagnostics).toStrictEqual([]);
 	});
 
@@ -172,26 +231,38 @@ describe("non-null assertion boundary rule", functionalDetailTests, () => {
 		["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
 		["test helper file", "apps/asset", "apps/asset/test/helpers/fixture.ts"],
 		["colocated spec file", "apps/asset", "apps/asset/src/example.spec.ts"],
-		[
-			"vendored istanbul-lib-coverage source",
-			"packages/istanbul-lib-coverage",
-			"packages/istanbul-lib-coverage/src/example.ts",
-		],
 	] as const)(
-		"allows non-null assertion in %s",
+		"allows non-null assertion in linted %s",
 		(_, workspaceDir, filePath) => {
 			const source =
 				"export function size(value?: string) { return value!.length; }\n";
 			const result = lintFixture(workspaceDir, filePath, source);
 			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
 			expect(
-				result.diagnostics?.filter(
+				result.diagnostics.filter(
 					(diagnostic) =>
 						diagnostic.category === "lint/style/noNonNullAssertion",
 				),
 			).toStrictEqual([]);
 		},
 	);
+
+	test("excludes vendored istanbul-lib-coverage source via documented workspace boundary", () => {
+		const source =
+			"export function size(value?: string) { return value!.length; }\n";
+		const result = lintFixture(
+			"packages/istanbul-lib-coverage",
+			"packages/istanbul-lib-coverage/src/example.ts",
+			source,
+			"json",
+			true,
+		);
+		expect(result.status).toBe(0);
+		expect(result.checked).toBe(0);
+		expect(result.diagnostics).toStrictEqual([]);
+	});
 });
 
 describe("process.env placement boundary rule", functionalDetailTests, () => {
@@ -228,20 +299,24 @@ describe("process.env placement boundary rule", functionalDetailTests, () => {
 			"packages/coverage-tools/src/other.mts",
 		],
 	] as const)(
-		"rejects process.env read in %s with actionable diagnostic",
+		"rejects process.env read in %s with actionable diagnostic and location",
 		(_, workspaceDir, filePath) => {
 			const source =
 				"export function readKey() { return process.env.API_KEY; }\n";
 			const json = lintFixture(workspaceDir, filePath, source, "json");
 			expect(json.status).toBe(1);
-			expect(
-				json.diagnostics?.some(
-					(diagnostic) => diagnostic.category === "lint/style/noProcessEnv",
-				),
-			).toBe(true);
+			expect(json.checked).toBe(1);
+			expect(json.skipped).toBe(0);
+			const match = json.diagnostics.find(
+				(diagnostic) => diagnostic.category === "lint/style/noProcessEnv",
+			);
+			expect(match).toBeDefined();
+			expect(match?.location?.path).toBe(json.target);
+			expect(match?.location?.start).toEqual({ line: 1, column: 36 });
 
 			const terminal = lintFixture(workspaceDir, filePath, source, "terminal");
 			expect(terminal.status).toBe(1);
+			expect(terminal.output).toContain(`${terminal.target}:1:36`);
 			expect(terminal.output).toMatch(/Don't use process\.env/);
 			expect(terminal.output).toMatch(/centralized configuration/);
 		},
@@ -256,6 +331,8 @@ describe("process.env placement boundary rule", functionalDetailTests, () => {
 			source,
 		);
 		expect(result.status).toBe(0);
+		expect(result.checked).toBe(1);
+		expect(result.skipped).toBe(0);
 		expect(result.diagnostics).toStrictEqual([]);
 	});
 
@@ -327,7 +404,7 @@ describe("process.env placement boundary rule", functionalDetailTests, () => {
 			"packages/crap-typescript-core/src/utils.ts",
 		],
 	] as const)(
-		"allows process.env in permitted boundary: %s",
+		"allows process.env in linted permitted boundary: %s",
 		(_, workspaceDir, filePath) => {
 			expect(existsSync(join(repository, workspaceDir)), workspaceDir).toBe(
 				true,
@@ -336,15 +413,17 @@ describe("process.env placement boundary rule", functionalDetailTests, () => {
 				"export function readKey() { return process.env.API_KEY; }\n";
 			const result = lintFixture(workspaceDir, filePath, source);
 			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
 			expect(
-				result.diagnostics?.filter(
+				result.diagnostics.filter(
 					(diagnostic) => diagnostic.category === "lint/style/noProcessEnv",
 				),
 			).toStrictEqual([]);
 		},
 	);
 
-	test("allows process.env in permitted boundary: vitest config", () => {
+	test("allows process.env in linted permitted boundary: vitest config", () => {
 		const source = [
 			'import { defineNativeConfig } from "@wallpaperdb/vitest-config";',
 			"export default defineNativeConfig({ test: { env: { KEY: process.env.API_KEY ?? '' } } });",
@@ -356,8 +435,10 @@ describe("process.env placement boundary rule", functionalDetailTests, () => {
 			source,
 		);
 		expect(result.status).toBe(0);
+		expect(result.checked).toBe(1);
+		expect(result.skipped).toBe(0);
 		expect(
-			result.diagnostics?.filter(
+			result.diagnostics.filter(
 				(diagnostic) => diagnostic.category === "lint/style/noProcessEnv",
 			),
 		).toStrictEqual([]);

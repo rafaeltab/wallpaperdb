@@ -23,8 +23,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { expect, test, type TestContext } from "vitest";
+import { expect, test, type TestContext, vi } from "vitest";
 
 const runner = new URL("./docker-validation.ts", import.meta.url).pathname;
 
@@ -64,6 +63,7 @@ function fixture(t: TestContext & object) {
 		milliseconds: number | undefined,
 	) {
 		return new Promise<boolean>((resolve) => {
+			// biome-ignore lint/plugin/noTestSetTimeout: bounds SIGTERM cleanup deadline before escalating to SIGKILL
 			const deadline = setTimeout(() => resolve(false), milliseconds);
 			void child.done.then(() => {
 				clearTimeout(deadline);
@@ -198,6 +198,7 @@ test(
 		await until(() => existsSync(join(f.root, "started")));
 		workloadPid = Number(readFileSync(child.workloadFile, "utf8"));
 		child.kill("SIGSTOP");
+		// biome-ignore lint/plugin/noTestSetTimeout: safety watchdog resuming a SIGSTOPped child if cleanup hangs
 		const rescue = setTimeout(() => child.kill("SIGCONT"), 3000);
 		try {
 			await f.cleanup();
@@ -225,14 +226,15 @@ async function until(
 	details = () => "",
 	timeoutMs = 5000,
 ) {
-	const deadline = Date.now() + timeoutMs;
-	while (!check()) {
-		expect(
-			Date.now() < deadline,
-			`queue condition did not become true: ${details()}`,
-		).toBeTruthy();
-		await delay(20);
-	}
+	await vi.waitFor(
+		() => {
+			expect(
+				check(),
+				`queue condition did not become true: ${details()}`,
+			).toBeTruthy();
+		},
+		{ timeout: timeoutMs, interval: 20 },
+	);
 }
 
 function blockedFlockWaiters(file: string) {

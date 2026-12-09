@@ -166,10 +166,7 @@ it(
     const running = new Promise<void>((resolve) => {
       started = resolve;
     });
-    let stopped!: () => void;
-    const interrupted = new Promise<void>((resolve) => {
-      stopped = resolve;
-    });
+    let wasStopped = false;
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 0 },
       services({
@@ -177,7 +174,11 @@ it(
         wallpaper: () =>
           Effect.sync(started).pipe(
             Effect.andThen(Effect.never),
-            Effect.ensuring(Effect.sync(stopped))
+            Effect.ensuring(
+              Effect.sync(() => {
+                wasStopped = true;
+              })
+            )
           ),
       })
     );
@@ -190,15 +191,7 @@ it(
       await running;
       controller.abort();
       await response;
-      await expect(
-        Promise.race([
-          interrupted,
-          new Promise((_, reject) => {
-            const t = setTimeout(() => reject(new Error('Capability was not interrupted')), 1000);
-            t.unref();
-          }),
-        ])
-      ).resolves.toBeUndefined();
+      await expect.poll(() => wasStopped, { timeout: 1000 }).toBe(true);
     } finally {
       await app.close();
     }

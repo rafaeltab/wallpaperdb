@@ -200,6 +200,7 @@ describe('Initial Profile picture download', drivenAdapterUnitTests, () => {
           fetcher.mockImplementationOnce(
             () =>
               new Promise((resolve) =>
+                // biome-ignore lint/plugin/noTestSetTimeout: exercises shared download deadline under fake timers across delayed redirect hops
                 setTimeout(
                   () =>
                     resolve(
@@ -214,7 +215,10 @@ describe('Initial Profile picture download', drivenAdapterUnitTests, () => {
           );
           fetcher.mockImplementationOnce(
             () =>
-              new Promise((resolve) => setTimeout(() => resolve(new Response('late bytes')), 60))
+              new Promise((resolve) =>
+                // biome-ignore lint/plugin/noTestSetTimeout: exercises shared download deadline under fake timers across delayed redirect hops
+                setTimeout(() => resolve(new Response('late bytes')), 60)
+              )
           );
         }
         let failure: unknown;

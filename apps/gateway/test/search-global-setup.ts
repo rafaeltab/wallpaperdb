@@ -31,6 +31,7 @@ export default async function setup(project: TestProject) {
     const waiting = new AbortController();
     Promise.race([
       start(),
+      // biome-ignore lint/plugin/noTestSetTimeout: bounds HTTP 202 response deadline while OpenSearch container starts
       delay(5_000, pending, { signal: waiting.signal }).catch((): typeof pending => pending),
     ]).then(
       (container) => {

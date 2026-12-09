@@ -1,40 +1,18 @@
 {
   "extends": ["//"],
   "tasks": {
+    "test:integration": {
+      "dependsOn": ["^build", "build"],
+      "outputs": ["coverage/integration/**"]
+    },
     "test": {
       "extends": false,
       "dependsOn": ["^build", "build"],
       "outputs": ["coverage/all/**"]
     },
     "test:unit": {
-      "dependsOn": ["test:unit:backend", "test:unit:frontend"],
-      "inputs": ["package.json"],
-      "outputs": []
-    },
-    "test:unit:backend": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "!frontend/vitest.config.ts", "!frontend/test/**"],
-      "outputs": ["coverage/unit/backend/**"]
-    },
-    "test:unit:frontend": {
-      "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "!vitest.config.ts"],
-      "outputs": ["coverage/unit/frontend/**"]
-    },
-    "test:integration": {
-      "dependsOn": ["test:integration:backend", "test:integration:frontend"],
-      "inputs": ["package.json"],
-      "outputs": []
-    },
-    "test:integration:backend": {
-      "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "!frontend/vitest.config.ts", "!frontend/test/**"],
-      "outputs": ["coverage/integration/backend/**"]
-    },
-    "test:integration:frontend": {
-      "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "!vitest.config.ts"],
-      "outputs": ["coverage/integration/frontend/**"]
+      "outputs": ["coverage/unit/**"]
     },
     "test:e2e": {
       "extends": false,

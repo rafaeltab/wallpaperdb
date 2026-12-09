@@ -1,6 +1,13 @@
-import Fastify from 'fastify';
+import { registerV2Routes, type V2Data } from '@wallpaperdb/factory-http-contract';
+import type { Effect } from 'effect';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Unavailable } from '../capabilities/job/index.js';
 import { serveAssets } from './assets.js';
-import { registerV2Routes, type V2Data } from './v2/server.js';
+import { requestOperation } from './tracing.js';
+import {
+  type ReconciliationResetHttp,
+  registerReconciliationReset,
+} from './v2/reconciliation-reset.js';
 
 /** The `/health` runtime contract. An unavailable runtime names the path an operator
  * must repair. */
@@ -14,8 +21,29 @@ export interface FactoryHealth {
   readonly t3Runtime?: () => Promise<RuntimeHealth>;
 }
 
+export type FactoryV2Data = V2Data & {
+  ciPolicy?: {
+    ignoredCiChecks: Effect.Effect<readonly string[], Unavailable>;
+    run<A>(operation: Effect.Effect<A, Unavailable>): Promise<A>;
+  };
+  reconciliationReset?: ReconciliationResetHttp;
+};
+
+function registerLiveRoutes(app: FastifyInstance, data: FactoryV2Data) {
+  if (data.reconciliationReset) registerReconciliationReset(app, data.reconciliationReset);
+  const ciPolicy = data.ciPolicy;
+  if (ciPolicy)
+    app.get('/api/v2/ci-policy', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const ignoredCiChecks = await ciPolicy.run(
+        requestOperation(request.headers, 'factory.http.v2.ci-policy', ciPolicy.ignoredCiChecks)
+      );
+      return { ignoredCiChecks };
+    });
+}
+
 export function factoryServer(
-  data: V2Data,
+  data: FactoryV2Data,
   clientActivity?: () => () => void,
   health: FactoryHealth = {}
 ) {
@@ -33,7 +61,10 @@ export function factoryServer(
     reply.raw.once('close', finish);
   });
   app.register(async (instance) => {
-    registerV2Routes(instance, data);
+    registerV2Routes(instance, data, {
+      isUnavailable: (error) => error instanceof Unavailable,
+      registerRoutes: (routeApp) => registerLiveRoutes(routeApp, data),
+    });
   });
   app.get('/health', async (_request, reply) => {
     const mcp = health.t3Mcp?.();

@@ -2,8 +2,6 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "module": "NodeNext",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
     "moduleResolution": "NodeNext",
     "rootDir": ".",
     "outDir": "dist/compiled",
@@ -13,14 +11,5 @@
     "inlineSources": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": [
-    "src/**/*",
-    "test/**/*",
-    "src/**/*.json",
-    "test/**/*.json",
-    "scripts/**/*",
-    "frontend/src/**/*",
-    "frontend/test/**/*",
-    "frontend/test/**/*.json"
-  ]
+  "include": ["src/**/*", "test/**/*", "src/**/*.json", "test/**/*.json", "scripts/**/*"]
 }

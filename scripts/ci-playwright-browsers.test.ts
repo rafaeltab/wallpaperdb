@@ -65,7 +65,7 @@ test(
 		const plan = makePlan({}, [
 			{ taskId: "@wallpaperdb/asset#test:unit", cache: { status: "MISS" } },
 			{
-				taskId: "@wallpaperdb/factory#test:unit:frontend",
+				taskId: "@wallpaperdb/factory-frontend#test:unit",
 				cache: { status: "MISS" },
 			},
 			{ taskId: "@wallpaperdb/web#test:unit:node", cache: { status: "MISS" } },
@@ -95,7 +95,7 @@ test(
 		expect(
 			requiredPlaywrightBrowsers(
 				makePlan({
-					"@wallpaperdb/factory#test:integration:frontend": "MISS",
+					"@wallpaperdb/factory-frontend#test:integration": "MISS",
 				}),
 			),
 		).toEqual(["chromium", "firefox"]);
@@ -117,7 +117,7 @@ test.each([
 		plan: {
 			tasks: makePlan().tasks.filter(
 				(task) =>
-					task.taskId !== "@wallpaperdb/factory#test:integration:frontend",
+					task.taskId !== "@wallpaperdb/factory-frontend#test:integration",
 			),
 		},
 		expected: ["chromium", "firefox"],
@@ -130,7 +130,7 @@ test.each([
 	{
 		name: "unknown cache status on factory frontend integration task",
 		plan: makePlan({
-			"@wallpaperdb/factory#test:integration:frontend": "UNKNOWN",
+			"@wallpaperdb/factory-frontend#test:integration": "UNKNOWN",
 		}),
 		expected: ["chromium", "firefox"],
 	},
@@ -260,8 +260,11 @@ test(
 		const trackedWorkspaces = new Set(
 			COVERAGE_BROWSER_TASKS.map(({ taskId }) => taskId.split("#")[0]),
 		);
-		// web-e2e launches browsers only in test:e2e, never during make coverage.
-		const e2eOnlyBrowserWorkspaces = new Set(["@wallpaperdb/web-e2e"]);
+		// web-e2e and factory launch browsers only in test:e2e, never during make coverage.
+		const e2eOnlyBrowserWorkspaces = new Set([
+			"@wallpaperdb/web-e2e",
+			"@wallpaperdb/factory",
+		]);
 
 		for (const workspace of playwrightWorkspaces) {
 			expect(
@@ -299,13 +302,15 @@ test(
 				}
 			).scripts;
 
-		const factory = readScripts("apps/factory/package.json");
+		const factoryFrontend = readScripts(
+			"packages/factory-frontend/package.json",
+		);
 		const webE2e = readScripts("apps/web-e2e/package.json");
 		const web = readScripts("apps/web/package.json");
 		const reactMuuri = readScripts("packages/react-muuri/package.json");
 
 		// Local developer install scripts retain system dependencies and full Chromium.
-		expect(factory["test:browser:install"]).toBe(
+		expect(factoryFrontend["test:browser:install"]).toBe(
 			"playwright install --with-deps chromium firefox",
 		);
 		expect(webE2e["test:browser:install"]).toBe(
@@ -319,10 +324,10 @@ test(
 		);
 
 		// CI install scripts drop --with-deps on ubuntu-24.04 and use --only-shell for Chromium.
-		expect(factory["test:browser:install:ci"]).toBe(
+		expect(factoryFrontend["test:browser:install:ci"]).toBe(
 			"playwright install --only-shell chromium firefox",
 		);
-		expect(factory["test:browser:install:ci:chromium"]).toBe(
+		expect(factoryFrontend["test:browser:install:ci:chromium"]).toBe(
 			"playwright install --only-shell chromium",
 		);
 		expect(webE2e["test:browser:install:ci"]).toBe(
@@ -343,10 +348,10 @@ test(
 		);
 		expect(ciJob).toContain("steps.playwright-browsers.outputs.browsers != ''");
 		expect(ciJob).toContain(
-			"make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium",
+			"make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium",
 		);
 		expect(ciJob).toContain(
-			"make run PACKAGE=factory SCRIPT=test:browser:install:ci",
+			"make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci",
 		);
 		expect(ciJob).not.toMatch(/SCRIPT=test:browser:install(?:\s|$)/);
 		expect(ciJob?.indexOf("run: make check")).toBeLessThan(
@@ -376,7 +381,7 @@ test(
 		expect(containerE2e).toBeDefined();
 		expect(containerE2e).toContain("runs-on: ubuntu-24.04");
 		expect(containerE2e).toContain(
-			"make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium",
+			"make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium",
 		);
 		expect(containerE2e).not.toMatch(
 			/SCRIPT=test:browser:install(?::ci)?(?:\s|$)/,

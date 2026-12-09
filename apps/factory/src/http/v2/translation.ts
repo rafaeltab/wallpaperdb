@@ -1,5 +1,5 @@
 import type { BoardFailure, BoardMeta } from '../../capabilities/board/index.js';
-import type { BoardMeta as WireMeta, FactoryV2Problem } from './contract.js';
+import type { FactoryV2Problem, BoardMeta as WireMeta } from '@wallpaperdb/factory-http-contract';
 
 export function boardMeta(meta: BoardMeta): WireMeta {
   return {

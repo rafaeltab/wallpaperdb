@@ -6,7 +6,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Clock, Context, DateTime, Effect, Exit, Layer } from 'effect';
 import {
   AssetStorage,

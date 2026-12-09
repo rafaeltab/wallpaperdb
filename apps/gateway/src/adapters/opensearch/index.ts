@@ -1,5 +1,5 @@
 import { Client } from '@opensearch-project/opensearch';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Clock, Context, DateTime, Effect, Exit, Layer, Schema } from 'effect';
 import {
   colorUtilityFields,

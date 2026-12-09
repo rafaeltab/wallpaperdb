@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordHistogram } from '@wallpaperdb/telemetry';
 import { Clock, Effect, Layer } from 'effect';
 import { fileTypeFromBuffer, type FileTypeResult } from 'file-type';
 import sharp from 'sharp';

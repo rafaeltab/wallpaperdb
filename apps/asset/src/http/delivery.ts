@@ -1,4 +1,4 @@
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Readable } from 'node:stream';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Effect } from 'effect';

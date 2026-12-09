@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { Clock, Effect, Exit, Result, Schema } from 'effect';
 import { GraphQLError } from 'graphql';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import type { HttpExecution } from '../runtime.js';
 import { Catalogue, type CatalogueUnavailable } from '../capabilities/catalogue/index.js';
 import { colorModes, colorQualities, colorTargetNames } from './schema.js';

@@ -4,7 +4,7 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { expect, it, vi } from 'vitest';
-import { TelemetryExportTransport, telemetryBatchOptions } from '@wallpaperdb/core/telemetry';
+import { TelemetryExportTransport, telemetryBatchOptions } from '@wallpaperdb/telemetry';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 type WriteDiagnostic = NonNullable<

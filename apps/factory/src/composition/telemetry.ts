@@ -2,7 +2,7 @@ import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BasicTracerProvider, BatchSpanProcessor } from '@opentelemetry/sdk-trace-base';
-import { TelemetryExportTransport, telemetryBatchOptions } from '@wallpaperdb/core/telemetry';
+import { TelemetryExportTransport, telemetryBatchOptions } from '@wallpaperdb/telemetry';
 import { Effect, Layer, Metric } from 'effect';
 import { metricsLayer } from './metrics.js';
 /** A local provider keeps factory telemetry independent of product processes and

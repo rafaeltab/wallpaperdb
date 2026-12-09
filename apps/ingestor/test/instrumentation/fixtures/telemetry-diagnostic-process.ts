@@ -2,7 +2,7 @@ import { deepStrictEqual } from 'node:assert';
 import { createServer } from 'node:http';
 import { setImmediate } from 'node:timers/promises';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
-import { TelemetryExportTransport } from '@wallpaperdb/core/telemetry';
+import { TelemetryExportTransport } from '@wallpaperdb/telemetry';
 
 // IPC stays usable after the parent closes the diagnostic pipe.
 const collector = createServer((request, response) => {

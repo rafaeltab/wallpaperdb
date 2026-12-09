@@ -1,4 +1,4 @@
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { Readable, PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';

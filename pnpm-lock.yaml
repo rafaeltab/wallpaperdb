@@ -115,6 +115,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -272,6 +275,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -366,9 +372,9 @@ importers:
       '@opentelemetry/sdk-trace-base':
         specifier: 2.11.0
         version: 2.11.0(@opentelemetry/api@1.9.0)
-      '@wallpaperdb/core':
+      '@wallpaperdb/telemetry':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/telemetry
       better-sqlite3:
         specifier: ^11.10.0
         version: 11.10.0
@@ -517,6 +523,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -677,6 +686,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -852,6 +864,9 @@ importers:
       '@wallpaperdb/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -1006,6 +1021,9 @@ importers:
       '@wallpaperdb/profile-markdown':
         specifier: workspace:*
         version: link:../../packages/profile-markdown
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -1169,6 +1187,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -1302,6 +1323,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -1809,9 +1833,6 @@ importers:
       '@opentelemetry/api':
         specifier: ^1.9.0
         version: 1.9.0
-      '@wallpaperdb/core':
-        specifier: workspace:*
-        version: link:../core
       nats:
         specifier: ^2.29.1
         version: 2.29.3(patch_hash=6cd944b2572f0b3f276cace32d697ab22d9f274f32bd1dd20b6794ed3b9d3cc3)

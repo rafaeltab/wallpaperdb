@@ -7,7 +7,7 @@ import {
   type AssetLocation as StoredLocation,
 } from '@wallpaperdb/core/assets';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { and, asc, eq, gte, lt, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer } from 'effect';

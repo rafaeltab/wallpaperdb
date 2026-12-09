@@ -1,6 +1,6 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Cause, Clock, Context, Effect, Fiber, Layer, Ref, Schema, Stream } from 'effect';
 import { AckPolicy, type JsMsg } from 'nats';
 import { ExtractColors, ExtractionUnavailable } from '../../capabilities/extraction/index.js';

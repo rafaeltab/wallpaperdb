@@ -2,7 +2,7 @@ import {
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
-} from '@wallpaperdb/core/telemetry';
+} from '@wallpaperdb/telemetry';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { OtelMetrics, Resource } from '@effect/opentelemetry';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';

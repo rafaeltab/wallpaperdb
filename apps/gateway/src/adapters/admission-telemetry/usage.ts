@@ -1,4 +1,4 @@
-import { getMeter } from '@wallpaperdb/core/telemetry';
+import { getMeter } from '@wallpaperdb/telemetry';
 import type { BatchObservableResult } from '@opentelemetry/api';
 import { Effect, Layer } from 'effect';
 import { QuotaUsage } from '../../capabilities/admission/index.js';

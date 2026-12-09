@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
-import { contextualPromise } from './context.js';
+import { operationPromise } from './settled-promise.js';
 import { command } from '@wallpaperdb/factory-platform';
 import {
   checkRollup,
@@ -120,10 +120,7 @@ async function syncedReadiness(
 }
 
 const inspectPromise = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-  contextualPromise({
-    try: work,
-    catch: (cause) => new Unavailable({ operation: 'inspect-issue', cause }),
-  });
+  operationPromise('inspect-issue', work);
 
 export function prerequisiteReadiness(
   config: {

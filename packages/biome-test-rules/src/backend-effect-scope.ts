@@ -1,29 +1,27 @@
 import type { AnyJsAstNode, AnyJsExpression } from "@biomejs/runtime/plugin";
 
 const BACKEND_APP_SOURCE_PATTERN =
-	/(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))[^/]+\/src\//;
-const BACKEND_CAPABILITY_OR_ADAPTER_PATTERN =
-	/(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))[^/]+\/src\/(?:capabilities|adapters)\//;
+	/(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))[^/]+\/src\/(.*)$/;
+const BACKEND_CAPABILITY_OR_ADAPTER_PATTERN = /^(?:capabilities|adapters)\//;
 const TEST_FILE_PATTERN =
 	/(?:^|\/)(?:test|tests|specs)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-function normalizePath(filePath: string) {
-	return filePath.replaceAll("\\", "/");
+function backendSourceRelativePath(filePath: string) {
+	const match = BACKEND_APP_SOURCE_PATTERN.exec(filePath.replaceAll("\\", "/"));
+	if (!match) return undefined;
+	const relativePath = match[1];
+	return TEST_FILE_PATTERN.test(relativePath) ? undefined : relativePath;
 }
 
 export function isBackendApplicationSource(filePath: string) {
-	const normalized = normalizePath(filePath);
-	return (
-		BACKEND_APP_SOURCE_PATTERN.test(normalized) &&
-		!TEST_FILE_PATTERN.test(normalized)
-	);
+	return backendSourceRelativePath(filePath) !== undefined;
 }
 
 export function isBackendCapabilityOrDrivenAdapter(filePath: string) {
-	const normalized = normalizePath(filePath);
+	const relativePath = backendSourceRelativePath(filePath);
 	return (
-		BACKEND_CAPABILITY_OR_ADAPTER_PATTERN.test(normalized) &&
-		!TEST_FILE_PATTERN.test(normalized)
+		relativePath !== undefined &&
+		BACKEND_CAPABILITY_OR_ADAPTER_PATTERN.test(relativePath)
 	);
 }
 

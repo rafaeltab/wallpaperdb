@@ -1,7 +1,7 @@
 import { Deferred, Effect, type Scope } from 'effect';
 import { z } from 'zod';
 import { type Issues, Unavailable } from '@wallpaperdb/factory-capabilities/job';
-import { contextualPromise } from './context.js';
+import { settledPromise } from './settled-promise.js';
 import { landingEvidence } from './landing.js';
 import { readStackMembership, writeStack } from './stacks.js';
 
@@ -28,7 +28,7 @@ export function stackRegistration(
 ): (publication: Publication) => Effect.Effect<RegistrationResult, Unavailable> {
   return (publication) => {
     const fields = { parent: publication.parent.pr, topic: publication.topic.pr };
-    return contextualPromise({
+    return settledPromise({
       try: async (signal) => {
         let current = await observe(gh, publication, signal);
         let failure: unknown;

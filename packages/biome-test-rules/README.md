@@ -5,6 +5,7 @@ This workspace adapts pinned Vitest assertion algorithms to Biome's JavaScript p
 ## Core capabilities
 
 - Checks assertion validity, expectations in promises, awaited polling, and test retries.
+- Reports user-facing text in capability code outside the capability's `messages.ts`, following the [capability standard](../../docs/coding-standards/application-and-domain.md#outcomes-and-failures).
 - Integrates with the shared [test lint configuration](test-correctness.json) and workspace Make/Turbo tasks.
 - Compares diagnostics with pinned upstream fixtures through the real Biome CLI.
 

@@ -11,6 +11,7 @@ import {
   VariantEvents,
   VariantImages,
 } from './contract.js';
+import * as messages from './messages.js';
 
 export const ASPECT_RATIO_CATEGORIES = {
   ultrawide: { ratio: 21 / 9, tolerance: 0.1 },
@@ -25,29 +26,29 @@ export const ASPECT_RATIO_CATEGORIES = {
 export const RESOLUTION_PRESETS: Record<AspectRatioCategory, ResolutionPreset[]> = {
   // Standard (16:9) - monitors and TVs
   standard: [
-    { width: 3840, height: 2160, label: '4K' },
-    { width: 2560, height: 1440, label: '2K/1440p' },
-    { width: 1920, height: 1080, label: '1080p' },
-    { width: 1600, height: 900, label: '900p' },
-    { width: 1280, height: 720, label: '720p' },
-    { width: 854, height: 480, label: '480p' },
-    { width: 640, height: 360, label: '360p' },
+    { width: 3840, height: 2160, label: messages.uhd4kLabel },
+    { width: 2560, height: 1440, label: messages.qhdLabel },
+    { width: 1920, height: 1080, label: messages.fhdLabel },
+    { width: 1600, height: 900, label: messages.hdPlusLabel },
+    { width: 1280, height: 720, label: messages.hdLabel },
+    { width: 854, height: 480, label: messages.sdLabel },
+    { width: 640, height: 360, label: messages.nhdLabel },
   ],
 
   // Ultrawide (21:9) - gaming monitors
   ultrawide: [
-    { width: 5120, height: 2160, label: '5K Ultrawide' },
-    { width: 3440, height: 1440, label: 'UWQHD' },
-    { width: 2560, height: 1080, label: 'UWFHD' },
+    { width: 5120, height: 2160, label: messages.ultrawide5kLabel },
+    { width: 3440, height: 1440, label: messages.uwqhdLabel },
+    { width: 2560, height: 1080, label: messages.uwfhdLabel },
   ],
 
   // Phone (9:16 and taller) - mobile devices
   phone: [
-    { width: 1440, height: 3200, label: 'QHD+ Phone' },
-    { width: 1080, height: 2400, label: 'FHD+ Phone' },
-    { width: 1080, height: 1920, label: 'FHD Phone' },
-    { width: 720, height: 1280, label: 'HD Phone' },
-    { width: 480, height: 854, label: 'SD Phone' },
+    { width: 1440, height: 3200, label: messages.qhdPlusPhoneLabel },
+    { width: 1080, height: 2400, label: messages.fhdPlusPhoneLabel },
+    { width: 1080, height: 1920, label: messages.fhdPhoneLabel },
+    { width: 720, height: 1280, label: messages.hdPhoneLabel },
+    { width: 480, height: 854, label: messages.sdPhoneLabel },
   ],
 };
 

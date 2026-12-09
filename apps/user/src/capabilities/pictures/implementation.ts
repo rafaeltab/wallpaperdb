@@ -10,6 +10,7 @@ import type {
   StoredPicture,
 } from './contract.js';
 import { PictureCodec, PictureObjects, PictureSource, PictureStore, Pictures } from './contract.js';
+import * as messages from './messages.js';
 
 export const picturesLayer = (policy: PicturesPolicy) =>
   Layer.effect(
@@ -38,7 +39,7 @@ export const picturesLayer = (policy: PicturesPolicy) =>
           return {
             _tag: 'Rejected',
             reason: 'unauthorized',
-            message: 'Authentication is required',
+            message: messages.authenticationRequired,
           } as const;
         const resolved = effectivePolicy(principal);
         const decoded = yield* codec.process(bytes, resolved);
@@ -48,7 +49,7 @@ export const picturesLayer = (policy: PicturesPolicy) =>
           return {
             _tag: 'Rejected',
             reason: 'picture-too-large',
-            message: 'Picture exceeds the processed output byte limit',
+            message: messages.pictureTooLarge,
           } as const;
         const now = new Date(yield* Clock.currentTimeMillis);
         const asset = yield* store.createCandidate({
@@ -65,7 +66,7 @@ export const picturesLayer = (policy: PicturesPolicy) =>
           return {
             _tag: 'Rejected',
             reason: 'picture-unavailable',
-            message: 'Staged Profile picture expired before its upload could start',
+            message: messages.stagedPictureExpired,
           } as const;
         yield* objects.put(id, picture.bytes);
         const finishedAt = new Date(yield* Clock.currentTimeMillis);
@@ -73,7 +74,7 @@ export const picturesLayer = (policy: PicturesPolicy) =>
           return {
             _tag: 'Rejected',
             reason: 'picture-unavailable',
-            message: 'Staged Profile picture upload lease expired',
+            message: messages.uploadLeaseExpired,
           } as const;
         return { _tag: 'Staged', assetId: id } as const;
       });
@@ -111,7 +112,11 @@ export const picturesLayer = (policy: PicturesPolicy) =>
                   _tag: 'Policy',
                   policy: effectivePolicy(principal),
                 }
-              : { _tag: 'Rejected', reason: 'unauthorized', message: 'Authentication is required' }
+              : {
+                  _tag: 'Rejected',
+                  reason: 'unauthorized',
+                  message: messages.authenticationRequired,
+                }
           ).pipe(Effect.withSpan('pictures.policy')),
         stage,
         upload: Effect.fn('pictures.upload')(function* (principal, bytes, expectedVersion) {

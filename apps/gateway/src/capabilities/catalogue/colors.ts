@@ -1,6 +1,7 @@
 import { COLOR_ANCHORS, COLOR_FEATURE_NAMES } from '@wallpaperdb/events/color-vocabulary';
 import { colorUtilityKey } from './color-utilities.js';
 import type { ColorQuery, ColorRanking, ColorTarget, InvalidSearch } from './contract.js';
+import * as messages from './messages.js';
 
 const namedSwatches: Readonly<Record<string, string>> = {
   red: '#ef2020',
@@ -55,9 +56,9 @@ function resolveTargetUtilityKey(
   const targetMode = target.mode ?? mode;
   const targetQuality = target.quality ?? quality;
   if (targetMode !== 'vibe' && targetMode !== 'proportions')
-    return reject('Unknown color query mode');
+    return reject(messages.unknownColorMode);
   if (!['relaxed', 'favorite', 'strict'].includes(targetQuality))
-    return reject('Unknown color quality');
+    return reject(messages.unknownColorQuality);
   const identityError = validateTargetIdentity(target);
   if (identityError) return identityError;
   const percentageError = validateTargetPercentage(target, targetMode);
@@ -69,11 +70,11 @@ function resolveTargetUtilityKey(
 
 function validateTargetIdentity(target: ColorTarget): InvalidSearch | undefined {
   if ((target.color === undefined) === (target.name === undefined))
-    return reject('Each target requires exactly one color or name');
+    return reject(messages.targetNeedsColorOrName);
   if (target.color !== undefined && !/^#[0-9a-f]{6}$/i.test(target.color))
-    return reject('Color must be a six-digit sRGB hex');
+    return reject(messages.colorNotHex);
   if (target.name !== undefined && !COLOR_FEATURE_NAMES.some((name) => name === target.name))
-    return reject('Unknown named color target');
+    return reject(messages.unknownNamedColor);
   return undefined;
 }
 
@@ -89,19 +90,20 @@ function validateTargetPercentage(
       target.percent > 100 ||
       target.percent % 10 !== 0)
   )
-    return reject('Proportions require whole-image percentages from 0 through 100 in steps of ten');
+    return reject(messages.proportionsNeedPercentages);
   if (targetMode === 'vibe' && target.percent !== undefined)
-    return reject('Vibe targets do not take percentages');
+    return reject(messages.vibeTakesNoPercentages);
   return undefined;
 }
 
 export function resolveColorRanking(query: ColorQuery): ColorRanking | InvalidSearch {
   const mode = query.mode ?? 'vibe',
     quality = query.quality ?? 'favorite';
-  if (mode !== 'vibe' && mode !== 'proportions') return reject('Unknown color query mode');
-  if (!['relaxed', 'favorite', 'strict'].includes(quality)) return reject('Unknown color quality');
+  if (mode !== 'vibe' && mode !== 'proportions') return reject(messages.unknownColorMode);
+  if (!['relaxed', 'favorite', 'strict'].includes(quality))
+    return reject(messages.unknownColorQuality);
   if (query.targets.length < 1 || query.targets.length > 10)
-    return reject('Color search accepts one through ten targets');
+    return reject(messages.targetCountOutOfRange);
   const groups = new Map<string, number>();
   for (const target of query.targets) {
     const key = resolveTargetUtilityKey(target, mode, quality);

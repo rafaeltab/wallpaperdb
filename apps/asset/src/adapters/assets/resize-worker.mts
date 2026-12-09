@@ -1,6 +1,9 @@
 import { pipeline } from 'node:stream/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
+class InvalidImageDimensionsError extends Error {
+  readonly _tag = 'InvalidImageDimensionsError';
+}
 const options = z
   .object({
     width: z.number().int().positive().optional(),
@@ -22,7 +25,8 @@ try {
       pipeline(process.stdin, transformer),
       transformer.metadata(),
     ]);
-    if (!metadata.width || !metadata.height) throw new Error('Invalid image dimensions');
+    if (!metadata.width || !metadata.height)
+      throw new InvalidImageDimensionsError('Invalid image dimensions');
     const swapsAxes =
       metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8;
     process.stdout.write(

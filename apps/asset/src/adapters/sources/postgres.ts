@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, gt, lt, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
+class SourcePersistenceError extends Data.TaggedError('SourcePersistenceError')<{
+  readonly message: string;
+}> {}
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../commands/index.js';
 import {
@@ -158,7 +161,8 @@ async function loadLockedSourceState(
       .from(assetConfiguration)
       .where(eq(assetConfiguration.id, 1))
       .for('share');
-    if (active?.revision !== revision) throw new Error('Inactive Source policy');
+    if (active?.revision !== revision)
+      throw new SourcePersistenceError({ message: 'Inactive Source policy' });
   }
   const [asset] = await tx
     .select()
@@ -202,7 +206,7 @@ async function persistConfirmation(
     confirmation.assetId !== assetId ||
     confirmation.applicationId !== state.asset.applicationId
   )
-    throw new Error('Invalid Source confirmation');
+    throw new SourcePersistenceError({ message: 'Invalid Source confirmation' });
   await tx
     .insert(sourceAcceptanceOutbox)
     .values({ id: confirmation.id, confirmation })
@@ -317,7 +321,7 @@ async function ensureImmutableSources(tx: SourceTransaction, state: SourceState,
       .from(sourceCleanup)
       .where(eq(sourceCleanup.id, `source:${source.sourceId}`));
     if (fence && fence.status !== 'pending')
-      throw new Error('Reclaimed Source cannot regain membership');
+      throw new SourcePersistenceError({ message: 'Reclaimed Source cannot regain membership' });
     const [existing] = await tx
       .select()
       .from(immutableSources)
@@ -329,7 +333,7 @@ async function ensureImmutableSources(tx: SourceTransaction, state: SourceState,
         !isDeepStrictEqual(existing.facts, source.facts) ||
         existing.layout !== source.layout)
     )
-      throw new Error('Immutable Source conflict');
+      throw new SourcePersistenceError({ message: 'Immutable Source conflict' });
     if (!existing)
       await tx.insert(immutableSources).values({
         id: source.sourceId,
@@ -355,7 +359,7 @@ async function persistRetirements(
       !priorSources.includes(sourceId) ||
       state.sources.some((source) => source.sourceId === sourceId)
     )
-      throw new Error('Invalid Source retirement');
+      throw new SourcePersistenceError({ message: 'Invalid Source retirement' });
     const retired = await tx
       .update(immutableSources)
       .set({ evidenceExpiresAt: new Date(evidenceExpiresAt) })
@@ -367,7 +371,8 @@ async function persistRetirements(
         )
       )
       .returning({ id: immutableSources.id });
-    if (retired.length !== 1) throw new Error('Source already retired');
+    if (retired.length !== 1)
+      throw new SourcePersistenceError({ message: 'Source already retired' });
     await tx
       .insert(sourceCleanup)
       .values({
@@ -429,7 +434,7 @@ export function sourcePostgresLayer(options: Options) {
             try {
               if (deadline.aborted) {
                 abort();
-                throw new Error('Source operation cancelled');
+                throw new SourcePersistenceError({ message: 'Source operation cancelled' });
               }
               const result = await work(drizzle(client));
               if (connectionFailure) throw connectionFailure;
@@ -476,13 +481,17 @@ export function sourcePostgresLayer(options: Options) {
               const changed = decide(() => {
                 const changed = change(initial);
                 if (changed.state && (!asset || asset.deletedAt !== null))
-                  throw new Error('Unavailable Asset cannot accept Source state');
+                  throw new SourcePersistenceError({
+                    message: 'Unavailable Asset cannot accept Source state',
+                  });
                 const protection = changed.readProtection;
                 if (
                   protection &&
                   !initial?.sources.some((source) => source.sourceId === protection.sourceId)
                 )
-                  throw new Error('Read protection requires active membership');
+                  throw new SourcePersistenceError({
+                    message: 'Read protection requires active membership',
+                  });
                 return changed;
               });
               if (changed.readProtection) {

@@ -1,10 +1,14 @@
 import { assetBrokerTransport } from '../nats.js';
 import { createHash } from 'node:crypto';
-import { Cause, Context, Effect, Fiber, Layer, Ref, Stream } from 'effect';
+import { Cause, Context, Data, Effect, Fiber, Layer, Ref, Stream } from 'effect';
 import { connect, type JsMsg, type NatsConnection } from 'nats';
 import { z } from 'zod';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import { CommandBrokerFailure, observeWorkflow } from './runtime.js';
+
+class OperatorWebhookError extends Data.TaggedError('OperatorWebhookError')<{
+  readonly message: string;
+}> {}
 
 const bounded = (bytes: number) =>
   z
@@ -155,7 +159,10 @@ function deliver(
           signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
         });
         await response.body?.cancel();
-        if (!response.ok) throw new Error(`Operator destination returned HTTP ${response.status}`);
+        if (!response.ok)
+          throw new OperatorWebhookError({
+            message: `Operator destination returned HTTP ${response.status}`,
+          });
       }).pipe(
         Effect.as(true),
         Effect.catch(() => Effect.succeed(false))

@@ -1,12 +1,27 @@
 import { inputAttributes } from './telemetry.js';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
-import { Cause, Clock, Context, Effect, Fiber, Layer, Metric, Ref, Schema, Stream } from 'effect';
+import {
+  Cause,
+  Clock,
+  Context,
+  Data,
+  Effect,
+  Fiber,
+  Layer,
+  Metric,
+  Ref,
+  Schema,
+  Stream,
+} from 'effect';
 import { AckPolicy, type JsMsg } from 'nats';
 import { CatalogProjection, type CatalogProjectionPort } from '../../capabilities/catalog/index.js';
 import { broker, BrokerFailure, NatsBroker, type NatsEventsOptions } from './broker.js';
 import { translateEvent } from './translation.js';
 import { ensureQuarantine, quarantine } from './quarantine.js';
+class LegacyConsumerRecoveryError extends Data.TaggedError('LegacyConsumerRecoveryError')<{
+  readonly message: string;
+}> {}
 export interface ConsumerHealth {
   check(): Effect.Effect<boolean>;
 }
@@ -163,9 +178,9 @@ const startWorker = Effect.fn('asset.events.start-consumer')(function* (
         return Effect.fail(
           new BrokerFailure({
             operation: 'migrate-legacy-consumer',
-            cause: new Error(
-              `Stop all asset replicas, then recreate ${stream}/${durable} from stream sequence ${existing.ack_floor.stream_seq + 1} before upgrading. Retained redeliveries may have exhausted the legacy delivery limit.`
-            ),
+            cause: new LegacyConsumerRecoveryError({
+              message: `Stop all asset replicas, then recreate ${stream}/${durable} from stream sequence ${existing.ack_floor.stream_seq + 1} before upgrading. Retained redeliveries may have exhausted the legacy delivery limit.`,
+            }),
           })
         ).pipe(
           Effect.tapError((error) =>

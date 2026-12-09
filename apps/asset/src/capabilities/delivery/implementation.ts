@@ -1,4 +1,4 @@
-import { Effect, Layer, Metric } from 'effect';
+import { Data, Effect, Layer, Metric } from 'effect';
 import type {
   AssetBody,
   DeliveryLimits,
@@ -15,6 +15,10 @@ import {
   AssetDelivery,
   PictureAuthority,
 } from './contract.js';
+
+class PictureDeliveryError extends Data.TaggedError('PictureDeliveryError')<{
+  readonly message: string;
+}> {}
 
 function exceedsOutputLimits(
   geometry: ImageGeometry,
@@ -314,7 +318,9 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
             return yield* Effect.fail(
               new DeliveryUnavailable({
                 operation: 'read_picture',
-                cause: new Error('Authorized picture object is missing'),
+                cause: new PictureDeliveryError({
+                  message: 'Authorized picture object is missing',
+                }),
               })
             );
           const bytes = yield* Effect.tryPromise({
@@ -325,7 +331,7 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
               for await (const chunk of stream) {
                 length += chunk.byteLength;
                 if (length > (limits.maxPictureBytes ?? 10 * 1024 * 1024))
-                  throw new Error('Picture exceeds byte limit');
+                  throw new PictureDeliveryError({ message: 'Picture exceeds byte limit' });
                 chunks.push(chunk);
               }
               const result = new Uint8Array(length);

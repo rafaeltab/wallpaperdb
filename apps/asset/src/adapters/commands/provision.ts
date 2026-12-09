@@ -1,3 +1,4 @@
+import { Data } from 'effect';
 import {
   AckPolicy,
   DiscardPolicy,
@@ -9,6 +10,10 @@ import {
   type ConsumerConfig,
 } from 'nats';
 import type { Authority } from '../../authority.js';
+
+class BrokerProvisioningError extends Data.TaggedError('BrokerProvisioningError')<{
+  readonly message: string;
+}> {}
 
 const commands = 'ASSET_COMMANDS';
 const results = 'ASSET_RESULTS';
@@ -99,7 +104,9 @@ async function ensureProtectedStream(
       existing.config.sources?.length ||
       existing.config.mirror
     )
-      throw new Error(`Unsafe protected stream configuration: ${name}`);
+      throw new BrokerProvisioningError({
+        message: `Unsafe protected stream configuration: ${name}`,
+      });
     await manager.streams.update(name, config);
   }
 }
@@ -120,7 +127,9 @@ async function ensureProtectedConsumer(
     existing.config.filter_subjects?.length ||
     existing.config.max_deliver !== -1
   )
-    throw new Error(`Unsafe protected consumer: ${stream}/${durable}`);
+    throw new BrokerProvisioningError({
+      message: `Unsafe protected consumer: ${stream}/${durable}`,
+    });
 }
 
 /** Trusted bootstrap credentials own stream/consumer setup. Runtime credentials
@@ -133,7 +142,8 @@ export async function provisionAssetBroker(
   const application = Object.hasOwn(authority.applications, applicationId)
     ? authority.applications[applicationId]
     : undefined;
-  if (!application) throw new Error('Unknown configured application');
+  if (!application)
+    throw new BrokerProvisioningError({ message: 'Unknown configured application' });
   const manager = await connection.jetstreamManager();
   for (const [name, subjects] of [
     [commands, [application.createSubject, application.deleteSubject]],

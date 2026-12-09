@@ -2,7 +2,7 @@ import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { Readable, PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -14,6 +14,11 @@ import {
   PictureAuthority,
   type ResizeOptions,
 } from '../../capabilities/delivery/index.js';
+
+class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterError')<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export const sharpTransformerLayer = (limits: {
   maxInputPixels: number;
@@ -44,11 +49,11 @@ export const sharpTransformerLayer = (limits: {
             return yield* Effect.fail(
               new DeliveryUnavailable({
                 operation: `${operation}_capacity`,
-                cause: new Error(
-                  options.inspect
+                cause: new AssetDeliveryAdapterError({
+                  message: options.inspect
                     ? 'Image inspection capacity exhausted'
-                    : 'Resize capacity exhausted'
-                ),
+                    : 'Resize capacity exhausted',
+                }),
               })
             );
           }
@@ -95,7 +100,9 @@ export const sharpTransformerLayer = (limits: {
                 if (code === 0) output.end();
                 else {
                   recordCounter(`${metricPrefix}.pipeline.errors`, 1, { error_type: 'Error' });
-                  output.destroy(new Error('Image encoding failed'));
+                  output.destroy(
+                    new AssetDeliveryAdapterError({ message: 'Image encoding failed' })
+                  );
                 }
                 const knownReasons = [
                   'unsupported_input',
@@ -114,7 +121,9 @@ export const sharpTransformerLayer = (limits: {
             workers.add(worker);
             const deadline = setTimeout(() => {
               reason = 'deadline_exceeded';
-              output.destroy(new Error('Image encoding deadline exceeded'));
+              output.destroy(
+                new AssetDeliveryAdapterError({ message: 'Image encoding deadline exceeded' })
+              );
               stop();
             }, limits.timeoutMs ?? 30000);
             deadline.unref();
@@ -201,7 +210,10 @@ export const sharpTransformerLayer = (limits: {
                     let size = 0;
                     for await (const chunk of result.body) {
                       size += chunk.byteLength;
-                      if (size > 1024) throw new Error('Image geometry exceeds its frame limit');
+                      if (size > 1024)
+                        throw new AssetDeliveryAdapterError({
+                          message: 'Image geometry exceeds its frame limit',
+                        });
                       chunks.push(chunk);
                     }
                     return z
@@ -216,7 +228,10 @@ export const sharpTransformerLayer = (limits: {
                     // diagnostic without also reporting it as a resize failure.
                     result.stop();
                     const worker = await result.closed;
-                    throw new Error('Image inspection failed', { cause: { cause, worker } });
+                    throw new AssetDeliveryAdapterError({
+                      message: 'Image inspection failed',
+                      cause: { cause, worker },
+                    });
                   } finally {
                     signal.removeEventListener('abort', abort);
                   }
@@ -255,7 +270,7 @@ function byteStream(stream: Readable): AssetBody {
           if (item.done) return { done: true, value: undefined };
           if (!(item.value instanceof Uint8Array)) {
             stream.destroy();
-            throw new Error('Invalid byte stream');
+            throw new AssetDeliveryAdapterError({ message: 'Invalid byte stream' });
           }
           return { done: false, value: item.value };
         },
@@ -280,7 +295,9 @@ export const pictureAuthorityLayer = (config: {
         Effect.tryPromise({
           try: async (signal) => {
             if (!config.origin || !config.token)
-              throw new Error('Picture authority is not configured');
+              throw new AssetDeliveryAdapterError({
+                message: 'Picture authority is not configured',
+              });
             const response = await fetch(
               `${config.origin.replace(/\/+$/, '')}/internal/profile-pictures/${encodeURIComponent(id)}/availability`,
               {
@@ -292,7 +309,9 @@ export const pictureAuthorityLayer = (config: {
             await response.body?.cancel();
             if (response.status === 404) return false;
             if (response.status !== 204)
-              throw new Error('Picture availability could not be verified');
+              throw new AssetDeliveryAdapterError({
+                message: 'Picture availability could not be verified',
+              });
             return true;
           },
           catch: (cause) => new DeliveryUnavailable({ operation: 'picture_authority', cause }),
@@ -351,7 +370,9 @@ export const s3AssetsLayer = (config: S3AssetsConfig) =>
               return Effect.fail(
                 new DeliveryUnavailable({
                   operation: 'storage_capacity',
-                  cause: new Error('Storage read capacity exhausted'),
+                  cause: new AssetDeliveryAdapterError({
+                    message: 'Storage read capacity exhausted',
+                  }),
                 })
               );
             const controller = new AbortController();
@@ -367,7 +388,9 @@ export const s3AssetsLayer = (config: S3AssetsConfig) =>
                 let body: Readable | undefined;
                 const abort = () => {
                   controller.abort();
-                  body?.destroy(new Error('Storage read interrupted'));
+                  body?.destroy(
+                    new AssetDeliveryAdapterError({ message: 'Storage read interrupted' })
+                  );
                 };
                 signal.addEventListener('abort', abort, { once: true });
                 const deadline = setTimeout(abort, config.readTimeoutMs ?? 30000);
@@ -385,11 +408,13 @@ export const s3AssetsLayer = (config: S3AssetsConfig) =>
                     { abortSignal: controller.signal }
                   );
                   if (!(response.Body instanceof Readable))
-                    throw new Error('Storage returned no readable body');
+                    throw new AssetDeliveryAdapterError({
+                      message: 'Storage returned no readable body',
+                    });
                   body = response.Body;
                   if (controller.signal.aborted) {
                     body.destroy();
-                    throw new Error('Storage read interrupted');
+                    throw new AssetDeliveryAdapterError({ message: 'Storage read interrupted' });
                   }
                   streams.add(body);
                   body.once('close', () => {

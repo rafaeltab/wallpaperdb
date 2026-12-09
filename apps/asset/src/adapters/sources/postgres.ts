@@ -4,9 +4,6 @@ import { and, asc, desc, gt, lt, eq, inArray, isNull, lte, sql } from 'drizzle-o
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
-class SourcePersistenceError extends Data.TaggedError('SourcePersistenceError')<{
-  readonly message: string;
-}> {}
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../commands/index.js';
 import {
@@ -29,6 +26,10 @@ import {
   sourceCleanup,
   sourceReads,
 } from '../../db/schema.js';
+
+class SourcePersistenceError extends Data.TaggedError('SourcePersistenceError')<{
+  readonly message: string;
+}> {}
 interface Options {
   readonly databaseUrl: string;
   readonly maxAttempts: number;

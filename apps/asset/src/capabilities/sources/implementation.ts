@@ -20,6 +20,9 @@ import { resolveSourceOperations, type SourcePolicy } from './policy.js';
 class SourceInvariantError extends Data.TaggedError('SourceInvariantError')<{
   readonly message: string;
 }> {}
+class UploadCancelledError extends Data.TaggedError('UploadCancelledError')<{
+  readonly message: string;
+}> {}
 const unavailable = { kind: 'unavailable' } as const;
 const nonterminal = (candidate: Candidate) =>
   !['accepted', 'rejected', 'cancelled'].includes(candidate.status);
@@ -450,7 +453,7 @@ export function sourcesLayer(configuration: {
               const chunks: Uint8Array[] = [];
               let size = 0;
               for await (const chunk of bytes) {
-                if (signal.aborted) throw new SourceInvariantError({ message: 'Upload cancelled' });
+                if (signal.aborted) throw new UploadCancelledError({ message: 'Upload cancelled' });
                 size += chunk.byteLength;
                 if (size > selected.admission.maxBytes) return null;
                 chunks.push(chunk);

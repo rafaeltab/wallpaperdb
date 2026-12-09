@@ -7,7 +7,7 @@ import {
 	defineRule,
 	registerDiagnostic,
 } from "@biomejs/runtime/plugin";
-import { stringValue } from "./syntax.ts";
+import { decodeEscapes, stringValue } from "./syntax.ts";
 
 // Two words in a row, at least one of them written out. A template's insertion
 // counts as the other, and so do "a", "A" and "I".
@@ -24,7 +24,9 @@ function literalText(node: AnyJsAstNode) {
 	if (node.kind !== "JS_TEMPLATE_EXPRESSION" || node.tag) return "";
 	return node.elements
 		.map((element) =>
-			element.kind === "JS_TEMPLATE_CHUNK_ELEMENT" ? element.text : insertion,
+			element.kind === "JS_TEMPLATE_CHUNK_ELEMENT"
+				? decodeEscapes(element.text)
+				: insertion,
 		)
 		.join("");
 }
@@ -62,7 +64,7 @@ const calleeName = (callee: AnyJsAstNode | undefined) =>
 const exempt = [
 	// An Error class, bare or namespaced; not a function such as Effect.mapError.
 	/(?:^|\.)(?:[A-Z]\w*)?Error$/,
-	/^Effect\.(log\w*|annotateLogs|withSpan|fn)$/,
+	/^Effect\.(log\w*|annotateLogs|annotateCurrentSpan|annotateSpans|withSpan|fn)$/,
 	/^Metric\.(counter|gauge|frequency|histogram|summary|summaryWithTimestamp|timer)$/,
 	/^count$/,
 	/^Context\.Service$/,

@@ -15,9 +15,9 @@ const testFileGlob = `test/**/*.test.{${Object.keys(compiledExtensions).join(","
 export function mutationVitestConfig(configuration: ViteUserConfig) {
 	// Untagged files stay out: each would slow every mutant in module-level
 	// code, and one that throws on import would decide a verdict.
-	const capabilityTestFiles = globSync(testFileGlob).filter((file) =>
-		tagged.test(readFileSync(file, "utf8")),
-	);
+	const capabilityTestFiles = globSync(testFileGlob)
+		.filter((file) => tagged.test(readFileSync(file, "utf8")))
+		.sort();
 	if (capabilityTestFiles.length === 0)
 		throw new Error(`No test file is tagged ${capabilityTag}`);
 	// Projects carry their own include; the capability test files replace them.

@@ -96,11 +96,10 @@ export async function ensureAuthPersonaBypassesClientTrust(
     );
   }
 
-  const users = (await usersResponse.json()) as Array<{
-    id: string;
-    email_addresses?: Array<{ email_address: string }>;
-    bypass_client_trust?: boolean;
-  }>;
+  const rawUsers: unknown = await usersResponse.json();
+  const users = Array.isArray(rawUsers)
+    ? rawUsers.filter(isClerkUserRecord)
+    : [];
   const user = users.find((candidate) =>
     candidate.email_addresses?.some(
       (address) => address.email_address === email,
@@ -137,6 +136,52 @@ export async function ensureAuthPersonaBypassesClientTrust(
       ),
     );
   }
+}
+
+interface ClerkEmailAddress {
+  email_address: string;
+}
+
+interface ClerkUserRecord {
+  id: string;
+  email_addresses?: ClerkEmailAddress[];
+  bypass_client_trust?: boolean;
+}
+
+function isClerkEmailAddress(value: unknown): value is ClerkEmailAddress {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "email_address" in value &&
+    typeof value.email_address === "string"
+  );
+}
+
+function isClerkUserRecord(value: unknown): value is ClerkUserRecord {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("id" in value) ||
+    typeof value.id !== "string"
+  ) {
+    return false;
+  }
+  if (
+    "email_addresses" in value &&
+    value.email_addresses !== undefined &&
+    (!Array.isArray(value.email_addresses) ||
+      !value.email_addresses.every(isClerkEmailAddress))
+  ) {
+    return false;
+  }
+  if (
+    "bypass_client_trust" in value &&
+    value.bypass_client_trust !== undefined &&
+    typeof value.bypass_client_trust !== "boolean"
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function resolveClerkSecretKey(env: WebE2EEnv): string {

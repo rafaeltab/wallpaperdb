@@ -16,7 +16,8 @@ const permissionLabels = {
 const inherited = 'Inherited/default';
 type Provider = NonNullable<Settings['provider']>;
 const providerLabels: Record<Provider, string> = { codex: 'Codex', claudeAgent: 'Claude' };
-const providerLabel = (provider: string) => providerLabels[provider as Provider] ?? provider;
+const providerLabel = (provider: string) =>
+  provider === 'codex' || provider === 'claudeAgent' ? providerLabels[provider] : provider;
 /** Providers whose models can offer Claude's ultracode option. */
 const hasUltracode = (provider: string) => provider === 'claudeAgent';
 /** Settings captured before provider selection mean Codex. */

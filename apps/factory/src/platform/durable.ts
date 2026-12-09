@@ -52,13 +52,14 @@ function assertFilenameNumber(actual: number, expected: number, message: string)
 function validate(namespace: string, name: string, value: unknown) {
   const revision = /^(control|wait|schedule|planner)-(\d+)\.json$/.exec(name);
   if (revision) {
-    const schemas = {
+    const schemas: Record<string, z.ZodType<{ revision: number }>> = {
       control: controlSchema,
       wait: waitSchema,
       schedule: scheduleSchema,
       planner: plannerSchema,
     };
-    const schema = schemas[revision[1] as keyof typeof schemas];
+    const schema = schemas[revision[1]];
+    if (!schema) throw new Error(`Invalid revision record: ${name}`);
     const parsed = schema.parse(value);
     assertFilenameNumber(parsed.revision, Number(revision[2]), 'Invalid record revision');
   } else if (name === 'intent.json' && !retiredJoinNamespace(namespace)) intentSchema.parse(value);

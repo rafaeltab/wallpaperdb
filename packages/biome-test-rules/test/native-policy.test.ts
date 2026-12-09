@@ -1555,3 +1555,153 @@ test.each([
 		}
 	},
 );
+
+const templateLiteral = (chunks: readonly string[], tag?: object) => ({
+	kind: "JS_TEMPLATE_EXPRESSION",
+	tag,
+	elements: chunks.map((chunk) => ({
+		kind: "JS_TEMPLATE_CHUNK_ELEMENT",
+		templateChunkToken: chunk,
+	})),
+});
+const stringLiteralType = (value: string | undefined) => ({
+	kind: "TS_STRING_LITERAL_TYPE",
+	literalToken: value === undefined ? undefined : JSON.stringify(value),
+});
+
+test.each([
+	[
+		"double-quoted about:blank in HTTP driving adapter",
+		stringLiteral("about:blank"),
+		"apps/asset/src/http/problem.ts",
+		true,
+	],
+	[
+		"single-quoted about:blank in shared core schema",
+		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: "'about:blank'" },
+		"packages/core/src/openapi/schemas/problem-details.schema.ts",
+		true,
+	],
+	[
+		"uppercase ABOUT:BLANK with whitespace in auth package",
+		stringLiteral("  ABOUT:BLANK  "),
+		"packages/auth/src/register-auth.ts",
+		true,
+	],
+	[
+		"escaped about:blank string literal",
+		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: '"about\\x3ablank"' },
+		"apps/gateway/src/http/index.ts",
+		true,
+	],
+	[
+		"untagged static template literal about:blank",
+		templateLiteral(["about:blank"]),
+		"apps/user/src/http/problem.ts",
+		true,
+	],
+	[
+		"TypeScript string literal type about:blank",
+		stringLiteralType("about:blank"),
+		"apps/factory/src/http/v2/protocol.ts",
+		true,
+	],
+	[
+		"Windows path in backend HTTP adapter",
+		stringLiteral("about:blank"),
+		"C:\\repo\\apps\\asset\\src\\http\\problem.ts",
+		true,
+	],
+	[
+		"explicit WallpaperDB problem type URI",
+		stringLiteral(
+			"https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/not-found.md",
+		),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"explanatory prose mentioning about:blank",
+		stringLiteral("Do not default Problem Details type to about:blank."),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"tagged template literal with about:blank chunk",
+		templateLiteral(["about:blank"], identifier("raw")),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"interpolated template literal",
+		{
+			kind: "JS_TEMPLATE_EXPRESSION",
+			elements: [
+				{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", templateChunkToken: "about:" },
+				{ kind: "JS_TEMPLATE_ELEMENT", expression: identifier("target") },
+			],
+		},
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"missing string token",
+		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: undefined },
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"missing literal type token",
+		stringLiteralType(undefined),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"browser frontend apps/web is excluded",
+		stringLiteral("about:blank"),
+		"apps/web/src/components/preview.tsx",
+		false,
+	],
+	[
+		"browser apps/web-e2e is excluded",
+		stringLiteral("about:blank"),
+		"apps/web-e2e/src/verify-environment.ts",
+		false,
+	],
+	[
+		"browser apps/factory/frontend is excluded",
+		stringLiteral("about:blank"),
+		"apps/factory/frontend/src/App.tsx",
+		false,
+	],
+	[
+		"vendored crap-typescript-core source is excluded",
+		stringLiteral("about:blank"),
+		"/repo/packages/crap-typescript-core/src/utils.ts",
+		false,
+	],
+	[
+		"vendored istanbul-lib-coverage source is excluded",
+		stringLiteral("about:blank"),
+		"C:\\repo\\packages\\istanbul-lib-coverage\\src\\coverage.ts",
+		false,
+	],
+] as const)(
+	"checks noAboutBlankProblemType for %s",
+	functionalDetailTests,
+	(_, node, filePath, rejected) => {
+		rules.noAboutBlankProblemType.run(
+			node as unknown as Parameters<
+				typeof rules.noAboutBlankProblemType.run
+			>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(node);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noAboutBlankProblemType:");
+			expect(diagnostics[0].message).toContain("problem-type URI");
+		}
+	},
+);

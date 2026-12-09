@@ -77,6 +77,7 @@ async function publicationServer(
   defer(async () => {
     lines.close();
     child.stdin.end();
+    // biome-ignore lint/plugin/noTestSetTimeout: bounds subprocess teardown with a SIGKILL deadline
     const deadline = setTimeout(() => child.kill('SIGKILL'), 5000);
     try {
       const [code, signal] = await closed;
@@ -86,6 +87,7 @@ async function publicationServer(
     }
   });
   return await new Promise<string>((resolve, reject) => {
+    // biome-ignore lint/plugin/noTestSetTimeout: bounds subprocess startup readiness wait with a hard deadline
     const deadline = setTimeout(
       () => reject(new Error(`Wallpaper fixture startup timed out: ${diagnostic}`)),
       15000

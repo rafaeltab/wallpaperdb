@@ -60,6 +60,7 @@ async function until(check: () => boolean, timeout = 12_000) {
   const deadline = Date.now() + timeout;
   while (!check()) {
     assert(Date.now() < deadline, 'Timed out awaiting observable telemetry activity');
+    // biome-ignore lint/plugin/noTestSetTimeout: standalone container script (outside Vitest) implementing a bounded condition poll
     await delay(20);
   }
 }

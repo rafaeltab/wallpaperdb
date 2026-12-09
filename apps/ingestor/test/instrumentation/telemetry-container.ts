@@ -26,22 +26,19 @@ export async function runTelemetryContainer(
   try {
     let exitCode: number | undefined;
     let completionError: unknown;
-    const completion = new AbortController();
-    const deadline = setTimeout(() => completion.abort(), timeoutMs);
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
     try {
       const result = await container.wait({
         condition: 'not-running',
-        abortSignal: completion.signal,
+        abortSignal: timeoutSignal,
       });
       exitCode = result.StatusCode;
     } catch (error) {
       completionError = error;
-    } finally {
-      clearTimeout(deadline);
     }
 
     const status = completionError
-      ? `completion ${completion.signal.aborted ? 'timed out' : 'failed'} after ${timeoutMs}ms: ${completionError}`
+      ? `completion ${timeoutSignal.aborted ? 'timed out' : 'failed'} after ${timeoutMs}ms: ${completionError}`
       : `exit code ${exitCode}`;
     const context = `Telemetry container ${started.getId()} ${status}`;
     let diagnostics: string;

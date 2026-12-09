@@ -25,6 +25,7 @@ async function runDiagnosticProcess(
   try {
     const exit = await new Promise<{ code: number | null; signal: string | null }>(
       (resolve, reject) => {
+        // biome-ignore lint/plugin/noTestSetTimeout: bounds diagnostic subprocess execution with a SIGKILL deadline
         const deadline = setTimeout(() => {
           child.kill('SIGKILL');
           reject(new Error(`Diagnostic subprocess timed out: ${messages.join(', ')}`));

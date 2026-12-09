@@ -20,7 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export const defaultDockerLock = "/tmp/wallpaperdb-perf-validation.lock";
 
-function errorCode(caught: unknown) {
+export function errorCode(caught: unknown) {
 	return typeof caught === "object" &&
 		caught !== null &&
 		"code" in caught &&
@@ -29,8 +29,17 @@ function errorCode(caught: unknown) {
 		: undefined;
 }
 
-function errorMessage(caught: unknown) {
+export function errorMessage(caught: unknown) {
 	return caught instanceof Error ? caught.message : String(caught);
+}
+
+export function errorStatus(caught: unknown) {
+	return typeof caught === "object" &&
+		caught !== null &&
+		"status" in caught &&
+		typeof caught.status === "number"
+		? caught.status
+		: undefined;
 }
 
 function identity(pid: number) {

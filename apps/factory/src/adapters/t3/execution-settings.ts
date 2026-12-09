@@ -157,7 +157,10 @@ const providerOptions = {
     reportsUltracode: boolean;
   }
 >;
-const executionProviders: readonly ExecutionProvider[] = ['codex', 'claudeAgent'];
+const executionProviders: readonly ExecutionProvider[] = Object.values({
+  codex: 'codex',
+  claudeAgent: 'claudeAgent',
+} satisfies Record<ExecutionProvider, ExecutionProvider>);
 type CapabilityProvider = z.infer<typeof capabilities>['providers'][number];
 type CapabilityModel = CapabilityProvider['models'][number];
 

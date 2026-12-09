@@ -1,6 +1,7 @@
 import type { FactoryV2Snapshot, WorkItem } from '../../../src/http/index.js';
 export type Board = FactoryV2Snapshot;
-export type Issue = Board['entities']['issues'][string & keyof Board['entities']['issues']];
+export type IssueId = keyof Board['entities']['issues'];
+export type Issue = Board['entities']['issues'][IssueId];
 export type PullRequest =
   Board['entities']['pullRequests'][keyof Board['entities']['pullRequests']];
 export type Stage = WorkItem['section'];
@@ -19,7 +20,7 @@ export function metadataIssue(board: Board, item: WorkItem) {
   const id = item.subject.kind === 'issue' ? item.subject.issueId : item.subject.metadataIssueId;
   return id ? board.entities.issues[id] : undefined;
 }
-export function issueIds(item: WorkItem): readonly string[] {
+export function issueIds(item: WorkItem): readonly IssueId[] {
   return item.subject.kind === 'issue' ? [item.subject.issueId] : item.subject.issueIds;
 }
 export function title(entity?: Issue | PullRequest) {

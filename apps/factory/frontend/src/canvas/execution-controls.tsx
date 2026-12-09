@@ -15,9 +15,10 @@ const permissionLabels = {
 };
 const inherited = 'Inherited/default';
 type Provider = NonNullable<Settings['provider']>;
-const providerLabels: Record<Provider, string> = { codex: 'Codex', claudeAgent: 'Claude' };
-const providerLabel = (provider: string) =>
-  provider === 'codex' || provider === 'claudeAgent' ? providerLabels[provider] : provider;
+const providerLabels: ReadonlyMap<string, string> = new Map(
+  Object.entries({ codex: 'Codex', claudeAgent: 'Claude' } satisfies Record<Provider, string>)
+);
+const providerLabel = (provider: string) => providerLabels.get(provider) ?? provider;
 /** Providers whose models can offer Claude's ultracode option. */
 const hasUltracode = (provider: string) => provider === 'claudeAgent';
 /** Settings captured before provider selection mean Codex. */

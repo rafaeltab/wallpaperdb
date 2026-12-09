@@ -686,7 +686,7 @@ test.each(["gateway", "ingestor"] as const)(
 );
 
 test(
-	"workspace lint enforces noTypeAssertion and invalidates Turbo cache when plugin changes",
+	"workspace lint enforces noTypeAssertion boundary",
 	serviceCompositionTests,
 	() => {
 		const directory = isolatedRepository();
@@ -715,9 +715,6 @@ test(
 			);
 			const clean = makeLint(directory, "asset", false);
 			expect(clean.status, clean.output).toBe(0);
-			const cached = makeLint(directory, "asset", false);
-			expect(cached.status, cached.output).toBe(0);
-			expect(cached.output).toMatch(/cache hit/);
 
 			writeFileSync(
 				assetCapability,
@@ -726,36 +723,72 @@ test(
 			const rejected = makeLint(directory, "asset", false);
 			expect(rejected.status, rejected.output).not.toBe(0);
 			expect(rejected.output).toMatch(/noTypeAssertion:/);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
-			// Verify Turbo cache invalidates for workspaces with custom lint inputs when plugin source changes.
-			const gatewayProbe = join(
+test.each([
+	["asset", "plugin"],
+	["asset", "configuration"],
+	["gateway", "plugin"],
+	["gateway", "configuration"],
+] as const)(
+	"workspace lint cache invalidates for %s when noTypeAssertion %s changes",
+	serviceCompositionTests,
+	(workspace, changed) => {
+		const directory = isolatedRepository();
+		try {
+			const probe = join(
 				directory,
-				"apps/gateway/src/capabilities/probe/cast.ts",
+				`apps/${workspace}/src/capabilities/probe/cache-cast.ts`,
 			);
-			mkdirSync(dirname(gatewayProbe), { recursive: true });
+			mkdirSync(dirname(probe), { recursive: true });
 			writeFileSync(
-				gatewayProbe,
+				probe,
 				"export function safe(text: string) { return JSON.parse(text) as unknown; }\n",
 			);
-			expect(makeLint(directory, "gateway", false).status).toBe(0);
-			const gatewayCached = makeLint(directory, "gateway", false);
-			expect(gatewayCached.status, gatewayCached.output).toBe(0);
-			expect(gatewayCached.output).toMatch(/cache hit/);
 
-			const pluginPath = join(
-				directory,
-				"packages/biome-test-rules/src/no-type-assertion.ts",
+			const policyDir = join(directory, "packages/biome-test-rules");
+			const stricterPlugin = [
+				'import { ast, defineRule, registerDiagnostic } from "@biomejs/runtime/plugin";',
+				"export const noTypeAssertion = defineRule({",
+				'  query: ast("TS_AS_EXPRESSION"),',
+				"  run(node) {",
+				'    registerDiagnostic(node, "error", "noTypeAssertion: stricter cache probe");',
+				"  },",
+				"});",
+				"",
+			].join("\n");
+			writeFileSync(join(policyDir, "src/stricter-cast.ts"), stricterPlugin);
+
+			expect(makeLint(directory, workspace, false).status).toBe(0);
+			const cached = makeLint(directory, workspace, false);
+			expect(cached.status, cached.output).toBe(0);
+			expect(cached.output).toMatch(/cache hit/);
+
+			if (changed === "plugin") {
+				writeFileSync(
+					join(policyDir, "src/no-type-assertion.ts"),
+					stricterPlugin,
+				);
+			} else {
+				const configPath = join(policyDir, "test-correctness.json");
+				writeFileSync(
+					configPath,
+					readFileSync(configPath, "utf8").replace(
+						"./src/no-type-assertion.ts",
+						"./src/stricter-cast.ts",
+					),
+				);
+			}
+
+			const invalidated = makeLint(directory, workspace, false);
+			expect(invalidated.status, invalidated.output).not.toBe(0);
+			expect(invalidated.output).toContain(
+				"noTypeAssertion: stricter cache probe",
 			);
-			writeFileSync(
-				pluginPath,
-				readFileSync(pluginPath, "utf8").replace(
-					'unwrapParenthesizedType(typeNode)?.kind === "TS_UNKNOWN_TYPE"',
-					"false",
-				),
-			);
-			const gatewayInvalidated = makeLint(directory, "gateway", false);
-			expect(gatewayInvalidated.status, gatewayInvalidated.output).not.toBe(0);
-			expect(gatewayInvalidated.output).toMatch(/noTypeAssertion:/);
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}

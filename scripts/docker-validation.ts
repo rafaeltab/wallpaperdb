@@ -3,6 +3,9 @@ import { constants } from "node:os";
 import {
 	acquireDockerLease,
 	defaultDockerLock,
+	errorCode,
+	errorMessage,
+	errorStatus,
 	inspectDockerQueue,
 } from "./lib/docker-queue.ts";
 
@@ -16,27 +19,6 @@ let child: import("node:child_process").ChildProcess;
 let interrupted: number | undefined;
 let killer: string | number | NodeJS.Timeout | undefined;
 let stopping: Promise<void> | undefined;
-function errorCode(caught: unknown) {
-	return typeof caught === "object" &&
-		caught !== null &&
-		"code" in caught &&
-		typeof caught.code === "string"
-		? caught.code
-		: undefined;
-}
-
-function errorMessage(caught: unknown) {
-	return caught instanceof Error ? caught.message : String(caught);
-}
-
-function errorStatus(caught: unknown) {
-	return typeof caught === "object" &&
-		caught !== null &&
-		"status" in caught &&
-		typeof caught.status === "number"
-		? caught.status
-		: undefined;
-}
 
 for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
 	process.on(signal, () => {

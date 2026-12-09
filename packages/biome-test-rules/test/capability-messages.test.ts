@@ -73,6 +73,7 @@ test("allows codes, names and single words", functionalDetailTests, () => {
 				"const pattern = new RegExp('^[a-f0-9]{64}$');",
 				"const word = 'Rejected';",
 				`const padded = \` \${handle} \`;`,
+				`const searched = \`\${number} \${title}\`;`,
 			].join("\n"),
 		),
 	).toEqual([]);
@@ -149,12 +150,24 @@ test(
 test.each([
 	["an adapter", "apps/user/src/adapters/profiles/index.ts"],
 	["a capability test", "apps/user/test/profile-capability.test.ts"],
-	["Factory", "apps/factory/src/capabilities/board/implementation.ts"],
 ])("leaves %s alone", functionalDetailTests, (_name, filename) => {
 	expect(
 		reported("const taken = reject('That Handle is already taken');", filename),
 	).toEqual([]);
 });
+
+test(
+	"reports text in a service that is not mutation-tested",
+	functionalDetailTests,
+	() => {
+		expect(
+			reported(
+				"const closed = reject('Closed issue');",
+				"apps/factory/src/capabilities/plan/implementation.ts",
+			),
+		).toEqual(["'Closed issue'"]);
+	},
+);
 
 // Biome runs plugins in its own process, where coverage cannot see them. These
 // cases run the rule in this process on stand-ins for the nodes Biome passes it.
@@ -188,11 +201,7 @@ const call = (callee: object | undefined, kind = "JS_CALL_EXPRESSION") => ({
 });
 
 /** Runs the rule on a literal that sits inside the given parents, innermost first. */
-function runOn(
-	literal: object,
-	parents: object[] = [],
-	filePath = implementation,
-) {
+function runOn(literal: object, parents: object[] = []) {
 	let child = literal as { parent?: object };
 	for (const parent of parents) {
 		child.parent = parent;
@@ -200,9 +209,7 @@ function runOn(
 	}
 	rules.noProseOutsideMessages.run(
 		literal as unknown as Literal,
-		{
-			filePath,
-		} as RuleContext,
+		{} as RuleContext,
 	);
 	return diagnostics.map(({ node }) => node);
 }
@@ -240,25 +247,14 @@ test.each([
 });
 
 test.each([
-	["a code", text("upscale_avoided"), [], implementation],
-	["a literal without a value", text(), [], implementation],
-	[
-		"a tagged template",
-		template(["select the profile"], named("sql")),
-		[],
-		implementation,
-	],
-	[
-		"text in Factory",
-		text("That Handle is already taken"),
-		[],
-		"apps\\factory\\src\\capabilities\\board\\implementation.ts",
-	],
+	["a code", text("upscale_avoided"), []],
+	["a literal without a value", text(), []],
+	["a tagged template", template(["select the profile"], named("sql")), []],
+	["a template made only of insertions", template([null, " ", null]), []],
 	[
 		"a log message",
 		text("Initial picture import failed"),
 		argumentOf(named("Effect.logError")),
-		implementation,
 	],
 	[
 		"an Error message chosen by a condition",
@@ -267,18 +263,12 @@ test.each([
 			{ kind: "JS_CONDITIONAL_EXPRESSION" },
 			...argumentOf(named("Error"), "JS_NEW_EXPRESSION"),
 		],
-		implementation,
 	],
 	[
 		"a service key given to the second call",
 		text("the profile service"),
 		argumentOf(call(named("Context.Service"))),
-		implementation,
 	],
-])(
-	"leaves %s alone",
-	functionalDetailTests,
-	(_name, literal, parents, filePath) => {
-		expect(runOn(literal, parents, filePath)).toEqual([]);
-	},
-);
+])("leaves %s alone", functionalDetailTests, (_name, literal, parents) => {
+	expect(runOn(literal, parents)).toEqual([]);
+});

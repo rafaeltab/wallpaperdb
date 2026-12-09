@@ -1,11 +1,9 @@
 import { expect, test } from "vitest";
-import { lint } from "./lint.ts";
+import { lint, lintRule } from "./lint.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
 
 const promiseDiagnostics = (sources: readonly string[]) =>
-	lint(sources).map((diagnostics) =>
-		diagnostics.filter((d) => d.message.startsWith("valid-expect-in-promise:")),
-	);
+	lintRule(sources, "valid-expect-in-promise");
 
 test(
 	"class constructors and methods retain pinned function boundaries",

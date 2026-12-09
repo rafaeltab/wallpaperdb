@@ -1,11 +1,9 @@
 import { expect, test } from "vitest";
-import { lint } from "./lint.ts";
+import { lintRule } from "./lint.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
 
 const retries = (sources: readonly string[]) =>
-	lint(sources).map((diagnostics) =>
-		diagnostics.filter((d) => d.message.startsWith("test-policy/no-retries:")),
-	);
+	lintRule(sources, "test-policy/no-retries");
 
 test(
 	"the pinned retry rule covers registrations, import aliases and shared spreads",

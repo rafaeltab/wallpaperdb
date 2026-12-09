@@ -1,17 +1,12 @@
 import { expect, test } from "vitest";
-import { lint } from "./lint.ts";
+import { lint, lintRule } from "./lint.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
-
-const ruleDiagnostics = (sources: readonly string[], rule: string) =>
-	lint(sources).map((diagnostics) =>
-		diagnostics.filter((d) => d.message.startsWith(`${rule}:`)),
-	);
 
 test(
 	"computed retry identifier keys retain the upstream key.value behavior",
 	functionalDetailTests,
 	() => {
-		const [computed, literal] = ruleDiagnostics(
+		const [computed, literal] = lintRule(
 			[
 				"import { it } from 'vitest'; const retry = 'timeout'; it('case', { [retry]: 3 }, () => {});",
 				"import { it } from 'vitest'; it('case', { ['retry']: 3 }, () => {});",
@@ -38,7 +33,7 @@ test(
 			"set retry(value) {}",
 		];
 		const allMembers = [...validMembers, ...invalidMembers];
-		const results = ruleDiagnostics(
+		const results = lintRule(
 			allMembers.map(
 				(member) =>
 					`import { it } from 'vitest'; it('case', { ${member} }, () => {});`,
@@ -67,7 +62,7 @@ test(
 			String.raw`import { expect as che\u0063k } from 'vitest'; check(1).toBe(1);`,
 			String.raw`function helper(ex\u0070ect) { expect(1); }`,
 		];
-		const results = ruleDiagnostics([...invalid, ...valid], "valid-expect");
+		const results = lintRule([...invalid, ...valid], "valid-expect");
 		for (const [index, source] of invalid.entries())
 			expect(results[index].length, source).toBe(1);
 		for (const [index, source] of valid.entries())
@@ -90,10 +85,7 @@ test(
 			String.raw`import { it } from 'application'; it('case', { retr\u0079: 3 }, () => {});`,
 			String.raw`import { it } from 'vitest'; it('case', { time\u006fut: 3 }, () => {});`,
 		];
-		const results = ruleDiagnostics(
-			[...invalid, ...valid],
-			"test-policy/no-retries",
-		);
+		const results = lintRule([...invalid, ...valid], "test-policy/no-retries");
 		for (const [index, source] of invalid.entries())
 			expect(results[index].length, source).toBe(1);
 		for (const [index, source] of valid.entries())

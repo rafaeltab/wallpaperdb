@@ -88,6 +88,15 @@ function detectBiomeCommand(): { command: string; prefixArgs: string[] } {
 
 export const biomeCommand = detectBiomeCommand();
 
+export function lintRule(
+	sources: readonly (string | LintCase)[],
+	rule: string,
+): Diagnostic[][] {
+	return lint(sources).map((diagnostics) =>
+		diagnostics.filter((d) => d.message.startsWith(`${rule}:`)),
+	);
+}
+
 export function lint(sources: readonly (string | LintCase)[]): Diagnostic[][];
 export function lint(
 	source: string,

@@ -14,7 +14,7 @@ test("allows the Web runner in apps/web", functionalDetailTests, () => {
 test("restricts the Web runner outside apps/web", functionalDetailTests, () => {
 	const filenames = [
 		factoryConfig,
-		"apps/factory/frontend/vitest.config.ts",
+		"packages/factory-frontend/vitest.config.ts",
 		"apps/web-e2e/vitest.config.ts",
 		"packages/react-muuri/vitest.config.ts",
 		"vitest.config.ts",

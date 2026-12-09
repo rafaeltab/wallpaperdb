@@ -267,7 +267,7 @@ jobs:
         run: make build
 
       - name: Install factory Chromium headless shell
-        run: make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium
+        run: make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium
 
       - name: Run container E2E tests
         run: make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'

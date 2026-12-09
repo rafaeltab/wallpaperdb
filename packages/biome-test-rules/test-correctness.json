@@ -34,6 +34,18 @@
 				"!**/{dist,build,coverage,.next,.output}/**",
 				"!**/test/fixtures/crap/**"
 			]
+		},
+		{
+			"path": "./src/no-type-assertion.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/*.{ts,mts,cts,tsx}",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**",
+				"!**/*.{test,spec}.{ts,mts,cts,tsx}",
+				"!**/{test,tests,specs}/**/*.{ts,mts,cts,tsx}"
+			]
 		}
 	],
 	"overrides": [

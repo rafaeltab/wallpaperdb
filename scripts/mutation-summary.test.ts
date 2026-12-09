@@ -96,7 +96,7 @@ test(
 				"<!-- mutation-testing -->",
 				"## Mutation testing",
 				"",
-				`Changes to capability code that no capability test detects. The testing skill says [which of them deserve a test](${tree}/.agents/skills/wallpaperdb/testing/SKILL.md#surviving-mutants).`,
+				`Changes to capability code that no capability test detects. The mutation testing skill says [which of them deserve a test](${tree}/.agents/skills/wallpaperdb/mutation-testing/SKILL.md#which-mutants-deserve-a-test).`,
 				"",
 				...header,
 				"| user | 75% | 29 | 22 | 5 | 2 | 0 |",
@@ -188,7 +188,7 @@ test(
 
 		expect(summary).toContain("- 9 StringLiteral: `'user.health'` → `\"\"`");
 		expect(summary).toContain(
-			"which of them deserve a test (.agents/skills/wallpaperdb/testing/SKILL.md)",
+			"which of them deserve a test (.agents/skills/wallpaperdb/mutation-testing/SKILL.md)",
 		);
 		expect(summary).not.toContain("](");
 	},

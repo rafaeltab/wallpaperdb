@@ -444,6 +444,27 @@ export function fakeFixture(cursor: string, at: string): FactoryV2Snapshot {
               ],
               permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
             },
+            {
+              id: 'antigravity',
+              models: [
+                {
+                  id: 'gemini-4-neon',
+                  efforts: ['low', 'medium', 'high', 'xhigh'],
+                  modes: [],
+                },
+                {
+                  id: 'gemini-4-carbon',
+                  efforts: ['low', 'medium', 'high'],
+                  modes: [],
+                },
+                {
+                  id: 'gemini-pro-orchestrator-neon',
+                  efforts: [],
+                  modes: [],
+                },
+              ],
+              permissionLevels: ['approval-required', 'auto-accept-edits', 'full-access'],
+            },
           ],
         },
         planning: {

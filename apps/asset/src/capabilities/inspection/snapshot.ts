@@ -14,6 +14,12 @@ const formats: Readonly<Record<string, CapabilityFormat>> = {
   'image/avif': 'avif',
   'image/gif': 'gif',
 };
+const unknownSupplementary: SupplementaryFacts = {
+  range: null,
+  gamut: null,
+  depth: null,
+  alpha: null,
+};
 /** Verified intake facts prove format, motion and the absence of an alpha channel.
  * Supplementary facts add the remaining joint characteristics; unknown remains null. */
 export function sourceCharacteristics(
@@ -22,13 +28,14 @@ export function sourceCharacteristics(
 ): Omit<Row, 'kind'> {
   const format = formats[facts.mimeType];
   if (!format) throw new Error('Accepted Source has an unregistered format');
+  const resolved = supplementary ?? unknownSupplementary;
   return {
     format,
     motion: facts.animation ? 'animated' : 'static',
-    range: supplementary?.range ?? null,
-    gamut: supplementary?.gamut ?? null,
-    depth: supplementary?.depth ?? null,
-    alpha: facts.hasAlpha === false ? 'opaque' : (supplementary?.alpha ?? null),
+    range: resolved.range,
+    gamut: resolved.gamut,
+    depth: resolved.depth,
+    alpha: facts.hasAlpha === false ? 'opaque' : resolved.alpha,
   };
 }
 export const completelyKnown = (row: Omit<Row, 'kind'>) =>

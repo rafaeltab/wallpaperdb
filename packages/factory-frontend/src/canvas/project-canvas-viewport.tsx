@@ -104,7 +104,11 @@ export const ProjectCanvasViewport = forwardRef<
     const element = viewport.current;
     if (!element) return;
     const wheel = (event: WheelEvent) => {
-      if ((event.target as Element).closest('.cc-controls,.cc-minimap,.cc-selection')) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.cc-controls,.cc-minimap,.cc-selection')
+      )
+        return;
       event.preventDefault();
       onNavigate();
       if (event.ctrlKey || event.metaKey || (!event.shiftKey && Math.abs(event.deltaX) < 1)) {
@@ -125,7 +129,8 @@ export const ProjectCanvasViewport = forwardRef<
   }, [zoom, onNavigate]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if ((event.target as Element).closest('input,textarea,select,button,a')) return;
+      if (event.target instanceof Element && event.target.closest('input,textarea,select,button,a'))
+        return;
       if (event.key.toLowerCase() === 'f') {
         event.preventDefault();
         fitAllNodes();
@@ -157,9 +162,10 @@ export const ProjectCanvasViewport = forwardRef<
   }
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
     if (
-      (event.target as Element).closest(
-        '.cc-item,.cc-parent-head,.cc-selection,button,a,input,select,textarea,.cc-minimap'
-      ) ||
+      (event.target instanceof Element &&
+        event.target.closest(
+          '.cc-item,.cc-parent-head,.cc-selection,button,a,input,select,textarea,.cc-minimap'
+        )) ||
       event.button !== 0
     )
       return;

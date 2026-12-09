@@ -229,9 +229,10 @@ try {
     } catch (error) {
       const actual: Snapshot = await page.evaluate(`(${snapshotSource})()`);
       console.error(JSON.stringify({ event: 'readiness-mismatch', expected: value, actual }));
-      const fields = Object.keys(value).filter(
-        (key) => !isDeepStrictEqual(value[key as keyof Snapshot], actual[key as keyof Snapshot])
-      );
+      const actualEntries = new Map(Object.entries(actual));
+      const fields = Object.entries(value)
+        .filter(([key, expected]) => !isDeepStrictEqual(expected, actualEntries.get(key)))
+        .map(([key]) => key);
       throw new Error(`Canvas snapshot mismatch: ${fields.join(', ')}`, { cause: error });
     }
   }

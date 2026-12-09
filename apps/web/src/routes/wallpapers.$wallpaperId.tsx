@@ -28,7 +28,7 @@ import { useWallpaperQuery } from '@/hooks/useWallpaperQuery';
 import { formatFileSize, formatMimeSubtype } from '@/lib/utils/wallpaper';
 
 export function WallpaperDetailPage() {
-  const { wallpaperId } = useParams({ strict: false }) as { wallpaperId: string };
+  const { wallpaperId = '' } = useParams({ strict: false });
   return <WallpaperDetailContent key={wallpaperId} wallpaperId={wallpaperId} />;
 }
 
@@ -92,7 +92,7 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const command = detailShortcut(event.key, isTypingTarget(event.target as HTMLElement), {
+      const command = detailShortcut(event.key, isTypingTarget(event.target), {
         panelOpen: isPanelOpen,
         index: selectedVariantIndex,
         count: wallpaper?.variants.length ?? 0,
@@ -291,8 +291,11 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
   );
 }
 
-function isTypingTarget(target: HTMLElement) {
-  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+function isTypingTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  );
 }
 
 function renderPanelToggle(isPanelOpen: boolean, toggle: () => void) {

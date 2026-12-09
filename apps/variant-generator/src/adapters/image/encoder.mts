@@ -1,6 +1,10 @@
 import sharp from 'sharp';
 import { z } from 'zod';
 
+class InvalidImageDimensionsError extends Error {
+  readonly _tag = 'InvalidImageDimensionsError';
+}
+
 // This child exclusively owns libvips; interruption kills and reaps native work.
 const encodingSchema = z.object({
   width: z.number().int().positive().max(16384),
@@ -26,7 +30,8 @@ try {
       pipeline(process.stdin, transformer),
       transformer.metadata(),
     ]);
-    if (!metadata.width || !metadata.height) throw new Error('Image has no dimensions');
+    if (!metadata.width || !metadata.height)
+      throw new InvalidImageDimensionsError('Image has no dimensions');
     const swapped =
       metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8;
     const dimensions = Buffer.alloc(8);

@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect';
+import { Data, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { Identities, ProfileUnavailable } from '../../capabilities/profile/index.js';
 import { monitorDependency } from '../observations/index.js';
@@ -9,6 +9,9 @@ const clerkIdentity = z.object({
   has_image: z.boolean(),
   image_url: z.string(),
 });
+class IdentityConfigurationError extends Data.TaggedError('IdentityConfigurationError')<{
+  readonly message: string;
+}> {}
 class IdentityResponseFailure extends Error {
   constructor(readonly status: number) {
     super('Identity provider rejected the request');
@@ -21,7 +24,10 @@ export const clerkIdentitiesLayer = (config: { readonly clerkSecretKey?: string 
     getIdentity: (profileId) =>
       Effect.tryPromise({
         try: async (signal) => {
-          if (!config.clerkSecretKey) throw new Error('Identity lookup is not configured');
+          if (!config.clerkSecretKey)
+            throw new IdentityConfigurationError({
+              message: 'Identity lookup is not configured',
+            });
           const response = await fetch(
             `https://api.clerk.com/v1/users/${encodeURIComponent(profileId)}`,
             {

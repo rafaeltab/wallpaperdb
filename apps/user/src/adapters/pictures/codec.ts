@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Effect, Layer, Semaphore } from 'effect';
+import { Data, Effect, Layer, Semaphore } from 'effect';
 import { z } from 'zod';
 import {
   PictureCodec,
@@ -8,6 +8,10 @@ import {
   type EffectivePicturePolicy,
   PictureUnavailable,
 } from '../../capabilities/pictures/index.js';
+
+class PictureEncoderProcessError extends Data.TaggedError('PictureEncoderProcessError')<{
+  readonly message: string;
+}> {}
 
 const outputSchema = z.discriminatedUnion('_tag', [
   z.object({
@@ -64,7 +68,11 @@ function encode(
             Effect.fail(
               new PictureUnavailable({
                 operation: 'encode-picture',
-                cause: failure ?? new Error(`Encoder exited ${code ?? signal}`),
+                cause:
+                  failure ??
+                  new PictureEncoderProcessError({
+                    message: `Encoder exited ${code ?? signal}`,
+                  }),
               })
             )
           );
@@ -76,7 +84,7 @@ function encode(
     child.stdout.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > 4 * Math.ceil(policy.maxOutputBytes / 3) + 4096)
-        stop(new Error('Encoder output exceeds its limit'));
+        stop(new PictureEncoderProcessError({ message: 'Encoder output exceeds its limit' }));
       else chunks.push(chunk);
     });
     child.stderr.resume();
@@ -92,7 +100,9 @@ function encode(
         Effect.fail(
           new PictureUnavailable({
             operation: 'encode-picture',
-            cause: new Error('Picture encoder exceeded its deadline'),
+            cause: new PictureEncoderProcessError({
+              message: 'Picture encoder exceeded its deadline',
+            }),
           })
         ),
     }),

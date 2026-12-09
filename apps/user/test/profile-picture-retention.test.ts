@@ -376,7 +376,7 @@ describe('Private Profile picture retention', serviceCompositionTests, () => {
       expect(await retention.cleanupExpired(asset.expires_at)).toEqual({ deleted: 0, failed: 1 });
       expect(logs).toContainEqual([
         'Profile picture cleanup failed; will retry',
-        { category: 'profile-picture-retention', assetId },
+        { category: 'profile-picture-retention', assetId, cause: { name: 'Error' } },
       ]);
       expect(inspect(logs, { depth: 10 })).not.toContain('private storage credentials');
     } finally {

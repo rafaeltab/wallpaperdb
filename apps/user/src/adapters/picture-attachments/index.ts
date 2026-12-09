@@ -117,6 +117,7 @@ export function attachmentBrokerLayer(options: Options) {
                 Effect.logError('Picture attachment workflow iteration failed', {
                   worker: name,
                   operation: error.operation,
+                  cause: error.cause,
                 }).pipe(Effect.andThen(Ref.set(healthy, false)))
               )
             );

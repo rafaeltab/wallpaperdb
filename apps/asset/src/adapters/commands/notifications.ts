@@ -63,8 +63,11 @@ const operation = <A>(name: string, run: (signal: AbortSignal) => Promise<A>) =>
     try: run,
     catch: (cause) => new CommandBrokerFailure({ operation: name, cause }),
   }).pipe(
-    Effect.tapError(() =>
-      Effect.logError('Operator notification operation failed', { operation: name })
+    Effect.tapError((error) =>
+      Effect.logError('Operator notification operation failed', {
+        operation: name,
+        cause: error.cause,
+      })
     ),
     Effect.withSpan(`asset.notifications.${name}`)
   );
@@ -228,6 +231,7 @@ export function operatorWebhookLayer(options: NotificationOptions) {
                         Effect.catch((error) =>
                           Effect.logError('Operator notification remains pending', {
                             operation: error.operation,
+                            cause: error.cause,
                           }).pipe(
                             Effect.andThen(Ref.set(healthy, false)),
                             Effect.andThen(Effect.sync(() => message.nak(options.retryDelayMs)))

@@ -1080,6 +1080,7 @@ async function startT3Runtime(
       Effect.logError('T3 runtime unavailable at startup', {
         reason: error.reason,
         path: error.path,
+        cause: error.cause ?? error,
       })
     );
   }

@@ -265,6 +265,7 @@ const dispatch = Effect.fn('asset.commands.dispatch-results')(function* (
         Effect.logError('Asset command result remains durable', {
           id: publication.id,
           operation: error.operation,
+          cause: error.cause,
         }).pipe(Effect.andThen(outbox.failed(publication)), Effect.as(false))
       )
     );
@@ -439,6 +440,7 @@ export function protectedCommandsLayer(
               Effect.catch((error) =>
                 Effect.logError('Asset result dispatcher unavailable', {
                   operation: error.operation,
+                  cause: error.cause,
                 }).pipe(Effect.as({ healthy: false, handled: false }))
               )
             );

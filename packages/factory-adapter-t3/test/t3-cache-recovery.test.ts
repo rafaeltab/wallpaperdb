@@ -242,6 +242,7 @@ it.each(['thread:owner', 'archive'])(
           if (gateRecovery) {
             const ready = attempts === 1 ? Promise.resolve() : secondRetry;
             timers.mockImplementationOnce((_ms, value, options) =>
+              // biome-ignore lint/plugin/noTestSetTimeout: delegates spied node:timers/promises setTimeout during retry-gating test
               ready.then(() => delay(0, value, options))
             );
           }

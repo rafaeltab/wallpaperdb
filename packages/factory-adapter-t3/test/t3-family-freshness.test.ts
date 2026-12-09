@@ -16,9 +16,10 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
   async (scenario) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const delay = promiseTimers.setTimeout;
-    const timers = vi
-      .spyOn(promiseTimers, 'setTimeout')
-      .mockImplementation((ms, value, options) => delay(ms === 1000 ? 25 : ms, value, options));
+    const timers = vi.spyOn(promiseTimers, 'setTimeout').mockImplementation((ms, value, options) =>
+      // biome-ignore lint/plugin/noTestSetTimeout: delegates spied node:timers/promises setTimeout with shortened confirmation delay
+      delay(ms === 1000 ? 25 : ms, value, options)
+    );
     // The observer uses the named export for its abortable confirmation loop.
     syncBuiltinESMExports();
     onTestFinished(() => {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileFilter } from '@/components/profile/profile-filter';
@@ -189,12 +189,20 @@ describe('Profile wallpaper filter', componentTests, () => {
         },
       })
     );
-    const user = userEvent.setup();
-    renderFilter();
-    await user.type(screen.getByRole('searchbox', { name: 'Profile' }), '@');
-    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
-    expect(mockFetch).not.toHaveBeenCalled();
-    await user.type(screen.getByRole('searchbox', { name: 'Profile' }), ' ADA ');
+    vi.useFakeTimers();
+    let input: HTMLElement;
+    try {
+      renderFilter();
+      input = screen.getByRole('searchbox', { name: 'Profile' });
+      fireEvent.change(input, { target: { value: '@' } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+    fireEvent.change(input, { target: { value: '@ ADA ' } });
     await screen.findByRole('button', { name: 'Select Ada Lovelace (@ada-lovelace)' });
     const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string).variables.query).toBe('ada');

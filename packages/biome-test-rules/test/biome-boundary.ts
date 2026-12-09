@@ -42,6 +42,7 @@ export async function loadRules() {
 		"../src/require-effect-log-error-cause.ts",
 		import.meta.url,
 	);
+	const noPlainError = new URL("../src/no-plain-error.ts", import.meta.url);
 	const rules = new Set([
 		nativeConfig.href,
 		coverageBranches.href,
@@ -49,6 +50,7 @@ export async function loadRules() {
 		noTypeAssertion.href,
 		noEffectRuntimeExecution.href,
 		requireEffectLogErrorCause.href,
+		noPlainError.href,
 	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
@@ -68,6 +70,7 @@ export async function loadRules() {
 			...(await import("../src/no-type-assertion.ts")),
 			...(await import("../src/no-effect-runtime-execution.ts")),
 			...(await import("../src/require-effect-log-error-cause.ts")),
+			...(await import("../src/no-plain-error.ts")),
 		};
 	} finally {
 		hook.deregister();

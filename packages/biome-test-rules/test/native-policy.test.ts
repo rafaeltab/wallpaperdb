@@ -1364,3 +1364,170 @@ test.each([
 		}
 	},
 );
+
+const newExpr = (callee: object | undefined) => ({
+	kind: "JS_NEW_EXPRESSION",
+	callee,
+});
+
+test.each([
+	[
+		"new Error in backend capability",
+		newExpr(identifier("Error")),
+		"/repo/apps/asset/src/capabilities/sources/implementation.ts",
+		true,
+	],
+	[
+		"new Error in backend adapter",
+		newExpr(identifier("Error")),
+		"/repo/apps/factory/src/adapters/github/implementation.ts",
+		true,
+	],
+	[
+		"Error() call without new in backend capability",
+		callExpr(identifier("Error"), [stringLiteral("boom")]),
+		"apps/user/src/capabilities/profile/implementation.ts",
+		true,
+	],
+	[
+		"parenthesized new (Error) in backend adapter",
+		newExpr({
+			kind: "JS_PARENTHESIZED_EXPRESSION",
+			expression: identifier("Error"),
+		}),
+		"apps/gateway/src/adapters/redis/index.ts",
+		true,
+	],
+	[
+		"new globalThis.Error in backend adapter",
+		newExpr(staticMember(identifier("globalThis"), "Error")),
+		"apps/wallpaper/src/adapters/workflow/index.ts",
+		true,
+	],
+	[
+		"globalThis['Error']() call in backend capability",
+		callExpr(computedMember(identifier("globalThis"), stringLiteral("Error")), [
+			stringLiteral("boom"),
+		]),
+		"apps/ingestor/src/capabilities/ingestion/implementation.ts",
+		true,
+	],
+	[
+		"new Error in backend adapter under ancestor test directory",
+		newExpr(identifier("Error")),
+		"/home/ci/test/wallpaperdb/apps/asset/src/adapters/assets/index.ts",
+		true,
+	],
+	[
+		"new Error in backend capability (Windows path)",
+		newExpr(identifier("Error")),
+		"C:\\repo\\apps\\asset\\src\\capabilities\\sources\\implementation.ts",
+		true,
+	],
+	[
+		"application-owned tagged error in capability",
+		newExpr(identifier("SourceFailure")),
+		"apps/asset/src/capabilities/sources/implementation.ts",
+		false,
+	],
+	[
+		"Error.captureStackTrace static method call",
+		callExpr(staticMember(identifier("Error"), "captureStackTrace"), []),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"other namespace Error property",
+		newExpr(staticMember(identifier("custom"), "Error")),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"missing callee on new expression",
+		newExpr(undefined),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"new Error in HTTP driving adapter",
+		newExpr(identifier("Error")),
+		"apps/asset/src/http/sources.ts",
+		false,
+	],
+	[
+		"new Error in composition root",
+		newExpr(identifier("Error")),
+		"apps/factory/src/composition/implementation.ts",
+		false,
+	],
+	[
+		"new Error in platform module",
+		newExpr(identifier("Error")),
+		"apps/factory/src/platform/durable.ts",
+		false,
+	],
+	[
+		"new Error in frontend apps/web",
+		newExpr(identifier("Error")),
+		"apps/web/src/capabilities/example/handler.ts",
+		false,
+	],
+	[
+		"new Error in apps/web-e2e",
+		newExpr(identifier("Error")),
+		"apps/web-e2e/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in apps/factory/frontend",
+		newExpr(identifier("Error")),
+		"apps/factory/frontend/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in shared package",
+		newExpr(identifier("Error")),
+		"packages/core/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in repository scripts",
+		newExpr(identifier("Error")),
+		"scripts/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in app scripts",
+		newExpr(identifier("Error")),
+		"apps/asset/scripts/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in colocated test inside adapters",
+		newExpr(identifier("Error")),
+		"apps/gateway/src/adapters/opensearch/documents.test.ts",
+		false,
+	],
+	[
+		"new Error in test directory",
+		newExpr(identifier("Error")),
+		"apps/asset/test/capabilities/sources.ts",
+		false,
+	],
+] as const)(
+	"checks noPlainError for %s",
+	functionalDetailTests,
+	(_, expression, filePath, rejected) => {
+		rules.noPlainError.run(
+			expression as unknown as Parameters<typeof rules.noPlainError.run>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(expression);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noPlainError:");
+			expect(diagnostics[0].message).toContain("tagged errors");
+		}
+	},
+);

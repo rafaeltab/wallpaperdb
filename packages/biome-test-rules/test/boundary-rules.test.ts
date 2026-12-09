@@ -1007,3 +1007,195 @@ describe(
 		);
 	},
 );
+
+describe(
+	"backend tagged-error boundary rule (noPlainError)",
+	functionalDetailTests,
+	() => {
+		test.each([
+			[
+				"throw new Error in backend capability",
+				"apps/asset",
+				"apps/asset/src/capabilities/sources/example.ts",
+				"export function fail() { throw new Error('boom'); }\n",
+				{ line: 1, column: 32 },
+			],
+			[
+				"new Error as cause in backend adapter",
+				"apps/gateway",
+				"apps/gateway/src/adapters/opensearch/example.ts",
+				"export function wrap() { return { cause: new Error('bad response') }; }\n",
+				{ line: 1, column: 42 },
+			],
+			[
+				"Error() call without new in backend capability",
+				"apps/user",
+				"apps/user/src/capabilities/profile/example.ts",
+				"export function fail() { return Error('boom'); }\n",
+				{ line: 1, column: 33 },
+			],
+			[
+				"new globalThis.Error in backend adapter",
+				"apps/factory",
+				"apps/factory/src/adapters/github/example.ts",
+				"export function fail() { throw new globalThis.Error('boom'); }\n",
+				{ line: 1, column: 32 },
+			],
+		] as const)(
+			"rejects %s with actionable diagnostic and location",
+			(_, workspaceDir, filePath, source, start) => {
+				const json = lintFixture(workspaceDir, filePath, source, "json");
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const match = json.diagnostics.find(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noPlainError:"),
+				);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual(start);
+
+				const terminal = lintFixture(
+					workspaceDir,
+					filePath,
+					source,
+					"terminal",
+				);
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(
+					`${terminal.target}:${start.line}:${start.column}`,
+				);
+				expect(terminal.output).toMatch(/noPlainError:/);
+				expect(terminal.output).toMatch(/application-owned tagged errors/);
+				expect(terminal.output).toMatch(
+					/biome-ignore lint\/plugin\/noPlainError:/,
+				);
+			},
+		);
+
+		test.each([
+			[
+				"globalThis['Error']() call",
+				"export function fail() { return globalThis['Error']('boom'); }\n",
+			],
+			[
+				"parenthesized new (Error)",
+				"export function fail() { return new (Error)('boom'); }\n",
+			],
+			[
+				"suppression without rationale",
+				[
+					"// biome-ignore lint/plugin/noPlainError",
+					"export function fail() { throw new Error('boom'); }",
+					"",
+				].join("\n"),
+			],
+		] as const)("rejects %s in backend adapter code", (_, source) => {
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/adapters/example/store.ts",
+				source,
+			);
+			expect(result.status).toBe(1);
+			expect(
+				result.diagnostics.filter(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noPlainError:"),
+				),
+			).toHaveLength(1);
+		});
+
+		test("accepts application-owned tagged errors, Effect.fail, instanceof Error, and documented narrow suppression", () => {
+			const source = [
+				"class DomainFailure extends Error { readonly _tag = 'DomainFailure'; }",
+				"export function handle(Effect: { fail: (e: unknown) => unknown }, cause: unknown) {",
+				"  const isErr = cause instanceof Error;",
+				"  const failure = new DomainFailure(isErr ? cause.message : 'failed');",
+				"  return Effect.fail(failure);",
+				"}",
+				"export function workerInterop() {",
+				"  // biome-ignore lint/plugin/noPlainError: Node stream or worker IPC contract requires a plain Error",
+				"  return new Error('interop');",
+				"}",
+				"",
+			].join("\n");
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.ts",
+				source,
+			);
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			["HTTP driving adapter", "apps/asset", "apps/asset/src/http/example.ts"],
+			[
+				"GraphQL driving adapter",
+				"apps/gateway",
+				"apps/gateway/src/graphql/example.ts",
+			],
+			[
+				"composition root",
+				"apps/factory",
+				"apps/factory/src/composition/example.ts",
+			],
+			["executable entry point", "apps/factory", "apps/factory/src/main.ts"],
+			["config loader", "apps/wallpaper", "apps/wallpaper/src/config.ts"],
+			[
+				"frontend apps/web workspace",
+				"apps/web",
+				"apps/web/src/capabilities/example.ts",
+			],
+			[
+				"frontend apps/web-e2e workspace",
+				"apps/web-e2e",
+				"apps/web-e2e/src/adapters/example.ts",
+			],
+			[
+				"factory frontend workspace",
+				"apps/factory",
+				"apps/factory/frontend/src/adapters/example.ts",
+			],
+			[
+				"shared package",
+				"packages/core",
+				"packages/core/src/adapters/example.ts",
+			],
+			["repository script", "scripts", "scripts/adapters/example.ts"],
+			["app script", "apps/asset", "apps/asset/scripts/adapters/example.ts"],
+			["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
+			[
+				"colocated adapter test file",
+				"apps/gateway",
+				"apps/gateway/src/adapters/opensearch/example.test.ts",
+			],
+			[
+				"colocated capability spec file",
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.spec.ts",
+			],
+		] as const)(
+			"does not enforce noPlainError outside backend capability/adapter scope: %s",
+			(_, workspaceDir, filePath) => {
+				const source =
+					"export function fail() { throw new Error('allowed outside scope'); }\n";
+				const result = lintFixture(workspaceDir, filePath, source);
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(
+					result.diagnostics.filter(
+						(diagnostic) =>
+							diagnostic.category === "plugin" &&
+							diagnostic.message.startsWith("noPlainError:"),
+					),
+				).toStrictEqual([]);
+			},
+		);
+	},
+);

@@ -838,6 +838,20 @@ test(
 			expect(rejectedAsset.status, rejectedAsset.output).not.toBe(0);
 			expect(rejectedAsset.output).toMatch(/noEffectRuntimeExecution:/);
 			expect(rejectedAsset.output).toMatch(/requireEffectLogErrorCause:/);
+
+			writeFileSync(
+				assetCapability,
+				"export function plain() { throw new Error('plain'); }\n",
+			);
+			writeFileSync(
+				webProbe,
+				"export function plainClient() { throw new Error('client'); }\n",
+			);
+			const rejectedPlain = makeLint(directory, "asset", false);
+			expect(rejectedPlain.status, rejectedPlain.output).not.toBe(0);
+			expect(rejectedPlain.output).toMatch(/noPlainError:/);
+			const allowedWebPlain = makeLint(directory, "web", false);
+			expect(allowedWebPlain.status, allowedWebPlain.output).toBe(0);
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}
@@ -851,6 +865,7 @@ test.each([
 		"require-effect-log-error-cause.ts",
 		"requireEffectLogErrorCause",
 	],
+	["asset", "no-plain-error.ts", "noPlainError"],
 ] as const)(
 	"workspace lint cache invalidates for %s when %s changes",
 	serviceCompositionTests,

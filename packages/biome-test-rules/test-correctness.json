@@ -62,6 +62,18 @@
 				"!**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
 				"!**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"
 			]
+		},
+		{
+			"path": "./src/no-plain-error.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/src/{capabilities,adapters}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**",
+				"!**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"
+			]
 		}
 	],
 	"overrides": [

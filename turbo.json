@@ -220,6 +220,8 @@
             "cache": true,
             "inputs": [
                 "$TURBO_DEFAULT$",
+                "!**/*.md",
+                "!Dockerfile",
                 "$TURBO_ROOT$/packages/mutation-testing/src/**"
             ],
             "outputs": [

@@ -17,6 +17,9 @@ export class CommandBrokerFailure extends Data.TaggedError('CommandBrokerFailure
   readonly operation: string;
   readonly cause: unknown;
 }> {}
+class CommandRoutingError extends Data.TaggedError('CommandRoutingError')<{
+  readonly message: string;
+}> {}
 export class ProtectedCommandHealth extends Context.Service<
   ProtectedCommandHealth,
   { readonly check: () => Effect.Effect<boolean> }
@@ -245,7 +248,7 @@ const dispatch = Effect.fn('asset.commands.dispatch-results')(function* (
           return yield* Effect.fail(
             new CommandBrokerFailure({
               operation: 'route-result',
-              cause: new Error('No configured application connection'),
+              cause: new CommandRoutingError({ message: 'No configured application connection' }),
             })
           );
         const encoded = encodeAssetResult(publication);
@@ -365,7 +368,9 @@ export function protectedCommandsLayer(
           return yield* Effect.fail(
             new CommandBrokerFailure({
               operation: 'verify-ingress',
-              cause: new Error('Protected command stream does not match configured routes'),
+              cause: new CommandRoutingError({
+                message: 'Protected command stream does not match configured routes',
+              }),
             })
           );
 
@@ -384,7 +389,9 @@ export function protectedCommandsLayer(
           return yield* Effect.fail(
             new CommandBrokerFailure({
               operation: 'verify-consumer',
-              cause: new Error('Protected consumer does not match configured ingress'),
+              cause: new CommandRoutingError({
+                message: 'Protected consumer does not match configured ingress',
+              }),
             })
           );
         const alive = yield* Ref.make(true);

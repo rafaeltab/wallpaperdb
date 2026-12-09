@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { Data } from 'effect';
 import type { NatsConnection } from 'nats';
 import { z } from 'zod';
 import type { Authority } from '../../authority.js';
 import { type CommandRoute, decodeAssetCommand } from './transport.js';
 import { noticeSchema } from './notifications.js';
+
+class QuarantineRecoveryError extends Data.TaggedError('QuarantineRecoveryError')<{
+  readonly message: string;
+}> {}
 
 type Application = Authority['applications'][string];
 
@@ -27,7 +32,7 @@ const assertReplayable: Record<
 > = {
   'asset.notification.quarantined': ({ subject, bytes }) => {
     if (subject !== 'asset.operator.notifications')
-      throw new Error('Invalid notification recovery target');
+      throw new QuarantineRecoveryError({ message: 'Invalid notification recovery target' });
     noticeSchema.parse(JSON.parse(bytes.toString('utf8')));
   },
   'asset.command.quarantined': ({ application, applicationId, subject, bytes }) => {
@@ -36,7 +41,9 @@ const assertReplayable: Record<
       { subject: application.deleteSubject, applicationId, operation: 'delete' },
     ];
     if (decodeAssetCommand(routes, subject, bytes).kind !== 'command')
-      throw new Error('Quarantined command needs correction before replay');
+      throw new QuarantineRecoveryError({
+        message: 'Quarantined command needs correction before replay',
+      });
   },
 };
 
@@ -49,14 +56,17 @@ function requireRecoveryRequest(
     ? authority.applications[applicationId]
     : undefined;
   if (!application || !Number.isSafeInteger(sequence) || sequence < 1)
-    throw new Error('A configured application and quarantine sequence are required');
+    throw new QuarantineRecoveryError({
+      message: 'A configured application and quarantine sequence are required',
+    });
   return application;
 }
 
 /** Rejects non-canonical base64, which Buffer would otherwise decode leniently. */
 function decodeCanonicalBase64(encoded: string): Buffer {
   const bytes = Buffer.from(encoded, 'base64');
-  if (bytes.toString('base64') !== encoded) throw new Error('Invalid quarantine encoding');
+  if (bytes.toString('base64') !== encoded)
+    throw new QuarantineRecoveryError({ message: 'Invalid quarantine encoding' });
   return bytes;
 }
 

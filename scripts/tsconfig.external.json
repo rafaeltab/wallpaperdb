@@ -6,7 +6,7 @@
 	},
 	"include": [
 		"../apps/*/scripts/**/*.ts",
-		"../apps/factory/test/fixtures/protocol.ts",
+		"../packages/factory-test-fixtures/src/protocol.ts",
 		"../packages/testcontainers/test/fixtures/start-container.ts",
 		"../.agents/skills/**/*.ts"
 	]

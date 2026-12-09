@@ -33,7 +33,12 @@ export function syncedAdmission(config: {
   const known = (commit: string, signal: AbortSignal) =>
     command('git', ['cat-file', '-e', `${commit}^{commit}`], config.project, signal).then(
       () => true,
-      () => false
+      (cause) => {
+        // Git reports a missing object by exit code. Anything else leaves the answer unknown.
+        if (cause instanceof Error && 'code' in cause && (cause.code === 1 || cause.code === 128))
+          return false;
+        throw cause;
+      }
     );
   const containedCommits = (facts: Facts) =>
     Effect.tryPromise({
@@ -47,7 +52,7 @@ export function syncedAdmission(config: {
             !commit ||
             contained.has(commit) ||
             absent.has(`${target.tip}:${commit}`) ||
-            // The sync carries closed issues only as blockers, so only their landings matter.
+            // Admission asks about delivery only for the blockers the sync names.
             !pull.linkedIssues.some((issue) => prerequisites.has(issue))
           )
             continue;

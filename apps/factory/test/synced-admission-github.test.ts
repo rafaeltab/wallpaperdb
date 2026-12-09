@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues, githubObservations, syncedAdmission } from '../src/adapters/github/index.js';
 import type { VerifiedPrerequisite } from '../src/adapters/github/index.js';
-import { admissionVerdict } from '../src/capabilities/admission/index.js';
+import { admissionVerdict, prerequisiteVerdict } from '../src/capabilities/admission/index.js';
 import { protocol } from './fixtures/setup.js';
 import { syncedEvidence } from './fixtures/synced.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -385,7 +385,7 @@ it(
       const evidence = await evidenceOf(host, [])();
 
       expect(evidence.defaultBranchContains('e'.repeat(40))).toBe(false);
-      expect(admissionVerdict(1, evidence).allowed).toBe(false);
+      expect(prerequisiteVerdict([3], evidence).reason).toContain('main does not contain');
     })
 );
 

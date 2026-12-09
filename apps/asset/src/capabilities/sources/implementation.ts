@@ -262,6 +262,7 @@ export function sourcesLayer(configuration: {
           Effect.catch((error) =>
             Effect.logError('Read protection release remains bounded by its recorded expiry', {
               operation: error.operation,
+              cause: error.cause,
             })
           )
         );

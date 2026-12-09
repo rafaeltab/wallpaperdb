@@ -100,6 +100,7 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
                 Effect.logError('Wallpaper workflow iteration failed', {
                   worker: name,
                   operation: error.operation,
+                  cause: error.cause,
                 }).pipe(Effect.andThen(Ref.set(healthy, false)), Effect.as(false))
               )
             );

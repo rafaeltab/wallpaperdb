@@ -97,6 +97,7 @@ export function cleanupWorkerLayer(options: Options) {
             Effect.catch((error) =>
               Effect.logError('Cleanup remains durable while a dependency is unavailable', {
                 operation: error.operation,
+                cause: error.cause,
               }).pipe(Effect.as(false))
             )
           );

@@ -101,9 +101,15 @@
             "dependsOn": [
                 "@wallpaperdb/coverage-tools#build:tools"
             ],
+            "inputs": [
+                "package.json",
+                "pnpm-workspace.yaml",
+                "pnpm-lock.yaml"
+            ],
             "env": [
                 "CRAP_THRESHOLD"
-            ]
+            ],
+            "outputs": []
         },
         "//#format": {
             "cache": false
@@ -321,6 +327,7 @@
         },
         "//#test:integration": {
             "dependsOn": [
+                "@wallpaperdb/coverage-tools#build:tools",
                 "@wallpaperdb/crap-typescript-core#build",
                 "@wallpaperdb/vitest-config#build",
                 "@wallpaperdb/asset#build",
@@ -333,32 +340,35 @@
                 "@wallpaperdb/wallpaper#build"
             ],
             "inputs": [
+                "Makefile",
+                "turbo.json",
+                "pnpm-workspace.yaml",
                 "package.json",
                 "pnpm-lock.yaml",
-                "pnpm-workspace.yaml",
-                "turbo.json",
                 "vitest.integration.config.ts",
                 "test/integration/**",
                 "test/fixtures/crap/**",
                 "$TURBO_ROOT$/infra/package.json",
+                "$TURBO_ROOT$/infra/turbo.json*",
                 "$TURBO_ROOT$/infra/vitest.config.ts",
                 "$TURBO_ROOT$/scripts/package.json",
-                "$TURBO_ROOT$/scripts/turbo.json",
-                "$TURBO_ROOT$/apps/factory/package.json",
-                "$TURBO_ROOT$/apps/factory/turbo.json",
-                "$TURBO_ROOT$/packages/*/package.json",
-                "$TURBO_ROOT$/packages/*/turbo.json",
-                "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/package.json",
+                "$TURBO_ROOT$/scripts/turbo.json*",
+                "$TURBO_ROOT$/apps/*/package.json",
+                "$TURBO_ROOT$/apps/*/turbo.json*",
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/vitest*.config.ts",
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/src/**",
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/test/**",
+                "$TURBO_ROOT$/packages/*/package.json",
+                "$TURBO_ROOT$/packages/*/turbo.json*",
                 "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
-                "$TURBO_ROOT$/packages/crap-typescript-core/package.json"
+                "$TURBO_ROOT$/experiments/*/package.json",
+                "$TURBO_ROOT$/experiments/*/turbo.json*"
             ],
             "outputs": []
         },
         "//#check-types": {
             "dependsOn": [
+                "@wallpaperdb/coverage-tools#build:tools",
                 "@wallpaperdb/vitest-config#build"
             ],
             "inputs": [

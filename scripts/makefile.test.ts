@@ -253,6 +253,41 @@ test(
 );
 
 test.each([
+	["test-unit", "test:unit"],
+	["test-integration", "test:integration"],
+])(
+	"Biome rule %s scopes Turbo cache inputs to its own workspace",
+	serviceCompositionTests,
+	(target, taskName) => {
+		const task = plannedTask(target, "biome-test-rules", taskName);
+		expect(task.resolvedTaskDefinition.inputs).toStrictEqual([]);
+		const inputKeys = Object.keys(task.inputs);
+		expect(inputKeys).toContain("test-correctness.json");
+		expect(inputKeys).toContain("src/correctness.ts");
+		expect(inputKeys.filter((input) => input.startsWith("../"))).toStrictEqual(
+			[],
+		);
+	},
+);
+
+test(
+	"root lint cache inputs include shared Biome test rules and configuration",
+	serviceCompositionTests,
+	() => {
+		const task = plannedTask("lint", "root", "lint");
+		for (const input of [
+			"packages/biome-test-rules/test-correctness.json",
+			"packages/biome-test-rules/src/correctness.ts",
+		]) {
+			expect(
+				Object.hasOwn(task.inputs, input),
+				`${input} must invalidate root lint cache`,
+			).toBeTruthy();
+		}
+	},
+);
+
+test.each([
 	["test", "test"],
 	["test-integration", "test:integration"],
 ])(

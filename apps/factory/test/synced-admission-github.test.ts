@@ -456,6 +456,176 @@ it(
     })
 );
 
+it.each([
+  ['candidate', { i1: { number: 9 } }],
+  ['blocker', { i2: { url: issueUrl(9) } }],
+  ['pull request', { p20: { url: pullUrl(9) } }],
+] as const)(
+  'fails the fresh admission check closed when GitHub answers for another %s',
+  drivenAdapterIntegrationTests,
+  (subject, mismatch) =>
+    withGithub(async (host) => {
+      const head = 'a'.repeat(40);
+      await host.save(project(host, head));
+      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
+      const answered: Record<string, Record<string, unknown>> = {
+        i1: {
+          number: 1,
+          url: issueUrl(1),
+          state: 'OPEN',
+          body: 'Blocked by: #2\nBlocked by: #3',
+          author: { login: 'rafaeltab' },
+          labels: connection([{ name: 'ready-for-agent' }]),
+          projectItems: connection([]),
+          blockedBy: connection([]),
+        },
+        i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
+        i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
+        p20: { number: 20, url: pullUrl(20), state: 'OPEN', headRefOid: head },
+        p30: { number: 30, url: pullUrl(30), state: 'MERGED', headRefOid: 'c'.repeat(40) },
+      };
+      for (const [alias, fields] of Object.entries(mismatch))
+        answered[alias] = { ...answered[alias], ...fields };
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        prerequisites: [],
+        synced: () => Effect.succeed(evidence),
+        read: () => Promise.resolve({ data: { repository: answered } }),
+      });
+
+      await expect(
+        Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
+      ).rejects.toMatchObject({
+        operation: 'fresh-admission-check',
+        cause: { message: `Mismatched admission ${subject}` },
+      });
+    })
+);
+
+it(
+  'rejects the admission when the candidate left the WallpaperDB Project since the sync',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const head = 'a'.repeat(40);
+      await host.save(project(host, head));
+      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        prerequisites: [],
+        synced: () => Effect.succeed(evidence),
+        read: () =>
+          Promise.resolve({
+            data: {
+              repository: {
+                i1: {
+                  number: 1,
+                  url: issueUrl(1),
+                  state: 'OPEN',
+                  body: 'Blocked by: #2\nBlocked by: #3',
+                  author: { login: 'rafaeltab' },
+                  labels: connection([{ name: 'ready-for-agent' }]),
+                  projectItems: connection([]),
+                  blockedBy: connection([]),
+                },
+                i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
+                i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
+                p20: { number: 20, url: pullUrl(20), state: 'OPEN', headRefOid: head },
+                p30: { number: 30, url: pullUrl(30), state: 'MERGED', headRefOid: 'c'.repeat(40) },
+              },
+            },
+          }),
+      });
+
+      expect(
+        await Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
+      ).toEqual({ kind: 'rejected', reason: 'Project status must be Planned for admission.' });
+    })
+);
+
+it(
+  'counts a stack-merged layer as landed once GitHub reports its stack delivered',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const head = 'c'.repeat(40);
+      const mergedAt = '2026-11-01T00:00:00Z';
+      const stacked = project(host, 'a'.repeat(40));
+      stacked.planning.nativePulls[3] = [
+        pull(30, head, {
+          state: 'MERGED',
+          mergeable: 'UNKNOWN',
+          baseRefName: 'factory/issue-4',
+          mergedAt,
+          mergeCommit: { oid: host.base },
+        }),
+      ];
+      const stack = (merged_at: string | null) => ({
+        number: 5,
+        base: { ref: 'main' },
+        pull_requests: [
+          { number: 30, state: merged_at ? 'closed' : 'open', merged_at, head: { sha: head } },
+        ],
+      });
+      const stackReads = async () =>
+        (await githubCalls(host)).filter(({ args }) => args.join(' ').includes('/stacks?')).length;
+      const observations = githubObservations(host.repository, () => Effect.succeed([]));
+      const landing = async () =>
+        (await Effect.runPromise(observations.read())).pullRequests.find(
+          (item) => item.number === 30
+        )?.landing;
+
+      // The stack has not delivered the layer yet, and the answer is not asked for again at once.
+      await host.save({ ...stacked, nativeLandingStacks: [stack(null)] });
+      expect(await landing()).toBeUndefined();
+      expect(await landing()).toBeUndefined();
+      expect(await stackReads()).toBe(1);
+    })
+);
+
+it('remembers that a stack delivered a merged layer', drivenAdapterIntegrationTests, () =>
+  withGithub(async (host) => {
+    const head = 'c'.repeat(40);
+    const mergedAt = '2026-11-01T00:00:00Z';
+    const stacked = project(host, 'a'.repeat(40));
+    stacked.planning.nativePulls[3] = [
+      pull(30, head, {
+        state: 'MERGED',
+        mergeable: 'UNKNOWN',
+        baseRefName: 'factory/issue-4',
+        mergedAt,
+        mergeCommit: { oid: host.base },
+      }),
+    ];
+    await host.save({
+      ...stacked,
+      nativeLandingStacks: [
+        {
+          number: 5,
+          base: { ref: 'main' },
+          pull_requests: [
+            { number: 30, state: 'closed', merged_at: mergedAt, head: { sha: head } },
+          ],
+        },
+      ],
+    });
+    const observations = githubObservations(host.repository, () => Effect.succeed([]));
+
+    for (const _ of [1, 2]) {
+      const facts = await Effect.runPromise(observations.read());
+      expect(facts.pullRequests.find((item) => item.number === 30)).toMatchObject({
+        baseBranch: 'factory/issue-4',
+        landing: { commit: host.base },
+      });
+    }
+    expect(
+      (await githubCalls(host)).filter(({ args }) => args.join(' ').includes('/stacks?'))
+    ).toHaveLength(1);
+  })
+);
+
 it(
   'readies a dependent on an open blocker pull request the factory published',
   drivenAdapterIntegrationTests,

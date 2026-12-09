@@ -21,18 +21,19 @@ export function issueEligibility(issue: IssueObservation, state: ScheduleState):
   if (!plannedForAdmission(issue.projectStatus))
     return decision('blocked', `Project status must be ${admissionProjectStatus} for admission.`);
   if (issue.evaluation)
-    return decision(
-      issue.evaluation.allowed ? 'allowed' : 'blocked',
-      issue.evaluation.allowed
-        ? ''
-        : (issue.evaluation.reason ??
-            'Current factory policy or prerequisite verification prevents admission.')
-    );
+    return issue.evaluation.allowed
+      ? decision('allowed', '')
+      : decision('blocked', blockedReason(issue.evaluation));
   if (issue.blockers.length || !issue.author)
     return decision('unknown', 'Current factory eligibility verification is unavailable.');
   return decision(
     admissible({ ...issue, author: issue.author, blockersReady: true }) ? 'allowed' : 'blocked',
     ''
+  );
+}
+function blockedReason(evaluation: NonNullable<IssueObservation['evaluation']>) {
+  return (
+    evaluation.reason ?? 'Current factory policy or prerequisite verification prevents admission.'
   );
 }
 export function relationshipEvidence(native: boolean, issue: IssueObservation, at: string | null) {

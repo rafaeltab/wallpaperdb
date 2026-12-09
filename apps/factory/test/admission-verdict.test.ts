@@ -217,6 +217,24 @@ it(
 );
 
 it(
+  'keeps a dependent blocked while the latest sync lacks the published pull request',
+  capabilityTests,
+  () => {
+    expect(
+      admissionVerdict(
+        1,
+        evidence([issue(1, { blockers: [2] }), openBlocker], [], { published: factoryRecord })
+      )
+    ).toEqual({
+      allowed: false,
+      blockersReady: false,
+      prerequisites: [],
+      reason: 'Prerequisite #2 pull request #20 is not in the latest sync.',
+    });
+  }
+);
+
+it(
   'waits for the next sync after the factory rebased the published pull request',
   capabilityTests,
   () => {

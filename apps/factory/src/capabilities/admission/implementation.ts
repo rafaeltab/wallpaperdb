@@ -92,8 +92,7 @@ function landed(blocker: number, evidence: AdmissionEvidence): Satisfaction {
 }
 
 function unmerged(blocker: number, evidence: AdmissionEvidence): Satisfaction {
-  const records = evidence.published.filter((record) => record.issue === blocker);
-  const record = new Set(records.map((item) => item.pr)).size === 1 ? records[0] : undefined;
+  const record = publishedProof(blocker, evidence);
   if (!record)
     return `Prerequisite #${blocker} is open without a pull request published by the factory.`;
   const pull = evidence.facts.pullRequests.find((item) => item.number === record.pr);
@@ -127,6 +126,12 @@ function unmerged(blocker: number, evidence: AdmissionEvidence): Satisfaction {
     branch: pull.headBranch,
     url: pull.url,
   };
+}
+
+/** The one pull request the factory published for a blocker; ambiguous records prove nothing. */
+function publishedProof(blocker: number, evidence: AdmissionEvidence) {
+  const records = evidence.published.filter((record) => record.issue === blocker);
+  return new Set(records.map((item) => item.pr)).size === 1 ? records[0] : undefined;
 }
 
 /** Whether the factory has since rebased a pull request away from the head the sync shows. */

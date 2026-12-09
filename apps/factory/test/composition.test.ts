@@ -636,10 +636,16 @@ it(
       await vi.advanceTimersByTimeAsync(1);
       expect(inventoryTicks).toEqual([inventoryDueAt]);
       // Let the real CLI call arrive while the fake clock stays at the deadline.
-      await vi.waitFor(async () => expect(await inventoryRequests()).toHaveLength(2), {
-        timeout: 10_000,
-        interval: 30,
-      });
+      const pollUntil = performance.now() + 10_000;
+      let inventories = await inventoryRequests();
+      while (inventories.length < 2 && performance.now() < pollUntil) {
+        await new Promise<void>((resolve) =>
+          // biome-ignore lint/plugin/noTestSetTimeout: polls real CLI I/O without advancing fake Date/setInterval past inventoryDueAt
+          setTimeout(resolve, 30)
+        );
+        inventories = await inventoryRequests();
+      }
+      expect(inventories).toHaveLength(2);
       expect((await githubCalls()).length).toBe(count);
     } finally {
       await running.close();

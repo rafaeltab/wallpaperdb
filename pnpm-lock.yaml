@@ -1695,12 +1695,6 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.709.0
         version: 3.958.0
-      '@fastify/swagger':
-        specifier: ^9.0.0
-        version: 9.6.1
-      '@fastify/swagger-ui':
-        specifier: ^5.0.0
-        version: 5.2.3
       '@kubiks/otel-drizzle':
         specifier: ^2.1.0
         version: 2.1.0(@opentelemetry/api@1.9.0)(drizzle-orm@0.38.4(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.16.0)(@types/react@19.2.7)(better-sqlite3@11.10.0)(pg@8.16.3)(postgres@3.4.7)(react@19.2.3))
@@ -1737,9 +1731,6 @@ importers:
       zod:
         specifier: ^3.24.1
         version: 3.25.76
-      zod-to-json-schema:
-        specifier: ^3.23.0
-        version: 3.25.1(zod@3.25.76)
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.2

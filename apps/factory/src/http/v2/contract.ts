@@ -373,7 +373,7 @@ export interface AutomaticModelDeadlineFailure {
   readonly threadId: ThreadId | null;
   readonly runId: string | null;
 }
-export type ExecutionProvider = 'codex' | 'claudeAgent';
+export type ExecutionProvider = 'codex' | 'claudeAgent' | 'antigravity';
 export interface ExecutionSettings {
   /** Absent means Codex. */
   readonly provider?: ExecutionProvider;

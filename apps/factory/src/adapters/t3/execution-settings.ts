@@ -142,18 +142,24 @@ const providerOptions = {
     mode: { id: 'fastMode', standard: false, fast: true, observed: 'fastMode' },
     reportsUltracode: true,
   },
+  antigravity: {
+    label: 'Antigravity',
+    effort: 'thought_level',
+    mode: null,
+    reportsUltracode: false,
+  },
 } as const satisfies Record<
   ExecutionProvider,
   {
     label: string;
     effort: string;
-    /** `observed` names the reported field: a service tier string or a fast-mode switch. */
+    /** `observed` names the reported field: a service tier string or a fast-mode switch. Null means the provider exposes no mode option. */
     mode: {
       id: string;
       standard: string | boolean;
       fast: string | boolean;
       observed: 'serviceTier' | 'fastMode';
-    };
+    } | null;
     reportsUltracode: boolean;
   }
 >;
@@ -176,7 +182,7 @@ async function readCatalog(
   });
   if (!providers.length)
     throw new Error(
-      'No supported T3 provider is available. Enable Codex or Claude in the T3 provider configuration.'
+      'No supported T3 provider is available. Enable Codex, Claude or Antigravity in the T3 provider configuration.'
     );
   const wanted = requested && providers.find((p) => p.id === executionProvider(requested));
   if (wanted && requested && !wanted.models.some((model) => model.id === requested.model)) {
@@ -202,15 +208,20 @@ async function readCatalog(
 function catalogModel(provider: ExecutionProvider, model: CapabilityModel) {
   const optionNames = providerOptions[provider];
   const values = (id: string) => model.options?.find((o) => o.id === id)?.values ?? [];
-  const modes = values(optionNames.mode.id);
+  const mode = optionNames.mode;
+  const modes = mode ? values(mode.id) : [];
   return {
     id: model.id,
     efforts: values(optionNames.effort).filter((v): v is string => typeof v === 'string'),
-    modes: [
-      ...(modes.includes(optionNames.mode.standard) ? ['standard' as const] : []),
-      ...(modes.includes(optionNames.mode.fast) ? ['fast' as const] : []),
-    ],
-    ...(values('ultracode').includes(true) ? { ultracode: true } : {}),
+    modes: mode
+      ? [
+          ...(modes.includes(mode.standard) ? ['standard' as const] : []),
+          ...(modes.includes(mode.fast) ? ['fast' as const] : []),
+        ]
+      : [],
+    ...(optionNames.reportsUltracode && values('ultracode').includes(true)
+      ? { ultracode: true }
+      : {}),
   };
 }
 
@@ -218,7 +229,7 @@ function launchOptions(settings: ExecutionSettings) {
   const optionNames = providerOptions[executionProvider(settings)];
   return [
     ...(settings.effort === null ? [] : [{ id: optionNames.effort, value: settings.effort }]),
-    ...(settings.mode === null
+    ...(settings.mode === null || !optionNames.mode
       ? []
       : [{ id: optionNames.mode.id, value: optionNames.mode[settings.mode] }]),
     ...(settings.ultracode == null ? [] : [{ id: 'ultracode', value: settings.ultracode }]),
@@ -332,13 +343,14 @@ export async function observeExecutionSettings(
     return typeof value === 'boolean' ? value : null;
   };
   const optionNames = providerOptions[provider];
-  const fastMode = optionNames.mode.observed === 'fastMode';
+  const mode = optionNames.mode;
+  const fastMode = mode?.observed === 'fastMode';
   return {
     provider,
     model: result.modelSelection.model,
     effort: text(optionNames.effort),
-    serviceTier: fastMode ? null : text(optionNames.mode.id),
-    ...(fastMode ? { fastMode: flag(optionNames.mode.id) } : {}),
+    serviceTier: mode && !fastMode ? text(mode.id) : null,
+    ...(fastMode ? { fastMode: flag(mode.id) } : {}),
     ...(optionNames.reportsUltracode ? { ultracode: flag('ultracode') } : {}),
     permissionLevel: result.runtimeMode,
   };

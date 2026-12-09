@@ -493,6 +493,266 @@ it(
     }
   }
 );
+const antigravityCatalog = {
+  runtimeMode: 'full-access',
+  providers: [
+    { providerInstanceId: 'codex', constraints: ['Provider instance is disabled.'], models: [] },
+    {
+      providerInstanceId: 'antigravity',
+      constraints: [],
+      runtimeModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+      models: [
+        {
+          id: 'gemini-4-neon',
+          options: [{ id: 'thought_level', values: ['low', 'medium', 'high', 'xhigh'] }],
+        },
+        { id: 'gemini-pro-orchestrator-neon' },
+      ],
+    },
+  ],
+};
+it(
+  'lists Antigravity choices in its own thought_level vocabulary when Codex is unavailable',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    try {
+      await host.save({ executionCatalog: antigravityCatalog });
+      const adapter = t3ExecutionConfiguration({
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+      });
+      expect(await Effect.runPromise(adapter.catalog())).toEqual({
+        providers: [
+          {
+            id: 'antigravity',
+            models: [
+              {
+                id: 'gemini-4-neon',
+                efforts: ['low', 'medium', 'high', 'xhigh'],
+                modes: [],
+              },
+              { id: 'gemini-pro-orchestrator-neon', efforts: [], modes: [] },
+            ],
+            permissionLevels: ['approval-required', 'auto-accept-edits', 'full-access'],
+          },
+        ],
+      });
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);
+it(
+  'launches and observes Antigravity execution through T3',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    try {
+      await host.save({ lost: false, executionCatalog: antigravityCatalog });
+      const adapter = t3Execution({
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+      });
+      const intent: Intent = {
+        id: 'antigravity',
+        issue: 744,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
+        base: host.base,
+        context: '',
+        branch: 'factory/antigravity',
+        createdAt: 100,
+        expectedStage: 'implementation',
+        execution: {
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'xhigh',
+          mode: null,
+          permissionLevel: 'full-access',
+        },
+      };
+      expect(await Effect.runPromise(adapter.launch(intent))).toEqual({
+        kind: 'submitted',
+        threadId: 'thread-live',
+      });
+      const request = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
+      expect(JSON.parse(requireFixture(request, 'request').args[2])).toMatchObject({
+        modelSelection: {
+          instanceId: 'antigravity',
+          model: 'gemini-4-neon',
+          options: [{ id: 'thought_level', value: 'xhigh' }],
+        },
+        runtimeMode: 'full-access',
+      });
+      expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
+        kind: 'found',
+        model: 'gemini-4-neon',
+        observedExecution: {
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'xhigh',
+          serviceTier: null,
+          permissionLevel: 'full-access',
+        },
+      });
+      await host.save({
+        lost: false,
+        complete: true,
+        base: host.base,
+        executionCatalog: antigravityCatalog,
+        overrides: { status: 'completed' },
+      });
+      await Effect.runPromise(
+        adapter.sendStage(intent, {
+          stage: 'babysitting',
+          index: 1,
+          ordinal: 2,
+          threadId: 'thread-live',
+          commit: host.base,
+          previousRunId: 'run-1',
+        })
+      );
+      const delivery = (await host.calls()).find((call) => call.args[1] === 't3_thread_send');
+      if (!delivery) throw new Error('Missing babysitting delivery');
+      expect(JSON.parse(delivery.args[2]).message).toContain(
+        "Antigravity model gemini-4-neon on T3 provider instance antigravity. These factory execution settings override skill model defaults. Preserve them for independent reviews: target.options = {thought_level: 'xhigh'}."
+      );
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);
+it(
+  'does not bind a Codex thread to Antigravity execution settings',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    try {
+      await host.save({ lost: false });
+      const adapter = t3Execution({
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+      });
+      const execution = {
+        model: 'gpt-6.2-sol',
+        effort: null,
+        mode: null,
+        permissionLevel: null,
+      } as const;
+      const intent: Intent = {
+        id: 'codex-thread-antigravity',
+        issue: 744,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
+        base: host.base,
+        context: '',
+        branch: 'factory/codex-thread-antigravity',
+        createdAt: 100,
+        expectedStage: 'implementation',
+        execution,
+      };
+      await Effect.runPromise(adapter.launch(intent));
+      expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({ kind: 'found' });
+      expect(
+        await Effect.runPromise(
+          adapter.observe({
+            ...intent,
+            execution: { ...execution, provider: 'antigravity' },
+          })
+        )
+      ).toEqual({ kind: 'ambiguous' });
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);
+it(
+  'resolves a requested Antigravity model through the Antigravity provider search',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    try {
+      await host.save({
+        executionCatalog: {
+          runtimeMode: 'full-access',
+          providers: [
+            {
+              providerInstanceId: 'codex',
+              constraints: [],
+              models: [{ id: 'gemini-custom', options: [] }],
+            },
+            {
+              providerInstanceId: 'antigravity',
+              constraints: [],
+              runtimeModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+              models: [],
+            },
+          ],
+        },
+        executionSearchCatalog: {
+          runtimeMode: 'full-access',
+          providers: [
+            {
+              providerInstanceId: 'antigravity',
+              constraints: [],
+              runtimeModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+              models: [
+                { id: 'gemini-custom', options: [{ id: 'thought_level', values: ['high'] }] },
+              ],
+            },
+          ],
+        },
+      });
+      const adapter = t3ExecutionConfiguration({
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+      });
+      expect(
+        await Effect.runPromise(
+          adapter.catalog({ provider: 'antigravity', model: 'gemini-custom' })
+        )
+      ).toEqual({
+        providers: [
+          {
+            id: 'codex',
+            models: [{ id: 'gemini-custom', efforts: [], modes: [] }],
+            permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
+          },
+          {
+            id: 'antigravity',
+            models: [{ id: 'gemini-custom', efforts: ['high'], modes: [] }],
+            permissionLevels: ['approval-required', 'auto-accept-edits', 'full-access'],
+          },
+        ],
+      });
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);
 it(
   'derives effort, speed and permission choices from the configured installation and its permission ceiling',
   drivenAdapterIntegrationTests,

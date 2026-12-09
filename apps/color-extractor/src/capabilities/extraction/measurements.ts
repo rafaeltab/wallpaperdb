@@ -3,7 +3,12 @@ import {
   COLOR_CUTOFFS,
   COLOR_FEATURE_NAMES,
 } from '@wallpaperdb/events/color-vocabulary';
+import { Data } from 'effect';
 import type { ColorMeasurements } from './contract.js';
+
+class InvalidPixelSampleError extends Data.TaggedError('InvalidPixelSampleError')<{
+  readonly message: string;
+}> {}
 
 type Lab = readonly [number, number, number];
 type Hsv = readonly [hue: number, saturation: number, value: number];
@@ -188,7 +193,9 @@ function measureHueLayers(
 /** Preserve the frozen hue-index and corpus-features accumulation orders. */
 export function measurePixels(rgba: Uint8Array): ColorMeasurements {
   if (rgba.length !== 128 * 128 * 4)
-    throw new Error('Expected the complete 128 by 128 RGBA sample');
+    throw new InvalidPixelSampleError({
+      message: 'Expected the complete 128 by 128 RGBA sample',
+    });
   const total = rgba.length / 4,
     colors = new Map<number, number>();
   const sums: Record<string, { area: number; qualityMass: number }> = Object.fromEntries(

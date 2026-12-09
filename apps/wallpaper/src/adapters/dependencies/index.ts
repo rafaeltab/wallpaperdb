@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { Effect, Layer, Schema, Semaphore } from 'effect';
+import { Data, Effect, Layer, Schema, Semaphore } from 'effect';
 import type { ConnectionOptions } from 'nats';
 import { Pool, type PoolClient } from 'pg';
 import { AvailabilityProbe } from '../../capabilities/availability/index.js';
@@ -17,6 +17,10 @@ export class DependencyStartupFailure extends Schema.TaggedError<DependencyStart
   'DependencyStartupFailure',
   { cause: Schema.Defect() }
 ) {}
+
+class DependencyProbeError extends Data.TaggedError('DependencyProbeError')<{
+  readonly message: string;
+}> {}
 
 /** PostgreSQL remains lazy; NATS must connect before the service accepts work. */
 export function dependencyProbeLayer(config: DependencyProbeConfig) {
@@ -181,7 +185,7 @@ function brokerWorker(options: ConnectionOptions) {
   function close() {
     if (!termination) {
       closed = true;
-      const cause = new Error('NATS probe worker closed');
+      const cause = new DependencyProbeError({ message: 'NATS probe worker closed' });
       connectionFailed(cause);
       request?.reject(cause);
       termination = worker.terminate().then(() => undefined);
@@ -196,17 +200,25 @@ function brokerWorker(options: ConnectionOptions) {
   worker.on('message', (message: unknown) => {
     if (message === 'connected') connected();
     else if (message === 'healthy') request?.resolve();
-    else fail(message instanceof Error ? message : new Error('Invalid NATS probe worker response'));
+    else
+      fail(
+        message instanceof Error
+          ? message
+          : new DependencyProbeError({ message: 'Invalid NATS probe worker response' })
+      );
   });
   worker.on('error', fail);
-  worker.once('exit', (code) => fail(new Error(`NATS probe worker exited (${code})`)));
+  worker.once('exit', (code) =>
+    fail(new DependencyProbeError({ message: `NATS probe worker exited (${code})` }))
+  );
   return {
     ready,
     get closed() {
       return closed;
     },
     inspect() {
-      if (closed) return Promise.reject(new Error('NATS probe worker is closed'));
+      if (closed)
+        return Promise.reject(new DependencyProbeError({ message: 'NATS probe worker is closed' }));
       return new Promise<void>((resolve, reject) => {
         request = { resolve, reject };
         worker.postMessage('inspect');
@@ -227,7 +239,10 @@ async function checkDatabase(pool: Pool, signal: AbortSignal): Promise<boolean> 
   const client = await new Promise<PoolClient>((resolve, reject) => {
     pool.connect((cause, acquired) => {
       if (cause) return reject(cause);
-      if (!acquired) return reject(new Error('Database checkout returned no client'));
+      if (!acquired)
+        return reject(
+          new DependencyProbeError({ message: 'Database checkout returned no client' })
+        );
       acquired.on('error', recordError);
       resolve(acquired);
     });

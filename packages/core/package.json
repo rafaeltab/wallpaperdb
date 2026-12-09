@@ -27,11 +27,6 @@
       "workspace-source": "./src/errors/index.ts",
       "import": "./dist/src/errors/index.js"
     },
-    "./telemetry": {
-      "types": "./src/telemetry/index.ts",
-      "workspace-source": "./src/telemetry/index.ts",
-      "import": "./dist/src/telemetry/index.js"
-    },
     "./config": {
       "types": "./src/config/index.ts",
       "workspace-source": "./src/config/index.ts",
@@ -85,7 +80,6 @@
     "@fastify/swagger-ui": "^5.0.0",
     "@kubiks/otel-drizzle": "^2.1.0",
     "@opensearch-project/opensearch": "^2.12.0",
-    "@opentelemetry/api": "^1.9.0",
     "@opentelemetry/auto-instrumentations-node": "^0.52.1",
     "@opentelemetry/exporter-metrics-otlp-http": "^0.56.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.56.0",
@@ -105,8 +99,6 @@
   "devDependencies": {
     "@wallpaperdb/coverage-tools": "workspace:*",
     "@biomejs/biome": "2.6.2",
-    "@opentelemetry/sdk-trace-base": "^1.29.0",
-    "@opentelemetry/sdk-trace-node": "^1.29.0",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.11.10",
     "@wallpaperdb/test-utils": "workspace:*",

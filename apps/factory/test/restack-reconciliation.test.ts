@@ -665,6 +665,64 @@ it(
 );
 
 it(
+  'launches recovery on Antigravity and keeps Antigravity settings for its focused review',
+  serviceCompositionTests,
+  async () => {
+    const execution = {
+      provider: 'antigravity' as const,
+      model: 'gemini-4-neon',
+      effort: 'high',
+      mode: null,
+      permissionLevel: 'full-access' as const,
+    };
+    const f = await persistentFixture({
+      inProcess: true,
+      conflict: true,
+      restack: { outcome: 'COMPLEX', review: true },
+    });
+    try {
+      const configuration = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+      await f.host.save({
+        ...configuration,
+        executionCatalog: {
+          runtimeMode: 'full-access',
+          providers: [
+            {
+              providerInstanceId: 'antigravity',
+              constraints: [],
+              runtimeModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+              models: [
+                {
+                  id: 'gemini-4-neon',
+                  options: [{ id: 'thought_level', values: ['high'] }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const { open } = journaledRestack(f, { readExecution: async () => execution });
+      await resolved(open());
+      expect(await resolved(open())).toMatchObject({ classification: 'COMPLEX' });
+      expect(await reviewed(open(), await workerHead(f))).toBe(true);
+      const launches = await callsTo(f, 't3_thread_launch');
+      expect(launches).toHaveLength(1);
+      expect(JSON.parse(launches[0].args[2]).modelSelection).toEqual({
+        instanceId: 'antigravity',
+        model: 'gemini-4-neon',
+        options: [{ id: 'thought_level', value: 'high' }],
+      });
+      const review = (await callsTo(f, 'send'))[0];
+      expect(review?.args[3]).toContain(
+        'Antigravity model gemini-4-neon on T3 provider instance antigravity'
+      );
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it(
   'does not adopt a recovery thread bound to a different provider',
   serviceCompositionTests,
   async () => {

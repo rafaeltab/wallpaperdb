@@ -668,6 +668,79 @@ it(
     )
 );
 
+it(
+  'saves Antigravity execution controls through HTTP and launches the worker on Antigravity',
+  serviceCompositionTests,
+  () =>
+    composed(
+      async ({ running, host, reopen }) => {
+        const execution = {
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'xhigh',
+          mode: null,
+          permissionLevel: 'auto-accept-edits',
+        };
+        const command = {
+          ...(await action(running, 'configure')),
+          commandId: '00000000-0000-4000-8000-000000000077',
+          kind: 'configure',
+          payload: {
+            paused: false,
+            concurrency: { kind: 'limited', maximum: 1 },
+            admissionAllowance: { kind: 'limited', maximum: 1 },
+            execution,
+          },
+        };
+        expect(
+          (await running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: command }))
+            .statusCode
+        ).toBe(202);
+        await receipt(running, command.commandId);
+        const restarted = await reopen();
+        await vi.waitFor(
+          async () => {
+            const board = (await restarted.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+            expect(board.meta.factory.execution).toEqual(execution);
+          },
+          { timeout: 10000, interval: 40 }
+        );
+        await start(restarted);
+        const worker = (await host.calls())
+          .filter((c) => c.args[1] === 't3_thread_launch')
+          .map((c) => JSON.parse(c.args[2]))
+          .find((r) => r.workspaceStrategy);
+        expect(worker).toMatchObject({
+          modelSelection: {
+            instanceId: 'antigravity',
+            model: 'gemini-4-neon',
+            options: [{ id: 'thought_level', value: 'xhigh' }],
+          },
+          runtimeMode: 'auto-accept-edits',
+        });
+      },
+      {
+        executionCatalog: {
+          runtimeMode: 'full-access',
+          providers: [
+            {
+              providerInstanceId: 'antigravity',
+              constraints: [],
+              runtimeModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+              models: [
+                {
+                  id: 'gemini-4-neon',
+                  options: [{ id: 'thought_level', values: ['low', 'medium', 'high', 'xhigh'] }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { paused: true }
+    )
+);
+
 it.each(['missing receipt', 'dirty checkout', 'mismatched receipt commit'])(
   'requires attention and releases capacity when implementation ends without success: %s',
   serviceCompositionTests,

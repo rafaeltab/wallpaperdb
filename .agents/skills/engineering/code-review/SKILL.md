@@ -85,6 +85,11 @@ Use the applicability decisions from step 1. Spawn one sub-agent per axis requir
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
+**Include in both sub-agent prompts** (applying the [minimal-comments policy](../../../../docs/coding-standards/project-organization.md#documentation) and [port-contract guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions)):
+
+- **Comments and docs**: Request new code comments, JSDoc, or documentation only when required by the originating issue/spec or needed for a genuinely non-obvious invariant that types and tests cannot express. When an existing comment or doc line is wrong, stale, or contradictory, recommend deleting it rather than expanding prose unless the doc is spec-required or operationally necessary (still flag genuinely false or misleading spec-required operational docs). Treat comment or prose wording polish as non-blocking and skip it.
+- **Port contracts**: Verify observable port guarantees through TypeScript types and shared port-contract tests—flag real behavioral parity gaps between capabilities, controlled test adapters, and production adapters, not missing JSDoc or prose comments on a port interface.
+
 ### 5. Aggregate
 
 Report both axes under `## Standards` and `## Spec` headings. For a newly reviewed axis, present its report verbatim or lightly cleaned. For a skipped axis, identify the retained result, actual reviewed comparison, and applicability assessment for the current comparison; summarize its outcome without claiming a new review. Mark a missing-spec axis as skipped. Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).

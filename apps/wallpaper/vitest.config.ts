@@ -1,7 +1,8 @@
 import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
+import type { ViteUserConfig } from 'vitest/config';
 
 // Package scripts select unit and integration tests by TESTING_GLOSSARY.md tags.
-export default defineNativeConfig({
+export const configuration = {
   test: {
     name: 'wallpaper',
     globals: true,
@@ -21,4 +22,6 @@ export default defineNativeConfig({
       reportsDirectory: './coverage/all',
     },
   },
-});
+} satisfies ViteUserConfig;
+
+export default defineNativeConfig(configuration);

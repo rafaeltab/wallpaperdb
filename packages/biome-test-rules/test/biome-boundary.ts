@@ -30,10 +30,15 @@ export async function loadRules() {
 		"../src/capability-messages.ts",
 		import.meta.url,
 	);
+	const noTypeAssertion = new URL(
+		"../src/no-type-assertion.ts",
+		import.meta.url,
+	);
 	const rules = new Set([
 		nativeConfig.href,
 		coverageBranches.href,
 		capabilityMessages.href,
+		noTypeAssertion.href,
 	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
@@ -50,6 +55,7 @@ export async function loadRules() {
 			...(await import("../src/native-vitest-config.ts")),
 			...(await import("../src/coverage-branches.ts")),
 			...(await import("../src/capability-messages.ts")),
+			...(await import("../src/no-type-assertion.ts")),
 		};
 	} finally {
 		hook.deregister();

@@ -1,0 +1,9 @@
+{
+	"entries": [
+		{ "path": ".agents/skills/engineering" },
+		{ "path": ".agents/skills/in-progress" },
+		{ "path": ".agents/skills/misc" },
+		{ "path": ".agents/skills/productivity" },
+		{ "path": ".agents/skills/wallpaperdb" }
+	]
+}

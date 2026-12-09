@@ -3,6 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import {
+	checkSharedPackageImport,
+	files,
+	importPaths,
+	isInsideDirectory,
+	type SharedPackageSpec,
+	validateCapabilityPackageExports,
+} from "./lib/architecture-exports.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 if (process.argv.length !== 3) {
@@ -29,27 +37,7 @@ const config = JSON.parse(
 const errors = [];
 const capabilityNames: Set<string> = new Set();
 
-function isDeclaredPackageExport(
-	exportsField: unknown,
-	pkgName: string,
-	specifier: string,
-): boolean {
-	const subpath =
-		specifier === pkgName ? "." : `./${specifier.slice(pkgName.length + 1)}`;
-	if (typeof exportsField === "string") return subpath === ".";
-	if (
-		exportsField &&
-		typeof exportsField === "object" &&
-		!Array.isArray(exportsField)
-	) {
-		return Object.hasOwn(exportsField, subpath);
-	}
-	return false;
-}
-
-let capabilitiesPackageInfo:
-	| { name: string; directory: string; exports: unknown }
-	| undefined;
+let capabilitiesPackageInfo: SharedPackageSpec | undefined;
 if (config.capabilitiesPackage !== undefined) {
 	if (isSharedPackage) {
 		errors.push(
@@ -138,22 +126,16 @@ if (!fs.existsSync(capabilitiesRoot)) {
 			);
 		}
 	}
+	if (isSharedPackage) {
+		errors.push(
+			...validateCapabilityPackageExports(applicationName, packageJson.exports),
+		);
+	}
 }
 if (config.capabilities !== undefined)
 	errors.push(
 		`${applicationName}: remove the capabilities list; src/capabilities defines capability ownership`,
 	);
-
-function files(directory: string): string[] {
-	return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-		const filename = path.join(directory, entry.name);
-		return entry.isDirectory()
-			? files(filename)
-			: /\.m?ts$/.test(filename)
-				? [filename]
-				: [];
-	});
-}
 
 function capability(filename: string) {
 	const relative = path.relative(capabilitiesRoot, filename);
@@ -171,30 +153,6 @@ function publicModule(filename: string) {
 	);
 }
 
-function importPaths(source: import("typescript").SourceFile) {
-	const imports: { specifier: string; node: import("typescript").Node }[] = [];
-	function visit(node: import("typescript").Node) {
-		if (
-			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-			node.moduleSpecifier &&
-			ts.isStringLiteral(node.moduleSpecifier)
-		) {
-			imports.push({ specifier: node.moduleSpecifier.text, node });
-		}
-		if (
-			ts.isCallExpression(node) &&
-			node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-			node.arguments[0] &&
-			ts.isStringLiteral(node.arguments[0])
-		) {
-			imports.push({ specifier: node.arguments[0].text, node });
-		}
-		ts.forEachChild(node, visit);
-	}
-	visit(source);
-	return imports;
-}
-
 const sourceFiles = files(src);
 const testDir = path.join(application, "test");
 const testFiles = fs.existsSync(testDir) ? files(testDir) : [];
@@ -209,7 +167,7 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 		true,
 	);
 	const owner = capability(filename);
-	for (const { specifier, node } of importPaths(source)) {
+	for (const { specifier, node } of importPaths(ts, source)) {
 		const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
 		const location = `${path.relative(repo, filename)}:${line}`;
 		const resolved = ts.resolveModuleName(
@@ -223,30 +181,14 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 				`${location}: ${applicationName} uses Effect service layers; remove ${specifier}`,
 			);
 		if (capabilitiesPackageInfo) {
-			const relativeTarget = specifier.startsWith(".")
-				? path.resolve(path.dirname(filename), specifier)
-				: undefined;
-			if (
-				relativeTarget?.startsWith(
-					`${capabilitiesPackageInfo.directory}${path.sep}`,
-				)
-			) {
-				errors.push(
-					`${location}: import ${capabilitiesPackageInfo.name} through its declared package exports, not relative paths`,
-				);
-			} else if (
-				(specifier === capabilitiesPackageInfo.name ||
-					specifier.startsWith(`${capabilitiesPackageInfo.name}/`)) &&
-				!isDeclaredPackageExport(
-					capabilitiesPackageInfo.exports,
-					capabilitiesPackageInfo.name,
-					specifier,
-				)
-			) {
-				errors.push(
-					`${location}: import ${capabilitiesPackageInfo.name} through its declared package exports (undeclared subpath ${specifier})`,
-				);
-			}
+			const violation = checkSharedPackageImport(
+				filename,
+				specifier,
+				capabilitiesPackageInfo,
+				location,
+				"application",
+			);
+			if (violation) errors.push(violation);
 		}
 		if (
 			owner &&
@@ -312,55 +254,43 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 	}
 }
 
-// Package exports cannot prevent relative imports that bypass the application package.
+// Package exports cannot prevent relative imports that bypass a deployable application.
 // Verify maintained code in other workspaces does not reach into this deployable application.
-for (const group of ["apps", "packages"]) {
-	for (const entry of fs.readdirSync(path.join(repo, group), {
-		withFileTypes: true,
-	})) {
-		if (!entry.isDirectory()) continue;
-		const workspace = path.join(repo, group, entry.name);
-		if (workspace === application) continue;
-		for (const directoryName of ["src", "test", "scripts"]) {
-			const directory = path.join(workspace, directoryName);
-			if (!fs.existsSync(directory)) continue;
-			for (const filename of files(directory)) {
-				const source = ts.createSourceFile(
-					filename,
-					fs.readFileSync(filename, "utf8"),
-					ts.ScriptTarget.Latest,
-					true,
-				);
-				for (const { specifier } of importPaths(source)) {
-					const target = specifier.startsWith(".")
-						? path.resolve(path.dirname(filename), specifier)
-						: undefined;
-					if (isSharedPackage) {
-						if (target?.startsWith(`${application}${path.sep}`)) {
-							errors.push(
-								`${path.relative(repo, filename)}: another workspace must import ${packageName} through its declared package exports, not relative paths`,
-							);
-						} else if (
-							(specifier === packageName ||
-								specifier.startsWith(`${packageName}/`)) &&
-							!isDeclaredPackageExport(
-								packageJson.exports,
-								packageName,
-								specifier,
-							)
+// Cross-workspace checks for shared capability packages run in scripts/check-architecture-workspaces.ts
+// so package-level lint:architecture remains cache-isolated.
+if (!isSharedPackage) {
+	for (const group of ["apps", "packages"]) {
+		const groupDir = path.join(repo, group);
+		if (!fs.existsSync(groupDir)) continue;
+		for (const entry of fs.readdirSync(groupDir, {
+			withFileTypes: true,
+		})) {
+			if (!entry.isDirectory()) continue;
+			const workspace = path.join(groupDir, entry.name);
+			if (workspace === application) continue;
+			for (const directoryName of ["src", "test", "scripts"]) {
+				const directory = path.join(workspace, directoryName);
+				if (!fs.existsSync(directory)) continue;
+				for (const filename of files(directory)) {
+					const source = ts.createSourceFile(
+						filename,
+						fs.readFileSync(filename, "utf8"),
+						ts.ScriptTarget.Latest,
+						true,
+					);
+					for (const { specifier } of importPaths(ts, source)) {
+						const target = specifier.startsWith(".")
+							? path.resolve(path.dirname(filename), specifier)
+							: undefined;
+						if (
+							specifier === packageName ||
+							specifier.startsWith(`${packageName}/`) ||
+							isInsideDirectory(target, application)
 						) {
 							errors.push(
-								`${path.relative(repo, filename)}: import ${packageName} through its declared package exports (undeclared subpath ${specifier})`,
+								`${path.relative(repo, filename)}: another workspace must communicate with the ${applicationName} through its external contracts`,
 							);
 						}
-					} else if (
-						specifier === packageName ||
-						specifier.startsWith(`${packageName}/`) ||
-						target?.startsWith(`${application}${path.sep}`)
-					) {
-						errors.push(
-							`${path.relative(repo, filename)}: another workspace must communicate with the ${applicationName} through its external contracts`,
-						);
 					}
 				}
 			}

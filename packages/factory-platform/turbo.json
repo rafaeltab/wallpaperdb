@@ -1,0 +1,16 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "lint": {
+      "dependsOn": ["^build", "//#lint"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
+    },
+    "test:integration": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/integration/**"]
+    }
+  }
+}

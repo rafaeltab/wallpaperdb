@@ -1,0 +1,54 @@
+{
+  "name": "@wallpaperdb/factory-platform",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared SQLite durability platform, Drizzle schema and migrations, process runner, cycle lock, and record schemas for Factory",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./drizzle": "./drizzle/meta/_journal.json"
+  },
+  "files": [
+    "dist",
+    "drizzle"
+  ],
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "db:generate": "drizzle-kit generate",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wallpaperdb/factory-capabilities": "workspace:*",
+    "@wallpaperdb/factory-http-contract": "workspace:*",
+    "better-sqlite3": "^11.10.0",
+    "drizzle-orm": "0.38.4",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.10.2",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "drizzle-kit": "0.30.6",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

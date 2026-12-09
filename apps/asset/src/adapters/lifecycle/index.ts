@@ -5,9 +5,6 @@ import { and, asc, eq, inArray, lte, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
-class LifecyclePersistenceError extends Data.TaggedError('LifecyclePersistenceError')<{
-  readonly message: string;
-}> {}
 import {
   LifecycleFailure,
   LifecycleStore,
@@ -29,6 +26,10 @@ import {
   assetDeletions,
   sourceCleanup,
 } from '../../db/schema.js';
+
+class LifecyclePersistenceError extends Data.TaggedError('LifecyclePersistenceError')<{
+  readonly message: string;
+}> {}
 
 interface PostgresOptions {
   readonly databaseUrl: string;

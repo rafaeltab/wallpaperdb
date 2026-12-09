@@ -9,9 +9,6 @@ import {
 } from '@aws-sdk/client-s3';
 import { Context, Data, Effect, Layer } from 'effect';
 import { z } from 'zod';
-class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
-  readonly message: string;
-}> {}
 import { CleanupBytes, CleanupFailure } from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../cleanup/index.js';
 import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
@@ -24,6 +21,10 @@ import {
   type MandatoryInspectionPort,
   resolveSourceOperations,
 } from '../../capabilities/sources/index.js';
+
+class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
+  readonly message: string;
+}> {}
 const factsSchema = z.object({
   model: z.string(),
   mimeType: z.string(),

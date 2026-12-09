@@ -27,9 +27,9 @@ const candidate: typeof computeItemDependencyLinks | undefined =
     : undefined;
 const candidates: [string, typeof computeItemDependencyLinks][] = [
   ['current', computeItemDependencyLinks],
-  ...(baseline ? [['baseline', baseline] as [string, typeof computeItemDependencyLinks]] : []),
-  ...(candidate ? [['candidate', candidate] as [string, typeof computeItemDependencyLinks]] : []),
 ];
+if (baseline) candidates.push(['baseline', baseline]);
+if (candidate) candidates.push(['candidate', candidate]);
 if (process.argv.includes('--record')) {
   writeFileSync(
     goldenPath,

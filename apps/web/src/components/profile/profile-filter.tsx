@@ -80,11 +80,17 @@ export function ProfileFilter({ profileId, onChange, collapsed = false }: Profil
     const timeout = window.setTimeout(() => setDebouncedQuery(query), 250);
     return () => window.clearTimeout(timeout);
   }, [query]);
-  const results = useInfiniteQuery({
+  const results = useInfiniteQuery<
+    ProfileSearchPage,
+    Error,
+    InfiniteData<ProfileSearchPage>,
+    string[],
+    string | null
+  >({
     ...graphqlQueryOptions,
     queryKey: ['profile-search', debouncedQuery],
     queryFn: ({ pageParam }) => searchProfiles(debouncedQuery, pageParam),
-    initialPageParam: null as string | null,
+    initialPageParam: null,
     getNextPageParam: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
     enabled: Boolean(debouncedQuery),
   });

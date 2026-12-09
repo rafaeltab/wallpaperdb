@@ -74,10 +74,14 @@ export function getDefaultSpan(item: GridItem): ItemSpan {
  * Calculate the span for an expanded item.
  * Expanded items double their span in both dimensions.
  */
+function clampSpan(value: number): ItemSpan['cols'] {
+  return value >= 2 ? 2 : 1;
+}
+
 export function getExpandedSpan(baseSpan: ItemSpan): ItemSpan {
   return {
-    cols: Math.min(baseSpan.cols * 2, 2) as ItemSpan['cols'],
-    rows: Math.min(baseSpan.rows * 2, 2) as ItemSpan['rows'],
+    cols: clampSpan(baseSpan.cols * 2),
+    rows: clampSpan(baseSpan.rows * 2),
   };
 }
 

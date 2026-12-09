@@ -333,17 +333,14 @@ async function userApiError(response: Response): Promise<UserApiError> {
   let message = `User API request failed with status ${response.status}`;
   const details: { type?: string; nextHandleChangeAt?: string } = {};
   try {
-    const body = (await response.json()) as {
-      detail?: unknown;
-      message?: unknown;
-      type?: unknown;
-      nextHandleChangeAt?: unknown;
-    };
-    if (typeof body.detail === 'string') message = body.detail;
-    else if (typeof body.message === 'string') message = body.message;
-    if (typeof body.type === 'string') details.type = body.type;
-    if (typeof body.nextHandleChangeAt === 'string')
-      details.nextHandleChangeAt = body.nextHandleChangeAt;
+    const body: unknown = await response.json();
+    if (isResponseObject(body)) {
+      if (typeof body.detail === 'string') message = body.detail;
+      else if (typeof body.message === 'string') message = body.message;
+      if (typeof body.type === 'string') details.type = body.type;
+      if (typeof body.nextHandleChangeAt === 'string')
+        details.nextHandleChangeAt = body.nextHandleChangeAt;
+    }
   } catch {
     // Preserve the status-based message for non-JSON responses.
   }

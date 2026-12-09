@@ -62,7 +62,7 @@ export function createCanvasProjection() {
   }
   return (board: Board): CanvasData => {
     const metadata: CanvasData['metadata'] = {};
-    const meta = (entity: ReturnType<typeof subject>, issue?: Issue) =>
+    const meta = (entity: ReturnType<typeof subject> | undefined, issue?: Issue) =>
       canvasMetadata(board, entity, issue);
     const { parentIssues, parentIds, parentOf } = projectParentContexts(
       board,
@@ -78,7 +78,7 @@ export function createCanvasProjection() {
 
 function canvasMetadata(
   board: Board,
-  entity: ReturnType<typeof subject>,
+  entity: ReturnType<typeof subject> | undefined,
   issue: Issue | undefined
 ): CanvasMetadata {
   const fields = issue?.project.state === 'known' ? issue.project.value : undefined;
@@ -295,7 +295,7 @@ function workCard(
     prUrl: prMetadata?.url,
     draft: prMetadata?.draft,
     issueNumbers: associated.flatMap((key) => {
-      const issue = board.entities.issues[key as keyof Board['entities']['issues']];
+      const issue = findIssue(board, key);
       return issue
         ? [
             {
@@ -309,10 +309,17 @@ function workCard(
   };
 }
 
+function findIssue(board: Board, key: string): Issue | undefined {
+  for (const [id, issue] of Object.entries(board.entities.issues)) {
+    if (id === key) return issue;
+  }
+  return undefined;
+}
+
 function projectParentContexts(
   board: Board,
   identity: (key: string) => number,
-  meta: (entity: ReturnType<typeof subject>, issue?: Issue) => CanvasMetadata,
+  meta: (entity: ReturnType<typeof subject> | undefined, issue?: Issue) => CanvasMetadata,
   metadata: CanvasData['metadata']
 ) {
   const parentIssues = new Map<string, string>();
@@ -322,7 +329,7 @@ function projectParentContexts(
 
   const parentIds = [...new Set(parentIssues.values())].map((key) => {
     const id = identity(key);
-    const issue = board.entities.issues[key as keyof Board['entities']['issues']];
+    const issue = findIssue(board, key);
     metadata[id] = meta(issue, issue);
     return id;
   });

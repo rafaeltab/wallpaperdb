@@ -456,10 +456,9 @@ export function Canvas({
       onFocus: () => setHovered({ id, instance }),
       onBlur: () => setHovered((current) => (current?.instance === instance ? undefined : current)),
       onClick: (e: React.MouseEvent) => {
-        if (!(e.target as Element).closest('a,button')) {
-          const key = (e.target as Element)
-            .closest('[data-expand-title]')
-            ?.getAttribute('data-expand-title');
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target?.closest('a,button')) {
+          const key = target?.closest('[data-expand-title]')?.getAttribute('data-expand-title');
           if (key && titleMode === 'expand')
             setExpandedNames((current) => {
               const next = new Set(current);
@@ -611,7 +610,9 @@ export function Canvas({
         ref={motionRoot}
         className={`cc-app cc-titles-${titleMode} cc-highlight-${highlightStyle}`}
         style={{ '--cc-label-column': `${data.labelColumn}px` } as React.CSSProperties}
-        onPointerMove={(event) => tooltip.current?.show(event.target as Element)}
+        onPointerMove={(event) => {
+          if (event.target instanceof Element) tooltip.current?.show(event.target);
+        }}
         onPointerLeave={() => {
           hideTooltip();
           setHoverName(undefined);
@@ -619,8 +620,11 @@ export function Canvas({
         onClick={(e) => {
           if (
             !suppressCanvasClick.current &&
-            !(e.target as Element).closest(
-              '.cc-item,.cc-parent-head,.cc-selection,button,a,input,select,textarea,.cc-minimap'
+            !(
+              e.target instanceof Element &&
+              e.target.closest(
+                '.cc-item,.cc-parent-head,.cc-selection,button,a,input,select,textarea,.cc-minimap'
+              )
             )
           ) {
             setAttentionOnly(false);
@@ -799,14 +803,12 @@ export function Canvas({
               key={panel.key}
               className={`cc-pr-panel ${panel.stacked ? 'cc-stacked' : 'cc-independent'} ${panel.collapsed ? 'cc-collapsed' : ''}`}
               data-stack={panel.key}
-              style={
-                {
-                  left: panel.x,
-                  top: panel.y,
-                  width: panel.width,
-                  height: panel.height,
-                } as CSSProperties
-              }
+              style={{
+                left: panel.x,
+                top: panel.y,
+                width: panel.width,
+                height: panel.height,
+              }}
             >
               <div className="cc-panel-title">
                 <button

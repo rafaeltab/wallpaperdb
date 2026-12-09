@@ -1078,13 +1078,19 @@ function formatCheckFixture(t: TestContext & object) {
 
 function runFixtureTurbo(directory: string, ...args: string[]) {
 	const binDir = join(process.cwd(), "node_modules/.bin");
+	const fixtureEnv: NodeJS.ProcessEnv = {
+		...env,
+		PATH: `${binDir}:${env.PATH ?? ""}`,
+	};
+	for (const key of Object.keys(fixtureEnv)) {
+		if (key.startsWith("TURBO_")) {
+			delete fixtureEnv[key];
+		}
+	}
 	return spawnSync(join(binDir, "turbo"), args, {
 		cwd: directory,
 		encoding: "utf8",
-		env: {
-			...env,
-			PATH: `${binDir}:${env.PATH ?? ""}`,
-		},
+		env: fixtureEnv,
 	});
 }
 
@@ -1114,16 +1120,26 @@ test(
 			}>;
 		};
 
-		const rootTasks = plan("root");
-		const rootFormatCheck = rootTasks.find(
-			(task) => task.taskId === "//#format:check",
-		);
-		const rootFormat = rootTasks.find((task) => task.taskId === "//#format");
-		assert.ok(rootFormatCheck, "root must plan //#format:check");
-		assert.ok(rootFormat, "root must plan //#format");
-		expect(rootFormatCheck.resolvedTaskDefinition.cache).toBe(true);
-		expect(rootFormatCheck.resolvedTaskDefinition.outputs).toStrictEqual([]);
-		expect(rootFormatCheck.dependencies).toStrictEqual([]);
+		const expectFormatPair = (workspace: string) => {
+			const packageName =
+				workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
+			const tasks = plan(workspace);
+			const formatCheck = tasks.find(
+				(task) => task.taskId === `${packageName}#format:check`,
+			);
+			const format = tasks.find(
+				(task) => task.taskId === `${packageName}#format`,
+			);
+			assert.ok(formatCheck, `${workspace} must plan format:check`);
+			assert.ok(format, `${workspace} must plan format`);
+			expect(formatCheck.resolvedTaskDefinition.cache).toBe(true);
+			expect(formatCheck.resolvedTaskDefinition.outputs).toStrictEqual([]);
+			expect(formatCheck.dependencies).toStrictEqual([]);
+			expect(format.resolvedTaskDefinition.cache).toBe(false);
+			return formatCheck;
+		};
+
+		const rootFormatCheck = expectFormatPair("root");
 		for (const input of [
 			"biome.json",
 			"package.json",
@@ -1143,30 +1159,17 @@ test(
 			),
 			"test/integration/*.ts must invalidate //#format:check",
 		).toBeTruthy();
-		expect(rootFormat.resolvedTaskDefinition.cache).toBe(false);
 
 		for (const [workspace, rootBiomeInput] of [
 			["web", "../../biome.json"],
 			["istanbul-lib-coverage", "../../biome.json"],
 			["scripts", "../biome.json"],
 		] as const) {
-			const tasks = plan(workspace);
-			const formatCheck = tasks.find(
-				(task) => task.taskId === `@wallpaperdb/${workspace}#format:check`,
-			);
-			const format = tasks.find(
-				(task) => task.taskId === `@wallpaperdb/${workspace}#format`,
-			);
-			assert.ok(formatCheck, `${workspace} must plan format:check`);
-			assert.ok(format, `${workspace} must plan format`);
-			expect(formatCheck.resolvedTaskDefinition.cache).toBe(true);
-			expect(formatCheck.resolvedTaskDefinition.outputs).toStrictEqual([]);
-			expect(formatCheck.dependencies).toStrictEqual([]);
+			const formatCheck = expectFormatPair(workspace);
 			expect(
 				Object.hasOwn(formatCheck.inputs, rootBiomeInput),
 				`root biome.json (${rootBiomeInput}) must invalidate ${workspace}#format:check`,
 			).toBeTruthy();
-			expect(format.resolvedTaskDefinition.cache).toBe(false);
 		}
 	},
 );
@@ -1249,11 +1252,12 @@ test(
 		expect(second.stdout).toContain("3 cached, 3 total");
 
 		const alphaFile = join(directory, "packages/alpha/src/index.ts");
+		const originalAlpha = readFileSync(alphaFile, "utf8");
 		writeFileSync(alphaFile, 'export const alpha="misformatted"\n');
 		const failed = runFixtureTurbo(directory, "run", "format:check");
 		expect(failed.status, failed.stdout + failed.stderr).not.toBe(0);
 
-		writeFileSync(alphaFile, 'export const alpha = "alpha";\n');
+		writeFileSync(alphaFile, originalAlpha);
 		const restored = runFixtureTurbo(directory, "run", "format:check");
 		expect(restored.status, restored.stdout + restored.stderr).toBe(0);
 		expect(restored.stdout).toContain("3 cached, 3 total");

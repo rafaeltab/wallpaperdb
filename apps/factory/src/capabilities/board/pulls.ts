@@ -8,6 +8,7 @@ import type {
   ReviewSummary,
 } from './model.js';
 import { entity, pullId, unknown } from './values.js';
+import * as messages from './messages.js';
 type ItemFact = ReturnType<ProjectionContext['itemFact']>;
 type CheckRuns = NonNullable<PullObservation['checkRuns']>;
 type PullFact = NonNullable<ProjectionContext['facts']>['pullRequests'][number];
@@ -30,10 +31,10 @@ function unverifiedReadiness(state: PullFact['state']): Readiness {
     state: 'not-ready',
     reasons: [
       state === 'MERGED'
-        ? reason('merged', 'Merged without factory verification.')
+        ? reason('merged', messages.mergedWithoutFactoryVerification)
         : state === 'CLOSED'
-          ? reason('closed', 'Closed without merging.')
-          : reason('unverified', 'Factory has not verified this comparison.'),
+          ? reason('closed', messages.closedWithoutMerging)
+          : reason('unverified', messages.comparisonNotVerifiedByFactory),
     ],
     sourceIds: [local, gh],
   };
@@ -80,7 +81,7 @@ function pullMetadata(
 ): PullRequest['metadata'] {
   const { title, draft, updatedAt, labelDetails } = pull;
   if (title === undefined || draft === undefined || !updatedAt || !labelDetails)
-    return unknown(gh, 'Refresh rich PR metadata.');
+    return unknown(gh, messages.refreshRichPullMetadata);
   return fact({
     title,
     url: pull.url,
@@ -110,7 +111,7 @@ function pullChecks(
   managed: boolean
 ): PullRequest['checks'] {
   const runs = pull.checkRuns;
-  if (!runs) return unknown(gh, 'Individual checks not observed.');
+  if (!runs) return unknown(gh, messages.individualChecksNotObserved);
   return fact({
     comparison,
     state: checkStatus(pull, runs, ignored, managed),
@@ -133,7 +134,7 @@ function pullReviews(
   comparison: EvidenceComparison,
   addUser: ProjectionContext['addUser']
 ): PullRequest['reviews'] {
-  if (!pull.reviewers) return unknown(gh, 'Reviewers not observed.');
+  if (!pull.reviewers) return unknown(gh, messages.reviewersNotObserved);
   return fact({
     comparison,
     state: reviewDecision(pull, pull.reviewers),

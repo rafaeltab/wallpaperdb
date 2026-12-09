@@ -2,6 +2,7 @@ import { holdsSlot } from '../plan/index.js';
 import { type Control, executionInProgress, type Status } from '../job/index.js';
 import { type ProjectionContext, gh, local, t3 } from './context.js';
 import { entity, jobId, known, pullId, threadId, timestamp, unknown } from './values.js';
+import * as messages from './messages.js';
 
 type Job = Extract<Status, { kind: 'job' }>;
 type Execution = Extract<Job['execution'], { kind: 'found' | 'unverified' }>;
@@ -146,7 +147,7 @@ function bindThread(
   const prior = tables.threads[owningThreadId];
   tables.threads[owningThreadId] = entity({
     id: owningThreadId,
-    metadata: prior?.metadata ?? unknown(t3, 'Owning thread metadata unavailable.'),
+    metadata: prior?.metadata ?? unknown(t3, messages.owningThreadMetadataUnavailable),
     association: {
       state: 'confirmed' as const,
       issueIds: [issueId],
@@ -203,8 +204,7 @@ function executionFact(
   unavailable: boolean,
   observedAt: string
 ): BoardJob['execution'] {
-  if (!execution || unavailable)
-    return unknown(local, 'Owning execution not observed. Do not relaunch.');
+  if (!execution || unavailable) return unknown(local, messages.owningExecutionNotObserved);
   const state = executionState(execution) ?? 'unknown';
   return known(
     {

@@ -2,6 +2,7 @@ import { executionInProgress } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import { jobObservationFailed } from './job-activity.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
+import * as messages from './messages.js';
 
 const categories: readonly ActivityCategory[] = [
   'implementing',
@@ -18,7 +19,7 @@ export function managedCoverage(input: ScheduleSnapshot, items: FactoryActivity[
   const admissions = admissionCoverage(input, items);
   const complete = admissions.complete && claimsCovered(input);
   const uncertainty: string[] = [];
-  if (!complete) uncertainty.push('Managed execution or wait coverage is incomplete.');
+  if (!complete) uncertainty.push(messages.managedCoverageIncomplete);
   // Stopped work awaiting reconciliation is a known state, reported apart from coverage.
   const unresolved = [...new Set(admissions.unresolved)].sort((a, b) => a - b);
   return { complete, categories, uncertainty, unresolved };

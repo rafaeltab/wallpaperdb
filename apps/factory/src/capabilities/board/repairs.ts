@@ -1,14 +1,15 @@
 import { type Delivery, executionInProgress, type Stage, type Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
+import * as messages from './messages.js';
 
 type Job = Extract<Status, { kind: 'job' }>;
 
 // Only CI-repair-origin delivery is instrumented here, not general delivery categories.
 const responsibility: Partial<Record<Stage, { category: ActivityCategory; reason: string }>> = {
-  implementation: { category: 'implementing', reason: 'Repairing managed CI failures' },
-  babysitting: { category: 'implementing', reason: 'Repairing managed CI failures' },
-  publication: { category: 'publishing', reason: 'Publishing CI repairs' },
+  implementation: { category: 'implementing', reason: messages.repairingManagedCiFailures },
+  babysitting: { category: 'implementing', reason: messages.repairingManagedCiFailures },
+  publication: { category: 'publishing', reason: messages.publishingCiRepairs },
 };
 export function managedRepairs(input: ScheduleSnapshot): FactoryActivity['items'][number][] {
   return input.jobs.flatMap((job) => {

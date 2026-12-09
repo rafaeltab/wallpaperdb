@@ -1,5 +1,6 @@
 import type { IssueSearch, BoardFailure, BoardSnapshot } from './model.js';
 import { failure, version } from './values.js';
+import * as messages from './messages.js';
 
 type SearchPage = { generation: string; query: string; offset: number };
 
@@ -25,12 +26,9 @@ export function issueSearch(read: () => BoardSnapshot) {
     });
     const page = token ? pages.get(token) : undefined;
     if (token && (!page || page.generation !== generation))
-      return failure(
-        'search-expired',
-        'The search index changed or the page expired. Restart the search.'
-      );
+      return failure('search-expired', messages.searchIndexChangedOrExpired);
     if (page && page.query !== normalized)
-      return failure('invalid-input', 'Search query does not match the page token.');
+      return failure('invalid-input', messages.searchQueryMismatch);
     const matches = Object.values(snapshot.entities.issues)
       .filter((i) =>
         `${i.number} ${i.metadata.state === 'known' ? i.metadata.value.title : ''}`

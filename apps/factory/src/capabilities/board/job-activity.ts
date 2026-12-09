@@ -2,6 +2,7 @@ import { type Control, type Delivery, executionInProgress, type Status } from '.
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { FactoryActivity } from './model.js';
 import { timestamp } from './values.js';
+import * as messages from './messages.js';
 
 type Job = Extract<Status, { kind: 'job' }>;
 type Item = FactoryActivity['items'][number];
@@ -44,8 +45,8 @@ function implementationItem(job: RunningJob): Item {
     startedAt: timestamp(execution.run?.startedAt),
     reason:
       delivery.activity === 'repairing' || delivery.stage === 'babysitting'
-        ? 'Repairing managed code'
-        : 'Implementing admitted issue',
+        ? messages.repairingManagedCode
+        : messages.implementingAdmittedIssue,
   };
 }
 
@@ -102,8 +103,8 @@ export function appendPublicationActivities(input: ScheduleSnapshot, items: Item
         job.publicationStartedAt === undefined ? null : timestamp(job.publicationStartedAt),
       reason:
         delivery.activity === 'repairing'
-          ? 'Publishing reviewed repair'
-          : 'Publishing reviewed issue changes',
+          ? messages.publishingReviewedRepair
+          : messages.publishingReviewedIssueChanges,
     });
   }
 }

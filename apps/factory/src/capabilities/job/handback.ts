@@ -10,6 +10,7 @@ import type {
 } from './contract.js';
 import { requestReconciliation, retainDependencyRecovery } from './reconciliation.js';
 import { providerLimitedDelivery } from './provider-limit.js';
+import * as messages from './messages.js';
 
 export function dependencyHandback(
   store: JobStore,
@@ -89,7 +90,7 @@ function resolveIdleHandback(
     if ((yield* store.readControl()).revision !== control.revision) return pending;
 
     if (result === 'cycle') {
-      const progress = 'Dependency cycle requires maintainer recovery.';
+      const progress = messages.dependencyCycleRecovery;
       if (!(yield* retainDependencyRecovery(store, control, waiting, evidence, progress)))
         return pending;
       return { ...pending, activity: 'manual-recovery' as const, active: false, progress };
@@ -150,7 +151,7 @@ function verifyHandbackDelivery(
       activity: 'dependency-handback' as const,
       handbackRevision: revision,
       active: false,
-      progress: 'Dependencies recorded; attempt abandoned for ordinary scheduling.',
+      progress: messages.dependenciesRecorded,
     };
   });
 }

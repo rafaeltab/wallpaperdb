@@ -1,5 +1,6 @@
 import type { SourceId, Tables } from './model.js';
 import { entity, known, pullId } from './values.js';
+import * as messages from './messages.js';
 export function stacks(
   tables: Tables,
   edges: readonly { base: number; tip: number }[],
@@ -40,7 +41,7 @@ export function stacks(
   if (all.some((n) => !visited.has(n)))
     diagnostics.push({
       code: 'cyclic-stack',
-      message: 'Cyclic or ambiguous stack evidence is shown as independent PRs.',
+      message: messages.cyclicOrAmbiguousStackEvidence,
     });
   return { relationships, stacks: result, diagnostics };
 }

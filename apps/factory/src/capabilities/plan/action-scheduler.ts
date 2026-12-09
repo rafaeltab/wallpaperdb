@@ -15,11 +15,11 @@ import {
   filterRebasedCiWait,
   includedIssues,
   isImplementation,
-  unchangedRebaseBaseReason,
 } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import type { ScheduleState, ScheduleStatus, ScheduleStore } from './contract.js';
 import { locallyBlocked } from './implementation.js';
+import * as messages from './messages.js';
 
 type PendingAction = Extract<ActionRecord, { state: 'queued' | 'running' }>;
 type PendingRebase = PendingAction & { readonly action: RebaseAction };
@@ -73,7 +73,7 @@ function failUnchangedRebaseConsumers(actions: readonly ActionRecord[], id: stri
       action.base.kind === 'action' &&
       (action.base.id === id || action.base.id === conflictId)
     )
-      next = failAction(next, action.id, unchangedRebaseBaseReason);
+      next = failAction(next, action.id, messages.unchangedRebaseBase);
   }
   return next;
 }
@@ -163,7 +163,7 @@ function actionsWithRebaseCheckpoint(
       action: {
         id: conflictActionId(action.id),
         kind: 'conflict-resolution',
-        reason: 'Git reported a conflict replaying the pinned topic',
+        reason: messages.gitConflictReplayingTopic,
         dependsOn: [],
         rebase: action.id,
       },
@@ -454,7 +454,7 @@ export function actionScheduler({
               (id) => !admissions.some((admission) => admission.actionId === id)
             )
           : [],
-        (id) => updateAction(id, { reason: 'Implementation admission was released' }),
+        (id) => updateAction(id, { reason: messages.implementationAdmissionReleased }),
         { discard: true }
       );
       const refreshRebasedOwners = (rebase: PublishedRebase) =>

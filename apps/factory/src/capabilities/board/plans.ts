@@ -3,6 +3,7 @@ import type { BoardPlan } from './contract.js';
 import type { PlanDetails, BoardSnapshot, PlanAttempt, Tables } from './model.js';
 import { entity, issueId, timestamp, unknown } from './values.js';
 import { coverageFor } from './coverage.js';
+import * as messages from './messages.js';
 export function includePlan(
   snapshot: BoardSnapshot,
   detail: PlanDetails,
@@ -22,14 +23,14 @@ export function includePlan(
                 ? {
                     ...entry,
                     state: 'unknown',
-                    reason: 'Planning activity coverage is incomplete.',
+                    reason: messages.planningCoverageIncomplete,
                   }
                 : entry
             ),
             uncertainty: [
               ...snapshot.meta.activity.uncertainty,
               ...(['discovery', 'handoff', 'freshness', 'uncertain'].includes(detail.attempt.phase)
-                ? ['Planning activity coverage is incomplete.']
+                ? [messages.planningCoverageIncomplete]
                 : []),
             ],
           }
@@ -104,10 +105,7 @@ function planContextIssues(result: BoardPlan['result'], existing: Tables['issues
           id,
           repositoryId: 'repository:rafaeltab/wallpaperdb',
           number,
-          metadata: unknown(
-            'source:github',
-            'Historical proposal context is not currently observed.'
-          ),
+          metadata: unknown('source:github', messages.historicalProposalContextNotObserved),
           project: unknown('source:github'),
           eligibility: { state: 'unknown', reasons: [], sourceIds: ['source:github'] },
         }),

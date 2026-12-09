@@ -20,7 +20,7 @@ For translation of external failures and safe responses, follow [adapter boundar
 ## Ports and transactions
 
 - Create application-owned ports only at genuine external-effect or technology boundaries. A port describes purposeful operations in the consuming capability's language and must not expose infrastructure or another bounded context's types. Opaque diagnostic causes follow the [failure policy](#outcomes-and-failures).
-- A port states every observable guarantee on which the application relies. Production and controlled test adapters must satisfy the same contract.
+- Define every observable port guarantee on which the application relies through TypeScript types, clear operation and type names, and executable [shared port-contract tests](adapters.md#testing) run against both production and controlled test adapters—not prose JSDoc comments. Production and controlled test adapters must satisfy the same contract. Follow the [minimal-comments policy](project-organization.md#documentation): add a brief comment on a port only when an invariant cannot be encoded in types or tests.
 - The application declares atomicity; adapters own transaction mechanics. Work that must commit together crosses one capability-scoped transactional port, expressed as a deep semantic operation or a scoped unit of work when decisions must occur inside the transaction.
 - Raw transactions must not enter application code, transaction-scoped collaborators must not escape their scope, and separate ports must never be assumed to share a transaction. Independently transactional resources remain separate and external effects do not run as part of a database transaction.
 

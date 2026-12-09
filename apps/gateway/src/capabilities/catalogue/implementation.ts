@@ -43,7 +43,7 @@ const validProfilePageSize = Schema.is(
 const validProfileQuery = Schema.is(
   Schema.NonEmptyString.check(
     Schema.makeFilter((value) => [...value].length <= 100, {
-      expected: messages.profileQueryMaxLength,
+      expected: messages.profileQueryExpectation,
     })
   )
 );

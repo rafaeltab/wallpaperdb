@@ -1,18 +1,27 @@
 import { expect, test } from "vitest";
-import { lint } from "./lint.ts";
+import { lintRule } from "./lint.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
 
-const ruleDiagnostics = (sources: readonly string[], rule: string) =>
-	lint(sources).map((diagnostics) =>
-		diagnostics.filter((d) => d.message.startsWith(`${rule}:`)),
+function expectValidExpectCounts(
+	cases: readonly { label: string; source: string; expectedCount: number }[],
+) {
+	const results = lintRule(
+		cases.map((entry) => entry.source),
+		"valid-expect",
 	);
+	for (const [index, entry] of cases.entries()) {
+		if (entry.expectedCount === 0)
+			expect(results[index], entry.label).toStrictEqual([]);
+		else expect(results[index].length, entry.label).toBe(entry.expectedCount);
+	}
+}
 
 test(
 	"the pinned parser recognizes destructured dynamic and require imports",
 	functionalDetailTests,
 	() => {
 		const modules = ["await import('vitest')", "require('vitest')"];
-		const results = ruleDiagnostics(
+		const results = lintRule(
 			[
 				...modules.map(
 					(module) => `const { expect: check } = ${module}; check(1);`,
@@ -31,7 +40,7 @@ test(
 	"an unrelated nested function parameter is not a test callback context",
 	functionalDetailTests,
 	() => {
-		const [nested, direct] = ruleDiagnostics(
+		const [nested, direct] = lintRule(
 			[
 				"test('case', () => { const helper = (expect) => { expect(1); }; helper(() => {}); });",
 				"test('case', (expect) => { expect(1); });",
@@ -72,15 +81,7 @@ test(
 					expectedCount: 0,
 				});
 		}
-		const results = ruleDiagnostics(
-			cases.map((entry) => entry.source),
-			"valid-expect",
-		);
-		for (const [index, entry] of cases.entries()) {
-			if (entry.expectedCount === 0)
-				expect(results[index], entry.label).toStrictEqual([]);
-			else expect(results[index].length, entry.label).toBe(entry.expectedCount);
-		}
+		expectValidExpectCounts(cases);
 	},
 );
 
@@ -100,7 +101,7 @@ test(
 			),
 			"const { [`expect`]: check } = await import('application'); check(1);",
 		];
-		const results = ruleDiagnostics(sources, "valid-expect");
+		const results = lintRule(sources, "valid-expect");
 		for (const [index, loader] of loaders.entries())
 			expect(results[index].length, loader).toBe(1);
 		for (const [index, key] of ignoredKeys.entries())
@@ -135,14 +136,6 @@ test(
 				},
 			);
 		}
-		const results = ruleDiagnostics(
-			cases.map((entry) => entry.source),
-			"valid-expect",
-		);
-		for (const [index, entry] of cases.entries()) {
-			if (entry.expectedCount === 0)
-				expect(results[index], entry.label).toStrictEqual([]);
-			else expect(results[index].length, entry.label).toBe(entry.expectedCount);
-		}
+		expectValidExpectCounts(cases);
 	},
 );

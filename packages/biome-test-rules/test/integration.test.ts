@@ -47,12 +47,6 @@ function createScopedBiomeFixture(
 				"**/*.{js,mjs,cjs,ts,mts,cts,tsx,json,jsonc}",
 				"!!rules",
 				"!!**/node_modules",
-				"!!**/dist",
-				"!!**/build",
-				"!!**/coverage",
-				"!!**/.next",
-				"!!**/.output",
-				"!!test/fixtures/crap",
 			],
 		},
 		linter: {
@@ -64,6 +58,20 @@ function createScopedBiomeFixture(
 	};
 	writeFileSync(join(directory, "biome.json"), JSON.stringify(baseConfig));
 	return directory;
+}
+
+function writeNestedWorkspaceConfig(directory: string, relativeDir: string) {
+	const workspaceDir = join(directory, relativeDir);
+	mkdirSync(workspaceDir, { recursive: true });
+	writeFileSync(
+		join(workspaceDir, "biome.json"),
+		JSON.stringify({
+			root: false,
+			extends: "//",
+			linter: { rules: { preset: "recommended" } },
+		}),
+	);
+	return workspaceDir;
 }
 
 function runBiomeLint(cwd: string, targets: string[] = ["."]) {
@@ -236,16 +244,7 @@ test(
 	() => {
 		const directory = createScopedBiomeFixture();
 		try {
-			const coreDir = join(directory, "packages/core");
-			mkdirSync(coreDir, { recursive: true });
-			writeFileSync(
-				join(coreDir, "biome.json"),
-				JSON.stringify({
-					root: false,
-					extends: "//",
-					linter: { rules: { preset: "recommended" } },
-				}),
-			);
+			const coreDir = writeNestedWorkspaceConfig(directory, "packages/core");
 			const rootConfig = join(directory, "vitest.config.mts");
 			const coreConfig = join(coreDir, "vitest.config.cts");
 			const nativeConfig =
@@ -309,15 +308,7 @@ describe(
 				const directory = createScopedBiomeFixture();
 				try {
 					if (group.cwd !== ".") {
-						mkdirSync(join(directory, group.cwd), { recursive: true });
-						writeFileSync(
-							join(directory, group.cwd, "biome.json"),
-							JSON.stringify({
-								root: false,
-								extends: "//",
-								linter: { rules: { preset: "recommended" } },
-							}),
-						);
+						writeNestedWorkspaceConfig(directory, group.cwd);
 					}
 					for (const path of group.paths) {
 						const fixture = join(directory, path);

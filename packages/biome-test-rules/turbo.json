@@ -1,11 +1,6 @@
 {
 	"extends": ["//"],
 	"tasks": {
-		"test:unit": {
-			"dependsOn": ["^build"],
-			"inputs": ["$TURBO_DEFAULT$"],
-			"outputs": ["coverage/unit/**"]
-		},
 		"test:integration": {
 			"dependsOn": ["^build"],
 			"inputs": ["$TURBO_DEFAULT$"],

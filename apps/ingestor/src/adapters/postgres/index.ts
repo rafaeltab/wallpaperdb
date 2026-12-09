@@ -1,6 +1,6 @@
 import { and, eq, exists, isNotNull, isNull, lt, lte, ne, or } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import pg from 'pg';
 import { ulid } from 'ulid';
 import { z } from 'zod';
@@ -12,6 +12,10 @@ import {
   type UploadRecord,
   type Reservation,
 } from '../../capabilities/ingestion/index.js';
+
+class UploadReservationError extends Data.TaggedError('UploadReservationError')<{
+  readonly message: string;
+}> {}
 
 const { wallpapers, uploadOutbox } = schema;
 const metadataSchema = z.object({
@@ -166,7 +170,10 @@ class PostgresIngestionStore implements IngestionStore {
             )
           )
           .limit(1);
-        if (!existing[0]) throw new Error('Reservation conflict without an active upload');
+        if (!existing[0])
+          throw new UploadReservationError({
+            message: 'Reservation conflict without an active upload',
+          });
         return { _tag: 'Existing', record: fromRow(existing[0]) };
       })
     );

@@ -5,7 +5,7 @@ import {
   WallpaperUploadedCloudEventSchema,
   WALLPAPER_UPLOADED_SUBJECT,
 } from '@wallpaperdb/events/schemas';
-import { Clock, Context, Effect, Exit, Layer, Semaphore } from 'effect';
+import { Clock, Context, Data, Effect, Exit, Layer, Semaphore } from 'effect';
 import { connect, headers, type JetStreamClient } from 'nats';
 import {
   IngestionUnavailable,
@@ -39,13 +39,19 @@ const broker = <A>(operation: string, send: () => Promise<A>) =>
     )
   );
 
+class UploadEventEncodingError extends Data.TaggedError('UploadEventEncodingError')<{
+  readonly message: string;
+}> {}
+
 function envelope(event: UploadedEvent, bucket: string) {
   const { wallpaper } = event;
   const { metadata } = wallpaper;
   const asset = { owner: 'ingestor' as const, id: wallpaper.id };
   const location = resolveOriginalAsset(asset, metadata.mimeType, bucket);
   if (location.key !== `${wallpaper.id}/original.${metadata.extension}`)
-    throw new Error('Original asset does not match its recorded storage path');
+    throw new UploadEventEncodingError({
+      message: 'Original asset does not match its recorded storage path',
+    });
   return WallpaperUploadedCloudEventSchema.parse({
     specversion: '1.0',
     id: event.id,

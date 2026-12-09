@@ -6,6 +6,7 @@ import {
   title,
   type Board,
   type Issue,
+  type IssueId,
   type PullRequest,
 } from './model.js';
 import type { Edge } from './routing.js';
@@ -62,7 +63,7 @@ export function createCanvasProjection() {
   }
   return (board: Board): CanvasData => {
     const metadata: CanvasData['metadata'] = {};
-    const meta = (entity: ReturnType<typeof subject> | undefined, issue?: Issue) =>
+    const meta = (entity: ReturnType<typeof subject>, issue?: Issue) =>
       canvasMetadata(board, entity, issue);
     const { parentIssues, parentIds, parentOf } = projectParentContexts(
       board,
@@ -78,7 +79,7 @@ export function createCanvasProjection() {
 
 function canvasMetadata(
   board: Board,
-  entity: ReturnType<typeof subject> | undefined,
+  entity: ReturnType<typeof subject>,
   issue: Issue | undefined
 ): CanvasMetadata {
   const fields = issue?.project.state === 'known' ? issue.project.value : undefined;
@@ -280,7 +281,7 @@ function workCard(
   id: number,
   parent: number | undefined,
   pr: PullRequest | undefined,
-  associated: readonly string[]
+  associated: readonly IssueId[]
 ): CanvasItem {
   const prMetadata = pr?.metadata.state === 'known' ? pr.metadata.value : undefined;
   return {
@@ -295,7 +296,7 @@ function workCard(
     prUrl: prMetadata?.url,
     draft: prMetadata?.draft,
     issueNumbers: associated.flatMap((key) => {
-      const issue = findIssue(board, key);
+      const issue = board.entities.issues[key];
       return issue
         ? [
             {
@@ -309,27 +310,20 @@ function workCard(
   };
 }
 
-function findIssue(board: Board, key: string): Issue | undefined {
-  for (const [id, issue] of Object.entries(board.entities.issues)) {
-    if (id === key) return issue;
-  }
-  return undefined;
-}
-
 function projectParentContexts(
   board: Board,
   identity: (key: string) => number,
-  meta: (entity: ReturnType<typeof subject> | undefined, issue?: Issue) => CanvasMetadata,
+  meta: (entity: ReturnType<typeof subject>, issue?: Issue) => CanvasMetadata,
   metadata: CanvasData['metadata']
 ) {
-  const parentIssues = new Map<string, string>();
+  const parentIssues = new Map<IssueId, IssueId>();
   for (const relation of Object.values(board.entities.relationships))
     if (relation.kind === 'parent' && !parentIssues.has(relation.childIssueId))
       parentIssues.set(relation.childIssueId, relation.parentIssueId);
 
   const parentIds = [...new Set(parentIssues.values())].map((key) => {
     const id = identity(key);
-    const issue = findIssue(board, key);
+    const issue = board.entities.issues[key];
     metadata[id] = meta(issue, issue);
     return id;
   });

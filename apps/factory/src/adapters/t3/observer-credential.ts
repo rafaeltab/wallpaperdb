@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, open, rename, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { T3AdapterError } from './errors.js';
 import { command, resolveExecutable, type Executable } from '../../platform/index.js';
 
 /** Wait before reissuing through a new runtime after a failed attempt. */
@@ -35,7 +36,9 @@ export function t3ObserverCredential(config: {
     try {
       await command(binary, ['auth', 'session', 'revoke', id, ...location], config.project, signal);
     } catch {
-      config.report(new Error('Unable to revoke replaced T3 observer session'));
+      config.report(
+        new T3AdapterError({ message: 'Unable to revoke replaced T3 observer session' })
+      );
     }
   };
   const load = async () => {
@@ -103,7 +106,9 @@ export function t3ObserverCredential(config: {
       );
     } catch {
       // Child-process output and malformed credential JSON must never enter telemetry.
-      const failure = new Error('Unable to provision a read-only T3 observer session');
+      const failure = new T3AdapterError({
+        message: 'Unable to provision a read-only T3 observer session',
+      });
       if (!reusable) throw failure;
       reissueFailed = { binary, at: now() };
       config.report(failure);

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ObservationCheckpoint } from '../../capabilities/observe/index.js';
 import { entity, type Projection, type Shell } from './observed-model.js';
+import { T3AdapterError } from './errors.js';
 
 const collections = [
   'runs',
@@ -21,13 +22,14 @@ export function decodeObservation(checkpoint: ObservationCheckpoint): unknown {
     .safeParse(value);
   if (!header.success) return value;
   const entities = checkpoint.entities ?? [];
-  if (entities.length !== header.data.count) throw new Error('Incomplete retained T3 entity set');
+  if (entities.length !== header.data.count)
+    throw new T3AdapterError({ message: 'Incomplete retained T3 entity set' });
   if (header.data.format === 'list-1') return entities.map((item) => JSON.parse(item.value));
   const arrays = new Map<string, unknown[]>(collections.map((key) => [key, []]));
   for (const item of entities) {
     const [collection] = z.tuple([z.string(), z.string()]).parse(JSON.parse(item.id));
     const values = arrays.get(collection);
-    if (!values) throw new Error('Unknown retained T3 collection');
+    if (!values) throw new T3AdapterError({ message: 'Unknown retained T3 collection' });
     values.push(JSON.parse(item.value));
   }
   return { thread: header.data.thread, ...Object.fromEntries(arrays) };

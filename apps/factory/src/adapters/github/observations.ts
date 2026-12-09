@@ -1,5 +1,6 @@
 import { Effect, Fiber, Queue, Semaphore } from 'effect';
 import { z } from 'zod';
+import { GitHubAdapterError } from './errors.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import type {
   CollectedObservation,
@@ -249,16 +250,16 @@ function observedIssue(
   native: readonly { number: number; html_url: string }[]
 ) {
   if (issue.number !== n || issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${n}`)
-    throw new Error('Mismatched observation');
+    throw new GitHubAdapterError({ message: 'Mismatched observation' });
   if (
     issue.parent &&
     issue.parent.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${issue.parent.number}`
   )
-    throw new Error('Unsupported foreign parent');
+    throw new GitHubAdapterError({ message: 'Unsupported foreign parent' });
   if (
     native.some((i) => i.html_url !== `https://github.com/rafaeltab/wallpaperdb/issues/${i.number}`)
   )
-    throw new Error('Unsupported foreign blocker');
+    throw new GitHubAdapterError({ message: 'Unsupported foreign blocker' });
   const blockers = blockerNumbers(native, issue.body);
   const parents = [
     ...new Set([
@@ -286,7 +287,7 @@ function associatedPulls(issue: IssueWithAssociations, n: number): AssociatedPul
   const linked = new Map<number, AssociatedPull>();
   for (const pr of issue.closedByPullRequestsReferences.nodes) {
     if (pr.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr.number}`)
-      throw new Error('Unsupported foreign linked PR');
+      throw new GitHubAdapterError({ message: 'Unsupported foreign linked PR' });
     linked.set(pr.number, { ...pr, linkedIssues: [n], crossReferencedIssues: [] });
   }
   for (const { source: pr } of issue.timelineItems.nodes) {
@@ -309,14 +310,16 @@ function seedIssueNumbers(
   retained: readonly number[],
   readIssues: boolean
 ): number[] {
-  if (indexed.length > 1000) throw new Error('Issue index exceeds supported bound');
+  if (indexed.length > 1000)
+    throw new GitHubAdapterError({ message: 'Issue index exceeds supported bound' });
   return readIssues ? [...new Set([...indexed, ...retained])] : [];
 }
 
 function takeIssueBatch(pending: number[], seen: Set<number>): number[] {
   const batch = [...new Set(pending.splice(0, 20))].filter((n) => !seen.has(n));
   for (const n of batch) seen.add(n);
-  if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+  if (seen.size > 1000)
+    throw new GitHubAdapterError({ message: 'Context exceeds supported bound' });
   return batch;
 }
 
@@ -349,12 +352,12 @@ function verifyPullAssociationStates(
       related.number !== n ||
       related.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
     )
-      throw new Error('Invalid related PR identity');
+      throw new GitHubAdapterError({ message: 'Invalid related PR identity' });
     states.set(n, related);
   }
   for (const pr of expected)
     if (states.get(pr.number)?.state !== pr.state)
-      throw new Error('Inconsistent related PR observation');
+      throw new GitHubAdapterError({ message: 'Inconsistent related PR observation' });
 }
 
 type Merge = { mergedAt: string; commit: string };
@@ -601,7 +604,7 @@ export function githubObservations(
               const requestedPulls = new Map<number, Promise<void>>();
               const hydratePulls = async (numbers: readonly number[]): Promise<void> => {
                 if (pulls.size + numbers.length > 1000)
-                  throw new Error('Pull context exceeds supported bound');
+                  throw new GitHubAdapterError({ message: 'Pull context exceeds supported bound' });
                 const payload = await (async () => {
                   const metadata = await snapshot.hydrate(
                     'PullRequest',
@@ -635,13 +638,14 @@ export function githubObservations(
                         parsed.number !== n ||
                         parsed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
                       )
-                        throw new Error('Invalid related PR identity');
+                        throw new GitHubAdapterError({ message: 'Invalid related PR identity' });
                       const [complete] = await checkRequirements(
                         gh,
                         [translatePull(parsed, snapshot.defaultBranch?.name)],
                         signal
                       );
-                      if (!complete) throw new Error('Missing complete pull');
+                      if (!complete)
+                        throw new GitHubAdapterError({ message: 'Missing complete pull' });
                       const merge = mergeOf(parsed);
                       if (merge) merges.set(n, merge);
                       publishPull(complete);

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ObservedCiFailure } from '../../capabilities/plan/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { operationPromise } from './settled-promise.js';
+import { GitHubAdapterError } from './errors.js';
 import { command } from '../../platform/index.js';
 import {
   checkRollup,
@@ -170,7 +171,7 @@ export function prerequisiteReadiness(
         return yield* Effect.fail(
           new Unavailable({
             operation: 'inspect-issue',
-            cause: new Error('Mismatched prerequisite'),
+            cause: new GitHubAdapterError({ message: 'Mismatched prerequisite' }),
           })
         );
       if (observed.state === 'CLOSED') {

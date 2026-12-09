@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
+import { GitHubAdapterError } from './errors.js';
 import { comparisonChanged, type PublishedRebase } from '../../capabilities/rebase/index.js';
 import {
   eligible,
@@ -87,7 +88,7 @@ export function githubIssues(
         return yield* Effect.fail(
           new Unavailable({
             operation: 'inspect-issue',
-            cause: new Error('Invalid included issue identities'),
+            cause: new GitHubAdapterError({ message: 'Invalid included issue identities' }),
           })
         );
       let base = candidate.selectionBase;
@@ -145,7 +146,7 @@ export function githubIssues(
         : Effect.fail(
             new Unavailable({
               operation: 'inspect-issue',
-              cause: new Error('No complete sync is available'),
+              cause: new GitHubAdapterError({ message: 'No complete sync is available' }),
             })
           )
     );
@@ -266,7 +267,7 @@ export function githubIssues(
       issue.number !== number ||
       issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`
     )
-      throw new Error('Mismatched issue');
+      throw new GitHubAdapterError({ message: 'Mismatched issue' });
     const projectStatus = await admissionProjectStatus(issue, candidate, signal);
     const native = await readNativeBlockers(gh, number, signal);
     return {
@@ -303,7 +304,10 @@ export function githubIssues(
   ) {
     if (synced) {
       const observed = synced.facts.issues.find((item) => item.number === blocker);
-      if (!observed) throw new Error('Explicit blocker is not in the latest complete sync');
+      if (!observed)
+        throw new GitHubAdapterError({
+          message: 'Explicit blocker is not in the latest complete sync',
+        });
       return observed.open;
     }
     const observed = z
@@ -322,7 +326,8 @@ export function githubIssues(
           signal
         )
       );
-    if (observed.number !== blocker) throw new Error('Mismatched explicit blocker');
+    if (observed.number !== blocker)
+      throw new GitHubAdapterError({ message: 'Mismatched explicit blocker' });
     return observed.state === 'OPEN';
   }
   // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
@@ -389,7 +394,7 @@ export function githubIssues(
         return yield* Effect.fail(
           new Unavailable({
             operation: 'fresh-admission-check',
-            cause: new Error('No complete sync is available'),
+            cause: new GitHubAdapterError({ message: 'No complete sync is available' }),
           })
         );
       decided.delete(number);
@@ -431,7 +436,7 @@ export function githubIssues(
             )
           );
         if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
-          throw new Error('Mismatched implementation base PR');
+          throw new GitHubAdapterError({ message: 'Mismatched implementation base PR' });
         return {
           head: observed.headRefOid,
           branch: observed.headRefName,

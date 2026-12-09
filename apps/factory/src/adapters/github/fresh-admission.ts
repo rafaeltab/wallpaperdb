@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GitHubAdapterError } from './errors.js';
 import type {
   FreshAdmissionFacts,
   FreshAdmissionScope,
@@ -80,7 +81,7 @@ export async function readFreshAdmission(
     'candidate'
   );
   if (issue.blockedBy.nodes.some((item) => item.url !== issueUrl(item.number)))
-    throw new Error('Unsupported foreign blocker');
+    throw new GitHubAdapterError({ message: 'Unsupported foreign blocker' });
   return {
     issue: {
       number: issue.number,
@@ -115,7 +116,7 @@ function identified<T extends { number: number; url: string }>(
   subject: string
 ): T {
   if (observed.number !== number || observed.url !== url(number))
-    throw new Error(`Mismatched admission ${subject}`);
+    throw new GitHubAdapterError({ message: `Mismatched admission ${subject}` });
   return observed;
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { T3AdapterError } from './errors.js';
 
 export const entity = z.object({ id: z.string().min(1) }).passthrough();
 export const shell = entity
@@ -105,7 +106,9 @@ function applySpecializedEvent(current: Projection, type: string, payload: unkno
     case 'checkpoint.rollback-requested':
       return current;
     default:
-      throw new Error('Unsupported T3 event requires an authoritative snapshot');
+      throw new T3AdapterError({
+        message: 'Unsupported T3 event requires an authoritative snapshot',
+      });
   }
 }
 

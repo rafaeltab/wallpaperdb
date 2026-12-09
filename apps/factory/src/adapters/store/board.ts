@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { BoardStore } from '../../capabilities/board/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { stateConnection, v2Board, v2Commands } from '../../platform/index.js';
+import { StoreAdapterError } from './errors.js';
 export function sqliteBoard(directory: string, scope = 'test'): BoardStore {
   const operation = <A>(work: () => A) =>
     Effect.try({
@@ -92,7 +93,8 @@ export function sqliteBoard(directory: string, scope = 'test'): BoardStore {
             .set({ receipt: record.receipt })
             .where(and(eq(v2Commands.id, record.request.commandId), eq(v2Commands.scope, scope)))
             .run();
-          if (updated.changes !== 1) throw new Error('Missing command responsibility');
+          if (updated.changes !== 1)
+            throw new StoreAdapterError({ message: 'Missing command responsibility' });
         })
       ),
     interruptPending: (reasons, at) =>

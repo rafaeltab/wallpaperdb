@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { githubRequestBudget, stateConnection } from '../../platform/index.js';
 import type { RateResponse } from './request-process.js';
+import { GitHubAdapterError } from './errors.js';
 
 const number = z.number().nonnegative().finite().safe();
 const sample = z.object({ limit: number, remaining: number, reset: number });
@@ -82,7 +83,7 @@ export function requestBudget(directory: string, clock: RequestClock = requestCl
   const get = (name: string): Resource => {
     if (!Object.hasOwn(state.resources, name)) {
       if (Object.keys(state.resources).length >= 16 || !/^[a-z][a-z_]{0,47}$/.test(name))
-        throw new Error('Unsupported GitHub quota resource');
+        throw new GitHubAdapterError({ message: 'Unsupported GitHub quota resource' });
       state.resources[name] = { nextAt: 0, samples: [], used: false };
     }
     return state.resources[name];

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { command } from '../../platform/index.js';
 import { ancestor } from './ancestry.js';
 import { landingEvidence } from './landing.js';
+import { GitHubAdapterError } from './errors.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const snapshot = z.object({
   data: z.object({
@@ -52,7 +53,8 @@ export async function landedPrerequisite(
     )
   ).data.repository;
   const issue = repository.issue;
-  if (issue.number !== number) throw new Error('Mismatched landed prerequisite');
+  if (issue.number !== number)
+    throw new GitHubAdapterError({ message: 'Mismatched landed prerequisite' });
   if (issue.state !== 'CLOSED' || issue.closedByPullRequestsReferences.pageInfo.hasNextPage)
     return null;
   const target = repository.defaultBranchRef;
@@ -91,7 +93,7 @@ async function closingPullRequest(
   const delivered: { pr: number; commit: string; originalHead?: string }[] = [];
   for (const reference of references) {
     const url = `https://github.com/rafaeltab/wallpaperdb/pull/${reference.number}`;
-    if (reference.url !== url) throw new Error('Mismatched closing PR');
+    if (reference.url !== url) throw new GitHubAdapterError({ message: 'Mismatched closing PR' });
     const landing = await landingEvidence(gh, { url, defaultBranch }, signal);
     if (landing) delivered.push({ pr: reference.number, ...landing });
   }

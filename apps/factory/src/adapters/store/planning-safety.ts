@@ -8,6 +8,7 @@ import {
   type PlanningNotice,
 } from '../../capabilities/plan/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
+import { StoreAdapterError } from './errors.js';
 import {
   stateConnection,
   records,
@@ -109,7 +110,7 @@ function writeNotice(
     notice.failures.length < 1 ||
     notice.failures.length > 3
   )
-    throw new Error('Invalid planning notice revision or bound');
+    throw new StoreAdapterError({ message: 'Invalid planning notice revision or bound' });
   const value = {
     id: notice.id,
     version: notice.version,
@@ -137,7 +138,8 @@ function appendSchedule(
 ) {
   if (!schedule) return;
   const next = scheduleSchema.parse(schedule);
-  if (next.revision !== expectedScheduleRevision + 1) throw new Error('Invalid schedule revision');
+  if (next.revision !== expectedScheduleRevision + 1)
+    throw new StoreAdapterError({ message: 'Invalid schedule revision' });
   if (
     tx
       .insert(records)
@@ -145,7 +147,7 @@ function appendSchedule(
       .onConflictDoNothing()
       .run().changes !== 1
   )
-    throw new Error('Schedule changed concurrently');
+    throw new StoreAdapterError({ message: 'Schedule changed concurrently' });
 }
 
 export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
@@ -210,7 +212,7 @@ export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
                 return 'conflict' as const;
               const state = safetySchema.parse(change.state);
               if (state.version !== change.expectedVersion + 1)
-                throw new Error('Invalid planning safety revision');
+                throw new StoreAdapterError({ message: 'Invalid planning safety revision' });
               if (writeNotice(tx, change) === 'conflict') return 'conflict' as const;
               tx.insert(safety)
                 .values({ id: 1, ...state })

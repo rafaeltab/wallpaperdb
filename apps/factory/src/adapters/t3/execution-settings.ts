@@ -1,4 +1,5 @@
 import type { McpAuthorization } from './mcp-credential.js';
+import { T3AdapterError } from './errors.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
@@ -178,9 +179,10 @@ async function readCatalog(
     return provider ? [{ id, provider, models: [...provider.models] }] : [];
   });
   if (!providers.length)
-    throw new Error(
-      'No supported T3 provider is available. Enable Codex or Claude in the T3 provider configuration.'
-    );
+    throw new T3AdapterError({
+      message:
+        'No supported T3 provider is available. Enable Codex or Claude in the T3 provider configuration.',
+    });
   const wanted = requested && providers.find((p) => p.id === executionProvider(requested));
   if (wanted && requested && !wanted.models.some((model) => model.id === requested.model)) {
     const searched = capabilities.parse(
@@ -261,9 +263,10 @@ export async function prepareExecution(
   }
   const catalog = await readCatalog(config, signal, settings);
   if (!supportsExecutionSettings(catalog, settings)) {
-    throw new Error(
-      'Saved execution settings are unavailable. Refresh Factory settings and select a supported model, effort, mode and permission level.'
-    );
+    throw new T3AdapterError({
+      message:
+        'Saved execution settings are unavailable. Refresh Factory settings and select a supported model, effort, mode and permission level.',
+    });
   }
   return (launchSignal: AbortSignal | undefined = signal) =>
     mcpCall(

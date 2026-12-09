@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { T3AdapterError } from './errors.js';
 import { z } from 'zod';
 import type { McpSessionIssuer } from './mcp-session.js';
 import { T3RuntimeUnavailable } from './runtime.js';
@@ -132,7 +133,9 @@ export function managedMcpAuthorization(config: {
     try {
       await config.issuer.revoke(token);
     } catch (error) {
-      config.report(new Error('Unable to revoke a replaced T3 MCP session', { cause: error }));
+      config.report(
+        new T3AdapterError({ message: 'Unable to revoke a replaced T3 MCP session', cause: error })
+      );
     }
   };
   const replace = async (previous: Session | null) => {

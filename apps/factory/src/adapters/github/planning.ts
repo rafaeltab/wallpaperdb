@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { GitHubAdapterError } from './errors.js';
 import { Unavailable, type Issues, type Job } from '../../capabilities/job/index.js';
 import {
   matchesImplementationBase,
@@ -144,7 +145,8 @@ type PlanningContext = Omit<PlanningIssue, 'blockersReady' | 'prerequisiteEviden
 /** Ready issues with their owning, parent and blocker context, all from one complete sync. */
 function planningIssues(facts: Facts, context: readonly number[]): PlanningContext[] {
   const candidates = facts.issues.filter((issue) => issue.open && issue.candidate);
-  if (candidates.length >= 1000) throw new Error('Discovery exceeds supported bound');
+  if (candidates.length >= 1000)
+    throw new GitHubAdapterError({ message: 'Discovery exceeds supported bound' });
   const queue = [...candidates.map((issue) => issue.number), ...context];
   const result: PlanningContext[] = [];
   const seen = new Set<number>();
@@ -152,7 +154,8 @@ function planningIssues(facts: Facts, context: readonly number[]): PlanningConte
     const number = queue.shift();
     if (number === undefined || seen.has(number)) continue;
     seen.add(number);
-    if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+    if (seen.size > 1000)
+      throw new GitHubAdapterError({ message: 'Context exceeds supported bound' });
     const issue = facts.issues.find((item) => item.number === number);
     // The sync does not carry issues that left the Project; their dependents stay blocked.
     if (!issue?.author) continue;

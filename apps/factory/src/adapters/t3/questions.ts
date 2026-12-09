@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { command, type Executable } from '../../platform/index.js';
 import type { T3Observations } from './observations.js';
 import { MissingMcpAuthorization, type McpAuthorization } from './mcp-credential.js';
+import { T3AdapterError } from './errors.js';
 import { McpToolRejected } from './request-outcome.js';
 
 export { MissingMcpAuthorization };
@@ -229,7 +230,7 @@ function isCurrentQuestion(
 
 function verifyRun(page: z.infer<typeof activity>, expectedRunId: string | null) {
   if (page.thread.latestRunId !== expectedRunId)
-    throw new Error('T3 run changed during question observation');
+    throw new T3AdapterError({ message: 'T3 run changed during question observation' });
 }
 function questionOnPage(page: z.infer<typeof activity>, threadId: string) {
   const item = [...page.items]
@@ -245,7 +246,7 @@ function questionOnPage(page: z.infer<typeof activity>, threadId: string) {
 }
 function followingPosition(page: z.infer<typeof activity>, previous: number | undefined) {
   if (page.nextPosition === null || page.nextPosition === previous)
-    throw new Error('T3 activity pagination did not advance');
+    throw new T3AdapterError({ message: 'T3 activity pagination did not advance' });
   return page.nextPosition;
 }
 

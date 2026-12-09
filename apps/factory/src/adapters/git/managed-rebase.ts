@@ -1,17 +1,21 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Data, Effect } from 'effect';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { validBranchName, type RebaseSource } from '../../capabilities/rebase/index.js';
 import { command } from '../../platform/index.js';
+
+class GitRebaseError extends Data.TaggedError('GitRebaseError')<{
+  readonly message: string;
+}> {}
 
 const sha = /^[a-f0-9]{40}$/;
 const status = (cause: unknown, code: number) =>
   cause instanceof Error && 'code' in cause && cause.code === code;
 
 function branchRef(branch: string) {
-  if (!validBranchName(branch)) throw new Error('Invalid branch');
+  if (!validBranchName(branch)) throw new GitRebaseError({ message: 'Invalid branch' });
   return `refs/heads/${branch}`;
 }
 
@@ -34,11 +38,11 @@ export function gitRebaseSource(project: string): RebaseSource {
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
     command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
   const retain = (head: string, signal: AbortSignal) => {
-    if (!sha.test(head)) throw new Error('Invalid retained SHA');
+    if (!sha.test(head)) throw new GitRebaseError({ message: 'Invalid retained SHA' });
     return git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
   };
   const fetch = async (head: string, signal: AbortSignal) => {
-    if (!sha.test(head)) throw new Error('Invalid commit identity');
+    if (!sha.test(head)) throw new GitRebaseError({ message: 'Invalid commit identity' });
     try {
       await git(['cat-file', '-e', `${head}^{commit}`], signal);
     } catch (cause) {
@@ -57,9 +61,9 @@ export function gitRebaseSource(project: string): RebaseSource {
           if (!line) continue;
           const [commit, observed, extra] = line.split('\t');
           if (!sha.test(commit) || !observed || extra !== undefined)
-            throw new Error('Unexpected branch record');
+            throw new GitRebaseError({ message: 'Unexpected branch record' });
           if (observed !== name) continue;
-          if (head) throw new Error('Duplicate branch record');
+          if (head) throw new GitRebaseError({ message: 'Duplicate branch record' });
           head = commit;
         }
         return head;
@@ -88,7 +92,7 @@ export function gitRebaseSource(project: string): RebaseSource {
         await fetch(boundary, signal);
         await fetch(onto, signal);
         if (!(await isAncestor(boundary, expectedHead, signal)))
-          throw new Error('Replay boundary is outside the topic history');
+          throw new GitRebaseError({ message: 'Replay boundary is outside the topic history' });
         const merges = await git(
           ['rev-list', '--max-count=1', '--merges', `${boundary}..${expectedHead}`],
           signal
@@ -137,7 +141,7 @@ export function gitRebaseSource(project: string): RebaseSource {
     retainResolution: ({ expectedHead, boundary, onto }, head) =>
       operation('retain-resolved-rebase', async (signal) => {
         if (![head, boundary, onto, expectedHead].every((value) => sha.test(value)))
-          throw new Error('Invalid resolution comparison SHA');
+          throw new GitRebaseError({ message: 'Invalid resolution comparison SHA' });
         if (head === expectedHead || !(await isAncestor(onto, head, signal))) return false;
         if (!(await isAncestor(boundary, onto, signal))) {
           for (const shared of await mergeBases(head, boundary, signal))
@@ -148,7 +152,8 @@ export function gitRebaseSource(project: string): RebaseSource {
       }).pipe(Effect.tapError((error) => Effect.logError(error))),
     publish: (branch, expected, head, classification) =>
       operation('publish-rebase-head', async (signal) => {
-        if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');
+        if (!sha.test(expected) || !sha.test(head))
+          throw new GitRebaseError({ message: 'Invalid publication SHA' });
         const name = branchRef(branch);
         try {
           await git(

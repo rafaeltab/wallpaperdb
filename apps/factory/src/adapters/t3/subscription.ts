@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import WebSocket from 'ws';
+import { T3AdapterError } from './errors.js';
 
 interface Subscription {
   id: string;
@@ -46,7 +47,7 @@ export async function t3Subscription(config: {
     };
     const abort = () => finish();
     const opening = setTimeout(
-      () => finish(new Error('T3 observer WebSocket opening timed out')),
+      () => finish(new T3AdapterError({ message: 'T3 observer WebSocket opening timed out' })),
       15_000
     );
     config.signal.addEventListener('abort', abort, { once: true });
@@ -71,7 +72,7 @@ export async function t3Subscription(config: {
     function parseKnownChunk(message: z.infer<typeof frame>) {
       const value = chunk.parse(message);
       if (!config.requests.some((request) => request.id === value.requestId))
-        throw new Error('Unknown T3 observation stream');
+        throw new T3AdapterError({ message: 'Unknown T3 observation stream' });
       return value;
     }
 
@@ -83,7 +84,10 @@ export async function t3Subscription(config: {
       if (request?.once && success.success) {
         return config.apply(request.id, [success.data.value]);
       }
-      throw new Error('T3 observation subscription ended', { cause: message.exit ?? message });
+      throw new T3AdapterError({
+        message: 'T3 observation subscription ended',
+        cause: message.exit ?? message,
+      });
     }
 
     socket.addEventListener('message', (event) => {
@@ -112,16 +116,31 @@ export async function t3Subscription(config: {
         }
       });
       void pending.catch((cause) =>
-        finish(new Error('T3 observer could not apply subscription update', { cause }))
+        finish(
+          new T3AdapterError({
+            message: 'T3 observer could not apply subscription update',
+            cause,
+          })
+        )
       );
     });
-    socket.addEventListener('error', () => finish(new Error('T3 observer WebSocket failed')));
+    socket.addEventListener('error', () =>
+      finish(new T3AdapterError({ message: 'T3 observer WebSocket failed' }))
+    );
     socket.on('unexpected-response', (_request, response) => {
       response.resume();
-      finish(new Error(`T3 observer authentication failed: HTTP ${response.statusCode}`));
+      finish(
+        new T3AdapterError({
+          message: `T3 observer authentication failed: HTTP ${response.statusCode}`,
+        })
+      );
     });
     socket.addEventListener('close', () =>
-      finish(config.signal.aborted ? undefined : new Error('T3 observer WebSocket disconnected'))
+      finish(
+        config.signal.aborted
+          ? undefined
+          : new T3AdapterError({ message: 'T3 observer WebSocket disconnected' })
+      )
     );
   });
 }

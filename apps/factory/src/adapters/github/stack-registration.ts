@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { settledPromise } from './settled-promise.js';
 import { landingEvidence } from './landing.js';
+import { GitHubAdapterError } from './errors.js';
 import { readStackMembership, writeStack } from './stacks.js';
 
 type Gh = Parameters<typeof readStackMembership>[0];
@@ -44,7 +45,10 @@ export function stackRegistration(
           current = await observe(gh, publication, signal);
         }
         if (current.kind === 'write')
-          throw new Error('GitHub did not confirm stack registration', { cause: failure });
+          throw new GitHubAdapterError({
+            message: 'GitHub did not confirm stack registration',
+            cause: failure,
+          });
         return { result: current.kind, cause: failure };
       },
       catch: (cause) => new Unavailable({ operation: 'register-native-stack', cause }),

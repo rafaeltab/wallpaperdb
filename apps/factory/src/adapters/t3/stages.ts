@@ -1,4 +1,5 @@
 import { executionInstructions } from './execution-settings.js';
+import { T3AdapterError } from './errors.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
@@ -184,7 +185,9 @@ export function stageExecution(
           try: async (signal) => {
             const activity = await inactive(request.threadId, binding.run?.id ?? null, signal);
             if (activity !== 'idle' && !(request.maintainerResume && settledLineage(activity)))
-              throw new Error('Owning agent or descendant is not verified idle');
+              throw new T3AdapterError({
+                message: 'Owning agent or descendant is not verified idle',
+              });
             await verifyDeliveryCheckout(binding.worktree, request, signal);
             const prompt = stagePrompt(intent, request, publicationBase(intent, prBase), policy);
             const send = sendMcp ?? sendCliStage;
@@ -247,7 +250,7 @@ function stalledActivity(activity: Exclude<LineageActivity, 'idle' | 'busy'>) {
 }
 
 function unsettledRead(purpose: InspectionPurpose, reason: string): null {
-  if (purpose) throw new Error(reason);
+  if (purpose) throw new T3AdapterError({ message: reason });
   return null;
 }
 
@@ -261,7 +264,9 @@ function scopeStageMessages(
   if (!purpose && !manual) return messages;
   const instruction = instructionBoundary(messages, intent, request);
   if (purpose && instruction < 0)
-    throw new Error('The publication instruction is unavailable in T3 history');
+    throw new T3AdapterError({
+      message: 'The publication instruction is unavailable in T3 history',
+    });
   if (!manual) return messages;
 
   // A manual instruction starts new work within the existing factory stage.
@@ -271,7 +276,9 @@ function scopeStageMessages(
     .find((m) => m.role === 'user' && m.runId === manual.runId);
   const position = message ? messages.indexOf(message) : -1;
   if (purpose && position <= instruction)
-    throw new Error('The manual publication instruction is unavailable in T3 history');
+    throw new T3AdapterError({
+      message: 'The manual publication instruction is unavailable in T3 history',
+    });
   return [
     ...messages.slice(0, instruction + 1),
     ...(position > instruction ? messages.slice(position) : []),
@@ -402,7 +409,7 @@ async function verifyDeliveryCheckout(
   )
     return;
   if (!deliveryHead(head, request) || !(await worktreeIsClean(worktree, signal)))
-    throw new Error('Accepted commit changed before stage delivery');
+    throw new T3AdapterError({ message: 'Accepted commit changed before stage delivery' });
 }
 
 function deliveryHead(head: string, request: StageRequest) {

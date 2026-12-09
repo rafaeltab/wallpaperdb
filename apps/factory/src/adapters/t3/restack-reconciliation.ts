@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Resolution } from '../../capabilities/restack/index.js';
 import { responseShape } from './response.js';
+import { T3AdapterError } from './errors.js';
 
 export interface RecoveryJournal {
   read(name: string): Promise<unknown | null>;
@@ -92,7 +93,8 @@ export function recoveryReconciliation(
       const saved = await journal.read(`reconciliation-${index}.json`);
       if (!saved) return previous;
       previous = entry.parse(saved);
-      if (previous.index !== index) throw new Error('Invalid recovery reconciliation sequence');
+      if (previous.index !== index)
+        throw new T3AdapterError({ message: 'Invalid recovery reconciliation sequence' });
     }
   };
   const cancelled = async (signal?: AbortSignal) => {

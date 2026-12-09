@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { records, stateConnection } from '../../platform/index.js';
+import { GitHubAdapterError } from './errors.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 export interface ProjectSynchronizationOptions {
@@ -75,10 +76,10 @@ function parseProjectPages(raw: unknown, previousProjectId: string | undefined) 
   const branch = parsed[0]?.data.repository?.defaultBranchRef;
   const last = pages.at(-1);
   if (!last || last.items.pageInfo.hasNextPage)
-    throw new Error('Incomplete project synchronization');
+    throw new GitHubAdapterError({ message: 'Incomplete project synchronization' });
   const projectId = pages[0].id;
   if (previousProjectId !== undefined && previousProjectId !== projectId)
-    throw new Error('Project synchronization identity changed');
+    throw new GitHubAdapterError({ message: 'Project synchronization identity changed' });
   return {
     projectId,
     pages,
@@ -87,7 +88,8 @@ function parseProjectPages(raw: unknown, previousProjectId: string | undefined) 
 }
 
 function parseProjectMember(raw: ProjectPage['items']['nodes'][number]) {
-  if (raw.content === null) throw new Error('Project item content is unavailable');
+  if (raw.content === null)
+    throw new GitHubAdapterError({ message: 'Project item content is unavailable' });
   const linked = ['Issue', 'PullRequest'].includes(raw.content.__typename)
     ? content.parse(raw.content)
     : null;
@@ -108,15 +110,17 @@ function mergeProjectMembers(
       id !== projectId ||
       (offset < pages.length - 1 && (!items.pageInfo.hasNextPage || !items.pageInfo.endCursor))
     )
-      throw new Error('Invalid project pagination');
+      throw new GitHubAdapterError({ message: 'Invalid project pagination' });
     for (const raw of items.nodes) {
-      if (seen.has(raw.id)) throw new Error('Duplicate project item during pagination');
+      if (seen.has(raw.id))
+        throw new GitHubAdapterError({ message: 'Duplicate project item during pagination' });
       seen.add(raw.id);
       const parsed = parseProjectMember(raw);
       members.set(parsed.id, parsed);
     }
   }
-  if (members.size > 5000) throw new Error('Project synchronization exceeds supported bound');
+  if (members.size > 5000)
+    throw new GitHubAdapterError({ message: 'Project synchronization exceeds supported bound' });
   return [...members.values()];
 }
 
@@ -126,7 +130,8 @@ function indexProjectContentsAndPruneDetails({ members, details }: State) {
   for (const item of members) {
     if (!item.content) continue;
     const key = `${item.content.__typename}/${item.content.number}`;
-    if (pointers.has(key)) throw new Error('Duplicate project content identity');
+    if (pointers.has(key))
+      throw new GitHubAdapterError({ message: 'Duplicate project content identity' });
     pointers.set(key, item);
     contents.push(item.content);
   }
@@ -175,7 +180,8 @@ export async function fetchContentBatch(
   requests: readonly ContentRequest[],
   signal?: AbortSignal
 ): Promise<Map<string, unknown>> {
-  if (requests.length > contentBatchSize) throw new Error('Content batch exceeds supported bound');
+  if (requests.length > contentBatchSize)
+    throw new GitHubAdapterError({ message: 'Content batch exceeds supported bound' });
   const result = new Map<string, unknown>();
   if (!requests.length) return result;
   const alias = ({ kind, number }: ContentRequest) => `${kind === 'Issue' ? 'i' : 'p'}${number}`;
@@ -200,7 +206,7 @@ export async function fetchContentBatch(
     );
   for (const request of requests) {
     const value = raw.data.repository[alias(request)];
-    if (!value) throw new Error('Missing project content');
+    if (!value) throw new GitHubAdapterError({ message: 'Missing project content' });
     result.set(`${request.kind}/${request.number}`, value);
   }
   return result;
@@ -321,7 +327,9 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
                     (existing === undefined ? undefined : state.parse(existing).revision) !==
                     previous?.revision
                   )
-                    throw new Error('Project synchronization publication conflict');
+                    throw new GitHubAdapterError({
+                      message: 'Project synchronization publication conflict',
+                    });
                   tx.insert(records)
                     .values({ namespace, name: recordName, value: next })
                     .onConflictDoUpdate({
@@ -335,7 +343,9 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
             );
           else {
             if (memory?.revision !== previous?.revision)
-              throw new Error('Project synchronization publication conflict');
+              throw new GitHubAdapterError({
+                message: 'Project synchronization publication conflict',
+              });
             memory = next;
           }
         },

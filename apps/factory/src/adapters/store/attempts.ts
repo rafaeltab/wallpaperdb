@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AttemptStore, PlanningAttempt } from '../../capabilities/plan/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { stateConnection, planningAttempts as table } from '../../platform/index.js';
+import { StoreAdapterError } from './errors.js';
 const numbers = z.array(z.number().int().positive().safe());
 const currentResultSchema = z
   .object({
@@ -126,7 +127,7 @@ export function sqliteAttemptStore(directory: string): AttemptStore {
         stateConnection(directory, (db) => {
           const parsed = schema.parse(attempt);
           if (parsed.revision !== 0 || parsed.phase !== 'discovery')
-            throw new Error('Invalid initial attempt');
+            throw new StoreAdapterError({ message: 'Invalid initial attempt' });
           return db.insert(table).values(parsed).onConflictDoNothing().run().changes === 1;
         })
       ),

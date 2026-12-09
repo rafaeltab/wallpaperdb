@@ -38,7 +38,7 @@ An open implementation issue authorized for autonomous pickup by a trusted maint
 _Avoid_: Unblocked issue, running job
 
 **Prerequisite**:
-An issue whose verified changes must be available before dependent work can start. A prerequisite can be satisfied by ready unmerged work or verified default-branch landing.
+An issue whose verified changes must be available before dependent work can start. A prerequisite can be satisfied by ready unmerged work that Factory published or by verified default-branch landing.
 _Avoid_: Parent spec
 
 **Frontier**:
@@ -68,6 +68,10 @@ One Factory scheduling pass that observes current work, considers additions to t
 **Admission**:
 The durable reservation of a distinct issue for factory execution. Continuing, repairing or rebasing that issue does not create another admission.
 _Avoid_: Thread launch, stage start
+
+**Fresh admission check**:
+The one reread of a candidate issue and its direct blockers that Factory makes immediately before an admission. It can only reject an admission planned from the latest sync; it never makes work admissible.
+_Avoid_: Issue inspection, re-verification
 
 **Admission allowance**:
 The limit on distinct issue reservations, including reservations whose external launch outcome is uncertain. It is separate from how many jobs can be active simultaneously.

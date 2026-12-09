@@ -48,27 +48,18 @@ async function lockActiveSource(tx: Transaction, assetId: string, sourceId: stri
     !!record?.state.sources.some((source) => source.sourceId === sourceId);
   return { active, record };
 }
-/** The Source is still a member of a live Asset. */
-const activeSourceOf = (sourceId: SQL) => sql`EXISTS (
+/** The inspected Source is still a member of a live Asset. */
+const activeSource = sql`EXISTS (
   SELECT 1 FROM ${immutableSources}
   JOIN ${ownedAssets} ON ${ownedAssets.id} = ${immutableSources.assetId}
   JOIN ${assetSourceState} ON ${assetSourceState.assetId} = ${immutableSources.assetId}
-  WHERE ${immutableSources.id} = ${sourceId}
+  WHERE ${immutableSources.id} = ${sourceInspections.sourceId}
     AND ${ownedAssets.deletedAt} IS NULL
     AND ${assetSourceState.state}->'sources' @> jsonb_build_array(
-      jsonb_build_object('sourceId', (${sourceId})::text)
+      jsonb_build_object('sourceId', (${sourceInspections.sourceId})::text)
     )
 )`;
-/** The inspected Source is still a member of a live Asset. */
-const activeSource = activeSourceOf(sql`${sourceInspections.sourceId}`);
-/** Facts of a Source that is still active on a live Asset, without taking the Asset lock. */
-async function activeSourceFacts(tx: Transaction, sourceId: string) {
-  const [current] = await tx
-    .select({ facts: immutableSources.facts })
-    .from(immutableSources)
-    .where(sql`${eq(immutableSources.id, sourceId)} AND ${activeSourceOf(sql`${sourceId}`)}`);
-  return current?.facts;
-}
+const staleCleanupLimit = 100;
 /** Retires inspection work that no longer concerns an active Source. */
 async function retire(tx: Transaction, where: SQL) {
   await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
@@ -221,49 +212,48 @@ export function inspectionPostgresLayer(options: Options) {
                 .update(sourceInspections)
                 .set({ status: 'quarantined', leaseId: null })
                 .where(exhausted);
+              const due = and(
+                inArray(sourceInspections.status, ['pending', 'inspecting']),
+                lte(sourceInspections.availableAt, now),
+                sql`${sourceInspections.attempts} < ${options.maxAttempts}`
+              );
+              const stale = tx
+                .select({ sourceId: sourceInspections.sourceId })
+                .from(sourceInspections)
+                .where(and(due, sql`NOT ${activeSource}`))
+                .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
+                .limit(staleCleanupLimit)
+                .for('update', { skipLocked: true });
+              await retire(tx, inArray(sourceInspections.sourceId, stale));
+              const rows = await tx
+                .select({ row: sourceInspections, facts: immutableSources.facts })
+                .from(sourceInspections)
+                .innerJoin(immutableSources, eq(immutableSources.id, sourceInspections.sourceId))
+                .where(and(due, activeSource))
+                .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
+                .limit(limit)
+                .for('update', { of: sourceInspections, skipLocked: true });
               const claimed: InspectionWork[] = [];
-              // Obsolete rows are retired and skipped so they never delay live work.
-              while (claimed.length < limit) {
-                const rows = await tx
-                  .select()
-                  .from(sourceInspections)
-                  .where(
-                    and(
-                      inArray(sourceInspections.status, ['pending', 'inspecting']),
-                      lte(sourceInspections.availableAt, now),
-                      sql`${sourceInspections.attempts} < ${options.maxAttempts}`
-                    )
-                  )
-                  .orderBy(asc(sourceInspections.availableAt))
-                  .limit(limit - claimed.length)
-                  .for('update', { skipLocked: true });
-                if (rows.length === 0) break;
-                for (const row of rows) {
-                  const facts = await activeSourceFacts(tx, row.sourceId);
-                  if (!facts) {
-                    await retire(tx, eq(sourceInspections.sourceId, row.sourceId));
-                    continue;
-                  }
-                  const leaseId = randomUUID();
-                  await tx
-                    .update(sourceInspections)
-                    .set({
-                      status: 'inspecting',
-                      leaseId,
-                      attempts: row.attempts + 1,
-                      availableAt: new Date(now.getTime() + options.leaseMs),
-                    })
-                    .where(eq(sourceInspections.sourceId, row.sourceId));
-                  claimed.push({
-                    id: row.sourceId,
-                    assetId: row.assetId,
-                    sourceId: row.sourceId,
-                    facts,
+              for (const { row, facts } of rows) {
+                const leaseId = randomUUID();
+                await tx
+                  .update(sourceInspections)
+                  .set({
+                    status: 'inspecting',
                     leaseId,
                     attempts: row.attempts + 1,
-                    ...(row.context ? { context: row.context } : {}),
-                  });
-                }
+                    availableAt: new Date(now.getTime() + options.leaseMs),
+                  })
+                  .where(eq(sourceInspections.sourceId, row.sourceId));
+                claimed.push({
+                  id: row.sourceId,
+                  assetId: row.assetId,
+                  sourceId: row.sourceId,
+                  facts,
+                  leaseId,
+                  attempts: row.attempts + 1,
+                  ...(row.context ? { context: row.context } : {}),
+                });
               }
               return claimed;
             })

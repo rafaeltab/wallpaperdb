@@ -1339,3 +1339,346 @@ describe(
 		);
 	},
 );
+
+describe(
+	"HTTP about:blank Problem Details boundary rule (noAboutBlankProblemType)",
+	functionalDetailTests,
+	() => {
+		test.each([
+			[
+				"string literal in HTTP error response",
+				"apps/asset",
+				"apps/asset/src/http/problem.ts",
+				'export const err = { type: "about:blank", status: 500, title: "Internal Error" };\n',
+				{ line: 1, column: 28 },
+			],
+			[
+				"single-quoted literal in gateway HTTP adapter",
+				"apps/gateway",
+				"apps/gateway/src/http/index.ts",
+				"export const err = { type: 'about:blank', status: 503 };\n",
+				{ line: 1, column: 28 },
+			],
+			[
+				"static template literal in factory HTTP protocol",
+				"apps/factory",
+				"apps/factory/src/http/v2/protocol.ts",
+				"export const err = { type: `about:blank`, status: 400 };\n",
+				{ line: 1, column: 28 },
+			],
+			[
+				"uppercase ABOUT:BLANK in shared core schema",
+				"packages/core",
+				"packages/core/src/openapi/schemas/example.ts",
+				'export const fallbackType = "ABOUT:BLANK";\n',
+				{ line: 1, column: 29 },
+			],
+			[
+				"string literal type in shared auth package",
+				"packages/auth",
+				"packages/auth/src/example.ts",
+				'export type FallbackProblemType = "about:blank";\n',
+				{ line: 1, column: 35 },
+			],
+		] as const)(
+			"rejects %s with actionable diagnostic and location",
+			(_, workspaceDir, filePath, source, start) => {
+				const json = lintFixture(workspaceDir, filePath, source, "json");
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const match = json.diagnostics.find(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noAboutBlankProblemType:"),
+				);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual(start);
+
+				const terminal = lintFixture(
+					workspaceDir,
+					filePath,
+					source,
+					"terminal",
+				);
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(
+					`${terminal.target}:${start.line}:${start.column}`,
+				);
+				expect(terminal.output).toMatch(/noAboutBlankProblemType:/);
+				expect(terminal.output).toMatch(/explicit, stable problem-type URI/);
+			},
+		);
+
+		test("rejects suppression without rationale", () => {
+			const source = [
+				"// biome-ignore lint/plugin/noAboutBlankProblemType",
+				'export const fallback = "about:blank";',
+				"",
+			].join("\n");
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/http/problem.ts",
+				source,
+			);
+			expect(result.status).toBe(1);
+			expect(
+				result.diagnostics.filter(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noAboutBlankProblemType:"),
+				),
+			).toHaveLength(1);
+		});
+
+		test("accepts explicit problem-type URIs, JSDoc comments mentioning about:blank, and documented narrow suppression", () => {
+			const source = [
+				"/** RFC 9457 forbids defaulting to about:blank in WallpaperDB HTTP APIs. */",
+				"export function problem(name: string, status: number) {",
+				"  return {",
+				`    type: \`https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/\${name}.md\`,`,
+				"    status,",
+				'    detail: "Problem Details responses must not use about:blank.",',
+				"  };",
+				"}",
+				"export function nonProblemBlankUrl() {",
+				"  // biome-ignore lint/plugin/noAboutBlankProblemType: explicit non-Problem-Details URL exception",
+				'  return "about:blank";',
+				"}",
+				"",
+			].join("\n");
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/http/problem.ts",
+				source,
+			);
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			[
+				"frontend apps/web browser code",
+				"apps/web",
+				"apps/web/src/components/preview.tsx",
+			],
+			[
+				"frontend apps/web-e2e source",
+				"apps/web-e2e",
+				"apps/web-e2e/src/verify-environment.ts",
+			],
+			[
+				"factory frontend source",
+				"apps/factory",
+				"apps/factory/frontend/src/App.tsx",
+			],
+			["unit test file", "apps/asset", "apps/asset/test/http.test.ts"],
+			[
+				"colocated spec file",
+				"apps/asset",
+				"apps/asset/src/http/problem.spec.ts",
+			],
+			[
+				"vendored crap-typescript-core source",
+				"packages/crap-typescript-core",
+				"packages/crap-typescript-core/src/example.ts",
+			],
+		] as const)(
+			"does not enforce noAboutBlankProblemType in excluded scope: %s",
+			(_, workspaceDir, filePath) => {
+				const source = 'export const blank = "about:blank";\n';
+				const result = lintFixture(workspaceDir, filePath, source);
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(
+					result.diagnostics.filter(
+						(diagnostic) =>
+							diagnostic.category === "plugin" &&
+							diagnostic.message.startsWith("noAboutBlankProblemType:"),
+					),
+				).toStrictEqual([]);
+			},
+		);
+	},
+);
+
+describe(
+	"test setTimeout sleep boundary rule (noTestSetTimeout)",
+	functionalDetailTests,
+	() => {
+		test.each([
+			[
+				"raw setTimeout sleep in unit test",
+				"apps/asset",
+				"apps/asset/test/example.test.ts",
+				"export async function pause() { await new Promise((resolve) => setTimeout(resolve, 50)); }\n",
+				{ line: 1, column: 64 },
+			],
+			[
+				"globalThis.setTimeout in test helper",
+				"apps/asset",
+				"apps/asset/test/helpers/fixture.ts",
+				"export function later(fn: () => void) { return globalThis.setTimeout(fn, 20); }\n",
+				{ line: 1, column: 48 },
+			],
+			[
+				"window.setTimeout in colocated frontend spec",
+				"apps/web",
+				"apps/web/src/example.spec.tsx",
+				"export function later(fn: () => void) { return window.setTimeout(fn, 20); }\n",
+				{ line: 1, column: 48 },
+			],
+			[
+				"aliased node:timers/promises setTimeout in E2E spec",
+				"apps/web-e2e",
+				"apps/web-e2e/specs/example.spec.ts",
+				'import { setTimeout as delay } from "node:timers/promises";\nexport async function pause() { await delay(50); }\n',
+				{ line: 2, column: 39 },
+			],
+		] as const)(
+			"rejects %s with actionable diagnostic and location",
+			(_, workspaceDir, filePath, source, start) => {
+				const json = lintFixture(workspaceDir, filePath, source, "json");
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const match = json.diagnostics.find(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noTestSetTimeout:"),
+				);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual(start);
+
+				const terminal = lintFixture(
+					workspaceDir,
+					filePath,
+					source,
+					"terminal",
+				);
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(
+					`${terminal.target}:${start.line}:${start.column}`,
+				);
+				expect(terminal.output).toMatch(/noTestSetTimeout:/);
+				expect(terminal.output).toMatch(/observable condition/);
+				expect(terminal.output).toMatch(
+					/biome-ignore lint\/plugin\/noTestSetTimeout:/,
+				);
+			},
+		);
+
+		test.each([
+			[
+				"default import promiseTimers.setTimeout",
+				'import timers from "node:timers/promises";\nexport async function pause() { await timers.setTimeout(25); }\n',
+			],
+			[
+				"namespace import timers.setTimeout",
+				'import * as timers from "timers/promises";\nexport async function pause() { await timers.setTimeout(25); }\n',
+			],
+			[
+				"destructured dynamic import setTimeout",
+				'export async function pause() { const { setTimeout: delay } = await import("node:timers/promises"); await delay(25); }\n',
+			],
+			[
+				"aliased globalThis.setTimeout variable",
+				"const nativeTimeout = globalThis.setTimeout;\nexport function later(fn: () => void) { return nativeTimeout(fn, 20); }\n",
+			],
+			[
+				"suppression without rationale",
+				[
+					"// biome-ignore lint/plugin/noTestSetTimeout",
+					"export function later(fn: () => void) { return setTimeout(fn, 20); }",
+					"",
+				].join("\n"),
+			],
+		] as const)("rejects %s in test code", (_, source) => {
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/test/example.test.ts",
+				source,
+			);
+			expect(result.status).toBe(1);
+			expect(
+				result.diagnostics.filter(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noTestSetTimeout:"),
+				),
+			).toHaveLength(1);
+		});
+
+		test("accepts observable waits, socket/test/fake setTimeout methods, fake-timer config, spyOn, setImmediate, and documented suppression", () => {
+			const source = [
+				'import { setImmediate } from "node:timers/promises";',
+				'import promiseTimers from "node:timers/promises";',
+				"export async function validTest(",
+				"  vi: { waitFor: (fn: () => void) => Promise<void>; useFakeTimers: (o: object) => void; spyOn: (o: object, m: string) => void },",
+				"  socket: { setTimeout: (ms: number, fn: () => void) => void },",
+				"  test: { setTimeout: (ms: number) => void },",
+				"  fake: { setTimeout: (fn: () => void, ms: number) => void },",
+				") {",
+				"  test.setTimeout(60000);",
+				'  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });',
+				'  vi.spyOn(promiseTimers, "setTimeout");',
+				"  socket.setTimeout(1000, () => {});",
+				"  fake.setTimeout(() => {}, 50);",
+				"  await vi.waitFor(() => {});",
+				"  await setImmediate();",
+				"  // biome-ignore lint/plugin/noTestSetTimeout: directly exercises timeout deadline mechanics",
+				"  return setTimeout(() => {}, 100);",
+				"}",
+				"",
+			].join("\n");
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/test/example.test.ts",
+				source,
+			);
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			[
+				"backend capability source",
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.ts",
+			],
+			[
+				"shared core timer implementation",
+				"packages/core",
+				"packages/core/src/timer/example.ts",
+			],
+			[
+				"frontend component debounce",
+				"apps/web",
+				"apps/web/src/components/example.tsx",
+			],
+			["repository script", "scripts", "scripts/example.ts"],
+		] as const)(
+			"does not enforce noTestSetTimeout in non-test production code: %s",
+			(_, workspaceDir, filePath) => {
+				const source =
+					"export function schedule(fn: () => void) { return setTimeout(fn, 50); }\n";
+				const result = lintFixture(workspaceDir, filePath, source);
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(
+					result.diagnostics.filter(
+						(diagnostic) =>
+							diagnostic.category === "plugin" &&
+							diagnostic.message.startsWith("noTestSetTimeout:"),
+					),
+				).toStrictEqual([]);
+			},
+		);
+	},
+);

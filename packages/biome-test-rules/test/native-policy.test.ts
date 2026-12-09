@@ -2161,6 +2161,34 @@ test.each([
 		false,
 	],
 	[
+		"require with spread argument is ignored",
+		() => ({
+			call: callExpr(
+				staticMember(
+					callExpr(identifier("require"), [{ kind: "JS_SPREAD" }]),
+					"setTimeout",
+				),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"require with dynamic identifier argument is ignored",
+		() => ({
+			call: callExpr(
+				staticMember(
+					callExpr(identifier("require"), [identifier("specifier")]),
+					"setTimeout",
+				),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
 		"missing callee is ignored",
 		() => ({ call: callExpr(undefined, []), bindings: new Map() }),
 		false,

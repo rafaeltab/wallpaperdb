@@ -153,6 +153,7 @@ export class FakeTimerService implements TimerService {
   // ── private helpers ───────────────────────────────────────────────────────
 
   private allocateHandle(): NodeJS.Timeout {
+    // biome-ignore lint/plugin/noTypeAssertion: NodeJS.Timeout cannot be constructed without scheduling a real timer; FakeTimerService issues opaque synthetic handles
     return this.nextHandle++ as unknown as NodeJS.Timeout;
   }
 

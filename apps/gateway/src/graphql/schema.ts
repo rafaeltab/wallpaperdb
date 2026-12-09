@@ -3,6 +3,7 @@ import { COLOR_FEATURE_NAMES } from '../capabilities/catalogue/index.js';
 export const colorModes = ['VIBE', 'PROPORTIONS'] as const;
 export const colorQualities = ['RELAXED', 'FAVORITE', 'STRICT'] as const;
 export const colorTargetNames = COLOR_FEATURE_NAMES.map(
+  // biome-ignore lint/plugin/noTypeAssertion: String.prototype.toUpperCase() returns string rather than preserving the Uppercase<S> literal type
   (name) => name.toUpperCase() as Uppercase<typeof name>
 );
 

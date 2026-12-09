@@ -494,6 +494,7 @@ export function Canvas({
         {...attributes(item.id)}
         className={`cc-item ${item.pr ? `cc-pr-row ${box.stacked ? '' : 'cc-solo-pr'}` : 'cc-issue-card'} ${item.active ? 'cc-active-job' : ''} ${emphasis === 'selected' ? 'cc-selected' : ''} ${emphasis === 'related' ? 'cc-related' : ''} ${emphasis === 'dimmed' ? 'cc-dimmed' : ''} `}
         style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
           {
             left: box.x,
             top: box.y,
@@ -583,6 +584,7 @@ export function Canvas({
         key={group.key}
         data-group={group.key}
         style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
           {
             left: group.x,
             top: group.y,
@@ -609,7 +611,10 @@ export function Canvas({
         role="presentation"
         ref={motionRoot}
         className={`cc-app cc-titles-${titleMode} cc-highlight-${highlightStyle}`}
-        style={{ '--cc-label-column': `${data.labelColumn}px` } as React.CSSProperties}
+        style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
+          { '--cc-label-column': `${data.labelColumn}px` } as React.CSSProperties
+        }
         onPointerMove={(event) => {
           if (event.target instanceof Element) tooltip.current?.show(event.target);
         }}

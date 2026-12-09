@@ -38,7 +38,10 @@ function ToggleGroup({
       data-size={size}
       data-spacing={spacing}
       data-orientation={orientation}
-      style={{ '--gap': spacing } as React.CSSProperties}
+      style={
+        // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
+        { '--gap': spacing } as React.CSSProperties
+      }
       className={cn(
         'rounded-md data-[spacing=0]:data-[variant=outline]:shadow-xs group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] data-[orientation=vertical]:flex-col data-[orientation=vertical]:items-stretch',
         className

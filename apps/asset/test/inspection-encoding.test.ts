@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { alphaCoverage, encodingSignals, iccSignals } from '../src/adapters/inspection/encoding.js';
+import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 /** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */
 function icc(
@@ -69,7 +70,7 @@ function withJpegSegment(jpeg: Buffer, marker: number, data: Buffer) {
 const image = (channels: 3 | 4 = 3) =>
   sharp({ create: { width: 4, height: 3, channels, background: '#336699' } });
 
-describe('ICC colorant primaries', () => {
+describe('ICC colorant primaries', drivenAdapterUnitTests, () => {
   it('identifies sRGB, Display P3 and Rec. 2020 primaries and leaves others unknown', () => {
     expect(iccSignals(icc(srgb))).toEqual({ gamut: 'srgb', hdr: false });
     expect(iccSignals(icc(p3))).toEqual({ gamut: 'p3', hdr: false });
@@ -100,7 +101,7 @@ describe('ICC colorant primaries', () => {
   });
 });
 
-describe('container encoding signals', () => {
+describe('container encoding signals', drivenAdapterUnitTests, () => {
   it('reads PNG sample depth and HDR chunks', async () => {
     const png8 = await image().png().toBuffer();
     expect(encodingSignals('png', png8)).toEqual({ bits: 8, hdr: false, gainMap: false });
@@ -143,7 +144,7 @@ describe('container encoding signals', () => {
   });
 });
 
-describe('alpha coverage', () => {
+describe('alpha coverage', drivenAdapterUnitTests, () => {
   it('classifies opaque, binary and fractional alpha across chunk boundaries', () => {
     const coverage = alphaCoverage(255);
     coverage.add(Buffer.from([255, 255]));

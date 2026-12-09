@@ -15,6 +15,7 @@ import {
   type SourceFacts,
   SourceFailure,
 } from '../src/capabilities/sources/index.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const stored = new Map<string, Buffer>();
 const closed: string[] = [];
@@ -117,7 +118,7 @@ const alive = (pid: number) => {
   }
 };
 
-describe('native supplementary inspection', () => {
+describe('native supplementary inspection', drivenAdapterIntegrationTests, () => {
   it('reports actual range, primaries, coded depth and alpha of real encodings', async () => {
     const r = runtime();
     try {

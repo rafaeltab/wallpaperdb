@@ -15,6 +15,7 @@ import {
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
 import { type SourceFacts, SourceStore } from '../src/capabilities/sources/index.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
@@ -128,7 +129,7 @@ async function claimFor(sourceId: string) {
   return work;
 }
 
-describe('durable supplementary inspection persistence', () => {
+describe('durable supplementary inspection persistence', drivenAdapterIntegrationTests, () => {
   it('starts with a revision 0 empty Asset and records pending inspection atomically with first acceptance', async () => {
     await createAsset('asset_first');
     expect(await inspection((port) => port.describe('asset_first'))).toEqual({
@@ -468,49 +469,55 @@ describe('durable supplementary inspection persistence', () => {
   });
 });
 
-it('starts pending inspection for Sources that were already active before the upgrade', async () => {
-  await pool.query('CREATE DATABASE inspection_upgrade');
-  const url = new URL(container.getConnectionUri());
-  url.pathname = '/inspection_upgrade';
-  const upgrade = new Pool({ connectionString: url.toString() });
-  const directory = await mkdtemp(join(tmpdir(), 'inspection-upgrade-'));
-  try {
-    await cp('./drizzle', directory, { recursive: true });
-    const journalPath = join(directory, 'meta/_journal.json');
-    const journal = JSON.parse(await readFile(journalPath, 'utf8'));
-    journal.entries = journal.entries.filter(
-      (entry: { tag: string }) => entry.tag !== '0021_inspect-existing-sources'
-    );
-    await writeFile(journalPath, JSON.stringify(journal));
-    await migrate(drizzle(upgrade), { migrationsFolder: directory });
-    await upgrade.query(`INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
+it(
+  'starts pending inspection for Sources that were already active before the upgrade',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await pool.query('CREATE DATABASE inspection_upgrade');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/inspection_upgrade';
+    const upgrade = new Pool({ connectionString: url.toString() });
+    const directory = await mkdtemp(join(tmpdir(), 'inspection-upgrade-'));
+    try {
+      await cp('./drizzle', directory, { recursive: true });
+      const journalPath = join(directory, 'meta/_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8'));
+      journal.entries = journal.entries.filter(
+        (entry: { tag: string }) => entry.tag !== '0021_inspect-existing-sources'
+      );
+      await writeFile(journalPath, JSON.stringify(journal));
+      await migrate(drizzle(upgrade), { migrationsFolder: directory });
+      await upgrade.query(`INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
       VALUES ('asset_live', 'wallpaper', 'wallpaper', 'clerk', 'owner'),
              ('asset_gone', 'wallpaper', 'wallpaper', 'clerk', 'owner')`);
-    await upgrade.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_gone'`);
-    for (const [assetId, sourceId] of [
-      ['asset_live', 'source_live'],
-      ['asset_gone', 'source_gone'],
-    ])
-      await upgrade.query(`INSERT INTO asset_source_state (asset_id, state) VALUES ($1, $2)`, [
-        assetId,
-        JSON.stringify({ sources: [{ sourceId, facts: facts(10, 10), layout: 'asset-layout-1' }] }),
+      await upgrade.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_gone'`);
+      for (const [assetId, sourceId] of [
+        ['asset_live', 'source_live'],
+        ['asset_gone', 'source_gone'],
+      ])
+        await upgrade.query(`INSERT INTO asset_source_state (asset_id, state) VALUES ($1, $2)`, [
+          assetId,
+          JSON.stringify({
+            sources: [{ sourceId, facts: facts(10, 10), layout: 'asset-layout-1' }],
+          }),
+        ]);
+      await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
+      const { rows } = await upgrade.query(
+        'SELECT source_id, asset_id, application_id, status, attempts, facts FROM source_inspections'
+      );
+      expect(rows).toEqual([
+        {
+          source_id: 'source_live',
+          asset_id: 'asset_live',
+          application_id: 'wallpaper',
+          status: 'pending',
+          attempts: 0,
+          facts: null,
+        },
       ]);
-    await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
-    const { rows } = await upgrade.query(
-      'SELECT source_id, asset_id, application_id, status, attempts, facts FROM source_inspections'
-    );
-    expect(rows).toEqual([
-      {
-        source_id: 'source_live',
-        asset_id: 'asset_live',
-        application_id: 'wallpaper',
-        status: 'pending',
-        attempts: 0,
-        facts: null,
-      },
-    ]);
-  } finally {
-    await upgrade.end();
-    await rm(directory, { recursive: true, force: true });
+    } finally {
+      await upgrade.end();
+      await rm(directory, { recursive: true, force: true });
+    }
   }
-});
+);

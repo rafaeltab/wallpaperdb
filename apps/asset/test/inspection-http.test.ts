@@ -10,6 +10,7 @@ import {
   type CapabilitySnapshot,
   type MetadataOutcome,
 } from '../src/capabilities/inspection/index.js';
+import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 const snapshot: CapabilitySnapshot = {
   assetId: 'asset_ready',
@@ -101,7 +102,7 @@ afterAll(async () => {
 const problemType = (name: string) =>
   `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/${name}.md`;
 
-describe('byte-free Asset capability reads', () => {
+describe('byte-free Asset capability reads', drivingAdapterUnitTests, () => {
   it('returns the complete snapshot publicly without caching it', async () => {
     const response = await app.inject({ method: 'GET', url: '/assets/asset_ready/capabilities' });
     expect(response.statusCode).toBe(200);
@@ -131,7 +132,7 @@ describe('byte-free Asset capability reads', () => {
   });
 });
 
-describe('byte-free Default metadata reads', () => {
+describe('byte-free Default metadata reads', drivingAdapterUnitTests, () => {
   it('returns Default reference facts with explicit unknowns', async () => {
     const response = await app.inject({ method: 'GET', url: '/assets/asset_ready/metadata' });
     expect(response.statusCode).toBe(200);

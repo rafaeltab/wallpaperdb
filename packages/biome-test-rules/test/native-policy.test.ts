@@ -460,3 +460,783 @@ test.each([
 		}
 	},
 );
+
+const identifier = (name: string) => ({
+	kind: "JS_IDENTIFIER_EXPRESSION",
+	name: { kind: "JS_REFERENCE_IDENTIFIER", valueToken: name },
+});
+const stringLiteral = (value: string) => ({
+	kind: "JS_STRING_LITERAL_EXPRESSION",
+	valueToken: JSON.stringify(value),
+});
+const staticMember = (object: object | undefined, property: string) => ({
+	kind: "JS_STATIC_MEMBER_EXPRESSION",
+	object,
+	member: { kind: "JS_NAME", valueToken: property },
+});
+const computedMember = (object: object | undefined, member: object) => ({
+	kind: "JS_COMPUTED_MEMBER_EXPRESSION",
+	object,
+	member,
+});
+const callExpr = (
+	callee: object | undefined,
+	args: readonly object[] = [],
+	parent?: object,
+) => ({
+	kind: "JS_CALL_EXPRESSION",
+	callee,
+	arguments: { kind: "JS_CALL_ARGUMENTS", args },
+	parent,
+});
+const objectExpr = (members: readonly object[]) => ({
+	kind: "JS_OBJECT_EXPRESSION",
+	members,
+});
+const propMember = (key: string, value: object, quoted = false) => ({
+	kind: "JS_PROPERTY_OBJECT_MEMBER",
+	name: {
+		kind: "JS_LITERAL_MEMBER_NAME",
+		value: quoted ? JSON.stringify(key) : key,
+	},
+	value,
+});
+const shorthandMember = (key: string) => ({
+	kind: "JS_SHORTHAND_PROPERTY_OBJECT_MEMBER",
+	name: { kind: "JS_REFERENCE_IDENTIFIER", valueToken: key },
+});
+
+test.each([
+	[
+		"Effect.runPromise in capability",
+		staticMember(identifier("Effect"), "runPromise"),
+		"/repo/apps/asset/src/capabilities/sources/implementation.ts",
+		true,
+	],
+	[
+		"Effect.runSync in driven adapter",
+		staticMember(identifier("Effect"), "runSync"),
+		"/repo/apps/wallpaper/src/adapters/workflow/index.ts",
+		true,
+	],
+	[
+		"Effect.runFork in capability",
+		staticMember(identifier("Effect"), "runFork"),
+		"apps/factory/src/capabilities/job/implementation.ts",
+		true,
+	],
+	[
+		"Effect.runCallback in driven adapter",
+		staticMember(identifier("Effect"), "runCallback"),
+		"apps/gateway/src/adapters/redis/index.ts",
+		true,
+	],
+	[
+		"Effect.runPromiseExit in capability",
+		staticMember(identifier("Effect"), "runPromiseExit"),
+		"apps/ingestor/src/capabilities/ingestion/implementation.ts",
+		true,
+	],
+	[
+		"Effect.runSyncExit in driven adapter",
+		staticMember(identifier("Effect"), "runSyncExit"),
+		"apps/user/src/adapters/profiles/index.ts",
+		true,
+	],
+	[
+		"Effect.runPromiseWith in driven adapter",
+		staticMember(identifier("Effect"), "runPromiseWith"),
+		"apps/factory/src/adapters/github/context.ts",
+		true,
+	],
+	[
+		"Effect.runSyncWith in driven adapter (Windows path)",
+		staticMember(identifier("Effect"), "runSyncWith"),
+		"C:\\repo\\apps\\factory\\src\\adapters\\github\\context.ts",
+		true,
+	],
+	[
+		"Effect.runForkWith in capability",
+		staticMember(identifier("Effect"), "runForkWith"),
+		"apps/asset/src/capabilities/cleanup/implementation.ts",
+		true,
+	],
+	[
+		"Effect.runCallbackWith in driven adapter",
+		staticMember(identifier("Effect"), "runCallbackWith"),
+		"apps/asset/src/adapters/events/broker.ts",
+		true,
+	],
+	[
+		"Effect.runPromiseExitWith in capability",
+		staticMember(identifier("Effect"), "runPromiseExitWith"),
+		"apps/asset/src/capabilities/delivery/implementation.ts",
+		true,
+	],
+	[
+		"Effect.runSyncExitWith in driven adapter",
+		staticMember(identifier("Effect"), "runSyncExitWith"),
+		"apps/asset/src/adapters/sources/storage.ts",
+		true,
+	],
+	[
+		"Runtime.runPromise in driven adapter",
+		staticMember(identifier("Runtime"), "runPromise"),
+		"apps/asset/src/adapters/sources/postgres.ts",
+		true,
+	],
+	[
+		"computed Effect['runPromise'] in capability",
+		computedMember(identifier("Effect"), stringLiteral("runPromise")),
+		"apps/asset/src/capabilities/sources/implementation.ts",
+		true,
+	],
+	[
+		"parenthesized Effect object in capability",
+		staticMember(
+			{ kind: "JS_PARENTHESIZED_EXPRESSION", expression: identifier("Effect") },
+			"runPromise",
+		),
+		"apps/asset/src/capabilities/sources/implementation.ts",
+		true,
+	],
+	[
+		"non-runner Effect.gen in capability",
+		staticMember(identifier("Effect"), "gen"),
+		"apps/asset/src/capabilities/sources/implementation.ts",
+		false,
+	],
+	[
+		"unrelated runtime.runPromise in driven adapter",
+		staticMember(identifier("runtime"), "runPromise"),
+		"apps/asset/src/adapters/sources/postgres.ts",
+		false,
+	],
+	[
+		"dynamic computed member on Effect",
+		computedMember(identifier("Effect"), identifier("method")),
+		"apps/asset/src/capabilities/sources/implementation.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in HTTP driving adapter",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/gateway/src/http/index.ts",
+		false,
+	],
+	[
+		"Effect.runSync in composition root",
+		staticMember(identifier("Effect"), "runSync"),
+		"apps/factory/src/composition/implementation.ts",
+		false,
+	],
+	[
+		"Effect.runSync in executable entry point",
+		staticMember(identifier("Effect"), "runSync"),
+		"apps/gateway/src/config.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in colocated test inside adapters",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/gateway/src/adapters/opensearch/documents.test.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in test directory",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/asset/test/capabilities/sources.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in frontend apps/web",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/web/src/capabilities/example/handler.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in apps/web-e2e",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/web-e2e/src/adapters/example.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in apps/factory/frontend",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/factory/frontend/src/adapters/example.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in repository scripts",
+		staticMember(identifier("Effect"), "runPromise"),
+		"scripts/adapters/example.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in app scripts",
+		staticMember(identifier("Effect"), "runPromise"),
+		"apps/asset/scripts/adapters/example.ts",
+		false,
+	],
+] as const)(
+	"checks noEffectRuntimeExecution for %s",
+	functionalDetailTests,
+	(_, member, filePath, rejected) => {
+		rules.noEffectRuntimeExecution.run(
+			member as unknown as Parameters<
+				typeof rules.noEffectRuntimeExecution.run
+			>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(member);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noEffectRuntimeExecution:");
+		}
+	},
+);
+
+function pipedLogError(
+	logArgs: readonly object[],
+	pipeArgs: readonly object[],
+) {
+	const logCall = callExpr(
+		staticMember(identifier("Effect"), "logError"),
+		logArgs,
+	);
+	const pipeMember = staticMember(logCall, "pipe");
+	const pipeCall = callExpr(pipeMember, pipeArgs);
+	logCall.parent = pipeMember;
+	(pipeMember as { parent?: object }).parent = pipeCall;
+	return logCall;
+}
+
+function functionPipedLogError(
+	logArgs: readonly object[],
+	pipeArgs: readonly object[],
+) {
+	const logCall = callExpr(
+		staticMember(identifier("Effect"), "logError"),
+		logArgs,
+	);
+	const argList = { kind: "JS_CALL_ARGUMENT_LIST" };
+	const argsNode = { kind: "JS_CALL_ARGUMENTS", args: [logCall, ...pipeArgs] };
+	const pipeCall = {
+		kind: "JS_CALL_EXPRESSION",
+		callee: identifier("pipe"),
+		arguments: argsNode,
+	};
+	logCall.parent = argList;
+	(argList as { parent?: object }).parent = argsNode;
+	(argsNode as { parent?: object }).parent = pipeCall;
+	return logCall;
+}
+
+function dataFirstAnnotatedLogError(
+	logArgs: readonly object[],
+	annotationArgs: readonly object[],
+) {
+	const logCall = callExpr(
+		staticMember(identifier("Effect"), "logError"),
+		logArgs,
+	);
+	const argList = { kind: "JS_CALL_ARGUMENT_LIST" };
+	const argsNode = {
+		kind: "JS_CALL_ARGUMENTS",
+		args: [logCall, ...annotationArgs],
+	};
+	const annotateCall = {
+		kind: "JS_CALL_EXPRESSION",
+		callee: staticMember(identifier("Effect"), "annotateLogs"),
+		arguments: argsNode,
+	};
+	logCall.parent = argList;
+	(argList as { parent?: object }).parent = argsNode;
+	(argsNode as { parent?: object }).parent = annotateCall;
+	return logCall;
+}
+
+function dataLastAppliedAnnotatedLogError(
+	logArgs: readonly object[],
+	annotationArgs: readonly object[],
+) {
+	const logCall = callExpr(
+		staticMember(identifier("Effect"), "logError"),
+		logArgs,
+	);
+	const argList = { kind: "JS_CALL_ARGUMENT_LIST" };
+	const argsNode = { kind: "JS_CALL_ARGUMENTS", args: [logCall] };
+	const outerCall = {
+		kind: "JS_CALL_EXPRESSION",
+		callee: callExpr(
+			staticMember(identifier("Effect"), "annotateLogs"),
+			annotationArgs,
+		),
+		arguments: argsNode,
+	};
+	logCall.parent = argList;
+	(argList as { parent?: object }).parent = argsNode;
+	(argsNode as { parent?: object }).parent = outerCall;
+	return logCall;
+}
+
+test.each([
+	[
+		"zero arguments",
+		callExpr(staticMember(identifier("Effect"), "logError"), []),
+		"apps/asset/src/adapters/events/broker.ts",
+		true,
+	],
+	[
+		"bare message string",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Provider unavailable"),
+		]),
+		"apps/asset/src/adapters/authors/clerk.ts",
+		true,
+	],
+	[
+		"bare template literal message",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			{ kind: "JS_TEMPLATE_EXPRESSION" },
+		]),
+		"apps/asset/src/monitor.ts",
+		true,
+	],
+	[
+		"concatenated message string",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			{
+				kind: "JS_BINARY_EXPRESSION",
+				operatorToken: "+",
+				left: stringLiteral("Failed: "),
+				right: identifier("reason"),
+			},
+		]),
+		"apps/asset/src/monitor.ts",
+		true,
+	],
+	[
+		"conditional of two string literals",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			{
+				kind: "JS_CONDITIONAL_EXPRESSION",
+				consequent: stringLiteral("Failed A"),
+				alternate: stringLiteral("Failed B"),
+			},
+		]),
+		"apps/asset/src/monitor.ts",
+		true,
+	],
+	[
+		"primitive non-string literal",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			{ kind: "JS_NUMBER_LITERAL_EXPRESSION", valueToken: "500" },
+		]),
+		"apps/asset/src/monitor.ts",
+		true,
+	],
+	[
+		"message plus plain string detail",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Failed"),
+			stringLiteral("retrying"),
+		]),
+		"apps/asset/src/monitor.ts",
+		true,
+	],
+	[
+		"message plus object without cause key",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Recovery failed"),
+			objectExpr([propMember("operation", identifier("name"))]),
+		]),
+		"apps/ingestor/src/workers.ts",
+		true,
+	],
+	[
+		"message plus object with undefined cause value",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Recovery failed"),
+			objectExpr([propMember("cause", identifier("undefined"))]),
+		]),
+		"apps/ingestor/src/workers.ts",
+		true,
+	],
+	[
+		"message plus object with null cause value",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Recovery failed"),
+			objectExpr([propMember("cause", { kind: "JS_NULL_LITERAL_EXPRESSION" })]),
+		]),
+		"apps/ingestor/src/workers.ts",
+		true,
+	],
+	[
+		"message plus object with empty string cause value",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Recovery failed"),
+			objectExpr([propMember("cause", stringLiteral(""))]),
+		]),
+		"apps/ingestor/src/workers.ts",
+		true,
+	],
+	[
+		"computed Effect['logError'] with bare message",
+		callExpr(computedMember(identifier("Effect"), stringLiteral("logError")), [
+			stringLiteral("Provider unavailable"),
+		]),
+		"apps/asset/src/adapters/authors/clerk.ts",
+		true,
+	],
+	[
+		"piped with Effect.annotateLogs lacking cause",
+		pipedLogError(
+			[stringLiteral("Failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					objectExpr([propMember("operation", identifier("name"))]),
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		true,
+	],
+	[
+		"piped with Effect.annotateLogs key/value lacking cause key",
+		pipedLogError(
+			[stringLiteral("Failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					stringLiteral("operation"),
+					identifier("name"),
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		true,
+	],
+	[
+		"single error identifier argument",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			identifier("error"),
+		]),
+		"apps/factory/src/adapters/github/implementation.ts",
+		false,
+	],
+	[
+		"message plus cause identifier",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Delivery failed"),
+			identifier("cause"),
+		]),
+		"apps/asset/src/adapters/events/consumer.ts",
+		false,
+	],
+	[
+		"message plus object with shorthand cause",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("DB check failed"),
+			objectExpr([shorthandMember("cause")]),
+		]),
+		"apps/tags/src/adapters/dependencies/index.ts",
+		false,
+	],
+	[
+		"message plus object with quoted diagnostic key",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Resize failed"),
+			objectExpr([propMember("diagnostic", identifier("detail"), true)]),
+		]),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"message plus object with computed cause key",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Resize failed"),
+			objectExpr([
+				{
+					kind: "JS_PROPERTY_OBJECT_MEMBER",
+					name: {
+						kind: "JS_COMPUTED_MEMBER_NAME",
+						expression: stringLiteral("cause"),
+					},
+					value: identifier("detail"),
+				},
+			]),
+		]),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"message plus object with dynamic computed key and no cause",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Resize failed"),
+			objectExpr([
+				{
+					kind: "JS_PROPERTY_OBJECT_MEMBER",
+					name: {
+						kind: "JS_COMPUTED_MEMBER_NAME",
+						expression: identifier("key"),
+					},
+					value: identifier("detail"),
+				},
+				{ kind: "JS_METHOD_OBJECT_MEMBER" },
+			]),
+		]),
+		"apps/asset/src/adapters/assets/index.ts",
+		true,
+	],
+	[
+		"parenthesized logError piped with spread and non-cause annotation",
+		(() => {
+			const logCall = callExpr(staticMember(identifier("Effect"), "logError"), [
+				stringLiteral("Failed"),
+			]);
+			const paren = {
+				kind: "JS_PARENTHESIZED_EXPRESSION",
+				expression: logCall,
+			};
+			const pipeMember = staticMember(paren, "pipe");
+			const pipeCall = callExpr(pipeMember, [
+				{ kind: "JS_SPREAD", argument: identifier("ops") },
+				callExpr(staticMember(identifier("Effect"), "as"), [
+					{ kind: "JS_BOOLEAN_LITERAL_EXPRESSION", valueToken: "false" },
+				]),
+			]);
+			const outerPipeMember = staticMember(pipeCall, "pipe");
+			const outerPipeCall = callExpr(outerPipeMember, [
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					{ kind: "JS_SPREAD", argument: identifier("extra") },
+				]),
+			]);
+			logCall.parent = paren;
+			(paren as { parent?: object }).parent = pipeMember;
+			(pipeMember as { parent?: object }).parent = pipeCall;
+			pipeCall.parent = outerPipeMember;
+			(outerPipeMember as { parent?: object }).parent = outerPipeCall;
+			return logCall;
+		})(),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"logError matched by text identity in function pipe",
+		(() => {
+			const logCall = {
+				...callExpr(staticMember(identifier("Effect"), "logError"), [
+					stringLiteral("Failed"),
+				]),
+				text: 'Effect.logError("Failed")',
+			};
+			const clonedFirst = { ...logCall };
+			const argList = { kind: "JS_CALL_ARGUMENT_LIST" };
+			const argsNode = {
+				kind: "JS_CALL_ARGUMENTS",
+				args: [
+					clonedFirst,
+					callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+						objectExpr([shorthandMember("cause")]),
+					]),
+				],
+			};
+			const pipeCall = {
+				kind: "JS_CALL_EXPRESSION",
+				callee: staticMember(identifier("Function"), "pipe"),
+				arguments: argsNode,
+			};
+			logCall.parent = argList;
+			(argList as { parent?: object }).parent = argsNode;
+			(argsNode as { parent?: object }).parent = pipeCall;
+			return logCall;
+		})(),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"data-first Effect.annotateLogs lacking cause",
+		dataFirstAnnotatedLogError(
+			[stringLiteral("Gateway failed")],
+			[objectExpr([propMember("operation", identifier("name"))])],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		true,
+	],
+	[
+		"function pipe lacking cause",
+		functionPipedLogError(
+			[stringLiteral("Gateway failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "as"), [
+					{ kind: "JS_BOOLEAN_LITERAL_EXPRESSION", valueToken: "false" },
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		true,
+	],
+	[
+		"message plus object with spread context",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Failed"),
+			objectExpr([{ kind: "JS_SPREAD", argument: identifier("context") }]),
+		]),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"message plus spread call argument",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Failed"),
+			{ kind: "JS_SPREAD", argument: identifier("details") },
+		]),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"piped with Effect.annotateLogs object containing failures",
+		pipedLogError(
+			[stringLiteral("Gateway failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					objectExpr([propMember("failures", identifier("reasons"))]),
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"piped with Effect.annotateLogs key/value cause",
+		pipedLogError(
+			[stringLiteral("Gateway failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					stringLiteral("cause"),
+					identifier("error"),
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"piped with Effect.annotateLogs dynamic variable",
+		pipedLogError(
+			[stringLiteral("Gateway failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					identifier("annotations"),
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"function pipe with Effect.annotateLogs cause",
+		functionPipedLogError(
+			[stringLiteral("Gateway failed")],
+			[
+				callExpr(staticMember(identifier("Effect"), "annotateLogs"), [
+					objectExpr([shorthandMember("cause")]),
+				]),
+			],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"data-first Effect.annotateLogs with cause object",
+		dataFirstAnnotatedLogError(
+			[stringLiteral("Gateway failed")],
+			[objectExpr([shorthandMember("cause")])],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"data-last Effect.annotateLogs curried call with cause",
+		dataLastAppliedAnnotatedLogError(
+			[stringLiteral("Gateway failed")],
+			[stringLiteral("cause"), identifier("error")],
+		),
+		"apps/gateway/src/bootstrap.ts",
+		false,
+	],
+	[
+		"Effect.logWarning is ignored",
+		callExpr(staticMember(identifier("Effect"), "logWarning"), [
+			stringLiteral("Heads up"),
+		]),
+		"apps/asset/src/monitor.ts",
+		false,
+	],
+	[
+		"frontend apps/web is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Client error"),
+		]),
+		"apps/web/src/lib/logger.ts",
+		false,
+	],
+	[
+		"apps/web-e2e is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("E2E error"),
+		]),
+		"apps/web-e2e/src/verify-environment.ts",
+		false,
+	],
+	[
+		"apps/factory/frontend is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("UI error"),
+		]),
+		"apps/factory/frontend/src/App.tsx",
+		false,
+	],
+	[
+		"repository scripts is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Script error"),
+		]),
+		"scripts/check.ts",
+		false,
+	],
+	[
+		"app scripts is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Script error"),
+		]),
+		"apps/asset/scripts/check.ts",
+		false,
+	],
+	[
+		"test file is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Test error"),
+		]),
+		"apps/asset/test/monitor.test.ts",
+		false,
+	],
+] as const)(
+	"checks requireEffectLogErrorCause for %s",
+	functionalDetailTests,
+	(_, call, filePath, rejected) => {
+		rules.requireEffectLogErrorCause.run(
+			call as unknown as Parameters<
+				typeof rules.requireEffectLogErrorCause.run
+			>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(call);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("requireEffectLogErrorCause:");
+		}
+	},
+);

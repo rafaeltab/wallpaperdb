@@ -84,14 +84,21 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
     await blocker.query('BEGIN');
     await blocker.query('LOCK TABLE wallpapers IN ACCESS EXCLUSIVE MODE');
     const controller = new AbortController();
+    let outcome: 'completed' | 'interrupted' | undefined;
     const pending = runtime
       .runPromise(
         CatalogProjection.use((service) => service.accept(wallpaper)),
         { signal: controller.signal }
       )
       .then(
-        () => 'completed',
-        () => 'interrupted'
+        () => {
+          outcome = 'completed';
+          return outcome;
+        },
+        () => {
+          outcome = 'interrupted';
+          return outcome;
+        }
       );
     try {
       await expect
@@ -103,15 +110,7 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
         })
         .toBe(1);
       controller.abort();
-      expect(
-        await Promise.race([
-          pending,
-          new Promise((resolve) => {
-            const timer = setTimeout(() => resolve('deadline-exceeded'), 500);
-            timer.unref();
-          }),
-        ])
-      ).toBe('interrupted');
+      await expect.poll(() => outcome, { timeout: 500 }).toBe('interrupted');
       await expect
         .poll(async () => {
           const { rows } = await observer.query(

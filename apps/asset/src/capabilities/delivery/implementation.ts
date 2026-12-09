@@ -15,6 +15,7 @@ import {
   AssetDelivery,
   PictureAuthority,
 } from './contract.js';
+import * as messages from './messages.js';
 
 function exceedsOutputLimits(
   geometry: ImageGeometry,
@@ -70,7 +71,7 @@ function rejectResizeLimits(
   ) {
     return {
       _tag: 'Rejected',
-      reason: 'Requested dimensions exceed asset limits',
+      reason: messages.dimensionsExceedLimits,
     } as const;
   }
   if (
@@ -79,7 +80,7 @@ function rejectResizeLimits(
       ? exceedsOutputLimits(geometry, options, limits)
       : exceedsExplicitPixelLimit(options, limits))
   ) {
-    return { _tag: 'Rejected', reason: 'Requested output exceeds asset limits' } as const;
+    return { _tag: 'Rejected', reason: messages.outputExceedsLimits } as const;
   }
   return undefined;
 }
@@ -207,7 +208,7 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
             if (!geometry)
               return {
                 _tag: 'Rejected',
-                reason: 'Requested output exceeds asset limits',
+                reason: messages.outputExceedsLimits,
               } as const;
             return undefined;
           }
@@ -287,7 +288,7 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
           if (invalidRequestedDimensions(options, limits)) {
             return {
               _tag: 'Rejected',
-              reason: 'Requested dimensions exceed asset limits',
+              reason: messages.dimensionsExceedLimits,
             } as const;
           }
           const wallpaper = yield* catalog.findWallpaper(id);

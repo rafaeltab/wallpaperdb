@@ -17,6 +17,7 @@ import {
   CatalogueRead,
   type CatalogueUnavailable,
 } from './contract.js';
+import * as messages from './messages.js';
 
 const pageSizeSchema = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(100));
 
@@ -30,7 +31,7 @@ export function resolvePageSize(
 ): number | InvalidSearch {
   return validPageSizes(query)
     ? (query.first ?? query.last ?? 10)
-    : { _tag: 'InvalidSearch', reason: 'Page size must be an integer between 1 and 100' };
+    : { _tag: 'InvalidSearch', reason: messages.pageSizeOutOfRange };
 }
 
 const validProfilePageSize = Schema.is(
@@ -42,7 +43,7 @@ const validProfilePageSize = Schema.is(
 const validProfileQuery = Schema.is(
   Schema.NonEmptyString.check(
     Schema.makeFilter((value) => [...value].length <= 100, {
-      expected: 'at most 100 Unicode characters',
+      expected: messages.profileQueryMaxLength,
     })
   )
 );
@@ -68,7 +69,7 @@ export function resolveProfilePageSize(
 ): number | InvalidSearch {
   return validProfilePageSize(query)
     ? (query.first ?? 10)
-    : { _tag: 'InvalidSearch', reason: 'Profile search first must be between 1 and 50' };
+    : { _tag: 'InvalidSearch', reason: messages.profilePageSizeOutOfRange };
 }
 
 function wallpaperSelection(
@@ -166,7 +167,7 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
         if (!validProfileQuery(query))
           return {
             _tag: 'InvalidSearch',
-            reason: 'Profile search query must contain 1 to 100 characters',
+            reason: messages.profileQueryLengthOutOfRange,
           };
         const limit = resolveProfilePageSize(input);
         if (typeof limit !== 'number') return limit;

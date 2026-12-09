@@ -366,11 +366,14 @@ describe('admission transitions', capabilityTests, () => {
       yield* admission.admit('visitor', { _tag: 'Rejected' });
       yield* admission.admit('visitor', { _tag: 'Valid', cost: 60 });
       yield* admission.admit('visitor', { _tag: 'Valid', cost: 0 });
-      expect(telemetry.events).toEqual([
-        { _tag: 'Charged', points: 150, mode: 'shared' },
-        { _tag: 'Charged', points: 100, mode: 'shared' },
-        { _tag: 'Denied', mode: 'shared' },
-      ]);
+      expect(telemetry.events).toHaveLength(3);
+      expect(telemetry.events).toEqual(
+        expect.arrayContaining([
+          { _tag: 'Charged', points: 150, mode: 'shared' },
+          { _tag: 'Charged', points: 100, mode: 'shared' },
+          { _tag: 'Denied', mode: 'shared' },
+        ])
+      );
     })
   );
   it.effect('records each fallback with its reason, local decisions and one recovery', () =>

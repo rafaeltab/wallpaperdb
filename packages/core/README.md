@@ -6,7 +6,7 @@ Shared infrastructure for WallpaperDB services, so each service can reuse connec
 
 - Manages connection startup, health checks, and shutdown for databases, object storage, messaging, search, and telemetry.
 - Validates infrastructure configuration and reports service health, readiness, and liveness.
-- Provides consistent tracing, metrics, structured errors, and OpenAPI documentation across services.
+- Provides consistent structured errors and OpenAPI documentation across services.
 - Registers and resolves immutable asset references without allowing an existing identity to be reassigned.
 - Plans bounded quarantine records and validates replay evidence, preserving original event identity and metadata across retries and retained record formats.
 - Lets tests advance scheduled work without freezing the timers used by real infrastructure clients.

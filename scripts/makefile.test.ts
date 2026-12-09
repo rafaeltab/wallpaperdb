@@ -433,158 +433,153 @@ test(
 	},
 );
 
-test(
-	"web unit and integration split Node and Playwright browser runs into independent cached Turbo tasks",
+test.each([
+	["test-unit", "unit"],
+	["test-integration", "integration"],
+] as const)(
+	"web %s splits Node and Playwright browser runs into independent cached Turbo tasks",
 	serviceCompositionTests,
-	() => {
-		for (const [target, tier] of [
-			["test-unit", "unit"],
-			["test-integration", "integration"],
-		] as const) {
-			const tasks = plannedTasks(target, "web");
-			const byId = new Map<string, (typeof tasks)[number]>(
-				tasks.map((task: { taskId: string }) => [task.taskId, task]),
-			);
-			const parent = byId.get(`@wallpaperdb/web#test:${tier}`);
-			expect(parent, `web must plan test:${tier}`).toBeTruthy();
-			expect(parent.dependencies).toEqual(
-				expect.arrayContaining([
-					`@wallpaperdb/web#test:${tier}:node`,
-					`@wallpaperdb/web#test:${tier}:browser`,
-				]),
-			);
-			expect(parent.resolvedTaskDefinition.outputs).toStrictEqual([]);
+	(target, tier) => {
+		const tasks = plannedTasks(target, "web");
+		const byId = new Map<string, (typeof tasks)[number]>(
+			tasks.map((task: { taskId: string }) => [task.taskId, task]),
+		);
+		const parent = byId.get(`@wallpaperdb/web#test:${tier}`);
+		expect(parent, `web must plan test:${tier}`).toBeTruthy();
+		expect(parent.dependencies).toEqual(
+			expect.arrayContaining([
+				`@wallpaperdb/web#test:${tier}:node`,
+				`@wallpaperdb/web#test:${tier}:browser`,
+			]),
+		);
+		expect(parent.resolvedTaskDefinition.outputs).toStrictEqual([]);
 
-			const nodeTask = byId.get(`@wallpaperdb/web#test:${tier}:node`);
-			const browserTask = byId.get(`@wallpaperdb/web#test:${tier}:browser`);
-			expect(nodeTask).toBeTruthy();
-			expect(browserTask).toBeTruthy();
-			expect(nodeTask.command).toBe(
-				`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/node`,
-			);
-			expect(browserTask.command).toBe(
-				`vitest run --config vitest.browser.config.ts --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/browser`,
-			);
-			expect(nodeTask.command).not.toContain("&&");
-			expect(browserTask.command).not.toContain("&&");
-			expect(nodeTask.resolvedTaskDefinition.cache).toBe(true);
-			expect(browserTask.resolvedTaskDefinition.cache).toBe(true);
-			expect(nodeTask.dependencies).toContain(
-				"@wallpaperdb/profile-markdown#build",
-			);
-			expect(browserTask.dependencies).toContain(
-				"@wallpaperdb/profile-markdown#build",
-			);
-			expect(nodeTask.resolvedTaskDefinition.outputs).toStrictEqual([
-				`coverage/${tier}/node/**`,
-			]);
-			expect(browserTask.resolvedTaskDefinition.outputs).toStrictEqual([
-				`coverage/${tier}/browser/**`,
-			]);
+		const nodeTask = byId.get(`@wallpaperdb/web#test:${tier}:node`);
+		const browserTask = byId.get(`@wallpaperdb/web#test:${tier}:browser`);
+		expect(nodeTask).toBeTruthy();
+		expect(browserTask).toBeTruthy();
+		expect(nodeTask.command).toBe(
+			`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/node`,
+		);
+		expect(browserTask.command).toBe(
+			`vitest run --config vitest.browser.config.ts --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/browser`,
+		);
+		expect(nodeTask.command).not.toContain("&&");
+		expect(browserTask.command).not.toContain("&&");
+		expect(nodeTask.resolvedTaskDefinition.cache).toBe(true);
+		expect(browserTask.resolvedTaskDefinition.cache).toBe(true);
+		expect(nodeTask.dependencies).toContain(
+			"@wallpaperdb/profile-markdown#build",
+		);
+		expect(browserTask.dependencies).toContain(
+			"@wallpaperdb/profile-markdown#build",
+		);
+		expect(nodeTask.resolvedTaskDefinition.outputs).toStrictEqual([
+			`coverage/${tier}/node/**`,
+		]);
+		expect(browserTask.resolvedTaskDefinition.outputs).toStrictEqual([
+			`coverage/${tier}/browser/**`,
+		]);
 
+		expect(
+			Object.hasOwn(nodeTask.inputs, "vitest.config.ts"),
+			`node ${tier} must hash vitest.config.ts`,
+		).toBeTruthy();
+		expect(
+			Object.hasOwn(nodeTask.inputs, "vitest.browser.config.ts"),
+			`node ${tier} must not hash vitest.browser.config.ts`,
+		).toBeFalsy();
+		expect(
+			Object.hasOwn(nodeTask.inputs, "test/browser/picture-processing.spec.ts"),
+			`node ${tier} must not hash browser specs`,
+		).toBeFalsy();
+
+		for (const input of [
+			"test/browser/picture-processing.spec.ts",
+			"vitest.browser.config.ts",
+			"../web-e2e/fixtures/profile-small.png",
+			"../web-e2e/fixtures/profile-transparent-p3.png",
+		]) {
 			expect(
-				Object.hasOwn(nodeTask.inputs, "vitest.config.ts"),
-				`node ${tier} must hash vitest.config.ts`,
+				Object.hasOwn(browserTask.inputs, input),
+				`${input} must invalidate browser ${tier} contracts`,
 			).toBeTruthy();
-			expect(
-				Object.hasOwn(nodeTask.inputs, "vitest.browser.config.ts"),
-				`node ${tier} must not hash vitest.browser.config.ts`,
-			).toBeFalsy();
-			expect(
-				Object.hasOwn(
-					nodeTask.inputs,
-					"test/browser/picture-processing.spec.ts",
-				),
-				`node ${tier} must not hash browser specs`,
-			).toBeFalsy();
-
-			for (const input of [
-				"test/browser/picture-processing.spec.ts",
-				"vitest.browser.config.ts",
-				"../web-e2e/fixtures/profile-small.png",
-				"../web-e2e/fixtures/profile-transparent-p3.png",
-			]) {
-				expect(
-					Object.hasOwn(browserTask.inputs, input),
-					`${input} must invalidate browser ${tier} contracts`,
-				).toBeTruthy();
-			}
-			expect(
-				Object.hasOwn(browserTask.inputs, "vitest.config.ts"),
-				`browser ${tier} must not hash vitest.config.ts`,
-			).toBeFalsy();
-			expect(
-				Object.hasOwn(browserTask.inputs, "test/environment.test.ts"),
-				`browser ${tier} must not hash node test files`,
-			).toBeFalsy();
 		}
+		expect(
+			Object.hasOwn(browserTask.inputs, "vitest.config.ts"),
+			`browser ${tier} must not hash vitest.config.ts`,
+		).toBeFalsy();
+		expect(
+			Object.hasOwn(browserTask.inputs, "test/environment.test.ts"),
+			`browser ${tier} must not hash node test files`,
+		).toBeFalsy();
 	},
 );
 
-test(
-	"factory unit and integration split backend and frontend runs into independent cached Turbo tasks",
+test.each([
+	["test-unit", "unit"],
+	["test-integration", "integration"],
+] as const)(
+	"factory %s splits backend and frontend runs into independent cached Turbo tasks",
 	serviceCompositionTests,
-	() => {
-		for (const [target, tier] of [
-			["test-unit", "unit"],
-			["test-integration", "integration"],
-		] as const) {
-			const tasks = plannedTasks(target, "factory");
-			const byId = new Map<string, (typeof tasks)[number]>(
-				tasks.map((task: { taskId: string }) => [task.taskId, task]),
-			);
-			const parent = byId.get(`@wallpaperdb/factory#test:${tier}`);
-			expect(parent, `factory must plan test:${tier}`).toBeTruthy();
-			expect(parent.dependencies).toEqual(
-				expect.arrayContaining([
-					`@wallpaperdb/factory#test:${tier}:backend`,
-					`@wallpaperdb/factory#test:${tier}:frontend`,
-				]),
-			);
-			expect(parent.resolvedTaskDefinition.outputs).toStrictEqual([]);
-
-			const backendTask = byId.get(`@wallpaperdb/factory#test:${tier}:backend`);
-			const frontendTask = byId.get(
+	(target, tier) => {
+		const tasks = plannedTasks(target, "factory");
+		const byId = new Map<string, (typeof tasks)[number]>(
+			tasks.map((task: { taskId: string }) => [task.taskId, task]),
+		);
+		const parent = byId.get(`@wallpaperdb/factory#test:${tier}`);
+		expect(parent, `factory must plan test:${tier}`).toBeTruthy();
+		expect(parent.dependencies).toEqual(
+			expect.arrayContaining([
+				`@wallpaperdb/factory#test:${tier}:backend`,
 				`@wallpaperdb/factory#test:${tier}:frontend`,
-			);
-			expect(backendTask).toBeTruthy();
-			expect(frontendTask).toBeTruthy();
-			expect(backendTask.command).toBe(
-				`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/backend`,
-			);
-			expect(frontendTask.command).toBe(
-				`vitest run --config frontend/vitest.config.ts --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/frontend`,
-			);
-			expect(backendTask.command).not.toContain("&&");
-			expect(frontendTask.command).not.toContain("&&");
-			expect(backendTask.resolvedTaskDefinition.cache).toBe(true);
-			expect(frontendTask.resolvedTaskDefinition.cache).toBe(true);
-			expect(backendTask.dependencies).toContain("@wallpaperdb/factory#build");
-			expect(frontendTask.dependencies).toContain("@wallpaperdb/factory#build");
-			expect(backendTask.resolvedTaskDefinition.outputs).toStrictEqual([
-				`coverage/${tier}/backend/**`,
-			]);
-			expect(frontendTask.resolvedTaskDefinition.outputs).toStrictEqual([
-				`coverage/${tier}/frontend/**`,
-			]);
+			]),
+		);
+		expect(parent.resolvedTaskDefinition.outputs).toStrictEqual([]);
 
-			expect(
-				Object.hasOwn(backendTask.inputs, "vitest.config.ts"),
-				`backend ${tier} must hash vitest.config.ts`,
-			).toBeTruthy();
-			expect(
-				Object.hasOwn(backendTask.inputs, "frontend/vitest.config.ts"),
-				`backend ${tier} must not hash frontend/vitest.config.ts`,
-			).toBeFalsy();
-			expect(
-				Object.hasOwn(frontendTask.inputs, "frontend/vitest.config.ts"),
-				`frontend ${tier} must hash frontend/vitest.config.ts`,
-			).toBeTruthy();
-			expect(
-				Object.hasOwn(frontendTask.inputs, "vitest.config.ts"),
-				`frontend ${tier} must not hash backend vitest.config.ts`,
-			).toBeFalsy();
-		}
+		const backendTask = byId.get(`@wallpaperdb/factory#test:${tier}:backend`);
+		const frontendTask = byId.get(`@wallpaperdb/factory#test:${tier}:frontend`);
+		expect(backendTask).toBeTruthy();
+		expect(frontendTask).toBeTruthy();
+		expect(backendTask.command).toBe(
+			`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/backend`,
+		);
+		expect(frontendTask.command).toBe(
+			`vitest run --config frontend/vitest.config.ts --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/frontend`,
+		);
+		expect(backendTask.command).not.toContain("&&");
+		expect(frontendTask.command).not.toContain("&&");
+		expect(backendTask.resolvedTaskDefinition.cache).toBe(true);
+		expect(frontendTask.resolvedTaskDefinition.cache).toBe(true);
+		expect(backendTask.dependencies).toContain("@wallpaperdb/factory#build");
+		expect(frontendTask.dependencies).toContain("@wallpaperdb/factory#build");
+		expect(backendTask.resolvedTaskDefinition.outputs).toStrictEqual([
+			`coverage/${tier}/backend/**`,
+		]);
+		expect(frontendTask.resolvedTaskDefinition.outputs).toStrictEqual([
+			`coverage/${tier}/frontend/**`,
+		]);
+
+		expect(
+			Object.hasOwn(backendTask.inputs, "vitest.config.ts"),
+			`backend ${tier} must hash vitest.config.ts`,
+		).toBeTruthy();
+		expect(
+			Object.hasOwn(backendTask.inputs, "frontend/vitest.config.ts"),
+			`backend ${tier} must not hash frontend/vitest.config.ts`,
+		).toBeFalsy();
+		expect(
+			Object.hasOwn(backendTask.inputs, "frontend/test/canvas-model.test.ts"),
+			`backend ${tier} must not hash frontend test files`,
+		).toBeFalsy();
+		expect(
+			Object.hasOwn(frontendTask.inputs, "frontend/vitest.config.ts"),
+			`frontend ${tier} must hash frontend/vitest.config.ts`,
+		).toBeTruthy();
+		expect(
+			Object.hasOwn(frontendTask.inputs, "vitest.config.ts"),
+			`frontend ${tier} must not hash backend vitest.config.ts`,
+		).toBeFalsy();
 	},
 );
 

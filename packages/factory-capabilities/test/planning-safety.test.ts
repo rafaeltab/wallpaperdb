@@ -1,5 +1,5 @@
 import { Effect, Layer, Option } from 'effect';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   Execution,
   Issues,
@@ -16,19 +16,17 @@ import {
   JobPool,
   Plan,
   type PlanningInput,
-  type PlanningNotice,
   PlanningSafety,
   PlanningSafetyLive,
-  type PlanningSafetySnapshot,
-  type PlanningSafetyState,
   PlanningSafetyStore,
   PlanningSource,
-  type ScheduleState,
   ScheduleStore,
   Scheduler,
   SchedulerLive,
 } from '../src/capabilities/plan/index.js';
 import { ManagedRebase } from '../src/capabilities/rebase/index.js';
+import { controlledSafetyStore } from './fixtures/planning-safety.js';
+import { planningSafetyContract } from './fixtures/planning-safety-contract.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import { controlledStore } from './fixtures/store.js';
 import { capabilityTests } from './helpers/tags.js';
@@ -53,75 +51,6 @@ function makeFailure(attemptId: string, failedAt: number): AutomaticDeadlineFail
   };
 }
 
-function controlledSafetyStore(initial?: { schedule?: ScheduleState; conflictNext?: number }) {
-  let state: PlanningSafetyState = {
-    version: 0,
-    consecutiveModelDeadlineFailures: 0,
-    currentNoticeId: null,
-  };
-  let schedule: ScheduleState = initial?.schedule ?? {
-    revision: 0,
-    concurrency: 1,
-    allowance: 1,
-    paused: false,
-    admissions: [],
-  };
-  const notices = new Map<string, PlanningNotice>();
-  const recordedFailures = new Set<string>();
-  const recordedSuccesses = new Set<string>();
-  let remainingConflicts = initial?.conflictNext ?? 0;
-
-  const store: PlanningSafetyStore = {
-    read: (attemptId) =>
-      Effect.sync(() => {
-        const all = [...notices.values()];
-        const pending = all.filter((notice) => notice.acknowledgedAt === null);
-        const acknowledged = all.filter((notice) => notice.acknowledgedAt !== null);
-        const currentNotice = state.currentNoticeId
-          ? (notices.get(state.currentNoticeId) ?? null)
-          : null;
-        return {
-          state,
-          schedule,
-          currentNotice,
-          displayedNotice: pending[0] ?? acknowledged.at(-1) ?? null,
-          pendingNoticeCount: pending.length,
-          failureRecorded: attemptId ? recordedFailures.has(attemptId) : false,
-          successRecorded: attemptId ? recordedSuccesses.has(attemptId) : false,
-        } satisfies PlanningSafetySnapshot;
-      }),
-    commit: (update) =>
-      Effect.sync(() => {
-        if (remainingConflicts > 0) {
-          remainingConflicts--;
-          return 'conflict' as const;
-        }
-        if (
-          update.expectedVersion !== state.version ||
-          update.expectedScheduleRevision !== schedule.revision
-        )
-          return 'conflict' as const;
-        if (update.notice) {
-          const existing = notices.get(update.notice.id);
-          if ((existing?.version ?? undefined) !== update.expectedNoticeVersion)
-            return 'conflict' as const;
-          notices.set(update.notice.id, update.notice);
-        }
-        if (update.failure) recordedFailures.add(update.failure.attemptId);
-        if (update.acceptedAttemptId) recordedSuccesses.add(update.acceptedAttemptId);
-        state = update.state;
-        if (update.schedule) schedule = update.schedule;
-        return 'saved' as const;
-      }),
-  };
-  return {
-    store,
-    setConflicts(count: number) {
-      remainingConflicts = count;
-    },
-  };
-}
-
 function emptyPlanningInput(): PlanningInput {
   return {
     issues: [],
@@ -130,6 +59,17 @@ function emptyPlanningInput(): PlanningInput {
     capacity: { concurrency: 1, admission: 1 },
   };
 }
+
+describe('Controlled planning safety store contract', capabilityTests, () => {
+  planningSafetyContract('controlled planning safety store', async () => {
+    const harness = controlledSafetyStore();
+    return {
+      store: harness.store,
+      reopen: () => harness.store,
+      close: async () => undefined,
+    };
+  });
+});
 
 it(
   'tracks automatic deadline failure streaks, pauses on third failure, requires acknowledgement to resume, and resets on acceptance',
@@ -175,7 +115,10 @@ it(
     // Fourth failure is rejected with Unavailable.
     await expect(
       run(Effect.flatMap(PlanningSafety, (s) => s.failed(makeFailure('b4', 5000))))
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: 'Unavailable',
+      operation: 'planning-attempt-limit',
+    });
 
     // Acceptance while exhausted keeps streak at 3.
     await run(Effect.flatMap(PlanningSafety, (s) => s.accepted('ok-while-exhausted')));
@@ -282,191 +225,220 @@ it(
   }
 );
 
+const retryCommand = {
+  jobId: 'job-7',
+  index: 0,
+  attempt: 1,
+  runId: 'run-1',
+  threadId: 'thread-7',
+  revision: 0,
+  base,
+};
+
+const failedJobStatus: Extract<Status, { kind: 'job' }> = {
+  kind: 'job',
+  intent: {
+    id: 'job-7',
+    issue: 7,
+    issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/7',
+    base,
+    context: 'Implement #7',
+    branch: 'feat/7',
+    createdAt: 100,
+    expectedStage: 'implementation',
+  },
+  controlRevision: 0,
+  stageIndex: 0,
+  elapsedMs: 100,
+  execution: {
+    kind: 'found',
+    threadId: 'thread-7',
+    status: 'failed',
+    run: { id: 'run-1', ordinal: 1 },
+    worktree: '/tmp/wt',
+    branch: 'feat/7',
+    model: 'test-model',
+  },
+  retry: {
+    index: 0,
+    attempt: 1,
+    runId: 'run-1',
+    threadId: 'thread-7',
+    revision: 0,
+    base,
+  },
+};
+
+async function createRetrySchedulerHarness(
+  retryBehavior: 'launchNotSent' | 'rejected' | 'resolved'
+) {
+  const schedule = controlledScheduleStore();
+  await Effect.runPromise(
+    schedule.save({
+      revision: 0,
+      concurrency: 1,
+      allowance: 2,
+      paused: false,
+      admissions: [{ issue: 7, base, context: 'Implement #7' }],
+    })
+  );
+  let currentStatus: Extract<Status, { kind: 'job' }> = failedJobStatus;
+  const registeredStacks: unknown[] = [];
+
+  const job: Job = {
+    status: () => Effect.succeed(currentStatus),
+    start: () => Effect.succeed({ kind: 'rejected' as const }),
+    readPublication: () => Effect.succeed(undefined),
+    resume: () => Effect.succeed({ kind: 'rejected' as const }),
+    retry: () => {
+      if (retryBehavior === 'launchNotSent') {
+        return Effect.fail(
+          new Unavailable({ operation: 'retry', cause: 'preflight', launchNotSent: true })
+        );
+      }
+      if (retryBehavior === 'rejected') return Effect.succeed({ kind: 'rejected' as const });
+      currentStatus = {
+        ...failedJobStatus,
+        execution: {
+          kind: 'found',
+          threadId: 'thread-7-retry',
+          status: 'running',
+          run: { id: 'run-2', ordinal: 2 },
+          worktree: '/tmp/wt-2',
+          branch: 'feat/7',
+          model: 'test-model',
+        },
+        retry: undefined,
+      };
+      return Effect.succeed(currentStatus);
+    },
+    cancel: () => Effect.succeed({ kind: 'rejected' as const }),
+  };
+
+  const safety = controlledSafetyStore({
+    schedule: await Effect.runPromise(schedule.read()),
+  });
+  const safetyLayer = PlanningSafetyLive.pipe(
+    Layer.provide(Layer.succeed(PlanningSafetyStore, safety.store)),
+    Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(1000) }))
+  );
+
+  const layer = SchedulerLive.pipe(
+    Layer.provide(Layer.succeed(ScheduleStore, schedule)),
+    Layer.provide(Layer.succeed(JobPool, { job: () => Effect.succeed(job) })),
+    Layer.provide(
+      Layer.succeed(PlanningSource, {
+        verify: () => Effect.succeed(undefined),
+        read: () => Effect.succeed(emptyPlanningInput()),
+      })
+    ),
+    Layer.provide(
+      Layer.succeed(Plan, {
+        verification: () => Effect.succeed(null),
+        preview: () =>
+          Effect.fail(new Unavailable({ operation: 'preview', cause: 'planner-retired' })),
+      })
+    ),
+    Layer.provide(
+      Layer.succeed(Issues, {
+        pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+        inspect: () => Effect.fail(new Unavailable({ operation: 'inspect', cause: 'unused' })),
+        registerStack: (stack) =>
+          Effect.sync(() => {
+            registeredStacks.push(stack);
+            return 'registered' as const;
+          }),
+      })
+    ),
+    Layer.provide(
+      Layer.succeed(IPlanner, {
+        propose: () => Effect.fail(new Unavailable({ operation: 'propose', cause: 'unused' })),
+        ownership: () => Effect.succeed({ requestId: 'req-1', revision: 1, retired: true }),
+      })
+    ),
+    Layer.provide(
+      Layer.succeed(ManagedRebase, {
+        advance: () =>
+          Effect.succeed({
+            kind: 'published' as const,
+            result: {
+              pr: 20,
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/20',
+              head: nextHead,
+              branch: 'feat/20',
+              previousTarget: 'main',
+              target: 'feat/10',
+              previousHead: head,
+              onto: base,
+              previousChecks: [],
+            },
+          }),
+      })
+    ),
+    Layer.provide(safetyLayer),
+    Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(1000) }))
+  );
+
+  return {
+    schedule,
+    registeredStacks,
+    run: <A, E>(effect: Effect.Effect<A, E, Scheduler>) =>
+      Effect.runPromise(Effect.provide(effect, layer)),
+  };
+}
+
 it(
-  'handles scheduler retry validation, claim release, retired planning cycle clearing, and rebase stack registration',
+  'rejects scheduler retry when the provided schedule revision is stale',
   capabilityTests,
   async () => {
-    const schedule = controlledScheduleStore();
-    await Effect.runPromise(
-      schedule.save({
-        revision: 0,
-        concurrency: 1,
-        allowance: 2,
-        paused: false,
-        admissions: [{ issue: 7, base, context: 'Implement #7' }],
-      })
-    );
-    const retryCommand = {
-      jobId: 'job-7',
-      index: 0,
-      attempt: 1,
-      runId: 'run-1',
-      threadId: 'thread-7',
-      revision: 0,
-      base,
-    };
-    const failedJobStatus: Extract<Status, { kind: 'job' }> = {
-      kind: 'job',
-      intent: {
-        id: 'job-7',
-        issue: 7,
-        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/7',
-        base,
-        context: 'Implement #7',
-        branch: 'feat/7',
-        createdAt: 100,
-        expectedStage: 'implementation',
-      },
-      controlRevision: 0,
-      stageIndex: 0,
-      elapsedMs: 100,
-      execution: {
-        kind: 'found',
-        threadId: 'thread-7',
-        status: 'failed',
-        run: { id: 'run-1', ordinal: 1 },
-        worktree: '/tmp/wt',
-        branch: 'feat/7',
-        model: 'test-model',
-      },
-      retry: {
-        index: 0,
-        attempt: 1,
-        runId: 'run-1',
-        threadId: 'thread-7',
-        revision: 0,
-        base,
-      },
-    };
-
-    let currentStatus: Extract<Status, { kind: 'job' }> = failedJobStatus;
-    let retryBehavior: 'launchNotSent' | 'rejected' | 'resolved' = 'launchNotSent';
-    const registeredStacks: unknown[] = [];
-
-    const job: Job = {
-      status: () => Effect.succeed(currentStatus),
-      start: () => Effect.succeed({ kind: 'rejected' as const }),
-      readPublication: () => Effect.succeed(undefined),
-      resume: () => Effect.succeed({ kind: 'rejected' as const }),
-      retry: () => {
-        if (retryBehavior === 'launchNotSent') {
-          return Effect.fail(
-            new Unavailable({ operation: 'retry', cause: 'preflight', launchNotSent: true })
-          );
-        }
-        if (retryBehavior === 'rejected') return Effect.succeed({ kind: 'rejected' as const });
-        currentStatus = {
-          ...failedJobStatus,
-          execution: {
-            kind: 'found',
-            threadId: 'thread-7-retry',
-            status: 'running',
-            run: { id: 'run-2', ordinal: 2 },
-            worktree: '/tmp/wt-2',
-            branch: 'feat/7',
-            model: 'test-model',
-          },
-          retry: undefined,
-        };
-        return Effect.succeed(currentStatus);
-      },
-      cancel: () => Effect.succeed({ kind: 'rejected' as const }),
-    };
-
-    const safety = controlledSafetyStore({
-      schedule: await Effect.runPromise(schedule.read()),
-    });
-    const safetyLayer = PlanningSafetyLive.pipe(
-      Layer.provide(Layer.succeed(PlanningSafetyStore, safety.store)),
-      Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(1000) }))
-    );
-
-    const layer = SchedulerLive.pipe(
-      Layer.provide(Layer.succeed(ScheduleStore, schedule)),
-      Layer.provide(Layer.succeed(JobPool, { job: () => Effect.succeed(job) })),
-      Layer.provide(
-        Layer.succeed(PlanningSource, {
-          verify: () => Effect.succeed(undefined),
-          read: () => Effect.succeed(emptyPlanningInput()),
-        })
-      ),
-      Layer.provide(
-        Layer.succeed(Plan, {
-          verification: () => Effect.succeed(null),
-          preview: () =>
-            Effect.fail(new Unavailable({ operation: 'preview', cause: 'planner-retired' })),
-        })
-      ),
-      Layer.provide(
-        Layer.succeed(Issues, {
-          pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
-          inspect: () => Effect.fail(new Unavailable({ operation: 'inspect', cause: 'unused' })),
-          registerStack: (stack) =>
-            Effect.sync(() => {
-              registeredStacks.push(stack);
-              return 'registered' as const;
-            }),
-        })
-      ),
-      Layer.provide(
-        Layer.succeed(IPlanner, {
-          propose: () => Effect.fail(new Unavailable({ operation: 'propose', cause: 'unused' })),
-          ownership: () => Effect.succeed({ requestId: 'req-1', revision: 1, retired: true }),
-        })
-      ),
-      Layer.provide(
-        Layer.succeed(ManagedRebase, {
-          advance: () =>
-            Effect.succeed({
-              kind: 'published' as const,
-              result: {
-                pr: 20,
-                url: 'https://github.com/rafaeltab/wallpaperdb/pull/20',
-                head: nextHead,
-                branch: 'feat/20',
-                previousTarget: 'main',
-                target: 'feat/10',
-                previousHead: head,
-                onto: base,
-                previousChecks: [],
-              },
-            }),
-        })
-      ),
-      Layer.provide(safetyLayer),
-      Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(1000) }))
-    );
-
-    const run = <A, E>(effect: Effect.Effect<A, E, Scheduler>) =>
-      Effect.runPromise(Effect.provide(effect, layer));
-
-    // Wrong revision is rejected.
+    const { run } = await createRetrySchedulerHarness('resolved');
     expect(await run(Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, 999)))).toEqual({
       kind: 'rejected',
     });
+  }
+);
 
-    // launchNotSent error releases the resume claim.
-    await expect(run(Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, 0)))).rejects.toThrow();
+it(
+  'releases the scheduler resume claim when retry fails with launchNotSent',
+  capabilityTests,
+  async () => {
+    const { schedule, run } = await createRetrySchedulerHarness('launchNotSent');
+    await expect(
+      run(Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, 0)))
+    ).rejects.toMatchObject({
+      _tag: 'Unavailable',
+      operation: 'retry',
+      cause: 'preflight',
+      launchNotSent: true,
+    });
     expect((await Effect.runPromise(schedule.read())).resuming).toEqual([]);
+  }
+);
 
-    // Rejected retry releases the resume claim.
-    retryBehavior = 'rejected';
-    const revAfterError = (await Effect.runPromise(schedule.read())).revision;
-    expect(
-      await run(Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, revAfterError)))
-    ).toEqual({ kind: 'rejected' });
-    expect((await Effect.runPromise(schedule.read())).resuming).toEqual([]);
+it('releases the scheduler resume claim when the job rejects retry', capabilityTests, async () => {
+  const { schedule, run } = await createRetrySchedulerHarness('rejected');
+  expect(await run(Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, 0)))).toEqual({
+    kind: 'rejected',
+  });
+  expect((await Effect.runPromise(schedule.read())).resuming).toEqual([]);
+});
 
-    // Resolved retry on a fresh retry thread releases the resume claim.
-    retryBehavior = 'resolved';
-    const revBeforeSuccess = (await Effect.runPromise(schedule.read())).revision;
-    const retried = await run(
-      Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, revBeforeSuccess))
-    );
+it(
+  'releases the scheduler resume claim when retry succeeds on a fresh thread',
+  capabilityTests,
+  async () => {
+    const { schedule, run } = await createRetrySchedulerHarness('resolved');
+    const retried = await run(Effect.flatMap(Scheduler, (s) => s.retry(retryCommand, 0)));
     expect(retried.kind).toBe('job');
     expect((await Effect.runPromise(schedule.read())).resuming).toEqual([]);
+  }
+);
 
-    // Tick with a queued PR-destination rebase registers the stack and clears a retired planning cycle on preview failure.
+it(
+  'registers PR-destination rebase stacks and clears retired planning cycles when preview fails',
+  capabilityTests,
+  async () => {
+    const { schedule, registeredStacks, run } = await createRetrySchedulerHarness('resolved');
     const currentSchedule = await Effect.runPromise(schedule.read());
     await Effect.runPromise(
       schedule.save({
@@ -494,7 +466,11 @@ it(
         ],
       })
     );
-    await expect(run(Effect.flatMap(Scheduler, (s) => s.tick(base)))).rejects.toThrow();
+    await expect(run(Effect.flatMap(Scheduler, (s) => s.tick(base)))).rejects.toMatchObject({
+      _tag: 'Unavailable',
+      operation: 'preview',
+      cause: 'planner-retired',
+    });
     expect(registeredStacks).toEqual([
       {
         parent: { pr: 10, branch: 'feat/10' },

@@ -6,7 +6,6 @@ import {
   BoardStore,
   BoardCommands,
   type Board,
-  type BoardRecord,
   type CommandRecord,
 } from '@wallpaperdb/factory-capabilities/board';
 import { Time, Unavailable } from '@wallpaperdb/factory-capabilities/job';
@@ -17,11 +16,12 @@ import {
   IPlanner,
   type PlanningAttempt,
 } from '@wallpaperdb/factory-capabilities/plan';
-import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import {
   capabilityTests,
+  controlledBoardStore,
   drivingAdapterIntegrationTests,
   drivingAdapterUnitTests,
+  requireFixture,
 } from '@wallpaperdb/factory-test-fixtures';
 
 const initial: ScheduleSnapshot = {
@@ -2281,76 +2281,6 @@ it(
     }
   }
 );
-
-function controlledBoardStore(): BoardStore {
-  let saved: BoardRecord | undefined;
-  const records = new Map<string, CommandRecord>();
-  const executionClaims = new Set<string>();
-  return {
-    read: () => Effect.succeed(saved),
-    save: (record: BoardRecord, expectedCursor: string | null) =>
-      Effect.sync(() => {
-        if ((saved?.snapshot.cursor ?? null) !== expectedCursor) return false;
-        saved = record;
-        return true;
-      }),
-    command: (id: string) => Effect.succeed(records.get(id)),
-    accept: (record: CommandRecord) =>
-      Effect.sync(() => {
-        if (records.has(record.request.commandId)) return false;
-        if (
-          record.request.kind === 'retry' &&
-          [...records.values()].some(
-            (existing) =>
-              existing.request.kind === 'retry' &&
-              existing.request.actionId === record.request.actionId &&
-              existing.request.precondition === record.request.precondition &&
-              (executionClaims.has(existing.request.commandId) ||
-                existing.receipt.state !== 'rejected' ||
-                !['stale-action', 'interrupted-before-start'].includes(
-                  existing.receipt.reasons[0]?.code ?? ''
-                ))
-          )
-        )
-          return false;
-        records.set(record.request.commandId, record);
-        return true;
-      }),
-    claim: (record: CommandRecord) =>
-      Effect.sync(() => {
-        const prior = records.get(record.request.commandId);
-        if (prior?.receipt.state !== 'accepted') return false;
-        executionClaims.add(record.request.commandId);
-        records.set(record.request.commandId, record);
-        return true;
-      }),
-    finish: (record: CommandRecord) =>
-      Effect.sync(() => {
-        records.set(record.request.commandId, record);
-      }),
-    interruptPending: (reasons, at) =>
-      Effect.sync(() => {
-        for (const [id, record] of records)
-          if (record.receipt.state === 'accepted' || record.receipt.state === 'running')
-            records.set(id, {
-              ...record,
-              receipt: {
-                ...record.receipt,
-                version: `${record.receipt.version}-restart`,
-                ...(record.receipt.state === 'accepted'
-                  ? { state: 'rejected', completedAt: at, reasons: [reasons.unstarted] }
-                  : { state: 'uncertain', reasons: [reasons.started] }),
-              },
-            });
-      }),
-    planBasis: (id) =>
-      Effect.succeed(
-        [...records.values()].find(
-          (r) => r.receipt.result && 'planId' in r.receipt.result && r.receipt.result.planId === id
-        )?.basis ?? undefined
-      ),
-  };
-}
 
 type BoardFixture = {
   scopeId: string;

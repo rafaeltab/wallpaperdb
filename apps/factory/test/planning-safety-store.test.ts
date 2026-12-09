@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Time } from '@wallpaperdb/factory-capabilities/job';
 import { fileScheduleStore, sqlitePlanningSafety } from '../src/adapters/store/index.js';
 import {
@@ -12,7 +12,10 @@ import {
   PlanningSafetyStore,
   type AutomaticDeadlineFailure,
 } from '@wallpaperdb/factory-capabilities/plan';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  drivenAdapterIntegrationTests,
+  planningSafetyContract,
+} from '@wallpaperdb/factory-test-fixtures';
 
 const failure: AutomaticDeadlineFailure = {
   attemptId: 'attempt/failure',
@@ -246,3 +249,14 @@ it(
     }
   }
 );
+
+describe('SQLite planning safety store contract', drivenAdapterIntegrationTests, () => {
+  planningSafetyContract('sqlite planning safety store', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'factory-planning-safety-contract-'));
+    return {
+      store: sqlitePlanningSafety(directory),
+      reopen: () => sqlitePlanningSafety(directory),
+      close: () => rm(directory, { recursive: true, force: true }),
+    };
+  });
+});

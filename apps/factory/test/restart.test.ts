@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Effect } from 'effect';
-import { fileStore, sqliteObservations } from '../src/adapters/store/index.js';
+import { fileStore, sqliteObservations } from '@wallpaperdb/factory-adapter-store';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';

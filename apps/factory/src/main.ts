@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { z } from 'zod';
-import { reconcileRejectedPlanner } from './adapters/t3/index.js';
+import { reconcileRejectedPlanner } from '@wallpaperdb/factory-adapter-t3';
 import { startFactory } from './composition/index.js';
 import { initializeState, stateDirectory } from '@wallpaperdb/factory-platform';
 

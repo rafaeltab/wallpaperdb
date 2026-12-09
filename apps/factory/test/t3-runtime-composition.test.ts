@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { fileScheduleStore } from '../src/adapters/store/index.js';
+import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';

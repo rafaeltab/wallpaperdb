@@ -9,7 +9,7 @@ import type {
   FactoryV2Snapshot,
 } from '../src/http/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
+import { fileScheduleStore, fileStore } from '@wallpaperdb/factory-adapter-store';
 import { initializeState } from '@wallpaperdb/factory-platform';
 import type { ExecutionSettings } from '@wallpaperdb/factory-capabilities/job';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';

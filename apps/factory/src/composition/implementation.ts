@@ -4,7 +4,7 @@ import {
   RebaseResolver,
   RebaseSource,
 } from '@wallpaperdb/factory-capabilities/rebase';
-import { gitRebaseSource } from '../adapters/git/index.js';
+import { gitRebaseSource } from '@wallpaperdb/factory-adapter-git';
 import { ExecutionConfiguration } from '@wallpaperdb/factory-capabilities/job';
 import {
   Reporting,
@@ -41,7 +41,7 @@ import {
   type Status,
   type ObserveAdmission,
 } from '@wallpaperdb/factory-capabilities/job';
-import { systemTime } from '../adapters/clock/index.js';
+import { systemTime } from '@wallpaperdb/factory-adapter-git';
 import {
   fileStore,
   fileScheduleStore,
@@ -53,7 +53,7 @@ import {
   sqliteScheduleObservations,
   sqlitePlanningSafety,
   sqliteObservationCheckpoints,
-} from '../adapters/store/index.js';
+} from '@wallpaperdb/factory-adapter-store';
 import {
   Attempts,
   AttemptsLive,
@@ -97,7 +97,7 @@ import {
   verifyCiRepairComparison,
   gitPermissionObservations,
   type VerifiedPrerequisite,
-} from '../adapters/github/index.js';
+} from '@wallpaperdb/factory-adapter-github';
 import {
   t3Metadata,
   t3Execution,
@@ -115,7 +115,7 @@ import {
   t3Runtime,
   T3RuntimeUnavailable,
   type T3Observations,
-} from '../adapters/t3/index.js';
+} from '@wallpaperdb/factory-adapter-t3';
 import {
   ReconciliationReset,
   ReconciliationResetLive,

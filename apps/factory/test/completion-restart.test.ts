@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
+import { fileStore, fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import type { StartResult } from '@wallpaperdb/factory-capabilities/job';
 import { completionFixture } from '@wallpaperdb/factory-test-fixtures';
 // classification/uncertain: service-composition/integration — every test here: capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?

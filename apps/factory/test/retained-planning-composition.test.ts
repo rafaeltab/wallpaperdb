@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { fileScheduleStore } from '../src/adapters/store/index.js';
+import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';

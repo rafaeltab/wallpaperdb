@@ -18,8 +18,8 @@ import {
   type AttemptSubmission,
 } from '@wallpaperdb/factory-capabilities/plan';
 import type { ScheduleSnapshot } from '@wallpaperdb/factory-capabilities/observe';
-import { sqliteAttemptStore, sqliteBoard } from '../adapters/store/index.js';
-import { systemTime } from '../adapters/clock/index.js';
+import { sqliteAttemptStore, sqliteBoard } from '@wallpaperdb/factory-adapter-store';
+import { systemTime } from '@wallpaperdb/factory-adapter-git';
 import { liveV2Data } from '../http/index.js';
 
 export async function v2Producer(config: {

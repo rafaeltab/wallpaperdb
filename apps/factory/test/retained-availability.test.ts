@@ -6,7 +6,7 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
+import { fileStore, fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';

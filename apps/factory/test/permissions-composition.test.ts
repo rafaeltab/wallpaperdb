@@ -1,5 +1,9 @@
 import { Effect } from 'effect';
-import { fileStore, sqliteAttemptStore, sqliteObservations } from '../src/adapters/store/index.js';
+import {
+  fileStore,
+  sqliteAttemptStore,
+  sqliteObservations,
+} from '@wallpaperdb/factory-adapter-store';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';

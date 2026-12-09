@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
+import { fileScheduleStore, fileStore } from '@wallpaperdb/factory-adapter-store';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';

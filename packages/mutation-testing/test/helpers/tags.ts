@@ -1,18 +1,10 @@
 // Test classifications from TESTING_GLOSSARY.md; package scripts select tests by these tags.
-const examples = "technique/example-based";
-
-// Biome hosts the rules as their runtime; temporary sources are fixture input.
-// classification/uncertain: detail/unit — Biome runs as a real process that merely hosts the lint rules under test; does that process boundary make these integration?
+// Stryker's instrumenter runs in-process as a library; snippets are inline input.
 export const functionalDetailTests = {
-	tags: ["scope/detail", "boundary/unit", "type/functional", examples],
-};
-
-// Make, Turbo, Git and Biome run as real processes over an isolated repository.
-export const serviceCompositionTests = {
 	tags: [
-		"scope/service-composition",
-		"boundary/integration",
+		"scope/detail",
+		"boundary/unit",
 		"type/functional",
-		examples,
+		"technique/example-based",
 	],
 };

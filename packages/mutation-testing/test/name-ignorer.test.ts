@@ -74,12 +74,15 @@ test(
 				"  category: 'profile-picture',",
 				"});",
 				"const summary = Effect.logInfo('Import finished', { imported });",
+				"const parts = Effect.log('Import took', elapsed, 'milliseconds');",
 			].join("\n"),
 		);
 
 		expect(ignored).toEqual({
 			"'Initial picture import failed; will retry'": "log message",
 			"'Import finished'": "log message",
+			"'Import took'": "log message",
+			"'milliseconds'": "log message",
 		});
 		expect(evaluated).toEqual(["{…", "'profile-picture'", "{ imported }"]);
 	},
@@ -150,6 +153,39 @@ test(
 );
 
 test(
+	"keeps a template that decides what it says",
+	functionalDetailTests,
+	async () => {
+		const { evaluated, ignored } = await mutants(
+			`const summary = Effect.logInfo(\`Imported \${count > 0 ? 'some' : 'none'}\`);`,
+		);
+
+		expect(ignored).toEqual({});
+		expect(evaluated).toEqual(
+			expect.arrayContaining(["count > 0", "'some'", "'none'"]),
+		);
+	},
+);
+
+test(
+	"keeps the arguments of a call on what a named call returns",
+	functionalDetailTests,
+	async () => {
+		const { evaluated, ignored } = await mutants(
+			[
+				"const found = Effect.fn('profiles.find')(function* (handle: string) {})('ada');",
+				"const failed = Effect.logWithLevel('Error')('boom');",
+			].join("\n"),
+		);
+
+		expect(ignored).toEqual({ "'profiles.find'": "span name" });
+		expect(evaluated).toEqual(
+			expect.arrayContaining(["'ada'", "'Error'", "'boom'"]),
+		);
+	},
+);
+
+test(
 	"keeps domain codes and other strings that only resemble names",
 	functionalDetailTests,
 	async () => {
@@ -162,6 +198,10 @@ test(
 				"const annotated = Effect.annotateLogs(effect, 'category', 'retention');",
 				"const described = describe({ description: 'not a metric' });",
 				"const updated = Metric.update(total, 'value');",
+				"const outcome = outcomes.pipe(Metric.update('timeout'));",
+				"const tagged = Metric.update(total, { description: 'an input' });",
+				"const keyed = Metric.counter(name, { [description]: 'a computed key' });",
+				"const computed = Effect['withSpan'](effect, 'a computed callee');",
 			].join("\n"),
 		);
 
@@ -174,6 +214,10 @@ test(
 				"'retention'",
 				"'not a metric'",
 				"'value'",
+				"'timeout'",
+				"'an input'",
+				"'a computed key'",
+				"'a computed callee'",
 			]),
 		);
 	},

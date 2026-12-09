@@ -5,7 +5,6 @@
   "private": true,
   "description": "Factory Project canvas React/Vite frontend and DOM/browser test suite",
   "exports": {
-    "./package.json": "./package.json",
     "./frontend": "./dist/frontend/index.html"
   },
   "files": [

@@ -11,7 +11,7 @@ if (!Number.isInteger(rounds) || rounds < 1) throw new Error('--rounds must be a
 const sourceIndex = process.argv.indexOf('--source');
 if (sourceIndex >= 0 && !process.argv[sourceIndex + 1])
   throw new Error('--source requires a frontend directory');
-const root = sourceIndex < 0 ? resolve('frontend') : resolve(process.argv[sourceIndex + 1]);
+const root = sourceIndex < 0 ? resolve('.') : resolve(process.argv[sourceIndex + 1]);
 const seedServer = fakeV2Server({ epoch: 'project-canvas-benchmark' });
 const seed = (await seedServer.inject('/api/v2/board')).json<FactoryV2Snapshot>();
 await seedServer.close();

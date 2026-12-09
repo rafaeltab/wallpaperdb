@@ -163,7 +163,7 @@ if (process.argv.includes('--record-baseline')) {
 const expectedText = await readFile(fixturePath, 'utf8');
 const expected: Expected[] = JSON.parse(expectedText);
 const fixtureSha256 = createHash('sha256').update(expectedText).digest('hex');
-const source = resolve(option('--source') ?? 'frontend');
+const source = resolve(option('--source') ?? '.');
 const compareSource = option('--compare-source');
 const demoDirectory = process.env.FACTORY_DEMO_DIRECTORY
   ? resolve(process.env.FACTORY_DEMO_DIRECTORY)

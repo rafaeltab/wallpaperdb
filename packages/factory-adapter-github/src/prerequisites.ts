@@ -4,6 +4,7 @@ import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { operationPromise } from './settled-promise.js';
 import { command } from '@wallpaperdb/factory-platform';
+import { GitHubAdapterError } from './errors.js';
 import {
   checkRollup,
   ciFailed,
@@ -173,7 +174,7 @@ export function prerequisiteReadiness(
         return yield* Effect.fail(
           new Unavailable({
             operation: 'inspect-issue',
-            cause: new Error('Mismatched prerequisite'),
+            cause: new GitHubAdapterError({ message: 'Mismatched prerequisite' }),
           })
         );
       if (observed.state === 'CLOSED') {

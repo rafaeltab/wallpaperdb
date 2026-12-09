@@ -2,6 +2,7 @@ import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { requestNotAccepted } from './request-outcome.js';
 import type { ExecutionSettings } from '@wallpaperdb/factory-capabilities/job';
+import { T3AdapterError } from './errors.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { maximumPlannerPromptChars, plannerMessage } from './planner-message.js';
@@ -249,7 +250,8 @@ export function t3Planner(config: {
   };
   const observeOwned = async (record: Record, signal: AbortSignal) => {
     const { run, deadline, execution } = record;
-    if (!run || deadline === undefined) throw new Error('Missing durable model ownership');
+    if (!run || deadline === undefined)
+      throw new T3AdapterError({ message: 'Missing durable model ownership' });
     // Confirmed completion and settlement have their own provider budgets.
     if (record.phase === 'succeeded' || record.phase === 'failed')
       return observe(run, signal, execution);
@@ -288,7 +290,8 @@ export function t3Planner(config: {
       signal,
       execution
     );
-    if (!settled.thread.settled) throw new Error('Planner thread settlement is not confirmed');
+    if (!settled.thread.settled)
+      throw new T3AdapterError({ message: 'Planner thread settlement is not confirmed' });
   };
   const recordTerminalObservation = async (
     record: Record,
@@ -351,7 +354,9 @@ export function t3Planner(config: {
     // Reconcile and settle that run before authorizing a fresh automatic request.
     const detail = await observeOwned(previous, signal);
     if (!terminal(detail.thread.status))
-      throw new Error('Previous bound planner remains outstanding after inputs changed');
+      throw new T3AdapterError({
+        message: 'Previous bound planner remains outstanding after inputs changed',
+      });
     await finish(previous, detail, signal);
     return { kind: 'stale' as const };
   };
@@ -361,10 +366,12 @@ export function t3Planner(config: {
     signal: AbortSignal
   ) => {
     if (!previous.run)
-      throw new Error('Planner launch is uncertain; operator reconciliation required');
+      throw new T3AdapterError({
+        message: 'Planner launch is uncertain; operator reconciliation required',
+      });
     const detail = await observeOwned(previous, signal);
     if (!terminal(detail.thread.status))
-      throw new Error('Previous advisory planner is still outstanding');
+      throw new T3AdapterError({ message: 'Previous advisory planner is still outstanding' });
     const completed = await finish(previous, detail, signal);
     if (
       matchesInput(previous, input) &&
@@ -383,7 +390,8 @@ export function t3Planner(config: {
     return undefined;
   };
   const poll = async (bound: Awaited<ReturnType<typeof journal.save>>, signal: AbortSignal) => {
-    if (bound.deadline === undefined) throw new Error('Missing durable model deadline');
+    if (bound.deadline === undefined)
+      throw new T3AdapterError({ message: 'Missing durable model deadline' });
     for (;;) {
       const detail = await observeOwned(bound, signal);
       if (terminal(detail.thread.status)) {
@@ -393,10 +401,10 @@ export function t3Planner(config: {
             throw new ModelDeadline('Model deadline exceeded');
           return translateProposal(detail.messages, bound.requestId);
         }
-        throw new Error('Planner did not complete');
+        throw new T3AdapterError({ message: 'Planner did not complete' });
       }
       if (!['preparing', 'queued', 'starting', 'running'].includes(detail.thread.status))
-        throw new Error('Planner did not complete');
+        throw new T3AdapterError({ message: 'Planner did not complete' });
       await setTimeout(Math.max(1, Math.min(1000, bound.deadline - Date.now())), undefined, {
         signal,
       });
@@ -426,7 +434,9 @@ export function t3Planner(config: {
       phase: 'failed',
       detail: `Planner message has ${prompt.length} characters; T3 maximum is ${maximumPlannerPromptChars}. No launch claimed.`,
     });
-    throw new Error(`Planner message exceeds T3 maximum ${maximumPlannerPromptChars} characters`);
+    throw new T3AdapterError({
+      message: `Planner message exceeds T3 maximum ${maximumPlannerPromptChars} characters`,
+    });
   };
   const preparePlannerLaunch = async (
     input: PlannerInput,
@@ -435,7 +445,8 @@ export function t3Planner(config: {
   ) => {
     const requestId = attempt?.requestId ?? randomUUID();
     const current = await journal.read();
-    if (current && !current.retired) throw new Error('Planner state changed concurrently');
+    if (current && !current.retired)
+      throw new T3AdapterError({ message: 'Planner state changed concurrently' });
     const revision = (current?.revision ?? -1) + 1;
     const prompt = await preparePrompt(input, requestId, revision);
     const execution = await config.readExecution?.();
@@ -597,7 +608,7 @@ export function t3Planner(config: {
           return yield* Effect.fail(
             new Unavailable({
               operation: 'planner-proposal',
-              cause: new Error('Planner request already in progress'),
+              cause: new T3AdapterError({ message: 'Planner request already in progress' }),
             })
           );
         busy = true;
@@ -640,9 +651,11 @@ function translateProposal(
   requestId: string
 ) {
   const final = messages.filter((m) => m.role !== 'system').at(-1);
-  if (final?.role !== 'assistant') throw new Error('Missing planner response');
+  if (final?.role !== 'assistant')
+    throw new T3AdapterError({ message: 'Missing planner response' });
   const proposal = proposalSchema.parse(JSON.parse(final?.text ?? 'null'));
-  if (proposal.requestId !== requestId) throw new Error('Planner request mismatch');
+  if (proposal.requestId !== requestId)
+    throw new T3AdapterError({ message: 'Planner request mismatch' });
   return {
     selected: proposal.selected,
     deferred: proposal.deferred,

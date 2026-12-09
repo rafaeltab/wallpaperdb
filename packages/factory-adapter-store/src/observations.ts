@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { Effect } from 'effect';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { StoreAdapterError } from './errors.js';
 import {
   jobObservationIsOlder,
   retainedWaitDelivery,
@@ -65,7 +66,7 @@ export function sqliteObservations(directory: string): ObservationStore & Report
               .where(eq(githubRichFacts.id, 1))
               .get()?.value;
             if (!prior?.reporting || generation > prior.reporting.generation)
-              throw new Error('Unknown reporting generation');
+              throw new StoreAdapterError({ message: 'Unknown reporting generation' });
             const row = tx.select().from(table).where(eq(table.id, 1)).get();
             const { facts, freshness, jobs, jobsObservedAt } = mergePublishedItems(
               prior.facts,
@@ -449,7 +450,8 @@ function publishableGeneration(
   item: ItemObservation
 ) {
   const generation = item.generation ?? batchGeneration;
-  if (generation > reporting.generation) throw new Error('Unknown item generation');
+  if (generation > reporting.generation)
+    throw new StoreAdapterError({ message: 'Unknown item generation' });
   if (item.kind === 'job' || (item.kind === 'failure' && item.key.startsWith('job:')))
     return generation;
   return generation < (reporting.completedGeneration ?? 0) ? undefined : generation;

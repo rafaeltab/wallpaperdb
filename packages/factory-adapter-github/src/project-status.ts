@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GitHubAdapterError } from './errors.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 
@@ -49,7 +50,7 @@ export async function readProjectStatus(
     )
   ).data.repository.issue;
   if (observed.number !== issue || observed.url !== url)
-    throw new Error('Mismatched project issue');
+    throw new GitHubAdapterError({ message: 'Mismatched project issue' });
   const items = observed.projectItems.nodes.filter(
     (item) => item.project.owner.login === 'rafaeltab' && item.project.number === 7
   );

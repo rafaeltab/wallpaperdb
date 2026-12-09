@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Effect, Semaphore } from 'effect';
 import { z } from 'zod';
 import type { ObservationCheckpoints } from '@wallpaperdb/factory-capabilities/observe';
+import { T3AdapterError } from './errors.js';
 import { t3Subscription, t3ReadRpc } from './subscription.js';
 import { decodeObservation, observationEncoding } from './observation-checkpoint.js';
 import {
@@ -160,7 +161,7 @@ export async function t3Observations(config: {
         })
       ))
     ) {
-      throw new Error('Obsolete T3 observation publication');
+      throw new T3AdapterError({ message: 'Obsolete T3 observation publication' });
     }
     encoded.committed();
   };

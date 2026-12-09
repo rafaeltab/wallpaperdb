@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { projection } from './observed-model.js';
+import { T3AdapterError } from './errors.js';
 
 /** Recover the complete managed transcript through the supported full-snapshot endpoint. */
 export async function t3CompleteSnapshot(config: {
@@ -22,7 +23,9 @@ export async function t3CompleteSnapshot(config: {
   );
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`T3 complete observation failed: HTTP ${response.status}`);
+    throw new T3AdapterError({
+      message: `T3 complete observation failed: HTTP ${response.status}`,
+    });
   }
   const value = z
     .object({
@@ -35,6 +38,6 @@ export async function t3CompleteSnapshot(config: {
     .parse(await response.json());
   signal.throwIfAborted();
   if (value.projection.thread.id !== config.threadId)
-    throw new Error('Mismatched complete T3 thread snapshot');
+    throw new T3AdapterError({ message: 'Mismatched complete T3 thread snapshot' });
   return value;
 }

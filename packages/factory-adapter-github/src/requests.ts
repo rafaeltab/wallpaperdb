@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { requestBudget, type RequestClock } from './request-budget.js';
 import { requestProcess, type RateResponse } from './request-process.js';
 import { graphqlDiagnostic } from './request-diagnostics.js';
+import { GitHubAdapterError } from './errors.js';
 
 export interface GitHubProbedResponse {
   value: unknown;
@@ -61,10 +62,10 @@ function validateRequestArgs(args: readonly string[], api: boolean) {
       (args[0] === 'pr' && ['view', 'list', 'edit'].includes(args[1]))
     )
   )
-    throw new Error('Unsupported budgeted GitHub operation');
+    throw new GitHubAdapterError({ message: 'Unsupported budgeted GitHub operation' });
   const fields = args.indexOf('--json');
   if (fields >= 0 && args[fields + 1].split(',').some((field) => !jsonFields.has(field)))
-    throw new Error('Unaccounted GitHub CLI selection');
+    throw new GitHubAdapterError({ message: 'Unaccounted GitHub CLI selection' });
 }
 
 function describeRequest(args: readonly string[]) {
@@ -85,11 +86,11 @@ function prepareRequest(args: readonly string[], graphql: boolean) {
   const request = [...args];
   if (!graphql) return request;
   const queryIndex = request.findIndex((a) => a.startsWith('query='));
-  if (queryIndex < 0) throw new Error('Explicit GraphQL query required');
+  if (queryIndex < 0) throw new GitHubAdapterError({ message: 'Explicit GraphQL query required' });
   const query = request[queryIndex].slice('query='.length);
   const operation = /^\s*query\b(?:\s+\w+)?\s*(?:\([^{}]*\))?\s*\{/.exec(query);
   if (!operation || query.includes('factoryRateLimit'))
-    throw new Error('Unsupported GraphQL quota selection');
+    throw new GitHubAdapterError({ message: 'Unsupported GraphQL quota selection' });
   const at = operation[0].length;
   request[queryIndex] =
     'query=' +
@@ -177,7 +178,8 @@ export function githubRequests(config: {
     await budget.wait(names, signal, mutation);
     if (!budget.known(names)) {
       await waitForQuotaDiscovery(signal);
-      if (!budget.known(names)) throw new Error('GitHub quota metadata is unavailable');
+      if (!budget.known(names))
+        throw new GitHubAdapterError({ message: 'GitHub quota metadata is unavailable' });
       await budget.wait(names, signal, mutation);
     }
     const request = prepareRequest(args, graphql);
@@ -243,7 +245,8 @@ export function githubRequests(config: {
   ): Promise<RequestResult> => {
     const signal = caller ? AbortSignal.any([config.signal, caller]) : config.signal;
     if (signal.aborted) return Promise.reject(signal.reason);
-    if (queue.length >= 128) return Promise.reject(new Error('GitHub request queue is full'));
+    if (queue.length >= 128)
+      return Promise.reject(new GitHubAdapterError({ message: 'GitHub request queue is full' }));
     return new Promise((resolve, reject) => {
       const entry: Entry = {
         args,
@@ -273,7 +276,7 @@ export function githubRequests(config: {
   return Object.assign(read, {
     guardedMutation: async (args: readonly string[], signal: AbortSignal, guard: MutationGuard) => {
       if (!mutating(args) || mutating(guard.read))
-        throw new Error('Expected a mutation guarded by a read');
+        throw new GitHubAdapterError({ message: 'Expected a mutation guarded by a read' });
       return !(await request(args, signal, 'work', false, guard)).skipped;
     },
     startupRead: (probe: StartupPermissionProbe, signal: AbortSignal) =>
@@ -400,7 +403,8 @@ function failure(
     ...errors.slice(0, 16).map(graphqlDiagnostic),
   ]);
   if (result.limited) diagnostics.add('rate-limit');
-  return new Error('GitHub request failed', {
+  return new GitHubAdapterError({
+    message: 'GitHub request failed',
     cause: {
       code: result.code,
       failure: result.failure,

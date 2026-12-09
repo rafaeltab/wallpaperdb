@@ -425,13 +425,20 @@ describe('admission transitions', capabilityTests, () => {
       );
       sharedQuota = 'available';
       yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
-      // The request that recovers records its charge and the recovery in no stated order.
-      const recovering = telemetry.events.slice(6);
-      expect(recovering).toHaveLength(2);
-      expect(recovering).toContainEqual({ _tag: 'Charged', points: 10, mode: 'shared' });
-      expect(recovering).toContainEqual({ _tag: 'Recovery' });
+      // The request that recovers adds its shared charge and one recovery, in no stated order.
+      expect(telemetry.events).toHaveLength(8);
+      expect(telemetry.events).toContainEqual({ _tag: 'Charged', points: 10, mode: 'shared' });
+      expect(telemetry.events).toContainEqual({ _tag: 'Recovery' });
       yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
-      expect(telemetry.events.slice(8)).toEqual([{ _tag: 'Charged', points: 10, mode: 'shared' }]);
+      // The next shared request adds its charge and no second recovery.
+      expect(telemetry.events).toHaveLength(9);
+      expect(telemetry.events.filter((event) => event._tag === 'Recovery')).toHaveLength(1);
+      expect(
+        telemetry.events.filter((event) => event._tag === 'Charged' && event.mode === 'shared')
+      ).toEqual([
+        { _tag: 'Charged', points: 10, mode: 'shared' },
+        { _tag: 'Charged', points: 10, mode: 'shared' },
+      ]);
     })
   );
 });

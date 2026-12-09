@@ -37,6 +37,16 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/verify-environment.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
     }
   ],
   "root": false,

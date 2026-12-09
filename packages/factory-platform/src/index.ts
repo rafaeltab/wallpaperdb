@@ -1,4 +1,4 @@
-export { command, commands, resolveExecutable } from './process.js';
+export { childEnvironment, command, commands, resolveExecutable } from './process.js';
 export type { Executable } from './process.js';
 export { publisher } from './durable.js';
 export {

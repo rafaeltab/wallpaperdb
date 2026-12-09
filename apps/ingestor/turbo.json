@@ -18,6 +18,9 @@
     "lint": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/biome.json",
+        "$TURBO_ROOT$/packages/biome-test-rules/test-correctness.json",
+        "$TURBO_ROOT$/packages/biome-test-rules/src/**",
         "$TURBO_ROOT$/scripts/check-architecture.ts",
         "$TURBO_ROOT$/scripts/check-architecture.test.ts",
         "$TURBO_ROOT$/apps/*/src/**",

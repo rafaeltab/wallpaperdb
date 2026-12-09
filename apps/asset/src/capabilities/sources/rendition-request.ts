@@ -84,38 +84,58 @@ function optional<T>(
   return name in input ? parse(input[name]) : undefined;
 }
 
-function normalize(input: Readonly<Record<string, unknown>>): RenditionRequest {
+function rejectUnknownOrRepeated(input: Readonly<Record<string, unknown>>) {
   for (const [name, value] of Object.entries(input)) {
     if (!selectorNames.has(name)) invalid(`${name} is not a Rendition selector`);
     if (Array.isArray(value)) invalid(`${name} is repeated`);
   }
+}
+function choice<const T extends readonly string[]>(
+  input: Readonly<Record<string, unknown>>,
+  name: string,
+  allowed: T
+): T[number] | 'preserve' {
+  return optional(input, name, (value) => oneOf(name, value, allowed)) ?? 'preserve';
+}
+function framing(
+  input: Readonly<Record<string, unknown>>
+): Pick<RenditionRequest, 'fit' | 'padding'> {
   const fit = optional(input, 'fit', (value) => oneOf('fit', value, fits));
   const padding = optional(input, 'padding', (value) =>
     value === 'transparent' ? value : color('padding', value)
   );
-  if (padding !== undefined && fit !== 'contain') invalid('padding requires fit=contain');
-  const depth = optional(input, 'depth', (value) =>
-    value === 'preserve' || value === 'inherit'
-      ? value
-      : (depths.find((candidate) => candidate === positiveInteger('depth', value)) ??
-        invalid('depth is not supported'))
+  if (fit === 'contain') return { fit, padding: padding ?? '#000000' };
+  if (padding !== undefined) invalid('padding requires fit=contain');
+  return fit ? { fit } : {};
+}
+function depth(value: unknown): RenditionRequest['depth'] {
+  if (value === 'preserve' || value === 'inherit') return value;
+  return (
+    depths.find((candidate) => candidate === positiveInteger('depth', value)) ??
+    invalid('depth is not supported')
   );
-  const transparency = optional(input, 'transparency', (value) =>
-    value === 'preserve' || value === 'inherit' || value === 'coerce'
-      ? value
-      : color('transparency', value)
-  );
+}
+function transparency(value: unknown): RenditionRequest['transparency'] {
+  return value === 'preserve' || value === 'inherit' || value === 'coerce'
+    ? value
+    : color('transparency', value);
+}
+
+function normalize(input: Readonly<Record<string, unknown>>): RenditionRequest {
+  rejectUnknownOrRepeated(input);
+  const frame = framing(input);
+  const requestedDepth = optional(input, 'depth', depth);
+  const requestedTransparency = optional(input, 'transparency', transparency);
   return {
     width: alias(input, 'w', 'width'),
     height: alias(input, 'h', 'height'),
-    format: optional(input, 'format', (value) => oneOf('format', value, formats)) ?? 'preserve',
-    ...(fit ? { fit } : {}),
-    ...(fit === 'contain' ? { padding: padding ?? '#000000' } : {}),
-    motion: optional(input, 'motion', (value) => oneOf('motion', value, motions)) ?? 'preserve',
-    range: optional(input, 'range', (value) => oneOf('range', value, ranges)) ?? 'preserve',
-    gamut: optional(input, 'gamut', (value) => oneOf('gamut', value, gamuts)) ?? 'preserve',
-    depth: depth ?? 'auto',
-    transparency: transparency ?? 'preserve',
+    format: choice(input, 'format', formats),
+    ...frame,
+    motion: choice(input, 'motion', motions),
+    range: choice(input, 'range', ranges),
+    gamut: choice(input, 'gamut', gamuts),
+    depth: requestedDepth ?? 'auto',
+    transparency: requestedTransparency ?? 'preserve',
   };
 }
 

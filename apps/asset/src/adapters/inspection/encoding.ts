@@ -72,6 +72,13 @@ export interface EncodingSignals {
   readonly hdr: boolean;
   /** The container carries gain-map metadata or a secondary gain-map image. */
   readonly gainMap: boolean;
+  /** Primaries declared directly in the container (e.g. PNG cICP); omitted when absent. */
+  readonly gamut?: Gamut | null;
+}
+const cicpGamuts: Readonly<Record<number, Gamut>> = { 1: 'srgb', 9: 'rec2020', 12: 'p3' };
+function pngCicpGamut(data: Buffer): Gamut | null | undefined {
+  if (data.length < 4) return undefined;
+  return cicpGamuts[data.readUInt8(0)] ?? null;
 }
 function pngHeaderBits(data: Buffer): number | null {
   if (data.length < 10) return null;
@@ -84,17 +91,20 @@ function pngChunkSignalsHdr(type: string, data: Buffer): boolean {
 }
 function pngSignals(bytes: Buffer): EncodingSignals {
   let bits: number | null = null,
-    hdr = false;
-  for (let offset = 8; offset + 8 <= bytes.length; ) {
+    hdr = false,
+    gamut: Gamut | null | undefined;
+  for (let offset = 8; offset + 12 <= bytes.length; ) {
     const length = bytes.readUInt32BE(offset);
+    if (length > bytes.length - offset - 12) break;
     const type = bytes.toString('ascii', offset + 4, offset + 8);
     if (type === 'IDAT' || type === 'IEND') break;
     const data = bytes.subarray(offset + 8, offset + 8 + length);
     if (type === 'IHDR') bits = pngHeaderBits(data) ?? bits;
+    if (type === 'cICP') gamut = pngCicpGamut(data);
     if (pngChunkSignalsHdr(type, data)) hdr = true;
     offset += 12 + length;
   }
-  return { bits, hdr, gainMap: false };
+  return gamut === undefined ? { bits, hdr, gainMap: false } : { bits, hdr, gainMap: false, gamut };
 }
 const sofMarkers = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,

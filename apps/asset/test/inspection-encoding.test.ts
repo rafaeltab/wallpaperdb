@@ -113,11 +113,46 @@ describe('container encoding signals', functionalDetailTests, () => {
       bits: 8,
       hdr: true,
       gainMap: false,
+      gamut: 'rec2020',
     });
-    expect(encodingSignals('png', withPngChunk(png8, 'cICP', Buffer.from([1, 13, 0, 1]))).hdr).toBe(
-      false
+    expect(encodingSignals('png', withPngChunk(png8, 'cICP', Buffer.from([1, 13, 0, 1])))).toEqual({
+      bits: 8,
+      hdr: false,
+      gainMap: false,
+      gamut: 'srgb',
+    });
+    expect(encodingSignals('png', withPngChunk(png8, 'cICP', Buffer.from([12, 13, 0, 1])))).toEqual(
+      {
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+        gamut: 'p3',
+      }
     );
+    expect(encodingSignals('png', withPngChunk(png8, 'cICP', Buffer.from([2, 13, 0, 1])))).toEqual({
+      bits: 8,
+      hdr: false,
+      gainMap: false,
+      gamut: null,
+    });
     expect(encodingSignals('png', withPngChunk(png8, 'mDCV', Buffer.alloc(24))).hdr).toBe(true);
+    // Truncated PNG chunks whose declared payload + CRC exceed the buffer are ignored.
+    const truncatedIhdr = png8.subarray(0, 8 + 8 + 10);
+    expect(encodingSignals('png', truncatedIhdr)).toEqual({
+      bits: null,
+      hdr: false,
+      gainMap: false,
+    });
+    const truncatedMdcv = Buffer.concat([
+      png8.subarray(0, 33),
+      Buffer.from([0, 0, 0, 24]),
+      Buffer.from('mDCV'),
+    ]);
+    expect(encodingSignals('png', truncatedMdcv)).toEqual({
+      bits: 8,
+      hdr: false,
+      gainMap: false,
+    });
   });
 
   it('reads JPEG gain-map signalling across APP1, APP2, extended XMP and inter-scan markers', async () => {
@@ -233,7 +268,12 @@ describe('container encoding signals', functionalDetailTests, () => {
         gainMap: false,
       }
     );
-    expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff, 0xd8]))).toEqual({
+    expect(
+      encodingSignals(
+        'jpg',
+        Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xd8, 0x00, 0x02]), jpeg.subarray(2)])
+      )
+    ).toEqual({
       bits: null,
       hdr: false,
       gainMap: false,

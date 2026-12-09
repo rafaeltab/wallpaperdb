@@ -33,12 +33,15 @@ try {
     throw new Error('Source format changed');
   const signals = encodingSignals(input.format, bytes);
   const profile = metadata.icc ? iccSignals(metadata.icc) : undefined;
-  // Untagged web images are interpreted as sRGB; other untagged spaces stay unknown.
-  const gamut = profile
-    ? profile.gamut
-    : ['srgb', 'rgb16', 'b-w', 'grey16'].includes(metadata.space ?? '')
-      ? 'srgb'
-      : null;
+  // PNG cICP primaries take precedence over iCCP; untagged web images default to sRGB.
+  const gamut =
+    signals.gamut !== undefined
+      ? signals.gamut
+      : profile
+        ? profile.gamut
+        : ['srgb', 'rgb16', 'b-w', 'grey16'].includes(metadata.space ?? '')
+          ? 'srgb'
+          : null;
   const hdr = signals.hdr || profile?.hdr === true;
   let alpha: 'opaque' | 'binary' | 'fractional' = 'opaque';
   if (metadata.hasAlpha) {

@@ -210,7 +210,7 @@ describe('native supplementary inspection', drivenAdapterIntegrationTests, () =>
       crc.writeInt32BE(zlibCrc(Buffer.concat([Buffer.from('cICP'), Buffer.from([9, 16, 0, 1])])));
       const pq = Buffer.concat([png.subarray(0, 33), chunk, crc, png.subarray(33)]);
       expect(await inspect(r, await work('pq-png', pq, 'image/png'))).toMatchObject({
-        facts: { range: null, depth: { kind: 'single', bits: 8 } },
+        facts: { range: null, gamut: 'rec2020', depth: { kind: 'single', bits: 8 } },
       });
       const jpeg = await sharp({
         create: { width: 8, height: 8, channels: 3, background: '#000000' },

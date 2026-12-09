@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { Effect } from 'effect';
-import { sqliteObservations } from '../src/adapters/store/index.js';
+import { sqliteObservations } from '@wallpaperdb/factory-adapter-store';
 import { expect, it, vi } from 'vitest';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { factoryClient } from './fixtures/v2-client.js';

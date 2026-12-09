@@ -1,7 +1,11 @@
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { fileStore, fileScheduleStore, jobStateDirectory } from '../src/adapters/store/index.js';
+import {
+  fileStore,
+  fileScheduleStore,
+  jobStateDirectory,
+} from '@wallpaperdb/factory-adapter-store';
 import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';

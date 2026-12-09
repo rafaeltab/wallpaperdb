@@ -2,7 +2,7 @@ import type { Effect } from 'effect';
 import { execFileSync } from 'node:child_process';
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { githubIssues } from '../../src/adapters/github/index.js';
+import { githubIssues } from '@wallpaperdb/factory-adapter-github';
 import { initializeState } from '@wallpaperdb/factory-platform';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 export async function joinFixture(

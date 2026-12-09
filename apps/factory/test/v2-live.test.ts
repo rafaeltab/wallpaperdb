@@ -978,7 +978,7 @@ it.each(['controlled', 'sqlite'] as const)(
   async (backend) => {
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-release-`);
     const input = { ...stoppedImplementationSnapshot() };
@@ -1087,7 +1087,7 @@ it.each(['controlled', 'sqlite'] as const)(
   async (backend) => {
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     for (const state of ['rejected', 'succeeded'] as const) {
       const directory = await mkdtemp(`${tmpdir()}/factory-retry-claimed-`);
@@ -1200,7 +1200,7 @@ it(
     const { drizzle } = await import('drizzle-orm/better-sqlite3');
     const { migrate } = await import('drizzle-orm/better-sqlite3/migrator');
     const { initializeState } = await import('@wallpaperdb/factory-platform');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-upgrade-`);
     try {
@@ -1370,7 +1370,7 @@ it.each(['controlled', 'sqlite'] as const)(
   async (backend) => {
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-claim-`);
     const input = { ...stoppedImplementationSnapshot() };
@@ -1458,7 +1458,7 @@ it.each(['failed-publication', 'competing-publication'] as const)(
   async (scenario) => {
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const { stoppedImplementationSnapshot } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(`${tmpdir()}/factory-retry-publication-`);
     const original = stoppedImplementationSnapshot(),
@@ -1638,7 +1638,7 @@ it.each(['after-acceptance', 'failed-publication', 'competing-publication'] as c
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const directory = await mkdtemp(join(tmpdir(), 'factory-ack-publication-'));
     const durable = sqliteBoard(directory, 'acknowledgement');
     const failure = {
@@ -1829,7 +1829,7 @@ it(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const directory = await mkdtemp(join(tmpdir(), 'factory-ack-cache-'));
     const store = sqliteBoard(directory, 'ack-cache');
     const input: ScheduleSnapshot = {
@@ -2187,7 +2187,7 @@ it(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const directory = await mkdtemp(join(tmpdir(), 'factory-v2-'));
     let configured = 0;
     const store = sqliteBoard(directory);
@@ -3238,7 +3238,7 @@ it(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const directory = await mkdtemp(join(tmpdir(), 'v2-command-claim-'));
     let executed = 0;
     const commands = {
@@ -3837,7 +3837,7 @@ it.each([
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const directory = await mkdtemp(join(tmpdir(), 'v2-plan-basis-'));
     const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const observed = issueObservation(1, {
@@ -4355,7 +4355,7 @@ it(
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { sqliteBoard } = await import('../src/adapters/store/index.js');
+    const { sqliteBoard } = await import('@wallpaperdb/factory-adapter-store');
     const directory = await mkdtemp(join(tmpdir(), 'v2-shared-'));
     const store = sqliteBoard(directory);
     const first = await liveBoard({ scopeId: 'test', initial, store }),
@@ -4618,7 +4618,7 @@ it(
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const { eq } = await import('drizzle-orm');
-    const { sqliteObservations } = await import('../src/adapters/store/index.js');
+    const { sqliteObservations } = await import('@wallpaperdb/factory-adapter-store');
     const { stateConnection, observationRefresh } = await import('@wallpaperdb/factory-platform');
     const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
     const directory = await mkdtemp(join(tmpdir(), 'v2-legacy-observation-'));

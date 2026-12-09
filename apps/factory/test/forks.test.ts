@@ -21,9 +21,9 @@ import {
   ScheduleStore,
   JobPool,
 } from '@wallpaperdb/factory-capabilities/plan';
-import { githubIssues } from '../src/adapters/github/index.js';
-import { t3Execution } from '../src/adapters/t3/index.js';
-import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
+import { githubIssues } from '@wallpaperdb/factory-adapter-github';
+import { t3Execution } from '@wallpaperdb/factory-adapter-t3';
+import { fileStore, fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 

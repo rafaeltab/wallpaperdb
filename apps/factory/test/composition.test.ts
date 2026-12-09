@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { fileScheduleStore, sqliteObservations } from '../src/adapters/store/index.js';
+import { fileScheduleStore, sqliteObservations } from '@wallpaperdb/factory-adapter-store';
 import type { ActionRecord } from '@wallpaperdb/factory-capabilities/plan';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
@@ -497,7 +497,7 @@ it(
         );
         expect(plannerInput.prompt).toContain('# Candidate issues\n\n## open 581 - Scheduler');
         expect(plannerInput.prompt).not.toContain(candidate.body);
-        const { plannerState } = await import('../src/adapters/t3/index.js');
+        const { plannerState } = await import('@wallpaperdb/factory-adapter-t3');
         const retained = await plannerState(`${host.directory}/state/planner`).read();
         expect(retained?.input).toContain(candidate.body);
       } finally {
@@ -535,7 +535,7 @@ it(
     await host.save({
       planning: { candidates: [577], issues: [issue(577, 'Blocked by: #400'), issue(400, '')] },
     });
-    const { fileScheduleStore, sqliteThreads } = await import('../src/adapters/store/index.js');
+    const { fileScheduleStore, sqliteThreads } = await import('@wallpaperdb/factory-adapter-store');
     const { Effect } = await import('effect');
     await Effect.runPromise(
       fileScheduleStore(`${host.directory}/state`).save({

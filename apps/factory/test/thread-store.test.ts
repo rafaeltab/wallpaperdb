@@ -1,13 +1,13 @@
-import { threadStoreContract } from '@wallpaperdb/factory-test-fixtures';
-import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { describe, expect, it } from 'vitest';
-import { fileMcpAuthorization, t3Metadata } from '../src/adapters/t3/index.js';
-import { sqliteThreads } from '../src/adapters/store/index.js';
+import { expect, it } from 'vitest';
+import { sqliteThreads } from '@wallpaperdb/factory-adapter-store';
+import { fileMcpAuthorization, t3Metadata } from '@wallpaperdb/factory-adapter-t3';
 import { initializeState } from '@wallpaperdb/factory-platform';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures/tags';
+
 it.each(['running', 'hibernating'])(
   'translates installed metadata-only MCP %s state, paginates and persists only allowed metadata across reopen',
   drivenAdapterIntegrationTests,
@@ -90,14 +90,3 @@ console.log(JSON.stringify({structuredContent:value}));
     }
   }
 );
-
-describe('SQLite T3 metadata store contract', drivenAdapterIntegrationTests, () => {
-  threadStoreContract('SQLite T3 metadata store', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-thread-contract-'));
-    initializeState(directory);
-    return {
-      store: sqliteThreads(directory),
-      close: () => rm(directory, { recursive: true, force: true }),
-    };
-  });
-});

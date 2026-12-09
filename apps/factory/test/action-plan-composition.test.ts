@@ -4,7 +4,11 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Option } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { fileScheduleStore, fileStore, jobStateDirectory } from '../src/adapters/store/index.js';
+import {
+  fileScheduleStore,
+  fileStore,
+  jobStateDirectory,
+} from '@wallpaperdb/factory-adapter-store';
 import type { Start } from '@wallpaperdb/factory-capabilities/job';
 import type { ImplementationAction, ProposedAction } from '@wallpaperdb/factory-capabilities/plan';
 import { startFactory } from '../src/composition/index.js';

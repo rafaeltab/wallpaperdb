@@ -1,11 +1,4 @@
 {
   "capabilitiesPackage": "@wallpaperdb/factory-capabilities",
-  "publicModules": [
-    "adapters/store",
-    "adapters/t3",
-    "adapters/github",
-    "http",
-    "composition",
-    "adapters/clock"
-  ]
+  "publicModules": ["http", "composition"]
 }

@@ -2,8 +2,8 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
-import { t3Execution } from '../src/adapters/t3/index.js';
-import { fileStore } from '../src/adapters/store/index.js';
+import { t3Execution } from '@wallpaperdb/factory-adapter-t3';
+import { fileStore } from '@wallpaperdb/factory-adapter-store';
 import { initializeState } from '@wallpaperdb/factory-platform';
 import {
   Job,

@@ -12,8 +12,8 @@ import {
   t3Execution,
   t3Observations,
   t3Restacker,
-} from '../src/adapters/t3/index.js';
-import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
+} from '@wallpaperdb/factory-adapter-t3';
+import { fileStore, sqliteObservationCheckpoints } from '@wallpaperdb/factory-adapter-store';
 import {
   Execution,
   type Intent,

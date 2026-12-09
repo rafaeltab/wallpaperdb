@@ -16,8 +16,10 @@
     "check": "biome check --write .",
     "check-types": "node scripts/generate-routes.ts && tsc -b",
     "test": "vitest run && vitest run --config vitest.browser.config.ts",
-    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/node && vitest run --config vitest.browser.config.ts --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/browser",
-    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration/node && vitest run --config vitest.browser.config.ts --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration/browser",
+    "test:unit:node": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/node",
+    "test:unit:browser": "vitest run --config vitest.browser.config.ts --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/browser",
+    "test:integration:node": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration/node",
+    "test:integration:browser": "vitest run --config vitest.browser.config.ts --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration/browser",
     "test:watch": "vitest",
     "test:browser:install": "playwright install --with-deps chromium"
   },

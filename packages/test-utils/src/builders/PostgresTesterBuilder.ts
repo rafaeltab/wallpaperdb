@@ -136,11 +136,8 @@ class PostgresHelpers {
    */
   async query<T = unknown>(sql: string, params?: ParameterOrJSON<never>[]): Promise<T[]> {
     const client = this.getClient();
-    if (params) {
-      const result = await client.unsafe(sql, params);
-      return Array.from(result) as T[];
-    }
-    const result = await client.unsafe(sql);
+    const result = await (params ? client.unsafe(sql, params) : client.unsafe(sql));
+    // biome-ignore lint/plugin/noTypeAssertion: postgres client.unsafe() returns untyped RowList while test helper exposes caller-parameterized rows
     return Array.from(result) as T[];
   }
 

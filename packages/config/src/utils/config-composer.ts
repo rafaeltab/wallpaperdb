@@ -31,6 +31,7 @@ export function createConfigLoader<T extends z.ZodType>(
     const raw = { ...envMapper(), ...options?.overrides };
 
     if (options?.skipValidation) {
+      // biome-ignore lint/plugin/noTypeAssertion: skipValidation intentionally returns unvalidated raw values for partial test configs
       return raw as z.infer<T>;
     }
 

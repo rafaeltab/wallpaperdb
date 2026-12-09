@@ -124,6 +124,7 @@ function SidebarProvider({
       <div
         data-slot="sidebar-wrapper"
         style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
           {
             '--sidebar-width': SIDEBAR_WIDTH,
             '--sidebar-width-icon': SIDEBAR_WIDTH_ICON,
@@ -182,6 +183,7 @@ function Sidebar({
           data-mobile="true"
           className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:hidden"
           style={
+            // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
             {
               '--sidebar-width': SIDEBAR_WIDTH_MOBILE,
             } as React.CSSProperties
@@ -608,6 +610,7 @@ function SidebarMenuSkeleton({
         className="h-4 max-w-(--skeleton-width) flex-1"
         data-sidebar="menu-skeleton-text"
         style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
           {
             '--skeleton-width': width,
           } as React.CSSProperties

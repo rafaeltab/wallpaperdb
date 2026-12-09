@@ -103,6 +103,7 @@ export class RedisTesterBuilder extends BaseTesterBuilder<
     return class Redis extends Base {
       /** @internal */
       _redisConfig: RedisConfig | undefined;
+      // biome-ignore lint/plugin/noTypeAssertion: TypeScript mixin class `this` cannot statically prove the composed TesterInstance type
       readonly redis = new RedisHelpers(this as TesterInstance<RedisTesterBuilder>);
 
       withRedisAutoCleanup() {

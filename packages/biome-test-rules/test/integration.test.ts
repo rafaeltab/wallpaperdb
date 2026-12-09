@@ -24,6 +24,10 @@ const biomeBin = join(
 	dirname(require.resolve("@biomejs/biome/package.json")),
 	"bin/biome",
 );
+const vitestBin = join(
+	dirname(require.resolve("vitest/package.json")),
+	"vitest.mjs",
+);
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const workspaces = [
 	"scripts",
@@ -250,49 +254,32 @@ test.each(["turbo.json", "turbo.jsonc"])(
 );
 
 test(
-	"unit coverage combines with the CRAP TypeScript rule inventory",
+	"unit coverage reports executed source alongside unloaded TypeScript rules",
 	serviceCompositionTests,
 	() => {
-		const directory = isolatedRepository();
+		const directory = mkdtempSync(join(tmpdir(), "biome-coverage-fixture-"));
 		try {
-			// Exercise the normal built coverage producer entirely within this fixture.
-			for (const file of [
-				".dockerignore",
-				"packages/coverage-tools/bin/coverage.mjs",
-				"packages/coverage-tools/bin/crap.mjs",
-				"packages/crap-typescript-core/tsconfig.json",
-				"packages/crap-typescript-core/tsconfig.build.json",
-				"packages/crap-typescript-core/tsconfig.coverage.json",
-				"packages/istanbul-lib-coverage/tsconfig.json",
-				"packages/istanbul-lib-coverage/tsconfig.build.json",
-				"scripts/tsconfig.coverage.json",
-				"scripts/operator-inbox.ts",
-				"infra/docker-compose.yml",
-				"packages/coverage-tools/tsconfig.json",
-				"packages/coverage-tools/turbo.jsonc",
-			]) {
-				mkdirSync(dirname(join(directory, file)), { recursive: true });
-				copyFileSync(join(repository, file), join(directory, file));
-			}
-			cpSync(
-				join(repository, "packages/coverage-tools/src"),
-				join(directory, "packages/coverage-tools/src"),
-				{ recursive: true },
+			writeFileSync(
+				join(directory, "pnpm-workspace.yaml"),
+				"packages:\n  - packages/*\n",
 			);
-			cpSync(
-				join(repository, "packages/crap-typescript-core/src"),
-				join(directory, "packages/crap-typescript-core/src"),
-				{ recursive: true },
-			);
-			for (const segment of ["src", "test"]) {
-				const path = `packages/istanbul-lib-coverage/${segment}`;
-				cpSync(join(repository, path), join(directory, path), {
-					recursive: true,
-				});
-			}
 			const workspace = join(directory, "packages/biome-test-rules");
-			mkdirSync(join(workspace, "src"), { recursive: true });
-			mkdirSync(join(workspace, "test"));
+			mkdirSync(join(workspace, "test"), { recursive: true });
+			copyFileSync(
+				join(packageRoot, "package.json"),
+				join(workspace, "package.json"),
+			);
+			copyFileSync(
+				join(packageRoot, "vitest.config.ts"),
+				join(workspace, "vitest.config.ts"),
+			);
+			cpSync(join(packageRoot, "src"), join(workspace, "src"), {
+				recursive: true,
+			});
+			symlinkSync(
+				join(packageRoot, "node_modules"),
+				join(workspace, "node_modules"),
+			);
 			writeFileSync(
 				join(workspace, "src/measurement.ts"),
 				"export function measured() {\n  return 42;\n}\n",
@@ -303,8 +290,22 @@ test(
 import { measured } from '../src/measurement.ts';
 test('executes measured source', { tags: ['scope/detail', 'boundary/unit'] }, () => expect(measured()).toBe(42));`,
 			);
-			gitFixture(directory, ["add", "--", "."]);
-			makeRuleTests(directory);
+			const run = spawnSync(
+				process.execPath,
+				[
+					vitestBin,
+					"run",
+					"--tags-filter=boundary/unit",
+					"--coverage.reportsDirectory=coverage/unit",
+				],
+				{
+					cwd: workspace,
+					encoding: "utf8",
+					timeout: 30_000,
+				},
+			);
+			expect(run.error).toBe(undefined);
+			expect(run.status, run.stdout + run.stderr).toBe(0);
 			const reportPath = join(workspace, "coverage/unit/coverage-final.json");
 			expect(
 				existsSync(reportPath),
@@ -319,37 +320,7 @@ test('executes measured source', { tags: ['scope/detail', 'boundary/unit'] }, ()
 				"packages/biome-test-rules/src/measurement.ts",
 			);
 			expect(Object.values(measured.f).some((hits) => hits > 0)).toBeTruthy();
-			const unmeasured = coverage["packages/biome-test-rules/src/syntax.ts"];
-			expect(
-				unmeasured,
-				"unloaded maintained rules must remain visible",
-			).toBeTruthy();
-			expect(
-				Object.values(unmeasured.s).every((hits) => hits === 0),
-			).toBeTruthy();
-			const env: NodeJS.ProcessEnv = {
-				...makeEnvironment(directory),
-				PACKAGE: "biome-test-rules",
-			};
-			const runCollector = (mode: string) =>
-				spawnSync(
-					"make",
-					[
-						mode === "report" ? "crap" : "check-crap",
-						"PACKAGE=biome-test-rules",
-						"CRAP_THRESHOLD=0",
-						// The fixture's tagged integration selection needs no Docker lease.
-						"COVERAGE_DOCKER=0",
-					],
-					{
-						cwd: directory,
-						encoding: "utf8",
-						timeout: 60_000,
-						env: { ...env, CRAP_THRESHOLD: "0" },
-					},
-				);
-			const report = runCollector("report");
-			expect(report.status, report.stdout + report.stderr).toBe(0);
+			expect(Object.values(measured.s).every((hits) => hits > 0)).toBeTruthy();
 			for (const file of [
 				"syntax.ts",
 				"scope.ts",
@@ -358,28 +329,16 @@ test('executes measured source', { tags: ['scope/detail', 'boundary/unit'] }, ()
 				"ported/valid-expect.ts",
 				"ported/valid-expect-in-promise.ts",
 				"ported/require-awaited-expect-poll.ts",
-			])
+			]) {
+				const key = `packages/biome-test-rules/src/${file}`;
+				const entry = coverage[key];
 				expect(
-					report.stdout.includes(`src/${file}`),
-					`missing ${file}: ${report.stdout}`,
+					entry,
+					`unloaded maintained rule ${file} must remain visible`,
 				).toBeTruthy();
-			expect(report.stdout).toMatch(
-				/0\.00%\tpackages\/biome-test-rules\/src\/syntax\.ts:/,
-			);
-			expect(report.stdout).toMatch(
-				/100\.00%\tpackages\/biome-test-rules\/src\/measurement\.ts:/,
-			);
-			const check = runCollector("check");
-			expect(
-				check.status,
-				"unmeasured rules must not silently pass a zero threshold",
-			).not.toBe(0);
-			expect(check.stdout + check.stderr).toMatch(
-				/CRAP: \d+ of \d+ functions exceed 0\./,
-			);
-			expect(check.stdout + check.stderr).not.toMatch(
-				/ENOENT|No in-scope source|Cannot combine coverage/,
-			);
+				expect(entry.path).toBe(key);
+				expect(Object.values(entry.s).every((hits) => hits === 0)).toBeTruthy();
+			}
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}

@@ -6,14 +6,19 @@ import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 if (process.argv.length !== 3) {
-	console.error("Usage: node scripts/check-architecture.ts apps/<application>");
+	console.error(
+		"Usage: node scripts/check-architecture.ts <apps/<application>|packages/<package>>",
+	);
 	process.exit(1);
 }
 const application = path.resolve(repo, process.argv[2]);
 const applicationName = path.basename(application);
-const packageName = JSON.parse(
+const workspaceGroup = path.relative(repo, application).split(path.sep)[0];
+const isSharedPackage = workspaceGroup === "packages";
+const packageJson = JSON.parse(
 	fs.readFileSync(path.join(application, "package.json"), "utf8"),
-).name;
+);
+const packageName: string = packageJson.name;
 const src = path.join(application, "src");
 const capabilitiesRoot = path.join(src, "capabilities");
 const require = createRequire(path.join(application, "package.json"));
@@ -23,8 +28,99 @@ const config = JSON.parse(
 );
 const errors = [];
 const capabilityNames: Set<string> = new Set();
+
+function isDeclaredPackageExport(
+	exportsField: unknown,
+	pkgName: string,
+	specifier: string,
+): boolean {
+	const subpath =
+		specifier === pkgName ? "." : `./${specifier.slice(pkgName.length + 1)}`;
+	if (typeof exportsField === "string") return subpath === ".";
+	if (
+		exportsField &&
+		typeof exportsField === "object" &&
+		!Array.isArray(exportsField)
+	) {
+		return Object.hasOwn(exportsField, subpath);
+	}
+	return false;
+}
+
+let capabilitiesPackageInfo:
+	| { name: string; directory: string; exports: unknown }
+	| undefined;
+if (config.capabilitiesPackage !== undefined) {
+	if (isSharedPackage) {
+		errors.push(
+			`${applicationName}: shared capability packages must own src/capabilities directly, not set capabilitiesPackage`,
+		);
+	} else if (
+		typeof config.capabilitiesPackage !== "string" ||
+		config.capabilitiesPackage.length === 0
+	) {
+		errors.push(
+			`${applicationName}: capabilitiesPackage must be a non-empty package name`,
+		);
+	} else {
+		const targetName = config.capabilitiesPackage;
+		if (!packageJson.dependencies?.[targetName]) {
+			errors.push(
+				`${applicationName}: capabilitiesPackage ${targetName} must be declared in dependencies`,
+			);
+		}
+		const packagesDir = path.join(repo, "packages");
+		let matchedDir: string | undefined;
+		let matchedPkg: Record<string, unknown> | undefined;
+		if (fs.existsSync(packagesDir)) {
+			for (const entry of fs.readdirSync(packagesDir, {
+				withFileTypes: true,
+			})) {
+				if (!entry.isDirectory()) continue;
+				const candidateDir = path.join(packagesDir, entry.name);
+				const candidatePkgPath = path.join(candidateDir, "package.json");
+				if (!fs.existsSync(candidatePkgPath)) continue;
+				const candidatePkg = JSON.parse(
+					fs.readFileSync(candidatePkgPath, "utf8"),
+				);
+				if (candidatePkg.name === targetName) {
+					matchedDir = candidateDir;
+					matchedPkg = candidatePkg;
+					break;
+				}
+			}
+		}
+		if (!matchedDir || !matchedPkg) {
+			errors.push(
+				`${applicationName}: capabilitiesPackage ${targetName} was not found under packages/`,
+			);
+		} else {
+			const expectedScript = `wallpaperdb-check-architecture packages/${path.basename(matchedDir)}`;
+			const scripts =
+				(matchedPkg.scripts as Record<string, string> | undefined) ?? {};
+			if (!fs.existsSync(path.join(matchedDir, "quality.config.json"))) {
+				errors.push(
+					`${applicationName}: capabilitiesPackage ${targetName} requires quality.config.json`,
+				);
+			}
+			if (scripts["lint:architecture"] !== expectedScript) {
+				errors.push(
+					`${applicationName}: capabilitiesPackage ${targetName} requires lint:architecture set to "${expectedScript}"`,
+				);
+			}
+			capabilitiesPackageInfo = {
+				name: targetName,
+				directory: matchedDir,
+				exports: matchedPkg.exports,
+			};
+		}
+	}
+}
+
 if (!fs.existsSync(capabilitiesRoot)) {
-	errors.push(`${applicationName}: src/capabilities is required`);
+	if (!config.capabilitiesPackage) {
+		errors.push(`${applicationName}: src/capabilities is required`);
+	}
 } else {
 	for (const entry of fs.readdirSync(capabilitiesRoot, {
 		withFileTypes: true,
@@ -100,13 +196,12 @@ function importPaths(source: import("typescript").SourceFile) {
 }
 
 const sourceFiles = files(src);
+const testDir = path.join(application, "test");
+const testFiles = fs.existsSync(testDir) ? files(testDir) : [];
 const graph: Map<string, string[]> = new Map(
 	sourceFiles.map((filename: string) => [filename, []]),
 );
-for (const filename of [
-	...sourceFiles,
-	...files(path.join(application, "test")),
-]) {
+for (const filename of [...sourceFiles, ...testFiles]) {
 	const source = ts.createSourceFile(
 		filename,
 		fs.readFileSync(filename, "utf8"),
@@ -127,6 +222,32 @@ for (const filename of [
 			errors.push(
 				`${location}: ${applicationName} uses Effect service layers; remove ${specifier}`,
 			);
+		if (capabilitiesPackageInfo) {
+			const relativeTarget = specifier.startsWith(".")
+				? path.resolve(path.dirname(filename), specifier)
+				: undefined;
+			if (
+				relativeTarget?.startsWith(
+					`${capabilitiesPackageInfo.directory}${path.sep}`,
+				)
+			) {
+				errors.push(
+					`${location}: import ${capabilitiesPackageInfo.name} through its declared package exports, not relative paths`,
+				);
+			} else if (
+				(specifier === capabilitiesPackageInfo.name ||
+					specifier.startsWith(`${capabilitiesPackageInfo.name}/`)) &&
+				!isDeclaredPackageExport(
+					capabilitiesPackageInfo.exports,
+					capabilitiesPackageInfo.name,
+					specifier,
+				)
+			) {
+				errors.push(
+					`${location}: import ${capabilitiesPackageInfo.name} through its declared package exports (undeclared subpath ${specifier})`,
+				);
+			}
+		}
 		if (
 			owner &&
 			!specifier.startsWith(".") &&
@@ -214,7 +335,25 @@ for (const group of ["apps", "packages"]) {
 					const target = specifier.startsWith(".")
 						? path.resolve(path.dirname(filename), specifier)
 						: undefined;
-					if (
+					if (isSharedPackage) {
+						if (target?.startsWith(`${application}${path.sep}`)) {
+							errors.push(
+								`${path.relative(repo, filename)}: another workspace must import ${packageName} through its declared package exports, not relative paths`,
+							);
+						} else if (
+							(specifier === packageName ||
+								specifier.startsWith(`${packageName}/`)) &&
+							!isDeclaredPackageExport(
+								packageJson.exports,
+								packageName,
+								specifier,
+							)
+						) {
+							errors.push(
+								`${path.relative(repo, filename)}: import ${packageName} through its declared package exports (undeclared subpath ${specifier})`,
+							);
+						}
+					} else if (
 						specifier === packageName ||
 						specifier.startsWith(`${packageName}/`) ||
 						target?.startsWith(`${application}${path.sep}`)

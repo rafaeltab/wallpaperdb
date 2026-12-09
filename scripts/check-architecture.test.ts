@@ -612,3 +612,210 @@ test(
 		);
 	},
 );
+
+function sharedPackageFixture(
+	t: TestContext & object,
+	options: {
+		allowedCapabilityDependencies?: Record<string, string[]>;
+		exports?: Record<string, unknown>;
+	} = {},
+) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "architecture-pkg-"));
+	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
+	const pkg = path.join(root, "packages/example-capabilities");
+	for (const directory of [
+		"scripts",
+		"apps/example/src",
+		"apps/example/test",
+		"packages/example-capabilities/src",
+		"packages/example-capabilities/test",
+	]) {
+		fs.mkdirSync(path.join(root, directory), { recursive: true });
+	}
+	fs.copyFileSync(
+		path.join(repository, "scripts/check-architecture.ts"),
+		path.join(root, "scripts/check-architecture.ts"),
+	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/check-architecture-workspaces.ts"),
+		path.join(root, "scripts/check-architecture-workspaces.ts"),
+	);
+	fs.writeFileSync(
+		path.join(pkg, "package.json"),
+		JSON.stringify({
+			name: "@wallpaperdb/example-capabilities",
+			type: "module",
+			exports: options.exports ?? {
+				"./catalogue": {
+					types: "./src/capabilities/catalogue/index.ts",
+					import: "./dist/src/capabilities/catalogue/index.js",
+				},
+			},
+			scripts: {
+				"lint:architecture":
+					"wallpaperdb-check-architecture packages/example-capabilities",
+			},
+		}),
+	);
+	fs.writeFileSync(
+		path.join(pkg, "quality.config.json"),
+		JSON.stringify({
+			publicModules: [],
+			allowedCapabilityDependencies:
+				options.allowedCapabilityDependencies ?? {},
+		}),
+	);
+	fs.symlinkSync(
+		path.join(repository, "scripts/node_modules"),
+		path.join(pkg, "node_modules"),
+		"dir",
+	);
+	fs.writeFileSync(
+		path.join(root, "apps/example/package.json"),
+		JSON.stringify({
+			name: "@wallpaperdb/example",
+			type: "module",
+			dependencies: {
+				"@wallpaperdb/example-capabilities": "workspace:*",
+			},
+			scripts: {
+				"lint:architecture": "wallpaperdb-check-architecture apps/example",
+			},
+		}),
+	);
+	fs.writeFileSync(
+		path.join(root, "apps/example/quality.config.json"),
+		JSON.stringify({
+			capabilitiesPackage: "@wallpaperdb/example-capabilities",
+			publicModules: ["adapters/search"],
+		}),
+	);
+	fs.symlinkSync(
+		path.join(repository, "scripts/node_modules"),
+		path.join(root, "apps/example/node_modules"),
+		"dir",
+	);
+	function write(relative: string, content: string) {
+		const filename = path.join(root, relative);
+		fs.mkdirSync(path.dirname(filename), { recursive: true });
+		fs.writeFileSync(filename, content);
+		return filename;
+	}
+	return {
+		root,
+		write,
+		run(target: string) {
+			const result = spawnSync(
+				process.execPath,
+				[path.join(root, "scripts/check-architecture.ts"), target],
+				{
+					cwd: root,
+					encoding: "utf8",
+					timeout: 30_000,
+				},
+			);
+			expect(result.error, result.error?.message).toBe(undefined);
+			return result;
+		},
+	};
+}
+
+test(
+	"architecture checks shared capability packages and rejects relative or undeclared subpath bypasses",
+	serviceCompositionTests,
+	(t) => {
+		const project = sharedPackageFixture(t);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/private.ts",
+			"export const normalize = (value: string) => value.trim();\n",
+		);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export { normalize } from './private.js';\n",
+		);
+		project.write(
+			"apps/example/src/adapters/search/index.ts",
+			"import { normalize } from '@wallpaperdb/example-capabilities/catalogue';\nexport const search = normalize;\n",
+		);
+		expect(project.run("packages/example-capabilities").status).toBe(0);
+		expect(project.run("apps/example").status).toBe(0);
+
+		project.write(
+			"apps/example/src/adapters/search/index.ts",
+			"import { normalize } from '../../../../../packages/example-capabilities/src/capabilities/catalogue/private.js';\nexport const search = normalize;\n",
+		);
+		const relativeBypass = project.run("packages/example-capabilities");
+		expect(relativeBypass.status).toBe(1);
+		expect(relativeBypass.stderr).toMatch(/declared package exports/);
+		const appRelativeBypass = project.run("apps/example");
+		expect(appRelativeBypass.status).toBe(1);
+		expect(appRelativeBypass.stderr).toMatch(/declared package exports/);
+
+		project.write(
+			"apps/example/src/adapters/search/index.ts",
+			"import { normalize } from '@wallpaperdb/example-capabilities/src/capabilities/catalogue/private.js';\nexport const search = normalize;\n",
+		);
+		const subpathBypass = project.run("packages/example-capabilities");
+		expect(subpathBypass.status).toBe(1);
+		expect(subpathBypass.stderr).toMatch(/undeclared subpath/);
+		const appSubpathBypass = project.run("apps/example");
+		expect(appSubpathBypass.status).toBe(1);
+		expect(appSubpathBypass.stderr).toMatch(/undeclared subpath/);
+	},
+);
+
+test(
+	"architecture enforces capabilitiesPackage linkage, publicModules, and workspace opt-in",
+	serviceCompositionTests,
+	(t) => {
+		const project = sharedPackageFixture(t);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export type Item = { id: string };\n",
+		);
+		project.write(
+			"apps/example/src/adapters/search/private.ts",
+			"export const helper = () => 1;\n",
+		);
+		project.write(
+			"apps/example/src/adapters/search/index.ts",
+			"export { helper } from './private.js';\n",
+		);
+		project.write(
+			"apps/example/src/app.ts",
+			"import { helper } from './adapters/search/private.js';\nexport const run = helper;\n",
+		);
+		const privateAdapter = project.run("apps/example");
+		expect(privateAdapter.status).toBe(1);
+		expect(privateAdapter.stderr).toMatch(
+			/import adapters\/search through its index\.ts entry point/,
+		);
+
+		project.write(
+			"apps/example/src/app.ts",
+			"import { helper } from './adapters/search/index.js';\nexport const run = helper;\n",
+		);
+		project.write(
+			"packages/example-capabilities/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example-capabilities",
+				type: "module",
+				exports: {},
+				scripts: {},
+			}),
+		);
+		const missingOptIn = project.run("apps/example");
+		expect(missingOptIn.status).toBe(1);
+		expect(missingOptIn.stderr).toMatch(/lint:architecture/);
+
+		const workspaces = spawnSync(
+			process.execPath,
+			[path.join(project.root, "scripts/check-architecture-workspaces.ts")],
+			{ cwd: project.root, encoding: "utf8" },
+		);
+		expect(workspaces.status).toBe(1);
+		expect(workspaces.stderr).toMatch(
+			/example-capabilities.*lint:architecture/,
+		);
+	},
+);

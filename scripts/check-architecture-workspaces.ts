@@ -32,11 +32,39 @@ for (const entry of fs.readdirSync(apps, { withFileTypes: true })) {
 	}
 }
 
+const packages = path.join(repo, "packages");
+if (fs.existsSync(packages)) {
+	for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const pkg = path.join(packages, entry.name);
+		const configFile = path.join(pkg, "quality.config.json");
+		if (!fs.existsSync(configFile)) continue;
+		checked++;
+		const packageFile = path.join(pkg, "package.json");
+		if (!fs.existsSync(packageFile)) {
+			errors.push(
+				`${entry.name}: capability package with quality.config.json requires package.json`,
+			);
+			continue;
+		}
+		const scripts =
+			JSON.parse(fs.readFileSync(packageFile, "utf8")).scripts ?? {};
+		if (
+			scripts["lint:architecture"] !==
+			`wallpaperdb-check-architecture packages/${entry.name}`
+		) {
+			errors.push(
+				`${entry.name}: capability package requires lint:architecture using the shared checker`,
+			);
+		}
+	}
+}
+
 if (errors.length > 0) {
 	console.error(errors.join("\n"));
 	process.exitCode = 1;
 } else {
 	console.log(
-		`Architecture checks configured for ${checked} deployable backend applications.`,
+		`Architecture checks configured for ${checked} backend applications and capability packages.`,
 	);
 }

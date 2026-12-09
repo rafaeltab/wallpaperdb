@@ -253,13 +253,17 @@ describe('durable supplementary inspection persistence', drivenAdapterIntegratio
       facts: facts(400, 300),
     });
     await pool.query(
+      `UPDATE source_inspections SET available_at = now() - interval '90 minutes'
+       WHERE source_id = 'source_live_behind_backlog'`
+    );
+    await pool.query(
       `INSERT INTO source_inspections (source_id, asset_id, application_id, status, attempts, available_at)
        SELECT 'source_stale_backlog_' || n, 'asset_stale_backlog', 'wallpaper', 'pending', 0, now() - interval '2 hours'
        FROM generate_series(1, 150) AS n`
     );
     const claimed = await inspection((port) => port.claim(1));
     expect(claimed).toHaveLength(1);
-    expect(claimed[0]?.assetId).not.toBe('asset_stale_backlog');
+    expect(claimed[0]?.sourceId).toBe('source_live_behind_backlog');
     const backlogStatus = async () =>
       (
         await pool.query(

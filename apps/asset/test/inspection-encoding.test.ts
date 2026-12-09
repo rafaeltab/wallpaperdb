@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { alphaCoverage, encodingSignals, iccSignals } from '../src/adapters/inspection/encoding.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { functionalDetailTests } from './helpers/tags.js';
 
 /** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */
 function icc(
@@ -70,7 +70,7 @@ function withJpegSegment(jpeg: Buffer, marker: number, data: Buffer) {
 const image = (channels: 3 | 4 = 3) =>
   sharp({ create: { width: 4, height: 3, channels, background: '#336699' } });
 
-describe('ICC colorant primaries', drivenAdapterUnitTests, () => {
+describe('ICC colorant primaries', functionalDetailTests, () => {
   it('identifies sRGB, Display P3 and Rec. 2020 primaries and leaves others unknown', () => {
     expect(iccSignals(icc(srgb))).toEqual({ gamut: 'srgb', hdr: false });
     expect(iccSignals(icc(p3))).toEqual({ gamut: 'p3', hdr: false });
@@ -101,7 +101,7 @@ describe('ICC colorant primaries', drivenAdapterUnitTests, () => {
   });
 });
 
-describe('container encoding signals', drivenAdapterUnitTests, () => {
+describe('container encoding signals', functionalDetailTests, () => {
   it('reads PNG sample depth and HDR chunks', async () => {
     const png8 = await image().png().toBuffer();
     expect(encodingSignals('png', png8)).toEqual({ bits: 8, hdr: false, gainMap: false });
@@ -123,15 +123,83 @@ describe('container encoding signals', drivenAdapterUnitTests, () => {
   it('reads JPEG precision and gain-map signalling', async () => {
     const jpeg = await image().jpeg().toBuffer();
     expect(encodingSignals('jpg', jpeg)).toEqual({ bits: 8, hdr: false, gainMap: false });
+    const exifWithHdrgmText = withJpegSegment(
+      jpeg,
+      0xe1,
+      Buffer.from('Exif\0\0hdr-gain-map hdrgainmap hdrgm:Version="1.0"')
+    );
+    expect(encodingSignals('jpg', exifWithHdrgmText)).toEqual({
+      bits: 8,
+      hdr: false,
+      gainMap: false,
+    });
     const mpf = withJpegSegment(jpeg, 0xe2, Buffer.from('MPF\0IIgarbage'));
     expect(encodingSignals('jpg', mpf).gainMap).toBe(true);
+    const iso = withJpegSegment(jpeg, 0xe2, Buffer.from('urn:iso:std:iso:ts:21496:-1\0payload'));
+    expect(encodingSignals('jpg', iso).gainMap).toBe(true);
     const xmp = withJpegSegment(
       jpeg,
       0xe1,
-      Buffer.from('http://ns.adobe.com/xap/1.0/\0<x hdrgm:Version="1.0"/>')
+      Buffer.from(
+        'http://ns.adobe.com/xap/1.0/\0<x xmlns:g="http://ns.adobe.com/hdr-gain-map/1.0/"/>'
+      )
     );
     expect(encodingSignals('jpg', xmp).gainMap).toBe(true);
+    const appleXmp = withJpegSegment(
+      jpeg,
+      0xe1,
+      Buffer.from(
+        'http://ns.adobe.com/xap/1.0/\0<x xmlns:ap="http://ns.apple.com/HDRGainMap/1.0/"/>'
+      )
+    );
+    expect(encodingSignals('jpg', appleXmp).gainMap).toBe(true);
+    const entityXmp = withJpegSegment(
+      jpeg,
+      0xe1,
+      Buffer.from(
+        'http://ns.adobe.com/xap/1.0/\0<x xmlns:a="urn:com:apple:photo:2020:aux:&#x68;drgainmap"/>'
+      )
+    );
+    expect(encodingSignals('jpg', entityXmp).gainMap).toBe(true);
+    const extendedBody = Buffer.from('<x xmlns:g="http://ns.adobe.com/hdr-gain-map/1.0/"/>');
+    const splitAt = 24;
+    const extSegment = (offset: number, slice: Buffer) => {
+      const meta = Buffer.alloc(40);
+      Buffer.from('0123456789abcdef0123456789abcdef', 'ascii').copy(meta, 0);
+      meta.writeUInt32BE(extendedBody.length, 32);
+      meta.writeUInt32BE(offset, 36);
+      return Buffer.concat([Buffer.from('http://ns.adobe.com/xmp/extension/\0'), meta, slice]);
+    };
+    const extendedXmp = withJpegSegment(
+      withJpegSegment(jpeg, 0xe1, extSegment(splitAt, extendedBody.subarray(splitAt))),
+      0xe1,
+      extSegment(0, extendedBody.subarray(0, splitAt))
+    );
+    expect(encodingSignals('jpg', extendedXmp).gainMap).toBe(true);
+    const incompleteExtendedXmp = withJpegSegment(
+      jpeg,
+      0xe1,
+      extSegment(0, extendedBody.subarray(0, splitAt))
+    );
+    expect(encodingSignals('jpg', incompleteExtendedXmp).gainMap).toBe(false);
+    // ITU-T T.81 allows 0xFF marker fill bytes and standalone markers (TEM/RSTn) before SOF.
+    const padded = Buffer.concat([
+      jpeg.subarray(0, 2),
+      Buffer.from([0xff, 0x01, 0xff, 0xd0, 0xff, 0xff]),
+      jpeg.subarray(2),
+    ]);
+    expect(encodingSignals('jpg', padded)).toEqual({ bits: 8, hdr: false, gainMap: false });
     expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff]))).toEqual({
+      bits: null,
+      hdr: false,
+      gainMap: false,
+    });
+    expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]))).toEqual({
+      bits: null,
+      hdr: false,
+      gainMap: false,
+    });
+    expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toEqual({
       bits: null,
       hdr: false,
       gainMap: false,
@@ -144,7 +212,7 @@ describe('container encoding signals', drivenAdapterUnitTests, () => {
   });
 });
 
-describe('alpha coverage', drivenAdapterUnitTests, () => {
+describe('alpha coverage', functionalDetailTests, () => {
   it('classifies opaque, binary and fractional alpha across chunk boundaries', () => {
     const coverage = alphaCoverage(255);
     coverage.add(Buffer.from([255, 255]));

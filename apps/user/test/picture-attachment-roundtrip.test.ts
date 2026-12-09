@@ -15,7 +15,7 @@ import { connect, type NatsConnection } from 'nats';
 import { Pool } from 'pg';
 import sharp from 'sharp';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { assetFixture } from './helpers/asset-fixture.js';
 import { z } from 'zod';
 import { createApp as createUserApp } from '../src/app.js';
@@ -113,14 +113,14 @@ const startUser = () =>
     },
   });
 async function poll<A>(get: () => Promise<A>, ready: (a: A) => boolean) {
-  const until = Date.now() + 10000;
-  let value = await get();
-  while (!ready(value) && Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 20));
-    value = await get();
-  }
-  expect(ready(value)).toBe(true);
-  return value;
+  return await vi.waitFor(
+    async () => {
+      const value = await get();
+      expect(ready(value)).toBe(true);
+      return value;
+    },
+    { timeout: 10000, interval: 20 }
+  );
 }
 beforeAll(async () => {
   inbox.listen(0, '127.0.0.1');

@@ -48,6 +48,7 @@ describe('Image storage request ownership', drivenAdapterIntegrationTests, () =>
           if (deadline) {
             // Deliberate fixture latency exceeds the former one-second safety abort.
             // This is the regression stimulus, not a sleep used to wait for readiness.
+            // biome-ignore lint/plugin/noTestSetTimeout: deliberate server latency stimulus exceeding the 1s cancellation deadline
             const timer = setTimeout(() => response.end(png), 1200);
             response.once('close', () => clearTimeout(timer));
           } else {

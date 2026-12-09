@@ -13,7 +13,7 @@ import {
   type PublishedRebase,
 } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
-import { contextualPromise } from './context.js';
+import { normalizeUnavailable, operationPromise } from './settled-promise.js';
 import type { RecordCiFailure } from './prerequisites.js';
 import {
   ciFailed,
@@ -62,10 +62,7 @@ type ReceivedPublication = { value: unknown; revision?: number };
 type ReadPublication = (args: string[]) => Effect.Effect<ReceivedPublication, Unavailable>;
 
 const publicationPromise = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-  contextualPromise({
-    try: work,
-    catch: (cause) => new Unavailable({ operation: 'observe-publication', cause }),
-  });
+  operationPromise('observe-publication', work);
 
 const publicationSync = <A>(work: () => A) =>
   Effect.try({
@@ -120,11 +117,7 @@ export function publication(
         );
       return yield* observeFullPublication(identified, intent.issue, observedAfterRevision);
     }).pipe(
-      Effect.mapError((error) =>
-        error.operation === 'observe-publication'
-          ? error
-          : new Unavailable({ operation: 'observe-publication', cause: error })
-      ),
+      normalizeUnavailable('observe-publication'),
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.publication')
     );

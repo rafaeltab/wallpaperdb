@@ -1641,3 +1641,78 @@ it(
     }
   }
 );
+
+it(
+  'keeps busy locked on the same planner instance until an interrupted step settles',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    let enteredExecution!: () => void;
+    const executionStarted = new Promise<void>((resolve) => {
+      enteredExecution = resolve;
+    });
+    let releaseExecution: (() => void) | undefined;
+    let firstCall = true;
+    const controller = new AbortController();
+    let firstAttempt: Promise<unknown> | undefined;
+    try {
+      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      const adapter = t3Planner({
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+        ...host.mcp,
+        stateDirectory: `${host.directory}/planner-state`,
+        readExecution: async () => {
+          if (firstCall) {
+            firstCall = false;
+            enteredExecution();
+            await new Promise<void>((resolve) => {
+              releaseExecution = resolve;
+            });
+          }
+          return undefined;
+        },
+      });
+      const input = {
+        issues: [],
+        job: { kind: 'empty' as const },
+        capacity: { concurrency: 1 as const, admission: 1 as const },
+      };
+      let firstSettled = false;
+      firstAttempt = Effect.runPromise(adapter.propose(input, { requestId: 'aborted-in-flight' }), {
+        signal: controller.signal,
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          firstSettled = true;
+        });
+      await executionStarted;
+      controller.abort();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(firstSettled).toBe(false);
+      await expect(
+        Effect.runPromise(adapter.propose(input, { requestId: 'concurrent-while-settling' }))
+      ).rejects.toMatchObject({
+        _tag: 'Unavailable',
+        operation: 'planner-proposal',
+      });
+      releaseExecution?.();
+      await firstAttempt;
+      expect(firstSettled).toBe(true);
+      expect(
+        await Effect.runPromise(adapter.propose(input, { requestId: 'after-settle' }))
+      ).toEqual({ selected: [], deferred: [] });
+    } finally {
+      releaseExecution?.();
+      controller.abort();
+      await firstAttempt;
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);

@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
-import type { Unavailable } from '../../capabilities/job/index.js';
+import { Unavailable } from '../../capabilities/job/index.js';
 
-export function contextualPromise<A>(options: {
+export function settledPromise<A>(options: {
   try: (signal: AbortSignal) => Promise<A>;
   catch: (cause: unknown) => Unavailable;
 }): Effect.Effect<A, Unavailable> {
@@ -21,4 +21,20 @@ export function contextualPromise<A>(options: {
     // Keep ownership until the underlying operation has actually finished.
     return Effect.promise(() => settled);
   });
+}
+
+export function operationPromise<A>(
+  operation: string,
+  work: (signal: AbortSignal) => Promise<A>
+): Effect.Effect<A, Unavailable> {
+  return settledPromise({
+    try: work,
+    catch: (cause) => new Unavailable({ operation, cause }),
+  });
+}
+
+export function normalizeUnavailable(operation: string) {
+  return Effect.mapError((error: Unavailable) =>
+    error.operation === operation ? error : new Unavailable({ operation, cause: error })
+  );
 }

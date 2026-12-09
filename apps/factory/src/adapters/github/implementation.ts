@@ -7,7 +7,7 @@ import {
   type ObserveAdmission,
   Unavailable,
 } from '../../capabilities/job/index.js';
-import { contextualPromise } from './context.js';
+import { normalizeUnavailable, operationPromise } from './settled-promise.js';
 import { command } from '../../platform/index.js';
 import { freshAdmissionCheck, freshAdmissionScope } from '../../capabilities/admission/index.js';
 import { readFreshAdmission } from './fresh-admission.js';
@@ -70,10 +70,7 @@ export function githubIssues(
   // against that same sync, so a sync landing in between cannot hide a changed blocker.
   const decided = new Map<number, SyncedEvidence>();
   const inspectStep = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-    contextualPromise({
-      try: work,
-      catch: (cause) => new Unavailable({ operation: 'inspect-issue', cause }),
-    });
+    operationPromise('inspect-issue', work);
   const inspect = (number: number, candidate?: Parameters<Issues['inspect']>[1]) =>
     Effect.gen(function* () {
       const synced = yield* syncedEvidence(candidate);
@@ -132,11 +129,7 @@ export function githubIssues(
         selectionBase: base,
       };
     }).pipe(
-      Effect.mapError((error) =>
-        error.operation === 'inspect-issue'
-          ? error
-          : new Unavailable({ operation: 'inspect-issue', cause: error })
-      ),
+      normalizeUnavailable('inspect-issue'),
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.inspect')
     );
@@ -400,18 +393,12 @@ export function githubIssues(
           })
         );
       decided.delete(number);
-      const fresh = yield* contextualPromise({
-        try: (signal) =>
-          readFreshAdmission(gh, freshAdmissionScope(number, synced), blockerNumbers, signal),
-        catch: (cause) => new Unavailable({ operation: 'fresh-admission-check', cause }),
-      });
+      const fresh = yield* operationPromise('fresh-admission-check', (signal) =>
+        readFreshAdmission(gh, freshAdmissionScope(number, synced), blockerNumbers, signal)
+      );
       return freshAdmissionCheck(synced, fresh);
     }).pipe(
-      Effect.mapError((error) =>
-        error.operation === 'fresh-admission-check'
-          ? error
-          : new Unavailable({ operation: 'fresh-admission-check', cause: error })
-      ),
+      normalizeUnavailable('fresh-admission-check'),
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.fresh-admission-check')
     );
@@ -421,38 +408,35 @@ export function githubIssues(
     );
   return {
     observeImplementationBase: (pr) =>
-      contextualPromise({
-        try: async (signal) => {
-          const observed = z
-            .object({
-              url: z.string().url(),
-              headRefName: z.string().min(1),
-              state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-              headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-            })
-            .parse(
-              await gh(
-                [
-                  'pr',
-                  'view',
-                  String(pr),
-                  '--repo',
-                  'rafaeltab/wallpaperdb',
-                  '--json',
-                  'url,state,headRefOid,headRefName',
-                ],
-                signal
-              )
-            );
-          if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
-            throw new Error('Mismatched implementation base PR');
-          return {
-            head: observed.headRefOid,
-            branch: observed.headRefName,
-            open: observed.state === 'OPEN',
-          };
-        },
-        catch: (cause) => new Unavailable({ operation: 'observe-implementation-base', cause }),
+      operationPromise('observe-implementation-base', async (signal) => {
+        const observed = z
+          .object({
+            url: z.string().url(),
+            headRefName: z.string().min(1),
+            state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+            headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+          })
+          .parse(
+            await gh(
+              [
+                'pr',
+                'view',
+                String(pr),
+                '--repo',
+                'rafaeltab/wallpaperdb',
+                '--json',
+                'url,state,headRefOid,headRefName',
+              ],
+              signal
+            )
+          );
+        if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+          throw new Error('Mismatched implementation base PR');
+        return {
+          head: observed.headRefOid,
+          branch: observed.headRefName,
+          open: observed.state === 'OPEN',
+        };
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.implementation-base')

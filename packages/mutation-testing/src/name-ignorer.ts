@@ -1,6 +1,7 @@
-// A Stryker ignorer for names that identify telemetry and services. Tests do
-// not assert them, so mutating them only produces surviving mutants. Only the
-// literal is skipped; the call's other arguments stay mutated.
+// A Stryker ignorer for names that identify telemetry and services. A name is
+// not behaviour for a capability test to assert, so mutating it only produces
+// surviving mutants. Only the literal is skipped; the call's other arguments
+// stay mutated.
 import type { Ignorer } from "@stryker-mutator/api/ignore";
 import { declareValuePlugin, PluginKind } from "@stryker-mutator/api/plugin";
 

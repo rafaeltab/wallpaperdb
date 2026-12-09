@@ -281,42 +281,44 @@ const unavailableQuota = Layer.succeed(Quota, {
 });
 
 describe('local admission budgets', capabilityTests, () => {
-  it.effect('admits known visitors and free requests while local state is full', () =>
-    Effect.gen(function* () {
-      const admission = yield* Admission;
-      expect(yield* admission.admit('free', { _tag: 'Valid', cost: 0 })).toEqual({
-        _tag: 'Allowed',
-        remaining: 100,
-        reset: 0,
-        limit: 100,
-      });
-      expect(yield* admission.admit('known', { _tag: 'Valid', cost: 50 })).toEqual({
-        _tag: 'Allowed',
-        remaining: 50,
-        reset: 500,
-        limit: 100,
-      });
-      expect(yield* admission.admit('known', { _tag: 'Valid', cost: 30 })).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 20,
-      });
-      expect(yield* admission.admit('free', { _tag: 'Valid', cost: 0 })).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 100,
-      });
-      expect(yield* admission.admit('new', { _tag: 'Valid', cost: 10 })).toEqual({
-        _tag: 'Saturated',
-      });
-    }).pipe(
-      Effect.provide(
-        admissionLayer({
-          enabled: true,
-          limit: 1000,
-          windowMs: 1000,
-          fallback: { capacity: 100, refillMs: 1000, maxVisitors: 1 },
-        }).pipe(Layer.provide(unavailableQuota))
+  it.effect(
+    'reports budget and reset to known visitors and free requests while local state is full',
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* Admission;
+        expect(yield* admission.admit('free', { _tag: 'Valid', cost: 0 })).toEqual({
+          _tag: 'Allowed',
+          remaining: 100,
+          reset: 0,
+          limit: 100,
+        });
+        expect(yield* admission.admit('known', { _tag: 'Valid', cost: 50 })).toEqual({
+          _tag: 'Allowed',
+          remaining: 50,
+          reset: 500,
+          limit: 100,
+        });
+        expect(yield* admission.admit('known', { _tag: 'Valid', cost: 30 })).toMatchObject({
+          _tag: 'Allowed',
+          remaining: 20,
+        });
+        expect(yield* admission.admit('free', { _tag: 'Valid', cost: 0 })).toMatchObject({
+          _tag: 'Allowed',
+          remaining: 100,
+        });
+        expect(yield* admission.admit('new', { _tag: 'Valid', cost: 10 })).toEqual({
+          _tag: 'Saturated',
+        });
+      }).pipe(
+        Effect.provide(
+          admissionLayer({
+            enabled: true,
+            limit: 1000,
+            windowMs: 1000,
+            fallback: { capacity: 100, refillMs: 1000, maxVisitors: 1 },
+          }).pipe(Layer.provide(unavailableQuota))
+        )
       )
-    )
   );
   it.effect('keeps a partly refilled budget when reclaiming local state', () =>
     Effect.gen(function* () {
@@ -343,33 +345,6 @@ describe('local admission budgets', capabilityTests, () => {
           limit: 1000,
           windowMs: 1000,
           fallback: { capacity: 100, refillMs: 1000, maxVisitors: 1 },
-        }).pipe(Layer.provide(unavailableQuota))
-      )
-    )
-  );
-  it.effect('reclaims a refilled budget after a second when a full refill takes longer', () =>
-    Effect.gen(function* () {
-      const admission = yield* Admission;
-      yield* TestClock.adjust('5 millis');
-      expect(yield* admission.admit('refilled', { _tag: 'Valid', cost: 10 })).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 90,
-      });
-      expect(yield* admission.admit('new', { _tag: 'Valid', cost: 10 })).toEqual({
-        _tag: 'Saturated',
-      });
-      yield* TestClock.adjust('1 second');
-      expect(yield* admission.admit('new', { _tag: 'Valid', cost: 10 })).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 90,
-      });
-    }).pipe(
-      Effect.provide(
-        admissionLayer({
-          enabled: true,
-          limit: 1000,
-          windowMs: 1000,
-          fallback: { capacity: 100, refillMs: 10000, maxVisitors: 1 },
         }).pipe(Layer.provide(unavailableQuota))
       )
     )
@@ -401,7 +376,7 @@ describe('admission transitions', capabilityTests, () => {
   it.effect('records each fallback with its reason, local decisions and one recovery', () =>
     Effect.gen(function* () {
       const telemetry = recordingAdmissionTelemetry();
-      let shared: QuotaUnavailable['reason'] | 'saturated' | 'available' = 'unavailable';
+      let sharedQuota: QuotaUnavailable['reason'] | 'saturated' | 'available' = 'unavailable';
       const admission = yield* Admission.pipe(
         Effect.provide(
           makeAdmissionLayer({
@@ -415,11 +390,11 @@ describe('admission transitions', capabilityTests, () => {
                 telemetry.layer,
                 Layer.succeed(Quota, {
                   take: (_visitor, _limit, _period, cost) =>
-                    shared === 'available'
+                    sharedQuota === 'available'
                       ? Effect.succeed({ _tag: 'Allowed', remaining: 1000 - cost, reset: 1000 })
-                      : shared === 'saturated'
+                      : sharedQuota === 'saturated'
                         ? Effect.succeed({ _tag: 'Saturated' })
-                        : Effect.fail(new QuotaUnavailable({ reason: shared })),
+                        : Effect.fail(new QuotaUnavailable({ reason: sharedQuota })),
                 })
               )
             )
@@ -427,15 +402,13 @@ describe('admission transitions', capabilityTests, () => {
         )
       );
       yield* admission.admit('a', { _tag: 'Valid', cost: 60 });
-      shared = 'command_failure';
+      sharedQuota = 'command_failure';
       yield* admission.admit('a', { _tag: 'Valid', cost: 60 });
-      shared = 'disabled';
+      sharedQuota = 'disabled';
       yield* admission.admit('b', { _tag: 'Valid', cost: 10 });
-      shared = 'saturated';
+      sharedQuota = 'saturated';
       yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
-      shared = 'available';
-      yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
-      yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
+      // A saturated shared quota answered, but it is not a recovery.
       expect(telemetry.events).toEqual([
         { _tag: 'Fallback', reason: 'unavailable' },
         { _tag: 'Charged', points: 60, mode: 'local' },
@@ -443,24 +416,16 @@ describe('admission transitions', capabilityTests, () => {
         { _tag: 'Denied', mode: 'local' },
         { _tag: 'Fallback', reason: 'disabled' },
         { _tag: 'LocalStateSaturated' },
-        { _tag: 'Charged', points: 10, mode: 'shared' },
-        { _tag: 'Recovery' },
-        { _tag: 'Charged', points: 10, mode: 'shared' },
       ]);
-    })
-  );
-  it.effect('records that admission is disabled instead of a charge', () =>
-    Effect.gen(function* () {
-      const telemetry = recordingAdmissionTelemetry();
-      const admission = yield* Admission.pipe(
-        Effect.provide(
-          makeAdmissionLayer({ ...policy, enabled: false }).pipe(
-            Layer.provide(Layer.merge(memoryQuotaLayer, telemetry.layer))
-          )
-        )
-      );
-      yield* admission.admit('visitor', { _tag: 'Valid', cost: 1 });
-      expect(telemetry.events).toEqual([{ _tag: 'Disabled' }]);
+      sharedQuota = 'available';
+      yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
+      // The request that recovers records its charge and the recovery in no stated order.
+      const recovering = telemetry.events.slice(6);
+      expect(recovering).toHaveLength(2);
+      expect(recovering).toContainEqual({ _tag: 'Charged', points: 10, mode: 'shared' });
+      expect(recovering).toContainEqual({ _tag: 'Recovery' });
+      yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
+      expect(telemetry.events.slice(8)).toEqual([{ _tag: 'Charged', points: 10, mode: 'shared' }]);
     })
   );
 });

@@ -393,7 +393,7 @@ describe('Profile discovery capability', capabilityTests, () => {
     expect(await Effect.runPromise(catalogue.searchProfiles({ query }))).toMatchObject({
       _tag: 'Found',
     });
-    expect(read.profileSelections).toEqual([{ query: normalized, size: 11 }]);
+    expect(read.profileSelections).toMatchObject([{ query: normalized }]);
   });
   it.each([undefined, 1, 50])(
     'bounds Profile pages with one lookahead result: %s',

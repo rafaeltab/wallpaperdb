@@ -10,40 +10,44 @@ import {
 } from "./ci-playwright-browsers.ts";
 import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
 
-const env: NodeJS.ProcessEnv = {
-	...process.env,
-	MAKEFLAGS: "",
-	MFLAGS: "",
-	MAKELEVEL: "0",
-};
-for (const selector of [
-	"PACKAGE",
-	"SERVICE",
-	"DB",
-	"SCRIPT",
-	"ARGS",
-	"FORCE",
-	"AFFECTED",
-	"CI_CONCURRENCY",
-	"CRAP_THRESHOLD",
-]) {
-	delete env[selector];
+function makeCoverageEnv(): NodeJS.ProcessEnv {
+	const childEnv: NodeJS.ProcessEnv = {
+		...process.env,
+		MAKEFLAGS: "",
+		MFLAGS: "",
+		MAKELEVEL: "0",
+	};
+	for (const selector of ["PACKAGE", "FORCE", "TURBO_FLAGS"]) {
+		delete childEnv[selector];
+	}
+	return childEnv;
 }
 
 function makePlan(
 	overrides: Record<string, string | undefined> = {},
+	extraTasks: TurboDryRunPlan["tasks"] = [],
 ): TurboDryRunPlan {
 	return {
-		tasks: COVERAGE_BROWSER_TASKS.map(({ taskId }) => {
-			const status = Object.hasOwn(overrides, taskId)
-				? overrides[taskId]
-				: "HIT";
-			return {
-				taskId,
-				cache: status === undefined ? undefined : { status },
-			};
-		}),
+		tasks: [
+			...COVERAGE_BROWSER_TASKS.map(({ taskId }) => {
+				const status = Object.hasOwn(overrides, taskId)
+					? overrides[taskId]
+					: "HIT";
+				return {
+					taskId,
+					cache: status === undefined ? undefined : { status },
+				};
+			}),
+			...extraTasks,
+		],
 	};
+}
+
+function runCli(input: string) {
+	return spawnSync(process.execPath, ["scripts/ci-playwright-browsers.ts"], {
+		input,
+		encoding: "utf8",
+	});
 }
 
 test(
@@ -51,6 +55,22 @@ test(
 	functionalDetailTests,
 	() => {
 		expect(requiredPlaywrightBrowsers(makePlan())).toEqual([]);
+	},
+);
+
+test(
+	"skips browser installation when all browser coverage tasks HIT even while non-browser coverage tasks MISS",
+	functionalDetailTests,
+	() => {
+		const plan = makePlan({}, [
+			{ taskId: "@wallpaperdb/asset#test:unit", cache: { status: "MISS" } },
+			{
+				taskId: "@wallpaperdb/factory#test:unit:frontend",
+				cache: { status: "MISS" },
+			},
+			{ taskId: "@wallpaperdb/web#test:unit:node", cache: { status: "MISS" } },
+		]);
+		expect(requiredPlaywrightBrowsers(plan)).toEqual([]);
 	},
 );
 
@@ -82,41 +102,43 @@ test(
 	},
 );
 
-test(
-	"fails safe by installing browsers when a required task is absent or has an unknown cache status",
-	functionalDetailTests,
-	() => {
-		const withoutWebUnit: TurboDryRunPlan = {
+test.each([
+	{
+		name: "absent Chromium-only task",
+		plan: {
 			tasks: makePlan().tasks.filter(
 				(task) => task.taskId !== "@wallpaperdb/web#test:unit:browser",
 			),
-		};
-		expect(requiredPlaywrightBrowsers(withoutWebUnit)).toEqual(["chromium"]);
-
-		const withoutFactory: TurboDryRunPlan = {
+		},
+		expected: ["chromium"],
+	},
+	{
+		name: "absent factory frontend integration task",
+		plan: {
 			tasks: makePlan().tasks.filter(
 				(task) =>
 					task.taskId !== "@wallpaperdb/factory#test:integration:frontend",
 			),
-		};
-		expect(requiredPlaywrightBrowsers(withoutFactory)).toEqual([
-			"chromium",
-			"firefox",
-		]);
-
-		expect(
-			requiredPlaywrightBrowsers(
-				makePlan({ "@wallpaperdb/web#test:integration:browser": undefined }),
-			),
-		).toEqual(["chromium"]);
-
-		expect(
-			requiredPlaywrightBrowsers(
-				makePlan({
-					"@wallpaperdb/factory#test:integration:frontend": "UNKNOWN",
-				}),
-			),
-		).toEqual(["chromium", "firefox"]);
+		},
+		expected: ["chromium", "firefox"],
+	},
+	{
+		name: "missing cache object on Chromium-only task",
+		plan: makePlan({ "@wallpaperdb/web#test:integration:browser": undefined }),
+		expected: ["chromium"],
+	},
+	{
+		name: "unknown cache status on factory frontend integration task",
+		plan: makePlan({
+			"@wallpaperdb/factory#test:integration:frontend": "UNKNOWN",
+		}),
+		expected: ["chromium", "firefox"],
+	},
+])(
+	"fails safe by installing required browsers on $name",
+	functionalDetailTests,
+	({ plan, expected }) => {
+		expect(requiredPlaywrightBrowsers(plan)).toEqual(expected);
 	},
 );
 
@@ -131,40 +153,40 @@ test(
 	},
 );
 
+test.each([
+	{
+		name: "all browser tasks cached",
+		plan: makePlan(),
+		expectedStdout: "",
+	},
+	{
+		name: "only a Chromium task misses",
+		plan: makePlan({ "@wallpaperdb/web#test:unit:browser": "MISS" }),
+		expectedStdout: "chromium\n",
+	},
+	{
+		name: "factory frontend integration misses",
+		plan: makePlan({
+			"@wallpaperdb/factory#test:integration:frontend": "MISS",
+		}),
+		expectedStdout: "chromium firefox\n",
+	},
+])(
+	"CLI prints required browsers on stdout when $name",
+	serviceCompositionTests,
+	({ plan, expectedStdout }) => {
+		const result = runCli(JSON.stringify(plan));
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toBe(expectedStdout);
+	},
+);
+
 test(
-	"CLI reads a Turbo dry-run plan from stdin and prints space-separated required browsers",
-	functionalDetailTests,
+	"CLI exits non-zero when stdin is not valid Turbo dry-run JSON",
+	serviceCompositionTests,
 	() => {
-		const runCli = (input: string) =>
-			spawnSync(process.execPath, ["scripts/ci-playwright-browsers.ts"], {
-				input,
-				encoding: "utf8",
-			});
-
-		const allHit = runCli(JSON.stringify(makePlan()));
-		expect(allHit.status, allHit.stderr).toBe(0);
-		expect(allHit.stdout).toBe("");
-
-		const chromiumOnly = runCli(
-			JSON.stringify(
-				makePlan({ "@wallpaperdb/web#test:unit:browser": "MISS" }),
-			),
-		);
-		expect(chromiumOnly.status, chromiumOnly.stderr).toBe(0);
-		expect(chromiumOnly.stdout).toBe("chromium\n");
-
-		const both = runCli(
-			JSON.stringify(
-				makePlan({
-					"@wallpaperdb/factory#test:integration:frontend": "MISS",
-				}),
-			),
-		);
-		expect(both.status, both.stderr).toBe(0);
-		expect(both.stdout).toBe("chromium firefox\n");
-
-		const invalid = runCli("{broken");
-		expect(invalid.status).not.toBe(0);
+		const result = runCli("{broken");
+		expect(result.status).not.toBe(0);
 	},
 );
 
@@ -177,7 +199,7 @@ test(
 			["--no-print-directory", "coverage", "TURBO_FLAGS=--dry=json"],
 			{
 				encoding: "utf8",
-				env,
+				env: makeCoverageEnv(),
 				maxBuffer: 32 * 1024 * 1024,
 			},
 		);
@@ -206,7 +228,7 @@ test(
 
 test(
 	"every workspace with a Playwright dependency is accounted for in coverage browser tracking",
-	serviceCompositionTests,
+	functionalDetailTests,
 	() => {
 		const playwrightWorkspaces: string[] = [];
 		for (const parent of ["apps", "packages"]) {
@@ -268,7 +290,7 @@ function workflowJobs(workflow: "ci" | "e2e") {
 
 test(
 	"browser install scripts preserve local --with-deps installs and expose headless-shell CI installs without --with-deps",
-	serviceCompositionTests,
+	functionalDetailTests,
 	() => {
 		const readScripts = (manifestPath: string) =>
 			(
@@ -311,7 +333,7 @@ test(
 
 test(
 	"CI workflow skips Playwright installation on Turbo cache hit and installs only needed headless browsers without --with-deps",
-	serviceCompositionTests,
+	functionalDetailTests,
 	() => {
 		const ciJob = workflowJobs("ci").get("ci");
 		expect(ciJob).toBeDefined();
@@ -338,7 +360,7 @@ test(
 
 test(
 	"E2E workflows install only Chromium headless shell without --with-deps and drop Firefox from container E2E",
-	serviceCompositionTests,
+	functionalDetailTests,
 	() => {
 		const jobs = workflowJobs("e2e");
 		const browserE2e = jobs.get("e2e");

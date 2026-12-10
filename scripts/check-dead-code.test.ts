@@ -1,14 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expect, test } from "vitest";
 import {
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { expect, test, type TestContext } from "vitest";
+	createTemporaryFixture,
+	TURBO_ROOT_GITIGNORE,
+	writeGitIgnoredLintArtifacts,
+} from "./test-fixtures/turbo-lint-fixture.ts";
 import { serviceCompositionTests } from "./test-tags.ts";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
@@ -16,18 +14,6 @@ const knipBin = join(repositoryRoot, "node_modules", ".bin", "knip");
 const turboBin = join(repositoryRoot, "node_modules", ".bin", "turbo");
 const productionKnipConfigPath = join(repositoryRoot, "knip.json");
 const productionTurboConfigPath = join(repositoryRoot, "turbo.json");
-
-function createFixture(t: TestContext & object) {
-	const root = mkdtempSync(join(tmpdir(), "dead-code-checker-"));
-	t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-	const write = (relativePath: string, content: string) => {
-		const target = join(root, relativePath);
-		mkdirSync(dirname(target), { recursive: true });
-		writeFileSync(target, content);
-		return target;
-	};
-	return { root, write };
-}
 
 function runKnip(cwd: string) {
 	return spawnSync(
@@ -45,7 +31,7 @@ test(
 	"configured checker accepts valid monorepo entry points and rejects unused exports, orphaned helpers, unused types, and dead modules",
 	serviceCompositionTests,
 	(t) => {
-		const fixture = createFixture(t);
+		const fixture = createTemporaryFixture(t, "dead-code-checker-");
 		const productionKnip = JSON.parse(
 			readFileSync(productionKnipConfigPath, "utf8"),
 		);
@@ -76,6 +62,7 @@ test(
 			"knip.json",
 			JSON.stringify(
 				{
+					include: productionKnip.include,
 					rules: productionKnip.rules,
 					ignoreExportsUsedInFile: productionKnip.ignoreExportsUsedInFile,
 					workspaces: {
@@ -248,7 +235,42 @@ test(
 		expect(validResult.error, validResult.error?.message).toBe(undefined);
 		expect(validResult.status, validResult.stdout + validResult.stderr).toBe(0);
 
-		// Rejecting defect cases: unused exported helper, exported internal-only helper, unused type, and dead module.
+		// Also remains clean when TanStack Router's gitignored routeTree.gen.ts exists.
+		fixture.write(".gitignore", "apps/web/src/routeTree.gen.ts\n");
+		fixture.write(
+			"apps/web/src/routeTree.gen.ts",
+			'import { Route as AboutRoute } from "./routes/about.js";\nexport const routeTree = { AboutRoute };\n',
+		);
+		const withRouteTreeResult = runKnip(fixture.root);
+		expect(withRouteTreeResult.error, withRouteTreeResult.error?.message).toBe(
+			undefined,
+		);
+		expect(
+			withRouteTreeResult.status,
+			withRouteTreeResult.stdout + withRouteTreeResult.stderr,
+		).toBe(0);
+
+		// Rejecting defect cases: unused exported helper, exported internal-only helper, unused type,
+		// unused namespace export/type, and dead module.
+		fixture.write(
+			"apps/api/src/capabilities/sample/ns-helpers.ts",
+			[
+				"export const usedInNamespace = 'ok';",
+				"export const unusedInNamespace = 'dead';",
+				"export type UnusedNamespaceType = number;",
+				"",
+			].join("\n"),
+		);
+		fixture.write(
+			"apps/api/src/index.mts",
+			[
+				'import { buildRecord, type SampleRecord } from "./capabilities/sample/index.js";',
+				'import * as nsHelpers from "./capabilities/sample/ns-helpers.js";',
+				'const record: SampleRecord = buildRecord("1", "ready");',
+				"console.log(record.detail.label, nsHelpers.usedInNamespace);",
+				"",
+			].join("\n"),
+		);
 		fixture.write(
 			"apps/api/src/capabilities/sample/contract.ts",
 			[
@@ -301,6 +323,8 @@ test(
 		expect(diagnostics).toContain("orphanHelper");
 		expect(diagnostics).toContain("internalOnlyHelper");
 		expect(diagnostics).toContain("UnusedContractType");
+		expect(diagnostics).toContain("unusedInNamespace");
+		expect(diagnostics).toContain("UnusedNamespaceType");
 	},
 );
 
@@ -318,7 +342,7 @@ test(
 	"Turbo caches //#lint:dead-code, ignores gitignored files, and invalidates on knip.json or source edits",
 	serviceCompositionTests,
 	(t) => {
-		const fixture = createFixture(t);
+		const fixture = createTemporaryFixture(t, "dead-code-checker-");
 		const productionTurbo = JSON.parse(
 			readFileSync(productionTurboConfigPath, "utf8"),
 		);
@@ -349,18 +373,7 @@ test(
 			"pnpm-lock.yaml",
 			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n",
 		);
-		fixture.write(
-			".gitignore",
-			[
-				"node_modules/",
-				".turbo/",
-				"dist/",
-				"*.tsbuildinfo",
-				".worktree",
-				".env",
-				"apps/asset/.authority.json",
-			].join("\n"),
-		);
+		fixture.write(".gitignore", TURBO_ROOT_GITIGNORE);
 		fixture.write("apps/example/.gitignore", "swagger.json\n.vitest/\n");
 		fixture.write(
 			"turbo.json",
@@ -378,6 +391,7 @@ test(
 			"knip.json",
 			JSON.stringify(
 				{
+					include: productionKnip.include,
 					rules: productionKnip.rules,
 					ignoreExportsUsedInFile: productionKnip.ignoreExportsUsedInFile,
 				},
@@ -440,13 +454,7 @@ test(
 		expect(cached.stdout).toMatch(/\/\/:lint:dead-code: cache hit/);
 
 		// Root and nested gitignored build, local worktree, and secret files preserve //#lint:dead-code cache.
-		fixture.write("dist/artifact.js", "export const built = 1;\n");
-		fixture.write("packages/example/tsconfig.tsbuildinfo", "{}");
-		fixture.write("apps/asset/.authority.json", '{"secret":"ephemeral"}');
-		fixture.write(".worktree", "COMPOSE_PROJECT_NAME=local\n");
-		fixture.write("apps/example/.env", "SECRET=value\n");
-		fixture.write("apps/example/swagger.json", '{"openapi":"3.1.0"}');
-		fixture.write("apps/example/.vitest/screenshot.png", "png");
+		writeGitIgnoredLintArtifacts(fixture);
 		const ignoredArtifacts = runTurboLint();
 		expect(
 			ignoredArtifacts.status,
@@ -477,6 +485,7 @@ test(
 			"knip.json",
 			JSON.stringify(
 				{
+					include: productionKnip.include,
 					rules: productionKnip.rules,
 					ignoreExportsUsedInFile: productionKnip.ignoreExportsUsedInFile,
 					ignore: [],

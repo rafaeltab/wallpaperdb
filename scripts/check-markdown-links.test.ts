@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import {
+	copyFileSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -357,5 +359,178 @@ test(
 	functionalDetailTests,
 	() => {
 		expect(repositoryMarkdownLinkErrors()).toEqual([]);
+	},
+);
+
+test(
+	"Turbo caches //#lint:markdown and invalidates when checked Markdown files, skills-lock.json, or the checker change",
+	serviceCompositionTests,
+	(t) => {
+		const fixture = createFixture(t);
+		const productionConfig = JSON.parse(
+			readFileSync(join(repositoryRoot, "turbo.json"), "utf8"),
+		);
+		const productionTasks = productionConfig.tasks;
+
+		fixture.write(
+			"package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/root",
+				private: true,
+				packageManager: "pnpm@10.18.3",
+				scripts: {
+					lint: 'node -e ""',
+					"lint:markdown": "node scripts/check-markdown-links.ts",
+				},
+			}),
+		);
+		fixture.write("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+		fixture.write(
+			"pnpm-lock.yaml",
+			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n",
+		);
+		fixture.write(".gitignore", "node_modules/\n.turbo/\n");
+		fixture.write(
+			"turbo.json",
+			JSON.stringify({
+				futureFlags: productionConfig.futureFlags,
+				tasks: {
+					"//#lint": productionTasks["//#lint"],
+					"//#lint:markdown": productionTasks["//#lint:markdown"],
+				},
+			}),
+		);
+		mkdirSync(join(fixture.root, "scripts"), { recursive: true });
+		copyFileSync(
+			checkerScript,
+			join(fixture.root, "scripts", "check-markdown-links.ts"),
+		);
+		symlinkSync(
+			join(repositoryRoot, "scripts", "node_modules"),
+			join(fixture.root, "scripts", "node_modules"),
+		);
+		fixture.write(
+			"skills-lock.json",
+			JSON.stringify({
+				version: 1,
+				skills: {
+					"upstream-skill": { source: "example/skills", sourceType: "github" },
+				},
+			}),
+		);
+		fixture.write(
+			".agents/skills/engineering/upstream-skill/SKILL.md",
+			"[Upstream Broken](missing.md)\n",
+		);
+		fixture.write(
+			".agents/skills/wallpaperdb/sample/SKILL.md",
+			"# Sample\nUse $other.\n",
+		);
+		fixture.write(".agents/skills/wallpaperdb/other/SKILL.md", "# Other\n");
+		fixture.write("docs/target.md", "# Target\n");
+		fixture.write(
+			"apps/example/OPERATIONS.md",
+			"[Target](../../docs/target.md)\n",
+		);
+		fixture.write("src/unrelated.ts", "export const value = 1;\n");
+
+		expect(spawnSync("git", ["init", "-q"], { cwd: fixture.root }).status).toBe(
+			0,
+		);
+		expect(spawnSync("git", ["add", "."], { cwd: fixture.root }).status).toBe(
+			0,
+		);
+
+		const turboBin = join(repositoryRoot, "node_modules", ".bin", "turbo");
+		const runTurboLint = () =>
+			spawnSync(turboBin, ["run", "lint", "--filter=//"], {
+				cwd: fixture.root,
+				encoding: "utf8",
+				timeout: 30_000,
+				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+			});
+
+		const first = runTurboLint();
+		expect(first.status, first.stdout + first.stderr).toBe(0);
+		expect(first.stdout).toMatch(/\/\/:lint:markdown: cache miss/);
+
+		const cached = runTurboLint();
+		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
+		expect(cached.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
+
+		// Unrelated non-Markdown source edit preserves //#lint:markdown cache.
+		fixture.write("src/unrelated.ts", "export const value = 2;\n");
+		const unrelatedEdit = runTurboLint();
+		expect(
+			unrelatedEdit.status,
+			unrelatedEdit.stdout + unrelatedEdit.stderr,
+		).toBe(0);
+		expect(unrelatedEdit.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
+
+		// Maintained OPERATIONS.md edit invalidates cache and reports broken link.
+		fixture.write(
+			"apps/example/OPERATIONS.md",
+			"[Broken](../../docs/absent.md)\n",
+		);
+		const brokenDoc = runTurboLint();
+		expect(brokenDoc.status, brokenDoc.stdout + brokenDoc.stderr).toBe(1);
+		expect(brokenDoc.stdout + brokenDoc.stderr).toContain(
+			"apps/example/OPERATIONS.md:1: ../../docs/absent.md",
+		);
+		fixture.write(
+			"apps/example/OPERATIONS.md",
+			"[Target](../../docs/target.md)\n",
+		);
+
+		// Hidden .agents/skills edit invalidates cache and reports forbidden skill link.
+		fixture.write(
+			".agents/skills/wallpaperdb/sample/SKILL.md",
+			"# Sample\n[Other](../other/SKILL.md)\n",
+		);
+		const skillLink = runTurboLint();
+		expect(skillLink.status, skillLink.stdout + skillLink.stderr).toBe(1);
+		expect(skillLink.stdout + skillLink.stderr).toContain("$other");
+		fixture.write(
+			".agents/skills/wallpaperdb/sample/SKILL.md",
+			"# Sample\nUse $other.\n",
+		);
+
+		// skills-lock.json edit invalidates cache when an exemption is removed.
+		fixture.write(
+			"skills-lock.json",
+			JSON.stringify({ version: 1, skills: {} }),
+		);
+		const lockChange = runTurboLint();
+		expect(lockChange.status, lockChange.stdout + lockChange.stderr).toBe(1);
+		expect(lockChange.stdout + lockChange.stderr).toContain(
+			".agents/skills/engineering/upstream-skill/SKILL.md:1: missing.md",
+		);
+		fixture.write(
+			"skills-lock.json",
+			JSON.stringify({
+				version: 1,
+				skills: {
+					"upstream-skill": { source: "example/skills", sourceType: "github" },
+				},
+			}),
+		);
+		expect(runTurboLint().status).toBe(0);
+
+		// Editing the checker script itself invalidates //#lint:markdown cache.
+		const fixtureChecker = join(
+			fixture.root,
+			"scripts",
+			"check-markdown-links.ts",
+		);
+		writeFileSync(
+			fixtureChecker,
+			`${readFileSync(fixtureChecker, "utf8")}\n// cache invalidation probe\n`,
+		);
+		const checkerChange = runTurboLint();
+		expect(
+			checkerChange.status,
+			checkerChange.stdout + checkerChange.stderr,
+		).toBe(0);
+		expect(checkerChange.stdout).toMatch(/\/\/:lint:markdown: cache miss/);
 	},
 );

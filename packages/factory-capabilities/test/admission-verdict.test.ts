@@ -489,7 +489,10 @@ it(
   capabilityTests,
   () => {
     expect(
-      freshAdmissionCheck(restackedSnapshot('running', 'simple'), freshChecks('failed', 'E2E Tests'))
+      freshAdmissionCheck(
+        restackedSnapshot('running', 'simple'),
+        freshChecks('failed', 'E2E Tests')
+      )
     ).toEqual(ciRejection);
   }
 );

@@ -66,7 +66,7 @@ _Avoid_: Conflict, future prerequisite
 One Factory scheduling pass that observes current work, considers additions to the action plan, and dispatches eligible actions.
 
 **Admission**:
-The durable reservation of a distinct issue for factory execution. Continuing, repairing or rebasing that issue does not create another admission.
+The durable reservation of a distinct issue for factory execution. Continuing, repairing or rebasing that issue does not create another admission. Until its worker launches, an admission is re-validated when its start resumes.
 _Avoid_: Thread launch, stage start
 
 **General sync**:

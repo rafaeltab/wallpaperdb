@@ -22,7 +22,6 @@ export {
   type RenditionOutcome,
   type RenditionFormat,
   type RenditionFraming,
-  type ResolvedRenditionGeometry,
   type RenditionMotion,
   type RenditionRange,
   type RenditionGamut,

@@ -28,4 +28,5 @@ export {
   convertSrgbPadding,
   pad16BitCanvas,
   wrapTiff16,
+  type Padding16,
 } from './padding.js';

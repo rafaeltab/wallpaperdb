@@ -34,7 +34,6 @@ function quantize(value: number, max: 255 | 65535) {
   return Math.round(clamp01(linearToSrgb(value)) * max);
 }
 
-/** Converts an 8-bit sRGB `#rrggbb` padding color into the SDR output encoding gamut and bit depth. */
 export function convertSrgbPadding(
   hex: string,
   gamut: Gamut,
@@ -69,45 +68,40 @@ export function centeredPadding(
   return { left, right: padX - left, top, bottom: padY - top };
 }
 
-function fill16BitCanvas(
-  out: Uint16Array,
-  channels: 3 | 4,
-  rgba: readonly [number, number, number, number]
-) {
-  const [r, g, b, a] = rgba;
+type SampleCount = 1 | 2 | 3 | 4;
+
+/** 16-bit padding samples: one grey or three RGB color samples plus an alpha sample. */
+export interface Padding16 {
+  readonly color: readonly [number] | readonly [number, number, number];
+  readonly alpha: number;
+}
+
+function fill16BitCanvas(out: Uint16Array, channels: SampleCount, padding: Padding16) {
+  const colorChannels = padding.color.length;
   for (let i = 0; i < out.length; i += channels) {
-    out[i] = r;
-    out[i + 1] = g;
-    out[i + 2] = b;
-    if (channels === 4) out[i + 3] = a;
+    out.set(padding.color, i);
+    if (channels > colorChannels) out[i + colorChannels] = padding.alpha;
   }
 }
 
-function copy16BitPixel(
-  src: Uint16Array,
-  srcChannels: 3 | 4,
-  si: number,
-  out: Uint16Array,
-  channels: 3 | 4,
-  di: number
-) {
-  out.set(src.subarray(si, si + 3), di);
-  if (channels === 4) out[di + 3] = srcChannels === 4 ? Number(src[si + 3]) : 65535;
-}
-
-/** Places 16-bit RGB/RGBA pixels centered on a 16-bit canvas without 8-bit quantization of alpha or color. */
+/** Places 16-bit grey/RGB pixels (with optional alpha) centered on a 16-bit canvas without
+ * 8-bit quantization of alpha or color. Source color samples must match the padding color. */
 export function pad16BitCanvas(options: {
   readonly src: Uint16Array;
-  readonly srcChannels: 3 | 4;
+  readonly srcChannels: SampleCount;
   readonly contentWidth: number;
   readonly contentHeight: number;
   readonly width: number;
   readonly height: number;
-  readonly paddingRgba: readonly [number, number, number, number];
-}): { readonly channels: 3 | 4; readonly pixels: Uint16Array } {
-  const channels: 3 | 4 = options.srcChannels === 4 || options.paddingRgba[3] < 65535 ? 4 : 3;
+  readonly padding: Padding16;
+}): { readonly channels: SampleCount; readonly pixels: Uint16Array } {
+  const colorChannels = options.padding.color.length;
+  const srcAlpha = options.srcChannels > colorChannels;
+  const channels = (
+    srcAlpha || options.padding.alpha < 65535 ? colorChannels + 1 : colorChannels
+  ) as SampleCount;
   const pixels = new Uint16Array(options.width * options.height * channels);
-  fill16BitCanvas(pixels, channels, options.paddingRgba);
+  fill16BitCanvas(pixels, channels, options.padding);
   const { left, top } = centeredPadding(
     options.width,
     options.height,
@@ -118,7 +112,9 @@ export function pad16BitCanvas(options: {
     for (let x = 0; x < options.contentWidth; x++) {
       const si = (y * options.contentWidth + x) * options.srcChannels;
       const di = ((y + top) * options.width + (x + left)) * channels;
-      copy16BitPixel(options.src, options.srcChannels, si, pixels, channels, di);
+      pixels.set(options.src.subarray(si, si + colorChannels), di);
+      if (channels > colorChannels)
+        pixels[di + colorChannels] = srcAlpha ? Number(options.src[si + colorChannels]) : 65535;
     }
   }
   return { channels, pixels };
@@ -135,22 +131,22 @@ type TiffEntry = readonly [number, number, number, number];
 function buildTiffEntries(
   width: number,
   height: number,
-  channels: 3 | 4,
+  channels: SampleCount,
   byteLength: number,
   icc: Buffer | undefined
 ): readonly TiffEntry[] {
   const base: TiffEntry[] = [
     [256, 4, 1, width],
     [257, 4, 1, height],
-    [258, 3, channels, 0],
+    [258, 3, channels, 16],
     [259, 3, 1, 1],
-    [262, 3, 1, 2],
+    [262, 3, 1, channels <= 2 ? 1 : 2],
     [273, 4, 1, 0],
     [277, 3, 1, channels],
     [278, 4, 1, height],
     [279, 4, 1, byteLength],
   ];
-  if (channels === 4) base.push([338, 3, 1, 2]);
+  if (channels === 2 || channels === 4) base.push([338, 3, 1, 2]);
   if (icc) base.push([34675, 7, icc.length, 0]);
   return base;
 }
@@ -164,16 +160,18 @@ function writeTiffEntry(
   writeU16(header, tag, pos);
   writeU16(header, type, pos + 2);
   writeU32(header, count, pos + 4);
-  const resolved = offsets[tag] ?? value;
-  if (type === 3 && count === 1) writeU16(header, resolved, pos + 8);
-  else writeU32(header, resolved, pos + 8);
+  const offset = offsets[tag];
+  if (offset !== undefined) writeU32(header, offset, pos + 8);
+  else if (type === 3) for (let i = 0; i < count; i++) writeU16(header, value, pos + 8 + i * 2);
+  else writeU32(header, value, pos + 8);
 }
 
-/** Wraps native-endian 16-bit RGB/RGBA pixels + optional ICC profile in an uncompressed TIFF for libvips. */
+/** Wraps native-endian 16-bit grey/RGB pixels (with optional unassociated alpha) + optional ICC
+ * profile in an uncompressed TIFF for libvips. */
 export function wrapTiff16(
   width: number,
   height: number,
-  channels: 3 | 4,
+  channels: SampleCount,
   pixels: Uint16Array,
   icc?: Buffer
 ): Buffer {
@@ -187,11 +185,9 @@ export function wrapTiff16(
   writeU16(header, 42, 2);
   writeU32(header, ifdOffset, 4);
   writeU16(header, entries.length, ifdOffset);
-  const offsets: Readonly<Record<number, number>> = {
-    258: bpsOffset,
-    273: pixelOffset,
-    34675: iccOffset,
-  };
+  const offsets: Record<number, number> = { 273: pixelOffset, 34675: iccOffset };
+  // BitsPerSample fits inline in the entry for one or two samples.
+  if (channels > 2) offsets[258] = bpsOffset;
   let pos = ifdOffset + 2;
   for (const entry of entries) {
     writeTiffEntry(header, pos, entry, offsets);

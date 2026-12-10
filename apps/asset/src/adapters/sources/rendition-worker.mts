@@ -9,6 +9,7 @@ import {
   centeredPadding,
   convertSrgbPadding,
   pad16BitCanvas,
+  type Padding16,
   readEncodingSignalsFile,
   readPngCicpFile,
   stripPngMetadataTransform,
@@ -92,25 +93,35 @@ function resizedContent(sourceMeta: Metadata) {
     : base.resize(input.contentWidth, input.contentHeight, { fit: 'fill' });
 }
 
-async function buildContain16Pipeline(sourceMeta: Metadata) {
-  const paddingRgba: readonly [number, number, number, number] =
-    input.padding === 'transparent'
-      ? [0, 0, 0, 0]
-      : [...convertSrgbPadding(input.padding ?? '#000000', input.gamut, 65535), 65535];
+type Padding = NonNullable<typeof input.padding>;
+
+function padding16(padding: Padding, grey: boolean): Padding16 {
+  if (padding === 'transparent') return { color: grey ? [0] : [0, 0, 0], alpha: 0 };
+  const [r, g, b] = convertSrgbPadding(padding, input.gamut, 65535);
+  return { color: grey ? [r] : [r, g, b], alpha: 65535 };
+}
+
+function neutralPadding(padding: Padding) {
+  if (padding === 'transparent') return true;
+  const [r, g, b] = convertSrgbPadding(padding, input.gamut, 65535);
+  return r === g && g === b;
+}
+
+async function buildContain16Pipeline(sourceMeta: Metadata, padding: Padding) {
+  const grey = String(sourceMeta.space) === 'grey16' && neutralPadding(padding);
+  const space = grey ? 'grey16' : 'rgb16';
   const raw = await resizedContent(sourceMeta)
-    .toColourspace('rgb16')
+    .toColourspace(space)
     .raw({ depth: 'ushort' })
     .toBuffer({ resolveWithObject: true });
-  const srcChannels: 3 | 4 = raw.info.channels === 4 ? 4 : 3;
-  const src = new Uint16Array(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength / 2);
   const padded = pad16BitCanvas({
-    src,
-    srcChannels,
+    src: new Uint16Array(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength / 2),
+    srcChannels: raw.info.channels,
     contentWidth: input.contentWidth,
     contentHeight: input.contentHeight,
     width: input.width,
     height: input.height,
-    paddingRgba,
+    padding: padding16(padding, grey),
   });
   const tiff = wrapTiff16(
     input.width,
@@ -121,16 +132,14 @@ async function buildContain16Pipeline(sourceMeta: Metadata) {
   );
   return sharp(tiff, { failOn: 'warning', limitInputPixels: input.width * input.height })
     .keepIccProfile()
-    .toColourspace('rgb16')
+    .toColourspace(space)
     .png({ compressionLevel: 6 });
 }
 
-async function buildContain8Pipeline(sourceMeta: Metadata) {
+async function buildContain8Pipeline(sourceMeta: Metadata, padding: Padding) {
   const pad = centeredPadding(input.width, input.height, input.contentWidth, input.contentHeight);
-  const transparent = input.padding === 'transparent';
-  const [r, g, b] = transparent
-    ? [0, 0, 0]
-    : convertSrgbPadding(input.padding ?? '#000000', input.gamut, 255);
+  const transparent = padding === 'transparent';
+  const [r, g, b] = transparent ? [0, 0, 0] : convertSrgbPadding(padding, input.gamut, 255);
   const background = { r, g, b, alpha: transparent ? 0 : 1 };
   const chromaticOnGray = sourceMeta.space === 'b-w' && (r !== g || g !== b);
   let base = resizedContent(sourceMeta);
@@ -148,9 +157,10 @@ async function buildContain8Pipeline(sourceMeta: Metadata) {
 
 async function buildResizePipeline(sourceMeta: Metadata) {
   if (input.framing === 'contain') {
+    if (input.padding === undefined) throw new Error('Contain framing requires padding');
     return input.format === 'png' && input.depthBits === 16
-      ? buildContain16Pipeline(sourceMeta)
-      : buildContain8Pipeline(sourceMeta);
+      ? buildContain16Pipeline(sourceMeta, input.padding)
+      : buildContain8Pipeline(sourceMeta, input.padding);
   }
   let transformer = sourceBase()
     .resize(

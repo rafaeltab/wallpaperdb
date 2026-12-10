@@ -6,7 +6,7 @@ import {
   InspectionFailure,
   InspectionStore,
 } from '../../capabilities/inspection/index.js';
-import { assetBrokerTransport } from '../nats.js';
+import { assetBrokerTransport } from '../nats/index.js';
 
 export class InspectionHealth extends Context.Service<
   InspectionHealth,

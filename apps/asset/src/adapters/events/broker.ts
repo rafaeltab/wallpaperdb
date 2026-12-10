@@ -1,4 +1,4 @@
-import { assetBrokerTransport } from '../nats.js';
+import { assetBrokerTransport } from '../nats/index.js';
 import { Context, Data, Effect, Layer } from 'effect';
 import { connect, type JetStreamClient, type JetStreamManager, type NatsConnection } from 'nats';
 export interface NatsEventsOptions {

@@ -388,6 +388,7 @@
                 "vitest*.config*",
                 "turbo.json",
                 "turbo.jsonc",
+                "knip.json",
                 "biome.json",
                 "packages/biome-test-rules/test-correctness.json",
                 "packages/biome-test-rules/src/**",
@@ -397,6 +398,16 @@
             "outputs": []
         },
         "//#lint:markdown": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "!.claude/**"
+            ],
+            "outputs": []
+        },
+        "//#lint:dead-code": {
+            "dependsOn": [
+                "@wallpaperdb/vitest-config#build"
+            ],
             "inputs": [
                 "$TURBO_DEFAULT$",
                 "!.claude/**"

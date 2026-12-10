@@ -552,6 +552,51 @@ test(
 );
 
 test(
+	"root lint plans dead-code checking with Vitest config build, Knip config, lockfile, and source inputs",
+	serviceCompositionTests,
+	() => {
+		expect(plannedTask("lint", "root", "lint").dependencies).toContain(
+			"//#lint:dead-code",
+		);
+		const deadCodeTask = plannedTask("lint", "root", "lint:dead-code");
+		expect(deadCodeTask.command).toBe(
+			"knip --no-progress --treat-config-hints-as-errors",
+		);
+		expect(deadCodeTask.dependencies).toContain(
+			"@wallpaperdb/vitest-config#build",
+		);
+		for (const input of [
+			"knip.json",
+			"package.json",
+			"pnpm-lock.yaml",
+			"pnpm-workspace.yaml",
+			"apps/asset/src/index.mts",
+			"apps/web/src/routes/index.tsx",
+			"packages/core/src/index.ts",
+			"scripts/check-markdown-links.ts",
+		]) {
+			expect(
+				Object.hasOwn(deadCodeTask.inputs, input),
+				`${input} must invalidate //#lint:dead-code`,
+			).toBeTruthy();
+		}
+		const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
+			input: Object.keys(deadCodeTask.inputs).join("\n"),
+			encoding: "utf8",
+		});
+		expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
+		expect(
+			ignoredInputs.status,
+			`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
+		).toBe(1);
+		expect(
+			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
+			"//#lint:dead-code inputs must exclude gitignored local, secret, and build files",
+		).toEqual([]);
+	},
+);
+
+test(
 	"local infrastructure owns its stream setup test",
 	serviceCompositionTests,
 	() => {

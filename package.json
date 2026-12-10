@@ -16,27 +16,29 @@
         "crap:validate": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" validate",
         "test:integration": "vitest run --config vitest.integration.config.ts --tags-filter=boundary/integration",
         "check-types": "tsc --project tsconfig.tooling.json",
-        "lint": "biome lint --error-on-warnings test vitest*.config* turbo.json*",
+        "lint": "biome lint --error-on-warnings test vitest*.config* turbo.json* knip.json",
         "lint:markdown": "node scripts/check-markdown-links.ts",
-        "format": "biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json",
-        "format:check": "biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json"
+        "lint:dead-code": "knip --no-progress --treat-config-hints-as-errors",
+        "format": "biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json knip.json",
+        "format:check": "biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json knip.json"
     },
     "peerDependencies": {
         "graphql": "16.12.0"
     },
     "devDependencies": {
+        "@biomejs/biome": "2.6.2",
         "@types/node": "^26.0.1",
         "@vitest/coverage-v8": "5.0.2",
         "@vitest/ui": "5.0.2",
+        "@wallpaperdb/biome-test-rules": "workspace:*",
         "@wallpaperdb/crap-typescript-core": "workspace:*",
         "@wallpaperdb/scripts": "workspace:*",
         "@wallpaperdb/vitest-config": "workspace:*",
         "graphql": "16.12.0",
+        "knip": "6.55.0",
         "turbo": "2.11.10",
         "typescript": "^5.7.2",
-        "vitest": "5.0.2",
-        "@biomejs/biome": "2.6.2",
-        "@wallpaperdb/biome-test-rules": "workspace:*"
+        "vitest": "5.0.2"
     },
     "pnpm": {
         "overrides": {

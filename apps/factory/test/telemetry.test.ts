@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import type { FactoryV2Snapshot } from '../src/http/index.js';
+import type { FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'exports telemetry with incoming trace context through the composed runtime and closes its exporter',

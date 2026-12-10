@@ -1,7 +1,7 @@
 import { chromium, expect as browserExpect } from '@playwright/test';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import type { FactoryV2Snapshot } from '../src/http/index.js';
+import type { FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { journeyTests } from '@wallpaperdb/factory-test-fixtures';
 

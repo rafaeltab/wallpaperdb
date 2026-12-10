@@ -7,7 +7,7 @@ import type {
   FactoryV2Command,
   FactoryV2CommandReceipt,
   FactoryV2Snapshot,
-} from '../src/http/index.js';
+} from '@wallpaperdb/factory-http-contract';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { fileScheduleStore, fileStore } from '@wallpaperdb/factory-adapter-store';
 import { initializeState } from '@wallpaperdb/factory-platform';

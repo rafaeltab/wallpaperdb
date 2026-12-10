@@ -5,7 +5,7 @@ import type {
   FactoryV2CommandReceipt,
   FactoryV2Problem,
   FactoryV2Snapshot,
-} from '../../src/http/index.js';
+} from '@wallpaperdb/factory-http-contract';
 
 type CommandInput<Kind extends FactoryV2Command['kind']> = Extract<
   FactoryV2Command,

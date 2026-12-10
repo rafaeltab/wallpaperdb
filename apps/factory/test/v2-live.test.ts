@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { factoryServer, type FactoryV2Snapshot } from '../src/http/index.js';
+import type { FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
+import { factoryServer, liveV2Data } from '../src/http/index.js';
 import {
   makeBoard,
   BoardStore,
@@ -9,7 +10,6 @@ import {
   type CommandRecord,
 } from '@wallpaperdb/factory-capabilities/board';
 import { Time, Unavailable } from '@wallpaperdb/factory-capabilities/job';
-import { liveV2Data } from '../src/http/index.js';
 import type { ScheduleSnapshot } from '@wallpaperdb/factory-capabilities/observe';
 import {
   AttemptStore,

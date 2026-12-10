@@ -119,7 +119,7 @@ export interface RenditionResizeJob {
   readonly height: number;
   readonly depthBits: 8 | 16;
   readonly maxOutputBytes: number;
-  readonly readLifetimeMs: number;
+  readonly readExpiresAt: number;
 }
 export type RenditionProcessingResult =
   | {

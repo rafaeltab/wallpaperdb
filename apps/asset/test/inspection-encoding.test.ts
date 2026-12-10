@@ -1,8 +1,13 @@
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { alphaCoverage, encodingSignals, iccSignals } from '../src/adapters/inspection/encoding.js';
-import { stripPngMetadataTransform } from '../src/adapters/native/index.js';
+import {
+  alphaCoverage,
+  encodingSignals,
+  extractPngCicp,
+  iccSignals,
+  stripPngMetadataTransform,
+} from '../src/adapters/native/index.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
 /** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */
@@ -314,15 +319,22 @@ describe('alpha coverage', functionalDetailTests, () => {
 });
 
 describe('PNG metadata stripping transform', functionalDetailTests, () => {
-  const runFilter = async (chunks: readonly Buffer[]) => {
+  const runFilter = async (chunks: readonly Buffer[], preserveCicp?: Buffer) => {
     const out: Buffer[] = [];
-    const stream = Readable.from(chunks).pipe(stripPngMetadataTransform());
+    const stream = Readable.from(chunks).pipe(stripPngMetadataTransform(preserveCicp));
     for await (const chunk of stream) out.push(Buffer.from(chunk));
     return Buffer.concat(out);
   };
 
-  it('strips tEXt, iTXt and eXIf across arbitrary chunk splits while preserving image and color chunks', async () => {
+  it('strips tEXt, iTXt and eXIf across arbitrary chunk splits while preserving image, ICC and cICP chunks', async () => {
     const base = await image().withIccProfile('p3').png().toBuffer();
+    const cicpBytes = Buffer.from([12, 13, 0, 1]);
+    const withCicp = withPngChunk(base, 'cICP', cicpBytes);
+    expect(extractPngCicp(withCicp)).toEqual(cicpBytes);
+    expect(extractPngCicp(base)).toBeUndefined();
+    expect(extractPngCicp(Buffer.from('not png'))).toBeUndefined();
+    expect(extractPngCicp(base.subarray(0, 20))).toBeUndefined();
+
     const decorated = withPngChunk(
       withPngChunk(base, 'tEXt', Buffer.from('Comment\0Secret')),
       'eXIf',
@@ -331,12 +343,18 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
     const slices: Buffer[] = [];
     for (let offset = 0; offset < decorated.length; offset += 3)
       slices.push(decorated.subarray(offset, offset + 3));
-    const filtered = await runFilter(slices);
+    const filtered = await runFilter(slices, cicpBytes);
     expect(filtered.includes('Secret')).toBe(false);
     expect(filtered.includes('ExifSecret')).toBe(false);
+    expect(extractPngCicp(filtered)).toEqual(cicpBytes);
+    expect(encodingSignals('png', filtered)).toMatchObject({ gamut: 'p3', hdr: false });
     const meta = await sharp(filtered).metadata();
     expect(meta.format).toBe('png');
     expect(meta.icc).toBeDefined();
+
+    // Avoid duplicating cICP if the stream already carries one.
+    const alreadyTagged = await runFilter([withCicp], cicpBytes);
+    expect(extractPngCicp(alreadyTagged)).toEqual(cicpBytes);
   });
 
   it('rejects non-PNG and truncated PNG streams', async () => {

@@ -26,7 +26,7 @@ import {
   type RenditionLimits,
   type SourcePolicy,
 } from './policy.js';
-import { decideRendition, type RenditionDecision, type ResizePlan } from './exact-rendition.js';
+import { decideRendition, type RenditionDecision, type ResizePlan } from './rendition-planning.js';
 const unavailable = { kind: 'unavailable' } as const;
 const nonterminal = (candidate: Candidate) =>
   !['accepted', 'rejected', 'cancelled'].includes(candidate.status);
@@ -244,7 +244,14 @@ function protectedSourceFor(decision: RenditionDecision): string | undefined {
   if (decision.kind === 'exact') return decision.rendition.sourceId;
   return decision.kind === 'resize' ? decision.plan.sourceId : undefined;
 }
-function processingFactsMatch(
+function alphaFactMatches(
+  actual: RenditionProcessingFacts['alpha'],
+  expected: ResizePlan['alpha']
+) {
+  if (expected === 'opaque') return actual === 'opaque';
+  return actual === 'binary' || actual === 'fractional';
+}
+function processingGeometryMatches(
   facts: RenditionProcessingFacts,
   plan: ResizePlan,
   maxOutputBytes: number
@@ -254,7 +261,26 @@ function processingFactsMatch(
     facts.height === plan.height &&
     facts.format === plan.format &&
     facts.mimeType === plan.mimeType &&
+    facts.orientation === 1 &&
     facts.byteLength <= maxOutputBytes
+  );
+}
+function processingColorMatches(facts: RenditionProcessingFacts, plan: ResizePlan) {
+  return (
+    facts.range === 'sdr' &&
+    facts.gamut === plan.gamut &&
+    facts.depth?.kind === 'single' &&
+    facts.depth.bits === plan.depthBits &&
+    alphaFactMatches(facts.alpha, plan.alpha)
+  );
+}
+function processingFactsMatch(
+  facts: RenditionProcessingFacts,
+  plan: ResizePlan,
+  maxOutputBytes: number
+) {
+  return (
+    processingGeometryMatches(facts, plan, maxOutputBytes) && processingColorMatches(facts, plan)
   );
 }
 
@@ -272,7 +298,7 @@ export function sourcesLayer(configuration: {
       const store = yield* SourceStore;
       const storage = yield* SourceBytes;
       const inspection = yield* MandatoryInspection;
-      const processor = yield* Effect.serviceOption(RenditionProcessor);
+      const processor = yield* RenditionProcessor;
       const scope = yield* Effect.scope;
       const lifetimeMs = operations.readLifetimeMs;
       const protection = (readId: string, sourceId: string, startedAt: number) => ({
@@ -280,6 +306,14 @@ export function sourcesLayer(configuration: {
         sourceId,
         expiresAt: new Date(startedAt + lifetimeMs).toISOString(),
       });
+      const releaseRead = (readId: string) =>
+        store.releaseRead(readId).pipe(
+          Effect.catch((error) =>
+            Effect.logError('Read protection release remains bounded by its recorded expiry', {
+              operation: error.operation,
+            })
+          )
+        );
       /** Opens recorded read-protected bytes, or yields undefined once the finite reservation
        * expired. The reservation is released when the stream closes or opening fails. */
       const openProtected = Effect.fnUntraced(function* (
@@ -288,13 +322,7 @@ export function sourcesLayer(configuration: {
         sourceId: string,
         startedAt: number
       ) {
-        const release = store.releaseRead(readId).pipe(
-          Effect.catch((error) =>
-            Effect.logError('Read protection release remains bounded by its recorded expiry', {
-              operation: error.operation,
-            })
-          )
-        );
+        const release = releaseRead(readId);
         const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
         if (elapsed >= lifetimeMs) {
           yield* release;
@@ -313,14 +341,6 @@ export function sourcesLayer(configuration: {
           close: () => opened.close().pipe(Effect.ensuring(release)),
         };
       });
-      const releaseRead = (readId: string) =>
-        store.releaseRead(readId).pipe(
-          Effect.catch((error) =>
-            Effect.logError('Read protection release remains bounded by its recorded expiry', {
-              operation: error.operation,
-            })
-          )
-        );
       const deliverExact = Effect.fnUntraced(function* (
         readId: string,
         assetId: string,
@@ -346,62 +366,65 @@ export function sourcesLayer(configuration: {
             rendition: {
               sourceId: plan.sourceId,
               mimeType: plan.mimeType,
-              extension: plan.extension,
+              extension: plan.format,
             },
           };
-        const release = releaseRead(readId);
-        const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
-        if (elapsed >= lifetimeMs || processor._tag === 'None') {
-          yield* release;
-          return yield* new SourceFailure({
-            operation: 'deliver',
-            cause: elapsed >= lifetimeMs ? 'read-expired' : 'rendition-processor-unavailable',
-          });
-        }
-        const processed = yield* processor.value
-          .resize({
-            assetId,
-            sourceId: plan.sourceId,
-            sourceFacts: plan.sourceFacts,
-            format: plan.format,
-            width: plan.width,
-            height: plan.height,
-            depthBits: plan.depthBits,
-            maxOutputBytes: renditionLimits.maxOutputBytes,
-            readLifetimeMs: Math.min(lifetimeMs, lifetimeMs - elapsed),
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const release = releaseRead(readId);
+            const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+            if (elapsed >= lifetimeMs) {
+              yield* release;
+              return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+            }
+            const processed = yield* restore(
+              processor.resize({
+                assetId,
+                sourceId: plan.sourceId,
+                sourceFacts: plan.sourceFacts,
+                format: plan.format,
+                width: plan.width,
+                height: plan.height,
+                depthBits: plan.depthBits,
+                maxOutputBytes: renditionLimits.maxOutputBytes,
+                readExpiresAt: startedAt + lifetimeMs,
+              })
+            ).pipe(Effect.onExit(() => release));
+            if (processed.kind === 'output-limit-exceeded')
+              return { kind: 'output-limit-exceeded' } as const;
+            if (!processingFactsMatch(processed.facts, plan, renditionLimits.maxOutputBytes)) {
+              yield* processed.close();
+              return yield* new SourceFailure({
+                operation: 'deliver',
+                cause: 'invalid-processing-facts',
+              });
+            }
+            const validator = [
+              plan.deliveryRevision,
+              plan.sourceId,
+              `${processed.facts.width}x${processed.facts.height}`,
+              processed.facts.digest,
+            ].join('.');
+            const rendition: Rendition = {
+              sourceId: plan.sourceId,
+              validator,
+              mimeType: processed.facts.mimeType,
+              extension: processed.facts.format,
+              byteLength: processed.facts.byteLength,
+              facts: processed.facts,
+            };
+            if (read.knownValidators === 'any' || read.knownValidators?.includes(validator)) {
+              yield* processed.close();
+              return { kind: 'not-modified', rendition } as const;
+            }
+            yield* restore(Effect.void).pipe(Effect.onInterrupt(() => processed.close()));
+            return {
+              kind: 'rendition',
+              rendition,
+              body: { bytes: processed.bytes, close: processed.close },
+            } as const;
           })
-          .pipe(Effect.ensuring(release));
-        if (processed.kind === 'output-limit-exceeded') return { kind: 'output-limit-exceeded' };
-        if (!processingFactsMatch(processed.facts, plan, renditionLimits.maxOutputBytes)) {
-          yield* processed.close();
-          return yield* new SourceFailure({
-            operation: 'deliver',
-            cause: 'invalid-processing-facts',
-          });
-        }
-        const validator = [
-          plan.deliveryRevision,
-          plan.sourceId,
-          `${processed.facts.width}x${processed.facts.height}`,
-          processed.facts.digest,
-        ].join('.');
-        const rendition: Rendition = {
-          sourceId: plan.sourceId,
-          validator,
-          mimeType: processed.facts.mimeType,
-          extension: processed.facts.format,
-          byteLength: processed.facts.byteLength,
-          facts: processed.facts,
-        };
-        if (read.knownValidators === 'any' || read.knownValidators?.includes(validator)) {
-          yield* processed.close();
-          return { kind: 'not-modified', rendition };
-        }
-        return {
-          kind: 'rendition',
-          rendition,
-          body: { bytes: processed.bytes, close: processed.close },
-        };
+        );
       });
       const modify = (
         owner: Owner,

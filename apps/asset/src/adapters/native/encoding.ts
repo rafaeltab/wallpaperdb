@@ -1,5 +1,6 @@
 import { endianness } from 'node:os';
 import { Transform } from 'node:stream';
+import { crc32 } from 'node:zlib';
 
 type Gamut = 'srgb' | 'p3' | 'rec2020';
 /** D50-adapted ICC colorants (Bradford) of each named set of primaries. */
@@ -285,11 +286,46 @@ export function alphaCoverage(max: 255 | 65535) {
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pngPrivacyChunks = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME']);
 
+/** Reads the 4-byte PNG cICP chunk payload when present before IDAT/IEND. */
+export function extractPngCicp(bytes: Buffer): Buffer | undefined {
+  if (bytes.length < 8 || !bytes.subarray(0, 8).equals(pngSignature)) return undefined;
+  for (let offset = 8; offset + 12 <= bytes.length; ) {
+    const length = bytes.readUInt32BE(offset);
+    if (length > bytes.length - offset - 12) break;
+    const type = bytes.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT' || type === 'IEND') break;
+    if (type === 'cICP' && length === 4)
+      return Buffer.from(bytes.subarray(offset + 8, offset + 12));
+    offset += 12 + length;
+  }
+  return undefined;
+}
+
+function buildPngChunk(type: string, data: Buffer): Buffer {
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length, 0);
+  chunk.write(type, 4, 4, 'ascii');
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
+  return chunk;
+}
+
 interface PngFilterState {
   stage: 'signature' | 'header' | 'body';
   pending: Buffer;
   remaining: number;
   drop: boolean;
+  currentType: string;
+  preserveCicp?: Buffer;
+  cicpEmitted: boolean;
+}
+
+function finishPngBody(state: PngFilterState, emit: (chunk: Buffer) => void) {
+  state.stage = 'header';
+  if (state.currentType === 'IHDR' && state.preserveCicp && !state.cicpEmitted) {
+    emit(buildPngChunk('cICP', state.preserveCicp));
+    state.cicpEmitted = true;
+  }
 }
 
 function stepPngFilter(
@@ -301,7 +337,7 @@ function stepPngFilter(
     const take = Math.min(state.remaining, data.length);
     if (!state.drop) emit(data.subarray(0, take));
     state.remaining -= take;
-    if (state.remaining === 0) state.stage = 'header';
+    if (state.remaining === 0) finishPngBody(state, emit);
     return data.subarray(take);
   }
   if (data.length < 8) {
@@ -315,21 +351,27 @@ function stepPngFilter(
     state.stage = 'header';
     return data.subarray(8);
   }
-  state.drop = pngPrivacyChunks.has(head.toString('ascii', 4, 8));
+  state.currentType = head.toString('ascii', 4, 8);
+  state.drop =
+    pngPrivacyChunks.has(state.currentType) || (state.currentType === 'cICP' && state.cicpEmitted);
+  if (state.currentType === 'cICP') state.cicpEmitted = true;
   state.remaining = head.readUInt32BE(0) + 4;
   if (!state.drop) emit(head);
   state.stage = 'body';
   return data.subarray(8);
 }
 
-/** libvips retains PNG text/comment chunks across PNG->PNG saves; this streaming filter
- * strips privacy metadata chunks in O(1) memory while preserving color/image chunks. */
-export function stripPngMetadataTransform(): Transform {
+/** libvips retains PNG text/comment chunks and strips PNG cICP chunks across PNG->PNG
+ * saves; this streaming filter strips privacy chunks and restores source cICP in O(1) memory. */
+export function stripPngMetadataTransform(preserveCicp?: Buffer): Transform {
   const state: PngFilterState = {
     stage: 'signature',
     pending: Buffer.alloc(0),
     remaining: 0,
     drop: false,
+    currentType: '',
+    ...(preserveCicp ? { preserveCicp } : {}),
+    cicpEmitted: false,
   };
   return new Transform({
     transform(chunk: Buffer, _encoding, callback) {

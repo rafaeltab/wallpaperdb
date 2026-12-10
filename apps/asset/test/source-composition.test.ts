@@ -22,6 +22,7 @@ import {
   SourceConfirmationHealth,
 } from '../src/adapters/sources/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
+import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -105,7 +106,7 @@ function composedSources(
   return sourcesLayer({
     revision: authority.identity,
     types: authority.assetTypes,
-  }).pipe(Layer.provide(Layer.merge(persistence, bytes)));
+  }).pipe(Layer.provide(Layer.mergeAll(persistence, bytes, unusedRenditionProcessorLayer)));
 }
 
 function sourceHttp(sourceServices: ReturnType<typeof composedSources>) {
@@ -837,7 +838,7 @@ it(
     ).pipe(Layer.provide(storage));
     const sources = ManagedRuntime.make(
       sourcesLayer({ revision: authority.identity, types: authority.assetTypes }).pipe(
-        Layer.provide(Layer.mergeAll(persistence, storage, delayed))
+        Layer.provide(Layer.mergeAll(persistence, storage, delayed, unusedRenditionProcessorLayer))
       )
     );
     const owner = { namespace: 'clerk-test', subject: 'late-work-owner' };

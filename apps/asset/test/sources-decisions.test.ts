@@ -1,4 +1,4 @@
-import { controlledSources } from './fixtures/controlled-sources.js';
+import { controlledSources, unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { controlledBytes } from './fixtures/controlled-bytes.js';
 import { createHttpApp } from '../src/http/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -150,7 +150,8 @@ function fixture(
               : result
           )
         ),
-    })
+    }),
+    unusedRenditionProcessorLayer
   );
   const runtimes = [
     ManagedRuntime.make(

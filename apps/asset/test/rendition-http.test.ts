@@ -326,4 +326,43 @@ describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
       release();
     }
   });
+
+  it('closes a rendition body immediately when the client already disconnected before response handoff', async () => {
+    let closed = false;
+    let bytesOpened = false;
+    let destroyResponse: (() => void) | undefined;
+    const { app } = await service(() =>
+      Effect.sync(() => {
+        // Destroy the underlying response right as delivery hands off the body.
+        destroyResponse?.();
+        return {
+          kind: 'rendition' as const,
+          rendition,
+          body: {
+            bytes: {
+              async *[Symbol.asyncIterator]() {
+                bytesOpened = true;
+                yield new Uint8Array([1, 2, 3, 4]);
+              },
+            },
+            close: () =>
+              Effect.sync(() => {
+                closed = true;
+              }),
+          },
+        };
+      })
+    );
+    app.server.prependOnceListener('request', (_req, res) => {
+      destroyResponse = () => res.destroy();
+    });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => {
+      const request = get(`${address}/assets/asset_1`);
+      request.once('error', () => resolve());
+      request.once('close', () => resolve());
+    });
+    await expect.poll(() => closed).toBe(true);
+    expect(bytesOpened).toBe(false);
+  });
 });

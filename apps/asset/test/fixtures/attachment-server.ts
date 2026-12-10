@@ -27,6 +27,7 @@ import { AuthorAuthentication } from '../../src/adapters/authors/index.js';
 import { AssetDelivery } from '../../src/capabilities/delivery/index.js';
 import { Availability } from '../../src/capabilities/availability/index.js';
 import { createHttpApp } from '../../src/http/index.js';
+import { unusedRenditionProcessorLayer } from './controlled-sources.js';
 const raw = authorityFixture();
 raw.applications.user.allowedOperations.push('delete');
 const authority = parseAuthority(raw);
@@ -155,7 +156,9 @@ try {
         const sources = sourcesLayer({
           revision: authority.identity,
           types: authority.assetTypes,
-        }).pipe(Layer.provide(Layer.merge(sourcePersistence(), bytes)));
+        }).pipe(
+          Layer.provide(Layer.mergeAll(sourcePersistence(), bytes, unusedRenditionProcessorLayer))
+        );
         app = await createHttpApp(
           { nodeEnv: 'test', port: 3003 },
           Layer.merge(

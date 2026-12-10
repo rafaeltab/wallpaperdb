@@ -6,12 +6,12 @@ import { Context, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../commands/index.js';
+import { sourceInspectionOfRow } from '../inspection/index.js';
 import {
   SourceStore,
   SourceAcceptanceOutbox,
   SourceFailure,
   sourceCandidatePageSize,
-  type SourceInspection,
   type SourceState,
   type SourceStorePort,
   type SourcePublication,
@@ -148,19 +148,6 @@ async function loadCandidateWindow(
   }
 }
 
-function inspectionOf(row: typeof sourceInspections.$inferSelect | undefined): SourceInspection {
-  if (!row) return { status: 'pending', facts: null };
-  switch (row.status) {
-    case 'inspected':
-    case 'uninspectable':
-      return { status: row.status, facts: row.facts };
-    case 'quarantined':
-      return { status: 'failed', facts: row.facts };
-    default:
-      return { status: 'pending', retryAt: row.availableAt.getTime(), facts: row.facts };
-  }
-}
-
 async function loadInspections(tx: SourceTransaction, initial: SourceState) {
   const rows =
     initial.sources.length === 0
@@ -177,7 +164,7 @@ async function loadInspections(tx: SourceTransaction, initial: SourceState) {
   initial.inspections = Object.fromEntries(
     initial.sources.map((source) => [
       source.sourceId,
-      inspectionOf(rows.find((row) => row.sourceId === source.sourceId)),
+      sourceInspectionOfRow(rows.find((row) => row.sourceId === source.sourceId)),
     ])
   );
 }

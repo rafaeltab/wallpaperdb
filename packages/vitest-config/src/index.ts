@@ -4,7 +4,7 @@ import {
 	type ViteUserConfig,
 } from "vitest/config";
 import { defaults } from "./defaults.js";
-import { TestTagPolicy, testingGlossaryTags } from "./test-tags.js";
+import { createTestingGlossaryTags, TestTagPolicy } from "./test-tags.js";
 import { VitestTestExecutions } from "./vitest-test-executions.js";
 
 type ConfiguredReporter = NonNullable<
@@ -46,7 +46,7 @@ function withTestTags<T extends ViteUserConfig>(config: T): T {
 			...config,
 			test: {
 				...config.test,
-				tags: [...(config.test?.tags ?? []), ...testingGlossaryTags],
+				tags: [...(config.test?.tags ?? []), ...createTestingGlossaryTags()],
 			},
 		},
 		TestTagPolicy,

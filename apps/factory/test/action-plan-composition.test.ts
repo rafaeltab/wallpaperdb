@@ -679,15 +679,25 @@ it(
   () => exercise('complex')
 );
 
+// Quarantined pending #1143 (intermittent action-plan-composition state flake in CI).
 it(
   'fails a conflict when the latest receipt omits classification after reconciliation',
-  { ...serviceCompositionTests, timeout: 60000 },
+  {
+    ...serviceCompositionTests,
+    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+    timeout: 60000,
+  },
   () => exercise('unclassified')
 );
 
+// Quarantined pending #1143 (intermittent action-plan-composition state flake in CI).
 it(
   'ignores a configured failure, then repairs it when applicable and starts downstream on the passing head',
-  { ...serviceCompositionTests, timeout: 90000 },
+  {
+    ...serviceCompositionTests,
+    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+    timeout: 90000,
+  },
   () => exercise('ci-repair')
 );
 

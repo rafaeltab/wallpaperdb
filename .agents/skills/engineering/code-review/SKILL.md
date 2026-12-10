@@ -43,7 +43,9 @@ When production behavior, tests, or test helpers change, gather the full affecte
 
 Use the repository root's [coding guidelines index](../../../../CODING_STANDARDS.md) to select all guidelines applicable to the changes under review. Follow contextual links when the change touches their stated scope. Skills and contribution guides govern their respective workflows; existing implementation examples and historical plans do not add coding standards.
 
-For defect-fixing diffs, include [defect verification](../../wallpaperdb/testing/SKILL.md#verify-defect-fixes) in the workflow sources supplied to both reviewers.
+For defect-fixing diffs, include defect verification from $testing in the workflow sources supplied to both reviewers.
+
+**Tool-enforced boundary:** Read [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) for the mechanical categories owned by automated tooling (`make lint`, `make check-types`, `format:check`, and Biome formatting/assist), so reviews focus on semantic design, architectural modeling trade-offs, port-contract parity, domain invariants, and behavioral conformance.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
@@ -72,14 +74,14 @@ Use the applicability decisions from step 1. Spawn one sub-agent per axis requir
 **Standards sub-agent prompt** should include:
 
 - The full diff command and commit list.
-- The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
+- The list of standards-source files you found in step 3, **plus the [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) and the smell baseline from step 3** pasted in full (the sub-agent has no other access to them).
+- The brief: "Focus on semantic standards, architectural modeling trade-offs, port-contract parity, and baseline smells; skip the tool-enforced mechanical categories listed above. Report, per file/hunk where relevant, (a) every place the diff violates a documented semantic standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Under 400 words."
 
 **Spec sub-agent prompt** should include:
 
 - The diff command and commit list.
-- The path or fetched contents of the spec.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+- The path or fetched contents of the spec, plus the [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md).
+- The brief: "Focus on behavioral spec conformance and scope; skip the tool-enforced mechanical categories listed in the tool-enforced boundary. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
 - For affected behavior, also assess the owning tests against the shared and subject-specific testing principles. For a test-quality finding, cite its assertion or missing case, the supporting requirement, and a plausible incorrect outcome the suite would accept or an unnecessary implementation dependency. Check surrounding independent encode/decode cases before criticizing a round trip. Distinguish explicit stability, idempotency, and input-preservation comparisons from circular expectations. Source text, serialized output and interactions may themselves be public contracts. Report supported defects and unresolved evidence gaps separately; a clean result is valid, and numerical readability limits or a finding quota are not review goals.
 

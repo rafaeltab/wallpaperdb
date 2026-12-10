@@ -36,6 +36,12 @@ Flag an issue only when all of these are true:
 Do not flag speculative concerns, pre-existing problems, intentional behavior changes, or style
 nits that do not obscure the code.
 
+Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
+and port-contract parity gaps. Read
+[tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) and skip
+reporting lintable findings in the mechanical categories owned by automated tooling (`make lint`,
+`make check-types`, `format:check`, and Biome formatting/assist).
+
 ## Write the result
 
 Present findings first, ordered by severity. Use one entry per issue in this form:

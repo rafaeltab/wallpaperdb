@@ -1,0 +1,80 @@
+import { readFileSync } from "node:fs";
+
+export type PlaywrightBrowser = "chromium" | "firefox";
+
+export interface BrowserTaskRequirement {
+	readonly taskId: string;
+	readonly browsers: readonly PlaywrightBrowser[];
+}
+
+export interface TurboDryRunTask {
+	readonly taskId: string;
+	readonly cache?: {
+		readonly status?: string;
+	};
+}
+
+export interface TurboDryRunPlan {
+	readonly tasks: readonly TurboDryRunTask[];
+}
+
+const BROWSER_ORDER: readonly PlaywrightBrowser[] = ["chromium", "firefox"];
+
+export const COVERAGE_BROWSER_TASKS: readonly BrowserTaskRequirement[] = [
+	{
+		taskId: "@wallpaperdb/factory#test:integration:frontend",
+		browsers: ["chromium", "firefox"],
+	},
+	{
+		taskId: "@wallpaperdb/web#test:unit:browser",
+		browsers: ["chromium"],
+	},
+	{
+		taskId: "@wallpaperdb/web#test:integration:browser",
+		browsers: ["chromium"],
+	},
+	{
+		taskId: "@wallpaperdb/react-muuri#test:unit",
+		browsers: ["chromium"],
+	},
+];
+
+export function requiredPlaywrightBrowsers(
+	plan: TurboDryRunPlan,
+): PlaywrightBrowser[] {
+	const tasksById = new Map(plan.tasks.map((task) => [task.taskId, task]));
+	const needed = new Set<PlaywrightBrowser>();
+
+	for (const { taskId, browsers } of COVERAGE_BROWSER_TASKS) {
+		const task = tasksById.get(taskId);
+		if (task?.cache?.status === "HIT") {
+			continue;
+		}
+		for (const browser of browsers) {
+			needed.add(browser);
+		}
+	}
+
+	return BROWSER_ORDER.filter((browser) => needed.has(browser));
+}
+
+export function parseDryRunRequiredBrowsers(
+	rawJson: string,
+): PlaywrightBrowser[] {
+	const parsed: unknown = JSON.parse(rawJson);
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		!Array.isArray((parsed as { tasks?: unknown }).tasks)
+	) {
+		throw new Error("Invalid Turbo dry-run plan: missing a tasks array.");
+	}
+	return requiredPlaywrightBrowsers(parsed as TurboDryRunPlan);
+}
+
+if (import.meta.main) {
+	const browsers = parseDryRunRequiredBrowsers(readFileSync(0, "utf8"));
+	if (browsers.length > 0) {
+		process.stdout.write(`${browsers.join(" ")}\n`);
+	}
+}

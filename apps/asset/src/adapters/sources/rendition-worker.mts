@@ -3,13 +3,14 @@ import { createWriteStream } from 'node:fs';
 import { open, unlink } from 'node:fs/promises';
 import { once } from 'node:events';
 import { finished } from 'node:stream/promises';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import { z } from 'zod';
 import {
   alphaCoverage,
   encodingSignals,
   iccSignals,
   stripPngMetadataTransform,
+  type EncodingSignals,
 } from '../native/index.js';
 
 const input = z
@@ -30,6 +31,7 @@ const input = z
 
 const sharpFormats = { jpg: 'jpeg', png: 'png', webp: 'webp' } as const;
 const mimeByFormat = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const;
+const srgbSpaces = new Set(['srgb', 'rgb16', 'b-w', 'grey16']);
 
 async function streamSourceToFile(): Promise<boolean> {
   const hash = createHash('sha256');
@@ -55,7 +57,7 @@ async function streamSourceToFile(): Promise<boolean> {
   }
 }
 
-async function encodeBounded(space: string | undefined) {
+function buildResizePipeline(space: string | undefined) {
   let transformer = sharp(input.inputPath, {
     sequentialRead: true,
     failOn: 'warning',
@@ -66,10 +68,13 @@ async function encodeBounded(space: string | undefined) {
     .keepIccProfile();
   if (input.format === 'png' && input.depthBits === 16)
     transformer = transformer.toColourspace(space === 'grey16' ? 'grey16' : 'rgb16');
-  if (input.format === 'jpg') transformer = transformer.jpeg({ quality: 90, progressive: true });
-  else if (input.format === 'png') transformer = transformer.png({ compressionLevel: 6 });
-  else transformer = transformer.webp({ quality: 90 });
+  if (input.format === 'jpg') return transformer.jpeg({ quality: 90, progressive: true });
+  if (input.format === 'png') return transformer.png({ compressionLevel: 6 });
+  return transformer.webp({ quality: 90 });
+}
 
+async function encodeBounded(space: string | undefined) {
+  const transformer = buildResizePipeline(space);
   const source =
     input.format === 'png' ? transformer.pipe(stripPngMetadataTransform()) : transformer;
   const writer = createWriteStream(input.outputPath, { flags: 'wx' });
@@ -111,59 +116,68 @@ async function readHeaderPrefix(path: string, byteLength: number) {
   }
 }
 
+function assertValidOutputMetadata(outMeta: Metadata) {
+  const upright = outMeta.orientation === undefined || outMeta.orientation === 1;
+  const clean = !outMeta.exif && !outMeta.xmp && !outMeta.iptc;
+  const matched =
+    outMeta.format === sharpFormats[input.format] &&
+    Boolean(outMeta.channels) &&
+    outMeta.width === input.width &&
+    outMeta.height === input.height;
+  if (!upright || !clean || !matched) throw new Error('Output verification failed');
+}
+
+function detectOutputGamut(
+  signals: EncodingSignals,
+  profile: ReturnType<typeof iccSignals> | undefined,
+  space: string | undefined
+) {
+  if (signals.gamut !== undefined) return signals.gamut;
+  if (profile) return profile.gamut;
+  return srgbSpaces.has(space ?? '') ? ('srgb' as const) : null;
+}
+
+async function scanOutputAlpha(
+  outMeta: Metadata,
+  options: { readonly failOn: 'warning'; readonly limitInputPixels: number }
+) {
+  if (!outMeta.hasAlpha || !outMeta.channels) return 'opaque' as const;
+  const wide = outMeta.depth === 'ushort';
+  const coverage = alphaCoverage(wide ? 65535 : 255);
+  const reader = sharp(input.outputPath, options);
+  const prepared = wide
+    ? reader.toColourspace(String(outMeta.space) === 'grey16' ? 'grey16' : 'rgb16')
+    : reader;
+  const decoded = prepared
+    .extractChannel((outMeta.channels - 1) as 0 | 1 | 2 | 3)
+    .raw(wide ? { depth: 'ushort' } : {});
+  for await (const chunk of decoded) coverage.add(chunk);
+  return coverage.result();
+}
+
 async function inspectOutput(byteLength: number, digest: string) {
   const options = { failOn: 'warning', limitInputPixels: input.width * input.height } as const;
   const outMeta = await sharp(input.outputPath, options).metadata();
-  if (
-    outMeta.format !== sharpFormats[input.format] ||
-    !outMeta.channels ||
-    (outMeta.orientation !== undefined && outMeta.orientation !== 1) ||
-    outMeta.width !== input.width ||
-    outMeta.height !== input.height ||
-    outMeta.exif ||
-    outMeta.xmp ||
-    outMeta.iptc
-  )
-    throw new Error('Output verification failed');
-
+  assertValidOutputMetadata(outMeta);
   const header = await readHeaderPrefix(input.outputPath, byteLength);
   const signals = encodingSignals(input.format, header);
   const profile = outMeta.icc ? iccSignals(outMeta.icc) : undefined;
-  const gamut =
-    signals.gamut !== undefined
-      ? signals.gamut
-      : profile
-        ? profile.gamut
-        : ['srgb', 'rgb16', 'b-w', 'grey16'].includes(outMeta.space ?? '')
-          ? 'srgb'
-          : null;
   const hdr = signals.hdr || profile?.hdr === true;
-  const bits =
-    signals.bits ?? (outMeta.depth === 'ushort' ? 16 : outMeta.depth === 'uchar' ? 8 : null);
-  let alpha: 'opaque' | 'binary' | 'fractional' = 'opaque';
-  if (outMeta.hasAlpha) {
-    const wide = outMeta.depth === 'ushort';
-    const coverage = alphaCoverage(wide ? 65535 : 255);
-    const reader = sharp(input.outputPath, options);
-    const decoded = (
-      wide ? reader.toColourspace(String(outMeta.space) === 'grey16' ? 'grey16' : 'rgb16') : reader
-    )
-      .extractChannel((outMeta.channels - 1) as 0 | 1 | 2 | 3)
-      .raw(wide ? { depth: 'ushort' } : {});
-    for await (const chunk of decoded) coverage.add(chunk);
-    alpha = coverage.result();
-  }
+  const alpha = await scanOutputAlpha(outMeta, options);
   return {
-    width: outMeta.width,
-    height: outMeta.height,
+    width: input.width,
+    height: input.height,
     format: input.format,
     mimeType: mimeByFormat[input.format],
     byteLength,
     digest,
     motion: 'static' as const,
     range: hdr || signals.gainMap ? null : ('sdr' as const),
-    gamut,
-    depth: bits === null ? null : { kind: 'single' as const, bits },
+    gamut: detectOutputGamut(signals, profile, outMeta.space),
+    depth:
+      signals.gainMap || signals.bits === null
+        ? null
+        : { kind: 'single' as const, bits: signals.bits },
     alpha,
     orientation: outMeta.orientation ?? 1,
   };

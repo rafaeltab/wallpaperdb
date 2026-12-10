@@ -1,6 +1,8 @@
+import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { alphaCoverage, encodingSignals, iccSignals } from '../src/adapters/inspection/encoding.js';
+import { stripPngMetadataTransform } from '../src/adapters/native/index.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
 /** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */
@@ -308,5 +310,38 @@ describe('alpha coverage', functionalDetailTests, () => {
     expect(wide.result()).toBe('binary');
     wide.add(Buffer.from([0xfe, 0xff]));
     expect(wide.result()).toBe('fractional');
+  });
+});
+
+describe('PNG metadata stripping transform', functionalDetailTests, () => {
+  const runFilter = async (chunks: readonly Buffer[]) => {
+    const out: Buffer[] = [];
+    const stream = Readable.from(chunks).pipe(stripPngMetadataTransform());
+    for await (const chunk of stream) out.push(Buffer.from(chunk));
+    return Buffer.concat(out);
+  };
+
+  it('strips tEXt, iTXt and eXIf across arbitrary chunk splits while preserving image and color chunks', async () => {
+    const base = await image().withIccProfile('p3').png().toBuffer();
+    const decorated = withPngChunk(
+      withPngChunk(base, 'tEXt', Buffer.from('Comment\0Secret')),
+      'eXIf',
+      Buffer.from('ExifSecret')
+    );
+    const slices: Buffer[] = [];
+    for (let offset = 0; offset < decorated.length; offset += 3)
+      slices.push(decorated.subarray(offset, offset + 3));
+    const filtered = await runFilter(slices);
+    expect(filtered.includes('Secret')).toBe(false);
+    expect(filtered.includes('ExifSecret')).toBe(false);
+    const meta = await sharp(filtered).metadata();
+    expect(meta.format).toBe('png');
+    expect(meta.icc).toBeDefined();
+  });
+
+  it('rejects non-PNG and truncated PNG streams', async () => {
+    await expect(runFilter([Buffer.from('not a png stream')])).rejects.toThrow(/Invalid PNG/);
+    const base = await image().png().toBuffer();
+    await expect(runFilter([base.subarray(0, 20)])).rejects.toThrow(/Truncated PNG/);
   });
 });

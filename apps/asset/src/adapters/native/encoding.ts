@@ -285,55 +285,70 @@ export function alphaCoverage(max: 255 | 65535) {
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pngPrivacyChunks = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME']);
 
+interface PngFilterState {
+  stage: 'signature' | 'header' | 'body';
+  pending: Buffer;
+  remaining: number;
+  drop: boolean;
+}
+
+function stepPngFilter(
+  state: PngFilterState,
+  data: Buffer,
+  emit: (chunk: Buffer) => void
+): Buffer | null {
+  if (state.stage === 'body') {
+    const take = Math.min(state.remaining, data.length);
+    if (!state.drop) emit(data.subarray(0, take));
+    state.remaining -= take;
+    if (state.remaining === 0) state.stage = 'header';
+    return data.subarray(take);
+  }
+  if (data.length < 8) {
+    state.pending = data;
+    return null;
+  }
+  const head = data.subarray(0, 8);
+  if (state.stage === 'signature') {
+    if (!head.equals(pngSignature)) throw new Error('Invalid PNG stream');
+    emit(head);
+    state.stage = 'header';
+    return data.subarray(8);
+  }
+  state.drop = pngPrivacyChunks.has(head.toString('ascii', 4, 8));
+  state.remaining = head.readUInt32BE(0) + 4;
+  if (!state.drop) emit(head);
+  state.stage = 'body';
+  return data.subarray(8);
+}
+
 /** libvips retains PNG text/comment chunks across PNG->PNG saves; this streaming filter
  * strips privacy metadata chunks in O(1) memory while preserving color/image chunks. */
 export function stripPngMetadataTransform(): Transform {
-  let stage: 'signature' | 'header' | 'body' = 'signature';
-  let pending: Buffer = Buffer.alloc(0);
-  let remaining = 0;
-  let drop = false;
+  const state: PngFilterState = {
+    stage: 'signature',
+    pending: Buffer.alloc(0),
+    remaining: 0,
+    drop: false,
+  };
   return new Transform({
     transform(chunk: Buffer, _encoding, callback) {
-      let data = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
-      pending = Buffer.alloc(0);
-      while (data.length > 0) {
-        if (stage === 'signature') {
-          if (data.length < 8) {
-            pending = data;
-            break;
-          }
-          if (!data.subarray(0, 8).equals(pngSignature)) {
-            callback(new Error('Invalid PNG stream'));
-            return;
-          }
-          this.push(data.subarray(0, 8));
-          data = data.subarray(8);
-          stage = 'header';
-        } else if (stage === 'header') {
-          if (data.length < 8) {
-            pending = data;
-            break;
-          }
-          const length = data.readUInt32BE(0);
-          const type = data.toString('ascii', 4, 8);
-          drop = pngPrivacyChunks.has(type);
-          remaining = length + 4;
-          if (!drop) this.push(data.subarray(0, 8));
-          data = data.subarray(8);
-          stage = 'body';
-        } else {
-          const take = Math.min(remaining, data.length);
-          if (!drop) this.push(data.subarray(0, take));
-          remaining -= take;
-          data = data.subarray(take);
-          if (remaining === 0) stage = 'header';
-        }
+      let data: Buffer | null =
+        state.pending.length > 0 ? Buffer.concat([state.pending, chunk]) : chunk;
+      state.pending = Buffer.alloc(0);
+      try {
+        while (data && data.length > 0) data = stepPngFilter(state, data, (out) => this.push(out));
+        callback();
+      } catch (error) {
+        callback(error instanceof Error ? error : new Error('Invalid PNG stream'));
       }
-      callback();
     },
     flush(callback) {
-      if (pending.length > 0 || remaining > 0) callback(new Error('Truncated PNG stream'));
-      else callback();
+      callback(
+        state.pending.length > 0 || state.remaining > 0
+          ? new Error('Truncated PNG stream')
+          : undefined
+      );
     },
   });
 }

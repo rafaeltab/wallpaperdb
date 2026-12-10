@@ -7,7 +7,7 @@ description: "Core development principles for this repository: TDD, incremental 
 
 ## Test-First Development (TDD)
 
-For defect fixes, follow [defect verification](../testing/SKILL.md#verify-defect-fixes).
+For defect fixes, follow defect verification in $testing.
 
 - **Write tests before implementation** — every change must have a corresponding test
 - Tests validate the change works; implementation follows the test

@@ -2440,6 +2440,113 @@ it('keeps coverage partial until issue data is observed again', capabilityTests,
   });
 });
 
+const startInput = async (
+  observedAt: number,
+  generation: number,
+  overrides: {
+    state?: Partial<ScheduleSnapshot['state']>;
+    issue?: Partial<import('../src/capabilities/observe/index.js').IssueObservation>;
+    other?: Partial<import('../src/capabilities/observe/index.js').IssueObservation>;
+  } = {}
+): Promise<ScheduleSnapshot> => {
+  const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
+  const freshness = { generation, sequence: generation, attemptedAt: observedAt, observedAt };
+  return {
+    ...initial,
+    state: { ...initial.state, paused: false, ...overrides.state },
+    observations: {
+      state: 'current',
+      stale: false,
+      observedAt,
+      items: { 'issue:1': freshness, 'issue:2': freshness },
+      facts: {
+        issues: [issueObservation(1, overrides.issue), issueObservation(2, overrides.other)],
+        pullRequests: [],
+      },
+    },
+  };
+};
+const startActionId = 'action:start/issue:rafaeltab/wallpaperdb/1' as const;
+const startPrecondition = (board: Board) => {
+  const action = board.snapshot().entities.actions[startActionId];
+  if (action.availability.state !== 'available') throw new Error('Start unavailable');
+  return action.availability.precondition;
+};
+const submitStart = (board: Board, precondition: string) =>
+  Effect.runPromise(
+    board.submit({
+      commandId: '00000000-0000-4000-8000-000000001108',
+      kind: 'start',
+      actionId: startActionId,
+      precondition,
+      payload: { context: '' },
+    })
+  );
+const changedIssue = { title: 'Issue 1 renamed', updatedAt: '2026-11-07T12:00:00Z' };
+
+it.each([
+  { scenario: 'an identical re-observation', change: {} },
+  { scenario: 'a schedule state save', change: { state: { revision: 2 } } },
+  { scenario: 'another issue changing', change: { other: { title: 'Issue 2 renamed' } } },
+])('keeps a Start precondition valid after $scenario', capabilityTests, async ({ change }) => {
+  const board = await boardCapability({
+    scopeId: 'start-precondition',
+    initial: await startInput(2000, 1),
+  });
+  const precondition = startPrecondition(board);
+
+  await Effect.runPromise(board.publish(await startInput(5000, 2, change)));
+
+  expect(await submitStart(board, precondition)).toMatchObject({ kind: 'accepted' });
+});
+
+it(
+  'rejects a stale Start precondition after the issue really changed and accepts the refreshed one',
+  capabilityTests,
+  async () => {
+    const board = await boardCapability({
+      scopeId: 'start-precondition',
+      initial: await startInput(2000, 1),
+    });
+    const precondition = startPrecondition(board);
+
+    await Effect.runPromise(board.publish(await startInput(5000, 2, { issue: changedIssue })));
+
+    expect(await submitStart(board, precondition)).toMatchObject({ reason: 'action-changed' });
+    expect(await submitStart(board, startPrecondition(board))).toMatchObject({
+      kind: 'accepted',
+    });
+  }
+);
+
+it.each([
+  {
+    scenario: 'admitted',
+    state: { admissions: [{ issue: 1, base: 'a'.repeat(40), context: '' }] },
+  },
+  {
+    scenario: 'out of admission capacity',
+    state: { allowance: 1, admissions: [{ issue: 2, base: 'a'.repeat(40), context: '' }] },
+  },
+  { scenario: 'paused', state: { paused: true } },
+])(
+  'refuses a refreshed Start as unavailable once the issue is $scenario',
+  capabilityTests,
+  async ({ state }) => {
+    const board = await boardCapability({
+      scopeId: 'start-precondition',
+      initial: await startInput(2000, 1),
+    });
+    const precondition = startPrecondition(board);
+
+    await Effect.runPromise(board.publish(await startInput(5000, 2, { state })));
+
+    expect(await submitStart(board, precondition)).toMatchObject({
+      reason: 'action-unavailable',
+    });
+  }
+);
+
 it(
   'binds issue search continuations to the normalized query and current index',
   capabilityTests,

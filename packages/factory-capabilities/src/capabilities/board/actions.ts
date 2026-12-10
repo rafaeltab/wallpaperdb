@@ -1,6 +1,6 @@
 import { permissionBlockedMessage } from '../plan/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
-import type { Action, ActionKind, BoardSnapshot, ItemDetails } from './model.js';
+import type { Action, ActionKind, BoardSnapshot, Fact, ItemDetails } from './model.js';
 import { entity, jobId, version } from './values.js';
 import type { RetryTarget } from './contract.js';
 import * as messages from './messages.js';
@@ -48,7 +48,7 @@ export function actions(
   const factory = snapshot.meta.factory;
   const actionIds = factoryActions(snapshot, input.state, make);
   const workerCapacity = hasWorkerCapacity(factory);
-  issueStartActions(snapshot, input.state.revision, workerCapacity, make);
+  issueStartActions(snapshot, workerCapacity, make);
   for (const admission of input.state.admissions) {
     jobActions(admission.issue, input, retryTargets, workerCapacity, make);
   }
@@ -104,22 +104,22 @@ function hasWorkerCapacity(factory: Factory) {
   );
 }
 
-function issueStartActions(
-  snapshot: BoardSnapshot,
-  revision: number,
-  workerCapacity: boolean,
-  make: MakeAction
-) {
+function issueStartActions(snapshot: BoardSnapshot, workerCapacity: boolean, make: MakeAction) {
   const { admission } = snapshot.meta.factory;
   const capacity =
     workerCapacity &&
     (admission.limit.kind === 'unlimited' || admission.consumed < admission.limit.maximum);
   for (const i of Object.values(snapshot.entities.issues))
     make('start', i.id, capacity && i.eligibility.state === 'allowed', messages.startPrevented, {
-      revision,
       eligibility: i.eligibility,
-      version: i.version,
+      metadata: observedValue(i.metadata),
+      project: observedValue(i.project),
     });
+}
+
+/** Observation bookkeeping is not new information about the issue. */
+function observedValue<T>(fact: Fact<T>) {
+  return fact.state === 'known' ? { value: fact.value } : { reason: fact.reason };
 }
 
 function jobActions(

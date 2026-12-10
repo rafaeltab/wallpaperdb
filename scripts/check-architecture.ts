@@ -17,6 +17,7 @@ const packageName = JSON.parse(
 ).name;
 const src = path.join(application, "src");
 const capabilitiesRoot = path.join(src, "capabilities");
+const adaptersRoot = path.join(src, "adapters");
 const require = createRequire(path.join(application, "package.json"));
 const ts: typeof import("typescript") = require("typescript");
 const parsedConfig = parseArchitectureConfig(
@@ -28,7 +29,15 @@ const config = parsedConfig.config ?? {
 	sharedAdapterModules: [],
 	allowedCapabilityDependencies: {},
 };
+const sharedAdapterModules = new Set(config.sharedAdapterModules);
 const errors: string[] = [...parsedConfig.errors];
+for (const sharedAdapter of config.sharedAdapterModules) {
+	if (!fs.existsSync(path.join(src, sharedAdapter, "index.ts"))) {
+		errors.push(
+			`${applicationName}: shared adapter module ${sharedAdapter} requires src/${sharedAdapter}/index.ts`,
+		);
+	}
+}
 const capabilityNames: Set<string> = new Set();
 if (!fs.existsSync(capabilitiesRoot)) {
 	errors.push(`${applicationName}: src/capabilities is required`);
@@ -84,12 +93,24 @@ function isContractModule(capabilityName: string, filename: string) {
 	return relative === "contract.ts" || relative.startsWith("contract/");
 }
 
+function adapterModule(filename: string) {
+	const relative = path.relative(adaptersRoot, filename);
+	if (relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+	const segment = relative.split(path.sep)[0];
+	return segment ? `adapters/${segment}` : undefined;
+}
+
 function publicModule(filename: string) {
 	const relative = path.relative(src, filename).split(path.sep).join("/");
 	const capabilityName = capability(filename);
 	if (capabilityName) return `capabilities/${capabilityName}`;
-	return config.publicModules.find((module: string) =>
-		relative.startsWith(`${module}/`),
+	return (
+		config.publicModules.find((module: string) =>
+			relative.startsWith(`${module}/`),
+		) ??
+		config.sharedAdapterModules.find((module: string) =>
+			relative.startsWith(`${module}/`),
+		)
 	);
 }
 
@@ -368,6 +389,18 @@ for (const filename of [
 			errors.push(
 				`${location}: import ${module} through its index.ts entry point`,
 			);
+		const fromAdapter = adapterModule(filename);
+		const toAdapter = adapterModule(resolved);
+		if (
+			fromAdapter &&
+			toAdapter &&
+			fromAdapter !== toAdapter &&
+			!sharedAdapterModules.has(toAdapter)
+		) {
+			errors.push(
+				`${location}: driven adapter ${fromAdapter} must not import ${toAdapter} directly; communicate through a declared port or an explicit sharedAdapterModules boundary`,
+			);
+		}
 		const target = capability(resolved);
 		if (owner && !target)
 			errors.push(

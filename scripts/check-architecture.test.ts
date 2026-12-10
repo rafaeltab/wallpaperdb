@@ -644,6 +644,145 @@ test(
 );
 
 test(
+	"architecture enforces driven-adapter isolation while allowing declared shared adapter infrastructure boundaries",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(
+			t,
+			{},
+			{
+				publicModules: [
+					"adapters/search",
+					"adapters/billing",
+					"adapters/database",
+				],
+				sharedAdapterModules: ["adapters/database"],
+			},
+		);
+		validGraph(project);
+		project.source(
+			"adapters/database/internal.ts",
+			"export const poolName = 'example';\n",
+		);
+		project.source(
+			"adapters/database/index.ts",
+			"import { poolName } from './internal.js';\nexport const queryDb = () => poolName;\n",
+		);
+		project.source(
+			"adapters/search/query.ts",
+			"export const normalizeSearch = (text: string) => text.trim();\n",
+		);
+		project.source(
+			"adapters/search/index.ts",
+			[
+				"import { search } from '../../capabilities/catalogue/index.js';",
+				"import { queryDb } from '../database/index.js';",
+				"import { normalizeSearch } from './query.js';",
+				"export const runSearch = (value: string) => queryDb() + ':' + search(normalizeSearch(value));",
+			].join("\n"),
+		);
+		project.source(
+			"adapters/billing/index.ts",
+			[
+				"import { queryDb } from '../database/index.js';",
+				"export const charge = () => queryDb();",
+			].join("\n"),
+		);
+		project.source(
+			"app.ts",
+			[
+				"import { runSearch } from './adapters/search/index.js';",
+				"import { charge } from './adapters/billing/index.js';",
+				"export const start = () => [runSearch('x'), charge()];",
+			].join("\n"),
+		);
+		const valid = project.run();
+		expect(valid.status, valid.stderr).toBe(0);
+
+		// Defect 1: direct static and dynamic driven-adapter-to-driven-adapter imports
+		project.source(
+			"adapters/search/index.ts",
+			[
+				"import { charge } from '../billing/index.js';",
+				"export const runSearch = () => [charge(), import('../billing/index.js')];",
+			].join("\n"),
+		);
+		const directCross = project.run();
+		expect(directCross.status).toBe(1);
+		expect(directCross.stderr).toMatch(
+			/adapters\/search\/index\.ts:1:.*driven adapter adapters\/search must not import adapters\/billing directly/,
+		);
+		expect(directCross.stderr).toMatch(
+			/adapters\/search\/index\.ts:2:.*driven adapter adapters\/search must not import adapters\/billing directly/,
+		);
+
+		// Defect 2: driven adapter importing an undeclared top-level file directly under src/adapters/
+		project.source(
+			"adapters/helper.ts",
+			"export const sharedHelper = () => 'helper';\n",
+		);
+		project.source(
+			"adapters/search/index.ts",
+			"import { sharedHelper } from '../helper.js';\nexport const runSearch = sharedHelper;\n",
+		);
+		const topLevelAdapterFile = project.run();
+		expect(topLevelAdapterFile.status).toBe(1);
+		expect(topLevelAdapterFile.stderr).toMatch(
+			/adapters\/search\/index\.ts:1:.*driven adapter adapters\/search must not import adapters\/helper\.ts directly/,
+		);
+		fs.rmSync(path.join(project.root, "apps/example/src/adapters/helper.ts"));
+
+		// Defect 3: driven adapter bypassing index.ts of a declared sharedAdapterModules boundary
+		project.source(
+			"adapters/search/index.ts",
+			"import { poolName } from '../database/internal.js';\nexport const runSearch = () => poolName;\n",
+		);
+		const privateSharedImport = project.run();
+		expect(privateSharedImport.status).toBe(1);
+		expect(privateSharedImport.stderr).toMatch(
+			/adapters\/search\/index\.ts:1: import adapters\/database through its index\.ts entry point/,
+		);
+
+		// Defect 4: declared shared adapter module importing a regular driven adapter
+		project.source(
+			"adapters/search/index.ts",
+			"import { queryDb } from '../database/index.js';\nexport const runSearch = queryDb;\n",
+		);
+		project.source(
+			"adapters/database/index.ts",
+			"import { charge } from '../billing/index.js';\nexport const queryDb = charge;\n",
+		);
+		const reverseSharedImport = project.run();
+		expect(reverseSharedImport.status).toBe(1);
+		expect(reverseSharedImport.stderr).toMatch(
+			/adapters\/database\/index\.ts:1:.*driven adapter adapters\/database must not import adapters\/billing directly/,
+		);
+
+		// Defect 5: sharedAdapterModules entry pointing to a non-existent adapter module
+		project.source(
+			"adapters/database/index.ts",
+			"export const queryDb = () => 'ok';\n",
+		);
+		project.write(
+			"apps/example/quality.config.json",
+			JSON.stringify({
+				publicModules: [
+					"adapters/search",
+					"adapters/billing",
+					"adapters/database",
+				],
+				sharedAdapterModules: ["adapters/database", "adapters/missing"],
+			}),
+		);
+		const missingShared = project.run();
+		expect(missingShared.status).toBe(1);
+		expect(missingShared.stderr).toMatch(
+			/shared adapter module adapters\/missing requires src\/adapters\/missing\/index\.ts/,
+		);
+	},
+);
+
+test(
 	"architecture accepts deliberate named re-exports and rejects wildcard exports",
 	serviceCompositionTests,
 	(t) => {

@@ -77,7 +77,7 @@ const descriptions: Record<string, string> = {
 };
 
 const POSITIVE_QUARANTINED_FILTER =
-	/(?<!![ \t]*)(?<![\w/-])status\/quarantined(?![\w/-])/;
+	/(?<!(?:!|\bnot)[ \t(]*)(?<![\w/-])status\/quarantined(?![\w/-])/;
 
 /** Returns whether CLI `--tags-filter` arguments explicitly opt in to quarantined tests. */
 export function selectsQuarantinedTests(

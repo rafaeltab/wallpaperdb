@@ -515,7 +515,6 @@ it.each([
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: () => Effect.succeed(evidence),
       });
       const unreadable = project(host, head);

@@ -3,7 +3,6 @@ export type {
   CreateProfile,
   ExternalIdentity,
   OwnerProfile,
-  PictureAsset,
   Profile,
   ProfileDecision,
   ProfileMutation,

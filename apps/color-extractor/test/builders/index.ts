@@ -1,4 +1,1 @@
-export {
-  InProcessColorExtractorTesterBuilder,
-  type InProcessColorExtractorOptions,
-} from './InProcessColorExtractorBuilder.js';
+export { InProcessColorExtractorTesterBuilder } from './InProcessColorExtractorBuilder.js';

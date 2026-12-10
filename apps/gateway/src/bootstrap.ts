@@ -3,7 +3,7 @@ import { gatewayConfig } from './config.js';
 import { initializeOtel } from './otel-init.js';
 import { nativeFailureCode, StartupDiagnostic, startupDiagnostics } from './startup-diagnostics.js';
 
-export class GatewayBootstrapError extends Schema.TaggedError<GatewayBootstrapError>()(
+class GatewayBootstrapError extends Schema.TaggedError<GatewayBootstrapError>()(
   'GatewayBootstrapError',
   { diagnostic: StartupDiagnostic, cause: Schema.Defect() }
 ) {}

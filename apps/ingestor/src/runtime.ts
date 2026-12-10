@@ -31,9 +31,7 @@ export const ingestorTracingLayer = Layer.merge(
 );
 
 /** Bind the current transport context at the foreign-framework invocation. */
-export function traceIngestorEffect<A, E, R>(
-  effect: Effect.Effect<A, E, R>
-): Effect.Effect<A, E, R> {
+function traceIngestorEffect<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
   const parent = trace.getSpan(context.active())?.spanContext();
   return parent ? OtelTracer.withSpanContext(effect, parent) : effect;
 }

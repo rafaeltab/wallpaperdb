@@ -11,10 +11,9 @@ export interface Database {
   readonly check: Effect.Effect<boolean>;
 }
 export const Database = Context.Service<Database>('wallpaperdb.user.adapters.Database');
-export class DatabaseUnavailable extends Schema.TaggedError<DatabaseUnavailable>()(
-  'DatabaseUnavailable',
-  { cause: Schema.Defect() }
-) {}
+class DatabaseUnavailable extends Schema.TaggedError<DatabaseUnavailable>()('DatabaseUnavailable', {
+  cause: Schema.Defect(),
+}) {}
 
 const driverDiagnostic = z.object({ code: z.string().regex(/^[A-Z0-9]{5}$/) });
 const causalError = z.object({ cause: z.unknown() });

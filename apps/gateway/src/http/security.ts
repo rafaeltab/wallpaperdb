@@ -260,7 +260,7 @@ class QueryInspection {
     return undefined;
   }
 }
-export function inspectQuery(
+function inspectQuery(
   schema: GraphQLSchema,
   document: DocumentNode,
   variables: Record<string, unknown>,

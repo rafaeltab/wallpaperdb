@@ -1,6 +1,6 @@
 # Factory test fixtures
 
-Shared controlled test fixtures, protocol simulators, SQLite durability helpers, and glossary test tags for [`@wallpaperdb/factory`](../../apps/factory/README.md) and its future adapter packages.
+Shared controlled test fixtures, protocol simulators, SQLite durability helpers, and glossary test tags for [`@wallpaperdb/factory`](../../apps/factory/README.md) and its adapter packages.
 
 ## Capabilities
 

@@ -18,7 +18,7 @@
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
-		"ci:readme-links": "pnpm install --filter @wallpaperdb/scripts --frozen-lockfile --ignore-scripts && node check-readme-links.ts",
+		"ci:readme-links": "pnpm install --filter @wallpaperdb/scripts --frozen-lockfile --ignore-scripts && node check-markdown-links.ts",
 		"test:toolchain": "cd .. && scripts/node_modules/.bin/vitest run scripts/toolchain.test.ts",
 		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=scripts/coverage/unit",
 		"test:integration": "cd .. && scripts/node_modules/.bin/vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=scripts/coverage/integration",

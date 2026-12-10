@@ -102,6 +102,42 @@ function importPaths(source: import("typescript").SourceFile) {
 	return imports;
 }
 
+function isSymbolGlobalExpression(node: import("typescript").Expression) {
+	if (ts.isIdentifier(node)) return node.text === "Symbol";
+	if (
+		ts.isPropertyAccessExpression(node) &&
+		ts.isIdentifier(node.expression) &&
+		node.expression.text === "globalThis" &&
+		node.name.text === "Symbol"
+	) {
+		return true;
+	}
+	return false;
+}
+
+function symbolForNodes(source: import("typescript").SourceFile) {
+	const matches: import("typescript").Node[] = [];
+	function visit(node: import("typescript").Node) {
+		if (
+			ts.isPropertyAccessExpression(node) &&
+			isSymbolGlobalExpression(node.expression) &&
+			node.name.text === "for"
+		) {
+			matches.push(node);
+		} else if (
+			ts.isElementAccessExpression(node) &&
+			isSymbolGlobalExpression(node.expression) &&
+			ts.isStringLiteralLike(node.argumentExpression) &&
+			node.argumentExpression.text === "for"
+		) {
+			matches.push(node);
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(source);
+	return matches;
+}
+
 const sourceFiles = files(src);
 const graph: Map<string, string[]> = new Map(
 	sourceFiles.map((filename: string) => [filename, []]),
@@ -116,6 +152,16 @@ for (const filename of [
 		ts.ScriptTarget.Latest,
 		true,
 	);
+	if (filename.startsWith(`${src}${path.sep}`)) {
+		for (const node of symbolForNodes(source)) {
+			const line =
+				source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+			const location = `${path.relative(repo, filename)}:${line}`;
+			errors.push(
+				`${location}: remove Symbol.for service token; ${applicationName} uses colocated Effect Context.Service keys`,
+			);
+		}
+	}
 	const owner = capability(filename);
 	for (const { specifier, node } of importPaths(source)) {
 		const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;

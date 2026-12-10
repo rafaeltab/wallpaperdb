@@ -716,6 +716,55 @@ test(
 	},
 );
 
+test(
+	"architecture rejects Symbol.for service tokens in backend source while allowing Effect service keys and other Symbol APIs",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		validGraph(project);
+		// Valid closely related cases: Context.Service, Symbol(), Symbol.iterator, and comments/strings mentioning Symbol.for
+		project.source(
+			"adapters/search/index.ts",
+			[
+				"// Avoid Symbol.for tokens; use colocated Effect Context.Service keys",
+				"const note = 'Symbol.for is forbidden as a token';",
+				"const localSymbol = Symbol('local');",
+				"const iterable = { [Symbol.iterator]: function* () { yield localSymbol; } };",
+				"export const metadata = { note, iterable };",
+			].join("\n"),
+		);
+		const valid = project.run();
+		expect(valid.status, valid.stderr).toBe(0);
+
+		// Defect cases: Symbol.for, Symbol['for'], and globalThis.Symbol.for
+		project.source(
+			"capabilities/catalogue/private.ts",
+			[
+				"export const TOKEN = Symbol.for('wallpaperdb.example.Catalogue');",
+				"export const normalize = (value: string) => value.toLowerCase();",
+			].join("\n"),
+		);
+		project.source(
+			"adapters/search/index.ts",
+			[
+				"export const ALT = Symbol['for']('wallpaperdb.example.Search');",
+				"export const GLOBAL = globalThis.Symbol.for('wallpaperdb.example.Global');",
+			].join("\n"),
+		);
+		const rejected = project.run();
+		expect(rejected.status).toBe(1);
+		expect(rejected.stderr).toMatch(
+			/capabilities\/catalogue\/private\.ts:1:.*Symbol\.for.*Context\.Service/,
+		);
+		expect(rejected.stderr).toMatch(
+			/adapters\/search\/index\.ts:1:.*Symbol\.for.*Context\.Service/,
+		);
+		expect(rejected.stderr).toMatch(
+			/adapters\/search\/index\.ts:2:.*Symbol\.for.*Context\.Service/,
+		);
+	},
+);
+
 for (const [name, directory, specifier] of [
 	[
 		"application",

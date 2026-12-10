@@ -6,7 +6,7 @@ Factory retains execution authority. The planner can propose implementation and 
 
 The scheduler calls one action runner. The runner delegates by action type to a strategy that resolves inputs and calls the owning capability. Implementation produces a published PR and head after accepted local validation and review. A managed rebase produces a published PR and head after reconciling its target. Hosted CI is a separate milestone. Downstream actions consume the typed results, and new implementation on a PR base still requires eligible CI evidence.
 
-Concurrency limits how many actions run at once, not how many the planner may propose. Factory accepts every valid action, and implementations beyond the free slots stay queued and start in plan order as slots free. The planner sees the limit and current occupancy and should overshoot only modestly. The admission allowance keeps its meaning and still bounds new implementations with a concrete base.
+Concurrency limits how many actions run at once, not how many the planner may propose. Factory accepts every valid action, and implementations beyond the free slots stay queued and start in plan order as slots free. The planner sees the limit and current occupancy and should overshoot only modestly. The admission allowance keeps its meaning: the remaining allowance, less concrete-base implementations already queued, bounds new implementations with a concrete base.
 
 Factory verifies the proposed order and exact inputs. If prerequisites diverge, the planner can propose the rebase actions needed to assemble a containing base. Factory does not resume pre-cutover selections or durable join operations; [issue #1049](https://github.com/rafaeltab/wallpaperdb/issues/1049) dropped them without migration.
 

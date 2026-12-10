@@ -29,6 +29,7 @@ const detail = {
 
 const coverageSlotsUrl = new URL("../dist/coverage-slots.js", import.meta.url)
 	.href;
+const vitestConfigUrl = new URL("../dist/index.js", import.meta.url).href;
 const suiteSetupPath = fileURLToPath(
 	new URL("../src/coverage-slots-setup.js", import.meta.url),
 );
@@ -63,14 +64,24 @@ function createTempDir(t: TestContext, prefix: string): string {
 	return dir;
 }
 
-async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
+async function waitForAnyFile(
+	paths: readonly string[],
+	timeoutMs = 5000,
+): Promise<string> {
 	const deadline = Date.now() + timeoutMs;
-	while (!existsSync(path)) {
+	while (true) {
+		for (const path of paths) {
+			if (existsSync(path)) return path;
+		}
 		if (Date.now() >= deadline) {
-			throw new Error(`Timed out waiting for ${path}`);
+			throw new Error(`Timed out waiting for any of ${paths.join(", ")}`);
 		}
 		await delay(20);
 	}
+}
+
+async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
+	await waitForAnyFile([path], timeoutMs);
 }
 
 function slotEnv(options: {
@@ -338,6 +349,7 @@ describe("coverage slot flock coordination", detail, () => {
 			cwd: wsA,
 			dockerMode: "integration",
 			tagsFilter: ["boundary/integration"],
+			extraArgs: ["--tags-filter=boundary/integration"],
 			preAcquire: true,
 			dockerSlots: 1,
 			suiteSlots: 3,
@@ -351,6 +363,7 @@ describe("coverage slot flock coordination", detail, () => {
 			cwd: wsB,
 			dockerMode: "integration",
 			tagsFilter: ["boundary/integration"],
+			extraArgs: ["--tags-filter", "boundary/integration"],
 			preAcquire: true,
 			dockerSlots: 1,
 			suiteSlots: 3,
@@ -390,13 +403,12 @@ describe("coverage slot flock coordination", detail, () => {
 		expect(existsSync(browserUnit.preReadyPath)).toBe(false);
 
 		first.release();
-		await Promise.race([
-			waitForFile(second.readyPath),
-			waitForFile(browserUnit.readyPath),
+		const winner = await waitForAnyFile([
+			second.readyPath,
+			browserUnit.readyPath,
 		]);
 		// Only one of second or browserUnit may hold the docker slot at a time.
-		const secondWon = existsSync(second.readyPath);
-		if (secondWon) {
+		if (winner === second.readyPath) {
 			expect(existsSync(browserUnit.preReadyPath)).toBe(false);
 			second.release();
 			await waitForFile(browserUnit.readyPath);
@@ -414,6 +426,94 @@ describe("coverage slot flock coordination", detail, () => {
 			second.done,
 			browserUnit.done,
 			unitBypass.done,
+		]);
+		for (const result of results) {
+			expect(result.status, result.stderr).toBe(0);
+		}
+	});
+
+	it("executes pre-Vite plugin config hooks with dockerMode forwarded from defineNativeConfig and defineBrowserConfig", async (t) => {
+		const root = createTempDir(t, "wallpaperdb-slots-plugin-");
+		const slotDir = join(root, "slots");
+		const markers = join(root, "markers");
+		const wsA = join(root, "ws-a");
+		const wsB = join(root, "ws-b");
+		const wsC = join(root, "ws-c");
+		for (const dir of [slotDir, markers, wsA, wsB, wsC]) {
+			mkdirSync(dir, { recursive: true });
+		}
+
+		const spawnPluginRunner = (options: {
+			cwd: string;
+			builderExpr: string;
+			extraArgs: string[];
+			name: string;
+		}) => {
+			const readyPath = join(markers, `${options.name}.ready`);
+			const releasePath = join(markers, `${options.name}.release`);
+			const script = `
+				import { existsSync, writeFileSync } from "node:fs";
+				import { setTimeout as delay } from "node:timers/promises";
+				import { defineBrowserConfig, defineNativeConfig } from ${JSON.stringify(vitestConfigUrl)};
+
+				const cfg = ${options.builderExpr};
+				await cfg.plugins[0].config();
+				writeFileSync(${JSON.stringify(readyPath)}, String(process.pid));
+				while (!existsSync(${JSON.stringify(releasePath)})) {
+					await delay(20);
+				}
+			`;
+			const done = spawnNodeModule(
+				t,
+				script,
+				options.cwd,
+				slotEnv({ slotDir, dockerSlots: 1, suiteSlots: 3 }),
+				options.extraArgs,
+			);
+			return {
+				readyPath,
+				release: () => writeFileSync(releasePath, "go"),
+				done,
+			};
+		};
+
+		const dockerIntegration = spawnPluginRunner({
+			cwd: wsA,
+			builderExpr: `defineNativeConfig({ test: { name: "docker-int" } }, { docker: true })`,
+			extraArgs: ["--tags-filter=boundary/integration"],
+			name: "docker-int",
+		});
+		await waitForFile(dockerIntegration.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
+
+		const browserUnit = spawnPluginRunner({
+			cwd: wsB,
+			builderExpr: `defineBrowserConfig({ test: { browser: { enabled: true } } })`,
+			extraArgs: ["--tags-filter=boundary/unit"],
+			name: "browser-unit",
+		});
+		const dockerUnit = spawnPluginRunner({
+			cwd: wsC,
+			builderExpr: `defineNativeConfig({ test: { name: "docker-unit" } }, { docker: true })`,
+			extraArgs: ["--tags-filter=boundary/unit"],
+			name: "docker-unit",
+		});
+
+		await waitForFile(dockerUnit.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
+		expect(existsSync(browserUnit.readyPath)).toBe(false);
+
+		dockerIntegration.release();
+		await waitForFile(browserUnit.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
+
+		dockerUnit.release();
+		browserUnit.release();
+
+		const results = await Promise.all([
+			dockerIntegration.done,
+			browserUnit.done,
+			dockerUnit.done,
 		]);
 		for (const result of results) {
 			expect(result.status, result.stderr).toBe(0);

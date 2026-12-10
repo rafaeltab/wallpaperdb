@@ -1,6 +1,20 @@
 # Factory operations
 
-Repository-owned operational infrastructure for continuously admitting and observing trusted ready issues through implementation, independent review, publication and CI observation. It is separate from the WallpaperDB product and runs on the host so it can use the existing authenticated GitHub and headless T3 installation.
+Composition shell and host runtime for repository-owned operational infrastructure that continuously admits and observes trusted ready issues through implementation, independent review, publication and CI observation. It is separate from the WallpaperDB product and runs on the host so it can use the existing authenticated GitHub and headless T3 installation.
+
+## Workspace composition
+
+`@wallpaperdb/factory` owns service composition ([`src/composition`](src/composition/index.ts)), live HTTP/SSE server wiring ([`src/http`](src/http/index.ts)), the packaged entrypoint ([`src/main.ts`](src/main.ts)), host install/activation scripts ([`scripts/`](scripts/install.ts)), composition integration suites, and end-to-end verification. Domain capabilities, transport contracts, persistence primitives, external provider adapters, and UI assets live in independently cacheable workspaces:
+
+- [`@wallpaperdb/factory-capabilities`](../../packages/factory-capabilities/README.md) — pure domain capabilities, ports, and controlled port-contract tests
+- [`@wallpaperdb/factory-http-contract`](../../packages/factory-http-contract/README.md) — V2 HTTP/SSE wire contract, schemas, and runnable fake server
+- [`@wallpaperdb/factory-frontend`](../../packages/factory-frontend/README.md) — React/Vite Project canvas UI, DOM/browser contracts, and static asset bundle
+- [`@wallpaperdb/factory-platform`](../../packages/factory-platform/README.md) — SQLite durability platform, Drizzle schema and migrations, record schemas, subprocess runner, and cycle lock
+- [`@wallpaperdb/factory-adapter-store`](../../packages/factory-adapter-store/README.md) — SQLite-backed persistence adapters
+- [`@wallpaperdb/factory-adapter-github`](../../packages/factory-adapter-github/README.md) — GitHub CLI, GraphQL/REST collection, publication, and request-budget adapters
+- [`@wallpaperdb/factory-adapter-t3`](../../packages/factory-adapter-t3/README.md) — T3 Code execution, semantic planning, restack, CI repair, MCP, and WebSocket observation adapters
+- [`@wallpaperdb/factory-adapter-git`](../../packages/factory-adapter-git/README.md) — managed Git worktree rebase and system clock adapters
+- [`@wallpaperdb/factory-test-fixtures`](../../packages/factory-test-fixtures/README.md) — shared protocol simulators, durable-state helpers, and test tags
 
 ## Frontend prototyping
 

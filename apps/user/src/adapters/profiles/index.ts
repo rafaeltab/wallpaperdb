@@ -1,18 +1,9 @@
 import { context, trace } from '@opentelemetry/api';
-import {
-  PROFILE_CREATED_SUBJECT,
-  ProfileCreatedEventSchema,
-  type ProfileCreatedEvent,
-  PROFILE_UPDATED_SUBJECT,
-  ProfileUpdatedEventSchema,
-  type ProfileUpdatedEvent,
-} from '@wallpaperdb/events';
+import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
-import { ulid } from 'ulid';
 import {
   handleClaims,
-  outboxEvents,
   profiles,
   profilePictureAssets,
   profilePictureImports,
@@ -33,21 +24,25 @@ import {
   type ProfileQuery,
   type ProfileSnapshot,
 } from '../../capabilities/profile/index.js';
-import { Database, databaseDiagnostic } from '../database/index.js';
 import {
+  Database,
+  ProfileInvariant,
+  activeProfileAliases,
+  appendProfileEvent,
+  databaseDiagnostic,
   fencePendingAttachment,
   isPendingAttachment,
   selectedAttachment,
-} from '../picture-attachments/transaction.js';
+  type ProfileEventTraceMetadata,
+} from '../database/index.js';
 import { recentHistoricalHandles, type ProfileReader } from './history.js';
 
 type Db = Parameters<Parameters<Database['run']>[0]>[0];
 class DecisionDefect {
   constructor(readonly cause: unknown) {}
 }
-class ProfileInvariant extends Error {}
 
-type TraceMetadata = { traceParent: string | null; traceState: string | null };
+type TraceMetadata = ProfileEventTraceMetadata;
 type Transaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 const retentionMs = (policy: ProfilePolicy) => policy.profileEvidenceRetentionDays * 86400000;
 const profileClaimConstraints = new Set([
@@ -72,18 +67,6 @@ function uniqueViolation(error: unknown): boolean {
   }
   return false;
 }
-async function aliases(reader: ProfileReader, profileId: string): Promise<OwnerProfile['aliases']> {
-  const claims = await reader.query.handleClaims.findMany({
-    where: and(eq(handleClaims.profileId, profileId), eq(handleClaims.kind, 'alias')),
-    columns: { handle: true, claimGeneration: true, createdAt: true, expiresAt: true },
-    orderBy: [handleClaims.createdAt, handleClaims.handle],
-  });
-  return claims.map((claim) => ({
-    ...claim,
-    createdAt: claim.createdAt.toISOString(),
-    expiresAt: claim.expiresAt?.toISOString() ?? null,
-  }));
-}
 async function ownerProfile(
   reader: ProfileReader,
   profile: Profile,
@@ -94,7 +77,7 @@ async function ownerProfile(
     where: eq(profilePictureImports.profileId, profile.id),
     columns: { status: true },
   });
-  const activeAliases = await aliases(reader, profile.id);
+  const activeAliases = await activeProfileAliases(reader, profile.id);
   const history = await recentHistoricalHandles(reader, profile.id, now, retentionMs(policy));
   const claims = history.length
     ? await reader.query.handleClaims.findMany({
@@ -113,55 +96,6 @@ async function ownerProfile(
     pictureImport?.status ?? 'complete',
     policy
   );
-}
-export async function appendProfileEvent(
-  tx: Transaction,
-  profile: Profile,
-  change: ProfileUpdatedEvent['change'] | { type: 'created' },
-  now: Date,
-  metadata: TraceMetadata
-) {
-  const claim = await tx.query.handleClaims.findFirst({
-    where: and(
-      eq(handleClaims.handle, profile.handle),
-      eq(handleClaims.profileId, profile.id),
-      eq(handleClaims.kind, 'profile')
-    ),
-  });
-  if (!claim) throw new ProfileInvariant('Current Profile Handle claim is missing');
-  const snapshot = {
-    id: profile.id,
-    displayName: profile.displayName,
-    handle: profile.handle,
-    claimGeneration: claim.claimGeneration,
-    aliases: await aliases(tx, profile.id),
-    biographyMarkdown: profile.biographyMarkdown,
-    pictureAssetId: profile.pictureAssetId,
-    version: profile.version,
-    createdAt: profile.createdAt.toISOString(),
-    updatedAt: profile.updatedAt.toISOString(),
-  };
-  const occurrence = { eventId: `evt_${ulid()}`, timestamp: now.toISOString(), profile: snapshot };
-  const event: ProfileCreatedEvent | ProfileUpdatedEvent =
-    change.type === 'created'
-      ? ProfileCreatedEventSchema.parse({
-          ...occurrence,
-          eventType: PROFILE_CREATED_SUBJECT,
-          change,
-        })
-      : ProfileUpdatedEventSchema.parse({
-          ...occurrence,
-          eventType: PROFILE_UPDATED_SUBJECT,
-          change,
-        });
-  await tx.insert(outboxEvents).values({
-    id: event.eventId,
-    subject: event.eventType,
-    aggregateId: profile.id,
-    payload: event,
-    createdAt: now,
-    ...metadata,
-  });
 }
 
 export const profileStoreLayer = (policy: ProfilePolicy) =>

@@ -18,9 +18,12 @@ import {
   pictureAttachmentSlots,
   attachmentSourceIntents,
 } from '../../db/schema.js';
-import { Database, databaseDiagnostic } from '../database/index.js';
-import { appendProfileEvent } from '../profiles/index.js';
-import { persistAttachment } from './transaction.js';
+import {
+  Database,
+  appendProfileEvent,
+  databaseDiagnostic,
+  persistAttachment,
+} from '../database/index.js';
 import { makeDelivery } from './delivery.js';
 import type { AttachmentDatabase, AttachmentQuery } from './types.js';
 class AttachmentDecisionDefect {

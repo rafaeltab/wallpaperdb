@@ -1,0 +1,65 @@
+{
+  "name": "@wallpaperdb/connections",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared connection managers and lifecycle helpers for WallpaperDB services",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./base": {
+      "types": "./src/base/index.ts",
+      "workspace-source": "./src/base/index.ts",
+      "import": "./dist/src/base/index.js"
+    }
+  },
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/connections",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.709.0",
+    "@kubiks/otel-drizzle": "^2.1.0",
+    "@opensearch-project/opensearch": "^2.12.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.52.1",
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.56.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.56.0",
+    "@opentelemetry/sdk-metrics": "1.29.0",
+    "@opentelemetry/sdk-node": "^0.56.0",
+    "drizzle-orm": "^0.38.3",
+    "ioredis": "^5.8.2",
+    "nats": "^2.29.1",
+    "pg": "^8.13.1"
+  },
+  "peerDependencies": {
+    "drizzle-orm": "^0.38.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/test-utils": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "fastify": "^5.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

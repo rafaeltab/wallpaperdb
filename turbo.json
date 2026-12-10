@@ -69,6 +69,7 @@
                 "@wallpaperdb/auth#coverage",
                 "@wallpaperdb/biome-test-rules#coverage",
                 "@wallpaperdb/config#coverage",
+                "@wallpaperdb/connections#coverage",
                 "@wallpaperdb/core#coverage",
                 "@wallpaperdb/coverage-tools#coverage",
                 "@wallpaperdb/crap-typescript-core#coverage",

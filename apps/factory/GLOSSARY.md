@@ -74,7 +74,7 @@ One complete read of the WallpaperDB Project's issues, their blockers and their 
 _Avoid_: Poll, refresh, issue inspection
 
 **Fresh admission check**:
-The one reread of a candidate issue and its direct blockers that Factory makes immediately before an admission. It can only reject an admission planned from the latest sync; it never makes work admissible.
+The one reread of a candidate issue, its direct blockers and their PRs' current CI that Factory makes immediately before an admission. It can only reject an admission planned from the latest sync; it never makes work admissible.
 _Avoid_: Issue inspection, re-verification
 
 **Admission allowance**:

@@ -1,7 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import promiseTimers from 'node:timers/promises';
 import { Deferred, Effect } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -18,9 +15,6 @@ it(
   'replays a rejected shell checkpoint from the committed cursor before restoring readiness',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-shell-checkpoint-retry-'));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-
     const owner = {
       id: 'owner',
       projectId: 'project',
@@ -134,8 +128,6 @@ it.each(['thread:owner', 'archive'])(
   'retries failed %s checkpoint initialization without restarting the observer',
   drivenAdapterIntegrationTests,
   async (stream) => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-checkpoint-retry-'));
-
     const row = {
       id: 'owner',
       projectId: 'project',
@@ -304,7 +296,6 @@ it.each(['thread:owner', 'archive'])(
       await recovering?.close();
       await cancelled?.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -313,8 +304,6 @@ it.each(['invalid bytes', 'missing entities'])(
   'recovers metadata with %s without resuming from unusable state',
   drivenAdapterIntegrationTests,
   async (fault) => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-cache-recovery-'));
-
     let hold = false;
     let release: (() => void) | undefined;
     let resumedFrom: unknown = 'not requested';
@@ -416,7 +405,6 @@ it.each(['invalid bytes', 'missing entities'])(
       await first.close();
       await second?.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -425,8 +413,6 @@ it.each(['legacy inline', 'unknown collection'] as const)(
   'restores managed thread observations from a %s checkpoint',
   drivenAdapterIntegrationTests,
   async (format) => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-thread-checkpoint-'));
-
     const legacy = format === 'legacy inline';
     const row = {
       id: 'owner',
@@ -581,7 +567,6 @@ it.each(['legacy inline', 'unknown collection'] as const)(
     } finally {
       await observer?.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );

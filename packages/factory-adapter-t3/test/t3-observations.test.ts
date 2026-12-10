@@ -164,8 +164,6 @@ it.each(['owner', 'child'])(
   'keeps inactivity unverified when %s watcher metadata is omitted',
   drivenAdapterIntegrationTests,
   async (missing) => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-watcher-evidence-'));
-
     const row = (id: string, enriched = true) => ({
       id,
       projectId: 'project',
@@ -262,7 +260,6 @@ it.each(['owner', 'child'])(
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -271,8 +268,6 @@ it(
   'observes only managed lineage, replaces historical activity by identity and retains facts across disconnect and restart',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-t3-observations-'));
-
     const requested: string[] = [];
     const ownerCursors: (number | undefined)[] = [];
     let update!: (value: unknown) => void;
@@ -496,7 +491,6 @@ it(
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -505,8 +499,6 @@ it(
   'subscribes to all descendants of a retained root absent from inventory',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-t3-retained-lineage-'));
-
     const row = (id: string, parentThreadId: string) => ({
       id,
       title: id,
@@ -586,7 +578,6 @@ it(
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -595,8 +586,6 @@ it(
   'bootstraps archived descendants and discovers descendants created below a finished parent',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-t3-archive-'));
-
     const requested = new Set<string>();
     let metadataUpdate!: (value: unknown) => void;
     const row = (id: string, parentThreadId: string | null, archivedAt: string | null = null) => ({
@@ -720,7 +709,6 @@ it(
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -743,8 +731,6 @@ it.each([
   'reports a descendant failed with $title (owner watching: $watching)',
   drivenAdapterIntegrationTests,
   async ({ title, watching, expected, retires }) => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-provider-limit-'));
-
     const row = (id: string) => ({
       id,
       projectId: 'project',
@@ -846,7 +832,6 @@ it.each([
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );
@@ -855,7 +840,6 @@ it(
   'projects user and assistant messages in show and emits minimal entity checkpoint deltas on shell updates',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-show-messages-'));
     const threadRow = (id: string, title = id) => ({
       id,
       projectId: 'project',
@@ -1029,7 +1013,6 @@ it(
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );

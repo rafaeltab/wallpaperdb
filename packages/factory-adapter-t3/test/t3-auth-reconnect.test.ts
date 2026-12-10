@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -15,8 +12,6 @@ it(
   'replaces a rejected observer credential and synchronizes without losing retained facts',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-observer-rejection-'));
-
     const host = await websocketProtocol((raw, send) => {
       const request = z
         .object({ _tag: z.string(), id: z.string().optional(), tag: z.string().optional() })
@@ -71,7 +66,6 @@ it(
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );

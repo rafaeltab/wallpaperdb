@@ -1,7 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import promiseTimers from 'node:timers/promises';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
@@ -28,8 +25,6 @@ async function withObservedReplay(
     pushShell: (sequence: number, title?: string) => void
   ) => Promise<void>
 ) {
-  const directory = await mkdtemp(join(tmpdir(), 'factory-replay-observation-'));
-
   const thread = {
     id: 'owner',
     title: 'Owner',
@@ -107,7 +102,6 @@ async function withObservedReplay(
   } finally {
     await observer.close();
     await host.close();
-    await rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -363,8 +357,6 @@ it.each([
   'resumes applied facts and recovers persistently bounded history: %s',
   drivenAdapterIntegrationTests,
   async (scenario) => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-replay-'));
-
     const row = {
       id: 'owner',
       projectId: 'project',
@@ -613,7 +605,6 @@ it.each([
     } finally {
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );

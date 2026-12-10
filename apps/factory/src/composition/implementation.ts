@@ -75,6 +75,7 @@ import {
   currentCiRepairComparisons,
   retainCiFailure,
   capacityOccupied,
+  planningAllowance,
   publishedRebases,
   JobPool,
   ScheduleStore,
@@ -636,10 +637,7 @@ export async function startFactory(
               return {
                 ...input,
                 jobs,
-                maximumSelections:
-                  state.allowance === -1
-                    ? undefined
-                    : Math.max(0, state.allowance - state.admissions.length),
+                maximumSelections: planningAllowance(state),
                 actionPlan: state.actions,
                 scheduleRevision: state.revision,
                 admissions: state.admissions.map((a) => a.issue),

@@ -495,6 +495,25 @@ test(
 	},
 );
 
+function expectNoGitIgnoredInputs(
+	inputs: Record<string, string>,
+	taskName: string,
+) {
+	const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
+		input: Object.keys(inputs).join("\n"),
+		encoding: "utf8",
+	});
+	expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
+	expect(
+		ignoredInputs.status,
+		`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
+	).toBe(1);
+	expect(
+		ignoredInputs.stdout.trim().split("\n").filter(Boolean),
+		`${taskName} inputs must exclude gitignored local, secret, and build files`,
+	).toEqual([]);
+}
+
 test(
 	"make lint and make check plan Markdown link checking beside lint, with maintained doc, lockfile, and checker inputs",
 	serviceCompositionTests,
@@ -538,19 +557,7 @@ test(
 				`${input} must invalidate //#lint:markdown`,
 			).toBeTruthy();
 		}
-		const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
-			input: Object.keys(markdownTask.inputs).join("\n"),
-			encoding: "utf8",
-		});
-		expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
-		expect(
-			ignoredInputs.status,
-			`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
-		).toBe(1);
-		expect(
-			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
-			"//#lint:markdown inputs must exclude gitignored local, secret, and build files",
-		).toEqual([]);
+		expectNoGitIgnoredInputs(markdownTask.inputs, "//#lint:markdown");
 	},
 );
 
@@ -583,19 +590,7 @@ test(
 				`${input} must invalidate //#lint:dead-code`,
 			).toBeTruthy();
 		}
-		const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
-			input: Object.keys(deadCodeTask.inputs).join("\n"),
-			encoding: "utf8",
-		});
-		expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
-		expect(
-			ignoredInputs.status,
-			`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
-		).toBe(1);
-		expect(
-			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
-			"//#lint:dead-code inputs must exclude gitignored local, secret, and build files",
-		).toEqual([]);
+		expectNoGitIgnoredInputs(deadCodeTask.inputs, "//#lint:dead-code");
 	},
 );
 

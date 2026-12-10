@@ -80,10 +80,16 @@ const selectorSchema = {
     h: { type: 'string', description: 'Height alias: positive integer, preserve or inherit.' },
     height: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
     format: { type: 'string', enum: [...renditionSelectors.format] },
-    fit: { type: 'string', enum: [...renditionSelectors.fit] },
+    fit: {
+      type: 'string',
+      enum: [...renditionSelectors.fit],
+      description:
+        'Omitted rejects aspect-ratio changes (beyond 1-px pair correction). inside scales proportionally within bounds without padding; contain pads centered on the exact canvas within Source bounds; cover center-crops; fill stretches.',
+    },
     padding: {
       type: 'string',
-      description: 'Contain only: #rrggbb (encode # as %23), rgb(r,g,b) or transparent.',
+      description:
+        'Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce).',
     },
     motion: { type: 'string', enum: [...renditionSelectors.motion] },
     range: { type: 'string', enum: [...renditionSelectors.range] },
@@ -193,13 +199,18 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         'precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed ' +
         'area (or eligible Default / largest eligible Source within the required class when both axes inherit) ' +
         'with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes ' +
-        '(including their metadata) when recorded facts prove the complete request, or a qualified proportional ' +
-        'same-format static SDR resize (normalizing orientation, stripping private metadata while keeping color ' +
-        'profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions ' +
-        'inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the ' +
-        'Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel ' +
-        'correction toward an explicit pair without enlargement. Responses use Cache-Control: no-cache and strong ' +
-        'representation-specific ETags (HEAD omits values requiring generation).',
+        '(including their metadata) when recorded facts prove the complete request (including unused contain ' +
+        'padding), or a qualified same-format static SDR rendition with omitted fit or explicit inside, contain, ' +
+        'cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and ' +
+        'enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from ' +
+        'one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; ' +
+        'omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction ' +
+        'toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without ' +
+        'padding; contain produces the exact centered padded canvas within supplying Source bounds (default ' +
+        'opaque black preserving Source alpha, explicit sRGB color converted to output gamut, or transparent ' +
+        'introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); ' +
+        'cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-' +
+        'specific ETags (HEAD omits values requiring generation).',
       querystring: selectorSchema,
       response: {
         200: {

@@ -446,7 +446,7 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
       maxWidth: authority.renditionProcessing.maxWidth,
       maxHeight: authority.renditionProcessing.maxHeight,
       maxPixels: authority.renditionProcessing.maxPixels,
-      fits: [],
+      fits: ['inside', 'contain', 'cover', 'fill'],
     },
   ]);
 
@@ -837,6 +837,123 @@ it('prefers a smaller faithful Source over larger ineligible Sources across real
   const inheritedPng = await app.inject({ url: `${url}?format=png` });
   expect(inheritedPng.statusCode).toBe(200);
   expect(inheritedPng.rawPayload).toEqual(smallFaithfulBlue);
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});
+
+it('delivers explicit inside, contain (black, sRGB, transparent), cover and fill over HTTP with real native verification', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  // 1. 3:2 (600x400) fractional-alpha PNG to verify inside, contain black/sRGB alpha preservation, cover, fill, bounds, and ETags.
+  const alphaPng = await sharp({
+    create: {
+      width: 600,
+      height: 400,
+      channels: 4,
+      background: { r: 20, g: 180, b: 90, alpha: 0.5 },
+    },
+  })
+    .withMetadata({ exif: { IFD0: { Copyright: 'Fit Mode Secret' } } })
+    .png()
+    .toBuffer();
+  const assetId = await createAsset('wallpaper');
+  await accept(assetId, 'add', '0', alphaPng);
+
+  // 2. 3:2 (600x400) opaque PNG and JPEG assets to verify transparent padding on opaque PNG vs 422 on JPEG.
+  const opaquePng = await sharp({
+    create: { width: 600, height: 400, channels: 3, background: { r: 40, g: 100, b: 200 } },
+  })
+    .png()
+    .toBuffer();
+  const opaquePngAsset = await createAsset('wallpaper');
+  await accept(opaquePngAsset, 'add', '0', opaquePng);
+
+  const jpegSrc = await sharp({
+    create: { width: 600, height: 400, channels: 3, background: { r: 180, g: 90, b: 40 } },
+  })
+    .jpeg()
+    .toBuffer();
+  const jpegAsset = await createAsset('wallpaper');
+  await accept(jpegAsset, 'add', '0', jpegSrc);
+
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+  const url = `/assets/${assetId}`;
+
+  // Omitted fit rejects different ratio (3:2 -> 320x160); explicit padding outside contain is 400.
+  expect((await app.inject({ url: `${url}?w=320&h=160` })).statusCode).toBe(422);
+  expect(
+    (await app.inject({ url: `${url}?w=320&h=160&fit=cover&padding=%23000000` })).statusCode
+  ).toBe(400);
+
+  // Explicit inside produces 240x160 (proportional within 320x160 without padding).
+  const inside = await app.inject({ url: `${url}?w=320&h=160&fit=inside` });
+  expect(inside.statusCode).toBe(200);
+  expect(inside.rawPayload.includes('Fit Mode Secret')).toBe(false);
+  expect(await sharp(inside.rawPayload).metadata()).toMatchObject({
+    width: 240,
+    height: 160,
+    format: 'png',
+  });
+
+  // Explicit contain defaults to centered opaque black padding while preserving Source fractional alpha.
+  const containBlack = await app.inject({ url: `${url}?w=320&h=160&fit=contain` });
+  expect(containBlack.statusCode).toBe(200);
+  const blackRaw = await sharp(containBlack.rawPayload).raw().toBuffer({ resolveWithObject: true });
+  expect(blackRaw.info).toMatchObject({ width: 320, height: 160, channels: 4 });
+  expect([...blackRaw.data.subarray((80 * 320 + 5) * 4, (80 * 320 + 5) * 4 + 4)]).toEqual([
+    0, 0, 0, 255,
+  ]);
+  expect(blackRaw.data[(80 * 320 + 160) * 4 + 3]).toBe(128);
+
+  // Explicit contain with sRGB color produces exact colored padding and a distinct strong ETag + 304.
+  const containColor = await app.inject({
+    url: `${url}?w=320&h=160&fit=contain&padding=%23ff8800`,
+  });
+  expect(containColor.statusCode).toBe(200);
+  expect(containColor.headers.etag).not.toBe(containBlack.headers.etag);
+  const colorRaw = await sharp(containColor.rawPayload).raw().toBuffer({ resolveWithObject: true });
+  expect([...colorRaw.data.subarray((80 * 320 + 5) * 4, (80 * 320 + 5) * 4 + 4)]).toEqual([
+    255, 136, 0, 255,
+  ]);
+  expect(
+    (
+      await app.inject({
+        url: `${url}?w=320&h=160&fit=contain&padding=%23ff8800`,
+        headers: { 'if-none-match': String(containColor.headers.etag) },
+      })
+    ).statusCode
+  ).toBe(304);
+
+  // Cover and fill both produce exact 320x160 outputs.
+  for (const fit of ['cover', 'fill'] as const) {
+    const res = await app.inject({ url: `${url}?w=320&h=160&fit=${fit}` });
+    expect(res.statusCode).toBe(200);
+    expect(await sharp(res.rawPayload).metadata()).toMatchObject({
+      width: 320,
+      height: 160,
+      format: 'png',
+    });
+  }
+
+  // Entire contain canvas cannot exceed supplying Source (600x450 > 600x400 height).
+  expect((await app.inject({ url: `${url}?w=600&h=450&fit=contain` })).statusCode).toBe(422);
+
+  // Opaque PNG acquires transparent padding alpha; JPEG fails 422 even with transparency=coerce.
+  const transPng = await app.inject({
+    url: `/assets/${opaquePngAsset}?w=320&h=160&fit=contain&padding=transparent`,
+  });
+  expect(transPng.statusCode).toBe(200);
+  const transRaw = await sharp(transPng.rawPayload).raw().toBuffer({ resolveWithObject: true });
+  expect(transRaw.data[(80 * 320 + 5) * 4 + 3]).toBe(0);
+  expect(transRaw.data[(80 * 320 + 160) * 4 + 3]).toBe(255);
+
+  const jpegTrans = await app.inject({
+    url: `/assets/${jpegAsset}?w=320&h=160&fit=contain&padding=transparent&transparency=coerce`,
+  });
+  expect(jpegTrans.statusCode).toBe(422);
+  expect(jpegTrans.json().type).toContain('/docs/problems/unsupported-rendition.md');
+
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });

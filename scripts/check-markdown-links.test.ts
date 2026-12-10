@@ -414,7 +414,19 @@ test(
 			"pnpm-lock.yaml",
 			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n",
 		);
-		fixture.write(".gitignore", "node_modules/\n.turbo/\ndist/\n");
+		fixture.write(
+			".gitignore",
+			[
+				"node_modules/",
+				".turbo/",
+				"dist/",
+				"*.tsbuildinfo",
+				".worktree",
+				".env",
+				"apps/asset/.authority.json",
+			].join("\n"),
+		);
+		fixture.write("apps/example/.gitignore", "swagger.json\n.vitest/\n");
 		fixture.write(
 			"turbo.json",
 			JSON.stringify({
@@ -488,12 +500,14 @@ test(
 		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
 		expect(cached.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
 
-		// Ignored build, local worktree, and secret files preserve //#lint:markdown cache.
+		// Root and nested gitignored build, local worktree, and secret files preserve //#lint:markdown cache.
 		fixture.write("dist/artifact.js", "export const built = 1;\n");
 		fixture.write("packages/example/tsconfig.tsbuildinfo", "{}");
 		fixture.write("apps/asset/.authority.json", '{"secret":"ephemeral"}');
 		fixture.write(".worktree", "COMPOSE_PROJECT_NAME=local\n");
 		fixture.write("apps/example/.env", "SECRET=value\n");
+		fixture.write("apps/example/swagger.json", '{"openapi":"3.1.0"}');
+		fixture.write("apps/example/.vitest/screenshot.png", "png");
 		const ignoredBuildEdit = runTurboLint();
 		expect(
 			ignoredBuildEdit.status,

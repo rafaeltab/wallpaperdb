@@ -845,6 +845,11 @@ describe('Sources.deliver', capabilityTests, () => {
         );
         try {
           expect(await h.deliver({ w: '1920' }, { bytes: true })).toEqual({ kind: 'unsupported' });
+          // Explicit unknown range: null must not be coerced back to intake 'sdr'.
+          if (partial.range === null)
+            expect(await h.deliver({ range: 'sdr' }, { bytes: false })).toEqual({
+              kind: 'unsupported',
+            });
           // Exact no-op remains available even with unknown facts.
           const exact = await h.deliver({}, { bytes: false });
           expect(exact.kind).toBe('rendition');
@@ -938,7 +943,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('preserves 16-bit PNG depth and P3 gamut, honors prior facts during reinspection, and rejects inconsistent processing facts', async () => {
+    it('preserves 16-bit PNG depth and P3 gamut and honors prior usable facts during reinspection', async () => {
       const png16 = source('p16', {
         width: 2000,
         height: 1000,
@@ -982,9 +987,9 @@ describe('Sources.deliver', capabilityTests, () => {
       } finally {
         await reinspecting.runtime.dispose();
       }
+    });
 
-      // Default pending blocks preserve requests (gamut, depth, unknown range, alpha transparency)
-      // even when another Source is ready, while explicit/inherited requests still succeed from the ready Source.
+    it('blocks preserve requests on pending Default while allowing inherited/explicit requests on ready Sources', async () => {
       const readySecond = jpeg('ready', 3840, 2160);
       const pendingDefault = source('def', {
         width: 1920,
@@ -1026,81 +1031,200 @@ describe('Sources.deliver', capabilityTests, () => {
       } finally {
         await mixed.runtime.dispose();
       }
+    });
 
-      // Impossible requests return unsupported rather than metadata-pending / inspection-failed.
-      const impossiblePending = harness(
-        asset(
-          [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160), jpeg('originalOnly', 3840, 2160)],
-          'def',
-          {
-            def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
-            srgbOnly: inspected({
-              range: 'sdr',
-              gamut: 'srgb',
-              depth: { kind: 'single', bits: 8 },
-              alpha: 'opaque',
+    it('returns unsupported or terminal Default status rather than metadata-pending for impossible multi-Source preserve combinations', async () => {
+      const pending: SourceInspection = {
+        status: 'pending',
+        retryAt: Date.now() + 4000,
+        facts: null,
+      };
+      const cases: readonly [
+        string,
+        AcceptedSource[],
+        Readonly<Record<string, SourceInspection>>,
+        Record<string, unknown>,
+        string,
+      ][] = [
+        [
+          'exact range=hdr against pending sdr-jpeg',
+          [jpeg('def', 1920, 1080)],
+          { def: pending },
+          { range: 'hdr' },
+          'unsupported',
+        ],
+        [
+          'inspected srgb secondary for gamut=p3 under pending Default',
+          [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160)],
+          { def: pending, srgbOnly: inspected() },
+          { w: '2400', gamut: 'p3' },
+          'unsupported',
+        ],
+        [
+          'inspected original-only secondary under pending Default',
+          [jpeg('def', 1920, 1080), jpeg('orig', 3840, 2160)],
+          { def: pending, orig: inspected({ ...sdr8, gamut: null }) },
+          { w: '2400' },
+          'unsupported',
+        ],
+        [
+          'inspected Default with gamut: null and pending secondary under gamut=preserve',
+          [jpeg('def', 1920, 1080), jpeg('sec', 3840, 2160)],
+          { def: inspected({ ...sdr8, gamut: null }), sec: pending },
+          { w: '2400' },
+          'unsupported',
+        ],
+        [
+          'uninspectable Default and pending secondary under gamut=preserve',
+          [jpeg('def', 1920, 1080), jpeg('sec', 3840, 2160)],
+          { def: { status: 'uninspectable', facts: null }, sec: pending },
+          { w: '2400' },
+          'source-uninspectable',
+        ],
+        [
+          'inspected fractional Default and pending opaque-intake secondary under transparency=preserve',
+          [
+            source('def', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: true,
             }),
-            originalOnly: {
-              status: 'inspected',
-              facts: {
-                range: 'sdr',
-                gamut: null,
-                depth: { kind: 'single', bits: 8 },
-                alpha: 'opaque',
-              },
-            },
-          }
-        )
-      );
-      try {
-        // Exact-size range=hdr against pending sdr-jpeg is provably impossible.
-        expect(await impossiblePending.deliver({ range: 'hdr' }, { bytes: true })).toEqual({
-          kind: 'unsupported',
-        });
-        // Non-Default Sources already inspected with srgb or original-only gamut: null cannot
-        // satisfy gamut=p3 resize, even while Default is pending.
-        expect(
-          await impossiblePending.deliver({ w: '2400', gamut: 'p3' }, { bytes: true })
-        ).toEqual({ kind: 'unsupported' });
-        const onlyOriginalOnly = harness(
-          asset([jpeg('def', 1920, 1080), jpeg('orig', 3840, 2160)], 'def', {
-            def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
-            orig: {
-              status: 'inspected',
-              facts: {
-                range: 'sdr',
-                gamut: null,
-                depth: { kind: 'single', bits: 8 },
-                alpha: 'opaque',
-              },
-            },
-          })
-        );
+            source('sec', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+          ],
+          { def: inspected({ ...sdr8, alpha: 'fractional' }), sec: pending },
+          { w: '2400' },
+          'unsupported',
+        ],
+        [
+          'pending opaque-intake Default and inspected fractional secondary under transparency=preserve',
+          [
+            jpeg('def', 1920, 1080),
+            source('sec', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: true,
+            }),
+          ],
+          { def: pending, sec: inspected({ ...sdr8, alpha: 'fractional' }) },
+          { w: '1920', format: 'png' },
+          'unsupported',
+        ],
+        [
+          'inspected 16-bit PNG Default and pending JPEG secondary under depth=preserve',
+          [
+            source('def', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+            jpeg('sec', 3840, 2160),
+          ],
+          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }), sec: pending },
+          { w: '2400', format: 'jpg', depth: 'preserve' },
+          'unsupported',
+        ],
+        [
+          'inspected 16-bit PNG Default and pending WebP secondary under depth=preserve',
+          [
+            source('def', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+            source('sec', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/webp',
+              model: 'sdr-webp',
+              hasAlpha: false,
+            }),
+          ],
+          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }), sec: pending },
+          { w: '2400', format: 'webp', depth: 'preserve' },
+          'unsupported',
+        ],
+        [
+          'inspected 10-bit PNG Default and pending PNG secondary resize under depth=preserve',
+          [
+            source('def', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+            source('sec', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+          ],
+          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 10 } }), sec: pending },
+          { w: '2400', depth: 'preserve' },
+          'unsupported',
+        ],
+        [
+          'inspected 16-bit PNG Default and pending PNG secondary resize under depth=preserve stays pending',
+          [
+            source('def', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+            source('sec', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/png',
+              model: 'sdr-png',
+              hasAlpha: false,
+            }),
+          ],
+          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }), sec: pending },
+          { w: '2400', depth: 'preserve' },
+          'metadata-pending',
+        ],
+      ];
+      for (const [_label, sources, inspections, query, expectedKind] of cases) {
+        const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
         try {
-          expect(await onlyOriginalOnly.deliver({ w: '2400' }, { bytes: true })).toEqual({
-            kind: 'unsupported',
-          });
+          expect(await h.deliver(query, { bytes: true })).toMatchObject({ kind: expectedKind });
         } finally {
-          await onlyOriginalOnly.runtime.dispose();
+          await h.runtime.dispose();
         }
-      } finally {
-        await impossiblePending.runtime.dispose();
       }
+    });
 
-      // Inconsistent processing facts (geometry, gamut, range, depth, orientation, alpha) close
-      // the transient stream and fail cleanly rather than returning 200.
+    it('rejects inconsistent processing facts (geometry, gamut, range, depth, orientation, alpha) and closes staged output', async () => {
       const baseBadFacts = {
         width: 1920,
         height: 1080,
-        format: 'jpg' as const,
-        mimeType: 'image/jpeg',
+        format: 'png' as const,
+        mimeType: 'image/png',
         byteLength: 4,
         digest: 'b'.repeat(64),
         motion: 'static' as const,
         range: 'sdr' as const,
         gamut: 'p3' as const,
         depth: { kind: 'single' as const, bits: 8 },
-        alpha: 'opaque' as const,
+        alpha: 'fractional' as const,
         orientation: 1,
       };
       for (const override of [
@@ -1109,18 +1233,31 @@ describe('Sources.deliver', capabilityTests, () => {
         { range: null },
         { depth: { kind: 'single' as const, bits: 16 } },
         { orientation: 6 },
-        { alpha: 'fractional' as const },
+        { alpha: 'binary' as const },
+        { alpha: 'opaque' as const },
       ]) {
         let closedBad = false;
         const badFacts = harness(
-          asset([jpeg('d', 3840, 2160)], 'd', {
-            d: inspected({
-              range: 'sdr',
-              gamut: 'p3',
-              depth: { kind: 'single', bits: 8 },
-              alpha: 'opaque',
-            }),
-          }),
+          asset(
+            [
+              source('d', {
+                width: 3840,
+                height: 2160,
+                mimeType: 'image/png',
+                model: 'sdr-png',
+                hasAlpha: true,
+              }),
+            ],
+            'd',
+            {
+              d: inspected({
+                range: 'sdr',
+                gamut: 'p3',
+                depth: { kind: 'single', bits: 8 },
+                alpha: 'fractional',
+              }),
+            }
+          ),
           {
             resize: () =>
               Effect.succeed({
@@ -1152,8 +1289,9 @@ describe('Sources.deliver', capabilityTests, () => {
           await badFacts.runtime.dispose();
         }
       }
+    });
 
-      // Expired read lifetime on resize fails cleanly and releases read protection.
+    it('fails cleanly and releases read protection when read lifetime expires before resize', async () => {
       const expired = harness(asset([jpeg('d', 3840, 2160)], 'd', { d: inspected() }), {
         readLifetimeMs: 0,
       });
@@ -1171,8 +1309,9 @@ describe('Sources.deliver', capabilityTests, () => {
       } finally {
         await expired.runtime.dispose();
       }
+    });
 
-      // Interruption arriving during deliverResize release closes the staged output without leaking it.
+    it('closes staged output without leaking if interrupted during deliverResize releaseRead', async () => {
       let releaseStarted!: () => void;
       const onReleaseStarted = new Promise<void>((resolve) => {
         releaseStarted = resolve;

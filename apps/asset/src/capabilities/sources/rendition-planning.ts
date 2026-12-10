@@ -43,7 +43,7 @@ const motionKept = (request: RenditionRequest, { source, reference }: Candidate)
   })[request.motion];
 
 const resolvedRange = (facts: SourceFacts, sup: SupplementaryFacts | null) =>
-  sup?.range ?? intakeRange(facts);
+  sup ? (sup.range ?? undefined) : intakeRange(facts);
 
 const rangeKept = (
   request: RenditionRequest,
@@ -290,7 +290,7 @@ function potentiallySatisfiesWhenInspected(
   source: AcceptedSource,
   reference: AcceptedSource,
   limits: RenditionLimits
-): { readonly exact: boolean } | undefined {
+): { readonly exact: boolean; readonly format: Format } | undefined {
   const format = formatByMimeType[source.facts.mimeType];
   if (!format) return undefined;
   const target = resolveProportionalTarget(request, source.facts, reference.facts);
@@ -298,7 +298,7 @@ function potentiallySatisfiesWhenInspected(
   if (!target.exact && !potentiallySupportsResize(request, source, format, target, limits))
     return undefined;
   return potentiallyMatchesSharedSelectors(request, source, reference, format)
-    ? { exact: target.exact }
+    ? { exact: target.exact, format }
     : undefined;
 }
 
@@ -348,22 +348,115 @@ function usesDefaultSupplementaryPreserve(request: RenditionRequest, reference: 
 const isMissingInspection = (inspection: SourceInspection | undefined): boolean =>
   inspection !== undefined && inspection.facts === null && inspection.status !== 'inspected';
 
+interface BlockerContext {
+  readonly inspections: Readonly<Record<string, SourceInspection>>;
+  readonly request: RenditionRequest;
+  readonly reference: AcceptedSource;
+  readonly refInspection: SourceInspection | undefined;
+  readonly refSup: SupplementaryFacts | null;
+  readonly needsRef: boolean;
+  readonly limits: RenditionLimits;
+}
+
+type PreserveCompatibilityCheck = (
+  ctx: BlockerContext,
+  source: AcceptedSource,
+  sourceSup: SupplementaryFacts | null,
+  potential: { readonly exact: boolean; readonly format: Format }
+) => boolean;
+
+const refPreserveKnownChecks: readonly ((ctx: BlockerContext) => boolean)[] = [
+  ({ request, refSup }) => request.gamut !== 'preserve' || refSup?.gamut != null,
+  ({ request, refSup }) => request.depth !== 'preserve' || singleBits(refSup) !== undefined,
+  ({ request, reference, refSup }) =>
+    request.range !== 'preserve' || resolvedRange(reference.facts, refSup) !== undefined,
+  ({ request, reference, refSup }) =>
+    request.transparency !== 'preserve' || effectiveAlpha(reference.facts, refSup) !== null,
+];
+
+function formatAllowsDepth(format: Format, bits: number, exact: boolean) {
+  if (format === 'webp') return bits === 8;
+  if (format === 'jpg' && bits === 16) return false;
+  return exact || bits === 8 || (format === 'png' && bits === 16);
+}
+
+function depthPreserveCompatible(
+  refBits: number | undefined,
+  srcBits: number | undefined,
+  potential: { readonly exact: boolean; readonly format: Format }
+) {
+  if (refBits === undefined) return true;
+  if (srcBits !== undefined && srcBits !== refBits) return false;
+  return formatAllowsDepth(potential.format, refBits, potential.exact);
+}
+
+const knownPreserveChecks: readonly PreserveCompatibilityCheck[] = [
+  ({ request, reference, refSup }, source, sourceSup) => {
+    if (request.transparency !== 'preserve') return true;
+    const srcAlpha = effectiveAlpha(source.facts, sourceSup);
+    const refAlpha = effectiveAlpha(reference.facts, refSup);
+    return srcAlpha === null || refAlpha === null || alphaPreserved(srcAlpha, refAlpha);
+  },
+  ({ request, reference, refSup }, source, sourceSup) => {
+    if (request.range !== 'preserve') return true;
+    const srcRange = resolvedRange(source.facts, sourceSup);
+    const refRange = resolvedRange(reference.facts, refSup);
+    return srcRange === undefined || refRange === undefined || srcRange === refRange;
+  },
+  ({ request, refSup }, _source, sourceSup) =>
+    request.gamut !== 'preserve' ||
+    sourceSup?.gamut == null ||
+    refSup?.gamut == null ||
+    sourceSup.gamut === refSup.gamut,
+  ({ request, refSup }, _source, sourceSup, potential) =>
+    request.depth !== 'preserve' ||
+    depthPreserveCompatible(singleBits(refSup), singleBits(sourceSup), potential),
+];
+
+function nonDefaultPreservePossible(
+  ctx: BlockerContext,
+  source: AcceptedSource,
+  sourceSup: SupplementaryFacts | null,
+  potential: { readonly exact: boolean; readonly format: Format }
+) {
+  if (
+    ctx.refInspection?.status === 'inspected' &&
+    !refPreserveKnownChecks.every((check) => check(ctx))
+  )
+    return false;
+  return knownPreserveChecks.every((check) => check(ctx, source, sourceSup, potential));
+}
+
+function missingSourceBlocker(
+  source: AcceptedSource,
+  inspection: SourceInspection,
+  ctx: BlockerContext
+) {
+  const terminalRef =
+    source !== ctx.reference && ctx.needsRef && ctx.refInspection?.status !== 'pending';
+  return terminalRef ? ctx.refInspection : inspection;
+}
+
 function blockerForSource(
   source: AcceptedSource,
-  inspections: Readonly<Record<string, SourceInspection>>,
-  request: RenditionRequest,
-  reference: AcceptedSource,
-  refInspection: SourceInspection | undefined,
-  needsRef: boolean,
-  limits: RenditionLimits
+  ctx: BlockerContext
 ): SourceInspection | undefined {
-  const potential = potentiallySatisfiesWhenInspected(request, source, reference, limits);
+  const potential = potentiallySatisfiesWhenInspected(
+    ctx.request,
+    source,
+    ctx.reference,
+    ctx.limits
+  );
   if (!potential) return undefined;
-  const inspection = inspections[source.sourceId];
-  if (inspection && isMissingInspection(inspection)) return inspection;
-  if (source === reference || !needsRef || !refInspection) return undefined;
-  return inspectedSourceCanMatchWithRef(request, source, inspection?.facts ?? null, potential.exact)
-    ? refInspection
+  const inspection = ctx.inspections[source.sourceId];
+  const sourceSup = inspection?.facts ?? null;
+  if (source !== ctx.reference && !nonDefaultPreservePossible(ctx, source, sourceSup, potential))
+    return undefined;
+  if (inspection && isMissingInspection(inspection))
+    return missingSourceBlocker(source, inspection, ctx);
+  if (source === ctx.reference || !ctx.needsRef || !ctx.refInspection) return undefined;
+  return inspectedSourceCanMatchWithRef(ctx.request, source, sourceSup, potential.exact)
+    ? ctx.refInspection
     : undefined;
 }
 
@@ -376,21 +469,21 @@ function collectInspectionBlockers(
   const inspections = state.inspections;
   if (!inspections) return [];
   const refInspection = inspections[reference.sourceId];
-  const needsRef =
-    refInspection !== undefined &&
-    isMissingInspection(refInspection) &&
-    usesDefaultSupplementaryPreserve(request, reference);
+  const ctx: BlockerContext = {
+    inspections,
+    request,
+    reference,
+    refInspection,
+    refSup: refInspection?.facts ?? null,
+    needsRef:
+      refInspection !== undefined &&
+      isMissingInspection(refInspection) &&
+      usesDefaultSupplementaryPreserve(request, reference),
+    limits,
+  };
   const blockers: SourceInspection[] = [];
   for (const source of state.sources) {
-    const blocker = blockerForSource(
-      source,
-      inspections,
-      request,
-      reference,
-      refInspection,
-      needsRef,
-      limits
-    );
+    const blocker = blockerForSource(source, ctx);
     if (blocker) blockers.push(blocker);
   }
   return blockers;

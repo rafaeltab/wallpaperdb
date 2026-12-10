@@ -5,7 +5,7 @@ Scope: backend driving adapters, driven adapters, external input/output translat
 ## Boundary translation
 
 - Translate incoming external contracts before they cross a driving port and translate outgoing local concepts after they cross a driven port.
-- Treat external input as untrusted until an adapter parses and translates it into application-owned types. Adapters enforce structural contracts. Type or non-null assertions must not bypass validation.
+- Treat external input as untrusted until an adapter parses and translates it into application-owned types; adapters enforce structural contracts rather than bypassing validation with casts. Unchecked `as <Type>` assertions and non-null assertions (`!`) in production code are mechanically rejected during `make lint` by [no-type-assertion.ts](../../packages/biome-test-rules/src/no-type-assertion.ts) and Biome's `noNonNullAssertion` in [biome.json](../../biome.json).
 - Translate validation failures into declared outcomes or typed errors before crossing ports; underlying library errors may be retained only as opaque diagnostic causes. Translate vendor failures into application-owned typed errors according to the [outcome and failure policy](application-and-domain.md#outcomes-and-failures).
 - Integrate Promise- or callback-based libraries into Effect. Adapters implement the [application-owned port contract](application-and-domain.md#ports-and-transactions).
 
@@ -22,7 +22,7 @@ For broker consumers, also follow [distributed contracts and delivery reliabilit
 
 ## Public HTTP APIs
 
-- REST error bodies and HTTP transport error bodies outside GraphQL responses use RFC 9457 Problem Details with a correct status code and an explicit, stable problem-type URI; `about:blank` is prohibited. WallpaperDB-specific types use `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`, whether or not the documentation file exists yet.
+- REST error bodies and HTTP transport error bodies outside GraphQL responses use RFC 9457 Problem Details with a correct status code and an explicit, stable problem-type URI (`about:blank` is mechanically rejected during `make lint` by [no-about-blank-problem-type.ts](../../packages/biome-test-rules/src/no-about-blank-problem-type.ts)). WallpaperDB-specific types use `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`, whether or not the documentation file exists yet.
 - Translate application outcomes into safe client-relevant details. Unexpected defects use an explicit generic-server problem type and never expose stack traces, vendor failures, secrets, or implementation details.
 - GraphQL request and execution errors retain GraphQL's standard response format, including syntax and validation failures returned with an HTTP error status. Preserve the required `errors` and applicable `data` entries, put application-specific error metadata in `extensions`, and apply the same safe-detail and information-disclosure rules.
 - HTTP and GraphQL schemas are adapter contracts distinct from application and domain types. While WallpaperDB has no production or external consumers, breaking changes may update a contract and all of its usages, tests, and generated schemas together; do not introduce versioning until consumers require independent migration.

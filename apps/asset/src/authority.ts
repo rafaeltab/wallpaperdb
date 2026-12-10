@@ -126,7 +126,6 @@ const schema = z
         maxWidth: z.number().int().min(1).max(20000).optional(),
         maxHeight: z.number().int().min(1).max(20000).optional(),
         maxPixels: z.number().int().min(1).max(100000000).optional(),
-        maxGifPixels: z.number().int().min(1).max(100000000).optional(),
       })
       .strict()
       .default(initialRenditionLimits)

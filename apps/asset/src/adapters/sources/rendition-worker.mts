@@ -101,7 +101,8 @@ function encodeFormat(transformer: sharp.Sharp) {
     case 'webp':
       return transformer.webp({ quality: 90 });
     case 'avif':
-      return transformer.avif({ quality: 60 });
+      // Higher efforts took over 20 s for smooth 8K content in the rendition measurement.
+      return transformer.avif({ quality: 60, effort: 1 });
     case 'gif':
       // gifsave makes alpha binary: below 50 percent is transparent, otherwise opaque.
       return transformer.gif();

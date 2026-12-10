@@ -4481,19 +4481,6 @@ describe('Sources.deliver', capabilityTests, () => {
       });
     });
 
-    it('excludes GIF targets beyond the measured GIF pixel limit', async () => {
-      const big = [jpeg('d', 7680, 4320)];
-      expect(await job(big, { d: sdr() }, { w: '3840', format: 'gif' })).toMatchObject({
-        format: 'gif',
-        width: 3840,
-        height: 2160,
-      });
-      expect(await job(big, { d: sdr() }, { w: '3842', format: 'gif' })).toBe('unsupported');
-      expect(await job(big, { d: sdr() }, { w: '3842', format: 'webp' })).toMatchObject({
-        format: 'webp',
-      });
-    });
-
     it('waits for a pending Default that could convert to the requested format', async () => {
       const h = harness(
         asset([jpeg('d')], 'd', {

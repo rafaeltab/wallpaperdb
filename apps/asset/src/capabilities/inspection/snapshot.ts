@@ -1,5 +1,4 @@
 import {
-  formatRenditionLimits,
   initialRenditionLimits,
   qualifiedOutputs,
   renditionSelectors,
@@ -66,9 +65,6 @@ function compareRows(a: Row, b: Row) {
   return 0;
 }
 
-type Limits = Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels' | 'maxGifPixels'>;
-type LimitsEntry = CapabilitySnapshot['limits'][number];
-
 /** Original-only rows keep a Source's own facts. A Source with complete static SDR facts
  * instead contributes every jointly qualified conversion output, its own facts included. */
 function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts | null): Row[] {
@@ -86,25 +82,12 @@ function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts 
   }));
 }
 
-function limitsIndexer(limits: Limits) {
-  const entries: LimitsEntry[] = [];
-  const indexFor = (format: CapabilityFormat) => {
-    const entry = { ...formatRenditionLimits(limits, format), fits: [...renditionSelectors.fit] };
-    const key = JSON.stringify(entry);
-    const existing = entries.findIndex((candidate) => JSON.stringify(candidate) === key);
-    if (existing >= 0) return existing;
-    entries.push(entry);
-    return entries.length - 1;
-  };
-  return { entries, indexFor };
-}
-
 /** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for resizing and the qualified
- * format, gamut, depth and transparency conversions under the declared per-format limits;
+ * format, gamut, depth and transparency conversions under the declared limits;
  * incomplete, pending or animated Sources remain original-only. */
 export function capabilitySnapshot(
   asset: InspectedAsset,
-  limits: Limits = initialRenditionLimits
+  limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels'> = initialRenditionLimits
 ): CapabilitySnapshot {
   const sizes = new Map<string, { width: number; height: number }>();
   for (const { facts } of asset.sources)
@@ -123,21 +106,27 @@ export function capabilitySnapshot(
       rows.set(key, entry);
     }
   const sorted = [...rows.values()].sort((a, b) => compareRows(a.row, b.row));
-  const indexer = limitsIndexer(limits);
-  const limitIndexes = sorted.map(({ row }) =>
-    row.kind === 'qualified' ? indexer.indexFor(row.format) : null
-  );
+  const anyQualified = sorted.some(({ row }) => row.kind === 'qualified');
   return {
     assetId: asset.assetId,
     revision: asset.deliveryRevision,
     terminal: false,
     nativeCoverage,
-    limits: indexer.entries,
-    capabilities: sorted.map(({ row, natives }, index) => ({
+    limits: anyQualified
+      ? [
+          {
+            maxWidth: limits.maxWidth,
+            maxHeight: limits.maxHeight,
+            maxPixels: limits.maxPixels,
+            fits: [...renditionSelectors.fit],
+          },
+        ]
+      : [],
+    capabilities: sorted.map(({ row, natives }) => ({
       ...row,
       coverage: [...natives].sort(compare).map((nativeIndex) => ({
         nativeIndex,
-        limitsIndex: limitIndexes[index] ?? null,
+        limitsIndex: row.kind === 'qualified' ? 0 : null,
       })),
     })),
   };

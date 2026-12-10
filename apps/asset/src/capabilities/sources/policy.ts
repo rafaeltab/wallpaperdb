@@ -2,8 +2,6 @@ export interface RenditionLimits {
   readonly maxWidth: number;
   readonly maxHeight: number;
   readonly maxPixels: number;
-  /** GIF palette quantization is single-threaded and slower than other encoders. */
-  readonly maxGifPixels: number;
   readonly maxOutputBytes: number;
   readonly timeoutMs: number;
 }
@@ -34,28 +32,14 @@ export const initialRenditionLimits: RenditionLimits = {
   maxWidth: 7680,
   maxHeight: 7680,
   maxPixels: 33177600,
-  maxGifPixels: 8294400,
   maxOutputBytes: 67108864,
   timeoutMs: 30000,
 };
-/** The output dimension bounds of one encoder; GIF has its own measured pixel bound. */
-export function formatRenditionLimits(
-  limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels' | 'maxGifPixels'>,
-  format: string
-): { readonly maxWidth: number; readonly maxHeight: number; readonly maxPixels: number } {
-  return {
-    maxWidth: limits.maxWidth,
-    maxHeight: limits.maxHeight,
-    maxPixels:
-      format === 'gif' ? Math.min(limits.maxPixels, limits.maxGifPixels) : limits.maxPixels,
-  };
-}
 export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): RenditionLimits {
   return {
     maxWidth: input.maxWidth ?? initialRenditionLimits.maxWidth,
     maxHeight: input.maxHeight ?? initialRenditionLimits.maxHeight,
     maxPixels: input.maxPixels ?? initialRenditionLimits.maxPixels,
-    maxGifPixels: input.maxGifPixels ?? initialRenditionLimits.maxGifPixels,
     maxOutputBytes: input.maxOutputBytes ?? initialRenditionLimits.maxOutputBytes,
     timeoutMs: input.timeoutMs ?? initialRenditionLimits.timeoutMs,
   };

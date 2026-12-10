@@ -63,7 +63,6 @@ export {
   type QualifiedOutput,
 } from './rendition-qualification.js';
 export {
-  formatRenditionLimits,
   initialRenditionLimits,
   initialSourcePolicies,
   resolveRenditionLimits,

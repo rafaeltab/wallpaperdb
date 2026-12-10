@@ -14,8 +14,6 @@ import { ProfileBiography } from './profile-biography';
 import { ProfileOverview } from './profile-overview';
 import { ProfilePicture } from './profile-picture';
 
-export { ProfileOverview } from './profile-overview';
-
 interface PublicProfilePageProps {
   profile: Profile;
 }
@@ -49,7 +47,7 @@ export function PublicProfilePage({ profile }: PublicProfilePageProps) {
   );
 }
 
-export function ProfileWallpapers({ profileId }: { profileId: string }) {
+function ProfileWallpapers({ profileId }: { profileId: string }) {
   const {
     data,
     isLoading,

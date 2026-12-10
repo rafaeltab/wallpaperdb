@@ -39,7 +39,7 @@ export function generateSkeletonItems(count: number, startIndex = 0): GridItem[]
  * Aspect ratio thresholds for determining item spans.
  * These can be adjusted based on visual preferences.
  */
-export const ASPECT_RATIO_THRESHOLDS = {
+const ASPECT_RATIO_THRESHOLDS = {
   /** Aspect ratio above which an image is considered ultrawide (e.g., 21:9 = 2.33) */
   ULTRAWIDE: 2.0,
   /** Aspect ratio below which an image is considered portrait (e.g., 9:16 = 0.5625) */
@@ -89,7 +89,7 @@ export function getExpandedSpan(baseSpan: ItemSpan): ItemSpan {
  * Convert a Wallpaper from the GraphQL API to a GridItem.
  * Uses the first variant for dimensions and URL.
  */
-export function wallpaperToGridItem(wallpaper: Wallpaper): GridItem | null {
+function wallpaperToGridItem(wallpaper: Wallpaper): GridItem | null {
   const variant = wallpaper.variants[0];
   if (!variant) {
     return null;
@@ -135,7 +135,7 @@ export interface ExpansionConfig {
  * Provides balanced growth for all aspect ratios.
  * Images are also capped at their native resolution to prevent upscaling.
  */
-export const DEFAULT_EXPANSION_CONFIG: ExpansionConfig = {
+const DEFAULT_EXPANSION_CONFIG: ExpansionConfig = {
   areaMultiplier: 4.0,
   maxWidthFraction: 0.95,
   maxHeightFraction: 0.85,
@@ -156,7 +156,7 @@ export const DEFAULT_EXPANSION_CONFIG: ExpansionConfig = {
  * @param maxHeight - Maximum allowed height
  * @param areaMultiplier - Target area increase (e.g., 2.25 for 2.25x area)
  */
-export function calculateExpandedDimensions(
+function calculateExpandedDimensions(
   baseWidth: number,
   baseHeight: number,
   aspectRatio: number,

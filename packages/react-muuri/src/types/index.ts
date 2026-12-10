@@ -19,9 +19,6 @@ export type MuuriInstance = Grid;
 /** Re-export Muuri Item as MuuriItem for backwards compatibility */
 export type MuuriItem = Item;
 
-/** Re-export Muuri GridOptions as MuuriOptions for backwards compatibility */
-export type MuuriOptions = GridOptions;
-
 /** Re-export Muuri GridEvents as MuuriEvents for backwards compatibility */
 export type MuuriEvents = GridEvents;
 

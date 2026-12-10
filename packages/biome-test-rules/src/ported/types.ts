@@ -1,9 +1,5 @@
 // Adapted from @vitest/eslint-plugin 1.6.27, commit aad57d121647efe764463c37414a8cd67ec9cf92.
 // MIT; see ../../UPSTREAM-LICENSE.txt. Biome supplies syntax/scope and diagnostics.
-export const UtilName = {
-	vi: "vi",
-	vitest: "vitest",
-};
 export const DescribeAlias = {
 	describe: "describe",
 	fdescribe: "fdescribe",
@@ -40,9 +36,4 @@ export const ModifierName = {
 	guards: "guards",
 	instance: "instance",
 	items: "items",
-};
-export const EqualityMatcher = {
-	toBe: "toBe",
-	toEqual: "toEqual",
-	toStrictEqual: "toStrictEqual",
 };

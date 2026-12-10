@@ -431,7 +431,7 @@ function parseCallByType(
 
 const joinChains = (a: SyntaxNode[] | null, b: SyntaxNode[] | null) =>
 	a && b ? [...a, ...b] : null;
-export function getNodeChain(node: SyntaxNode): SyntaxNode[] | null {
+function getNodeChain(node: SyntaxNode): SyntaxNode[] | null {
 	if (isSupportedAccessor(node)) return [node];
 	switch (node.type) {
 		case AST_NODE_TYPES.TaggedTemplateExpression:

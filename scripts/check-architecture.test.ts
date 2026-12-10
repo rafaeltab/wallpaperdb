@@ -92,16 +92,28 @@ test(
 			},
 		);
 		project.source(
+			"capabilities/ingestion/contract.ts",
+			"export type UploadInput = string;\n",
+		);
+		project.source(
 			"capabilities/ingestion/private.ts",
-			"export const normalize = (value: string) => value.trim();\n",
+			"export const normalize = (value: string) => value.trim();\nexport const upload = normalize;\n",
 		);
 		project.source(
 			"capabilities/ingestion/index.ts",
-			"import { normalize } from './private.js';\nexport const upload = normalize;\n",
+			"export type { UploadInput } from './contract.js';\nexport { upload } from './private.js';\n",
+		);
+		project.source(
+			"capabilities/admission/contract.ts",
+			"export type AdmissionInput = string;\n",
+		);
+		project.source(
+			"capabilities/admission/private.ts",
+			"import { upload } from '../ingestion/index.js';\nexport const admit = upload;\n",
 		);
 		project.source(
 			"capabilities/admission/index.ts",
-			"import { upload } from '../ingestion/index.js';\nexport const admit = upload;\n",
+			"export type { AdmissionInput } from './contract.js';\nexport { admit } from './private.js';\n",
 		);
 		project.source(
 			"adapters/events/index.ts",
@@ -113,13 +125,13 @@ test(
 		);
 		expect(project.run().status).toBe(0);
 		project.source(
-			"capabilities/admission/index.ts",
+			"capabilities/admission/private.ts",
 			"import { normalize } from '../ingestion/private.js';\nexport const admit = normalize;\n",
 		);
 		const rejected = project.run();
 		expect(rejected.status).toBe(1);
 		expect(rejected.stderr).toMatch(
-			/admission\/index\.ts:1: import capabilities\/ingestion through its index\.ts entry point/,
+			/admission\/private\.ts:1: import capabilities\/ingestion through its index\.ts entry point/,
 		);
 	},
 );
@@ -464,16 +476,28 @@ function validGraph(
 	project: Pick<ReturnType<typeof fixture>, "write" | "source">,
 ) {
 	project.source(
+		"capabilities/catalogue/contract.ts",
+		"export type SearchQuery = string;\n",
+	);
+	project.source(
 		"capabilities/catalogue/private.ts",
-		"export const normalize = (value: string) => value.toLowerCase();\n",
+		"export const normalize = (value: string) => value.toLowerCase();\nexport const search = (value: string) => normalize(value);\n",
 	);
 	project.source(
 		"capabilities/catalogue/index.ts",
-		"import { normalize } from './private.js';\nexport const search = (value: string) => normalize(value);\n",
+		"export type { SearchQuery } from './contract.js';\nexport { search } from './private.js';\n",
+	);
+	project.source(
+		"capabilities/projection/contract.ts",
+		"export type ProjectionInput = string;\n",
+	);
+	project.source(
+		"capabilities/projection/private.ts",
+		"import { search } from '../catalogue/index.js';\nexport const project = (value: string) => search(value);\n",
 	);
 	project.source(
 		"capabilities/projection/index.ts",
-		"import { search } from '../catalogue/index.js';\nexport const project = (value: string) => search(value);\n",
+		"export type { ProjectionInput } from './contract.js';\nexport { project } from './private.js';\n",
 	);
 	project.source(
 		"adapters/search/index.ts",
@@ -495,12 +519,16 @@ test(
 	(t) => {
 		const project = fixture(t, {}, { publicModules: [] });
 		project.source(
+			"capabilities/ingestion/contract.ts",
+			"export type UploadInput = string;\n",
+		);
+		project.source(
 			"capabilities/ingestion/index.ts",
-			"import { normalize } from './private.js';\nexport const upload = normalize;\n",
+			"export type { UploadInput } from './contract.js';\nexport { upload } from './private.js';\n",
 		);
 		project.source(
 			"capabilities/ingestion/private.ts",
-			"export const normalize = (value: string) => value.trim();\n",
+			"export const normalize = (value: string) => value.trim();\nexport const upload = normalize;\n",
 		);
 		expect(project.run().status).toBe(0);
 		project.source(
@@ -653,6 +681,143 @@ test(
 		expect(result.stderr).toMatch(
 			/capability entry point must declare the contract, not implement behavior/,
 		);
+	},
+);
+
+test(
+	"architecture enforces capability public contract placement in contract modules while allowing public layers and private errors in implementation files",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		project.source(
+			"capabilities/catalogue/contract.ts",
+			[
+				"import { Context, Data } from 'effect';",
+				"export interface CataloguePort { readonly find: (id: string) => string; }",
+				"export const Catalogue = Context.Service<CataloguePort>('wallpaperdb.example.Catalogue');",
+				"export class CatalogueUnavailable extends Data.TaggedError('CatalogueUnavailable')<{ readonly cause: unknown }> {}",
+			].join("\n"),
+		);
+		project.source(
+			"capabilities/catalogue/contract/query.ts",
+			"export type CatalogueQuery = { readonly text: string };\n",
+		);
+		project.source(
+			"capabilities/catalogue/implementation.ts",
+			[
+				"import { Data, Layer } from 'effect';",
+				"import { Catalogue } from './contract.js';",
+				"class InternalParsingError extends Data.TaggedError('InternalParsingError')<{ readonly message: string }> {}",
+				"export const catalogueLayer = Layer.succeed(Catalogue, { find: (id) => id });",
+				"export function normalizeQuery(text: string) { if (!text) throw new InternalParsingError({ message: 'empty' }); return text.trim(); }",
+			].join("\n"),
+		);
+		project.source(
+			"capabilities/catalogue/index.ts",
+			[
+				"export { Catalogue, CatalogueUnavailable, type CataloguePort } from './contract.js';",
+				"export type { CatalogueQuery } from './contract/query.js';",
+				"export { catalogueLayer, normalizeQuery } from './implementation.js';",
+			].join("\n"),
+		);
+		const valid = project.run();
+		expect(valid.status, valid.stderr).toBe(0);
+
+		// Defect 1: inline contract declarations in index.ts
+		project.source(
+			"capabilities/catalogue/index.ts",
+			[
+				"import { Context, Data } from 'effect';",
+				"export interface InlinePort { readonly ok: boolean }",
+				"export const InlineKey = Context.Service<InlinePort>('wallpaperdb.example.Inline');",
+				"export class InlineError extends Data.TaggedError('InlineError')<{}> {}",
+			].join("\n"),
+		);
+		const inlineDeclared = project.run();
+		expect(inlineDeclared.status).toBe(1);
+		expect(inlineDeclared.stderr).toMatch(
+			/capabilities\/catalogue\/index\.ts:2:.*contract\.ts/,
+		);
+		expect(inlineDeclared.stderr).toMatch(
+			/capabilities\/catalogue\/index\.ts:3:.*contract\.ts/,
+		);
+		expect(inlineDeclared.stderr).toMatch(
+			/capabilities\/catalogue\/index\.ts:4:.*contract\.ts/,
+		);
+
+		// Defect 2: type-only wildcard export in index.ts
+		project.source(
+			"capabilities/catalogue/index.ts",
+			"export type * from './contract.js';\n",
+		);
+		const wildcardType = project.run();
+		expect(wildcardType.status).toBe(1);
+		expect(wildcardType.stderr).toMatch(
+			/capability entry point must use explicit named exports/,
+		);
+
+		// Defect 3: public contract declarations mixed into implementation.ts and re-exported by index.ts
+		project.source(
+			"capabilities/catalogue/implementation.ts",
+			[
+				"import { Context, Data } from 'effect';",
+				"export interface MisplacedPort { readonly ok: boolean }",
+				"export type MisplacedQuery = string;",
+				"export const MisplacedKey = Context.Service<MisplacedPort>('wallpaperdb.example.Misplaced');",
+				"export class MisplacedError extends Data.TaggedError('MisplacedError')<{}> {}",
+			].join("\n"),
+		);
+		project.source(
+			"capabilities/catalogue/index.ts",
+			[
+				"export { MisplacedKey, MisplacedError, type MisplacedPort } from './implementation.js';",
+				"export type { MisplacedQuery } from './implementation.js';",
+			].join("\n"),
+		);
+		const misplaced = project.run();
+		expect(misplaced.status).toBe(1);
+		expect(misplaced.stderr).toMatch(/MisplacedKey.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/MisplacedError.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/MisplacedPort.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/MisplacedQuery.*contract\.ts/);
+
+		// Defect 4: contract.ts importing from an implementation file inside the same capability
+		project.source(
+			"capabilities/catalogue/implementation.ts",
+			"export interface Hidden { readonly value: string }\n",
+		);
+		project.source(
+			"capabilities/catalogue/contract.ts",
+			"import type { Hidden } from './implementation.js';\nexport type Leaked = Hidden;\n",
+		);
+		project.source(
+			"capabilities/catalogue/index.ts",
+			"export type { Leaked } from './contract.js';\n",
+		);
+		const leaked = project.run();
+		expect(leaked.status).toBe(1);
+		expect(leaked.stderr).toMatch(
+			/capabilities\/catalogue\/contract\.ts:1:.*contract module must not depend on implementation/,
+		);
+
+		// Defect 5: capability missing contract.ts altogether
+		fs.rmSync(
+			path.join(
+				project.root,
+				"apps/example/src/capabilities/catalogue/contract.ts",
+			),
+		);
+		project.source(
+			"capabilities/catalogue/index.ts",
+			"export { normalizeQuery } from './implementation.js';\n",
+		);
+		project.source(
+			"capabilities/catalogue/implementation.ts",
+			"export function normalizeQuery(text: string) { return text.trim(); }\n",
+		);
+		const missingContract = project.run();
+		expect(missingContract.status).toBe(1);
+		expect(missingContract.stderr).toMatch(/catalogue.*contract\.ts/);
 	},
 );
 
@@ -820,13 +985,29 @@ test(
 			catalogue: ["@wallpaperdb/profile-markdown"],
 		});
 		project.source(
-			"capabilities/catalogue/index.ts",
+			"capabilities/catalogue/contract.ts",
+			"export type MarkdownInput = string;\n",
+		);
+		project.source(
+			"capabilities/catalogue/private.ts",
 			"import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';\nexport const validate = validateProfileMarkdown;\n",
+		);
+		project.source(
+			"capabilities/catalogue/index.ts",
+			"export type { MarkdownInput } from './contract.js';\nexport { validate } from './private.js';\n",
 		);
 		expect(project.run().status).toBe(0);
 		project.source(
-			"capabilities/projection/index.ts",
+			"capabilities/projection/contract.ts",
+			"export type ProjectionInput = string;\n",
+		);
+		project.source(
+			"capabilities/projection/private.ts",
 			"import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';\nexport const validate = validateProfileMarkdown;\n",
+		);
+		project.source(
+			"capabilities/projection/index.ts",
+			"export type { ProjectionInput } from './contract.js';\nexport { validate } from './private.js';\n",
 		);
 		const result = project.run();
 		expect(result.status).toBe(1);

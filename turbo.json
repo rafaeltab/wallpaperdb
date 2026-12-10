@@ -65,6 +65,7 @@
                 "@wallpaperdb/wallpaper#coverage",
                 "@wallpaperdb/web#coverage",
                 "@wallpaperdb/web-e2e#coverage",
+                "@wallpaperdb/asset-core#coverage",
                 "@wallpaperdb/auth#coverage",
                 "@wallpaperdb/biome-test-rules#coverage",
                 "@wallpaperdb/config#coverage",

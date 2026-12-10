@@ -170,11 +170,21 @@ test(
 			].join("\n"),
 		);
 		fixture.write(
+			"apps/api/src/capabilities/sample/ns-helpers.ts",
+			[
+				"export const activeInNamespace = 'ok';",
+				"export type ActiveNamespaceType = string;",
+				"",
+			].join("\n"),
+		);
+		fixture.write(
 			"apps/api/src/index.mts",
 			[
 				'import { buildRecord, type SampleRecord } from "./capabilities/sample/index.js";',
+				'import * as nsHelpers from "./capabilities/sample/ns-helpers.js";',
 				'const record: SampleRecord = buildRecord("1", "ready");',
-				"console.log(record.detail.label);",
+				"const tag: nsHelpers.ActiveNamespaceType = nsHelpers.activeInNamespace;",
+				"console.log(record.detail.label, tag);",
 				"",
 			].join("\n"),
 		);
@@ -255,19 +265,10 @@ test(
 		fixture.write(
 			"apps/api/src/capabilities/sample/ns-helpers.ts",
 			[
-				"export const usedInNamespace = 'ok';",
+				"export const activeInNamespace = 'ok';",
+				"export type ActiveNamespaceType = string;",
 				"export const unusedInNamespace = 'dead';",
 				"export type UnusedNamespaceType = number;",
-				"",
-			].join("\n"),
-		);
-		fixture.write(
-			"apps/api/src/index.mts",
-			[
-				'import { buildRecord, type SampleRecord } from "./capabilities/sample/index.js";',
-				'import * as nsHelpers from "./capabilities/sample/ns-helpers.js";',
-				'const record: SampleRecord = buildRecord("1", "ready");',
-				"console.log(record.detail.label, nsHelpers.usedInNamespace);",
 				"",
 			].join("\n"),
 		);
@@ -325,6 +326,8 @@ test(
 		expect(diagnostics).toContain("UnusedContractType");
 		expect(diagnostics).toContain("unusedInNamespace");
 		expect(diagnostics).toContain("UnusedNamespaceType");
+		expect(diagnostics).not.toContain("activeInNamespace");
+		expect(diagnostics).not.toContain("ActiveNamespaceType");
 	},
 );
 

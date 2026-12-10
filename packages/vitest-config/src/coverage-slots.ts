@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TestProject } from "vitest/node";
 
+export type DockerSlotMode = "none" | "integration" | "always";
+
 interface SlotLease {
 	release(): void;
 }
@@ -44,6 +46,22 @@ function isUnitOnlyRun(project: TestProject): boolean {
 		tagsFilter.length > 0 &&
 		tagsFilter.every((tag) => tag === "boundary/unit")
 	);
+}
+
+function isUnitOnlyArgv(argv: readonly string[] = process.argv): boolean {
+	const filters: string[] = [];
+	for (let index = 0; index < argv.length; index++) {
+		const arg = argv[index];
+		if (arg === "--tags-filter" || arg === "--tagsFilter") {
+			const next = argv[index + 1];
+			if (next) filters.push(next);
+		} else if (arg.startsWith("--tags-filter=")) {
+			filters.push(arg.slice("--tags-filter=".length));
+		} else if (arg.startsWith("--tagsFilter=")) {
+			filters.push(arg.slice("--tagsFilter=".length));
+		}
+	}
+	return filters.length > 0 && filters.every((tag) => tag === "boundary/unit");
 }
 
 function workspacePoolName(cwd: string): string {
@@ -176,15 +194,24 @@ async function acquireSlots(
 	}
 }
 
-/** Acquires workspace and suite slots before Vite starts caches or browser servers. */
-export async function acquireWorkspaceSlot(): Promise<void> {
+/**
+ * Acquires coverage slots before Vite starts caches or browser servers.
+ * Chromium browser suites also take the docker slot so Linux Docker veth/bridge
+ * interface events cannot abort in-flight browser fetches with ERR_NETWORK_CHANGED.
+ */
+export async function acquirePreViteSlots(
+	dockerMode: DockerSlotMode = "none",
+): Promise<void> {
 	const slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
 	if (!slotDir) return;
 	const state = getProcessState();
 	if (isInheritedSlot(state)) return;
+	const needsDocker =
+		dockerMode === "always" ||
+		(dockerMode === "integration" && !isUnitOnlyArgv());
 	if (!state.activeLeasePromise) {
 		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED = "1";
-		state.activeLeasePromise = acquireSlots(slotDir, false);
+		state.activeLeasePromise = acquireSlots(slotDir, needsDocker);
 	}
 	try {
 		await state.activeLeasePromise;
@@ -198,14 +225,16 @@ export async function acquireWorkspaceSlot(): Promise<void> {
 
 export async function setupCoverageSlots(
 	project: TestProject,
-	requiresDocker: boolean,
+	dockerMode: DockerSlotMode,
 ): Promise<(() => Promise<void>) | undefined> {
 	const slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
 	if (!slotDir) return undefined;
 	const state = getProcessState();
 	if (isInheritedSlot(state)) return undefined;
 
-	const needsDocker = requiresDocker && !isUnitOnlyRun(project);
+	const needsDocker =
+		dockerMode === "always" ||
+		(dockerMode === "integration" && !isUnitOnlyRun(project));
 	state.activeRefs++;
 	if (!state.activeLeasePromise) {
 		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED = "1";

@@ -35,6 +35,9 @@ const suiteSetupPath = fileURLToPath(
 const dockerSetupPath = fileURLToPath(
 	new URL("../src/coverage-docker-slots-setup.js", import.meta.url),
 );
+const browserSetupPath = fileURLToPath(
+	new URL("../src/coverage-browser-slots-setup.js", import.meta.url),
+);
 
 function withSlotDirEnv<T>(value: string | undefined, run: () => T): T {
 	const previous = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
@@ -92,12 +95,22 @@ function spawnNodeModule(
 	script: string,
 	cwd: string,
 	env: NodeJS.ProcessEnv,
+	extraArgs: string[] = [],
 ): Promise<{ status: number | null; stderr: string }> {
-	const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-		cwd,
-		env,
-		stdio: ["ignore", "ignore", "pipe"],
-	});
+	const child = spawn(
+		process.execPath,
+		[
+			"--input-type=module",
+			"-e",
+			script,
+			...(extraArgs.length > 0 ? ["--", ...extraArgs] : []),
+		],
+		{
+			cwd,
+			env,
+			stdio: ["ignore", "ignore", "pipe"],
+		},
+	);
 
 	let stderr = "";
 	let exited = false;
@@ -147,11 +160,12 @@ function spawnSlotHolder(
 	options: {
 		slotDir: string;
 		cwd: string;
-		docker: boolean;
+		dockerMode: "none" | "integration" | "always";
 		tagsFilter?: string[];
+		extraArgs?: string[];
 		dockerSlots?: number;
 		suiteSlots?: number;
-		preAcquireWorkspace?: boolean;
+		preAcquire?: boolean;
 		markerDir: string;
 		name: string;
 	},
@@ -162,17 +176,17 @@ function spawnSlotHolder(
 	const script = `
 		import { existsSync, writeFileSync } from "node:fs";
 		import { setTimeout as delay } from "node:timers/promises";
-		import { acquireWorkspaceSlot, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
+		import { acquirePreViteSlots, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
 
 		const project = {
 			config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} },
 			vitest: { config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} } },
 		};
-		if (${JSON.stringify(Boolean(options.preAcquireWorkspace))}) {
-			await acquireWorkspaceSlot();
+		if (${JSON.stringify(Boolean(options.preAcquire))}) {
+			await acquirePreViteSlots(${JSON.stringify(options.dockerMode)});
 			writeFileSync(${JSON.stringify(preReadyPath)}, String(process.pid));
 		}
-		const teardown = await setupCoverageSlots(project, ${JSON.stringify(options.docker)});
+		const teardown = await setupCoverageSlots(project, ${JSON.stringify(options.dockerMode)});
 		writeFileSync(${JSON.stringify(readyPath)}, String(process.pid));
 		while (!existsSync(${JSON.stringify(releasePath)})) {
 			await delay(20);
@@ -180,7 +194,13 @@ function spawnSlotHolder(
 		if (teardown) await teardown();
 	`;
 
-	const done = spawnNodeModule(t, script, options.cwd, slotEnv(options));
+	const done = spawnNodeModule(
+		t,
+		script,
+		options.cwd,
+		slotEnv(options),
+		options.extraArgs,
+	);
 	return {
 		preReadyPath,
 		readyPath,
@@ -202,7 +222,7 @@ describe("coverage slot configuration wiring", detail, () => {
 		});
 	});
 
-	it("prepends docker globalSetup on root and projects without adding the pre-Vite workspace plugin", () => {
+	it("prepends docker globalSetup on root and projects and wires enforce-pre coverage slot plugin", () => {
 		withSlotDirEnv("/tmp/slot-config-test", () => {
 			const dockerConfig = defineNativeConfig(
 				{
@@ -235,11 +255,22 @@ describe("coverage slot configuration wiring", detail, () => {
 				"./dist/compiled/test/search-global-setup.js",
 			]);
 			expect(instProject.test?.globalSetup).toBeUndefined();
-			expect(dockerConfig.plugins).toBeUndefined();
+			const plugin = (
+				dockerConfig.plugins as Array<{
+					name?: string;
+					enforce?: string;
+					config?: () => Promise<void>;
+				}>
+			)[0];
+			expect(plugin).toMatchObject({
+				name: "wallpaperdb-coverage-slots",
+				enforce: "pre",
+			});
+			expect(typeof plugin.config).toBe("function");
 		});
 	});
 
-	it("wires suite globalSetup and enforce-pre workspace plugin for non-docker native configs", () => {
+	it("wires suite globalSetup and enforce-pre coverage slot plugin for non-docker native configs", () => {
 		withSlotDirEnv("/tmp/slot-config-test", () => {
 			const nonDockerNative = defineNativeConfig({ test: { name: "factory" } });
 			expect(nonDockerNative.test?.globalSetup).toEqual([suiteSetupPath]);
@@ -251,14 +282,14 @@ describe("coverage slot configuration wiring", detail, () => {
 				}>
 			)[0];
 			expect(plugin).toMatchObject({
-				name: "wallpaperdb-workspace-slot",
+				name: "wallpaperdb-coverage-slots",
 				enforce: "pre",
 			});
 			expect(typeof plugin.config).toBe("function");
 		});
 	});
 
-	it("wires suite globalSetup and enforce-pre workspace plugin for web configs", () => {
+	it("wires suite globalSetup and enforce-pre coverage slot plugin for web configs", () => {
 		withSlotDirEnv("/tmp/slot-config-test", () => {
 			const webConfig = defineWebConfig({ test: { name: "web" } }) as {
 				test?: { globalSetup?: string[] };
@@ -266,13 +297,13 @@ describe("coverage slot configuration wiring", detail, () => {
 			};
 			expect(webConfig.test?.globalSetup).toEqual([suiteSetupPath]);
 			expect(webConfig.plugins?.[0]).toMatchObject({
-				name: "wallpaperdb-workspace-slot",
+				name: "wallpaperdb-coverage-slots",
 				enforce: "pre",
 			});
 		});
 	});
 
-	it("wires suite globalSetup and enforce-pre workspace plugin for browser configs", () => {
+	it("wires browser globalSetup and enforce-pre coverage slot plugin for browser configs", () => {
 		withSlotDirEnv("/tmp/slot-config-test", () => {
 			const browserConfig = defineBrowserConfig({
 				test: { browser: { enabled: true } },
@@ -280,9 +311,9 @@ describe("coverage slot configuration wiring", detail, () => {
 				test?: { globalSetup?: string[] };
 				plugins?: Array<{ name?: string; enforce?: string }>;
 			};
-			expect(browserConfig.test?.globalSetup).toEqual([suiteSetupPath]);
+			expect(browserConfig.test?.globalSetup).toEqual([browserSetupPath]);
 			expect(browserConfig.plugins?.[0]).toMatchObject({
-				name: "wallpaperdb-workspace-slot",
+				name: "wallpaperdb-coverage-slots",
 				enforce: "pre",
 			});
 		});
@@ -290,22 +321,24 @@ describe("coverage slot configuration wiring", detail, () => {
 });
 
 describe("coverage slot flock coordination", detail, () => {
-	it("serializes docker integration runs while allowing unit-only runs to bypass the docker slot", async (t) => {
+	it("serializes docker integration and browser runs while allowing docker-mode unit runs to bypass the docker slot", async (t) => {
 		const root = createTempDir(t, "wallpaperdb-slots-docker-");
 		const slotDir = join(root, "slots");
 		const markers = join(root, "markers");
 		const wsA = join(root, "ws-a");
 		const wsB = join(root, "ws-b");
 		const wsC = join(root, "ws-c");
-		for (const dir of [slotDir, markers, wsA, wsB, wsC]) {
+		const wsD = join(root, "ws-d");
+		for (const dir of [slotDir, markers, wsA, wsB, wsC, wsD]) {
 			mkdirSync(dir, { recursive: true });
 		}
 
 		const first = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsA,
-			docker: true,
+			dockerMode: "integration",
 			tagsFilter: ["boundary/integration"],
+			preAcquire: true,
 			dockerSlots: 1,
 			suiteSlots: 3,
 			markerDir: markers,
@@ -316,19 +349,35 @@ describe("coverage slot flock coordination", detail, () => {
 		const second = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsB,
-			docker: true,
+			dockerMode: "integration",
 			tagsFilter: ["boundary/integration"],
+			preAcquire: true,
 			dockerSlots: 1,
 			suiteSlots: 3,
 			markerDir: markers,
 			name: "docker-2",
 		});
 
+		const browserUnit = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsD,
+			dockerMode: "always",
+			tagsFilter: ["boundary/unit"],
+			extraArgs: ["--tags-filter=boundary/unit"],
+			preAcquire: true,
+			dockerSlots: 1,
+			suiteSlots: 3,
+			markerDir: markers,
+			name: "browser-unit",
+		});
+
 		const unitBypass = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsC,
-			docker: true,
+			dockerMode: "integration",
 			tagsFilter: ["boundary/unit"],
+			extraArgs: ["--tags-filter=boundary/unit"],
+			preAcquire: true,
 			dockerSlots: 1,
 			suiteSlots: 3,
 			markerDir: markers,
@@ -337,16 +386,33 @@ describe("coverage slot flock coordination", detail, () => {
 
 		await waitForFile(unitBypass.readyPath);
 		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
-		expect(existsSync(second.readyPath)).toBe(false);
+		expect(existsSync(second.preReadyPath)).toBe(false);
+		expect(existsSync(browserUnit.preReadyPath)).toBe(false);
 
 		first.release();
-		await waitForFile(second.readyPath);
+		await Promise.race([
+			waitForFile(second.readyPath),
+			waitForFile(browserUnit.readyPath),
+		]);
+		// Only one of second or browserUnit may hold the docker slot at a time.
+		const secondWon = existsSync(second.readyPath);
+		if (secondWon) {
+			expect(existsSync(browserUnit.preReadyPath)).toBe(false);
+			second.release();
+			await waitForFile(browserUnit.readyPath);
+			browserUnit.release();
+		} else {
+			expect(existsSync(second.preReadyPath)).toBe(false);
+			browserUnit.release();
+			await waitForFile(second.readyPath);
+			second.release();
+		}
 		unitBypass.release();
-		second.release();
 
 		const results = await Promise.all([
 			first.done,
 			second.done,
+			browserUnit.done,
 			unitBypass.done,
 		]);
 		for (const result of results) {
@@ -354,7 +420,7 @@ describe("coverage slot flock coordination", detail, () => {
 		}
 	});
 
-	it("acquires workspace and suite slots in acquireWorkspaceSlot before setupCoverageSlots and releases them on teardown", async (t) => {
+	it("acquires slots in acquirePreViteSlots before setupCoverageSlots and releases them on teardown", async (t) => {
 		const root = createTempDir(t, "wallpaperdb-slots-pre-vite-");
 		const slotDir = join(root, "slots");
 		const markers = join(root, "markers");
@@ -373,14 +439,14 @@ describe("coverage slot flock coordination", detail, () => {
 			`
 				import { existsSync, writeFileSync } from "node:fs";
 				import { setTimeout as delay } from "node:timers/promises";
-				import { acquireWorkspaceSlot, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
+				import { acquirePreViteSlots, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
 
-				await acquireWorkspaceSlot();
+				await acquirePreViteSlots("none");
 				writeFileSync(${JSON.stringify(firstPreReady)}, "acquired");
 				while (!existsSync(${JSON.stringify(firstProceedToSetup)})) {
 					await delay(20);
 				}
-				const teardown = await setupCoverageSlots({ config: {}, vitest: { config: {} } }, false);
+				const teardown = await setupCoverageSlots({ config: {}, vitest: { config: {} } }, "none");
 				writeFileSync(${JSON.stringify(firstReady)}, "setup");
 				while (!existsSync(${JSON.stringify(firstRelease)})) {
 					await delay(20);
@@ -398,18 +464,18 @@ describe("coverage slot flock coordination", detail, () => {
 		const sameWsWaiter = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsA,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 1,
-			preAcquireWorkspace: true,
+			preAcquire: true,
 			markerDir: markers,
 			name: "same-ws-waiter",
 		});
 		const otherWsSuiteWaiter = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsB,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 1,
-			preAcquireWorkspace: true,
+			preAcquire: true,
 			markerDir: markers,
 			name: "other-ws-suite-waiter",
 		});
@@ -447,9 +513,9 @@ describe("coverage slot flock coordination", detail, () => {
 		const first = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsA,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 3,
-			preAcquireWorkspace: true,
+			preAcquire: true,
 			markerDir: markers,
 			name: "ws-a-1",
 		});
@@ -458,18 +524,18 @@ describe("coverage slot flock coordination", detail, () => {
 		const sameWs = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsA,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 3,
-			preAcquireWorkspace: true,
+			preAcquire: true,
 			markerDir: markers,
 			name: "ws-a-2",
 		});
 		const otherWs = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsB,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 3,
-			preAcquireWorkspace: true,
+			preAcquire: true,
 			markerDir: markers,
 			name: "ws-b-1",
 		});
@@ -502,7 +568,7 @@ describe("coverage slot flock coordination", detail, () => {
 		const first = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsA,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 2,
 			markerDir: markers,
 			name: "suite-1",
@@ -520,16 +586,16 @@ describe("coverage slot flock coordination", detail, () => {
 			import { setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
 
 			const project = { config: {}, vitest: { config: {} } };
-			const teardown = await setupCoverageSlots(project, false);
+			const teardown = await setupCoverageSlots(project, "none");
 			writeFileSync(${JSON.stringify(parentReadyPath)}, process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED ?? "");
 			while (!existsSync(${JSON.stringify(runNestedPath)})) {
 				await delay(20);
 			}
 			const nestedScript = \`
 				import { writeFileSync } from "node:fs";
-				import { acquireWorkspaceSlot, setupCoverageSlots } from \${JSON.stringify(${JSON.stringify(coverageSlotsUrl)})};
-				await acquireWorkspaceSlot();
-				const nestedTeardown = await setupCoverageSlots({ config: {}, vitest: { config: {} } }, true);
+				import { acquirePreViteSlots, setupCoverageSlots } from \${JSON.stringify(${JSON.stringify(coverageSlotsUrl)})};
+				await acquirePreViteSlots("always");
+				const nestedTeardown = await setupCoverageSlots({ config: {}, vitest: { config: {} } }, "integration");
 				if (nestedTeardown !== undefined) process.exit(2);
 				writeFileSync(\${JSON.stringify(${JSON.stringify(nestedDonePath)})}, "ok");
 			\`;
@@ -560,7 +626,7 @@ describe("coverage slot flock coordination", detail, () => {
 		const third = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsC,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 2,
 			markerDir: markers,
 			name: "suite-3",
@@ -612,8 +678,8 @@ describe("coverage slot flock coordination", detail, () => {
 				vitest: { config: { tagsFilter: ["boundary/integration"] } },
 			};
 			const [teardown1, teardown2] = await Promise.all([
-				setupCoverageSlots(project, true),
-				setupCoverageSlots(project, true),
+				setupCoverageSlots(project, "integration"),
+				setupCoverageSlots(project, "integration"),
 			]);
 			await teardown1();
 			writeFileSync(${JSON.stringify(afterFirstTeardownPath)}, process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED ?? "");
@@ -637,7 +703,7 @@ describe("coverage slot flock coordination", detail, () => {
 		const waiter = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsB,
-			docker: true,
+			dockerMode: "integration",
 			tagsFilter: ["boundary/integration"],
 			dockerSlots: 1,
 			suiteSlots: 3,
@@ -647,7 +713,7 @@ describe("coverage slot flock coordination", detail, () => {
 		const nonBlockedPeer = spawnSlotHolder(t, {
 			slotDir,
 			cwd: wsC,
-			docker: false,
+			dockerMode: "none",
 			suiteSlots: 3,
 			markerDir: markers,
 			name: "peer",
@@ -692,7 +758,7 @@ describe("coverage slot flock coordination", detail, () => {
 			};
 			let failed = false;
 			try {
-				await setupCoverageSlots(project, true);
+				await setupCoverageSlots(project, "integration");
 			} catch {
 				failed = true;
 			}

@@ -4,7 +4,7 @@ import {
 	mergeConfig,
 	type ViteUserConfig,
 } from "vitest/config";
-import { acquireWorkspaceSlot } from "./coverage-slots.js";
+import { acquirePreViteSlots, type DockerSlotMode } from "./coverage-slots.js";
 import { defaults } from "./defaults.js";
 import { createTestingGlossaryTags, TestTagPolicy } from "./test-tags.js";
 import { VitestTestExecutions } from "./vitest-test-executions.js";
@@ -15,6 +15,20 @@ const suiteSlotSetup = fileURLToPath(
 const dockerSlotSetup = fileURLToPath(
 	new URL("./coverage-docker-slots-setup.js", import.meta.url),
 );
+const browserSlotSetup = fileURLToPath(
+	new URL("./coverage-browser-slots-setup.js", import.meta.url),
+);
+
+function slotSetupFile(dockerMode: DockerSlotMode): string {
+	switch (dockerMode) {
+		case "always":
+			return browserSlotSetup;
+		case "integration":
+			return dockerSlotSetup;
+		case "none":
+			return suiteSlotSetup;
+	}
+}
 
 function prependGlobalSetup(
 	existing: string | string[] | undefined,
@@ -29,13 +43,16 @@ function prependGlobalSetup(
 	return entries.includes(setupFile) ? entries : [setupFile, ...entries];
 }
 
-function withWorkspaceSlotPlugin<T extends ViteUserConfig>(config: T): T {
+function withPreViteSlotPlugin<T extends ViteUserConfig>(
+	config: T,
+	dockerMode: DockerSlotMode,
+): T {
 	if (!process.env.WALLPAPERDB_COVERAGE_SLOT_DIR) return config;
 	const plugin = {
-		name: "wallpaperdb-workspace-slot",
+		name: "wallpaperdb-coverage-slots",
 		enforce: "pre" as const,
 		async config() {
-			await acquireWorkspaceSlot();
+			await acquirePreViteSlots(dockerMode);
 		},
 	};
 	return {
@@ -46,10 +63,10 @@ function withWorkspaceSlotPlugin<T extends ViteUserConfig>(config: T): T {
 
 function withCoverageSlots<T extends ViteUserConfig>(
 	config: T,
-	docker: boolean,
+	dockerMode: DockerSlotMode,
 ): T {
 	if (!process.env.WALLPAPERDB_COVERAGE_SLOT_DIR) return config;
-	const setupFile = docker ? dockerSlotSetup : suiteSlotSetup;
+	const setupFile = slotSetupFile(dockerMode);
 	const projects = config.test?.projects?.map((project) => {
 		if (
 			!project ||
@@ -132,13 +149,12 @@ function withTestTags<T extends ViteUserConfig>(config: T): T {
 
 function finalizeConfig<T extends ViteUserConfig>(
 	config: T,
-	docker = false,
+	dockerMode: DockerSlotMode = "none",
 ): T {
-	const configured = withCoverageSlots(
-		withTestExecutions(withTestTags(config)),
-		docker,
+	return withPreViteSlotPlugin(
+		withCoverageSlots(withTestExecutions(withTestTags(config)), dockerMode),
+		dockerMode,
 	);
-	return docker ? configured : withWorkspaceSlotPlugin(configured);
 }
 
 interface NativeConfigOptions {
@@ -178,7 +194,7 @@ export function defineNativeConfig(
 			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
 		},
 	});
-	return finalizeConfig(native, docker);
+	return finalizeConfig(native, docker ? "integration" : "none");
 }
 
 interface BrowserTestConfig {
@@ -190,6 +206,7 @@ export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 		throw new Error("defineBrowserConfig requires a single browser project");
 	return finalizeConfig(
 		mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+		"always",
 	);
 }
 

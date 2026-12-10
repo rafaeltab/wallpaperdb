@@ -488,8 +488,12 @@ test(
 		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
 		expect(cached.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
 
-		// Ignored build output preserves //#lint:markdown cache.
+		// Ignored build, local worktree, and secret files preserve //#lint:markdown cache.
 		fixture.write("dist/artifact.js", "export const built = 1;\n");
+		fixture.write("packages/example/tsconfig.tsbuildinfo", "{}");
+		fixture.write("apps/asset/.authority.json", '{"secret":"ephemeral"}');
+		fixture.write(".worktree", "COMPOSE_PROJECT_NAME=local\n");
+		fixture.write("apps/example/.env", "SECRET=value\n");
 		const ignoredBuildEdit = runTurboLint();
 		expect(
 			ignoredBuildEdit.status,

@@ -1,7 +1,6 @@
 export { BoardCommands, BoardStore } from './contract.js';
-export type { BoardInput, BoardRecord, CommandRecord, RetryTarget } from './contract.js';
+export type { Board, BoardInput, BoardRecord, CommandRecord, RetryTarget } from './contract.js';
 export { makeBoard } from './implementation.js';
-export type { Board } from './implementation.js';
 export type {
   ActivityCategory,
   FactoryActivity,
@@ -64,7 +63,7 @@ export type {
   Version,
   WorkItem,
   WorkItemId,
-} from './model.js';
+} from './contract/model.js';
 
 export type { BoardPlan } from './contract.js';
 

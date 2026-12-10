@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import type { Unavailable } from '../job/index.js';
 import { comparisonChanged, type PublishedRebase } from '../rebase/index.js';
-import type { ActionRecord, CiFailureObservation, CiRepairAction } from './action-contract.js';
+import type { ActionRecord, CiFailureObservation, CiRepairAction } from './contract/actions.js';
 import { failAction, repairComparison } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import {

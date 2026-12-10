@@ -1,5 +1,12 @@
 import { type ProjectionContext, gh } from './context.js';
-import type { IssueId, ItemDetails, Job, PullRequest, StatusCode, WorkItem } from './model.js';
+import type {
+  IssueId,
+  ItemDetails,
+  Job,
+  PullRequest,
+  StatusCode,
+  WorkItem,
+} from './contract/model.js';
 import { attention, factoryStatus, providerStatus } from './status.js';
 import { entity, issueId, pullId, unknown } from './values.js';
 import { currentQuestion } from './jobs.js';

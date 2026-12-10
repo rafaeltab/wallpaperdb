@@ -4,7 +4,7 @@ import type {
   ConcreteImplementationBase,
   ImplementationAction,
   ProposedAction,
-} from './action-contract.js';
+} from './contract/actions.js';
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable } from '../job/index.js';
 import type { PublishedRebase } from '../rebase/index.js';

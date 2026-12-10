@@ -1,4 +1,4 @@
-import type { PublishedRebase, PublishedPull, RebaseProgress } from '../rebase/index.js';
+import type { PublishedRebase, PublishedPull, RebaseProgress } from '../../rebase/index.js';
 
 /** A concrete base is verified against the live comparison before admission. */
 export type ConcreteImplementationBase =

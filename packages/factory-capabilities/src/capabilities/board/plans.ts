@@ -1,6 +1,6 @@
 import type { Facts } from '../observe/index.js';
 import type { BoardPlan } from './contract.js';
-import type { PlanDetails, BoardSnapshot, PlanAttempt, Tables } from './model.js';
+import type { PlanDetails, BoardSnapshot, PlanAttempt, Tables } from './contract/model.js';
 import { entity, issueId, timestamp, unknown } from './values.js';
 import { coverageFor } from './coverage.js';
 import * as messages from './messages.js';

@@ -1,4 +1,4 @@
-import type { IssueSearch, BoardFailure, BoardSnapshot } from './model.js';
+import type { IssueSearch, BoardFailure, BoardSnapshot } from './contract/model.js';
 import { failure, version } from './values.js';
 import * as messages from './messages.js';
 

@@ -6,7 +6,7 @@ import {
   type PlanningNotice,
   PlanningSafety,
   PlanningSafetyStore,
-} from './safety-contract.js';
+} from './contract/safety.js';
 
 function appendDeadlineFailure(
   previous: PlanningNotice | null,

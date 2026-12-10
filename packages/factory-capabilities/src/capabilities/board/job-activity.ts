@@ -1,6 +1,6 @@
 import { type Control, type Delivery, executionInProgress, type Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
-import type { FactoryActivity } from './model.js';
+import type { FactoryActivity } from './contract/model.js';
 import { timestamp } from './values.js';
 import * as messages from './messages.js';
 

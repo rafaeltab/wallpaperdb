@@ -16,7 +16,7 @@ import type {
   PublishedActionResult,
   PullInput,
   RebaseAction,
-} from './action-contract.js';
+} from './contract/actions.js';
 import {
   changedRebase,
   includedIssues,

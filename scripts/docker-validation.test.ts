@@ -708,7 +708,10 @@ test(
 	async (t) => {
 		const f = fixture(t);
 		const record = join(f.root, "slot-dir.txt");
-		const envWithoutSlot = { ...f.env };
+		const envWithoutSlot: NodeJS.ProcessEnv = {
+			...f.env,
+			WALLPAPERDB_COVERAGE_SLOT_INHERITED: "1",
+		};
 		delete envWithoutSlot.WALLPAPERDB_COVERAGE_SLOT_DIR;
 		const run = spawnSync(
 			process.execPath,
@@ -719,7 +722,7 @@ test(
 				"--",
 				process.execPath,
 				"-e",
-				`const fs = require("node:fs"); const dir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR; if (!dir || !fs.existsSync(dir)) process.exit(2); fs.writeFileSync(${JSON.stringify(record)}, dir);`,
+				`const fs = require("node:fs"); const dir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR; if (!dir || !fs.existsSync(dir)) process.exit(2); if (process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED !== undefined) process.exit(3); fs.writeFileSync(${JSON.stringify(record)}, dir);`,
 			],
 			{ cwd: f.root, env: envWithoutSlot, encoding: "utf8" },
 		);

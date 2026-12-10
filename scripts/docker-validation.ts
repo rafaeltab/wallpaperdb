@@ -86,22 +86,24 @@ try {
 		});
 		lease = activeLease;
 		let slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
+		const childEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			WALLPAPERDB_DOCKER_LEASE_FD: "3",
+			WALLPAPERDB_DOCKER_LEASE_FILE: activeLease.file,
+		};
 		if (!slotDir) {
 			ownedSlotDir = mkdtempSync(join(tmpdir(), "wallpaperdb-slots-"));
 			slotDir = ownedSlotDir;
+			delete childEnv.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
 		}
+		childEnv.WALLPAPERDB_COVERAGE_SLOT_DIR = slotDir;
 		const start = Date.now();
 		const [command, ...commandArgs] = args.slice(separator + 1);
 		const result = await new Promise<number>((resolve, reject) => {
 			child = spawn(command, commandArgs, {
 				detached: true,
 				stdio: ["inherit", "inherit", "inherit", activeLease.descriptor],
-				env: {
-					...process.env,
-					WALLPAPERDB_DOCKER_LEASE_FD: "3",
-					WALLPAPERDB_DOCKER_LEASE_FILE: activeLease.file,
-					WALLPAPERDB_COVERAGE_SLOT_DIR: slotDir,
-				},
+				env: childEnv,
 			});
 			child.on("error", reject);
 			child.on("close", (status, signal) =>

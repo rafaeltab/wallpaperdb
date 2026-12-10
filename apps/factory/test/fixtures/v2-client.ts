@@ -3,6 +3,7 @@ import { expect, vi } from 'vitest';
 import type {
   FactoryV2Command,
   FactoryV2CommandReceipt,
+  FactoryV2Problem,
   FactoryV2Snapshot,
 } from '@wallpaperdb/factory-http-contract';
 
@@ -23,24 +24,34 @@ export function factoryClient(origin: string) {
     target?: string
   ): Promise<FactoryV2CommandReceipt> => {
     const commandId = randomUUID();
-    const action = await vi.waitFor(
-      async () => {
-        const snapshot = await board();
-        const available = Object.values(snapshot.entities.actions).find(
-          (entry) => entry.kind === kind && (target === undefined || entry.targetId === target)
-        );
-        if (available?.availability.state !== 'available') throw new Error(`${kind} unavailable`);
-        return { actionId: available.id, precondition: available.availability.precondition };
-      },
-      { timeout: 8000, interval: 30 }
-    );
-    const response = await fetch(`${origin}/api/v2/commands`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commandId, ...action, kind, payload }),
-    });
-    expect(response.status, await response.clone().text()).toBe(202);
-    return (await response.json()) as FactoryV2CommandReceipt;
+    const readyAction = () =>
+      vi.waitFor(
+        async () => {
+          const snapshot = await board();
+          const action = Object.values(snapshot.entities.actions).find(
+            (entry) => entry.kind === kind && (target === undefined || entry.targetId === target)
+          );
+          if (action?.availability.state !== 'available') throw new Error(`${kind} unavailable`);
+          return { actionId: action.id, precondition: action.availability.precondition };
+        },
+        { timeout: 8000, interval: 30 }
+      );
+    // Schedule saves still change the preconditions of other action kinds (#1152).
+    const refreshes = kind === 'start' ? 0 : 2;
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(`${origin}/api/v2/commands`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId, ...(await readyAction()), kind, payload }),
+      });
+      if (response.status === 412 && attempt < refreshes) {
+        const problem = (await response.json()) as FactoryV2Problem;
+        expect(problem).toMatchObject({ code: 'stale-action', retry: 'refresh', commandId });
+        continue;
+      }
+      expect(response.status, await response.clone().text()).toBe(202);
+      return (await response.json()) as FactoryV2CommandReceipt;
+    }
   };
   const receipt = async (commandId: string): Promise<FactoryV2CommandReceipt> => {
     const response = await fetch(`${origin}/api/v2/commands/${commandId}`);
@@ -64,16 +75,19 @@ export function factoryClient(origin: string) {
     start: (issue: number, context = '') =>
       submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`),
     /** Start and settle, retrying while an automatic planning cycle occupies the scheduler. */
-    startWhenFree: (issue: number, context = '') =>
-      vi.waitFor(
-        async () => {
-          const settled = await finish(
-            await submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`)
-          );
-          expect((settled.reasons ?? []).map(({ code }) => code)).not.toContain('occupied');
+    startWhenFree: async (issue: number, context = '') => {
+      const deadline = Date.now() + 15000;
+      for (;;) {
+        const settled = await finish(
+          await submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`)
+        );
+        const occupied = (settled.reasons ?? []).some(({ code }) => code === 'occupied');
+        if (!occupied || Date.now() >= deadline) {
+          expect(occupied, 'Start remained occupied').toBe(false);
           return settled;
-        },
-        { timeout: 15000, interval: 100 }
-      ),
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    },
   };
 }

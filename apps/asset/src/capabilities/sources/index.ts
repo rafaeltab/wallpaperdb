@@ -7,10 +7,7 @@ export {
   Sources,
   SourceAcceptanceOutbox,
   type SourceFacts,
-  type SourceOperation,
-  type CandidateIntent,
   type Candidate,
-  type AcceptedSource,
   type SourceState,
   type SourceConfirmation,
   type SourceOutcome,
@@ -18,13 +15,11 @@ export {
   type SourceStorePort,
   type SourceBytesPort,
   type MandatoryInspectionPort,
-  type SourceUpload,
   type SourcesPort,
   type SourcePublication,
   type SourceConfirmationAlert,
   type SourceAcceptanceOutboxPort,
   type SourcePolicy,
-  type SourceOperations,
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { initialSourcePolicies, resolveSourceOperations } from './policy.js';

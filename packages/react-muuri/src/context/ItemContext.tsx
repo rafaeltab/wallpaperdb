@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useMemo, type ReactNode, useState } from 'react';
+import { createContext, useMemo, type ReactNode } from 'react';
 import type { ItemContextValue, MuuriItem } from '../types/index.js';
 
 /**
@@ -28,37 +28,6 @@ export interface ItemProviderProps {
 export function ItemProvider({ itemKey, children }: ItemProviderProps) {
   // Item is null in the basic provider - actual item is set by MuuriItem component
   const item: MuuriItem | null = null;
-
-  const contextValue = useMemo<ItemContextValue>(
-    () => ({
-      item,
-      itemKey,
-    }),
-    [item, itemKey]
-  );
-
-  return <ItemContext.Provider value={contextValue}>{children}</ItemContext.Provider>;
-}
-
-/**
- * Internal interface for setting the item instance.
- * Used by MuuriItem to update the context with the Muuri item.
- */
-export interface ItemProviderInternalProps extends ItemProviderProps {
-  /** Called when the provider needs to set the item instance */
-  onItemRef?: (setItem: (item: MuuriItem | null) => void) => void;
-}
-
-/**
- * Internal provider that allows MuuriItem to set the item instance.
- */
-export function ItemProviderInternal({ itemKey, children, onItemRef }: ItemProviderInternalProps) {
-  const [item, setItem] = useState<MuuriItem | null>(null);
-
-  // Expose setItem to parent
-  useMemo(() => {
-    onItemRef?.(setItem);
-  }, [onItemRef]);
 
   const contextValue = useMemo<ItemContextValue>(
     () => ({

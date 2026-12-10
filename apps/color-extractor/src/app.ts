@@ -19,7 +19,7 @@ interface AppOptions {
   readonly otelHealthy?: boolean;
   readonly shutdownTimeoutMs?: number;
 }
-export function colorExtractorLayer(config: Config, options: AppOptions = {}) {
+function colorExtractorLayer(config: Config, options: AppOptions = {}) {
   const image = imageLayer({
     endpoint: config.s3Endpoint,
     region: config.s3Region,

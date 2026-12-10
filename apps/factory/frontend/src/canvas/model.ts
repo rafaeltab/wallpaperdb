@@ -4,13 +4,6 @@ export type IssueId = keyof Board['entities']['issues'];
 export type Issue = Board['entities']['issues'][IssueId];
 export type PullRequest =
   Board['entities']['pullRequests'][keyof Board['entities']['pullRequests']];
-export type Stage = WorkItem['section'];
-export const stages: { id: Stage; name: string }[] = [
-  { id: 'planned', name: 'Planned' },
-  { id: 'working', name: 'Working' },
-  { id: 'in-review', name: 'In review' },
-  { id: 'unclassified', name: 'Unclassified' },
-];
 export function subject(board: Board, item: WorkItem) {
   return item.subject.kind === 'issue'
     ? board.entities.issues[item.subject.issueId]

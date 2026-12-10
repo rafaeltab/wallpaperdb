@@ -365,6 +365,25 @@ test(
 	},
 );
 
+function expectNoGitIgnoredInputs(
+	inputs: Record<string, string>,
+	taskName: string,
+) {
+	const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
+		input: Object.keys(inputs).join("\n"),
+		encoding: "utf8",
+	});
+	expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
+	expect(
+		ignoredInputs.status,
+		`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
+	).toBe(1);
+	expect(
+		ignoredInputs.stdout.trim().split("\n").filter(Boolean),
+		`${taskName} inputs must exclude gitignored local, secret, and build files`,
+	).toEqual([]);
+}
+
 test(
 	"root lint plans Markdown link checking with maintained doc, lockfile, and checker inputs",
 	serviceCompositionTests,
@@ -395,19 +414,40 @@ test(
 				`${input} must invalidate //#lint:markdown`,
 			).toBeTruthy();
 		}
-		const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
-			input: Object.keys(markdownTask.inputs).join("\n"),
-			encoding: "utf8",
-		});
-		expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
-		expect(
-			ignoredInputs.status,
-			`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
-		).toBe(1);
-		expect(
-			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
-			"//#lint:markdown inputs must exclude gitignored local, secret, and build files",
-		).toEqual([]);
+		expectNoGitIgnoredInputs(markdownTask.inputs, "//#lint:markdown");
+	},
+);
+
+test(
+	"root lint plans dead-code checking with Vitest config build, Knip config, lockfile, and source inputs",
+	serviceCompositionTests,
+	() => {
+		expect(plannedTask("lint", "root", "lint").dependencies).toContain(
+			"//#lint:dead-code",
+		);
+		const deadCodeTask = plannedTask("lint", "root", "lint:dead-code");
+		expect(deadCodeTask.command).toBe(
+			"knip --no-progress --treat-config-hints-as-errors",
+		);
+		expect(deadCodeTask.dependencies).toContain(
+			"@wallpaperdb/vitest-config#build",
+		);
+		for (const input of [
+			"knip.json",
+			"package.json",
+			"pnpm-lock.yaml",
+			"pnpm-workspace.yaml",
+			"apps/asset/src/index.mts",
+			"apps/web/src/routes/index.tsx",
+			"packages/core/src/index.ts",
+			"scripts/check-markdown-links.ts",
+		]) {
+			expect(
+				Object.hasOwn(deadCodeTask.inputs, input),
+				`${input} must invalidate //#lint:dead-code`,
+			).toBeTruthy();
+		}
+		expectNoGitIgnoredInputs(deadCodeTask.inputs, "//#lint:dead-code");
 	},
 );
 

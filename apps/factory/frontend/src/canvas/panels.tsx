@@ -83,7 +83,7 @@ export function Panel({
     </dialog>
   );
 }
-export function ActionButton({
+function ActionButton({
   action,
   busy,
   label,

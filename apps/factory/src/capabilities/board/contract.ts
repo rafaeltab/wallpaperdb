@@ -13,10 +13,6 @@ import type {
   ItemDetails,
   PlanDetails,
 } from './contract/model.js';
-export interface BoardInput {
-  schedule: ScheduleSnapshot;
-  plan?: PlanningAttempt;
-}
 export interface BoardRecord {
   /** Recovery authority committed with the exact displayed failed attempts. */
   retryTargets?: Readonly<Record<string, RetryTarget>>;

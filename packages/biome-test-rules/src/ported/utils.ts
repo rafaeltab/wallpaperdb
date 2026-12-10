@@ -29,7 +29,7 @@ export const AST_NODE_TYPES = {
 	TSTypeAssertion: "TSTypeAssertion",
 };
 export const createEslintRule = <R extends AdaptedRule>(rule: R): R => rule;
-export const joinNames = (a: string | null, b: string | null): string | null =>
+const joinNames = (a: string | null, b: string | null): string | null =>
 	a && b ? `${a}.${b}` : null;
 export const isFunction = (node: SyntaxNode) =>
 	node.type === AST_NODE_TYPES.FunctionExpression ||
@@ -89,7 +89,7 @@ const isStringLiteral = (node: SyntaxNode, value?: string) =>
 /**
  * Checks if the given `node` is a {@link StringNode}.
  */
-export const isStringNode = (node: SyntaxNode, specifics?: string) =>
+const isStringNode = (node: SyntaxNode, specifics?: string) =>
 	isStringLiteral(node, specifics) || isTemplateLiteral(node, specifics);
 /**
  * Gets the value of the given `AccessorNode`,

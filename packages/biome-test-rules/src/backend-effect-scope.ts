@@ -1,7 +1,6 @@
 export {
 	identifierExpressionName,
 	memberTargetAndProperty,
-	staticMemberPropertyName,
 	unquoteStringToken,
 	unwrapExpression,
 } from "./ast-helpers.ts";

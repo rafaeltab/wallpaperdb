@@ -1,12 +1,9 @@
 export type {
   AssetReference,
-  FileMetadata,
   Reservation,
   UploadedEvent,
-  UploadedWallpaper,
   UploadInput,
   UploadOutcome,
-  UploadReceipt,
   UploadRecord,
   ValidationLimits,
   ValidationRejection,
@@ -20,4 +17,4 @@ export {
   IngestionUnavailable,
   UploadEvents,
 } from './contract.js';
-export { ingestionLayer, validationLimits } from './implementation.js';
+export { ingestionLayer } from './implementation.js';

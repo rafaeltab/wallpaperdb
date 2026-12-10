@@ -146,4 +146,3 @@ export function t3Runtime(config: {
     },
   };
 }
-export type T3Runtime = ReturnType<typeof t3Runtime>;

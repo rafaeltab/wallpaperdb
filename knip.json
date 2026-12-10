@@ -1,0 +1,137 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"include": ["nsExports", "nsTypes"],
+	"rules": {
+		"files": "error",
+		"exports": "error",
+		"types": "error",
+		"nsExports": "error",
+		"nsTypes": "error",
+		"duplicates": "error",
+		"dependencies": "off",
+		"devDependencies": "off",
+		"optionalPeerDependencies": "off",
+		"unlisted": "off",
+		"binaries": "off",
+		"unresolved": "off",
+		"enumMembers": "off",
+		"catalog": "off"
+	},
+	"ignoreExportsUsedInFile": {
+		"interface": true,
+		"type": true
+	},
+	"ignore": [
+		".agents/**",
+		"test/fixtures/crap/**",
+		"packages/vitest-config/test/fixtures/**"
+	],
+	"ignoreWorkspaces": [
+		"packages/istanbul-lib-coverage",
+		"packages/crap-typescript-core"
+	],
+	"workspaces": {
+		"apps/asset": {
+			"entry": [
+				"test/**/*.test.ts",
+				"test/fixtures/attachment-server.ts",
+				"test/fixtures/broker-selection.ts"
+			]
+		},
+		"apps/color-extractor": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"apps/factory": {
+			"entry": [
+				"frontend/src/main.tsx",
+				"test/**/*.test.ts",
+				"frontend/test/**/*.test.{ts,tsx}",
+				"frontend/test/dependency-link-worker.setup.ts",
+				"test/fixtures/persistent-protocol-server.ts",
+				"test/fixtures/sqlite-process.ts",
+				"test/fixtures/startup-lifetime.ts"
+			]
+		},
+		"apps/gateway": {
+			"entry": [
+				"test/**/*.test.ts",
+				"src/**/*.test.ts",
+				"test/search-global-setup.ts"
+			]
+		},
+		"apps/ingestor": {
+			"entry": ["test/**/*.test.ts", "test/fixtures/telemetry-outage.ts"]
+		},
+		"apps/tags": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"apps/user": {
+			"entry": ["test/**/*.test.ts", "test/fixtures/telemetry-privacy.ts"]
+		},
+		"apps/variant-generator": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"apps/wallpaper": {
+			"entry": [
+				"test/**/*.test.ts",
+				"test/fixtures/ownership-publication-server.ts"
+			]
+		},
+		"apps/web": {
+			"entry": ["src/routes/**/*.{ts,tsx}"]
+		},
+		"apps/web-e2e": {
+			"entry": ["specs/base-user.setup.ts"]
+		},
+		"packages/auth": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/biome-test-rules": {
+			"entry": [
+				"src/correctness.ts",
+				"src/native-vitest-config.ts",
+				"src/coverage-branches.ts",
+				"src/no-type-assertion.ts",
+				"src/no-effect-runtime-execution.ts",
+				"src/require-effect-log-error-cause.ts",
+				"src/no-plain-error.ts",
+				"src/no-about-blank-problem-type.ts",
+				"src/no-test-set-timeout.ts",
+				"test/biome-boundary.ts"
+			]
+		},
+		"packages/core": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/coverage-tools": {
+			"entry": ["src/coverage.mts", "src/crap.mts"]
+		},
+		"packages/events": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/profile-markdown": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/react-muuri": {
+			"entry": ["test/**/*.test.{ts,tsx}"]
+		},
+		"packages/test-utils": {
+			"entry": ["tests/**/*.test.ts"]
+		},
+		"packages/testcontainers": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/url-ipv4-resolver": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"scripts": {
+			"entry": [
+				"coverage-summary.ts",
+				"docker-config.ts",
+				"local-e2e.ts",
+				"teardown-worktree.ts",
+				"toolchain.ts"
+			]
+		}
+	}
+}

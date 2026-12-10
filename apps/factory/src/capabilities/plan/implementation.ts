@@ -177,7 +177,7 @@ function repeated(issue: number, proposal: Proposal) {
     proposal.deferred.some((i) => i.issue === issue)
   );
 }
-export function validate(
+function validate(
   proposal: Proposal,
   input: PlanningInput,
   implementations: readonly ImplementationAction[] = []
@@ -516,7 +516,7 @@ export const PlanLive = Layer.effect(
   })
 );
 
-export function comparable(input: PlanningInput) {
+function comparable(input: PlanningInput) {
   const normalize = (job: PlanningInput['job']) =>
     job.kind === 'job' ? { ...job, elapsedMs: 0 } : job;
   return {

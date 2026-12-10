@@ -21,7 +21,7 @@ export type McpAuthenticationHealth = { state: 'ok' } | { state: 'failing'; sinc
 
 export class MissingMcpAuthorization extends Error {}
 /** Session issuing is unavailable; this does not prove that access was denied. */
-export class McpCredentialUnavailable extends Error {}
+class McpCredentialUnavailable extends Error {}
 
 function healthTracker(now: () => number) {
   let failingSince: number | undefined;

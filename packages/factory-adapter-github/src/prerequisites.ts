@@ -60,8 +60,8 @@ const pr = z.object({
   mergeable: z.string(),
   statusCheckRollup: checkRollup,
 });
-/** Acceptance and independent review are asserted by the owning completed job or
- * operator configuration. Revalidate their exact PR, CI and linear ancestry here. */
+/** Acceptance and independent review are asserted by the owning completed job.
+ * Revalidate their exact PR, CI and linear ancestry here. */
 interface Readiness {
   blockersReady: boolean;
   /** Verified required code exists, but no single publication or the pin contains it. */

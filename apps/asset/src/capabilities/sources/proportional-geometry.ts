@@ -27,6 +27,13 @@ export const mimeTypeByFormat: Readonly<Record<Format, string>> = {
 export const alphaFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'avif', 'gif']);
 export const animatedFormats: ReadonlySet<Format> = new Set(['webp', 'avif', 'gif']);
 export const resizeFormats: ReadonlySet<Format> = new Set(['jpg', 'png', 'webp']);
+export const nonGainMapFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'gif']);
+
+export function exactFormatAllowsDepth(format: Format, depth: SourceDepth) {
+  if (depth.kind !== 'single') return !nonGainMapFormats.has(format);
+  if (format === 'webp' || format === 'gif') return depth.bits === 8;
+  return !(format === 'jpg' && depth.bits === 16);
+}
 
 export const animated = (facts: SourceFacts) => (facts.animation?.frames ?? 1) > 1;
 export const intakeRange = (facts: SourceFacts) =>

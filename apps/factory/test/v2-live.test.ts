@@ -10,7 +10,7 @@ import {
   type CommandRecord,
 } from '@wallpaperdb/factory-capabilities/board';
 import { Time, Unavailable } from '@wallpaperdb/factory-capabilities/job';
-import type { ScheduleSnapshot } from '@wallpaperdb/factory-capabilities/observe';
+import type { IssueObservation, ScheduleSnapshot } from '@wallpaperdb/factory-capabilities/observe';
 import {
   AttemptStore,
   IPlanner,
@@ -2445,8 +2445,8 @@ const startInput = async (
   generation: number,
   overrides: {
     state?: Partial<ScheduleSnapshot['state']>;
-    issue?: Partial<import('../src/capabilities/observe/index.js').IssueObservation>;
-    other?: Partial<import('../src/capabilities/observe/index.js').IssueObservation>;
+    issue?: Partial<IssueObservation>;
+    other?: Partial<IssueObservation>;
   } = {}
 ): Promise<ScheduleSnapshot> => {
   const { issueObservation } = await import('@wallpaperdb/factory-test-fixtures');
@@ -2530,7 +2530,7 @@ it.each([
   },
   { scenario: 'paused', state: { paused: true } },
 ])(
-  'refuses a refreshed Start as unavailable once the issue is $scenario',
+  'refuses a Start as unavailable once the issue is $scenario',
   capabilityTests,
   async ({ state }) => {
     const board = await boardCapability({

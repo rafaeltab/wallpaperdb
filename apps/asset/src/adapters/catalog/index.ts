@@ -5,7 +5,7 @@ import {
   resolveProfilePictureAsset,
   type AssetReference,
   type AssetLocation as StoredLocation,
-} from '@wallpaperdb/core/assets';
+} from '@wallpaperdb/asset-core/assets';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { and, asc, eq, gte, lt, sql } from 'drizzle-orm';

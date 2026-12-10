@@ -2,7 +2,7 @@ import {
   quarantineRecordMatches,
   planQuarantine,
   quarantineIdentity,
-} from '@wallpaperdb/core/quarantine';
+} from '@wallpaperdb/asset-core/quarantine';
 import type { ProjectionInput } from '../../capabilities/catalog/index.js';
 import { inputAttributes } from './telemetry.js';
 import { createHash, randomUUID } from 'node:crypto';

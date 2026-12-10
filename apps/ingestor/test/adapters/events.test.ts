@@ -1,6 +1,6 @@
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import { WallpaperUploadedEventSchema } from '@wallpaperdb/events/schemas';
-import { resolveOriginalAsset } from '@wallpaperdb/core/assets';
+import { resolveOriginalAsset } from '@wallpaperdb/asset-core/assets';
 import { context, propagation, trace } from '@opentelemetry/api';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { Effect, ManagedRuntime } from 'effect';

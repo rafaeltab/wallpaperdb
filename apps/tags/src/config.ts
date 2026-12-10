@@ -1,4 +1,4 @@
-import { NatsConfigSchema, OtelConfigSchema, ServerConfigSchema } from '@wallpaperdb/core/config';
+import { NatsConfigSchema, OtelConfigSchema, ServerConfigSchema } from '@wallpaperdb/config';
 import { z } from 'zod';
 
 function serverUrl(protocols: readonly string[]) {

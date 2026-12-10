@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { Context, Effect, Layer, Semaphore } from 'effect';
-import { resolveOriginalAsset } from '@wallpaperdb/core/assets';
+import { resolveOriginalAsset } from '@wallpaperdb/asset-core/assets';
 import { decodePixels } from './process.js';
 import {
   ExtractionUnavailable,

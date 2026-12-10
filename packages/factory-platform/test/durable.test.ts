@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
 import {
   acquireCycle,
+  childEnvironment,
   command,
   durabilitySettings,
   initializeNamespace,
@@ -380,17 +381,38 @@ it(
         async () => process.execPath,
         [
           '-e',
-          'let data = ""; process.stdin.on("data", c => data += c); process.stdin.on("end", () => console.log(process.env.TEST_VAR + ":" + data.trim()));',
+          'let data = ""; process.stdin.on("data", c => data += c); process.stdin.on("end", () => console.log(process.env.TEST_VAR + ":" + Boolean(process.env.PATH) + ":" + data.trim()));',
         ],
         dir,
         undefined,
         { TEST_VAR: 'hello' },
         'world'
       );
-      expect(out.trim()).toBe('hello:world');
+      expect(out.trim()).toBe('hello:true:world');
+
+      const inherited = await command(
+        process.execPath,
+        ['-e', 'console.log(Boolean(process.env.PATH))'],
+        dir
+      );
+      expect(inherited.trim()).toBe('true');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+);
+
+it(
+  'returns undefined when omitted and merges overrides with inherited process.env in childEnvironment',
+  functionalDetailTests,
+  () => {
+    expect(childEnvironment()).toBeUndefined();
+    const merged = childEnvironment({ FACTORY_CHILD_ENV_TEST: 'override' });
+    expect(merged).toMatchObject({
+      PATH: process.env.PATH,
+      FACTORY_CHILD_ENV_TEST: 'override',
+    });
+    expect(process.env.FACTORY_CHILD_ENV_TEST).toBeUndefined();
   }
 );
 

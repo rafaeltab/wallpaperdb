@@ -26,11 +26,12 @@ export interface SourceOperations {
   readonly readLifetimeMs: number;
   readonly reclamationTimeoutMs: number;
 }
-/** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize limits. */
+/** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize limits
+ * (scripts/measure-renditions.ts: 100 MP inputs to 8K/33.18 MP stayed under 3.8 s and 450 MiB RSS). */
 export const initialRenditionLimits: RenditionLimits = {
-  maxWidth: 20000,
-  maxHeight: 20000,
-  maxPixels: 100000000,
+  maxWidth: 7680,
+  maxHeight: 7680,
+  maxPixels: 33177600,
   maxOutputBytes: 67108864,
   timeoutMs: 30000,
 };

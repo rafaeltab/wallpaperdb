@@ -120,6 +120,7 @@ const schema = z
       .default({ timeoutMs: 30000 }),
     renditionProcessing: z
       .object({
+        // Confirmed 64 MiB cap and measured 8K/33.18 MP proportional SDR limits (README).
         maxOutputBytes: z.number().int().min(1).max(268435456).optional(),
         timeoutMs: z.number().int().min(1000).max(600000).optional(),
         maxWidth: z.number().int().min(1).max(20000).optional(),

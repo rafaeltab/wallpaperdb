@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { errorMessage } from "./lib/errors.ts";
 
 function command(program: string, args: readonly string[]) {
 	const result = spawnSync(program, args, { encoding: "utf8" });
@@ -98,7 +99,6 @@ try {
 		console.log(`${output}\n  ${executable}`);
 	}
 } catch (caught) {
-	const message = caught instanceof Error ? caught.message : String(caught);
-	console.error(`Toolchain check failed: ${message}`);
+	console.error(`Toolchain check failed: ${errorMessage(caught)}`);
 	process.exitCode = 1;
 }

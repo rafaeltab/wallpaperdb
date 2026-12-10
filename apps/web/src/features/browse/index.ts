@@ -8,7 +8,6 @@ export {
   getColorBadgeLabel,
   getFormatBadgeLabel,
   getAspectRatioBadgeLabel,
-  getFormatLabel,
   getAspectRatioLabel,
   getDeviceAspectRatioOptionLabel,
   resolveClosestAspectRatioPreset,
@@ -30,10 +29,8 @@ export {
   colorPreferenceAppearance,
   colorPreferenceKey,
   isDistributionPreference,
-  parseColorPreferences,
-  buildColorSort,
 } from './colors';
-export type { MatchPreference, ColorPreference } from './colors';
+export type { ColorPreference } from './colors';
 
 export {
   compositionLayout,

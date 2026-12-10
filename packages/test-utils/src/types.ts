@@ -48,7 +48,6 @@ export type JoinStrings<T extends readonly string[], Sep extends string = ', '> 
       ? `${Head}${Sep}${JoinStrings<Tail, Sep>}`
       : string;
 
-export type AnyConstructor = new (...args: any[]) => { prototype: never };
 export type Constructor<T> = new () => T;
 export type ReturnTypeOf<F> = F extends (...args: any[]) => infer R ? R : never;
 export type AsyncReturnTypeof<F> = F extends (...args: any[]) => Promise<infer R> ? R : never;

@@ -124,7 +124,7 @@ export function getAspectRatioBadgeLabel(
   return `Aspect ratio: ${getAspectRatioLabel(aspectRatio, deviceAspectRatioPreset)}`;
 }
 
-export function getFormatLabel(format: BrowseFormatValue): string {
+function getFormatLabel(format: BrowseFormatValue): string {
   return BROWSE_FORMAT_OPTIONS.find((option) => option.value === format)?.label ?? format;
 }
 

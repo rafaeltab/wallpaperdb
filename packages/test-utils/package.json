@@ -11,10 +11,6 @@
       "types": "./src/fixtures/index.ts",
       "import": "./dist/fixtures/index.js"
     },
-    "./helpers": {
-      "types": "./src/helpers/index.ts",
-      "import": "./dist/helpers/index.js"
-    },
     "./event-contracts": {
       "types": "./src/event-contracts/index.ts",
       "import": "./dist/event-contracts/index.js"

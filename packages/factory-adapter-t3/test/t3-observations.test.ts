@@ -953,6 +953,7 @@ it(
       checkpoints: trackedCheckpoints,
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('owner');

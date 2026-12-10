@@ -32,6 +32,8 @@ const CHECKED_TASKS = [
 	"test:unit",
 	"test:integration",
 	"coverage",
+	"crap",
+	"check-crap",
 ] as const;
 
 interface TurboDryTask {
@@ -41,13 +43,22 @@ interface TurboDryTask {
 	readonly directory: string;
 	readonly inputs: Record<string, string>;
 	readonly dependencies: readonly string[];
+	readonly resolvedTaskDefinition: {
+		readonly cache: boolean;
+	};
 }
 
 interface TurboDryRun {
+	readonly globalCacheInputs: {
+		readonly files: Record<string, string>;
+	};
 	readonly tasks: readonly TurboDryTask[];
 }
 
-function loadFactoryDryRun(): Map<string, TurboDryTask> {
+function loadFactoryDryRun(): {
+	readonly globalFiles: readonly string[];
+	readonly tasksById: Map<string, TurboDryTask>;
+} {
 	const turboBin = path.join(repository, "node_modules/.bin/turbo");
 	const args = [
 		"run",
@@ -62,10 +73,24 @@ function loadFactoryDryRun(): Map<string, TurboDryTask> {
 		timeout: 60_000,
 	});
 	const parsed = JSON.parse(stdout) as TurboDryRun;
-	return new Map(parsed.tasks.map((task) => [task.taskId, task]));
+	const globalFiles = Object.keys(parsed.globalCacheInputs.files).map((file) =>
+		path.posix.normalize(file),
+	);
+	return {
+		globalFiles,
+		tasksById: new Map(parsed.tasks.map((task) => [task.taskId, task])),
+	};
 }
 
-const tasksById = loadFactoryDryRun();
+const { globalFiles, tasksById } = loadFactoryDryRun();
+
+function requireTask(taskId: string): TurboDryTask {
+	const task = tasksById.get(taskId);
+	if (!task) {
+		throw new Error(`Missing Turbo task in dry-run plan: ${taskId}`);
+	}
+	return task;
+}
 
 function normalizedInputs(task: TurboDryTask): string[] {
 	const base = task.directory || ".";
@@ -75,14 +100,14 @@ function normalizedInputs(task: TurboDryTask): string[] {
 }
 
 function transitiveDependencies(taskId: string): Set<string> {
+	const root = requireTask(taskId);
 	const visited = new Set<string>();
-	const stack = [...(tasksById.get(taskId)?.dependencies ?? [])];
+	const stack = [...root.dependencies];
 	while (stack.length > 0) {
 		const current = stack.pop();
 		if (!current || visited.has(current)) continue;
 		visited.add(current);
-		const node = tasksById.get(current);
-		if (!node) continue;
+		const node = requireTask(current);
 		for (const dependency of node.dependencies) {
 			if (!visited.has(dependency)) stack.push(dependency);
 		}
@@ -91,10 +116,9 @@ function transitiveDependencies(taskId: string): Set<string> {
 }
 
 function transitiveInputs(taskId: string): string[] {
-	const collected = new Set<string>();
+	const collected = new Set<string>(globalFiles);
 	for (const id of [taskId, ...transitiveDependencies(taskId)]) {
-		const node = tasksById.get(id);
-		if (!node) continue;
+		const node = requireTask(id);
 		for (const input of normalizedInputs(node)) {
 			collected.add(input);
 		}
@@ -102,145 +126,122 @@ function transitiveInputs(taskId: string): string[] {
 	return [...collected];
 }
 
+function packageDirectoryPrefix(pkg: string): string {
+	return pkg === "@wallpaperdb/factory"
+		? "apps/factory/"
+		: `packages/${pkg.replace("@wallpaperdb/", "")}/`;
+}
+
 function packageTaskIds(pkg: string): string[] {
 	return CHECKED_TASKS.map((taskName) => `${pkg}#${taskName}`);
 }
 
+function expectIsolatedFrom(
+	isolatedPackages: readonly string[],
+	forbiddenPackages: readonly string[],
+	label: string,
+): void {
+	const forbiddenPrefixes = forbiddenPackages.map(packageDirectoryPrefix);
+	for (const pkg of isolatedPackages) {
+		for (const taskId of packageTaskIds(pkg)) {
+			const deps = [...transitiveDependencies(taskId)];
+			const leakedDeps = deps.filter((dep) =>
+				forbiddenPackages.some((forbidden) => dep.startsWith(`${forbidden}#`)),
+			);
+			expect(
+				leakedDeps,
+				`${taskId} must not depend transitively on ${label}`,
+			).toEqual([]);
+
+			const leakedInputs = transitiveInputs(taskId).filter((input) =>
+				forbiddenPrefixes.some((prefix) => input.startsWith(prefix)),
+			);
+			expect(
+				leakedInputs,
+				`${taskId} must not include ${label} files in transitive or global inputs`,
+			).toEqual([]);
+		}
+	}
+}
+
 describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
-	test("includes all Factory tasks and tracks representative source files in their owning build inputs", () => {
+	test("caches every Factory task, excludes Factory files from globalDependencies, and tracks owning source inputs", () => {
 		for (const pkg of FACTORY_PACKAGES) {
 			for (const taskId of packageTaskIds(pkg)) {
-				expect(tasksById.has(taskId), `missing Turbo task ${taskId}`).toBe(
-					true,
-				);
+				const task = requireTask(taskId);
+				expect(
+					task.resolvedTaskDefinition.cache,
+					`${taskId} must have Turbo caching enabled`,
+				).toBe(true);
 			}
 		}
 
-		const frontendBuild = tasksById.get("@wallpaperdb/factory-frontend#build");
-		const t3Build = tasksById.get("@wallpaperdb/factory-adapter-t3#build");
-		const capabilitiesBuild = tasksById.get(
-			"@wallpaperdb/factory-capabilities#build",
+		const factoryPrefixes = FACTORY_PACKAGES.map(packageDirectoryPrefix);
+		const globalFactoryFiles = globalFiles.filter((file) =>
+			factoryPrefixes.some((prefix) => file.startsWith(prefix)),
 		);
+		expect(
+			globalFactoryFiles,
+			"root globalDependencies must not include Factory workspace files",
+		).toEqual([]);
 
-		expect(frontendBuild).toBeDefined();
-		expect(t3Build).toBeDefined();
-		expect(capabilitiesBuild).toBeDefined();
-
-		expect(normalizedInputs(frontendBuild as TurboDryTask)).toContain(
-			"packages/factory-frontend/src/main.tsx",
-		);
-		expect(normalizedInputs(t3Build as TurboDryTask)).toContain(
-			"packages/factory-adapter-t3/src/planner-message.ts",
-		);
-		expect(normalizedInputs(capabilitiesBuild as TurboDryTask)).toContain(
-			"packages/factory-capabilities/src/capabilities/job/index.ts",
-		);
+		for (const pkg of [
+			"@wallpaperdb/factory-frontend",
+			"@wallpaperdb/factory-adapter-t3",
+			"@wallpaperdb/factory-capabilities",
+		] as const) {
+			const prefix = `${packageDirectoryPrefix(pkg)}src/`;
+			const buildInputs = normalizedInputs(requireTask(`${pkg}#build`));
+			expect(
+				buildInputs.some((input) => input.startsWith(prefix)),
+				`${pkg}#build must track source files under ${prefix}`,
+			).toBe(true);
+		}
 	});
 
 	test("editing Factory frontend does not invalidate HTTP contract, capabilities, platform, or adapters", () => {
-		const isolatedPackages = [
-			"@wallpaperdb/factory-http-contract",
-			"@wallpaperdb/factory-capabilities",
-			"@wallpaperdb/factory-platform",
-			...ADAPTER_PACKAGES,
-		] as const;
-
-		for (const pkg of isolatedPackages) {
-			for (const taskId of packageTaskIds(pkg)) {
-				const deps = [...transitiveDependencies(taskId)];
-				const frontendDeps = deps.filter((dep) =>
-					dep.startsWith("@wallpaperdb/factory-frontend#"),
-				);
-				expect(
-					frontendDeps,
-					`${taskId} must not depend transitively on factory-frontend`,
-				).toEqual([]);
-
-				const frontendInputs = transitiveInputs(taskId).filter((input) =>
-					input.startsWith("packages/factory-frontend/"),
-				);
-				expect(
-					frontendInputs,
-					`${taskId} must not include factory-frontend files in inputs`,
-				).toEqual([]);
-			}
-		}
+		expectIsolatedFrom(
+			[
+				"@wallpaperdb/factory-http-contract",
+				"@wallpaperdb/factory-capabilities",
+				"@wallpaperdb/factory-platform",
+				...ADAPTER_PACKAGES,
+			],
+			["@wallpaperdb/factory-frontend"],
+			"factory-frontend",
+		);
 	});
 
 	test("editing the T3 adapter does not invalidate HTTP contract, frontend, capabilities, platform, or sibling adapters", () => {
-		const isolatedPackages = [
-			"@wallpaperdb/factory-http-contract",
-			"@wallpaperdb/factory-frontend",
-			"@wallpaperdb/factory-capabilities",
-			"@wallpaperdb/factory-platform",
-			"@wallpaperdb/factory-adapter-git",
-			"@wallpaperdb/factory-adapter-store",
-			"@wallpaperdb/factory-adapter-github",
-		] as const;
-
-		for (const pkg of isolatedPackages) {
-			for (const taskId of packageTaskIds(pkg)) {
-				const deps = [...transitiveDependencies(taskId)];
-				const t3Deps = deps.filter((dep) =>
-					dep.startsWith("@wallpaperdb/factory-adapter-t3#"),
-				);
-				expect(
-					t3Deps,
-					`${taskId} must not depend transitively on factory-adapter-t3`,
-				).toEqual([]);
-
-				const t3Inputs = transitiveInputs(taskId).filter((input) =>
-					input.startsWith("packages/factory-adapter-t3/"),
-				);
-				expect(
-					t3Inputs,
-					`${taskId} must not include factory-adapter-t3 files in inputs`,
-				).toEqual([]);
-			}
-		}
+		expectIsolatedFrom(
+			[
+				"@wallpaperdb/factory-http-contract",
+				"@wallpaperdb/factory-frontend",
+				"@wallpaperdb/factory-capabilities",
+				"@wallpaperdb/factory-platform",
+				"@wallpaperdb/factory-adapter-git",
+				"@wallpaperdb/factory-adapter-store",
+				"@wallpaperdb/factory-adapter-github",
+			],
+			["@wallpaperdb/factory-adapter-t3"],
+			"factory-adapter-t3",
+		);
 	});
 
 	test("editing Factory backend capabilities, platform, adapters, or app does not invalidate HTTP contract or frontend", () => {
-		const isolatedPackages = [
-			"@wallpaperdb/factory-http-contract",
-			"@wallpaperdb/factory-frontend",
-		] as const;
-		const backendPackages = [
-			"@wallpaperdb/factory-capabilities",
-			"@wallpaperdb/factory-platform",
-			...ADAPTER_PACKAGES,
-			"@wallpaperdb/factory",
-		] as const;
-		const backendPrefixes = [
-			"packages/factory-capabilities/",
-			"packages/factory-platform/",
-			"packages/factory-adapter-",
-			"apps/factory/",
-		] as const;
-
-		for (const pkg of isolatedPackages) {
-			for (const taskId of packageTaskIds(pkg)) {
-				const deps = [...transitiveDependencies(taskId)];
-				const backendDeps = deps.filter((dep) =>
-					backendPackages.some((backend) => dep.startsWith(`${backend}#`)),
-				);
-				expect(
-					backendDeps,
-					`${taskId} must not depend transitively on Factory backend packages`,
-				).toEqual([]);
-
-				const backendInputs = transitiveInputs(taskId).filter((input) =>
-					backendPrefixes.some((prefix) => input.startsWith(prefix)),
-				);
-				expect(
-					backendInputs,
-					`${taskId} must not include Factory backend files in inputs`,
-				).toEqual([]);
-			}
-		}
+		expectIsolatedFrom(
+			["@wallpaperdb/factory-http-contract", "@wallpaperdb/factory-frontend"],
+			[
+				"@wallpaperdb/factory-capabilities",
+				"@wallpaperdb/factory-platform",
+				...ADAPTER_PACKAGES,
+				"@wallpaperdb/factory",
+			],
+			"Factory backend packages",
+		);
 	});
 
-	test("maintains strict task acyclicity and zero cross-adapter or upward package dependencies", () => {
+	test("maintains strict task acyclicity across the Factory Turbo task graph", () => {
 		const visiting = new Set<string>();
 		const visited = new Set<string>();
 		const cycles: string[] = [];
@@ -252,7 +253,7 @@ describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
 			}
 			if (visited.has(taskId)) return;
 			visiting.add(taskId);
-			for (const dep of tasksById.get(taskId)?.dependencies ?? []) {
+			for (const dep of requireTask(taskId).dependencies) {
 				visit(dep, [...trail, taskId]);
 			}
 			visiting.delete(taskId);
@@ -263,37 +264,19 @@ describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
 			visit(taskId, []);
 		}
 		expect(cycles, "Factory Turbo task graph must be acyclic").toEqual([]);
+	});
 
+	test("enforces zero cross-adapter or upward package dependencies across Factory adapters", () => {
 		for (const adapter of ADAPTER_PACKAGES) {
-			const forbiddenPackages = [
-				...ADAPTER_PACKAGES.filter((other) => other !== adapter),
-				"@wallpaperdb/factory-frontend",
-				"@wallpaperdb/factory",
-			];
-			const forbiddenPrefixes = forbiddenPackages.map((pkg) =>
-				pkg === "@wallpaperdb/factory"
-					? "apps/factory/"
-					: `packages/${pkg.replace("@wallpaperdb/", "")}/`,
+			expectIsolatedFrom(
+				[adapter],
+				[
+					...ADAPTER_PACKAGES.filter((other) => other !== adapter),
+					"@wallpaperdb/factory-frontend",
+					"@wallpaperdb/factory",
+				],
+				"sibling adapters, frontend, or apps/factory",
 			);
-
-			for (const taskId of packageTaskIds(adapter)) {
-				const deps = [...transitiveDependencies(taskId)];
-				const forbiddenDeps = deps.filter((dep) =>
-					forbiddenPackages.some((pkg) => dep.startsWith(`${pkg}#`)),
-				);
-				expect(
-					forbiddenDeps,
-					`${taskId} must not depend on sibling adapters, frontend, or apps/factory`,
-				).toEqual([]);
-
-				const forbiddenInputs = transitiveInputs(taskId).filter((input) =>
-					forbiddenPrefixes.some((prefix) => input.startsWith(prefix)),
-				);
-				expect(
-					forbiddenInputs,
-					`${taskId} must not include files from sibling adapters, frontend, or apps/factory`,
-				).toEqual([]);
-			}
 		}
 	});
 });

@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { serviceCompositionTests } from "./test-tags.ts";
@@ -37,6 +37,13 @@ interface BiomeTerminalResult {
 	status: number | null;
 	target: string;
 	output: string;
+}
+
+interface FixtureLintRequest {
+	workspaceDir: string;
+	relativePath: string;
+	source: string;
+	allowUnmatched?: boolean;
 }
 
 const require = createRequire(import.meta.url);
@@ -140,33 +147,26 @@ function createFixtureWorkspace() {
 }
 
 function lintFixture(
-	workspaceDir: string,
-	filePath: string,
-	source: string,
-	reporter?: "json",
-	allowUnmatched?: boolean,
+	request: FixtureLintRequest & { reporter?: "json" },
 ): BiomeJsonResult;
 function lintFixture(
-	workspaceDir: string,
-	filePath: string,
-	source: string,
-	reporter: "terminal",
-	allowUnmatched?: boolean,
+	request: FixtureLintRequest & { reporter: "terminal" },
 ): BiomeTerminalResult;
-function lintFixture(
-	workspaceDir: string,
-	filePath: string,
-	source: string,
-	reporter: "json" | "terminal" = "json",
+function lintFixture({
+	workspaceDir,
+	relativePath,
+	source,
+	reporter = "json",
 	allowUnmatched = false,
-): BiomeJsonResult | BiomeTerminalResult {
+}: FixtureLintRequest & { reporter?: "json" | "terminal" }):
+	| BiomeJsonResult
+	| BiomeTerminalResult {
 	const directory = createFixtureWorkspace();
 	try {
-		const absoluteFile = join(directory, filePath);
+		const cwd = join(directory, workspaceDir);
+		const absoluteFile = join(cwd, relativePath);
 		mkdirSync(dirname(absoluteFile), { recursive: true });
 		writeFileSync(absoluteFile, source);
-		const cwd = join(directory, workspaceDir);
-		const target = relative(cwd, absoluteFile);
 		const result = spawnSync(
 			biomeCommand.command,
 			[
@@ -174,7 +174,7 @@ function lintFixture(
 				"lint",
 				...(allowUnmatched ? ["--no-errors-on-unmatched"] : []),
 				...(reporter === "json" ? ["--reporter=json"] : []),
-				target,
+				relativePath,
 			],
 			{
 				cwd,
@@ -191,7 +191,7 @@ function lintFixture(
 		if (reporter === "terminal") {
 			return {
 				status: result.status,
-				target,
+				target: relativePath,
 				output: result.stdout + result.stderr,
 			};
 		}
@@ -202,7 +202,7 @@ function lintFixture(
 		} = JSON.parse(result.stdout);
 		return {
 			status: result.status,
-			target,
+			target: relativePath,
 			checked: report.summary.changed + report.summary.unchanged,
 			skipped: report.summary.skipped,
 			diagnostics: report.diagnostics,
@@ -217,45 +217,30 @@ describe("non-null assertion boundary rule", serviceCompositionTests, () => {
 		[
 			"backend capability source",
 			"apps/asset",
-			"apps/asset/src/capabilities/example/handler.ts",
+			"src/capabilities/example/handler.ts",
 		],
-		[
-			"react-muuri source",
-			"packages/react-muuri",
-			"packages/react-muuri/src/example.ts",
-		],
-		[
-			"composition root",
-			"apps/factory",
-			"apps/factory/src/composition/example.ts",
-		],
-		[
-			"factory v2 demo entry point",
-			"apps/factory",
-			"apps/factory/src/http/v2/demo.ts",
-		],
-		[
-			"web-e2e verify entry point",
-			"apps/web-e2e",
-			"apps/web-e2e/src/verify-environment.ts",
-		],
-		[
-			"config env parser",
-			"packages/config",
-			"packages/config/src/utils/env-parser.ts",
-		],
+		["react-muuri source", "packages/react-muuri", "src/example.ts"],
+		["composition root", "apps/factory", "src/composition/example.ts"],
+		["factory v2 demo entry point", "apps/factory", "src/http/v2/demo.ts"],
+		["web-e2e verify entry point", "apps/web-e2e", "src/verify-environment.ts"],
+		["config env parser", "packages/config", "src/utils/env-parser.ts"],
 		[
 			"factory-test-fixtures source",
 			"packages/factory-test-fixtures",
-			"packages/factory-test-fixtures/src/example.ts",
+			"src/example.ts",
 		],
-		["repository script", "scripts", "scripts/example.ts"],
+		["repository script", "scripts", "example.ts"],
 	] as const)(
 		"rejects non-null assertion in %s with actionable diagnostic and location",
-		(_, workspaceDir, filePath) => {
+		(_, workspaceDir, relativePath) => {
 			const source =
 				"export function size(value?: string) { return value!.length; }\n";
-			const json = lintFixture(workspaceDir, filePath, source, "json");
+			const json = lintFixture({
+				workspaceDir,
+				relativePath,
+				source,
+				reporter: "json",
+			});
 			expect(json.status).toBe(1);
 			expect(json.checked).toBe(1);
 			expect(json.skipped).toBe(0);
@@ -266,7 +251,12 @@ describe("non-null assertion boundary rule", serviceCompositionTests, () => {
 			expect(match?.location?.path).toBe(json.target);
 			expect(match?.location?.start).toEqual({ line: 1, column: 47 });
 
-			const terminal = lintFixture(workspaceDir, filePath, source, "terminal");
+			const terminal = lintFixture({
+				workspaceDir,
+				relativePath,
+				source,
+				reporter: "terminal",
+			});
 			expect(terminal.status).toBe(1);
 			expect(terminal.output).toContain(`${terminal.target}:1:47`);
 			expect(terminal.output).toMatch(/Forbidden non-null assertion/);
@@ -285,11 +275,11 @@ describe("non-null assertion boundary rule", serviceCompositionTests, () => {
 			"}",
 			"",
 		].join("\n");
-		const result = lintFixture(
-			"apps/asset",
-			"apps/asset/src/capabilities/example/handler.ts",
+		const result = lintFixture({
+			workspaceDir: "apps/asset",
+			relativePath: "src/capabilities/example/handler.ts",
 			source,
-		);
+		});
 		expect(result.status).toBe(0);
 		expect(result.checked).toBe(1);
 		expect(result.skipped).toBe(0);
@@ -297,15 +287,20 @@ describe("non-null assertion boundary rule", serviceCompositionTests, () => {
 	});
 
 	test.each([
-		["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
-		["test helper file", "apps/asset", "apps/asset/test/helpers/fixture.ts"],
-		["colocated spec file", "apps/asset", "apps/asset/src/example.spec.ts"],
+		["unit test file", "apps/asset", "test/example.test.ts"],
+		["test helper file", "apps/asset", "test/helpers/fixture.ts"],
+		["colocated spec file", "apps/asset", "src/example.spec.ts"],
+		[
+			"vendored crap-typescript-core source",
+			"packages/crap-typescript-core",
+			"src/utils.ts",
+		],
 	] as const)(
 		"allows non-null assertion in linted %s",
-		(_, workspaceDir, filePath) => {
+		(_, workspaceDir, relativePath) => {
 			const source =
 				"export function size(value?: string) { return value!.length; }\n";
-			const result = lintFixture(workspaceDir, filePath, source);
+			const result = lintFixture({ workspaceDir, relativePath, source });
 			expect(result.status).toBe(0);
 			expect(result.checked).toBe(1);
 			expect(result.skipped).toBe(0);
@@ -321,13 +316,12 @@ describe("non-null assertion boundary rule", serviceCompositionTests, () => {
 	test("excludes vendored istanbul-lib-coverage source via documented workspace boundary", () => {
 		const source =
 			"export function size(value?: string) { return value!.length; }\n";
-		const result = lintFixture(
-			"packages/istanbul-lib-coverage",
-			"packages/istanbul-lib-coverage/src/example.ts",
+		const result = lintFixture({
+			workspaceDir: "packages/istanbul-lib-coverage",
+			relativePath: "src/example.ts",
 			source,
-			"json",
-			true,
-		);
+			allowUnmatched: true,
+		});
 		expect(result.status).toBe(0);
 		expect(result.checked).toBe(0);
 		expect(result.diagnostics).toStrictEqual([]);
@@ -339,50 +333,47 @@ describe("process.env placement boundary rule", serviceCompositionTests, () => {
 		[
 			"backend capability source",
 			"apps/asset",
-			"apps/asset/src/capabilities/example/handler.ts",
+			"src/capabilities/example/handler.ts",
 		],
 		[
 			"factory GitHub adapter source",
 			"packages/factory-adapter-github",
-			"packages/factory-adapter-github/src/example.ts",
+			"src/example.ts",
 		],
-		[
-			"shared connections source",
-			"packages/connections",
-			"packages/connections/src/example.ts",
-		],
+		["shared connections source", "packages/connections", "src/example.ts"],
 		[
 			"config schema module outside env-parser",
 			"packages/config",
-			"packages/config/src/schemas/example.ts",
+			"src/schemas/example.ts",
 		],
-		["web frontend TSX entry point", "apps/web", "apps/web/src/main.tsx"],
+		["web frontend TSX entry point", "apps/web", "src/main.tsx"],
 		[
 			"factory frontend TSX entry point",
 			"packages/factory-frontend",
-			"packages/factory-frontend/src/main.tsx",
+			"src/main.tsx",
 		],
-		[
-			"nested src/scripts source",
-			"apps/asset",
-			"apps/asset/src/scripts/sneaky.ts",
-		],
+		["nested src/scripts source", "apps/asset", "src/scripts/sneaky.ts"],
 		[
 			"capability *.config.ts file",
 			"apps/asset",
-			"apps/asset/src/capabilities/example/policy.config.ts",
+			"src/capabilities/example/policy.config.ts",
 		],
 		[
 			"non-CLI coverage-tools module",
 			"packages/coverage-tools",
-			"packages/coverage-tools/src/other.mts",
+			"src/other.mts",
 		],
 	] as const)(
 		"rejects process.env read in %s with actionable diagnostic and location",
-		(_, workspaceDir, filePath) => {
+		(_, workspaceDir, relativePath) => {
 			const source =
 				"export function readKey() { return process.env.API_KEY; }\n";
-			const json = lintFixture(workspaceDir, filePath, source, "json");
+			const json = lintFixture({
+				workspaceDir,
+				relativePath,
+				source,
+				reporter: "json",
+			});
 			expect(json.status).toBe(1);
 			expect(json.checked).toBe(1);
 			expect(json.skipped).toBe(0);
@@ -393,7 +384,12 @@ describe("process.env placement boundary rule", serviceCompositionTests, () => {
 			expect(match?.location?.path).toBe(json.target);
 			expect(match?.location?.start).toEqual({ line: 1, column: 36 });
 
-			const terminal = lintFixture(workspaceDir, filePath, source, "terminal");
+			const terminal = lintFixture({
+				workspaceDir,
+				relativePath,
+				source,
+				reporter: "terminal",
+			});
 			expect(terminal.status).toBe(1);
 			expect(terminal.output).toContain(`${terminal.target}:1:36`);
 			expect(terminal.output).toMatch(/Don't use process\.env/);
@@ -404,11 +400,11 @@ describe("process.env placement boundary rule", serviceCompositionTests, () => {
 	test("accepts typed configuration passed inward in production code", () => {
 		const source =
 			"export function readKey(config: { apiKey: string }) { return config.apiKey; }\n";
-		const result = lintFixture(
-			"apps/asset",
-			"apps/asset/src/capabilities/example/handler.ts",
+		const result = lintFixture({
+			workspaceDir: "apps/asset",
+			relativePath: "src/capabilities/example/handler.ts",
 			source,
-		);
+		});
 		expect(result.status).toBe(0);
 		expect(result.checked).toBe(1);
 		expect(result.skipped).toBe(0);
@@ -416,91 +412,63 @@ describe("process.env placement boundary rule", serviceCompositionTests, () => {
 	});
 
 	test.each([
-		["app config loader", "apps/asset", "apps/asset/src/config.ts"],
-		[
-			"config package env parser",
-			"packages/config",
-			"packages/config/src/utils/env-parser.ts",
-		],
+		["app config loader", "apps/asset", "src/config.ts"],
+		["config package env parser", "packages/config", "src/utils/env-parser.ts"],
 		[
 			"composition root directory",
 			"apps/factory",
-			"apps/factory/src/composition/example.ts",
+			"src/composition/example.ts",
 		],
-		["bootstrap composition root", "apps/asset", "apps/asset/src/bootstrap.ts"],
-		[
-			"backend executable entry point",
-			"apps/asset",
-			"apps/asset/src/index.mts",
-		],
-		[
-			"factory executable entry point",
-			"apps/factory",
-			"apps/factory/src/main.ts",
-		],
-		[
-			"factory v2 demo entry point",
-			"apps/factory",
-			"apps/factory/src/http/v2/demo.ts",
-		],
-		[
-			"web-e2e verify entry point",
-			"apps/web-e2e",
-			"apps/web-e2e/src/verify-environment.ts",
-		],
+		["bootstrap composition root", "apps/asset", "src/bootstrap.ts"],
+		["backend executable entry point", "apps/asset", "src/index.mts"],
+		["factory executable entry point", "apps/factory", "src/main.ts"],
+		["factory v2 demo entry point", "apps/factory", "src/http/v2/demo.ts"],
+		["web-e2e verify entry point", "apps/web-e2e", "src/verify-environment.ts"],
 		[
 			"coverage-tools CLI entry point",
 			"packages/coverage-tools",
-			"packages/coverage-tools/src/crap.mts",
+			"src/crap.mts",
 		],
-		["root scripts workspace", "scripts", "scripts/example.ts"],
-		["app scripts directory", "apps/asset", "apps/asset/scripts/example.ts"],
+		["root scripts workspace", "scripts", "example.ts"],
+		["app scripts directory", "apps/asset", "scripts/example.ts"],
 		[
 			"factory-frontend scripts directory",
 			"packages/factory-frontend",
-			"packages/factory-frontend/scripts/example.ts",
+			"scripts/example.ts",
 		],
-		["drizzle config", "apps/asset", "apps/asset/drizzle.config.ts"],
-		["esbuild config", "apps/asset", "apps/asset/esbuild.config.ts"],
-		["web vite config", "apps/web", "apps/web/vite.config.ts"],
+		["drizzle config", "apps/asset", "drizzle.config.ts"],
+		["esbuild config", "apps/asset", "esbuild.config.ts"],
+		["web vite config", "apps/web", "vite.config.ts"],
 		[
 			"factory-frontend vite config",
 			"packages/factory-frontend",
-			"packages/factory-frontend/vite.config.ts",
+			"vite.config.ts",
 		],
-		["playwright config", "apps/web-e2e", "apps/web-e2e/playwright.config.ts"],
-		[
-			"vitest-config package",
-			"packages/vitest-config",
-			"packages/vitest-config/src/index.ts",
-		],
-		[
-			"test-logger package",
-			"packages/test-logger",
-			"packages/test-logger/src/index.ts",
-		],
+		["playwright config", "apps/web-e2e", "playwright.config.ts"],
+		["vitest-config package", "packages/vitest-config", "src/index.ts"],
+		["test-logger package", "packages/test-logger", "src/index.ts"],
 		[
 			"factory-test-fixtures package",
 			"packages/factory-test-fixtures",
-			"packages/factory-test-fixtures/src/example.ts",
+			"src/example.ts",
 		],
-		["test file", "apps/asset", "apps/asset/test/example.test.ts"],
-		["test fixture helper", "apps/asset", "apps/asset/test/fixtures/helper.ts"],
-		["colocated spec file", "apps/asset", "apps/asset/src/example.spec.ts"],
+		["test file", "apps/asset", "test/example.test.ts"],
+		["test fixture helper", "apps/asset", "test/fixtures/helper.ts"],
+		["colocated spec file", "apps/asset", "src/example.spec.ts"],
 		[
 			"vendored crap-typescript-core source",
 			"packages/crap-typescript-core",
-			"packages/crap-typescript-core/src/utils.ts",
+			"src/utils.ts",
 		],
 	] as const)(
 		"allows process.env in linted permitted boundary: %s",
-		(_, workspaceDir, filePath) => {
+		(_, workspaceDir, relativePath) => {
 			expect(existsSync(join(repository, workspaceDir)), workspaceDir).toBe(
 				true,
 			);
 			const source =
 				"export function readKey() { return process.env.API_KEY; }\n";
-			const result = lintFixture(workspaceDir, filePath, source);
+			const result = lintFixture({ workspaceDir, relativePath, source });
 			expect(result.status).toBe(0);
 			expect(result.checked).toBe(1);
 			expect(result.skipped).toBe(0);
@@ -518,11 +486,11 @@ describe("process.env placement boundary rule", serviceCompositionTests, () => {
 			"export default defineNativeConfig({ test: { env: { KEY: process.env.API_KEY ?? '' } } });",
 			"",
 		].join("\n");
-		const result = lintFixture(
-			"apps/ingestor",
-			"apps/ingestor/vitest.config.ts",
+		const result = lintFixture({
+			workspaceDir: "apps/ingestor",
+			relativePath: "vitest.config.ts",
 			source,
-		);
+		});
 		expect(result.status).toBe(0);
 		expect(result.checked).toBe(1);
 		expect(result.skipped).toBe(0);

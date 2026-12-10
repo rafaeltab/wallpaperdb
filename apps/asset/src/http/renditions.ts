@@ -189,14 +189,17 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
       security: [],
       summary: 'Deliver an Asset Rendition',
       description:
-        'Serves exact Source bytes (including their metadata) when recorded facts prove the complete ' +
-        'request, or a qualified proportional same-format static SDR resize (normalizing orientation, ' +
-        'stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB ' +
-        'encoded output cap before headers). Omitted dimensions inherit; omitted format, motion, range, ' +
-        'gamut and transparency preserve the Default Source; omitted fit requires strict proportional ' +
-        'sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without ' +
-        'enlargement. Responses use Cache-Control: no-cache and strong representation-specific ETags ' +
-        '(HEAD omits values requiring generation).',
+        'Resolves the complete request across active Sources before ranking eligible inputs: authored SDR ' +
+        'precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed ' +
+        'area (or eligible Default / largest eligible Source within the required class when both axes inherit) ' +
+        'with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes ' +
+        '(including their metadata) when recorded facts prove the complete request, or a qualified proportional ' +
+        'same-format static SDR resize (normalizing orientation, stripping private metadata while keeping color ' +
+        'profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions ' +
+        'inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the ' +
+        'Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel ' +
+        'correction toward an explicit pair without enlargement. Responses use Cache-Control: no-cache and strong ' +
+        'representation-specific ETags (HEAD omits values requiring generation).',
       querystring: selectorSchema,
       response: {
         200: {

@@ -312,6 +312,76 @@ describe('byte-free capability reads', capabilityTests, () => {
     }
   });
 
+  it('lists the joint transparency, gamut and depth conversions of a Display-P3 PNG with fractional alpha', async () => {
+    const result = await harness(
+      asset([
+        {
+          sourceId: 'source_1',
+          facts: { ...jpeg(1920, 1080), model: 'sdr-png', mimeType: 'image/png', hasAlpha: true },
+          inspection: {
+            status: 'inspected',
+            facts: { ...complete, gamut: 'p3', alpha: 'fractional' },
+          },
+        },
+      ])
+    ).run((i) => i.capabilities('asset_1'));
+    if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+    const rows = result.snapshot.capabilities.map((row) => {
+      expect(row).toMatchObject({ kind: 'qualified', motion: 'static', range: 'sdr' });
+      const bits = row.depth?.kind === 'single' ? row.depth.bits : null;
+      const limits = row.coverage.map((entry) => entry.limitsIndex).join();
+      return `${row.format} ${row.gamut} ${bits} ${row.alpha} ${limits}`;
+    });
+    expect(rows).toEqual([
+      'avif p3 8 fractional 0',
+      'avif p3 8 opaque 0',
+      'avif srgb 8 fractional 0',
+      'avif srgb 8 opaque 0',
+      'gif srgb 8 binary 1',
+      'gif srgb 8 opaque 1',
+      'jpg p3 8 opaque 0',
+      'jpg srgb 8 opaque 0',
+      'png p3 16 fractional 0',
+      'png p3 16 opaque 0',
+      'png p3 8 fractional 0',
+      'png p3 8 opaque 0',
+      'png srgb 8 fractional 0',
+      'png srgb 8 opaque 0',
+      'webp p3 8 fractional 0',
+      'webp p3 8 opaque 0',
+      'webp srgb 8 fractional 0',
+      'webp srgb 8 opaque 0',
+    ]);
+  });
+
+  it('keeps a 16-bit Rec. 2020 PNG in its own primaries', async () => {
+    const result = await harness(
+      asset([
+        {
+          sourceId: 'source_1',
+          facts: { ...jpeg(1920, 1080), model: 'sdr-png', mimeType: 'image/png' },
+          inspection: {
+            status: 'inspected',
+            facts: { ...complete, gamut: 'rec2020', depth: { kind: 'single', bits: 16 } },
+          },
+        },
+      ])
+    ).run((i) => i.capabilities('asset_1'));
+    if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+    expect(
+      result.snapshot.capabilities.map(
+        (row) =>
+          `${row.format} ${row.gamut} ${row.depth?.kind === 'single' ? row.depth.bits : null}`
+      )
+    ).toEqual([
+      'avif rec2020 8',
+      'jpg rec2020 8',
+      'png rec2020 16',
+      'png rec2020 8',
+      'webp rec2020 8',
+    ]);
+  });
+
   it('treats unknown, deleted and unavailable Assets as lifecycle unavailability', async () => {
     expect(await harness(null).run((i) => i.capabilities('asset_1'))).toEqual({
       kind: 'unavailable',

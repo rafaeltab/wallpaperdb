@@ -27,6 +27,7 @@ import {
   currentCiRepairComparisons,
   retainCiFailure,
   capacityOccupied,
+  planningAllowance,
   type ActionRecord,
   StartupPermissions,
   assessPermissions,
@@ -707,6 +708,54 @@ it(
       });
       await f.run((s) => s.tick(base));
       expect(f.launches).toEqual([1, 2, 3]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'starts queued implementations in plan order when an earlier base resolves slower',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    f.gateInspection((issue) => (issue === 1 ? Effect.sleep('50 millis') : Effect.void));
+    f.proposeActions([1, 2, 3].map((number) => implementationAction(`work-${number}`, number)));
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: -1, paused: false })
+      );
+      await f.run((s) => s.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie));
+      expect(f.launches).toEqual([1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it.each([
+  { allowance: -1, expected: undefined },
+  { allowance: 4, expected: 1 },
+  { allowance: 3, expected: 0 },
+])(
+  'plans within allowance $allowance less queued concrete-base implementations',
+  capabilityTests,
+  async ({ allowance, expected }) => {
+    const f = fixture();
+    f.proposeActions([1, 2, 3].map((number) => implementationAction(`work-${number}`, number)));
+    try {
+      await f.run((s) => s.configure({ revision: -1, concurrency: 1, allowance, paused: false }));
+      await f.run((s) => s.tick(base));
+      const state = f.snapshot();
+      const rebaseBacked: ActionRecord = {
+        state: 'queued',
+        action: {
+          ...implementationAction('stacked-4', 4, ['work-1']),
+          base: { kind: 'action', id: 'work-1', issue: 1 },
+        },
+      };
+      expect(state.admissions.map(({ issue }) => issue)).toEqual([1]);
+      expect(
+        planningAllowance({ ...state, actions: [...(state.actions ?? []), rebaseBacked] })
+      ).toBe(expected);
     } finally {
       await f.runtime.dispose();
     }
@@ -4261,7 +4310,6 @@ it(
     const releaseObservation = Effect.runSync(Deferred.make<void>());
     const releaseRebase = Effect.runSync(Deferred.make<void>());
     const firstStarted = Effect.runSync(Deferred.make<void>());
-    const secondInspected = Effect.runSync(Deferred.make<void>());
     const factory = fixture(
       undefined,
       {},
@@ -4318,17 +4366,9 @@ it(
       factory.gateLaunch((issue) =>
         issue === 1 ? Deferred.succeed(firstStarted, undefined).pipe(Effect.asVoid) : Effect.void
       );
-      factory.gateInspection((issue) =>
-        issue === 2
-          ? Deferred.await(firstStarted).pipe(
-              Effect.andThen(Deferred.succeed(secondInspected, undefined)),
-              Effect.asVoid
-            )
-          : Effect.void
-      );
       const ticking = factory.run((scheduler) => scheduler.tick(base));
       try {
-        await Effect.runPromise(Deferred.await(secondInspected).pipe(Effect.timeout('2 seconds')));
+        await Effect.runPromise(Deferred.await(firstStarted).pipe(Effect.timeout('2 seconds')));
         expect(factory.launches).toEqual([1]);
         await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
         await vi.waitFor(() => {

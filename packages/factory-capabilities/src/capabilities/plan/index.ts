@@ -20,7 +20,7 @@ export { planningInputIdentity } from './implementation.js';
 
 export { ScheduleObservations } from './contract.js';
 
-export { holdsSlot, capacityOccupied } from './scheduler.js';
+export { holdsSlot, capacityOccupied, planningAllowance } from './scheduler.js';
 export { PlanningSafety, PlanningSafetyStore, emptyPlanningSafety } from './safety-contract.js';
 export type {
   AutomaticDeadlineFailure,

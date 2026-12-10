@@ -514,6 +514,35 @@ describe("auth state contract", functionalDetailTests, () => {
       ensureAuthPersonaBypassesClientTrust(clerkEnv, BASE_USER_AUTH, fetchMock),
     ).rejects.toThrowError(/No Clerk user found for test\.base@example\.com/);
   });
+
+  it("enables the bypass when the matching Clerk user reports it as null", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              id: "user_123",
+              bypass_client_trust: null,
+              email_addresses: [{ email_address: "test.base@example.com" }],
+            },
+          ]),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+
+    await expect(
+      ensureAuthPersonaBypassesClientTrust(clerkEnv, BASE_USER_AUTH, fetchMock),
+    ).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "https://api.clerk.com/v1/users/user_123",
+      expect.objectContaining({ method: "PATCH" }),
+    );
+  });
 });
 
 describe("environment contract", functionalDetailTests, () => {

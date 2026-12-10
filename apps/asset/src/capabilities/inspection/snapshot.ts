@@ -1,4 +1,9 @@
-import type { SourceFacts } from '../sources/index.js';
+import {
+  initialRenditionLimits,
+  qualifiedResizeDepthBits,
+  type RenditionLimits,
+  type SourceFacts,
+} from '../sources/index.js';
 import type {
   CapabilityFormat,
   CapabilitySnapshot,
@@ -58,9 +63,12 @@ function compareRows(a: Row, b: Row) {
   return 0;
 }
 
-/** No processing path is qualified yet, so every active Source contributes an
- * original-only row with exact native-size semantics and no limits entry. */
-export function capabilitySnapshot(asset: InspectedAsset): CapabilitySnapshot {
+/** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for proportional resizing
+ * under the declared limits; incomplete, pending or animated Sources remain original-only. */
+export function capabilitySnapshot(
+  asset: InspectedAsset,
+  limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels'> = initialRenditionLimits
+): CapabilitySnapshot {
   const sizes = new Map<string, { width: number; height: number }>();
   for (const { facts } of asset.sources)
     sizes.set(`${facts.width}x${facts.height}`, { width: facts.width, height: facts.height });
@@ -70,9 +78,12 @@ export function capabilitySnapshot(asset: InspectedAsset): CapabilitySnapshot {
   const nativeIndex = (facts: SourceFacts) =>
     nativeCoverage.findIndex((size) => size.width === facts.width && size.height === facts.height);
   const rows = new Map<string, { row: Row; natives: Set<number> }>();
+  let anyQualified = false;
   for (const source of asset.sources) {
+    const qualified = qualifiedResizeDepthBits(source.facts, source.inspection.facts) !== undefined;
+    if (qualified) anyQualified = true;
     const row: Row = {
-      kind: 'original-only',
+      kind: qualified ? 'qualified' : 'original-only',
       ...sourceCharacteristics(source.facts, source.inspection.facts),
     };
     const key = JSON.stringify(rowKey(row));
@@ -85,14 +96,24 @@ export function capabilitySnapshot(asset: InspectedAsset): CapabilitySnapshot {
     revision: asset.deliveryRevision,
     terminal: false,
     nativeCoverage,
-    limits: [],
+    limits: anyQualified
+      ? [
+          {
+            maxWidth: limits.maxWidth,
+            maxHeight: limits.maxHeight,
+            maxPixels: limits.maxPixels,
+            fits: [],
+          },
+        ]
+      : [],
     capabilities: [...rows.values()]
       .sort((a, b) => compareRows(a.row, b.row))
       .map(({ row, natives }) => ({
         ...row,
-        coverage: [...natives]
-          .sort(compare)
-          .map((index) => ({ nativeIndex: index, limitsIndex: null })),
+        coverage: [...natives].sort(compare).map((index) => ({
+          nativeIndex: index,
+          limitsIndex: row.kind === 'qualified' ? 0 : null,
+        })),
       })),
   };
 }

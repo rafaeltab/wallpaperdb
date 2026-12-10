@@ -1301,6 +1301,102 @@ const removeContractAsset = async () => {
   await pool.query(`DELETE FROM asset_source_state WHERE asset_id = 'asset_contract'`);
   await pool.query(`DELETE FROM owned_assets WHERE id = 'asset_contract'`);
 };
+
+it(
+  'hydrates current supplementary inspection state only when requested and never persists it back into Source state',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const assetId = 'asset_inspections_view';
+    await pool.query(
+      `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
+       VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'owner')`,
+      [assetId]
+    );
+    const facts = {
+      model: 'sdr-jpeg',
+      mimeType: 'image/jpeg',
+      width: 1920,
+      height: 1080,
+      byteLength: 100,
+      digest: '1'.repeat(64),
+      hasAlpha: false,
+      orientation: 1,
+    };
+    const runtime = ManagedRuntime.make(
+      sourcePostgresLayer({
+        databaseUrl: container.getConnectionUri(),
+        maxAttempts: 3,
+        retryDelayMs: 1,
+        leaseMs: 1000,
+      })
+    );
+    try {
+      await runtime.runPromise(
+        SourceStore.use((store) =>
+          store.transact(assetId, null, (state) => {
+            if (!state) throw new Error('Missing Asset');
+            state.sources.push(
+              { sourceId: 'src_pending', facts, layout: 'asset-layout-1' },
+              { sourceId: 'src_inspected', facts, layout: 'asset-layout-1' },
+              { sourceId: 'src_uninspectable', facts, layout: 'asset-layout-1' },
+              { sourceId: 'src_failed', facts, layout: 'asset-layout-1' }
+            );
+            state.defaultSourceId = 'src_pending';
+            state.sourceSetRevision = '1';
+            state.deliveryRevision = '1';
+            return { state, result: undefined };
+          })
+        )
+      );
+      const inspectedFacts = {
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+      };
+      await pool.query(
+        `UPDATE source_inspections SET status = 'inspected', facts = $1 WHERE source_id = 'src_inspected'`,
+        [JSON.stringify(inspectedFacts)]
+      );
+      await pool.query(
+        `UPDATE source_inspections SET status = 'uninspectable' WHERE source_id = 'src_uninspectable'`
+      );
+      await pool.query(
+        `UPDATE source_inspections SET status = 'quarantined' WHERE source_id = 'src_failed'`
+      );
+
+      // Without includeInspections, inspections is omitted.
+      const plain = await runtime.runPromise(
+        SourceStore.use((store) =>
+          store.transact(assetId, null, (state) => ({ state: null, result: state?.inspections }))
+        )
+      );
+      expect(plain).toBeUndefined();
+
+      // With includeInspections, all active Source inspection states are hydrated atomically.
+      const hydrated = await runtime.runPromise(
+        SourceStore.use((store) =>
+          store.transact(assetId, null, (state) => ({ state, result: state?.inspections }), {
+            includeInspections: true,
+          })
+        )
+      );
+      expect(hydrated).toEqual({
+        src_pending: { status: 'pending', retryAt: expect.any(Number), facts: null },
+        src_inspected: { status: 'inspected', facts: inspectedFacts },
+        src_uninspectable: { status: 'uninspectable', facts: null },
+        src_failed: { status: 'failed', facts: null },
+      });
+      // Persisting state stripped the hydrated inspections view.
+      const persisted = (
+        await pool.query('SELECT state FROM asset_source_state WHERE asset_id = $1', [assetId])
+      ).rows[0]?.state;
+      expect(persisted.inspections).toBeUndefined();
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);
 sourceStoreContract(drivenAdapterIntegrationTests, async () => {
   await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
   await removeContractAsset();

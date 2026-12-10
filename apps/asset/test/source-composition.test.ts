@@ -1164,14 +1164,21 @@ it(
           revision: '2',
           terminal: false,
           nativeCoverage: [{ width: 6, height: 4 }],
-          limits: [],
+          limits: [
+            {
+              maxWidth: authority.renditionProcessing.maxWidth,
+              maxHeight: authority.renditionProcessing.maxHeight,
+              maxPixels: authority.renditionProcessing.maxPixels,
+              fits: [],
+            },
+          ],
           capabilities: [
             {
-              kind: 'original-only',
+              kind: 'qualified',
               format: 'png',
               motion: 'static',
               ...facts,
-              coverage: [{ nativeIndex: 0, limitsIndex: null }],
+              coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
             },
           ],
         },

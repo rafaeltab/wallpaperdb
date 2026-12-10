@@ -493,7 +493,7 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
     };
     const u16 = (...values: number[]) => {
       const out = Buffer.alloc(values.length * 2);
-      values.forEach((value, index) => out.writeUInt16BE(value, index * 2));
+      for (const [index, value] of values.entries()) out.writeUInt16BE(value, index * 2);
       return out;
     };
     const fullBox = (version = 0) => Buffer.from([version, 0, 0, 0]);

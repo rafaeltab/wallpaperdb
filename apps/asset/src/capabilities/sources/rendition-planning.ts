@@ -744,7 +744,9 @@ function usesDefaultSupplementaryPreserve(request: RenditionRequest, reference: 
   );
 }
 
-const isMissingInspection = (inspection: SourceInspection | undefined): boolean =>
+const isMissingInspection = (
+  inspection: SourceInspection | undefined
+): inspection is SourceInspection =>
   inspection !== undefined && inspection.facts === null && inspection.status !== 'inspected';
 
 interface BlockerContext {
@@ -803,17 +805,21 @@ function gamutPreserveCompatible(
   return potential.transform ? gamutRank[srcGamut] >= gamutRank[refGamut] : srcGamut === refGamut;
 }
 
-function transformDepthPreserveCompatible(
+const refCannotHoldGainMap = (reference: AcceptedSource, refFormat: Format | undefined) =>
+  intakeRange(reference.facts) === 'sdr' ||
+  (refFormat !== undefined && nonGainMapFormats.has(refFormat));
+
+function pendingRefDepthCompatible(
   ctx: BlockerContext,
-  refDepth: SourceDepth,
-  srcDepth: SourceDepth | null
+  srcDepth: SourceDepth,
+  potential: PotentialMatch
 ) {
-  if (srcDepth === null) return true;
-  const refRange = resolvedRange(ctx.reference.facts, ctx.refSup);
-  const effectiveRange = ctx.request.range === 'sdr' ? 'sdr' : (refRange ?? 'sdr');
-  return (
-    preserveDepthRequirement(ctx.request.range, srcDepth, refDepth, effectiveRange) !== undefined
-  );
+  const refFormat = formatByMimeType[ctx.reference.facts.mimeType];
+  if (srcDepth.kind === 'gain-map') {
+    if (!refCannotHoldGainMap(ctx.reference, refFormat)) return true;
+    return potential.transform && ctx.request.range !== 'hdr' && ctx.request.range !== 'inherit';
+  }
+  return !refFormat || potential.transform || exactFormatAllowsDepth(refFormat, srcDepth);
 }
 
 function depthPreserveCompatible(
@@ -823,14 +829,12 @@ function depthPreserveCompatible(
   potential: PotentialMatch
 ) {
   const refDepth = ctx.refSup?.depth ?? null;
-  if (refDepth === null) return true;
+  if (refDepth === null)
+    return srcDepth === null || pendingRefDepthCompatible(ctx, srcDepth, potential);
   const effectiveRef = effectivePreserveRefDepth(ctx.request, refDepth);
   if (effectiveRef.kind === 'gain-map' && sourceCannotHoldGainMap(source, potential.format))
     return false;
-  if (potential.transform) return transformDepthPreserveCompatible(ctx, refDepth, srcDepth);
-  return srcDepth !== null
-    ? sameDepth(srcDepth, effectiveRef)
-    : exactFormatAllowsDepth(potential.format, effectiveRef);
+  return exactFormatAllowsDepth(potential.format, effectiveRef);
 }
 
 function transparencyPreserveCompatible(
@@ -911,14 +915,16 @@ function blockerForSource(
   ctx: BlockerContext
 ): SourceInspection | undefined {
   const inspection = ctx.inspections[source.sourceId];
+  const missingSource = isMissingInspection(inspection);
+  if (!missingSource && (source === ctx.reference || !ctx.needsRef)) return undefined;
   const sourceSup = inspection?.facts ?? null;
   const potential = potentiallySatisfiesWhenInspected(source, sourceSup, ctx);
   if (!potential) return undefined;
   if (source !== ctx.reference && !nonDefaultPreservePossible(ctx, source, sourceSup, potential))
     return undefined;
-  if (inspection && isMissingInspection(inspection))
-    return missingSourceBlocker(source, inspection, ctx);
-  return refBlockerForInspected(source, sourceSup, potential, ctx);
+  return missingSource
+    ? missingSourceBlocker(source, inspection, ctx)
+    : refBlockerForInspected(source, sourceSup, potential, ctx);
 }
 
 function collectInspectionBlockers(planning: PlanningContext): SourceInspection[] {

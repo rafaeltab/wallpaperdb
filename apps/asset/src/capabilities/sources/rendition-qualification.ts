@@ -157,6 +157,12 @@ function mayQualifySourceInput(
   return request.motion !== 'preserve' || !animated(reference.facts);
 }
 
+function explicitGamutMatches(request: RenditionRequest, sourceSup: SupplementaryFacts) {
+  return (
+    request.gamut === 'inherit' || request.gamut === 'preserve' || sourceSup.gamut === request.gamut
+  );
+}
+
 function mayQualifyInspectedSource(
   facts: SourceFacts,
   request: RenditionRequest,
@@ -164,13 +170,7 @@ function mayQualifyInspectedSource(
 ) {
   if (!sourceSup) return true;
   const depthBits = qualifiedResizeDepthBits(facts, sourceSup);
-  if (!depthBits) return false;
-  if (
-    request.gamut !== 'inherit' &&
-    request.gamut !== 'preserve' &&
-    sourceSup.gamut !== request.gamut
-  )
-    return false;
+  if (!depthBits || !explicitGamutMatches(request, sourceSup)) return false;
   if (typeof request.depth === 'number' && depthBits !== request.depth) return false;
   return (
     !isOpaqueColorTransparency(request.transparency) ||

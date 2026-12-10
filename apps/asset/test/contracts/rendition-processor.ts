@@ -5,6 +5,7 @@ import {
   type AcceptedSource,
   type RenditionProcessingJob,
   type RenditionProcessorPort,
+  type RenditionRequest,
   type SupplementaryFacts,
 } from '../../src/capabilities/sources/index.js';
 
@@ -156,6 +157,56 @@ export function renditionProcessorContract(
           expect(err).toBeInstanceOf(SourceFailure);
           expect(err).toMatchObject({ _tag: 'SourceFailure', operation: 'unsupported-path' });
         }
+      } finally {
+        await env.close();
+      }
+    });
+
+    it('agrees between mayQualify and qualify for qualified and unqualified resize requests', async () => {
+      const env = await setup();
+      try {
+        const targetWidth = Math.max(1, Math.floor(env.sampleSource.facts.width / 2));
+        const targetHeight = Math.max(1, Math.floor(env.sampleSource.facts.height / 2));
+        const baseRequest: RenditionRequest = {
+          width: targetWidth,
+          height: 'inherit',
+          format: 'inherit',
+          motion: 'inherit',
+          range: 'sdr',
+          gamut: 'inherit',
+          depth: 'auto',
+          transparency: 'inherit',
+        };
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: baseRequest,
+            reference: env.sampleSource,
+            target: { width: targetWidth, height: targetHeight, exact: false },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(true);
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: { ...baseRequest, format: 'webp' },
+            reference: env.sampleSource,
+            target: { width: targetWidth, height: targetHeight, exact: false },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(false);
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: { ...baseRequest, range: 'hdr' },
+            reference: env.sampleSource,
+            target: { width: targetWidth, height: targetHeight, exact: false },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(false);
       } finally {
         await env.close();
       }

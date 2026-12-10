@@ -132,7 +132,26 @@ it.each([
 			},
 			{
 				stage: "coverage",
-				args: `run coverage --filter=// --concurrency=1 --output-logs=${mode}`,
+				args: `run coverage --filter=// --concurrency=12 --output-logs=${mode}`,
+			},
+		]);
+	},
+);
+
+it(
+	"serializes both CI stages when CI_CONCURRENCY=1",
+	serviceCompositionTests,
+	() => {
+		const result = runCi("", "none", "CI_CONCURRENCY=1");
+		expect(result.status).toBe(0);
+		expect(result.calls).toEqual([
+			{
+				stage: "workspace",
+				args: "run build lint check-types format:check --concurrency=1 --output-logs=errors-only",
+			},
+			{
+				stage: "coverage",
+				args: "run coverage --filter=// --concurrency=1 --output-logs=errors-only",
 			},
 		]);
 	},

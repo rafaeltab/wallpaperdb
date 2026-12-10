@@ -62,14 +62,31 @@ export function parseDryRunRequiredBrowsers(
 	rawJson: string,
 ): PlaywrightBrowser[] {
 	const parsed: unknown = JSON.parse(rawJson);
-	if (
-		typeof parsed !== "object" ||
-		parsed === null ||
-		!Array.isArray((parsed as { tasks?: unknown }).tasks)
-	) {
+	const tasks =
+		typeof parsed === "object" && parsed !== null && "tasks" in parsed
+			? parsed.tasks
+			: undefined;
+	if (!Array.isArray(tasks)) {
 		throw new Error("Invalid Turbo dry-run plan: missing a tasks array.");
 	}
-	return requiredPlaywrightBrowsers(parsed as TurboDryRunPlan);
+	return requiredPlaywrightBrowsers({ tasks: tasks.flatMap(dryRunTask) });
+}
+
+/** Reads the fields a plan task needs; unreadable tasks and cache states fail safe as misses. */
+function dryRunTask(task: unknown): TurboDryRunTask[] {
+	if (typeof task !== "object" || task === null) return [];
+	if (!("taskId" in task) || typeof task.taskId !== "string") return [];
+	const cache = "cache" in task ? task.cache : undefined;
+	const status =
+		typeof cache === "object" && cache !== null && "status" in cache
+			? cache.status
+			: undefined;
+	return [
+		{
+			taskId: task.taskId,
+			cache: typeof status === "string" ? { status } : undefined,
+		},
+	];
 }
 
 if (import.meta.main) {

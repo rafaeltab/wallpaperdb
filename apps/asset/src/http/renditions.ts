@@ -268,7 +268,7 @@ const renditionDescription = [
 /** Public delivery of exact Source bytes and qualified proportional SDR Renditions at the
  * stable Asset URL. Lifecycle and membership precede validators and processing. */
 export function registerRenditionRoutes(app: FastifyInstance, execution: SourceExecution) {
-  app.route<{ Params: { assetId: string } }>({
+  app.route<{ Params: { assetId: string }; Querystring: Readonly<Record<string, unknown>> }>({
     method: ['GET', 'HEAD'],
     url: '/assets/:assetId',
     schema: {
@@ -302,7 +302,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
     // The shared normalizer owns selector parsing; AJV must not coerce or strip values.
     validatorCompiler: () => (value: unknown) => ({ value }),
     handler: async (request, reply) => {
-      const parsed = normalizeRenditionRequest(request.query as Readonly<Record<string, unknown>>);
+      const parsed = normalizeRenditionRequest(request.query);
       if (parsed.kind === 'invalid')
         return problem(reply, 'invalid-rendition-request', parsed.reason);
       const id = request.params.assetId;

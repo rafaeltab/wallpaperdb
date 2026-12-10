@@ -261,26 +261,46 @@ test(
 );
 
 test(
-	"reports invalid skills-lock.json files and handles flat skill directories and missing skill paths",
+	"reports invalid JSON in skills-lock.json without spurious third-party skill errors",
 	functionalDetailTests,
 	(t) => {
-		const invalidJsonFixture = createFixture(t);
-		invalidJsonFixture.write("skills-lock.json", "{not valid json");
-		expect(repositoryMarkdownLinkErrors(invalidJsonFixture.root)).toEqual([
+		const fixture = createFixture(t);
+		fixture.write("skills-lock.json", "{not valid json");
+		fixture.write(
+			".agents/skills/engineering/upstream-skill/SKILL.md",
+			"[Broken Upstream](missing.md)\n",
+		);
+		expect(repositoryMarkdownLinkErrors(fixture.root)).toEqual([
 			"skills-lock.json: invalid JSON",
 		]);
+	},
+);
 
-		const invalidShapeFixture = createFixture(t);
-		invalidShapeFixture.write(
+test(
+	"reports invalid skills-lock.json schema without spurious third-party skill errors",
+	functionalDetailTests,
+	(t) => {
+		const fixture = createFixture(t);
+		fixture.write(
 			"skills-lock.json",
 			JSON.stringify({ version: 1, skills: [] }),
 		);
-		expect(repositoryMarkdownLinkErrors(invalidShapeFixture.root)).toEqual([
+		fixture.write(
+			".agents/skills/engineering/upstream-skill/SKILL.md",
+			"[Broken Upstream](missing.md)\n",
+		);
+		expect(repositoryMarkdownLinkErrors(fixture.root)).toEqual([
 			'skills-lock.json: expected a JSON object with a "skills" object',
 		]);
+	},
+);
 
-		const flatFixture = createFixture(t);
-		flatFixture.write(
+test(
+	"enforces skill-link rules for flat skill directories while exempting locked flat skills and reporting missing skill targets",
+	functionalDetailTests,
+	(t) => {
+		const fixture = createFixture(t);
+		fixture.write(
 			"skills-lock.json",
 			JSON.stringify({
 				version: 1,
@@ -289,12 +309,16 @@ test(
 				},
 			}),
 		);
-		flatFixture.write(
+		fixture.write(
 			".agents/skills/upstream-flat/SKILL.md",
 			"[Broken](missing.md)\n",
 		);
-		flatFixture.write(".agents/skills/local-flat/SKILL.md", "# Local Flat\n");
-		flatFixture.write(
+		fixture.write(".agents/skills/local-flat/SKILL.md", "# Local Flat\n");
+		fixture.write(
+			".agents/skills/local-flat/upstream-flat/notes.md",
+			"[Broken Nested Doc](absent.md)\n",
+		);
+		fixture.write(
 			"docs/guide.md",
 			[
 				"[Flat Skill](../.agents/skills/local-flat/SKILL.md)",
@@ -302,7 +326,8 @@ test(
 				"[Missing Skill](../.agents/skills/wallpaperdb/nonexistent/SKILL.md)",
 			].join("\n"),
 		);
-		expect(repositoryMarkdownLinkErrors(flatFixture.root)).toEqual([
+		expect(repositoryMarkdownLinkErrors(fixture.root)).toEqual([
+			".agents/skills/local-flat/upstream-flat/notes.md:1: absent.md",
 			"docs/guide.md:1: ../.agents/skills/local-flat/SKILL.md (use `$local-flat` instead of a Markdown link to a repository skill)",
 			"docs/guide.md:2: ../.agents/skills/local-flat/ (use `$local-flat` instead of a Markdown link to a repository skill)",
 			"docs/guide.md:3: ../.agents/skills/wallpaperdb/nonexistent/SKILL.md",

@@ -694,7 +694,7 @@ test.each([
 		workspace: "factory",
 		expectedDependencies: [
 			"@wallpaperdb/factory#build",
-			"@wallpaperdb/core#build",
+			"@wallpaperdb/telemetry#build",
 		],
 		expectedInputs: ["src/composition/index.ts", "test/operations.test.ts"],
 		excludedInputs: ["README.md", "GLOSSARY.md", "OPERATIONS.md"],

@@ -1173,7 +1173,7 @@ it.each([
   }
 );
 
-it.each(['eligible', 'unauthorized', 'superseded', 'claimed'] as const)(
+it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as const)(
   'reconciles an unclaimed launch after restart, state=%s',
   capabilityTests,
   async (state) => {
@@ -1190,7 +1190,9 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed'] as const)(
     };
     let loseClaim = true;
     let eligibility: typeof state | 'ci-pending' = 'eligible';
+    let projectStatus = 'Planned';
     const launches: Intent[] = [];
+    const interrupts: Intent[] = [];
     const dependencies = Layer.mergeAll(
       Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
       Layer.succeed(JobStore, {
@@ -1220,19 +1222,22 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed'] as const)(
               open: eligibility !== 'unauthorized',
               author: 'rafaeltab',
               labels: ['ready-for-agent'],
-              projectStatus: 'Planned',
+              projectStatus: eligibility === 'unplanned' ? 'In Progress' : projectStatus,
               blockers: [],
-              blockersReady: eligibility === 'eligible',
+              blockersReady: eligibility === 'eligible' || eligibility === 'unplanned',
               url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
               prerequisite:
-                eligibility === 'eligible'
+                eligibility === 'eligible' || eligibility === 'unplanned'
                   ? { base, prBase, pullRequest: 42, evidence: '[]' }
                   : undefined,
             };
           }),
       }),
       Layer.succeed(Execution, {
-        interrupt: () => Effect.void,
+        interrupt: (intent) =>
+          Effect.sync(() => {
+            interrupts.push(intent);
+          }),
         inspectStage: () => Effect.succeed(null),
         sendStage: () => Effect.void,
         observe: () => Effect.succeed({ kind: 'absent' }),
@@ -1275,6 +1280,7 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed'] as const)(
         launchRejected: true,
         intent: { actionId: 'first' },
       });
+      expect(await Effect.runPromise(store.launchClaim())).toBe('rejected');
       eligibility = 'eligible';
       expect(await start()).toEqual(rejected);
       expect(launches).toHaveLength(0);
@@ -1298,5 +1304,11 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed'] as const)(
     });
     await expect(start()).resolves.toEqual({ kind: 'occupied' });
     expect(launches).toEqual([retained]);
+    projectStatus = 'In Progress';
+    await expect(start()).resolves.toEqual({ kind: 'occupied' });
+    expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
+    expect(await Effect.runPromise(store.readControl())).toMatchObject({ cancelled: false });
+    expect(launches).toEqual([retained]);
+    expect(interrupts).toHaveLength(0);
   }
 );

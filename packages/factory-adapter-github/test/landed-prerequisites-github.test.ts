@@ -68,7 +68,6 @@ async function setupLandedRepository() {
   const issues = githubIssues({
     project: host.repository,
     base: host.base,
-    prerequisites: [],
     read: host.readGitHub,
   });
 

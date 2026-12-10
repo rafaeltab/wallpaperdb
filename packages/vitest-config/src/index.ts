@@ -1,11 +1,87 @@
+import { fileURLToPath } from "node:url";
 import {
 	configDefaults,
 	mergeConfig,
 	type ViteUserConfig,
 } from "vitest/config";
+import { acquireWorkspaceSlot } from "./coverage-slots.js";
 import { defaults } from "./defaults.js";
 import { createTestingGlossaryTags, TestTagPolicy } from "./test-tags.js";
 import { VitestTestExecutions } from "./vitest-test-executions.js";
+
+const suiteSlotSetup = fileURLToPath(
+	new URL("./coverage-slots-setup.js", import.meta.url),
+);
+const dockerSlotSetup = fileURLToPath(
+	new URL("./coverage-docker-slots-setup.js", import.meta.url),
+);
+
+function prependGlobalSetup(
+	existing: string | string[] | undefined,
+	setupFile: string,
+): string[] {
+	const entries =
+		existing === undefined
+			? []
+			: Array.isArray(existing)
+				? existing
+				: [existing];
+	return entries.includes(setupFile) ? entries : [setupFile, ...entries];
+}
+
+function withWorkspaceSlotPlugin<T extends ViteUserConfig>(config: T): T {
+	if (!process.env.WALLPAPERDB_COVERAGE_SLOT_DIR) return config;
+	const plugin = {
+		name: "wallpaperdb-workspace-slot",
+		enforce: "pre" as const,
+		async config() {
+			await acquireWorkspaceSlot();
+		},
+	};
+	return {
+		...config,
+		plugins: [plugin, ...(config.plugins ?? [])],
+	};
+}
+
+function withCoverageSlots<T extends ViteUserConfig>(
+	config: T,
+	docker: boolean,
+): T {
+	if (!process.env.WALLPAPERDB_COVERAGE_SLOT_DIR) return config;
+	const setupFile = docker ? dockerSlotSetup : suiteSlotSetup;
+	const projects = config.test?.projects?.map((project) => {
+		if (
+			!project ||
+			typeof project !== "object" ||
+			!("test" in project) ||
+			!project.test ||
+			typeof project.test !== "object" ||
+			!("globalSetup" in project.test) ||
+			project.test.globalSetup === undefined
+		) {
+			return project;
+		}
+		return {
+			...project,
+			test: {
+				...project.test,
+				globalSetup: prependGlobalSetup(
+					project.test.globalSetup as string | string[],
+					setupFile,
+				),
+			},
+		};
+	});
+	return {
+		...config,
+		test: {
+			...config.test,
+			globalSetup: prependGlobalSetup(config.test?.globalSetup, setupFile),
+			...(projects ? { projects } : {}),
+		},
+	};
+}
 
 type ConfiguredReporter = NonNullable<
 	NonNullable<ViteUserConfig["test"]>["reporters"]
@@ -56,6 +132,7 @@ function withTestTags<T extends ViteUserConfig>(config: T): T {
 
 interface NativeConfigOptions {
 	source?: boolean;
+	docker?: boolean;
 }
 
 interface NativeTestConfig {
@@ -72,7 +149,7 @@ export function defineNativeConfig<T extends object>(
 ): T;
 export function defineNativeConfig(
 	config: NativeTestConfig,
-	{ source = false }: NativeConfigOptions = {},
+	{ source = false, docker = false }: NativeConfigOptions = {},
 ) {
 	for (const project of config.test?.projects ?? []) {
 		if (
@@ -90,7 +167,11 @@ export function defineNativeConfig(
 			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
 		},
 	});
-	return withTestExecutions(withTestTags(native));
+	const configured = withCoverageSlots(
+		withTestExecutions(withTestTags(native)),
+		docker,
+	);
+	return docker ? configured : withWorkspaceSlotPlugin(configured);
 }
 
 interface BrowserTestConfig {
@@ -100,19 +181,29 @@ interface BrowserTestConfig {
 export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 	if (!config.test?.browser?.enabled || config.test.projects)
 		throw new Error("defineBrowserConfig requires a single browser project");
-	return withTestExecutions(
-		withTestTags(
-			mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+	return withWorkspaceSlotPlugin(
+		withCoverageSlots(
+			withTestExecutions(
+				withTestTags(
+					mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+				),
+			),
+			false,
 		),
 	);
 }
 
 export function defineWebConfig(config: object) {
-	return withTestExecutions(
-		withTestTags(
-			mergeConfig(mergeConfig(defaults, config), {
-				test: { experimental: { viteModuleRunner: true } },
-			}),
+	return withWorkspaceSlotPlugin(
+		withCoverageSlots(
+			withTestExecutions(
+				withTestTags(
+					mergeConfig(mergeConfig(defaults, config), {
+						test: { experimental: { viteModuleRunner: true } },
+					}),
+				),
+			),
+			false,
 		),
 	);
 }

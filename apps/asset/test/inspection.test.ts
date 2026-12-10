@@ -190,7 +190,7 @@ describe('byte-free capability reads', capabilityTests, () => {
         maxWidth: initialRenditionLimits.maxWidth,
         maxHeight: initialRenditionLimits.maxHeight,
         maxPixels: initialRenditionLimits.maxPixels,
-        fits: [],
+        fits: ['inside', 'contain', 'cover', 'fill'],
       },
     ]);
     expect(result.snapshot.capabilities).toEqual([
@@ -271,7 +271,7 @@ describe('byte-free capability reads', capabilityTests, () => {
           revision: '1',
           terminal: false,
           nativeCoverage: [{ width: 3840, height: 2160 }],
-          limits: [{ ...customLimits, fits: [] }],
+          limits: [{ ...customLimits, fits: ['inside', 'contain', 'cover', 'fill'] }],
           capabilities: [
             {
               kind: 'qualified',

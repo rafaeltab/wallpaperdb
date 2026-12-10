@@ -747,12 +747,6 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1', h: '1' },
       ],
       [
-        'explicit fit on resize (deferred to #934)',
-        [jpeg('d', 3840, 2160)],
-        { w: '1920', h: '1080', fit: 'inside' },
-      ],
-      ['explicit fit on single-axis resize', [jpeg('d', 3840, 2160)], { w: '1920', fit: 'cover' }],
-      [
         'cross-format resize (deferred to #935)',
         [jpeg('d', 3840, 2160)],
         { w: '1920', format: 'webp' },
@@ -3451,6 +3445,436 @@ describe('Sources.deliver', capabilityTests, () => {
         ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
         await h.runtime.dispose();
+      }
+    });
+  });
+
+  describe('explicit fit modes and padding', () => {
+    const sdr8: SupplementaryFacts = {
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+    };
+    const inspected = (facts: SupplementaryFacts = sdr8): SourceInspection => ({
+      status: 'inspected',
+      facts,
+    });
+    const jpeg = (sourceId: string, width: number, height: number) =>
+      source(sourceId, {
+        model: 'sdr-jpeg',
+        mimeType: 'image/jpeg',
+        width,
+        height,
+        hasAlpha: false,
+      });
+    const png = (sourceId: string, width: number, height: number, hasAlpha = false) =>
+      source(sourceId, {
+        model: 'sdr-png',
+        mimeType: 'image/png',
+        width,
+        height,
+        hasAlpha,
+      });
+
+    it.each([
+      [
+        'inside on 3:2 -> 1920x1080 produces 1620x1080 without padding',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'inside' },
+        {
+          width: 1620,
+          height: 1080,
+          framing: 'proportional',
+          contentWidth: 1620,
+          contentHeight: 1080,
+        },
+      ],
+      [
+        'inside accepts 1-px correction (3840x2158 -> 1920x1080)',
+        jpeg('d', 3840, 2158),
+        { w: '1920', h: '1080', fit: 'inside' },
+        {
+          width: 1920,
+          height: 1080,
+          framing: 'proportional',
+          contentWidth: 1920,
+          contentHeight: 1080,
+        },
+      ],
+      [
+        'inside with taller height bound scales without enlarging (2000x1000 -> 1000x1500 = 1000x500)',
+        jpeg('d', 2000, 1000),
+        { w: '1000', h: '1500', fit: 'inside' },
+        {
+          width: 1000,
+          height: 500,
+          framing: 'proportional',
+          contentWidth: 1000,
+          contentHeight: 500,
+        },
+      ],
+      [
+        'contain on 3:2 -> 1920x1080 defaults to opaque black centered padding',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'contain' },
+        {
+          width: 1920,
+          height: 1080,
+          framing: 'contain',
+          contentWidth: 1620,
+          contentHeight: 1080,
+          padding: '#000000',
+        },
+      ],
+      [
+        'contain passes normalized explicit sRGB color padding',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'contain', padding: 'rgb(255,136,0)' },
+        {
+          width: 1920,
+          height: 1080,
+          framing: 'contain',
+          contentWidth: 1620,
+          contentHeight: 1080,
+          padding: '#ff8800',
+        },
+      ],
+      [
+        'contain accepts 1-px correction without adding padding (3840x2158 -> 1920x1080)',
+        jpeg('d', 3840, 2158),
+        { w: '1920', h: '1080', fit: 'contain', padding: '#ff0000' },
+        {
+          width: 1920,
+          height: 1080,
+          framing: 'proportional',
+          contentWidth: 1920,
+          contentHeight: 1080,
+        },
+      ],
+      [
+        'contain pads when 2 pixels beyond proportional (3840x2156 -> 1920x1080)',
+        jpeg('d', 3840, 2156),
+        { w: '1920', h: '1080', fit: 'contain' },
+        {
+          width: 1920,
+          height: 1080,
+          framing: 'contain',
+          contentWidth: 1920,
+          contentHeight: 1078,
+          padding: '#000000',
+        },
+      ],
+      [
+        'cover on 3:2 -> 1920x1080 center-crops to exact canvas',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'cover' },
+        { width: 1920, height: 1080, framing: 'cover', contentWidth: 1920, contentHeight: 1080 },
+      ],
+      [
+        'cover on extreme ratio 4000x1000 -> 1x1 succeeds without zero derived dimension',
+        jpeg('d', 4000, 1000),
+        { w: '1', h: '1', fit: 'cover' },
+        { width: 1, height: 1, framing: 'cover', contentWidth: 1, contentHeight: 1 },
+      ],
+      [
+        'fill on 3:2 -> 1920x1080 stretches explicitly',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'fill' },
+        { width: 1920, height: 1080, framing: 'fill', contentWidth: 1920, contentHeight: 1080 },
+      ],
+      [
+        'single-axis resize with explicit fit derives proportional height',
+        jpeg('d', 3840, 2160),
+        { w: '1920', fit: 'cover' },
+        {
+          width: 1920,
+          height: 1080,
+          framing: 'proportional',
+          contentWidth: 1920,
+          contentHeight: 1080,
+        },
+      ],
+    ])('plans %s', async (_name, src, query, expectedJob) => {
+      const h = harness(asset([src], src.sourceId, { [src.sourceId]: inspected() }));
+      try {
+        const outcome = await h.deliver(query, { bytes: true });
+        if (outcome.kind !== 'rendition')
+          throw new Error(`Expected rendition, got ${outcome.kind}`);
+        expect(h.resizeJobs).toHaveLength(1);
+        expect(h.resizeJobs[0]).toMatchObject(expectedJob);
+        if (!('padding' in expectedJob)) expect(h.resizeJobs[0]?.padding).toBeUndefined();
+        await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('treats fit=inside matching native dimensions as an exact no-op without enlargement (1920x1079 -> 1920x1080)', async () => {
+      const src = jpeg('d', 1920, 1079);
+      const h = harness(asset([src], 'd', { d: inspected() }));
+      try {
+        const outcome = await h.deliver({ w: '1920', h: '1080', fit: 'inside' }, { bytes: true });
+        expect(outcome.kind).toBe('rendition');
+        expect(h.reads).toEqual(['d']);
+        expect(h.resizeJobs).toEqual([]);
+        if (outcome.kind === 'rendition')
+          await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it.each([
+      [
+        'contain canvas exceeding Source on both axes (640x480 -> 1920x1080)',
+        jpeg('d', 640, 480),
+        { w: '1920', h: '1080', fit: 'contain' },
+      ],
+      [
+        'contain canvas exceeding Source on one axis (2000x1000 -> 1000x1500)',
+        jpeg('d', 2000, 1000),
+        { w: '1000', h: '1500', fit: 'contain' },
+      ],
+      [
+        'contain canvas 1px taller than Source (1920x1079 -> 1920x1080)',
+        jpeg('d', 1920, 1079),
+        { w: '1920', h: '1080', fit: 'contain' },
+      ],
+      [
+        'cover enlarging Source (1920x1079 -> 1920x1080)',
+        jpeg('d', 1920, 1079),
+        { w: '1920', h: '1080', fit: 'cover' },
+      ],
+      [
+        'fill enlarging Source (1920x1079 -> 1920x1080)',
+        jpeg('d', 1920, 1079),
+        { w: '1920', h: '1080', fit: 'fill' },
+      ],
+      [
+        'inside enlarging Source (1280x720 -> 1920x1080)',
+        jpeg('d', 1280, 720),
+        { w: '1920', h: '1080', fit: 'inside' },
+      ],
+      [
+        'inside with derived zero dimension (4000x1000 -> 1x1)',
+        jpeg('d', 4000, 1000),
+        { w: '1', h: '1', fit: 'inside' },
+      ],
+      [
+        'contain with derived zero content (4000x1000 -> 1x1)',
+        jpeg('d', 4000, 1000),
+        { w: '1', h: '1', fit: 'contain' },
+      ],
+      [
+        'transparent padding on JPEG',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'contain', padding: 'transparent' },
+      ],
+      [
+        'transparent padding on JPEG even with transparency=coerce',
+        jpeg('d', 3000, 2000),
+        { w: '1920', h: '1080', fit: 'contain', padding: 'transparent', transparency: 'coerce' },
+      ],
+      [
+        'transparent padding on JPEG exact dimensions even with transparency=coerce',
+        jpeg('d', 1920, 1080),
+        { w: '1920', h: '1080', fit: 'contain', padding: 'transparent', transparency: 'coerce' },
+      ],
+    ])('rejects %s as unsupported', async (_name, src, query) => {
+      const h = harness(asset([src], src.sourceId, { [src.sourceId]: inspected() }));
+      try {
+        expect(await h.deliver(query, { bytes: true })).toEqual({ kind: 'unsupported' });
+        expect(h.resizeJobs).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('preserves Source fractional alpha with black contain padding and introduces binary alpha for opaque PNG/WebP with transparent padding', async () => {
+      const alphaPng = png('alpha', 3000, 2000, true);
+      const hAlpha = harness(
+        asset([alphaPng], 'alpha', { alpha: inspected({ ...sdr8, alpha: 'fractional' }) })
+      );
+      try {
+        const out = await hAlpha.deliver({ w: '1920', h: '1080', fit: 'contain' }, { bytes: true });
+        expect(out.kind).toBe('rendition');
+        expect(hAlpha.resizeJobs[0]).toMatchObject({
+          framing: 'contain',
+          padding: '#000000',
+          alpha: 'fractional',
+        });
+        if (out.kind === 'rendition')
+          await hAlpha.runtime.runPromise(out.body?.close() ?? Effect.void);
+      } finally {
+        await hAlpha.runtime.dispose();
+      }
+
+      for (const transparency of ['preserve', 'inherit', 'coerce', '#ffffff']) {
+        const opaquePng = png('opq', 3000, 2000, false);
+        const hOpq = harness(asset([opaquePng], 'opq', { opq: inspected() }));
+        try {
+          const out = await hOpq.deliver(
+            { w: '1920', h: '1080', fit: 'contain', padding: 'transparent', transparency },
+            { bytes: true }
+          );
+          expect(out.kind).toBe('rendition');
+          expect(hOpq.resizeJobs[0]).toMatchObject({
+            framing: 'contain',
+            padding: 'transparent',
+            alpha: 'binary',
+          });
+          if (out.kind === 'rendition')
+            await hOpq.runtime.runPromise(out.body?.close() ?? Effect.void);
+        } finally {
+          await hOpq.runtime.dispose();
+        }
+      }
+    });
+
+    it('keeps unused contain transparent padding opaque on same-ratio downscale and exact no-op on native dimensions', async () => {
+      const opaquePng = png('opq', 3840, 2160, false);
+      const h = harness(asset([opaquePng], 'opq', { opq: inspected() }));
+      try {
+        const exact = await h.deliver(
+          { w: '3840', h: '2160', fit: 'contain', padding: 'transparent' },
+          { bytes: true }
+        );
+        expect(exact.kind).toBe('rendition');
+        expect(h.reads).toEqual(['opq']);
+        expect(h.resizeJobs).toEqual([]);
+        if (exact.kind === 'rendition')
+          await h.runtime.runPromise(exact.body?.close() ?? Effect.void);
+
+        const down = await h.deliver(
+          { w: '1920', h: '1080', fit: 'contain', padding: 'transparent' },
+          { bytes: true }
+        );
+        expect(down.kind).toBe('rendition');
+        expect(h.resizeJobs).toHaveLength(1);
+        expect(h.resizeJobs[0]).toMatchObject({
+          framing: 'proportional',
+          alpha: 'opaque',
+        });
+        expect(h.resizeJobs[0]?.padding).toBeUndefined();
+        if (down.kind === 'rendition')
+          await h.runtime.runPromise(down.body?.close() ?? Effect.void);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('allows cover cropping transparent margins into an opaque output while rejecting flattened alpha on contain', async () => {
+      const alphaPng = png('alpha', 3000, 2000, true);
+      const opaqueOutput = (job: RenditionProcessingJob) =>
+        Effect.succeed({
+          kind: 'processed' as const,
+          facts: {
+            width: job.width,
+            height: job.height,
+            format: job.format,
+            mimeType: job.mimeType,
+            byteLength: 4,
+            digest: 'b'.repeat(64),
+            motion: job.motion,
+            range: job.range,
+            gamut: job.gamut,
+            depth: job.depth,
+            alpha: 'opaque' as const,
+            orientation: 1,
+          },
+          bytes: (async function* () {
+            yield new Uint8Array([1, 2, 3, 4]);
+          })(),
+          closed: Effect.void,
+          close: () => Effect.void,
+        });
+      const h = harness(
+        asset([alphaPng], 'alpha', { alpha: inspected({ ...sdr8, alpha: 'fractional' }) }),
+        { resize: opaqueOutput }
+      );
+      try {
+        const covered = await h.deliver({ w: '1920', h: '1080', fit: 'cover' }, { bytes: true });
+        expect(covered.kind).toBe('rendition');
+        if (covered.kind === 'rendition')
+          await h.runtime.runPromise(covered.body?.close() ?? Effect.void);
+
+        const parsed = normalizeRenditionRequest({ w: '1920', h: '1080', fit: 'contain' });
+        if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+        const err = await h.runtime.runPromise(
+          Sources.use((s) => s.deliver('asset_1', parsed.request, { bytes: true })).pipe(
+            Effect.flip
+          )
+        );
+        expect(err).toMatchObject({ _tag: 'SourceFailure', cause: 'invalid-processing-facts' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('selects the eligible Source across multi-Source assets and reports accurate pending blockers for fit modes', async () => {
+      const small = jpeg('small', 1920, 1080);
+      const large = jpeg('large', 3840, 2160);
+      const pngSrc = png('png-src', 1920, 1080, false);
+      const hMulti = harness(
+        asset([small, large, pngSrc], 'small', {
+          small: inspected(),
+          large: inspected(),
+          'png-src': inspected(),
+        })
+      );
+      try {
+        // 1200x1200 contain excludes 1920x1080 Sources (canvas height 1200 > 1080), selects 3840x2160.
+        const out = await hMulti.deliver(
+          { w: '1200', h: '1200', fit: 'contain' },
+          { bytes: false }
+        );
+        expect(out).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'large' } });
+
+        // Transparent padding excludes JPEG Sources, selects PNG under format=inherit.
+        const trans = await hMulti.deliver(
+          { w: '800', h: '600', fit: 'contain', padding: 'transparent', format: 'inherit' },
+          { bytes: false }
+        );
+        expect(trans).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'png-src' } });
+      } finally {
+        await hMulti.runtime.dispose();
+      }
+
+      // Pending PNG with fit=contain&padding=transparent -> metadata-pending; pending JPEG -> unsupported.
+      const hPendingPng = harness(
+        asset([png('p', 1920, 1080)], 'p', {
+          p: { status: 'pending', retryAt: Date.now() + 2000, facts: null },
+        })
+      );
+      try {
+        expect(
+          await hPendingPng.deliver(
+            { w: '800', h: '600', fit: 'contain', padding: 'transparent' },
+            { bytes: false }
+          )
+        ).toMatchObject({ kind: 'metadata-pending' });
+      } finally {
+        await hPendingPng.runtime.dispose();
+      }
+
+      const hPendingJpg = harness(
+        asset([jpeg('j', 1920, 1080)], 'j', {
+          j: { status: 'pending', retryAt: Date.now() + 2000, facts: null },
+        })
+      );
+      try {
+        expect(
+          await hPendingJpg.deliver(
+            { w: '800', h: '600', fit: 'contain', padding: 'transparent', transparency: 'coerce' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+        expect(
+          await hPendingJpg.deliver({ w: '1920', h: '1200', fit: 'contain' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await hPendingJpg.runtime.dispose();
       }
     });
   });

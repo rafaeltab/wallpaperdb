@@ -263,6 +263,11 @@ function processingGeometryMatches(
     facts.byteLength <= maxOutputBytes
   );
 }
+function processingAlphaMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
+  if (facts.alpha === null) return false;
+  if (plan.framing === 'cover' && plan.alpha !== 'opaque') return true;
+  return alphaPreserved(facts.alpha, plan.alpha);
+}
 function processingColorMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
   return (
     facts.motion === plan.motion &&
@@ -270,8 +275,7 @@ function processingColorMatches(facts: RenditionProcessingFacts, plan: Processin
     facts.gamut === plan.gamut &&
     facts.depth !== null &&
     sameDepth(facts.depth, plan.depth) &&
-    facts.alpha !== null &&
-    alphaPreserved(facts.alpha, plan.alpha)
+    processingAlphaMatches(facts, plan)
   );
 }
 function processingFactsMatch(
@@ -387,6 +391,10 @@ export function sourcesLayer(configuration: {
                 mimeType: plan.mimeType,
                 width: plan.width,
                 height: plan.height,
+                framing: plan.framing,
+                contentWidth: plan.contentWidth,
+                contentHeight: plan.contentHeight,
+                ...(plan.padding !== undefined ? { padding: plan.padding } : {}),
                 motion: plan.motion,
                 range: plan.range,
                 gamut: plan.gamut,

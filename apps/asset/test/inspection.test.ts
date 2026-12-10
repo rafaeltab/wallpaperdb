@@ -97,6 +97,37 @@ const asset = (
   defaultSourceId: string | null = sources[0]?.sourceId ?? null
 ): InspectedAsset => ({ assetId: 'asset_1', deliveryRevision, defaultSourceId, sources });
 
+/** Every jointly qualified conversion of a static 8-bit sRGB opaque JPEG, in canonical order.
+ * GIF rows use the separate GIF limits entry; Display-P3 16-bit PNG needs an unqualified
+ * 16-bit gamut conversion. */
+function opaqueSrgbJpegRows(natives: readonly number[]) {
+  const outputs = [
+    ['avif', 'p3', 8],
+    ['avif', 'srgb', 8],
+    ['gif', 'srgb', 8],
+    ['jpg', 'p3', 8],
+    ['jpg', 'srgb', 8],
+    ['png', 'p3', 8],
+    ['png', 'srgb', 16],
+    ['png', 'srgb', 8],
+    ['webp', 'p3', 8],
+    ['webp', 'srgb', 8],
+  ] as const;
+  return outputs.map(([format, gamut, bits]) => ({
+    kind: 'qualified',
+    format,
+    motion: 'static',
+    range: 'sdr',
+    gamut,
+    depth: { kind: 'single', bits },
+    alpha: 'opaque',
+    coverage: natives.map((nativeIndex) => ({
+      nativeIndex,
+      limitsIndex: format === 'gif' ? 1 : 0,
+    })),
+  }));
+}
+
 describe('byte-free capability reads', capabilityTests, () => {
   it('returns the canonical revision 0 snapshot for an empty nonterminal Asset', async () => {
     const result = await harness(asset([], '0')).run((i) => i.capabilities('asset_1'));
@@ -192,6 +223,12 @@ describe('byte-free capability reads', capabilityTests, () => {
         maxPixels: initialRenditionLimits.maxPixels,
         fits: ['inside', 'contain', 'cover', 'fill'],
       },
+      {
+        maxWidth: initialRenditionLimits.maxWidth,
+        maxHeight: initialRenditionLimits.maxHeight,
+        maxPixels: initialRenditionLimits.maxGifPixels,
+        fits: ['inside', 'contain', 'cover', 'fill'],
+      },
     ]);
     expect(result.snapshot.capabilities).toEqual([
       {
@@ -214,23 +251,11 @@ describe('byte-free capability reads', capabilityTests, () => {
         alpha: 'binary',
         coverage: [{ nativeIndex: 0, limitsIndex: null }],
       },
-      {
-        kind: 'qualified',
-        format: 'jpg',
-        motion: 'static',
-        range: 'sdr',
-        gamut: 'srgb',
-        depth: { kind: 'single', bits: 8 },
-        alpha: 'opaque',
-        coverage: [
-          { nativeIndex: 1, limitsIndex: 0 },
-          { nativeIndex: 2, limitsIndex: 0 },
-        ],
-      },
+      ...opaqueSrgbJpegRows([1, 2]),
     ]);
   });
 
-  it('publishes configured operational limits on qualified proportional SDR rows', async () => {
+  it('publishes configured operational limits on qualified conversion rows', async () => {
     const customLimits = { maxWidth: 4096, maxHeight: 2160, maxPixels: 8847360 };
     const runtime = ManagedRuntime.make(
       makeInspectionLayer(customLimits).pipe(
@@ -271,19 +296,15 @@ describe('byte-free capability reads', capabilityTests, () => {
           revision: '1',
           terminal: false,
           nativeCoverage: [{ width: 3840, height: 2160 }],
-          limits: [{ ...customLimits, fits: ['inside', 'contain', 'cover', 'fill'] }],
-          capabilities: [
+          limits: [
+            { ...customLimits, fits: ['inside', 'contain', 'cover', 'fill'] },
             {
-              kind: 'qualified',
-              format: 'jpg',
-              motion: 'static',
-              range: 'sdr',
-              gamut: 'srgb',
-              depth: { kind: 'single', bits: 8 },
-              alpha: 'opaque',
-              coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+              ...customLimits,
+              maxPixels: initialRenditionLimits.maxGifPixels,
+              fits: ['inside', 'contain', 'cover', 'fill'],
             },
           ],
+          capabilities: opaqueSrgbJpegRows([0]),
         },
       });
     } finally {

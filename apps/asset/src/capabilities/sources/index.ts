@@ -26,6 +26,8 @@ export {
   type RenditionRange,
   type RenditionGamut,
   type RenditionAlpha,
+  type RenditionAlphaOperation,
+  type RenditionGamutOperation,
   type QualifiedPathKind,
   type QualifiedRenditionTarget,
   type QualifiedRenditionPath,
@@ -56,10 +58,12 @@ export { normalizeRenditionRequest } from './rendition-request.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
   defaultRenditionQualification,
-  qualifiedResizeDepthBits,
-  qualifiedResizeJobDepthBits,
+  qualifiedJobDepthBits,
+  qualifiedOutputs,
+  type QualifiedOutput,
 } from './rendition-qualification.js';
 export {
+  formatRenditionLimits,
   initialRenditionLimits,
   initialSourcePolicies,
   resolveRenditionLimits,

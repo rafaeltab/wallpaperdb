@@ -97,6 +97,8 @@ async function makeJob(
     gamut: 'srgb',
     depth: { kind: 'single', bits: 8 },
     alpha: meta.hasAlpha ? 'fractional' : 'opaque',
+    gamutOperation: 'keep',
+    alphaOperation: { kind: 'keep' },
     framing: 'proportional',
     contentWidth: width,
     contentHeight: height,

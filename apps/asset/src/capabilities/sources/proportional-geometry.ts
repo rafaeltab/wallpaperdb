@@ -7,7 +7,7 @@ import type {
   SourceFacts,
   SupplementaryFacts,
 } from './contract.js';
-import type { RenditionLimits } from './policy.js';
+import { formatRenditionLimits, type RenditionLimits } from './policy.js';
 
 export type Format = RenditionFormat;
 
@@ -41,8 +41,17 @@ export const intakeRange = (facts: SourceFacts) =>
   /^(animated-)?sdr-/.test(facts.model) ? ('sdr' as const) : undefined;
 export const effectiveAlpha = (facts: SourceFacts, supplementary: SupplementaryFacts | null) =>
   facts.hasAlpha === false ? ('opaque' as const) : (supplementary?.alpha ?? null);
-export const withinLimits = (width: number, height: number, limits: RenditionLimits) =>
-  width <= limits.maxWidth && height <= limits.maxHeight && width * height <= limits.maxPixels;
+export function withinLimits(
+  width: number,
+  height: number,
+  limits: RenditionLimits,
+  format: Format
+) {
+  const bounds = formatRenditionLimits(limits, format);
+  return (
+    width <= bounds.maxWidth && height <= bounds.maxHeight && width * height <= bounds.maxPixels
+  );
+}
 export const isOpaqueColorTransparency = (transparency: RenditionRequest['transparency']) =>
   transparency !== 'inherit' && transparency !== 'coerce' && transparency !== 'preserve';
 

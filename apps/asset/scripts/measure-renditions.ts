@@ -108,6 +108,8 @@ async function measure(
         motion: 'static',
         range: 'sdr',
         gamut: 'srgb',
+        gamutOperation: 'keep',
+        alphaOperation: { kind: 'keep' },
         depth: { kind: 'single', bits: depthBits },
         alpha: sourceFacts.hasAlpha ? 'fractional' : 'opaque',
         maxOutputBytes: initialRenditionLimits.maxOutputBytes,

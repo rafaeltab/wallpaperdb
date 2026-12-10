@@ -265,7 +265,10 @@ function processingGeometryMatches(
 }
 function processingAlphaMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
   if (facts.alpha === null) return false;
-  if (plan.framing === 'cover' && plan.alpha !== 'opaque') return true;
+  // Thresholding or cropping may leave no transparent pixel, never fractional GIF alpha.
+  if (plan.alphaOperation.kind === 'threshold' && facts.alpha === 'fractional') return false;
+  if (plan.alphaOperation.kind === 'threshold' || plan.framing === 'cover')
+    return plan.alpha !== 'opaque' || facts.alpha === 'opaque';
   return alphaPreserved(facts.alpha, plan.alpha);
 }
 function processingColorMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
@@ -400,6 +403,8 @@ export function sourcesLayer(configuration: {
                 gamut: plan.gamut,
                 depth: plan.depth,
                 alpha: plan.alpha,
+                gamutOperation: plan.gamutOperation,
+                alphaOperation: plan.alphaOperation,
                 maxOutputBytes: renditionLimits.maxOutputBytes,
                 readExpiresAt: startedAt + lifetimeMs,
               })

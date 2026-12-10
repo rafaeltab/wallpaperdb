@@ -636,20 +636,19 @@ export async function startFactory(
               return {
                 ...input,
                 jobs,
-                maximumSelections: Math.max(
-                  0,
-                  Math.min(
-                    state.allowance === -1 ? Infinity : state.allowance - state.admissions.length,
-                    state.concurrency === -1
-                      ? Infinity
-                      : state.concurrency - capacityOccupied({ state, jobs })
-                  )
-                ),
+                maximumSelections:
+                  state.allowance === -1
+                    ? undefined
+                    : Math.max(0, state.allowance - state.admissions.length),
                 actionPlan: state.actions,
                 scheduleRevision: state.revision,
                 admissions: state.admissions.map((a) => a.issue),
                 paused: state.paused,
-                capacity: { concurrency: state.concurrency, admission: state.allowance },
+                capacity: {
+                  concurrency: state.concurrency,
+                  admission: state.allowance,
+                  occupied: capacityOccupied({ state, jobs }),
+                },
               };
             });
           // The planner runs right after a complete sync, so a cycle plans from the

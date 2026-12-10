@@ -586,8 +586,7 @@ function boundedInput(input: PlanningInput): PlanningInput {
     ...input,
     maximumSelections: Math.min(
       candidates,
-      input.maximumSelections ??
-        Math.min(bounded(input.capacity.concurrency), bounded(input.capacity.admission))
+      input.maximumSelections ?? bounded(input.capacity.admission)
     ),
   };
 }

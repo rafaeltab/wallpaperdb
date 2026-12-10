@@ -362,16 +362,9 @@ export const SchedulerLive = Layer.effect(
         const gathered = { ...input, scheduleRevision: snapshot.state.revision + 1 };
         return { kind: 'continue' as const, cycle, gathered };
       });
-    const maximumPlanningSelections = (snapshot: ScheduleStatus) => {
-      const { state, jobs } = snapshot;
-      const free = Math.min(
-        state.concurrency === -1
-          ? Infinity
-          : state.concurrency - slots(state, jobs) - actionSlots(snapshot),
-        state.allowance === -1 ? Infinity : state.allowance - state.admissions.length
-      );
-      return Number.isFinite(free) ? Math.max(0, free) : undefined;
-    };
+    // Concurrency limits execution only; accepted actions queue for a free slot.
+    const maximumPlanningSelections = ({ state }: ScheduleStatus) =>
+      state.allowance === -1 ? undefined : Math.max(0, state.allowance - state.admissions.length);
     const clearRetiredPlanningCycle = (cycle: ExecutionCycle, readStatus: ReadScheduleStatus) =>
       Effect.gen(function* () {
         const ownership = planner ? yield* planner.ownership(false, cycle.requestId) : undefined;

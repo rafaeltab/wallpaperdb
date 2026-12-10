@@ -3,12 +3,7 @@ import { getAuthToken } from '@/lib/auth/token-provider';
 
 const INGESTOR_URL = import.meta.env.VITE_INGESTOR_URL || '/ingestor';
 
-export type {
-  UploadError,
-  UploadErrorType,
-  UploadResponse,
-  UploadResult,
-} from '@/features/upload-queue';
+export type { UploadResponse, UploadResult } from '@/features/upload-queue';
 
 // Default retry-after for rate limits when header is missing
 const DEFAULT_RETRY_AFTER = 60;

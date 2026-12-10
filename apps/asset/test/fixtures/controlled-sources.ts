@@ -1,8 +1,13 @@
 import { Effect, Layer } from 'effect';
 import {
   defaultRenditionQualification,
+  qualifiedResizeJobDepthBits,
   RenditionProcessor,
   SourceFailure,
+  type RenditionProcessingJob,
+  type RenditionProcessingResult,
+  type RenditionProcessorPort,
+  type RenditionQualification,
   type SourceInspection,
   type SourceState,
   type SourceStorePort,
@@ -14,6 +19,55 @@ export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
   qualification: defaultRenditionQualification,
   process: () => Effect.die('unused'),
 });
+
+export function controlledRenditionProcessor(
+  options: {
+    readonly qualification?: RenditionQualification;
+    readonly onProcess?: (
+      job: RenditionProcessingJob
+    ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
+    readonly onClose?: (key: string) => void;
+  } = {}
+): RenditionProcessorPort {
+  const qualification = options.qualification ?? defaultRenditionQualification;
+  return {
+    qualification,
+    process: (job) => {
+      if (qualification === defaultRenditionQualification && !qualifiedResizeJobDepthBits(job))
+        return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
+      if (options.onProcess) return options.onProcess(job);
+      const payload = new TextEncoder().encode(
+        `resized:${job.sourceId}:${job.width}x${job.height}`
+      );
+      const digest = `${job.width}x${job.height}`.padEnd(64, 'a');
+      return Effect.succeed({
+        kind: 'processed',
+        facts: {
+          width: job.width,
+          height: job.height,
+          format: job.format,
+          mimeType: job.mimeType,
+          byteLength: payload.byteLength,
+          digest,
+          motion: job.motion,
+          range: job.range,
+          gamut: job.gamut,
+          depth: job.depth,
+          alpha: job.alpha,
+          orientation: 1,
+        },
+        bytes: (async function* () {
+          yield payload;
+        })(),
+        closed: Effect.void,
+        close: () =>
+          Effect.sync(() => {
+            options.onClose?.(`${job.sourceId}:${job.width}x${job.height}`);
+          }),
+      });
+    },
+  };
+}
 
 export function controlledSources(
   initial: SourceState,

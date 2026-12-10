@@ -52,10 +52,11 @@ export {
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
+export { qualifiedResizeDepthBits } from './proportional-geometry.js';
 export {
   defaultRenditionQualification,
-  qualifiedResizeDepthBits,
-} from './proportional-geometry.js';
+  qualifiedResizeJobDepthBits,
+} from './rendition-qualification.js';
 export {
   initialRenditionLimits,
   initialSourcePolicies,

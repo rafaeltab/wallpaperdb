@@ -17,6 +17,7 @@ import {
   type RenditionProcessingJob,
   type SourceBytesPort,
 } from '../src/capabilities/sources/index.js';
+import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const stored = new Map<string, Buffer>();
@@ -649,4 +650,30 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       await runtime.dispose();
     }
   }, 30000);
+});
+
+renditionProcessorContract(drivenAdapterIntegrationTests, async () => {
+  const { runtime } = await createRuntime(60000);
+  const jpg = await sharp({
+    create: { width: 320, height: 180, channels: 3, background: '#112233' },
+  })
+    .jpeg()
+    .toBuffer();
+  const sampleJob = await makeJob('contract-jpg', jpg, 'jpg', 160, 90);
+  const port = await runtime.runPromise(RenditionProcessor);
+  return {
+    port,
+    sampleSource: {
+      sourceId: sampleJob.sourceId,
+      layout: 'asset-layout-1',
+      facts: sampleJob.sourceFacts,
+    },
+    sampleSupplementary: {
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+    },
+    close: () => runtime.dispose(),
+  };
 });

@@ -6,6 +6,7 @@ import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
   defaultRenditionQualification,
+  qualifiedResizeJobDepthBits,
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
@@ -50,15 +51,6 @@ interface Options {
   readonly timeoutMs: number;
   /** Optional parent directory for bounded transient staging files (defaults to os.tmpdir()). */
   readonly stagingDir?: string;
-}
-
-const supportedResizeFormats = new Set(['jpg', 'png', 'webp']);
-
-function qualifiedNativeDepthBits(job: RenditionProcessingJob): 8 | 16 | undefined {
-  if (job.path !== 'sdr-resize' || job.motion !== 'static' || job.range !== 'sdr') return undefined;
-  if (!supportedResizeFormats.has(job.format) || job.depth.kind !== 'single') return undefined;
-  if (job.depth.bits === 8) return 8;
-  return job.format === 'png' && job.depth.bits === 16 ? 16 : undefined;
 }
 
 function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) {
@@ -199,7 +191,7 @@ export function renditionProcessorLayer(options: Options) {
         process: (job) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const depthBits = qualifiedNativeDepthBits(job);
+              const depthBits = qualifiedResizeJobDepthBits(job);
               if (!depthBits)
                 return yield* new SourceFailure({
                   operation: 'unsupported-path',

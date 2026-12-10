@@ -198,6 +198,13 @@ function qualifiedPath(
   };
 }
 
+/** The output alpha after padding, when the padding and composite colors are encodable. */
+function encodableAlpha(handled: AlphaHandling, target: QualifiedRenditionTarget) {
+  const alpha = paddedAlpha(handled.alpha, target.format, target);
+  if (!alpha || !paddingEncodable(target.framing, target.padding, target.gamut)) return undefined;
+  return compositeEncodable(handled.operation, target.gamut) ? alpha : undefined;
+}
+
 function qualifyStaticSdrConversion({
   source,
   supplementary,
@@ -213,9 +220,8 @@ function qualifyStaticSdrConversion({
   });
   const handled = sourceAlphaHandling(target.format, src.alpha, target.transparency);
   if (!gamutOp || !handled) return undefined;
-  const alpha = paddedAlpha(handled.alpha, target.format, target);
-  if (!alpha || !paddingEncodable(target.framing, target.padding, target.gamut)) return undefined;
-  if (!compositeEncodable(handled.operation, target.gamut)) return undefined;
+  const alpha = encodableAlpha(handled, target);
+  if (!alpha) return undefined;
   const path = qualifiedPath(
     src,
     target,
@@ -422,12 +428,15 @@ function validJobColor(job: RenditionProcessingJob) {
 
 /** Single owner of native static SDR conversion job qualification; returns the coded output
  * depth the encoder writes. */
-export function qualifiedJobDepthBits(job: RenditionProcessingJob): OutputBits | undefined {
-  if (job.path !== 'sdr-resize' && job.path !== 'convert') return undefined;
-  if (job.motion !== 'static' || job.range !== 'sdr') return undefined;
+function validJobKind(job: RenditionProcessingJob) {
+  if (job.path !== 'sdr-resize' && job.path !== 'convert') return false;
+  if (job.motion !== 'static' || job.range !== 'sdr') return false;
   const sourceFormat = formatByMimeType[job.sourceFacts.mimeType];
-  if (!sourceFormat || !resizeFormats.has(sourceFormat) || animated(job.sourceFacts))
-    return undefined;
+  return !!sourceFormat && resizeFormats.has(sourceFormat) && !animated(job.sourceFacts);
+}
+
+export function qualifiedJobDepthBits(job: RenditionProcessingJob): OutputBits | undefined {
+  if (!validJobKind(job)) return undefined;
   if (!validJobFraming(job) || !validJobColor(job) || !validJobAlphaOperation(job))
     return undefined;
   if (job.depth.kind !== 'single' || !formatSupportsAlpha(job.format, job.alpha)) return undefined;

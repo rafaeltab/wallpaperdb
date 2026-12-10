@@ -262,17 +262,25 @@ function finish(content: Content) {
   );
 }
 
-async function buildPipeline(sourceMeta: Metadata) {
-  await prepareSource(sourceMeta);
-  const contain = input.framing === 'contain';
-  if (contain && input.padding === undefined) throw new Error('Contain framing requires padding');
-  const padding = contain ? input.padding : undefined;
-  const chromaticColors = chromatic(padding) || chromatic(compositeColor);
-  const content: Content = {
-    image: contain ? resizedContent(sourceMeta) : framedContent(sourceMeta),
+function framePadding() {
+  if (input.framing !== 'contain') return undefined;
+  if (input.padding === undefined) throw new Error('Contain framing requires padding');
+  return input.padding;
+}
+
+function sourceContent(sourceMeta: Metadata, padding: Padding | undefined): Content {
+  return {
+    image: padding === undefined ? framedContent(sourceMeta) : resizedContent(sourceMeta),
     grey: sourceMeta.space === 'b-w' || String(sourceMeta.space) === 'grey16',
     sixteen: sourceMeta.depth === 'ushort',
   };
+}
+
+async function buildPipeline(sourceMeta: Metadata) {
+  await prepareSource(sourceMeta);
+  const padding = framePadding();
+  const chromaticColors = chromatic(padding) || chromatic(compositeColor);
+  const content = sourceContent(sourceMeta, padding);
   if (content.sixteen && (padding !== undefined || compositeColor))
     return finish(
       await buildRaw16({ ...content, grey: content.grey && !chromaticColors }, sourceMeta)
@@ -314,13 +322,16 @@ async function encodeBounded(sourceMeta: Metadata, preserveCicp: Buffer | undefi
   }
 }
 
+const matchesEncoding = (outMeta: Metadata) =>
+  outMeta.format === sharpFormats[input.format] &&
+  (input.format !== 'avif' || outMeta.compression === 'av1') &&
+  (outMeta.pages ?? 1) === 1;
+
 function assertValidOutputMetadata(outMeta: Metadata) {
   const upright = outMeta.orientation === undefined || outMeta.orientation === 1;
   const clean = !outMeta.exif && !outMeta.xmp && !outMeta.iptc;
   const matched =
-    outMeta.format === sharpFormats[input.format] &&
-    (input.format !== 'avif' || outMeta.compression === 'av1') &&
-    (outMeta.pages ?? 1) === 1 &&
+    matchesEncoding(outMeta) &&
     Boolean(outMeta.channels) &&
     outMeta.width === input.width &&
     outMeta.height === input.height;

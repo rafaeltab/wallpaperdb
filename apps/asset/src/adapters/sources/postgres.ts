@@ -11,6 +11,7 @@ import {
   SourceAcceptanceOutbox,
   SourceFailure,
   sourceCandidatePageSize,
+  type SourceInspection,
   type SourceState,
   type SourceStorePort,
   type SourcePublication,
@@ -147,6 +148,40 @@ async function loadCandidateWindow(
   }
 }
 
+function inspectionOf(row: typeof sourceInspections.$inferSelect | undefined): SourceInspection {
+  if (!row) return { status: 'pending', facts: null };
+  switch (row.status) {
+    case 'inspected':
+    case 'uninspectable':
+      return { status: row.status, facts: row.facts };
+    case 'quarantined':
+      return { status: 'failed', facts: row.facts };
+    default:
+      return { status: 'pending', retryAt: row.availableAt.getTime(), facts: row.facts };
+  }
+}
+
+async function loadInspections(tx: SourceTransaction, initial: SourceState) {
+  const rows =
+    initial.sources.length === 0
+      ? []
+      : await tx
+          .select()
+          .from(sourceInspections)
+          .where(
+            inArray(
+              sourceInspections.sourceId,
+              initial.sources.map((source) => source.sourceId)
+            )
+          );
+  initial.inspections = Object.fromEntries(
+    initial.sources.map((source) => [
+      source.sourceId,
+      inspectionOf(rows.find((row) => row.sourceId === source.sourceId)),
+    ])
+  );
+}
+
 async function loadLockedSourceState(
   tx: SourceTransaction,
   assetId: string,
@@ -188,7 +223,10 @@ async function loadLockedSourceState(
           nonterminalCandidateCount: 0,
         })
       : null;
-  if (initial) await loadCandidateWindow(tx, initial, assetId, selection);
+  if (initial) {
+    await loadCandidateWindow(tx, initial, assetId, selection);
+    if (selection?.includeInspections) await loadInspections(tx, initial);
+  }
   return { asset, initial };
 }
 
@@ -522,7 +560,11 @@ export function sourcePostgresLayer(options: Options) {
                   changed.cleanupContext
                 );
                 await persistRetirements(tx, changed.state, cleanupIdentity, priorSources, changed);
-                const { candidatePage: _page, ...aggregate } = changed.state;
+                const {
+                  candidatePage: _page,
+                  inspections: _inspections,
+                  ...aggregate
+                } = changed.state;
                 const state = { ...aggregate, candidates: [] };
                 await tx.insert(assetSourceState).values({ assetId, state }).onConflictDoUpdate({
                   target: assetSourceState.assetId,

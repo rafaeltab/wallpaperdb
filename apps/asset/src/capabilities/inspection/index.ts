@@ -19,4 +19,4 @@ export {
   type SupplementaryFacts,
   type SupplementaryInspectorPort,
 } from './contract.js';
-export { inspectionLayer } from './implementation.js';
+export { inspectionLayer, makeInspectionLayer } from './implementation.js';

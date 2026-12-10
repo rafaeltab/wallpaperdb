@@ -7,13 +7,14 @@ import {
   InspectionStore,
   SupplementaryInspector,
   inspectionLayer,
+  makeInspectionLayer,
   type InspectedAsset,
   type InspectionOutcome,
   type InspectionStorePort,
   type InspectionWork,
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
-import type { SourceFacts } from '../src/capabilities/sources/index.js';
+import { initialRenditionLimits, type SourceFacts } from '../src/capabilities/sources/index.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const jpeg = (width: number, height: number): SourceFacts => ({
@@ -184,6 +185,14 @@ describe('byte-free capability reads', capabilityTests, () => {
       { width: 1920, height: 1080 },
       { width: 3840, height: 2160 },
     ]);
+    expect(result.snapshot.limits).toEqual([
+      {
+        maxWidth: initialRenditionLimits.maxWidth,
+        maxHeight: initialRenditionLimits.maxHeight,
+        maxPixels: initialRenditionLimits.maxPixels,
+        fits: [],
+      },
+    ]);
     expect(result.snapshot.capabilities).toEqual([
       {
         kind: 'original-only',
@@ -197,19 +206,6 @@ describe('byte-free capability reads', capabilityTests, () => {
       },
       {
         kind: 'original-only',
-        format: 'jpg',
-        motion: 'static',
-        range: 'sdr',
-        gamut: 'srgb',
-        depth: { kind: 'single', bits: 8 },
-        alpha: 'opaque',
-        coverage: [
-          { nativeIndex: 1, limitsIndex: null },
-          { nativeIndex: 2, limitsIndex: null },
-        ],
-      },
-      {
-        kind: 'original-only',
         format: 'webp',
         motion: 'animated',
         range: 'sdr',
@@ -218,7 +214,81 @@ describe('byte-free capability reads', capabilityTests, () => {
         alpha: 'binary',
         coverage: [{ nativeIndex: 0, limitsIndex: null }],
       },
+      {
+        kind: 'qualified',
+        format: 'jpg',
+        motion: 'static',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        coverage: [
+          { nativeIndex: 1, limitsIndex: 0 },
+          { nativeIndex: 2, limitsIndex: 0 },
+        ],
+      },
     ]);
+  });
+
+  it('publishes configured operational limits on qualified proportional SDR rows', async () => {
+    const customLimits = { maxWidth: 4096, maxHeight: 2160, maxPixels: 8847360 };
+    const runtime = ManagedRuntime.make(
+      makeInspectionLayer(customLimits).pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(InspectionStore, {
+              describe: () =>
+                Effect.succeed(
+                  asset([
+                    {
+                      sourceId: 'source_1',
+                      facts: jpeg(3840, 2160),
+                      inspection: { status: 'inspected', facts: complete },
+                    },
+                  ])
+                ),
+              claim: () => Effect.succeed([]),
+              completed: () => Effect.void,
+              failed: () => Effect.void,
+              pendingAlerts: () => Effect.succeed({ alerts: [], unroutable: 0 }),
+              alerted: () => Effect.void,
+              recover: () => Effect.succeed(false),
+            }),
+            Layer.succeed(SupplementaryInspector, {
+              reserve: (work) => work,
+              inspect: () => Effect.die('unused'),
+            })
+          )
+        )
+      )
+    );
+    try {
+      const result = await runtime.runPromise(Inspection.use((i) => i.capabilities('asset_1')));
+      expect(result).toEqual({
+        kind: 'capabilities',
+        snapshot: {
+          assetId: 'asset_1',
+          revision: '1',
+          terminal: false,
+          nativeCoverage: [{ width: 3840, height: 2160 }],
+          limits: [{ ...customLimits, fits: [] }],
+          capabilities: [
+            {
+              kind: 'qualified',
+              format: 'jpg',
+              motion: 'static',
+              range: 'sdr',
+              gamut: 'srgb',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'opaque',
+              coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+            },
+          ],
+        },
+      });
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it('treats unknown, deleted and unavailable Assets as lifecycle unavailability', async () => {

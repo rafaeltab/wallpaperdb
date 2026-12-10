@@ -1,7 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import promiseTimers from 'node:timers/promises';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
@@ -28,7 +25,6 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
       vi.useRealTimers();
       syncBuiltinESMExports();
     });
-    const directory = await mkdtemp(join(tmpdir(), 'factory-family-freshness-'));
 
     const row = {
       id: 'owner',
@@ -169,7 +165,6 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
       // Outstanding point requests must be cancelled by the service lifetime.
       await observer.close();
       await host.close();
-      await rm(directory, { recursive: true, force: true });
     }
   }
 );

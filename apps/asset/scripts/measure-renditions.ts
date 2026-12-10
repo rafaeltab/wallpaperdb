@@ -102,7 +102,7 @@ async function measure(
         height: targetHeight,
         depthBits,
         maxOutputBytes: initialRenditionLimits.maxOutputBytes,
-        readLifetimeMs: 600000,
+        readExpiresAt: Date.now() + 600000,
       });
       if (result.kind === 'processed') {
         yield* result.close();

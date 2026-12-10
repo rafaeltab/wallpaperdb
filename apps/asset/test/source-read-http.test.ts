@@ -19,6 +19,7 @@ import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { createHttpApp } from '../src/http/index.js';
+import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
@@ -103,8 +104,9 @@ it.each(['hung', 'failed'] as const)(
       readLifetimeMs: 100,
     }).pipe(
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           storage,
+          unusedRenditionProcessorLayer,
           Layer.succeed(SourceStore, {
             transact: (_id, _revision, change) =>
               Effect.sync(() => {
@@ -223,8 +225,9 @@ it(
       readLifetimeMs: 5000,
     }).pipe(
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           storage,
+          unusedRenditionProcessorLayer,
           Layer.succeed(SourceStore, {
             transact: (_id, _revision, change) =>
               Effect.sync(() => {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { alphaCoverage, encodingSignals, iccSignals } from './encoding.js';
+import { alphaCoverage, encodingSignals, iccSignals } from '../native/index.js';
 const input = z
   .object({
     format: z.enum(['jpg', 'png', 'webp']),

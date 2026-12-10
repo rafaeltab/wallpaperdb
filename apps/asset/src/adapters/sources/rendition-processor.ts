@@ -1,18 +1,17 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, type ReadStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { Cause, Effect, Layer } from 'effect';
+import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
   type RenditionProcessingResult,
+  type RenditionResizeJob,
 } from '../../capabilities/sources/index.js';
-import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
+import { NativeWork, nativeWorkerPath, runNativeChild, type NativeChild } from '../native/index.js';
 
 const workerOutcomeSchema = z.union([
   z.object({ limitExceeded: z.literal(true) }).strict(),
@@ -41,6 +40,7 @@ const workerOutcomeSchema = z.union([
     .strict(),
 ]);
 
+type ProcessedFacts = Extract<z.infer<typeof workerOutcomeSchema>, { facts: unknown }>['facts'];
 const maxStdoutBytes = 4096;
 const failure = (operation: string) => (cause: unknown) => new SourceFailure({ operation, cause });
 
@@ -49,6 +49,67 @@ interface Options {
   readonly timeoutMs: number;
   /** Optional parent directory for bounded transient staging files (defaults to os.tmpdir()). */
   readonly stagingDir?: string;
+}
+
+function workerArgument(job: RenditionResizeJob, dir: string) {
+  return JSON.stringify({
+    format: job.format,
+    width: job.width,
+    height: job.height,
+    depthBits: job.depthBits,
+    sourceByteLength: job.sourceFacts.byteLength,
+    sourceDigest: job.sourceFacts.digest,
+    sourcePixels: job.sourceFacts.width * job.sourceFacts.height,
+    maxOutputBytes: job.maxOutputBytes,
+    inputPath: join(dir, 'input'),
+    outputPath: join(dir, 'output'),
+  });
+}
+
+function openStagedRendition(
+  outputPath: string,
+  facts: ProcessedFacts,
+  removeDir: () => Promise<void>,
+  activeStaged: Set<{ close: () => Promise<void> }>
+): Extract<RenditionProcessingResult, { kind: 'processed' }> {
+  let stream: ReadStream | undefined;
+  let closedFlag = false;
+  let cleaned: Promise<void> | undefined;
+  let finishClosed!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    finishClosed = resolve;
+  });
+  const handle = {
+    close: () => {
+      cleaned ??= (async () => {
+        closedFlag = true;
+        stream?.destroy();
+        await removeDir();
+        activeStaged.delete(handle);
+        finishClosed();
+      })();
+      return cleaned;
+    },
+  };
+  activeStaged.add(handle);
+  const bytes: AsyncIterable<Uint8Array> = {
+    async *[Symbol.asyncIterator]() {
+      if (closedFlag) return;
+      stream = createReadStream(outputPath);
+      try {
+        for await (const chunk of stream) yield chunk as Buffer;
+      } finally {
+        await handle.close();
+      }
+    },
+  };
+  return {
+    kind: 'processed',
+    facts,
+    bytes,
+    close: () => Effect.promise(() => handle.close()),
+    closed: Effect.promise(() => closed),
+  };
 }
 
 /** Runs one proportional SDR resize per isolated native child in the shared foreground lane.
@@ -61,161 +122,113 @@ export function renditionProcessorLayer(options: Options) {
       const native = yield* NativeWork;
       const storage = yield* SourceBytes;
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
-      const active = new Set<{ close: () => Promise<void> }>();
+      const activeChildren = new Set<NativeChild>();
+      const activeStaged = new Set<{ close: () => Promise<void> }>();
+      const stagedDirs = new Set<string>();
+      let disposed = false;
+
+      const removeDir = async (dir: string) => {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        stagedDirs.delete(dir);
+      };
 
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
-          const pending = [...active];
-          await Promise.allSettled(pending.map((entry) => entry.close()));
+          disposed = true;
+          const children = [...activeChildren];
+          for (const child of children) child.kill();
+          await Promise.allSettled(children.map((child) => child.exited));
+          await Promise.allSettled([...activeStaged].map((entry) => entry.close()));
+          await Promise.allSettled([...stagedDirs].map((dir) => removeDir(dir)));
         })
       );
 
-      const executeChild = (input: AsyncIterable<Uint8Array>, argument: string) =>
-        Effect.gen(function* () {
-          const child = yield* nativeChild(workerPath, argument);
-          return yield* Effect.tryPromise({
-            try: async (signal) => {
-              signal.addEventListener('abort', child.kill, { once: true });
-              if (signal.aborted) child.kill();
-              const output: Buffer[] = [];
-              let size = 0;
-              child.process.stdout.on('data', (chunk: Buffer) => {
-                size += chunk.length;
-                if (size > maxStdoutBytes) child.kill();
-                else output.push(chunk);
+      const runInSlot = (job: RenditionResizeJob, dir: string) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            if (disposed)
+              return yield* new SourceFailure({
+                operation: 'resize-rendition',
+                cause: 'shutting-down',
               });
-              try {
-                const [, code] = await Promise.all([
-                  pipeline(Readable.from(input), child.process.stdin).catch((cause) => {
-                    child.kill();
-                    throw cause;
-                  }),
-                  child.exited,
-                ]);
-                if (code !== 0 || signal.aborted || size > maxStdoutBytes)
-                  throw new Error('Rendition processing did not finish', {
-                    cause: { code, aborted: signal.aborted, oversize: size > maxStdoutBytes },
-                  });
-                return workerOutcomeSchema.parse(
-                  JSON.parse(Buffer.concat(output).toString('utf8'))
-                );
-              } finally {
-                signal.removeEventListener('abort', child.kill);
-              }
-            },
-            catch: failure('resize-rendition'),
-          });
-        });
+            const remainingReadMs = job.readExpiresAt - (yield* Clock.currentTimeMillis);
+            if (remainingReadMs <= 0)
+              return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+            const opened = yield* Effect.acquireRelease(
+              storage.read(job.sourceId, job.assetId, Math.min(options.timeoutMs, remainingReadMs)),
+              (stream) => stream.close()
+            );
+            return yield* runNativeChild({
+              path: workerPath,
+              argument: workerArgument(job, dir),
+              input: opened.bytes,
+              maxStdoutBytes,
+              parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
+              onError: failure('resize-rendition'),
+              active: activeChildren,
+            });
+          })
+        );
 
-      const openStaged = (
-        dir: string,
-        outputPath: string,
-        facts: Extract<z.infer<typeof workerOutcomeSchema>, { facts: unknown }>['facts']
-      ): Extract<RenditionProcessingResult, { kind: 'processed' }> => {
-        const stream = createReadStream(outputPath);
-        stream.on('error', () => undefined);
-        let cleaned: Promise<void> | undefined;
-        let finishClosed!: () => void;
-        const closed = new Promise<void>((resolve) => {
-          finishClosed = resolve;
-        });
-        const handle = {
-          close: () => {
-            cleaned ??= (async () => {
-              stream.destroy();
-              await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-              active.delete(handle);
-              finishClosed();
-            })();
-            return cleaned;
-          },
-        };
-        active.add(handle);
-        stream.once('close', () => {
-          void handle.close();
-        });
-        return {
-          kind: 'processed',
-          facts,
-          bytes: stream,
-          close: () => Effect.promise(() => handle.close()),
-          closed: Effect.promise(() => closed),
-        };
-      };
+      const executeBounded = (job: RenditionResizeJob, dir: string) =>
+        native.run('foreground', runInSlot(job, dir)).pipe(
+          Effect.timeoutOrElse({
+            duration: options.timeoutMs,
+            orElse: () =>
+              Effect.fail(new SourceFailure({ operation: 'resize-rendition', cause: 'timeout' })),
+          })
+        );
 
       return RenditionProcessor.of({
         resize: (job) =>
-          native
-            .run(
-              'foreground',
-              Effect.scoped(
-                Effect.gen(function* () {
-                  let handedOff = false;
-                  const dir = yield* Effect.acquireRelease(
-                    Effect.tryPromise({
-                      try: () =>
-                        mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
-                      catch: failure('stage-rendition'),
-                    }),
-                    (path) =>
-                      handedOff
-                        ? Effect.void
-                        : Effect.promise(() =>
-                            rm(path, { recursive: true, force: true }).catch(() => undefined)
-                          )
-                  );
-                  const inputPath = join(dir, 'input');
-                  const outputPath = join(dir, 'output');
-                  const opened = yield* Effect.acquireRelease(
-                    storage.read(
-                      job.sourceId,
-                      job.assetId,
-                      Math.min(options.timeoutMs, job.readLifetimeMs)
-                    ),
-                    (stream) => stream.close()
-                  );
-                  const outcome = yield* executeChild(
-                    opened.bytes,
-                    JSON.stringify({
-                      format: job.format,
-                      width: job.width,
-                      height: job.height,
-                      depthBits: job.depthBits,
-                      sourceByteLength: job.sourceFacts.byteLength,
-                      sourceDigest: job.sourceFacts.digest,
-                      sourcePixels: job.sourceFacts.width * job.sourceFacts.height,
-                      maxOutputBytes: job.maxOutputBytes,
-                      inputPath,
-                      outputPath,
-                    })
-                  );
-                  if ('limitExceeded' in outcome)
-                    return {
-                      kind: 'output-limit-exceeded' as const,
-                    } satisfies RenditionProcessingResult;
-                  const staged = openStaged(dir, outputPath, outcome.facts);
-                  handedOff = true;
-                  return staged;
-                })
-              )
-            )
-            .pipe(
-              Effect.timeoutOrElse({
-                duration: options.timeoutMs,
-                orElse: () =>
-                  Effect.fail(failure('resize-rendition')(new Error('Deadline elapsed'))),
-              }),
-              Effect.tapError((error) =>
-                error.operation === 'read-original'
-                  ? Effect.void
-                  : Effect.logWarning(
-                      'Rendition processing failed',
-                      { sourceId: job.sourceId, operation: error.operation },
-                      Cause.fail(error)
-                    )
-              ),
-              Effect.withSpan('asset.sources.resize-rendition')
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              if (disposed)
+                return yield* new SourceFailure({
+                  operation: 'resize-rendition',
+                  cause: 'shutting-down',
+                });
+              const dir = yield* Effect.tryPromise({
+                try: () => mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
+                catch: failure('stage-rendition'),
+              });
+              stagedDirs.add(dir);
+              const cleanupDir = Effect.promise(() => removeDir(dir));
+              const outcome = yield* restore(executeBounded(job, dir)).pipe(
+                Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupDir : Effect.void))
+              );
+              if ('limitExceeded' in outcome) {
+                yield* cleanupDir;
+                return {
+                  kind: 'output-limit-exceeded' as const,
+                } satisfies RenditionProcessingResult;
+              }
+              if (disposed) {
+                yield* cleanupDir;
+                return yield* new SourceFailure({
+                  operation: 'resize-rendition',
+                  cause: 'shutting-down',
+                });
+              }
+              return openStagedRendition(
+                join(dir, 'output'),
+                outcome.facts,
+                () => removeDir(dir),
+                activeStaged
+              );
+            })
+          ).pipe(
+            Effect.tapError((error) =>
+              error.operation === 'read-original'
+                ? Effect.void
+                : Effect.logWarning(
+                    'Rendition processing failed',
+                    { sourceId: job.sourceId, operation: error.operation },
+                    Cause.fail(error)
+                  )
             ),
+            Effect.withSpan('asset.sources.resize-rendition')
+          ),
       });
     })
   );

@@ -4,10 +4,10 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { encodingSignals, NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   RenditionProcessor,
@@ -94,7 +94,7 @@ async function makeJob(
     height,
     depthBits: 8,
     maxOutputBytes: 64 * 1024 * 1024,
-    readLifetimeMs: 60000,
+    readExpiresAt: Date.now() + 60000,
     ...overrides,
   };
 }
@@ -127,14 +127,17 @@ const alive = (pid: number) => {
   }
 };
 
-function addPngTextChunk(png: Buffer, text: string) {
-  const body = Buffer.from(`Comment\0${text}`);
+function addPngChunk(png: Buffer, type: string, body: Buffer) {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(body.length, 0);
-  const typeAndBody = Buffer.concat([Buffer.from('tEXt'), body]);
+  const typeAndBody = Buffer.concat([Buffer.from(type, 'ascii'), body]);
   const crc = Buffer.alloc(4);
   crc.writeUInt32BE(crc32(typeAndBody) >>> 0, 0);
   return Buffer.concat([png.subarray(0, 33), len, typeAndBody, crc, png.subarray(33)]);
+}
+
+function addPngTextChunk(png: Buffer, text: string) {
+  return addPngChunk(png, 'tEXt', Buffer.from(`Comment\0${text}`));
 }
 
 describe('native proportional SDR rendition processor', drivenAdapterIntegrationTests, () => {
@@ -249,6 +252,33 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         orientation: 1,
       });
 
+      // 5. PNG carrying Display P3 cICP primaries (even alongside an sRGB fallback ICC profile)
+      // preserves its cICP gamut across sharp/libvips PNG->PNG resize.
+      const cicpBase = await sharp({
+        create: { width: 120, height: 60, channels: 3, background: { r: 20, g: 180, b: 90 } },
+      })
+        .withIccProfile('srgb')
+        .png()
+        .toBuffer();
+      const cicpPng = addPngChunk(cicpBase, 'cICP', Buffer.from([12, 13, 0, 1]));
+      const cicpJob = await makeJob('png-cicp-p3', cicpPng, 'png', 60, 30);
+      const cicpRes = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(cicpJob)));
+      expect(cicpRes.kind).toBe('processed');
+      if (cicpRes.kind !== 'processed') throw new Error('expected processed');
+      const cicpBytes = await drain(cicpRes.bytes);
+      await runtime.runPromise(cicpRes.close());
+      expect(cicpRes.facts).toMatchObject({
+        width: 60,
+        height: 30,
+        format: 'png',
+        range: 'sdr',
+        gamut: 'p3',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        orientation: 1,
+      });
+      expect(encodingSignals('png', cicpBytes)).toMatchObject({ gamut: 'p3', hdr: false });
+
       // Every transient staging directory was cleaned up after streaming.
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
@@ -336,35 +366,157 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       await cancelEnv.runtime.dispose();
     }
 
-    // 2. Timeout kills and reaps the child and cleans transient staging.
-    const timeoutEnv = await createRuntime(10);
+    // Stalled Source stream keeps the spawned worker alive deterministically until cancelled/timed out/shut down.
+    const stalledBytes = (): { storage: SourceBytesPort; release: () => void } => {
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        release,
+        storage: {
+          ...sourceBytes,
+          read: (sourceId) =>
+            Effect.suspend(() => {
+              const body = stored.get(sourceId);
+              if (!body)
+                return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
+              return Effect.succeed({
+                bytes: (async function* () {
+                  yield body.subarray(0, 16);
+                  await hold;
+                })(),
+                close: () =>
+                  Effect.sync(() => {
+                    release();
+                  }),
+                closed: Effect.void,
+              });
+            }),
+        },
+      };
+    };
+
+    // 2. Timeout kills and reaps an actually running child with typed timeout failure and cleans staging.
+    const timeoutStream = stalledBytes();
+    const timeoutEnv = await createRuntime(400, timeoutStream.storage);
     try {
-      const exit = await timeoutEnv.runtime.runPromiseExit(
+      const pendingExit = timeoutEnv.runtime.runPromiseExit(
         RenditionProcessor.use((p) => p.resize(largeJob))
       );
+      let seenChildren: number[] = [];
+      for (let attempt = 0; attempt < 200 && seenChildren.length === 0; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        seenChildren = workerChildren();
+      }
+      expect(seenChildren).toHaveLength(1);
+      const exit = await pendingExit;
       expect(Exit.isFailure(exit)).toBe(true);
+      if (!Exit.isFailure(exit)) throw new Error('expected timeout failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'resize-rendition',
+        cause: 'timeout',
+      });
+      for (const pid of seenChildren) expect(alive(pid)).toBe(false);
       expect(workerChildren()).toEqual([]);
       expect(await readdir(timeoutEnv.stagingDir)).toEqual([]);
     } finally {
+      timeoutStream.release();
       await timeoutEnv.runtime.dispose();
     }
 
-    // 3. Shutdown cleans up any unconsumed staged output and reaps in-flight work.
-    const shutdownEnv = await createRuntime(60000);
+    // 3. Shutdown stops and reaps an in-flight native child AND cleans both active and unconsumed staging.
+    const shutdownStream = stalledBytes();
     const smallJpeg = await sharp({
       create: { width: 128, height: 128, channels: 3, background: '#112233' },
     })
       .jpeg()
       .toBuffer();
     const smallJob = await makeJob('shutdown-jpg', smallJpeg, 'jpg', 64, 64);
-    const staged = await shutdownEnv.runtime.runPromise(
-      RenditionProcessor.use((p) => p.resize(smallJob))
-    );
-    expect(staged.kind).toBe('processed');
-    expect(await readdir(shutdownEnv.stagingDir)).toHaveLength(1);
-    // Dispose without consuming stream — shutdown finalizer must clean up staged directory!
-    await shutdownEnv.runtime.dispose();
-    expect(await readdir(shutdownEnv.stagingDir)).toEqual([]);
-    expect(workerChildren()).toEqual([]);
+    const shutdownStorage: SourceBytesPort = {
+      ...sourceBytes,
+      read: (sourceId, assetId, lifetimeMs) =>
+        sourceId === smallJob.sourceId
+          ? sourceBytes.read(sourceId, assetId, lifetimeMs)
+          : shutdownStream.storage.read(sourceId, assetId, lifetimeMs),
+    };
+    const shutdownEnv = await createRuntime(60000, shutdownStorage);
+    try {
+      const staged = await shutdownEnv.runtime.runPromise(
+        RenditionProcessor.use((p) => p.resize(smallJob))
+      );
+      expect(staged.kind).toBe('processed');
+      expect(await readdir(shutdownEnv.stagingDir)).toHaveLength(1);
+
+      const inflight = shutdownEnv.runtime.runPromiseExit(
+        RenditionProcessor.use((p) => p.resize(largeJob))
+      );
+      let runningPids: number[] = [];
+      for (let attempt = 0; attempt < 500 && runningPids.length === 0; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        runningPids = workerChildren();
+      }
+      expect(runningPids).toHaveLength(1);
+      // Dispose mid-flight — shutdown finalizer must kill & reap the active worker and remove all staged dirs.
+      await shutdownEnv.runtime.dispose();
+      for (const pid of runningPids) expect(alive(pid)).toBe(false);
+      const inflightExit = await inflight;
+      expect(Exit.isFailure(inflightExit)).toBe(true);
+      expect(await readdir(shutdownEnv.stagingDir)).toEqual([]);
+      expect(workerChildren()).toEqual([]);
+    } finally {
+      shutdownStream.release();
+    }
+
+    // 4. Read protection expiring while waiting for a NativeWork foreground slot rejects before reading bytes.
+    let readCalls = 0;
+    const trackingStorage: SourceBytesPort = {
+      ...sourceBytes,
+      read: (sourceId, assetId, lifetimeMs) => {
+        readCalls++;
+        return sourceBytes.read(sourceId, assetId, lifetimeMs);
+      },
+    };
+    const expiredEnv = await createRuntime(60000, trackingStorage, {
+      maxFiles: 1,
+      maxBackgroundFiles: 1,
+    });
+    try {
+      await expiredEnv.runtime.runPromise(
+        Effect.gen(function* () {
+          const native = yield* NativeWork;
+          const processor = yield* RenditionProcessor;
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const blocker = yield* native
+            .run(
+              'foreground',
+              Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            )
+            .pipe(Effect.forkDetach);
+          yield* Deferred.await(started);
+
+          const expiringJob = { ...smallJob, readExpiresAt: Date.now() + 40 };
+          const queued = yield* processor.resize(expiringJob).pipe(Effect.forkDetach);
+          yield* Effect.sleep('90 millis');
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(blocker);
+
+          const exit = yield* Fiber.await(queued);
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (!Exit.isFailure(exit)) throw new Error('expected read-expired');
+          expect(Cause.squash(exit.cause)).toMatchObject({
+            _tag: 'SourceFailure',
+            operation: 'deliver',
+            cause: 'read-expired',
+          });
+        })
+      );
+      expect(readCalls).toBe(0);
+      expect(await readdir(expiredEnv.stagingDir)).toEqual([]);
+    } finally {
+      await expiredEnv.runtime.dispose();
+    }
   }, 60000);
 });

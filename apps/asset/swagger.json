@@ -1501,10 +1501,8 @@
             "headers": {
               "Retry-After": {
                 "schema": {
-                  "schema": {
-                    "type": "integer",
-                    "minimum": 1
-                  }
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             },
@@ -1705,10 +1703,8 @@
             "headers": {
               "Retry-After": {
                 "schema": {
-                  "schema": {
-                    "type": "integer",
-                    "minimum": 1
-                  }
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             },

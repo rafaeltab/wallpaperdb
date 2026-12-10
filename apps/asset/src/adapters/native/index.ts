@@ -7,10 +7,17 @@ export {
   type NativeWorkPort,
   nativeLimitsSchema,
 } from './limiter.js';
-export { nativeChild, nativeWorkerPath, type NativeChild } from './child.js';
+export {
+  nativeChild,
+  nativeWorkerPath,
+  runNativeChild,
+  type NativeChild,
+  type RunNativeChildOptions,
+} from './child.js';
 export {
   alphaCoverage,
   encodingSignals,
+  extractPngCicp,
   iccSignals,
   stripPngMetadataTransform,
   type EncodingSignals,

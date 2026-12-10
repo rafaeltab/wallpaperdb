@@ -101,7 +101,7 @@ const selectorSchema = {
 };
 const problemResponse = (description: string, retry = false) => ({
   description,
-  ...(retry ? { headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } } } : {}),
+  ...(retry ? { headers: { 'Retry-After': { type: 'integer', minimum: 1 } } } : {}),
   content: { 'application/problem+json': { schema: { $ref: 'ProblemDetails#' } } },
 });
 
@@ -139,7 +139,8 @@ function respondRendition(
   id: string,
   result: { readonly kind: 'failed' } | RenditionOutcome,
   headers: IncomingHttpHeaders,
-  execution: SourceExecution
+  execution: SourceExecution,
+  aborted: boolean
 ) {
   if (result.kind === 'metadata-pending')
     return problem(
@@ -156,12 +157,24 @@ function respondRendition(
   describe(reply, id, result.rendition);
   if (!result.body) return reply.send();
   const body = result.body;
+  let closed = false;
+  const closeBody = () => {
+    if (closed) return;
+    closed = true;
+    void execution.run(body.close(), headers).catch(() => undefined);
+  };
+  if (aborted || reply.raw.destroyed || reply.raw.closed) {
+    closeBody();
+    return reply;
+  }
   const stream = Readable.from(body.bytes);
   const close = () => {
     stream.destroy();
-    void execution.run(body.close(), headers).catch(() => undefined);
+    closeBody();
   };
   reply.raw.once('close', close);
+  stream.once('close', closeBody);
+  stream.once('error', closeBody);
   return reply.send(stream);
 }
 
@@ -231,7 +244,14 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
           controller.signal
         )
         .finally(() => reply.raw.off('close', abort));
-      return respondRendition(reply, id, result, request.headers, execution);
+      return respondRendition(
+        reply,
+        id,
+        result,
+        request.headers,
+        execution,
+        controller.signal.aborted
+      );
     },
   });
 }

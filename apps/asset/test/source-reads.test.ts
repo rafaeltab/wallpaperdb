@@ -10,6 +10,7 @@ import {
   initialSourcePolicies,
   type SourceState,
 } from '../src/capabilities/sources/index.js';
+import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
 /** Opens the owner original reserved at 1000 for 100ms while the wall clock moves to
@@ -54,6 +55,7 @@ async function openOriginal(phase: 'authorization' | 'storage-open', movedTo: nu
     sourcesLayer({ revision: 'one', types: initialSourcePolicies, readLifetimeMs: 100 }).pipe(
       Layer.provide(
         Layer.mergeAll(
+          unusedRenditionProcessorLayer,
           Layer.succeed(SourceStore, {
             transact: (_id, _revision, change) =>
               Effect.gen(function* () {

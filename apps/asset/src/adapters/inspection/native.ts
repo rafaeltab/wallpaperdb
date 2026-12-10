@@ -1,5 +1,3 @@
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { Cause, Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import {
@@ -8,7 +6,7 @@ import {
   SupplementaryInspector,
 } from '../../capabilities/inspection/index.js';
 import { SourceBytes } from '../../capabilities/sources/index.js';
-import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
+import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
 
 const outcomeSchema = z.union([
   z.object({ uninspectable: z.literal(true) }).strict(),
@@ -56,41 +54,14 @@ export function supplementaryInspectorLayer(options: Options) {
       const storage = yield* SourceBytes;
       const path = nativeWorkerPath('supplementary-worker', import.meta.url);
       const execute = (input: AsyncIterable<Uint8Array>, argument: string) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const child = yield* nativeChild(path, argument);
-            return yield* Effect.tryPromise({
-              try: async (signal) => {
-                signal.addEventListener('abort', child.kill, { once: true });
-                if (signal.aborted) child.kill();
-                const output: Buffer[] = [];
-                let size = 0;
-                child.process.stdout.on('data', (chunk: Buffer) => {
-                  size += chunk.length;
-                  if (size > maxOutputBytes) child.kill();
-                  else output.push(chunk);
-                });
-                try {
-                  const [, code] = await Promise.all([
-                    pipeline(Readable.from(input), child.process.stdin).catch((cause) => {
-                      child.kill();
-                      throw cause;
-                    }),
-                    child.exited,
-                  ]);
-                  if (code !== 0 || signal.aborted || size > maxOutputBytes)
-                    throw new Error('Supplementary inspection did not finish', {
-                      cause: { code, aborted: signal.aborted, oversize: size > maxOutputBytes },
-                    });
-                  return outcomeSchema.parse(JSON.parse(Buffer.concat(output).toString('utf8')));
-                } finally {
-                  signal.removeEventListener('abort', child.kill);
-                }
-              },
-              catch: failure('inspect-supplementary'),
-            });
-          })
-        );
+        runNativeChild({
+          path,
+          argument,
+          input,
+          maxStdoutBytes: maxOutputBytes,
+          parse: (stdout) => outcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
+          onError: failure('inspect-supplementary'),
+        });
       const reserve = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         native.run('background', Effect.provideService(work, Reserved, true));
       return SupplementaryInspector.of({

@@ -1,4 +1,4 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   MandatoryInspection,
@@ -130,6 +130,7 @@ function harness(
             resize: (job) => {
               resizeJobs.push(job);
               if (options.resize) return options.resize(job);
+              const sup = initial.inspections?.[job.sourceId]?.facts ?? null;
               const payload = new TextEncoder().encode(
                 `resized:${job.sourceId}:${job.width}x${job.height}`
               );
@@ -145,9 +146,9 @@ function harness(
                   digest,
                   motion: 'static',
                   range: 'sdr',
-                  gamut: 'srgb',
+                  gamut: sup?.gamut ?? 'srgb',
                   depth: { kind: 'single', bits: job.depthBits },
-                  alpha: job.sourceFacts.hasAlpha ? 'fractional' : 'opaque',
+                  alpha: sup?.alpha ?? (job.sourceFacts.hasAlpha ? 'fractional' : 'opaque'),
                   orientation: 1,
                 },
                 bytes: (async function* () {
@@ -195,9 +196,12 @@ function harness(
 async function selected(
   sources: AcceptedSource[],
   query: Record<string, unknown>,
-  defaultSourceId?: string
+  defaultSourceId?: string,
+  inspections: Readonly<Record<string, SourceInspection>> = Object.fromEntries(
+    sources.map((s) => [s.sourceId, { status: 'inspected', facts: null }])
+  )
 ) {
-  const { deliver, runtime } = harness(asset(sources, defaultSourceId));
+  const { deliver, runtime } = harness(asset(sources, defaultSourceId, inspections));
   try {
     const outcome = await deliver(query, { bytes: false });
     return outcome.kind === 'rendition' ? outcome.rendition.sourceId : outcome.kind;
@@ -447,15 +451,6 @@ describe('Sources.deliver', capabilityTests, () => {
         'small',
       ],
       [
-        'preserved alpha on a matching non-Default',
-        [
-          source('default', { hasAlpha: true }),
-          source('alpha', { width: 256, height: 256, hasAlpha: true }),
-        ],
-        { w: '256', gamut: 'inherit' },
-        'alpha',
-      ],
-      [
         'the smallest of several matching Sources',
         [
           source('default', { width: 512, height: 500 }),
@@ -489,6 +484,48 @@ describe('Sources.deliver', capabilityTests, () => {
       ],
     ])('selects %s', async (_name, sources, query, expected) => {
       expect(await selected(sources, query)).toBe(expected);
+    });
+
+    it('enforces inspected alpha levels under transparency=preserve on non-Default Sources', async () => {
+      const def = source('default', { width: 128, height: 128, hasAlpha: true });
+      const other = source('alpha', { width: 256, height: 256, hasAlpha: true });
+      const withAlpha = (alpha: 'opaque' | 'binary' | 'fractional'): SourceInspection => ({
+        status: 'inspected',
+        facts: { range: 'sdr', gamut: 'srgb', depth: { kind: 'single', bits: 8 }, alpha },
+      });
+      // Fractional Default requires fractional alpha; binary alpha is rejected.
+      expect(
+        await selected([def, other], { w: '256', gamut: 'inherit' }, 'default', {
+          default: withAlpha('fractional'),
+          alpha: withAlpha('fractional'),
+        })
+      ).toBe('alpha');
+      expect(
+        await selected([def, other], { w: '256', gamut: 'inherit' }, 'default', {
+          default: withAlpha('fractional'),
+          alpha: withAlpha('binary'),
+        })
+      ).toBe('unsupported');
+      // Binary Default accepts binary or fractional alpha, rejects opaque.
+      expect(
+        await selected([def, other], { w: '256', gamut: 'inherit' }, 'default', {
+          default: withAlpha('binary'),
+          alpha: withAlpha('fractional'),
+        })
+      ).toBe('alpha');
+      expect(
+        await selected([def, other], { w: '256', gamut: 'inherit' }, 'default', {
+          default: withAlpha('binary'),
+          alpha: withAlpha('opaque'),
+        })
+      ).toBe('unsupported');
+      // Pending Default with hasAlpha: true never falls back to header hasAlpha equality.
+      expect(
+        await selected([def, other], { w: '256', gamut: 'inherit' }, 'default', {
+          default: { status: 'pending', retryAt: Date.now() + 2000, facts: null },
+          alpha: withAlpha('opaque'),
+        })
+      ).toBe('metadata-pending');
     });
 
     it.each([
@@ -624,10 +661,13 @@ describe('Sources.deliver', capabilityTests, () => {
       ],
       [
         'preserve width + inherit height against a larger non-Default Source',
-        [jpeg('d', 1920, 1080), jpeg('big', 3840, 2158)],
+        [
+          source('d', { width: 1920, height: 1080, mimeType: 'image/png', model: 'sdr-png' }),
+          jpeg('big', 3840, 2158),
+        ],
         { w: 'preserve', format: 'jpg', gamut: 'inherit' },
         1920,
-        1080,
+        1079,
       ],
       [
         'inherit width + preserve height resizes larger Source when Default is ineligible',
@@ -676,18 +716,12 @@ describe('Sources.deliver', capabilityTests, () => {
         const outcome = await h.deliver(query, { bytes: true });
         if (outcome.kind !== 'rendition')
           throw new Error(`Expected rendition, got ${outcome.kind}`);
-        const exact = h.resizeJobs.length === 0;
-        if (exact) {
-          const picked = sources.find((s) => s.sourceId === outcome.rendition.sourceId);
-          expect(picked?.facts.width).toBe(expectedWidth);
-          expect(picked?.facts.height).toBe(expectedHeight);
-        } else {
-          expect(h.resizeJobs[0]).toMatchObject({ width: expectedWidth, height: expectedHeight });
-          expect(outcome.rendition.facts).toMatchObject({
-            width: expectedWidth,
-            height: expectedHeight,
-          });
-        }
+        expect(h.resizeJobs).toHaveLength(1);
+        expect(h.resizeJobs[0]).toMatchObject({ width: expectedWidth, height: expectedHeight });
+        expect(outcome.rendition.facts).toMatchObject({
+          width: expectedWidth,
+          height: expectedHeight,
+        });
         await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
         expect(h.protections.size).toBe(0);
       } finally {
@@ -930,6 +964,15 @@ describe('Sources.deliver', capabilityTests, () => {
           { bytes: true }
         );
         expect(resized.kind).toBe('rendition');
+        if (resized.kind !== 'rendition') throw new Error('expected rendition');
+        expect(resized.rendition.facts).toMatchObject({
+          width: 1000,
+          height: 500,
+          gamut: 'p3',
+          depth: { kind: 'single', bits: 16 },
+          alpha: 'fractional',
+          orientation: 1,
+        });
         expect(reinspecting.resizeJobs[0]).toMatchObject({
           format: 'png',
           width: 1000,
@@ -984,49 +1027,130 @@ describe('Sources.deliver', capabilityTests, () => {
         await mixed.runtime.dispose();
       }
 
-      // Inconsistent processing facts from an adapter close the transient stream and fail cleanly.
-      let closedBad = false;
-      const badFacts = harness(asset([jpeg('d', 3840, 2160)], 'd', { d: inspected() }), {
-        resize: (job) =>
-          Effect.succeed({
-            kind: 'processed',
-            facts: {
-              width: job.width + 1,
-              height: job.height,
-              format: job.format,
-              mimeType: job.sourceFacts.mimeType,
-              byteLength: 4,
-              digest: 'b'.repeat(64),
-              motion: 'static',
+      // Impossible requests return unsupported rather than metadata-pending / inspection-failed.
+      const impossiblePending = harness(
+        asset(
+          [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160), jpeg('originalOnly', 3840, 2160)],
+          'def',
+          {
+            def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+            srgbOnly: inspected({
               range: 'sdr',
               gamut: 'srgb',
               depth: { kind: 'single', bits: 8 },
               alpha: 'opaque',
-              orientation: 1,
+            }),
+            originalOnly: {
+              status: 'inspected',
+              facts: {
+                range: 'sdr',
+                gamut: null,
+                depth: { kind: 'single', bits: 8 },
+                alpha: 'opaque',
+              },
             },
-            bytes: (async function* () {
-              yield new Uint8Array([1, 2, 3, 4]);
-            })(),
-            closed: Effect.void,
-            close: () =>
-              Effect.sync(() => {
-                closedBad = true;
-              }),
-          }),
-      });
+          }
+        )
+      );
       try {
-        const parsed = normalizeRenditionRequest({ w: '1920' });
-        if (parsed.kind !== 'valid') throw new Error('Expected valid request');
-        const err = await badFacts.runtime.runPromise(
-          Sources.use((s) => s.deliver('asset_1', parsed.request, { bytes: true })).pipe(
-            Effect.flip
-          )
+        // Exact-size range=hdr against pending sdr-jpeg is provably impossible.
+        expect(await impossiblePending.deliver({ range: 'hdr' }, { bytes: true })).toEqual({
+          kind: 'unsupported',
+        });
+        // Non-Default Sources already inspected with srgb or original-only gamut: null cannot
+        // satisfy gamut=p3 resize, even while Default is pending.
+        expect(
+          await impossiblePending.deliver({ w: '2400', gamut: 'p3' }, { bytes: true })
+        ).toEqual({ kind: 'unsupported' });
+        const onlyOriginalOnly = harness(
+          asset([jpeg('def', 1920, 1080), jpeg('orig', 3840, 2160)], 'def', {
+            def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+            orig: {
+              status: 'inspected',
+              facts: {
+                range: 'sdr',
+                gamut: null,
+                depth: { kind: 'single', bits: 8 },
+                alpha: 'opaque',
+              },
+            },
+          })
         );
-        expect(err).toMatchObject({ _tag: 'SourceFailure', cause: 'invalid-processing-facts' });
-        expect(closedBad).toBe(true);
-        expect(badFacts.protections.size).toBe(0);
+        try {
+          expect(await onlyOriginalOnly.deliver({ w: '2400' }, { bytes: true })).toEqual({
+            kind: 'unsupported',
+          });
+        } finally {
+          await onlyOriginalOnly.runtime.dispose();
+        }
       } finally {
-        await badFacts.runtime.dispose();
+        await impossiblePending.runtime.dispose();
+      }
+
+      // Inconsistent processing facts (geometry, gamut, range, depth, orientation, alpha) close
+      // the transient stream and fail cleanly rather than returning 200.
+      const baseBadFacts = {
+        width: 1920,
+        height: 1080,
+        format: 'jpg' as const,
+        mimeType: 'image/jpeg',
+        byteLength: 4,
+        digest: 'b'.repeat(64),
+        motion: 'static' as const,
+        range: 'sdr' as const,
+        gamut: 'p3' as const,
+        depth: { kind: 'single' as const, bits: 8 },
+        alpha: 'opaque' as const,
+        orientation: 1,
+      };
+      for (const override of [
+        { width: 1921 },
+        { gamut: 'srgb' as const },
+        { range: null },
+        { depth: { kind: 'single' as const, bits: 16 } },
+        { orientation: 6 },
+        { alpha: 'fractional' as const },
+      ]) {
+        let closedBad = false;
+        const badFacts = harness(
+          asset([jpeg('d', 3840, 2160)], 'd', {
+            d: inspected({
+              range: 'sdr',
+              gamut: 'p3',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'opaque',
+            }),
+          }),
+          {
+            resize: () =>
+              Effect.succeed({
+                kind: 'processed',
+                facts: { ...baseBadFacts, ...override },
+                bytes: (async function* () {
+                  yield new Uint8Array([1, 2, 3, 4]);
+                })(),
+                closed: Effect.void,
+                close: () =>
+                  Effect.sync(() => {
+                    closedBad = true;
+                  }),
+              }),
+          }
+        );
+        try {
+          const parsed = normalizeRenditionRequest({ w: '1920' });
+          if (parsed.kind !== 'valid') throw new Error('Expected valid request');
+          const err = await badFacts.runtime.runPromise(
+            Sources.use((s) => s.deliver('asset_1', parsed.request, { bytes: true })).pipe(
+              Effect.flip
+            )
+          );
+          expect(err).toMatchObject({ _tag: 'SourceFailure', cause: 'invalid-processing-facts' });
+          expect(closedBad).toBe(true);
+          expect(badFacts.protections.size).toBe(0);
+        } finally {
+          await badFacts.runtime.dispose();
+        }
       }
 
       // Expired read lifetime on resize fails cleanly and releases read protection.
@@ -1046,6 +1170,96 @@ describe('Sources.deliver', capabilityTests, () => {
         expect(expired.protections.size).toBe(0);
       } finally {
         await expired.runtime.dispose();
+      }
+
+      // Interruption arriving during deliverResize release closes the staged output without leaking it.
+      let releaseStarted!: () => void;
+      const onReleaseStarted = new Promise<void>((resolve) => {
+        releaseStarted = resolve;
+      });
+      let finishRelease!: () => void;
+      const waitRelease = new Promise<void>((resolve) => {
+        finishRelease = resolve;
+      });
+      let interruptedClosed = false;
+      const baseStore = controlledSources(asset([jpeg('d', 3840, 2160)], 'd', { d: inspected() }));
+      const interruptRuntime = ManagedRuntime.make(
+        sourcesLayer({ revision: 'revision-1', types: initialSourcePolicies }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SourceStore, {
+                ...baseStore.port,
+                releaseRead: (readId) =>
+                  Effect.promise(async () => {
+                    releaseStarted();
+                    await waitRelease;
+                  }).pipe(Effect.andThen(baseStore.port.releaseRead(readId))),
+              }),
+              Layer.succeed(SourceBytes, {
+                put: () => Effect.die('unused'),
+                prepare: () => Effect.die('unused'),
+                read: () => Effect.die('unused'),
+              }),
+              Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+              Layer.succeed(RenditionProcessor, {
+                resize: (job) =>
+                  Effect.succeed({
+                    kind: 'processed',
+                    facts: {
+                      width: job.width,
+                      height: job.height,
+                      format: job.format,
+                      mimeType: job.sourceFacts.mimeType,
+                      byteLength: 4,
+                      digest: 'c'.repeat(64),
+                      motion: 'static',
+                      range: 'sdr',
+                      gamut: 'srgb',
+                      depth: { kind: 'single', bits: job.depthBits },
+                      alpha: 'opaque',
+                      orientation: 1,
+                    },
+                    bytes: (async function* () {
+                      yield new Uint8Array([1, 2, 3, 4]);
+                    })(),
+                    closed: Effect.void,
+                    close: () =>
+                      Effect.sync(() => {
+                        interruptedClosed = true;
+                      }),
+                  }),
+              })
+            )
+          )
+        )
+      );
+      try {
+        const parsed = normalizeRenditionRequest({ w: '1920' });
+        if (parsed.kind !== 'valid') throw new Error('Expected valid request');
+        await interruptRuntime.runPromise(
+          Effect.gen(function* () {
+            const sources = yield* Sources;
+            const fiber = yield* sources
+              .deliver('asset_1', parsed.request, { bytes: true })
+              .pipe(Effect.forkDetach);
+            yield* Effect.promise(() => onReleaseStarted);
+            const interruptDone = yield* Deferred.make<void>();
+            const interrupter = yield* Fiber.interrupt(fiber).pipe(
+              Effect.andThen(Deferred.succeed(interruptDone, undefined)),
+              Effect.forkDetach
+            );
+            yield* Effect.yieldNow.pipe(Effect.repeat({ times: 10 }));
+            finishRelease();
+            yield* Deferred.await(interruptDone);
+            yield* Fiber.join(interrupter);
+            const exit = yield* Fiber.await(fiber);
+            expect(Exit.isFailure(exit)).toBe(true);
+          })
+        );
+        expect(interruptedClosed).toBe(true);
+      } finally {
+        finishRelease();
+        await interruptRuntime.dispose();
       }
     });
   });

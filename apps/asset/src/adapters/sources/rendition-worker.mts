@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   alphaCoverage,
   encodingSignals,
+  extractPngCicp,
   iccSignals,
   stripPngMetadataTransform,
   type EncodingSignals,
@@ -73,10 +74,12 @@ function buildResizePipeline(space: string | undefined) {
   return transformer.webp({ quality: 90 });
 }
 
-async function encodeBounded(space: string | undefined) {
+async function encodeBounded(space: string | undefined, preserveCicp: Buffer | undefined) {
   const transformer = buildResizePipeline(space);
   const source =
-    input.format === 'png' ? transformer.pipe(stripPngMetadataTransform()) : transformer;
+    input.format === 'png'
+      ? transformer.pipe(stripPngMetadataTransform(preserveCicp))
+      : transformer;
   const writer = createWriteStream(input.outputPath, { flags: 'wx' });
   const hash = createHash('sha256');
   let byteLength = 0;
@@ -197,7 +200,11 @@ try {
     await unlink(input.inputPath).catch(() => undefined);
     process.exit(3);
   }
-  const encoded = await encodeBounded(sourceMeta.space);
+  const preserveCicp =
+    input.format === 'png'
+      ? extractPngCicp(await readHeaderPrefix(input.inputPath, input.sourceByteLength))
+      : undefined;
+  const encoded = await encodeBounded(sourceMeta.space, preserveCicp);
   await unlink(input.inputPath).catch(() => undefined);
   if (encoded.limitExceeded) {
     await unlink(input.outputPath).catch(() => undefined);

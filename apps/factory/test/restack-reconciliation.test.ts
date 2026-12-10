@@ -5,7 +5,11 @@ import { expect, it } from 'vitest';
 import { reuseGitAncestry } from '@wallpaperdb/factory-test-fixtures';
 import { joinFixture } from './fixtures/join.js';
 import { gitRebaseSource } from '@wallpaperdb/factory-adapter-git';
-import { t3RebaseResolver, t3Restacker, type T3Observations } from '@wallpaperdb/factory-adapter-t3';
+import {
+  t3RebaseResolver,
+  t3Restacker,
+  type T3Observations,
+} from '@wallpaperdb/factory-adapter-t3';
 import { managedRebase, type RebaseProgress } from '@wallpaperdb/factory-capabilities/rebase';
 import { publisher, readRecord } from '@wallpaperdb/factory-platform';
 // classification/uncertain: service-composition/integration — every test here: capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { parseArchitectureConfig } from "./lib/architecture-config.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 if (process.argv.length !== 3) {
@@ -18,10 +19,16 @@ const src = path.join(application, "src");
 const capabilitiesRoot = path.join(src, "capabilities");
 const require = createRequire(path.join(application, "package.json"));
 const ts: typeof import("typescript") = require("typescript");
-const config = JSON.parse(
-	fs.readFileSync(path.join(application, "quality.config.json"), "utf8"),
+const parsedConfig = parseArchitectureConfig(
+	applicationName,
+	path.join(application, "quality.config.json"),
 );
-const errors = [];
+const config = parsedConfig.config ?? {
+	publicModules: [],
+	sharedAdapterModules: [],
+	allowedCapabilityDependencies: {},
+};
+const errors: string[] = [...parsedConfig.errors];
 const capabilityNames: Set<string> = new Set();
 if (!fs.existsSync(capabilitiesRoot)) {
 	errors.push(`${applicationName}: src/capabilities is required`);
@@ -43,10 +50,6 @@ if (!fs.existsSync(capabilitiesRoot)) {
 		}
 	}
 }
-if (config.capabilities !== undefined)
-	errors.push(
-		`${applicationName}: remove the capabilities list; src/capabilities defines capability ownership`,
-	);
 
 function files(directory: string): string[] {
 	return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

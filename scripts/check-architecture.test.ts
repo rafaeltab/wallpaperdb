@@ -17,7 +17,7 @@ function fixture(
 	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
 	const example = path.join(root, "apps/example");
 	for (const directory of [
-		"scripts",
+		"scripts/lib",
 		"packages",
 		"apps/example/src",
 		"apps/example/test",
@@ -27,6 +27,10 @@ function fixture(
 	fs.copyFileSync(
 		path.join(repository, "scripts/check-architecture.ts"),
 		path.join(root, "scripts/check-architecture.ts"),
+	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/lib/architecture-config.ts"),
+		path.join(root, "scripts/lib/architecture-config.ts"),
 	);
 	fs.writeFileSync(
 		path.join(example, "package.json"),
@@ -230,6 +234,99 @@ test(
 );
 
 test(
+	"Turbo invalidates architecture workspace checks when a non-Dockerfile capability app is added or checker config helper changes",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		validGraph(project);
+		project.write(
+			"package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/root",
+				private: true,
+				packageManager: "pnpm@10.18.3",
+				scripts: {
+					"architecture:workspaces":
+						"node scripts/check-architecture-workspaces.ts",
+				},
+			}),
+		);
+		project.write(
+			"pnpm-workspace.yaml",
+			"packages:\n  - apps/*\n  - packages/*\n",
+		);
+		project.write(
+			"pnpm-lock.yaml",
+			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n",
+		);
+		project.write(".gitignore", "node_modules/\n.turbo/\n");
+		const productionConfiguration = JSON.parse(
+			fs.readFileSync(path.join(repository, "turbo.json"), "utf8"),
+		);
+		const productionTasks = productionConfiguration.tasks;
+		project.write(
+			"turbo.json",
+			JSON.stringify({
+				futureFlags: productionConfiguration.futureFlags,
+				tasks: {
+					"//#architecture:workspaces":
+						productionTasks["//#architecture:workspaces"],
+					"lint:architecture": productionTasks["lint:architecture"],
+				},
+			}),
+		);
+		fs.copyFileSync(
+			path.join(repository, "scripts/check-architecture-workspaces.ts"),
+			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
+		);
+		project.write(
+			"apps/example/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example",
+				type: "module",
+				scripts: {
+					"lint:architecture": "wallpaperdb-check-architecture apps/example",
+				},
+			}),
+		);
+		expect(spawnSync("git", ["init", "-q"], { cwd: project.root }).status).toBe(
+			0,
+		);
+		expect(spawnSync("git", ["add", "."], { cwd: project.root }).status).toBe(
+			0,
+		);
+		const turbo = path.join(repository, "node_modules/.bin/turbo");
+		const run = () =>
+			spawnSync(turbo, ["run", "//#architecture:workspaces"], {
+				cwd: project.root,
+				encoding: "utf8",
+				timeout: 30_000,
+				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+			});
+		const first = run();
+		expect(first.status, first.stdout + first.stderr).toBe(0);
+		const cached = run();
+		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
+		expect(cached.stdout).toMatch(/cache hit/);
+
+		// Adding a non-Dockerfile capability app without quality.config.json invalidates the cache and fails
+		project.write(
+			"apps/worker/package.json",
+			JSON.stringify({ name: "@wallpaperdb/worker" }),
+		);
+		project.write(
+			"apps/worker/src/capabilities/jobs/index.ts",
+			"export const job = true;\n",
+		);
+		const invalidated = run();
+		expect(invalidated.status, invalidated.stdout + invalidated.stderr).toBe(1);
+		expect(invalidated.stdout + invalidated.stderr).toMatch(
+			/worker.*quality\.config\.json/,
+		);
+	},
+);
+
+test(
 	"architecture workspace check rejects a deployable backend without opt-in",
 	serviceCompositionTests,
 	(t) => {
@@ -261,6 +358,105 @@ test(
 			}),
 		);
 		expect(run().status).toBe(0);
+	},
+);
+
+test(
+	"architecture workspace check discovers non-Dockerfile capability apps and rejects missing or invalid config",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		fs.copyFileSync(
+			path.join(repository, "scripts/check-architecture-workspaces.ts"),
+			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
+		);
+		// Remove example's quality.config.json so example is skipped unless configured
+		fs.rmSync(path.join(project.root, "apps/example/quality.config.json"));
+		// A plain frontend app without Dockerfile, capabilities, or quality config is ignored
+		project.write(
+			"apps/web/package.json",
+			JSON.stringify({ name: "@wallpaperdb/web" }),
+		);
+		project.write("apps/web/src/main.ts", "export const app = true;\n");
+		// A capability app without a Dockerfile (like apps/factory)
+		project.write(
+			"apps/worker/src/capabilities/jobs/contract.ts",
+			"export interface JobPort { readonly run: () => void }\n",
+		);
+		project.write(
+			"apps/worker/src/capabilities/jobs/index.ts",
+			"export type { JobPort } from './contract.js';\n",
+		);
+		project.write(
+			"apps/worker/package.json",
+			JSON.stringify({ name: "@wallpaperdb/worker" }),
+		);
+		const run = () =>
+			spawnSync(
+				process.execPath,
+				[path.join(project.root, "scripts/check-architecture-workspaces.ts")],
+				{
+					cwd: project.root,
+					encoding: "utf8",
+				},
+			);
+
+		const unconfigured = run();
+		expect(unconfigured.status).toBe(1);
+		expect(unconfigured.stderr).toMatch(/worker.*quality\.config\.json/);
+
+		// Misconfigured quality.config.json (missing publicModules & forbidden capabilities list)
+		project.write(
+			"apps/worker/quality.config.json",
+			JSON.stringify({ capabilities: ["jobs"] }),
+		);
+		project.write(
+			"apps/worker/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/worker",
+				scripts: {
+					"lint:architecture": "wallpaperdb-check-architecture apps/worker",
+				},
+			}),
+		);
+		const misconfigured = run();
+		expect(misconfigured.status).toBe(1);
+		expect(misconfigured.stderr).toMatch(/worker.*capabilities/);
+		expect(misconfigured.stderr).toMatch(/worker.*publicModules/);
+
+		// Valid non-Dockerfile capability app passes
+		project.write(
+			"apps/worker/quality.config.json",
+			JSON.stringify({ publicModules: [] }),
+		);
+		const valid = run();
+		expect(valid.status, valid.stderr).toBe(0);
+		expect(valid.stdout).toMatch(/1 backend application/);
+	},
+);
+
+test(
+	"architecture workspace check rejects non-Dockerfile app with quality.config.json missing lint:architecture",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		fs.copyFileSync(
+			path.join(repository, "scripts/check-architecture-workspaces.ts"),
+			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
+		);
+		// apps/example has quality.config.json from fixture(t), no Dockerfile, and no lint:architecture
+		const run = () =>
+			spawnSync(
+				process.execPath,
+				[path.join(project.root, "scripts/check-architecture-workspaces.ts")],
+				{
+					cwd: project.root,
+					encoding: "utf8",
+				},
+			);
+		const rejected = run();
+		expect(rejected.status).toBe(1);
+		expect(rejected.stderr).toMatch(/example.*lint:architecture/);
 	},
 );
 

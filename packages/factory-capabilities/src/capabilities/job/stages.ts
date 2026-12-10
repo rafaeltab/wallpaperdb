@@ -825,7 +825,7 @@ export function stageRunOrder(
   );
 }
 
-export function runNotOlder(prior: RunOrder | undefined, run: RunOrder) {
+function runNotOlder(prior: RunOrder | undefined, run: RunOrder) {
   return (
     !prior ||
     run.ordinal > prior.ordinal ||

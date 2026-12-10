@@ -36,7 +36,6 @@ export type Panel = {
   collapsed: boolean;
 };
 export type TitleMode = 'wrap' | 'ellipsis' | 'expand';
-export type HighlightStyle = 'white' | 'status' | 'status-glow' | 'slate' | 'teal';
 export type RelationshipMode = 'direct' | 'transitive' | 'all';
 export type RelationshipDirection = 'both' | 'prerequisites' | 'dependants';
 export type CanvasFocus = { id: number; instance: string };

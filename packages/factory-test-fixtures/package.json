@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Shared controlled test fixtures, protocol simulators, SQLite durability helpers, and Vitest tags for Factory packages",
+  "description": "Shared controlled test fixtures, protocol simulators, process helpers, and Vitest tags for Factory packages",
   "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {
@@ -11,11 +11,6 @@
       "types": "./src/index.ts",
       "workspace-source": "./src/index.ts",
       "import": "./dist/src/index.js"
-    },
-    "./durable-state": {
-      "types": "./src/durable-state.ts",
-      "workspace-source": "./src/durable-state.ts",
-      "import": "./dist/src/durable-state.js"
     },
     "./tags": {
       "types": "./src/tags.ts",

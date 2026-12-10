@@ -15,7 +15,6 @@ export type {
   Resume,
   ResumeAction,
   Retry,
-  RetryAction,
 } from './contract.js';
 export { JobLive } from './implementation.js';
 export { attemptIntent } from './restart.js';
@@ -30,7 +29,6 @@ export type {
   StageRequest,
   StageEvidence,
   ReconciliationReason,
-  RequiredCheck,
   PullRequestObservation,
   ImplementationPublication,
   Delivery,
@@ -55,7 +53,6 @@ export type {
   ExecutionSettings,
   ExecutionCatalog,
   ExecutionProvider,
-  ExecutionProviderCatalog,
   ObservedExecution,
 } from './contract.js';
 export { executionProvider, supportsExecutionSettings } from './settings.js';

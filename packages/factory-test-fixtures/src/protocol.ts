@@ -63,7 +63,7 @@ export function projectStatusRequest(args: readonly string[]) {
   return issue ? Number(issue) : undefined;
 }
 
-export function readLooseHead(origin: string, branch: string): string | undefined {
+function readLooseHead(origin: string, branch: string): string | undefined {
   if (!/^[\w-]+(?:\/[\w-]+)*$/.test(branch)) return undefined;
   try {
     const ref = join(origin, 'refs', 'heads', branch);

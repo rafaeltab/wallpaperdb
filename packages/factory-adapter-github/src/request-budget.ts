@@ -40,7 +40,7 @@ export interface RequestClock {
   now(): number;
   wait(milliseconds: number, signal: AbortSignal): Promise<void>;
 }
-export const requestClock: RequestClock = {
+const requestClock: RequestClock = {
   now: () => Date.now(),
   wait: (milliseconds, signal) =>
     new Promise((resolve, reject) => {

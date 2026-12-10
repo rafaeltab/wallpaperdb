@@ -21,7 +21,6 @@ export {
   MissingMcpAuthorization,
   managedMcpAuthorization,
   type McpAuthorization,
-  type McpAuthenticationHealth,
 } from './mcp-credential.js';
 export {
   t3McpSessionIssuer,
@@ -29,5 +28,4 @@ export {
   type McpSessionIssuer,
 } from './mcp-session.js';
 export { t3Runtime, T3RuntimeUnavailable } from './runtime.js';
-export type { T3Runtime, T3RuntimeStatus } from './runtime.js';
 export { McpToolRejected, requestNotAccepted } from './request-outcome.js';

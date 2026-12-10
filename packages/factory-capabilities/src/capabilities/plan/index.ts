@@ -3,7 +3,6 @@ export type {
   PlanningInput,
   PlanningIssue,
   Proposal,
-  Preview,
   PlanningActivity,
 } from './contract.js';
 export { PlanLive } from './implementation.js';
@@ -13,7 +12,7 @@ export type { ScheduleState, ScheduleStatus } from './contract.js';
 export { SchedulerLive } from './scheduler.js';
 
 export { Attempts, AttemptStore } from './contract.js';
-export type { PlanningAttempt, AttemptResult, PlannerOwnership } from './contract.js';
+export type { PlanningAttempt, PlannerOwnership } from './contract.js';
 export { AttemptsLive } from './attempts.js';
 export type { AttemptSubmission } from './contract.js';
 export { planningInputIdentity } from './implementation.js';
@@ -25,9 +24,7 @@ export { PlanningSafety, PlanningSafetyStore, emptyPlanningSafety } from './cont
 export type {
   AutomaticDeadlineFailure,
   PlanningNotice,
-  PlanningSafetyState,
   PlanningSafetyView,
-  PlanningSafetySnapshot,
 } from './contract/safety.js';
 export { PlanningSafetyLive } from './safety.js';
 
@@ -43,7 +40,6 @@ export type {
   ImplementationAction,
   ProposedAction,
   ActionRecord,
-  PublishedActionResult,
 } from './contract/actions.js';
 export { dependenciesPublished, matchesImplementationBase } from './action-plan.js';
 export { publishedRebases } from './action-plan.js';

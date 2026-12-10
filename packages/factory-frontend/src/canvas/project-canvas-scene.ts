@@ -6,7 +6,7 @@ import { createCanvasProjection, type CanvasData } from './view-model.js';
 export type ProjectCanvasGeometry = ReturnType<typeof canvasLayout>;
 
 /** Geometry retains positions; presentation always uses the current Project item records. */
-export function bindProjectCanvasScene(geometry: ProjectCanvasGeometry, fixture: CanvasData) {
+function bindProjectCanvasScene(geometry: ProjectCanvasGeometry, fixture: CanvasData) {
   const items = new Map(fixture.items.map((item) => [item.id, item]));
   return {
     ...geometry,

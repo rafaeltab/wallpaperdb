@@ -2,8 +2,6 @@ import { fileURLToPath } from 'node:url';
 
 export * from '@wallpaperdb/factory-capabilities/testing';
 export { reuseGitAncestry } from './git-ancestry.js';
-export { inProcessT3Reads } from './in-process-t3.js';
-export { reuseLooseRemoteHeads } from './loose-remote-heads.js';
 export { observedProtocol } from './observed-protocol.js';
 export { persistentT3Reads } from './persistent-protocol.js';
 export {

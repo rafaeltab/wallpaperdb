@@ -122,7 +122,7 @@ export async function readNativeBlockers(gh: Read, number: number, signal: Abort
     .parse(await nativeDependencyPages(gh, number, signal))
     .flat();
 }
-export async function nativeDependencyPages(
+async function nativeDependencyPages(
   gh: Read,
   number: number,
   signal: AbortSignal

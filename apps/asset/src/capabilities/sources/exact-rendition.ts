@@ -96,6 +96,23 @@ function resolveProportionalTarget(
   return resolveConcretePair(width as number, height as number, source, request.fit);
 }
 
+function hasCompleteSdrFacts(facts: SourceFacts, supplementary: SupplementaryFacts | null) {
+  return (
+    supplementary?.range === 'sdr' &&
+    supplementary.gamut !== null &&
+    effectiveAlpha(facts, supplementary) !== null
+  );
+}
+
+function qualifiedDepthForFormat(
+  format: Format,
+  depth: SupplementaryFacts['depth']
+): 8 | 16 | undefined {
+  if (depth?.kind !== 'single') return undefined;
+  if (depth.bits === 8) return 8;
+  return format === 'png' && depth.bits === 16 ? 16 : undefined;
+}
+
 /** Single owner of static same-format SDR resize qualification shared with capabilities. */
 export function qualifiedResizeDepthBits(
   facts: SourceFacts,
@@ -103,16 +120,8 @@ export function qualifiedResizeDepthBits(
 ): 8 | 16 | undefined {
   const format = formatByMimeType[facts.mimeType];
   if (!format || !resizeFormats.has(format) || animated(facts)) return undefined;
-  if (
-    supplementary?.range !== 'sdr' ||
-    supplementary.gamut === null ||
-    effectiveAlpha(facts, supplementary) === null ||
-    supplementary.depth?.kind !== 'single'
-  )
-    return undefined;
-  if (supplementary.depth.bits === 8) return 8;
-  if (format === 'png' && supplementary.depth.bits === 16) return 16;
-  return undefined;
+  if (!hasCompleteSdrFacts(facts, supplementary)) return undefined;
+  return qualifiedDepthForFormat(format, supplementary?.depth ?? null);
 }
 
 interface Candidate {
@@ -315,6 +324,51 @@ function selectResizePlan(
   };
 }
 
+function potentiallySupportsResize(
+  request: RenditionRequest,
+  source: AcceptedSource,
+  format: Format,
+  target: { readonly width: number; readonly height: number },
+  limits: RenditionLimits
+) {
+  if (
+    !resizeFormats.has(format) ||
+    animated(source.facts) ||
+    !withinLimits(target.width, target.height, limits)
+  )
+    return false;
+  if (request.range === 'hdr' || request.motion === 'animated') return false;
+  if (typeof request.depth !== 'number') return true;
+  return request.depth === 8 || (format === 'png' && request.depth === 16);
+}
+
+function potentiallyMatchesSharedSelectors(
+  request: RenditionRequest,
+  source: AcceptedSource,
+  reference: AcceptedSource,
+  format: Format
+) {
+  const candidate: Candidate = {
+    source: source.facts,
+    reference: reference.facts,
+    sourceSup: null,
+    refSup: null,
+    format,
+    isDefault: source === reference,
+  };
+  if (
+    !formatKept(request, candidate) ||
+    !motionKept(request, candidate) ||
+    !paddingKept(request, candidate)
+  )
+    return false;
+  const opaqueBg =
+    request.transparency !== 'inherit' &&
+    request.transparency !== 'coerce' &&
+    request.transparency !== 'preserve';
+  return !opaqueBg || alphaFormats.has(format);
+}
+
 function potentiallySatisfiesWhenInspected(
   request: RenditionRequest,
   source: AcceptedSource,
@@ -325,53 +379,9 @@ function potentiallySatisfiesWhenInspected(
   if (!format) return false;
   const target = resolveProportionalTarget(request, source.facts, reference.facts);
   if (!target) return false;
-  if (!target.exact) {
-    if (
-      !resizeFormats.has(format) ||
-      animated(source.facts) ||
-      !withinLimits(target.width, target.height, limits)
-    )
-      return false;
-    if (request.range === 'hdr' || request.motion === 'animated') return false;
-    if (
-      typeof request.depth === 'number' &&
-      request.depth !== 8 &&
-      !(format === 'png' && request.depth === 16)
-    )
-      return false;
-  }
-  const refFormat = formatByMimeType[reference.facts.mimeType];
-  if (
-    request.format !== 'inherit' &&
-    format !== (request.format === 'preserve' ? refFormat : request.format)
-  )
+  if (!target.exact && !potentiallySupportsResize(request, source, format, target, limits))
     return false;
-  if (
-    !motionKept(request, {
-      source: source.facts,
-      reference: reference.facts,
-      sourceSup: null,
-      refSup: null,
-      format,
-      isDefault: source === reference,
-    })
-  )
-    return false;
-  if (
-    request.transparency !== 'inherit' &&
-    request.transparency !== 'coerce' &&
-    request.transparency !== 'preserve'
-  ) {
-    if (!alphaFormats.has(format)) return false;
-  }
-  return paddingKept(request, {
-    source: source.facts,
-    reference: reference.facts,
-    sourceSup: null,
-    refSup: null,
-    format,
-    isDefault: source === reference,
-  });
+  return potentiallyMatchesSharedSelectors(request, source, reference, format);
 }
 
 function usesDefaultSupplementaryPreserve(request: RenditionRequest, reference: AcceptedSource) {
@@ -383,6 +393,41 @@ function usesDefaultSupplementaryPreserve(request: RenditionRequest, reference: 
   );
 }
 
+const isMissingInspection = (
+  inspection: SourceInspection | undefined
+): inspection is SourceInspection =>
+  inspection !== undefined && inspection.facts === null && inspection.status !== 'inspected';
+
+function collectInspectionBlockers(
+  state: SourceState,
+  request: RenditionRequest,
+  reference: AcceptedSource,
+  limits: RenditionLimits
+): SourceInspection[] {
+  const inspections = state.inspections;
+  if (!inspections) return [];
+  const blockers: SourceInspection[] = [];
+  const refInspection = inspections[reference.sourceId];
+  const needsRef =
+    isMissingInspection(refInspection) && usesDefaultSupplementaryPreserve(request, reference);
+  for (const source of state.sources) {
+    if (!potentiallySatisfiesWhenInspected(request, source, reference, limits)) continue;
+    const inspection = inspections[source.sourceId];
+    if (isMissingInspection(inspection)) blockers.push(inspection);
+    else if (source !== reference && needsRef) blockers.push(refInspection);
+  }
+  return blockers;
+}
+
+function pendingRetryAfterSeconds(pending: readonly SourceInspection[], now: number) {
+  const earliest = pending.reduce(
+    (min, item) => (item.retryAt === undefined ? min : Math.min(min, item.retryAt)),
+    Number.POSITIVE_INFINITY
+  );
+  const remaining = Number.isFinite(earliest) ? earliest - now : 0;
+  return Math.min(maxRetryAfterSeconds, Math.max(1, Math.ceil(remaining / 1000)));
+}
+
 function blockingInspectionOutcome(
   state: SourceState,
   request: RenditionRequest,
@@ -390,37 +435,10 @@ function blockingInspectionOutcome(
   limits: RenditionLimits,
   now: number
 ): RenditionDecision | undefined {
-  const inspections = state.inspections;
-  if (!inspections) return undefined;
-  const blockers: SourceInspection[] = [];
-  const refInspection = inspections[reference.sourceId];
-  for (const source of state.sources) {
-    if (!potentiallySatisfiesWhenInspected(request, source, reference, limits)) continue;
-    const inspection = inspections[source.sourceId];
-    if (inspection && inspection.facts === null && inspection.status !== 'inspected') {
-      blockers.push(inspection);
-    } else if (
-      source !== reference &&
-      refInspection &&
-      refInspection.facts === null &&
-      refInspection.status !== 'inspected' &&
-      usesDefaultSupplementaryPreserve(request, reference)
-    ) {
-      blockers.push(refInspection);
-    }
-  }
+  const blockers = collectInspectionBlockers(state, request, reference, limits);
   const pending = blockers.filter((item) => item.status === 'pending');
-  if (pending.length > 0) {
-    const earliest = pending.reduce(
-      (min, item) => (item.retryAt === undefined ? min : Math.min(min, item.retryAt)),
-      Number.POSITIVE_INFINITY
-    );
-    const remaining = Number.isFinite(earliest) ? earliest - now : 0;
-    return {
-      kind: 'metadata-pending',
-      retryAfterSeconds: Math.min(maxRetryAfterSeconds, Math.max(1, Math.ceil(remaining / 1000))),
-    };
-  }
+  if (pending.length > 0)
+    return { kind: 'metadata-pending', retryAfterSeconds: pendingRetryAfterSeconds(pending, now) };
   if (blockers.some((item) => item.status === 'failed')) return { kind: 'inspection-failed' };
   if (blockers.some((item) => item.status === 'uninspectable'))
     return { kind: 'source-uninspectable' };

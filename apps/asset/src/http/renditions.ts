@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
 import { Effect } from 'effect';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -5,6 +6,7 @@ import {
   normalizeRenditionRequest,
   renditionSelectors,
   Sources,
+  type RenditionOutcome,
   type RenditionRead,
   type Rendition,
 } from '../capabilities/sources/index.js';
@@ -103,6 +105,66 @@ const problemResponse = (description: string, retry = false) => ({
   content: { 'application/problem+json': { schema: { $ref: 'ProblemDetails#' } } },
 });
 
+const staticProblemOutcomes = {
+  failed: [
+    'processing-unavailable',
+    'Asset delivery is temporarily unavailable. Try again.',
+    retryAfterSeconds,
+  ],
+  'source-uninspectable': [
+    'source-uninspectable',
+    'Required Source facts could not be inspected for this Rendition.',
+    undefined,
+  ],
+  'inspection-failed': [
+    'inspection-failed',
+    'Supplementary inspection failed for this Rendition.',
+    undefined,
+  ],
+  'output-limit-exceeded': [
+    'output-limit-exceeded',
+    'The generated Rendition exceeds the configured encoded output limit.',
+    undefined,
+  ],
+  unavailable: ['asset-not-found', 'This Asset is not available.', undefined],
+  unsupported: [
+    'unsupported-rendition',
+    'No active Source satisfies this complete Rendition request.',
+    undefined,
+  ],
+} as const satisfies Record<string, readonly [ProblemName, string, number | undefined]>;
+
+function respondRendition(
+  reply: FastifyReply,
+  id: string,
+  result: { readonly kind: 'failed' } | RenditionOutcome,
+  headers: IncomingHttpHeaders,
+  execution: SourceExecution
+) {
+  if (result.kind === 'metadata-pending')
+    return problem(
+      reply,
+      'metadata-pending',
+      'Supplementary inspection is still pending for this Rendition. Try again.',
+      result.retryAfterSeconds
+    );
+  if (result.kind === 'not-modified') return validated(reply.code(304), result.rendition).send();
+  if (result.kind !== 'rendition') {
+    const [name, detail, retry] = staticProblemOutcomes[result.kind];
+    return problem(reply, name, detail, retry);
+  }
+  describe(reply, id, result.rendition);
+  if (!result.body) return reply.send();
+  const body = result.body;
+  const stream = Readable.from(body.bytes);
+  const close = () => {
+    stream.destroy();
+    void execution.run(body.close(), headers).catch(() => undefined);
+  };
+  reply.raw.once('close', close);
+  return reply.send(stream);
+}
+
 /** Public delivery of exact Source bytes and qualified proportional SDR Renditions at the
  * stable Asset URL. Lifecycle and membership precede validators and processing. */
 export function registerRenditionRoutes(app: FastifyInstance, execution: SourceExecution) {
@@ -150,7 +212,6 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
       const id = request.params.assetId;
       if (!assetId.test(id))
         return problem(reply, 'asset-not-found', 'This Asset is not available.');
-      const head = request.method === 'HEAD';
       const controller = new AbortController();
       const abort = () => controller.abort();
       reply.raw.once('close', abort);
@@ -158,7 +219,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         .run(
           Sources.use((sources) =>
             sources.deliver(id, parsed.request, {
-              bytes: !head,
+              bytes: request.method !== 'HEAD',
               ...(request.headers['if-none-match'] !== undefined
                 ? { knownValidators: knownValidators(request.headers['if-none-match']) }
                 : {}),
@@ -170,62 +231,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
           controller.signal
         )
         .finally(() => reply.raw.off('close', abort));
-      switch (result.kind) {
-        case 'failed':
-          return problem(
-            reply,
-            'processing-unavailable',
-            'Asset delivery is temporarily unavailable. Try again.',
-            retryAfterSeconds
-          );
-        case 'metadata-pending':
-          return problem(
-            reply,
-            'metadata-pending',
-            'Supplementary inspection is still pending for this Rendition. Try again.',
-            result.retryAfterSeconds
-          );
-        case 'source-uninspectable':
-          return problem(
-            reply,
-            'source-uninspectable',
-            'Required Source facts could not be inspected for this Rendition.'
-          );
-        case 'inspection-failed':
-          return problem(
-            reply,
-            'inspection-failed',
-            'Supplementary inspection failed for this Rendition.'
-          );
-        case 'output-limit-exceeded':
-          return problem(
-            reply,
-            'output-limit-exceeded',
-            'The generated Rendition exceeds the configured encoded output limit.'
-          );
-        case 'unavailable':
-          return problem(reply, 'asset-not-found', 'This Asset is not available.');
-        case 'unsupported':
-          return problem(
-            reply,
-            'unsupported-rendition',
-            'No active Source satisfies this complete Rendition request.'
-          );
-        case 'not-modified':
-          return validated(reply.code(304), result.rendition).send();
-        case 'rendition': {
-          describe(reply, id, result.rendition);
-          if (!result.body) return reply.send();
-          const body = result.body;
-          const stream = Readable.from(body.bytes);
-          const close = () => {
-            stream.destroy();
-            void execution.run(body.close(), request.headers).catch(() => undefined);
-          };
-          reply.raw.once('close', close);
-          return reply.send(stream);
-        }
-      }
+      return respondRendition(reply, id, result, request.headers, execution);
     },
   });
 }

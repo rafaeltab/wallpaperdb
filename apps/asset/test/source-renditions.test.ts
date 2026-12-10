@@ -940,10 +940,16 @@ describe('Sources.deliver', capabilityTests, () => {
         await reinspecting.runtime.dispose();
       }
 
-      // Default pending blocks preserve requests even when another Source is ready,
-      // while explicit/inherited requests still succeed from the ready Source.
+      // Default pending blocks preserve requests (gamut, depth, unknown range, alpha transparency)
+      // even when another Source is ready, while explicit/inherited requests still succeed from the ready Source.
       const readySecond = jpeg('ready', 3840, 2160);
-      const pendingDefault = jpeg('def', 1920, 1080);
+      const pendingDefault = source('def', {
+        width: 1920,
+        height: 1080,
+        model: 'unknown-model',
+        mimeType: 'image/jpeg',
+        hasAlpha: true,
+      });
       const mixed = harness(
         asset([pendingDefault, readySecond], 'def', {
           def: { status: 'pending', retryAt: Date.now() + 4500, facts: null },
@@ -951,13 +957,26 @@ describe('Sources.deliver', capabilityTests, () => {
         })
       );
       try {
-        expect(await mixed.deliver({ w: '2400' }, { bytes: true })).toEqual({
-          kind: 'metadata-pending',
-          retryAfterSeconds: expect.any(Number),
-        });
+        for (const query of [
+          { w: '2400' },
+          { w: '2400', gamut: 'inherit', depth: 'preserve' },
+          { w: '2400', gamut: 'inherit', depth: 'inherit', range: 'preserve' },
+          { w: '2400', gamut: 'inherit', depth: 'inherit', range: 'sdr', transparency: 'preserve' },
+        ]) {
+          expect(await mixed.deliver(query, { bytes: true })).toEqual({
+            kind: 'metadata-pending',
+            retryAfterSeconds: expect.any(Number),
+          });
+        }
         expect(
           await mixed.deliver(
-            { w: '2400', gamut: 'inherit', depth: 'inherit', transparency: 'inherit' },
+            {
+              w: '2400',
+              gamut: 'inherit',
+              depth: 'inherit',
+              range: 'sdr',
+              transparency: 'inherit',
+            },
             { bytes: true }
           )
         ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'ready' } });

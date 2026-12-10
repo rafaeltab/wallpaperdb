@@ -14,14 +14,20 @@ import type { SourceExecution } from './sources.js';
 const retryAfterSeconds = 5;
 const assetId = /^[A-Za-z0-9_-]{1,64}$/;
 const problems = {
-  400: ['invalid-rendition-request', 'Invalid Rendition request'],
-  404: ['asset-not-found', 'Asset not found'],
-  422: ['unsupported-rendition', 'Unsupported Rendition'],
-  503: ['processing-unavailable', 'Processing unavailable'],
+  'invalid-rendition-request': { status: 400, title: 'Invalid Rendition request' },
+  'asset-not-found': { status: 404, title: 'Asset not found' },
+  'unsupported-rendition': { status: 422, title: 'Unsupported Rendition' },
+  'output-limit-exceeded': { status: 422, title: 'Output limit exceeded' },
+  'source-uninspectable': { status: 422, title: 'Source uninspectable' },
+  'inspection-failed': { status: 500, title: 'Inspection failed' },
+  'metadata-pending': { status: 503, title: 'Metadata pending' },
+  'processing-unavailable': { status: 503, title: 'Processing unavailable' },
 } as const;
-function problem(reply: FastifyReply, status: keyof typeof problems, detail: string) {
-  const [name, title] = problems[status];
-  if (status === 503) reply.header('Retry-After', retryAfterSeconds);
+type ProblemName = keyof typeof problems;
+
+function problem(reply: FastifyReply, name: ProblemName, detail: string, retryAfter?: number) {
+  const { status, title } = problems[name];
+  if (retryAfter !== undefined) reply.header('Retry-After', String(retryAfter));
   return reply
     .code(status)
     .type('application/problem+json')
@@ -91,13 +97,14 @@ const selectorSchema = {
   },
   additionalProperties: false,
 };
-const problemResponse = (description: string) => ({
+const problemResponse = (description: string, retry = false) => ({
   description,
+  ...(retry ? { headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } } } : {}),
   content: { 'application/problem+json': { schema: { $ref: 'ProblemDetails#' } } },
 });
 
-/** Public delivery of exact Source bytes at the stable Asset URL. Lifecycle and the
- * selected Rendition are decided before validators, and only then are bytes opened. */
+/** Public delivery of exact Source bytes and qualified proportional SDR Renditions at the
+ * stable Asset URL. Lifecycle and membership precede validators and processing. */
 export function registerRenditionRoutes(app: FastifyInstance, execution: SourceExecution) {
   app.route<{ Params: { assetId: string } }>({
     method: ['GET', 'HEAD'],
@@ -107,27 +114,42 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
       security: [],
       summary: 'Deliver an Asset Rendition',
       description:
-        'Serves exact Source bytes, including their metadata, when the complete request is proven by ' +
-        'recorded facts. Omitted dimensions, format, motion, range, gamut and transparency select ' +
-        'inherit/preserve defaults; omitted fit selects no automatic mode and omitted depth a suitable ' +
-        'depth. Responses use no-cache with strong representation-specific ETags.',
+        'Serves exact Source bytes (including their metadata) when recorded facts prove the complete ' +
+        'request, or a qualified proportional same-format static SDR resize (normalizing orientation, ' +
+        'stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB ' +
+        'encoded output cap before headers). Omitted dimensions inherit; omitted format, motion, range, ' +
+        'gamut and transparency preserve the Default Source; omitted fit requires strict proportional ' +
+        'sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without ' +
+        'enlargement. Responses use Cache-Control: no-cache and strong representation-specific ETags ' +
+        '(HEAD omits values requiring generation).',
       querystring: selectorSchema,
       response: {
-        200: { description: 'Exact Source bytes', content: { 'image/*': { schema: {} } } },
+        200: {
+          description: 'Exact Source or generated SDR Rendition bytes',
+          content: { 'image/*': { schema: {} } },
+        },
         304: { description: 'The current Rendition matches If-None-Match' },
         400: problemResponse('Malformed, duplicate, conflicting or unknown selectors'),
         404: problemResponse('The Asset is unavailable'),
-        422: problemResponse('No exact Source proves the complete request'),
-        503: problemResponse('Delivery is temporarily unavailable; retry after Retry-After'),
+        422: problemResponse(
+          'Unsupported Rendition (unsupported-rendition), generated output exceeds cap (output-limit-exceeded), or terminal unreadable Source facts (source-uninspectable)'
+        ),
+        500: problemResponse('Supplementary inspection exhausted its retries (inspection-failed)'),
+        503: problemResponse(
+          'Supplementary inspection is pending (metadata-pending) or delivery is temporarily unavailable (processing-unavailable); retry after Retry-After',
+          true
+        ),
       },
     },
     // The shared normalizer owns selector parsing; AJV must not coerce or strip values.
     validatorCompiler: () => (value: unknown) => ({ value }),
     handler: async (request, reply) => {
       const parsed = normalizeRenditionRequest(request.query as Readonly<Record<string, unknown>>);
-      if (parsed.kind === 'invalid') return problem(reply, 400, parsed.reason);
+      if (parsed.kind === 'invalid')
+        return problem(reply, 'invalid-rendition-request', parsed.reason);
       const id = request.params.assetId;
-      if (!assetId.test(id)) return problem(reply, 404, 'This Asset is not available.');
+      if (!assetId.test(id))
+        return problem(reply, 'asset-not-found', 'This Asset is not available.');
       const head = request.method === 'HEAD';
       const controller = new AbortController();
       const abort = () => controller.abort();
@@ -150,11 +172,45 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         .finally(() => reply.raw.off('close', abort));
       switch (result.kind) {
         case 'failed':
-          return problem(reply, 503, 'Asset delivery is temporarily unavailable. Try again.');
+          return problem(
+            reply,
+            'processing-unavailable',
+            'Asset delivery is temporarily unavailable. Try again.',
+            retryAfterSeconds
+          );
+        case 'metadata-pending':
+          return problem(
+            reply,
+            'metadata-pending',
+            'Supplementary inspection is still pending for this Rendition. Try again.',
+            result.retryAfterSeconds
+          );
+        case 'source-uninspectable':
+          return problem(
+            reply,
+            'source-uninspectable',
+            'Required Source facts could not be inspected for this Rendition.'
+          );
+        case 'inspection-failed':
+          return problem(
+            reply,
+            'inspection-failed',
+            'Supplementary inspection failed for this Rendition.'
+          );
+        case 'output-limit-exceeded':
+          return problem(
+            reply,
+            'output-limit-exceeded',
+            'The generated Rendition exceeds the configured encoded output limit.'
+          );
         case 'unavailable':
-          return problem(reply, 404, 'This Asset is not available.');
+          return problem(reply, 'asset-not-found', 'This Asset is not available.');
         case 'unsupported':
-          return problem(reply, 422, 'No exact Source satisfies this complete request.');
+          return problem(
+            reply,
+            'unsupported-rendition',
+            'No active Source satisfies this complete Rendition request.'
+          );
         case 'not-modified':
           return validated(reply.code(304), result.rendition).send();
         case 'rendition': {

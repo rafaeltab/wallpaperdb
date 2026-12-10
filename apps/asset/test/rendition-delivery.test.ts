@@ -1,5 +1,8 @@
 import { connect, createServer, type Socket } from 'node:net';
 import { get } from 'node:http';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import {
   createDefaultTesterBuilder,
@@ -13,12 +16,21 @@ import { Pool } from 'pg';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
+import {
+  inspectionPostgresLayer,
+  supplementaryInspectorLayer,
+} from '../src/adapters/inspection/index.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
-import { sourcePostgresLayer, sourceStorageLayer } from '../src/adapters/sources/index.js';
+import {
+  renditionProcessorLayer,
+  sourcePostgresLayer,
+  sourceStorageLayer,
+} from '../src/adapters/sources/index.js';
 import { parseAuthority } from '../src/authority.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { AssetDelivery } from '../src/capabilities/delivery/index.js';
+import { Inspection, makeInspectionLayer } from '../src/capabilities/inspection/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { sourcesLayer } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
@@ -33,6 +45,8 @@ const headers = { authorization: 'Bearer owner' };
 let postgres: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
 let lifecycle: ManagedRuntime.ManagedRuntime<LifecycleStore, unknown>;
+let inspectionRunner: ManagedRuntime.ManagedRuntime<Inspection, unknown>;
+let stagingDir: string;
 let app: Awaited<ReturnType<typeof createHttpApp>>;
 let storageOnline = true;
 const sockets = new Set<Socket>();
@@ -68,24 +82,51 @@ beforeAll(async () => {
   const address = proxy.address();
   if (!address || typeof address === 'string') throw new Error('Missing proxy');
   const s3 = tester.getS3();
-  const services = sourcesLayer({ revision: authority.identity, types: authority.assetTypes }).pipe(
+  stagingDir = await mkdtemp(join(tmpdir(), 'rendition-delivery-staging-'));
+  const native = nativeWorkLayer(authority.nativeProcessing);
+  const storage = sourceStorageLayer({
+    endpoint: `http://127.0.0.1:${address.port}`,
+    region: 'us-east-1',
+    accessKeyId: s3.options.accessKey,
+    secretAccessKey: s3.options.secretKey,
+    bucket: 'rendition-private',
+  }).pipe(Layer.provide(native));
+  const processor = renditionProcessorLayer({
+    timeoutMs: authority.renditionProcessing.timeoutMs,
+    stagingDir,
+  }).pipe(Layer.provide(Layer.merge(native, storage)));
+  const services = sourcesLayer({
+    revision: authority.identity,
+    types: authority.assetTypes,
+    renditionLimits: authority.renditionProcessing,
+  }).pipe(
     Layer.provide(
-      Layer.merge(
+      Layer.mergeAll(
         sourcePostgresLayer({
           databaseUrl: postgres.getConnectionUri(),
           ...authority.delivery,
           leaseMs: 1000,
         }),
-        sourceStorageLayer({
-          endpoint: `http://127.0.0.1:${address.port}`,
-          region: 'us-east-1',
-          accessKeyId: s3.options.accessKey,
-          secretAccessKey: s3.options.secretKey,
-          bucket: 'rendition-private',
-        }).pipe(Layer.provide(nativeWorkLayer(authority.nativeProcessing)))
+        storage,
+        processor
       )
     )
   );
+  const inspection = makeInspectionLayer(authority.renditionProcessing).pipe(
+    Layer.provide(
+      Layer.merge(
+        inspectionPostgresLayer({
+          databaseUrl: postgres.getConnectionUri(),
+          ...authority.delivery,
+          leaseMs: authority.inspection.timeoutMs + 30000,
+        }),
+        supplementaryInspectorLayer(authority.inspection).pipe(
+          Layer.provide(Layer.merge(native, storage))
+        )
+      )
+    )
+  );
+  inspectionRunner = ManagedRuntime.make(inspection);
   lifecycle = ManagedRuntime.make(
     lifecyclePostgresLayer({
       databaseUrl: postgres.getConnectionUri(),
@@ -113,12 +154,15 @@ beforeAll(async () => {
           verify: (token) => Effect.succeed(token === headers.authorization ? owner : null),
         })
       ),
+      inspectionServices: inspection,
     }
   );
 }, 120000);
 afterAll(async () => {
   await app?.close();
+  await inspectionRunner?.dispose();
   await lifecycle?.dispose();
+  await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   await new Promise<void>((resolve) => proxy.close(() => resolve()));
   for (const socket of sockets) socket.destroy();
   await pool?.end();
@@ -238,7 +282,12 @@ it('revalidates the same Asset URL across replacement, deletion and a fresh Asse
   expect(unchangedHead.statusCode).toBe(304);
   expect(unchangedHead.rawPayload).toHaveLength(0);
   expect(unchangedHead.headers).toMatchObject({ etag, 'cache-control': 'no-cache' });
-  expect((await app.inject({ url: `${url}?w=256` })).statusCode).toBe(422);
+  // Pending inspection blocks affected resize with 503 metadata-pending; upscaling is 422.
+  const pendingResize = await app.inject({ url: `${url}?w=256` });
+  expect(pendingResize.statusCode).toBe(503);
+  expect(pendingResize.json().type).toContain('/docs/problems/metadata-pending.md');
+  expect(Number(pendingResize.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+  expect((await app.inject({ url: `${url}?w=1024` })).statusCode).toBe(422);
 
   const blue = await picture('blue');
   await accept(assetId, 'replace-set', '1', blue);
@@ -336,5 +385,182 @@ it('releases the read reservation when a client cancels a streaming response', {
     request.once('error', reject);
   });
   expect(received).toBeLessThan(bytes.length);
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+});
+
+it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px correction, HEAD omission, 304 validation, and output cap enforcement', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const assetId = await createAsset('wallpaper');
+  // Stored 358x640 rotated 90 deg (EXIF orientation 6) -> displayed 640x358 with P3 ICC and private EXIF.
+  const sourceBytes = await sharp({
+    create: { width: 358, height: 640, channels: 3, background: '#336699' },
+  })
+    .withMetadata({
+      orientation: 6,
+      exif: { IFD0: { Copyright: 'Owner Secret Copyright' } },
+    })
+    .withIccProfile('p3')
+    .jpeg()
+    .toBuffer();
+  await accept(assetId, 'add', '0', sourceBytes);
+  const url = `/assets/${assetId}`;
+
+  // Before inspection: resize returns 503 metadata-pending while exact no-op serves original with EXIF.
+  const pending = await app.inject({ url: `${url}?w=320` });
+  expect(pending.statusCode).toBe(503);
+  expect(pending.json().type).toContain('/docs/problems/metadata-pending.md');
+  const exact = await app.inject({ url });
+  expect(exact.statusCode).toBe(200);
+  expect(exact.rawPayload).toEqual(sourceBytes);
+  expect(exact.rawPayload.includes('Owner Secret Copyright')).toBe(true);
+
+  // Run supplementary inspection.
+  const ran = await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
+  expect(ran.completed).toBeGreaterThanOrEqual(1);
+
+  // Capabilities now report qualified proportional SDR resizing.
+  const caps = (await app.inject({ url: `${url}/capabilities` })).json();
+  expect(caps.capabilities).toEqual([
+    expect.objectContaining({
+      kind: 'qualified',
+      format: 'jpg',
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'p3',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+      coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+    }),
+  ]);
+  expect(caps.limits).toEqual([
+    {
+      maxWidth: authority.renditionProcessing.maxWidth,
+      maxHeight: authority.renditionProcessing.maxHeight,
+      maxPixels: authority.renditionProcessing.maxPixels,
+      fits: [],
+    },
+  ]);
+
+  // HEAD on generated resize omits ETag and Content-Length without running native work.
+  const headResized = await app.inject({ method: 'HEAD', url: `${url}?w=320` });
+  expect(headResized.statusCode).toBe(200);
+  expect(headResized.rawPayload).toHaveLength(0);
+  expect(headResized.headers).toMatchObject({
+    'content-type': 'image/jpeg',
+    'content-disposition': `inline; filename="${assetId}.jpg"`,
+    'cache-control': 'no-cache',
+  });
+  expect(headResized.headers.etag).toBeUndefined();
+  expect(headResized.headers['content-length']).toBeUndefined();
+
+  // Width-only 320 from displayed 640x358 -> exact 320x179, upright, EXIF stripped, P3 ICC preserved.
+  const resized = await app.inject({ url: `${url}?w=320` });
+  expect(resized.statusCode).toBe(200);
+  expect(resized.headers).toMatchObject({
+    'content-type': 'image/jpeg',
+    'content-length': String(resized.rawPayload.length),
+    'content-disposition': `inline; filename="${assetId}.jpg"`,
+    'cache-control': 'no-cache',
+  });
+  const resizedTag = String(resized.headers.etag);
+  expect(resizedTag).toMatch(/^"[^"]+"$/);
+  expect(resized.rawPayload.includes('Owner Secret Copyright')).toBe(false);
+  const resizedMeta = await sharp(resized.rawPayload).metadata();
+  expect(resizedMeta.width).toBe(320);
+  expect(resizedMeta.height).toBe(179);
+  expect(resizedMeta.orientation).toBeUndefined();
+  expect(resizedMeta.icc).toBeDefined();
+
+  // Conditional GET with generated ETag returns 304 Not Modified and cleans up transient staging.
+  const notModified = await app.inject({
+    url: `${url}?w=320`,
+    headers: { 'if-none-match': resizedTag },
+  });
+  expect(notModified.statusCode).toBe(304);
+  expect(notModified.rawPayload).toHaveLength(0);
+  expect(notModified.headers.etag).toBe(resizedTag);
+
+  // Explicit pair 320x180 accepts the allowed 1-pixel correction from 320x179.
+  const snapped = await app.inject({ url: `${url}?w=320&h=180` });
+  expect(snapped.statusCode).toBe(200);
+  const snappedMeta = await sharp(snapped.rawPayload).metadata();
+  expect(snappedMeta.width).toBe(320);
+  expect(snappedMeta.height).toBe(180);
+
+  // Two pixels beyond proportional (320x181) and upscaling (w=641) reject with 422.
+  expect((await app.inject({ url: `${url}?w=320&h=181` })).statusCode).toBe(422);
+  expect((await app.inject({ url: `${url}?w=641` })).statusCode).toBe(422);
+
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+
+  // Configurable encoded output cap rejects oversized generated output with 422 before success headers.
+  const address = proxy.address();
+  if (!address || typeof address === 'string') throw new Error('Missing proxy');
+  const s3 = tester.getS3();
+  const cappedStaging = await mkdtemp(join(tmpdir(), 'rendition-cap-staging-'));
+  const cappedNative = nativeWorkLayer(authority.nativeProcessing);
+  const cappedStorage = sourceStorageLayer({
+    endpoint: `http://127.0.0.1:${address.port}`,
+    region: 'us-east-1',
+    accessKeyId: s3.options.accessKey,
+    secretAccessKey: s3.options.secretKey,
+    bucket: 'rendition-private',
+  }).pipe(Layer.provide(cappedNative));
+  const cappedApp = await createHttpApp(
+    { nodeEnv: 'test', port: 3003 },
+    Layer.merge(
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
+      Layer.succeed(AssetDelivery, {
+        wallpaper: () => Effect.die('unused'),
+        picture: () => Effect.die('unused'),
+      })
+    ),
+    {
+      sourceServices: Layer.merge(
+        sourcesLayer({
+          revision: authority.identity,
+          types: authority.assetTypes,
+          renditionLimits: { ...authority.renditionProcessing, maxOutputBytes: 256 },
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              sourcePostgresLayer({
+                databaseUrl: postgres.getConnectionUri(),
+                ...authority.delivery,
+                leaseMs: 1000,
+              }),
+              cappedStorage,
+              renditionProcessorLayer({
+                timeoutMs: authority.renditionProcessing.timeoutMs,
+                stagingDir: cappedStaging,
+              }).pipe(Layer.provide(Layer.merge(cappedNative, cappedStorage)))
+            )
+          )
+        ),
+        Layer.succeed(AuthorAuthentication, { verify: () => Effect.succeed(null) })
+      ),
+    }
+  );
+  try {
+    const oversized = await cappedApp.inject({ url: `${url}?w=320` });
+    expect(oversized.statusCode).toBe(422);
+    expect(oversized.headers['cache-control']).toBe('no-store');
+    expect(oversized.headers.etag).toBeUndefined();
+    expect(oversized.headers['retry-after']).toBeUndefined();
+    expect(oversized.json()).toMatchObject({
+      type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/output-limit-exceeded.md',
+      status: 422,
+    });
+    expect(await readdir(cappedStaging)).toEqual([]);
+  } finally {
+    await cappedApp.close();
+    await rm(cappedStaging, { recursive: true, force: true });
+  }
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
 });

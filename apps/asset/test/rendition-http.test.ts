@@ -159,6 +159,26 @@ describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
     expect(calls).toEqual([]);
   });
 
+  it('omits ETag and Content-Length on HEAD when values require generation', async () => {
+    const { app, calls } = await service(() =>
+      Effect.succeed({
+        kind: 'rendition',
+        rendition: { sourceId: 'source_1', mimeType: 'image/jpeg', extension: 'jpg' },
+      })
+    );
+    const response = await app.inject({ method: 'HEAD', url: '/assets/asset_1?w=640' });
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toHaveLength(0);
+    expect(response.headers).toMatchObject({
+      'content-type': 'image/jpeg',
+      'content-disposition': 'inline; filename="asset_1.jpg"',
+      'cache-control': 'no-cache',
+    });
+    expect(response.headers.etag).toBeUndefined();
+    expect(response.headers['content-length']).toBeUndefined();
+    expect(calls[0]?.read).toEqual({ bytes: false });
+  });
+
   it.each([
     [
       'unavailable',
@@ -173,6 +193,34 @@ describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
       422,
       'unsupported-rendition',
       undefined,
+    ],
+    [
+      'output-limit-exceeded',
+      Effect.succeed({ kind: 'output-limit-exceeded' } as const),
+      422,
+      'output-limit-exceeded',
+      undefined,
+    ],
+    [
+      'source-uninspectable',
+      Effect.succeed({ kind: 'source-uninspectable' } as const),
+      422,
+      'source-uninspectable',
+      undefined,
+    ],
+    [
+      'inspection-failed',
+      Effect.succeed({ kind: 'inspection-failed' } as const),
+      500,
+      'inspection-failed',
+      undefined,
+    ],
+    [
+      'metadata-pending',
+      Effect.succeed({ kind: 'metadata-pending', retryAfterSeconds: 9 } as const),
+      503,
+      'metadata-pending',
+      '9',
     ],
     [
       'failed',

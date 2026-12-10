@@ -41,7 +41,7 @@ import {
 } from './adapters/cleanup/index.js';
 import { sourcesLayer } from './capabilities/sources/index.js';
 import { nativeWorkLayer } from './adapters/native/index.js';
-import { inspectionLayer } from './capabilities/inspection/index.js';
+import { makeInspectionLayer } from './capabilities/inspection/index.js';
 import {
   inspectionPostgresLayer,
   inspectionWorkerLayer,
@@ -51,6 +51,7 @@ import {
 import {
   sourcePostgresLayer,
   sourceStorageLayer,
+  renditionProcessorLayer,
   sourceConfirmationsLayer,
   SourceConfirmationHealth,
 } from './adapters/sources/index.js';
@@ -104,7 +105,7 @@ function authorityComposition(config: Config) {
     ...authority.delivery,
     leaseMs: 30000,
   });
-  // One limiter instance spans intake and supplementary native work in this deployment.
+  // One limiter instance spans intake, rendition processing and supplementary inspection.
   const native = nativeWorkLayer(authority.nativeProcessing);
   const sourceStorage = sourceStorageLayer({
     endpoint: config.s3Endpoint,
@@ -114,11 +115,15 @@ function authorityComposition(config: Config) {
     bucket: config.s3Bucket,
     reclamationTimeoutMs: authority.sourceOperations.reclamationTimeoutMs,
   }).pipe(Layer.provide(native));
+  const renditionProcessor = renditionProcessorLayer({
+    timeoutMs: authority.renditionProcessing.timeoutMs,
+  }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
   const sources = sourcesLayer({
     revision: authority.identity,
     types: authority.assetTypes,
     readLifetimeMs: authority.sourceOperations.readLifetimeMs,
-  }).pipe(Layer.provide(Layer.merge(sourcePersistence, sourceStorage)));
+    renditionLimits: authority.renditionProcessing,
+  }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
   const sourcePublisher = sourceConfirmationsLayer(commandOptions).pipe(
     Layer.provide(sourcePersistence)
   );
@@ -137,7 +142,7 @@ function authorityComposition(config: Config) {
     // A claim outlives one complete per-file inspection deadline.
     leaseMs: authority.inspection.timeoutMs + 30000,
   });
-  const inspection = inspectionLayer.pipe(
+  const inspection = makeInspectionLayer(authority.renditionProcessing).pipe(
     Layer.provide(
       Layer.merge(
         inspectionPersistence,

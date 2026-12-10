@@ -11,6 +11,7 @@ import {
 	type SharedPackageSpec,
 	validateCapabilityPackageExports,
 } from "./lib/architecture-exports.ts";
+import { parseArchitectureConfig } from "./lib/architecture-config.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 if (process.argv.length !== 3) {
@@ -31,10 +32,16 @@ const src = path.join(application, "src");
 const capabilitiesRoot = path.join(src, "capabilities");
 const require = createRequire(path.join(application, "package.json"));
 const ts: typeof import("typescript") = require("typescript");
-const config = JSON.parse(
-	fs.readFileSync(path.join(application, "quality.config.json"), "utf8"),
+const parsedConfig = parseArchitectureConfig(
+	applicationName,
+	path.join(application, "quality.config.json"),
 );
-const errors = [];
+const config = parsedConfig.config ?? {
+	publicModules: [],
+	sharedAdapterModules: [],
+	allowedCapabilityDependencies: {},
+};
+const errors: string[] = [...parsedConfig.errors];
 const capabilityNames: Set<string> = new Set();
 
 let capabilitiesPackageInfo: SharedPackageSpec | undefined;
@@ -42,13 +49,6 @@ if (config.capabilitiesPackage !== undefined) {
 	if (isSharedPackage) {
 		errors.push(
 			`${applicationName}: shared capability packages must own src/capabilities directly, not set capabilitiesPackage`,
-		);
-	} else if (
-		typeof config.capabilitiesPackage !== "string" ||
-		config.capabilitiesPackage.length === 0
-	) {
-		errors.push(
-			`${applicationName}: capabilitiesPackage must be a non-empty package name`,
 		);
 	} else {
 		const targetName = config.capabilitiesPackage;
@@ -137,10 +137,6 @@ if (!fs.existsSync(capabilitiesRoot)) {
 		);
 	}
 }
-if (config.capabilities !== undefined)
-	errors.push(
-		`${applicationName}: remove the capabilities list; src/capabilities defines capability ownership`,
-	);
 
 function capability(filename: string) {
 	const relative = path.relative(capabilitiesRoot, filename);

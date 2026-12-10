@@ -8,6 +8,10 @@ import {
 	importPaths,
 	type SharedPackageSpec,
 } from "./lib/architecture-exports.ts";
+import {
+	parseArchitectureConfig,
+	readPackageScripts,
+} from "./lib/architecture-config.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const apps = path.join(repo, "apps");
@@ -18,26 +22,52 @@ if (fs.existsSync(apps)) {
 	for (const entry of fs.readdirSync(apps, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
 		const application = path.join(apps, entry.name);
-		if (!fs.existsSync(path.join(application, "Dockerfile"))) continue;
-		checked++;
 		const packageFile = path.join(application, "package.json");
 		const configFile = path.join(application, "quality.config.json");
-		if (!fs.existsSync(packageFile) || !fs.existsSync(configFile)) {
+		const capabilitiesPath = path.join(application, "src", "capabilities");
+		const hasDockerfile = fs.existsSync(path.join(application, "Dockerfile"));
+		const hasCapabilities = fs.existsSync(capabilitiesPath);
+		const hasQualityConfig = fs.existsSync(configFile);
+		const packageInfo = fs.existsSync(packageFile)
+			? readPackageScripts(packageFile)
+			: undefined;
+		const hasLintArchitectureScript =
+			packageInfo?.valid === true &&
+			packageInfo.scripts?.["lint:architecture"] !== undefined;
+
+		if (
+			!hasDockerfile &&
+			!hasCapabilities &&
+			!hasQualityConfig &&
+			!hasLintArchitectureScript
+		) {
+			continue;
+		}
+
+		checked++;
+		if (hasCapabilities && !fs.statSync(capabilitiesPath).isDirectory()) {
+			errors.push(`${entry.name}: src/capabilities must be a directory`);
+		}
+		if (!fs.existsSync(packageFile) || !hasQualityConfig) {
 			errors.push(
-				`${entry.name}: deployable backend requires package.json and quality.config.json`,
+				`${entry.name}: backend application requires package.json and quality.config.json`,
 			);
 			continue;
 		}
-		const scripts =
-			JSON.parse(fs.readFileSync(packageFile, "utf8")).scripts ?? {};
-		if (
-			scripts["lint:architecture"] !==
+		if (!packageInfo?.valid) {
+			errors.push(
+				`${entry.name}: package.json must be a valid JSON object with a scripts map`,
+			);
+		} else if (
+			packageInfo.scripts?.["lint:architecture"] !==
 			`wallpaperdb-check-architecture apps/${entry.name}`
 		) {
 			errors.push(
-				`${entry.name}: deployable backend requires lint:architecture using the shared checker`,
+				`${entry.name}: backend application requires lint:architecture using the shared checker`,
 			);
 		}
+		const parsedConfig = parseArchitectureConfig(entry.name, configFile);
+		errors.push(...parsedConfig.errors);
 	}
 }
 
@@ -67,6 +97,7 @@ if (fs.existsSync(packages)) {
 				`${entry.name}: capability package requires lint:architecture using the shared checker`,
 			);
 		}
+		errors.push(...parseArchitectureConfig(entry.name, configFile).errors);
 		if (typeof packageJson.name === "string" && packageJson.name.length > 0) {
 			sharedPackages.push({
 				name: packageJson.name,

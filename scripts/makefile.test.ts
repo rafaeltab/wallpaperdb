@@ -454,6 +454,7 @@ test(
 		for (const app of [
 			"ingestor",
 			"asset",
+			"factory",
 			"tags",
 			"wallpaper",
 			"user",

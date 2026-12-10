@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
@@ -29,12 +30,17 @@ test.each([
 	async (_name, source, status) => {
 		const workspace = path.join(repository, "infra");
 		const directory = await mkdtemp(
-			path.join(workspace, "nats/init/.test-policy-"),
+			path.join(tmpdir(), "wallpaperdb-infra-test-policy-"),
 		);
 		try {
-			// Deliberately invalid runner inputs must not enter concurrent test lint.
-			const fixtures = path.join(directory, "fixtures");
-			await mkdir(fixtures);
+			await symlink(
+				path.join(workspace, "node_modules"),
+				path.join(directory, "node_modules"),
+			);
+			// Keep deliberately invalid runner fixtures outside the repository so
+			// concurrent infra-local unit runs and test lint never discover them.
+			const fixtures = path.join(directory, "nats/init/fixtures");
+			await mkdir(fixtures, { recursive: true });
 			const file = path.join(fixtures, "behavior.test.ts");
 			await writeFile(
 				file,
@@ -45,11 +51,15 @@ test.each([
 				[
 					path.join(workspace, "node_modules/vitest/vitest.mjs"),
 					"run",
+					"--root",
+					directory,
+					"--config",
+					path.join(workspace, "vitest.config.ts"),
 					file,
 					"--maxWorkers=1",
 					"--no-file-parallelism",
 				],
-				{ cwd: workspace, encoding: "utf8", timeout: 20_000 },
+				{ cwd: directory, encoding: "utf8", timeout: 20_000 },
 			);
 			expect(result.error).toBeUndefined();
 			expect(result.status, result.stdout + result.stderr).toBe(status);

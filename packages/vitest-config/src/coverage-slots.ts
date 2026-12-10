@@ -5,7 +5,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TestProject } from "vitest/node";
 
-export type DockerSlotMode = "none" | "integration" | "always";
+export type DockerSlotMode =
+	| "none"
+	| "integration"
+	| "exclusive-integration"
+	| "always";
 
 interface SlotLease {
 	release(): void;
@@ -155,9 +159,44 @@ function resetActiveSlotState(state: ProcessSlotState): void {
 	delete process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
 }
 
+function resolveSlotRequirements(
+	dockerMode: DockerSlotMode,
+	unitOnly: boolean,
+): { needsDocker: boolean; exclusive: boolean } {
+	if (dockerMode === "always") {
+		return { needsDocker: true, exclusive: false };
+	}
+	if (dockerMode === "exclusive-integration" && !unitOnly) {
+		return { needsDocker: true, exclusive: true };
+	}
+	if (dockerMode === "integration" && !unitOnly) {
+		return { needsDocker: true, exclusive: false };
+	}
+	return { needsDocker: false, exclusive: false };
+}
+
+async function acquireAllPoolSlots(
+	slotDir: string,
+	pool: string,
+	capacity: number,
+	heldFds: number[],
+): Promise<void> {
+	for (let index = 0; index < capacity; index++) {
+		const fd = openSlotFile(join(slotDir, `${pool}-${index}.lock`));
+		try {
+			await flockBlocking(fd);
+			heldFds.push(fd);
+		} catch (error) {
+			closeSync(fd);
+			throw error;
+		}
+	}
+}
+
 async function acquireSlots(
 	slotDir: string,
 	needsDocker: boolean,
+	exclusive: boolean,
 ): Promise<SlotLease> {
 	const heldFds: number[] = [];
 	const release = () => {
@@ -186,7 +225,11 @@ async function acquireSlots(
 			process.env.WALLPAPERDB_SUITE_SLOTS,
 			2,
 		);
-		heldFds.push(await acquirePoolSlot(slotDir, "suite", suiteCapacity));
+		if (exclusive) {
+			await acquireAllPoolSlots(slotDir, "suite", suiteCapacity, heldFds);
+		} else {
+			heldFds.push(await acquirePoolSlot(slotDir, "suite", suiteCapacity));
+		}
 		return { release };
 	} catch (error) {
 		release();
@@ -206,12 +249,13 @@ export async function acquirePreViteSlots(
 	if (!slotDir) return;
 	const state = getProcessState();
 	if (isInheritedSlot(state)) return;
-	const needsDocker =
-		dockerMode === "always" ||
-		(dockerMode === "integration" && !isUnitOnlyArgv());
+	const { needsDocker, exclusive } = resolveSlotRequirements(
+		dockerMode,
+		isUnitOnlyArgv(),
+	);
 	if (!state.activeLeasePromise) {
 		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED = "1";
-		state.activeLeasePromise = acquireSlots(slotDir, needsDocker);
+		state.activeLeasePromise = acquireSlots(slotDir, needsDocker, exclusive);
 	}
 	try {
 		await state.activeLeasePromise;
@@ -232,13 +276,14 @@ export async function setupCoverageSlots(
 	const state = getProcessState();
 	if (isInheritedSlot(state)) return undefined;
 
-	const needsDocker =
-		dockerMode === "always" ||
-		(dockerMode === "integration" && !isUnitOnlyRun(project));
+	const { needsDocker, exclusive } = resolveSlotRequirements(
+		dockerMode,
+		isUnitOnlyRun(project),
+	);
 	state.activeRefs++;
 	if (!state.activeLeasePromise) {
 		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED = "1";
-		state.activeLeasePromise = acquireSlots(slotDir, needsDocker);
+		state.activeLeasePromise = acquireSlots(slotDir, needsDocker, exclusive);
 	}
 
 	let lease: SlotLease;

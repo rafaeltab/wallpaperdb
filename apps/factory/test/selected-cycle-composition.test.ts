@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
@@ -7,122 +7,176 @@ import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
+const prerequisite = 573;
+const dependent = 581;
+const observation = { timeout: 10000, interval: 30 };
+type Host = Awaited<ReturnType<typeof protocol>>;
+
+const issue = (number: number, title: string, body: string, ready: boolean) => ({
+  number,
+  title,
+  body,
+  state: 'OPEN',
+  url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+  author: { login: 'rafaeltab' },
+  labels: ready ? [{ name: 'ready-for-agent' }] : [],
+  comments: [],
+});
+
+const planning = (pr: number, head: string) => ({
+  lost: false,
+  prerequisiteHeads: { [pr]: head },
+  planning: {
+    candidates: [dependent],
+    issues: [
+      issue(dependent, 'Use existing verified code', 'Implement the bounded repair', true),
+      issue(
+        prerequisite,
+        'Verified prerequisite',
+        `https://github.com/rafaeltab/wallpaperdb/pull/${pr} ${head}`,
+        false
+      ),
+    ],
+  },
+  planner: {
+    proposal: {
+      selected: [],
+      additions: [
+        {
+          id: 'implement-on-verified-code',
+          kind: 'implement',
+          issue: dependent,
+          reason: 'Requires the already verified issue code',
+          dependsOn: [],
+          base: { kind: 'pr', issue: prerequisite, pr, head },
+        },
+      ],
+      deferred: [],
+    },
+  },
+});
+
+async function composed(verify: (host: Host, state: string) => Promise<void>) {
+  const host = await protocol({ origin: true, manualIssues: [prerequisite] });
+  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
+  process.env.PATH = `${host.directory}:${previous.path}`;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  try {
+    await verify(host, join(host.directory, 'state'));
+  } finally {
+    process.env.PATH = previous.path;
+    if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous.fixture;
+    await host.cleanup();
+  }
+}
+
+const configuration = (host: Host, state: string) => ({
+  ...host.mcpEnvironment,
+  FACTORY_PROJECT: host.repository,
+  FACTORY_T3_PROJECT_ID: 'project-id',
+  FACTORY_BASE: host.base,
+  FACTORY_T3_BINARY: host.binary,
+  FACTORY_STATE: state,
+  FACTORY_PORT: '0',
+  // A leftover operator assertion is ignored rather than rejected.
+  FACTORY_PREREQUISITES: JSON.stringify([{ issue: prerequisite, pr: 591, commit: host.base }]),
+});
+
+const implementerStarts = async (host: Host) =>
+  (await host.calls()).filter(
+    (call) => call.args[1] === 'start' && call.args.includes('--worktree')
+  );
+
 it(
   'composes capacity, explicit code inclusion, base verification and automatic implementer launch',
   serviceCompositionTests,
-  async () => {
-    const host = await protocol();
-    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = `${host.directory}:${previous.path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
-    let running: Awaited<ReturnType<typeof startFactory>> | undefined;
-    const git = (...args: string[]) =>
-      execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
-    try {
-      git('remote', 'add', 'origin', host.repository);
-      git('switch', '-c', 'verified-code');
-      git(
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.invalid',
-        'commit',
-        '--allow-empty',
-        '-m',
-        'verified issue code'
+  () =>
+    composed(async (host, state) => {
+      await host.save({ lost: false, complete: true, base: host.base });
+      let running: Awaited<ReturnType<typeof startFactory>> | undefined = await startFactory(
+        configuration(host, state)
       );
-      const code = git('rev-parse', 'HEAD');
-      await host.save({
-        lost: false,
-        prerequisiteHeads: { 591: code },
-        planning: {
-          candidates: [581],
-          issues: [
-            {
-              number: 581,
-              title: 'Use existing verified code',
-              body: 'Implement the bounded repair',
-              state: 'OPEN',
-              url: 'https://github.com/rafaeltab/wallpaperdb/issues/581',
-              author: { login: 'rafaeltab' },
-              labels: [{ name: 'ready-for-agent' }],
-              comments: [],
-            },
-            {
-              number: 573,
-              title: 'Verified prerequisite',
-              body: `https://github.com/rafaeltab/wallpaperdb/pull/591 ${code}`,
-              state: 'OPEN',
-              url: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
-              author: { login: 'rafaeltab' },
-              labels: [],
-              comments: [],
-            },
-          ],
-        },
-        planner: {
-          proposal: {
-            selected: [],
-            additions: [
-              {
-                id: 'implement-on-verified-code',
-                kind: 'implement',
-                issue: 581,
-                reason: 'Requires the already verified issue code',
-                dependsOn: [],
-                base: { kind: 'pr', issue: 573, pr: 591, head: code },
-              },
-            ],
-            deferred: [],
-          },
-        },
-      });
-      const state = `${host.directory}/state`;
-      running = await startFactory({
-        ...host.mcpEnvironment,
-        FACTORY_PROJECT: host.repository,
-        FACTORY_T3_PROJECT_ID: 'project-id',
-        FACTORY_BASE: host.base,
-        FACTORY_T3_BINARY: host.binary,
-        FACTORY_STATE: state,
-        FACTORY_PORT: '0',
-        FACTORY_PREREQUISITES: JSON.stringify([{ issue: 573, pr: 591, commit: code }]),
-      });
-      await vi.waitFor(
-        async () => {
-          expect(
-            (await host.calls()).filter(
-              (call) => call.args[1] === 'start' && call.args.includes('--worktree')
-            )
-          ).toHaveLength(1);
-        },
-        { timeout: 10000, interval: 20 }
-      );
-      const scheduled = await Effect.runPromise(fileScheduleStore(state).read());
-      expect(scheduled.admissions).toMatchObject([
-        {
-          issue: 581,
-          includeCodeFromIssues: [573],
+      try {
+        const { state: schedule } = await running.schedule();
+        expect(
+          await running.configure({
+            revision: schedule.revision,
+            paused: schedule.paused,
+            concurrency: 2,
+            allowance: 2,
+          })
+        ).toBe('saved');
+        const started = await running.start(prerequisite);
+        if (started.kind !== 'job') throw new Error('Prerequisite job did not start');
+        const factory = running;
+        await vi.waitFor(async () => {
+          expect((await factory.schedule()).jobs[0]).toMatchObject({
+            delivery: { stage: 'ci', ready: true },
+          });
+        }, observation);
+        const published = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
+        const pr = Number(published.url.split('/').at(-1));
+        const head: string = published.headRefOid;
+        await running.close();
+        running = undefined;
+
+        await host.save({ ...planning(pr, head), complete: true, base: host.base });
+        running = await startFactory(configuration(host, state));
+        await vi.waitFor(async () => {
+          expect(await implementerStarts(host)).toHaveLength(2);
+        }, observation);
+        const scheduled = await Effect.runPromise(fileScheduleStore(state).read());
+        expect(scheduled.admissions.find(({ issue }) => issue === dependent)).toMatchObject({
+          includeCodeFromIssues: [prerequisite],
           selectionBase: host.base,
-          base: code,
-          prBase: 'factory/pr-591',
-        },
-      ]);
-      const prompt = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).prompt;
-      expect(prompt).toContain('"maximumSelections":1');
-      const starts = (await host.calls()).filter(
-        (call) => call.args[1] === 'start' && !call.args.includes('--help')
-      );
-      expect(starts).toHaveLength(2);
-      process.stdout.write(
-        `Selected execution: ${JSON.stringify({ maximumSelections: 1, issue: 581, includeCodeFromIssues: [573], base: code, prBase: 'factory/pr-591', plannerLaunches: 1, implementerLaunches: 1 })}\n`
-      );
-    } finally {
-      await running?.close();
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
-      await host.cleanup();
-    }
-  }
+          base: head,
+          prBase: `factory/pr-${pr}`,
+        });
+        const prompt = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).prompt;
+        expect(prompt).toContain('"maximumSelections":1');
+        process.stdout.write(
+          `Selected execution: ${JSON.stringify({ maximumSelections: 1, issue: dependent, includeCodeFromIssues: [prerequisite], publishedBy: started.intent.id, pr, base: head, prBase: `factory/pr-${pr}` })}\n`
+        );
+      } finally {
+        await running?.close();
+      }
+    })
+);
+
+it(
+  'keeps a dependent blocked on an open prerequisite whose ready pull request Factory did not publish',
+  serviceCompositionTests,
+  () =>
+    composed(async (host, state) => {
+      await host.save(planning(591, host.base));
+      const running = await startFactory(configuration(host, state));
+      try {
+        const settledAt = await vi.waitFor(async () => {
+          const calls = (await host.calls()).map(({ args }) => args.join(' '));
+          const settled = calls.findIndex((call) => call.includes('"action":"settle"'));
+          expect(settled).toBeGreaterThanOrEqual(0);
+          return settled;
+        }, observation);
+        // The sync after the settled plan sees every decision that plan led to.
+        await vi.waitFor(async () => {
+          const calls = (await host.calls()).map(({ args }) => args.join(' '));
+          expect(
+            calls.slice(settledAt + 1).some((call) => call.startsWith('api graphql --paginate'))
+          ).toBe(true);
+        }, observation);
+        const request = JSON.parse(
+          JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8'))
+            .prompt.split('Request: ')[1]
+            .split('\n')[0]
+        );
+        expect(request).toMatchObject({ publicationSources: [], availableCode: [] });
+        const scheduled = await Effect.runPromise(fileScheduleStore(state).read());
+        expect(scheduled.actions ?? []).toEqual([]);
+        expect(scheduled.admissions).toEqual([]);
+        expect(await implementerStarts(host)).toEqual([]);
+      } finally {
+        await running.close();
+      }
+    })
 );

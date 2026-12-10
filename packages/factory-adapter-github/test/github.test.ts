@@ -17,7 +17,6 @@ it(
       const adapter = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
       });
       expect(await Effect.runPromise(adapter.inspect(576))).toEqual({
         open: true,
@@ -87,7 +86,7 @@ it(
       const verified = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [{ issue: 573, pr: 591, commit: host.base }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: host.base }]),
       });
       await host.save({ blockers: [{ number: 573, state: 'open' }], prHead: host.base });
       expect(await Effect.runPromise(verified.inspect(576))).toMatchObject({ blockersReady: true });
@@ -162,10 +161,11 @@ it(
       const adapter = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [
-          { issue: 573, pr: 591, commit: a },
-          { issue: 574, pr: 592, commit: divergent },
-        ],
+        readyPrerequisites: () =>
+          Effect.succeed([
+            { issue: 573, pr: 591, commit: a },
+            { issue: 574, pr: 592, commit: divergent },
+          ]),
       });
       await host.save({
         blockers: [{ number: 573, state: 'open' }],
@@ -214,7 +214,6 @@ it(
       const configuration = {
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         readyPrerequisites: () =>
           Effect.succeed(
             Array.from({ length: 101 }, (_, index) => ({

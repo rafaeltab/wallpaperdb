@@ -204,21 +204,6 @@ export async function startFactory(
         .max(65535)
         .refine((port) => port === 0 || port >= 1024)
         .default(9400),
-      FACTORY_PREREQUISITES: z
-        .string()
-        .default('[]')
-        .transform((text) => JSON.parse(text))
-        .pipe(
-          z.array(
-            z.object({
-              issue: z.number().int().positive(),
-              pr: z.number().int().positive(),
-              commit: z.string().regex(/^[a-f0-9]{40}$/),
-              context: z.string().optional(),
-              owningThreadId: z.string().min(1).optional(),
-            })
-          )
-        ),
     })
     .parse(environment);
   configuration.FACTORY_STATE = stateDirectory(configuration.FACTORY_STATE);
@@ -353,10 +338,7 @@ export async function startFactory(
         );
       const { state, jobs } = yield* retainedSchedule();
       const rebases = publishedRebases(state.actions ?? []);
-      return [
-        ...jobs.flatMap((job) => readyAssertion(job, rebases) ?? []),
-        ...configuration.FACTORY_PREREQUISITES,
-      ];
+      return jobs.flatMap((job) => readyAssertion(job, rebases) ?? []);
     });
     let refreshObservations: (() => Effect.Effect<void, Unavailable>) | undefined;
     let automaticCycles = 0;
@@ -407,7 +389,6 @@ export async function startFactory(
         ),
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,
-      prerequisites: configuration.FACTORY_PREREQUISITES,
       readyPrerequisites: prerequisites,
       managedRebases,
     });

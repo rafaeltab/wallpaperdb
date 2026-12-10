@@ -1,4 +1,4 @@
-import type { Effect } from 'effect';
+import { Effect } from 'effect';
 import { execFileSync } from 'node:child_process';
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -214,19 +214,20 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
       base: host.base,
       ignoredCiChecks: options.ignoredCiChecks,
       managedRebases: options.managedRebases,
-      prerequisites: [
-        ...(options.independentMain === 'with-prerequisite'
-          ? [{ issue: 1, pr: 101, commit: a }]
-          : []),
-        { issue: 3, pr: 103, commit: d },
-        {
-          issue: 4,
-          pr: 104,
-          commit: c,
-          context: options.context,
-          owningThreadId: options.owningThreadId,
-        },
-      ],
+      readyPrerequisites: () =>
+        Effect.succeed([
+          ...(options.independentMain === 'with-prerequisite'
+            ? [{ issue: 1, pr: 101, commit: a }]
+            : []),
+          { issue: 3, pr: 103, commit: d },
+          {
+            issue: 4,
+            pr: 104,
+            commit: c,
+            context: options.context,
+            owningThreadId: options.owningThreadId,
+          },
+        ]),
     },
     read
   );
@@ -245,16 +246,17 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
           base: host.base,
           ignoredCiChecks: options.ignoredCiChecks,
           managedRebases: options.managedRebases,
-          prerequisites: [
-            { issue: 3, pr: 103, commit: d },
-            {
-              issue: 4,
-              pr: 104,
-              commit: c,
-              context: options.context,
-              owningThreadId: options.owningThreadId,
-            },
-          ],
+          readyPrerequisites: () =>
+            Effect.succeed([
+              { issue: 3, pr: 103, commit: d },
+              {
+                issue: 4,
+                pr: 104,
+                commit: c,
+                context: options.context,
+                owningThreadId: options.owningThreadId,
+              },
+            ]),
         },
         read
       ),

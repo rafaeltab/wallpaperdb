@@ -672,7 +672,7 @@ it.each([false, true])(
         clock,
       });
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         requests
       );
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({
@@ -765,7 +765,7 @@ it(
         },
       };
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         githubRequests({
           project: host.repository,
           directory: `${host.directory}/state`,
@@ -798,7 +798,7 @@ it.each([429, 503])(
         signal: stop.signal,
       });
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         requests
       );
       await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
@@ -833,7 +833,7 @@ it.each([
       };
       const reopen = () =>
         githubIssues(
-          { project: host.repository, base: host.base, prerequisites: [] },
+          { project: host.repository, base: host.base },
           githubRequests({
             project: host.repository,
             directory: `${host.directory}/state`,
@@ -876,7 +876,7 @@ it(
         signal: stop.signal,
       });
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         requests
       );
       await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
@@ -932,7 +932,7 @@ it.each([
         signal: stop.signal,
       });
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         requests
       );
       const issueViews = async () =>
@@ -977,7 +977,7 @@ it(
       const firstStop = new AbortController();
       await host.save({ githubRate: { status: 429, retryAfter: '2' } });
       const first = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         githubRequests({
           project: host.repository,
           directory: `${host.directory}/state`,
@@ -998,7 +998,7 @@ it(
         signal: stop.signal,
       });
       const reopened = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         requests
       );
       const received = async () =>
@@ -1143,7 +1143,7 @@ it(
       const afterMetadata = clock.now() - startedAt;
       expect(afterMetadata).toBeGreaterThanOrEqual(3000);
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         requests
       );
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
@@ -1177,7 +1177,7 @@ it(
       };
       await host.save({ githubRate: { limit: 7200, remaining: 0, reset } });
       const issues = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         githubRequests({
           project: host.repository,
           directory: `${host.directory}/state`,
@@ -1219,7 +1219,7 @@ it.each([
         return {
           requests,
           issues: githubIssues(
-            { project: host.repository, base: host.base, prerequisites: [] },
+            { project: host.repository, base: host.base },
             requests
           ),
         };
@@ -1296,7 +1296,7 @@ it(
       `
       );
       const first = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         githubRequests({
           project: host.repository,
           directory: `${host.directory}/state`,
@@ -1333,7 +1333,7 @@ it(
         },
       });
       const reopened = githubIssues(
-        { project: host.repository, base: host.base, prerequisites: [] },
+        { project: host.repository, base: host.base },
         reopenedRequests
       );
       expect(await Effect.runPromise(reopened.inspect(578))).toMatchObject({ open: true });

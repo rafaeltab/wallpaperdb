@@ -11,6 +11,7 @@ type Workload = import("node:child_process").ChildProcessWithoutNullStreams & {
 };
 import { spawn, spawnSync } from "node:child_process";
 import {
+	mkdirSync,
 	mkdtempSync,
 	openSync,
 	closeSync,
@@ -700,3 +701,62 @@ for (const inherit of [true, false] as const) {
 		},
 	);
 }
+
+test(
+	"docker validation provisions an isolated coverage slot directory and cleans it up on exit",
+	serviceCompositionTests,
+	async (t) => {
+		const f = fixture(t);
+		const record = join(f.root, "slot-dir.txt");
+		const envWithoutSlot = { ...f.env };
+		delete envWithoutSlot.WALLPAPERDB_COVERAGE_SLOT_DIR;
+		const run = spawnSync(
+			process.execPath,
+			[
+				runner,
+				"--label",
+				"coverage",
+				"--",
+				process.execPath,
+				"-e",
+				`const fs = require("node:fs"); const dir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR; if (!dir || !fs.existsSync(dir)) process.exit(2); fs.writeFileSync(${JSON.stringify(record)}, dir);`,
+			],
+			{ cwd: f.root, env: envWithoutSlot, encoding: "utf8" },
+		);
+		expect(run.status, run.stdout + run.stderr).toBe(0);
+		const slotDir = readFileSync(record, "utf8");
+		expect(slotDir).toMatch(/wallpaperdb-slots-/);
+		expect(existsSync(slotDir)).toBe(false);
+	},
+);
+
+test(
+	"docker validation preserves an inherited coverage slot directory without deleting it",
+	serviceCompositionTests,
+	async (t) => {
+		const f = fixture(t);
+		const inheritedSlotDir = join(f.root, "inherited-slots");
+		mkdirSync(inheritedSlotDir);
+		const record = join(f.root, "slot-dir.txt");
+		const run = spawnSync(
+			process.execPath,
+			[
+				runner,
+				"--label",
+				"coverage",
+				"--",
+				process.execPath,
+				"-e",
+				`require("node:fs").writeFileSync(${JSON.stringify(record)}, process.env.WALLPAPERDB_COVERAGE_SLOT_DIR ?? "");`,
+			],
+			{
+				cwd: f.root,
+				env: { ...f.env, WALLPAPERDB_COVERAGE_SLOT_DIR: inheritedSlotDir },
+				encoding: "utf8",
+			},
+		);
+		expect(run.status, run.stdout + run.stderr).toBe(0);
+		expect(readFileSync(record, "utf8")).toBe(inheritedSlotDir);
+		expect(existsSync(inheritedSlotDir)).toBe(true);
+	},
+);

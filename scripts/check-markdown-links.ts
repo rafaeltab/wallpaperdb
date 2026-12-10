@@ -29,12 +29,55 @@ interface SkillTarget {
 	readonly name: string;
 }
 
+interface AgentsSkillMatch extends SkillTarget {
+	readonly remainder: string;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
 function toPosixPath(filePath: string): string {
 	return sep === "/" ? filePath : filePath.split(sep).join("/");
+}
+
+function hasSkillManifest(root: string, ...segments: string[]): boolean {
+	return existsSync(join(root, ".agents", "skills", ...segments, "SKILL.md"));
+}
+
+function resolveAgentsSkill(
+	root: string,
+	posixPath: string,
+): AgentsSkillMatch | undefined {
+	const match = /^\.agents\/skills\/([^/]+)(?:\/(.*))?$/.exec(posixPath);
+	if (!match?.[1]) return undefined;
+
+	const first = match[1];
+	const rest = match[2] ?? "";
+	if (hasSkillManifest(root, first) || rest.toLowerCase() === "skill.md") {
+		return {
+			dir: `.agents/skills/${first}`,
+			name: first,
+			remainder: rest,
+		};
+	}
+
+	if (!rest) return undefined;
+	const [second, ...tail] = rest.split("/");
+	if (!second) return undefined;
+	const subRest = tail.join("/");
+	if (
+		hasSkillManifest(root, first, second) ||
+		subRest.toLowerCase() === "skill.md"
+	) {
+		return {
+			dir: `.agents/skills/${first}/${second}`,
+			name: second,
+			remainder: subRest,
+		};
+	}
+
+	return undefined;
 }
 
 function resolveSkillTarget(
@@ -51,43 +94,15 @@ function resolveSkillTarget(
 		};
 	}
 
-	const flatSkillFileMatch = /^\.agents\/skills\/([^/]+)\/SKILL\.md$/i.exec(
-		posixTarget,
-	);
-	if (flatSkillFileMatch?.[1]) {
-		return {
-			dir: `.agents/skills/${flatSkillFileMatch[1]}`,
-			name: flatSkillFileMatch[1],
-		};
-	}
-
-	const categorizedMatch =
-		/^\.agents\/skills\/([^/]+)\/([^/]+)(\/SKILL\.md)?$/i.exec(posixTarget);
-	if (categorizedMatch?.[1] && categorizedMatch[2]) {
-		const category = categorizedMatch[1];
-		const skillName = categorizedMatch[2];
-		const hasSkillFile =
-			categorizedMatch[3] !== undefined ||
-			existsSync(
-				join(root, ".agents", "skills", category, skillName, "SKILL.md"),
-			);
-		if (hasSkillFile) {
-			return {
-				dir: `.agents/skills/${category}/${skillName}`,
-				name: skillName,
-			};
-		}
-		return undefined;
-	}
-
-	const flatDirMatch = /^\.agents\/skills\/([^/]+)$/.exec(posixTarget);
+	const agentsSkill = resolveAgentsSkill(root, posixTarget);
 	if (
-		flatDirMatch?.[1] &&
-		existsSync(join(root, ".agents", "skills", flatDirMatch[1], "SKILL.md"))
+		agentsSkill &&
+		(agentsSkill.remainder === "" ||
+			agentsSkill.remainder.toLowerCase() === "skill.md")
 	) {
 		return {
-			dir: `.agents/skills/${flatDirMatch[1]}`,
-			name: flatDirMatch[1],
+			dir: agentsSkill.dir,
+			name: agentsSkill.name,
 		};
 	}
 
@@ -98,33 +113,7 @@ function resolveSourceSkillDir(
 	root: string,
 	posixSource: string,
 ): string | undefined {
-	const categorized = /^\.agents\/skills\/([^/]+)\/([^/]+)\//.exec(posixSource);
-	if (
-		categorized?.[1] &&
-		categorized[2] &&
-		existsSync(
-			join(
-				root,
-				".agents",
-				"skills",
-				categorized[1],
-				categorized[2],
-				"SKILL.md",
-			),
-		)
-	) {
-		return `.agents/skills/${categorized[1]}/${categorized[2]}`;
-	}
-
-	const flat = /^\.agents\/skills\/([^/]+)\//.exec(posixSource);
-	if (
-		flat?.[1] &&
-		existsSync(join(root, ".agents", "skills", flat[1], "SKILL.md"))
-	) {
-		return `.agents/skills/${flat[1]}`;
-	}
-
-	return undefined;
+	return resolveAgentsSkill(root, posixSource)?.dir;
 }
 
 function readThirdPartySkills(root: string): {
@@ -171,24 +160,12 @@ function isExemptThirdPartySkillDirectory(
 	thirdPartySkills: ReadonlySet<string>,
 ): boolean {
 	if (thirdPartySkills.size === 0) return false;
-
-	const categorized = /^\.agents\/skills\/[^/]+\/([^/]+)$/.exec(
-		posixRelativeDir,
+	const skill = resolveAgentsSkill(root, posixRelativeDir);
+	return (
+		skill !== undefined &&
+		skill.remainder === "" &&
+		thirdPartySkills.has(skill.name)
 	);
-	if (categorized?.[1] && thirdPartySkills.has(categorized[1])) {
-		return true;
-	}
-
-	const flat = /^\.agents\/skills\/([^/]+)$/.exec(posixRelativeDir);
-	if (
-		flat?.[1] &&
-		thirdPartySkills.has(flat[1]) &&
-		existsSync(join(root, ".agents", "skills", flat[1], "SKILL.md"))
-	) {
-		return true;
-	}
-
-	return false;
 }
 
 function collectMaintainedMarkdownFiles(
@@ -292,11 +269,11 @@ export function repositoryMarkdownLinkErrors(
 ): string[] {
 	const { skills: thirdPartySkills, errors: lockErrors } =
 		readThirdPartySkills(root);
+	if (lockErrors.length > 0) {
+		return [...lockErrors];
+	}
 	const files = collectMaintainedMarkdownFiles(root, thirdPartySkills);
-	return [
-		...lockErrors,
-		...files.flatMap((file) => markdownLinkErrors(root, file)),
-	];
+	return files.flatMap((file) => markdownLinkErrors(root, file));
 }
 
 if (import.meta.main) {

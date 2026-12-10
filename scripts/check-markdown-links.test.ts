@@ -388,7 +388,7 @@ test(
 );
 
 test(
-	"Turbo caches //#lint:markdown and invalidates when checked Markdown files, skills-lock.json, or the checker change",
+	"Turbo caches //#lint:markdown and invalidates when checked Markdown files, linked targets, skills-lock.json, or the checker change",
 	serviceCompositionTests,
 	(t) => {
 		const fixture = createFixture(t);
@@ -414,7 +414,7 @@ test(
 			"pnpm-lock.yaml",
 			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n",
 		);
-		fixture.write(".gitignore", "node_modules/\n.turbo/\n");
+		fixture.write(".gitignore", "node_modules/\n.turbo/\ndist/\n");
 		fixture.write(
 			"turbo.json",
 			JSON.stringify({
@@ -454,10 +454,15 @@ test(
 		fixture.write(".agents/skills/wallpaperdb/other/SKILL.md", "# Other\n");
 		fixture.write("docs/target.md", "# Target\n");
 		fixture.write(
-			"apps/example/OPERATIONS.md",
-			"[Target](../../docs/target.md)\n",
+			"apps/example/src/linked.ts",
+			"export const linked = true;\n",
 		);
-		fixture.write("src/unrelated.ts", "export const value = 1;\n");
+		fixture.write(
+			"apps/example/OPERATIONS.md",
+			["[Target](../../docs/target.md)", "[Linked Source](src/linked.ts)"].join(
+				"\n",
+			),
+		);
 
 		expect(spawnSync("git", ["init", "-q"], { cwd: fixture.root }).status).toBe(
 			0,
@@ -483,14 +488,29 @@ test(
 		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
 		expect(cached.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
 
-		// Unrelated non-Markdown source edit preserves //#lint:markdown cache.
-		fixture.write("src/unrelated.ts", "export const value = 2;\n");
-		const unrelatedEdit = runTurboLint();
+		// Ignored build output preserves //#lint:markdown cache.
+		fixture.write("dist/artifact.js", "export const built = 1;\n");
+		const ignoredBuildEdit = runTurboLint();
 		expect(
-			unrelatedEdit.status,
-			unrelatedEdit.stdout + unrelatedEdit.stderr,
+			ignoredBuildEdit.status,
+			ignoredBuildEdit.stdout + ignoredBuildEdit.stderr,
 		).toBe(0);
-		expect(unrelatedEdit.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
+		expect(ignoredBuildEdit.stdout).toMatch(/\/\/:lint:markdown: cache hit/);
+
+		// Deleting a linked non-Markdown target invalidates cache and reports the broken link.
+		rmSync(join(fixture.root, "apps", "example", "src", "linked.ts"));
+		const deletedTarget = runTurboLint();
+		expect(
+			deletedTarget.status,
+			deletedTarget.stdout + deletedTarget.stderr,
+		).toBe(1);
+		expect(deletedTarget.stdout + deletedTarget.stderr).toContain(
+			"apps/example/OPERATIONS.md:2: src/linked.ts",
+		);
+		fixture.write(
+			"apps/example/src/linked.ts",
+			"export const linked = true;\n",
+		);
 
 		// Maintained OPERATIONS.md edit invalidates cache and reports broken link.
 		fixture.write(
@@ -504,7 +524,9 @@ test(
 		);
 		fixture.write(
 			"apps/example/OPERATIONS.md",
-			"[Target](../../docs/target.md)\n",
+			["[Target](../../docs/target.md)", "[Linked Source](src/linked.ts)"].join(
+				"\n",
+			),
 		);
 
 		// Hidden .agents/skills edit invalidates cache and reports forbidden skill link.

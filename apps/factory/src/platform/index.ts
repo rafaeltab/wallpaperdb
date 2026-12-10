@@ -3,13 +3,11 @@ export type { Executable } from './process.js';
 export { publisher } from './durable.js';
 export {
   initializeState,
-  initializeNamespace,
   durabilitySettings,
   stateDirectory,
   readRecord,
   requiredRecord,
   recordNames,
-  replaceProgress,
 } from './durable.js';
 export {
   intentSchema,
@@ -33,5 +31,5 @@ export { v2Board, v2Commands, githubRichFacts } from './schema.js';
 export { githubRequestBudget } from './schema.js';
 export { planningSafety, planningNotices, planningDeadlineFailures } from './schema.js';
 export { acquireCycle } from './cycle-lock.js';
-export { executionSettingsSchema, observedExecutionSchema } from './execution-schema.js';
+export { executionSettingsSchema } from './execution-schema.js';
 export { proposedActionSchema } from './action-schemas.js';

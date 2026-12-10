@@ -6,7 +6,7 @@ export const gh = 'source:github',
   local = 'source:factory',
   t3 = 'source:t3';
 export const repositoryId = 'repository:rafaeltab/wallpaperdb';
-export function source(
+function source(
   kind: Source['kind'],
   input: {
     observedAt?: number;

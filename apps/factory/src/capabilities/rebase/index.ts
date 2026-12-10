@@ -5,7 +5,6 @@ export type {
   PublishedRebase,
   PublishedPull,
   ConflictRequest,
-  RebaseDestination,
   RebaseOutcome,
   RebaseProgress,
   RebaseRequest,

@@ -1,6 +1,6 @@
 import { AssetCommandResultSchema, AssetSourceAcceptedSchema } from '@wallpaperdb/events/schemas';
 import { z } from 'zod';
-import type { AssetResult, SourceAcceptance } from './capabilities/creation/index.js';
+import type { AssetResult, SourceAcceptance } from '../../capabilities/creation/index.js';
 const identity = z.string().min(1).max(256);
 const envelope = z
   .object({

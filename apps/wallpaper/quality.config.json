@@ -4,6 +4,8 @@
     "adapters/dependencies",
     "adapters/workflow",
     "adapters/asset-workflow",
+    "adapters/confirmations",
     "adapters/creators"
-  ]
+  ],
+  "sharedAdapterModules": ["adapters/confirmations"]
 }

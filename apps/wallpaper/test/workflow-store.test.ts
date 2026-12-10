@@ -16,7 +16,8 @@ import {
   type WorkflowPublication,
 } from '../src/capabilities/creation/index.js';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
-import { decodeConfirmation, recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
+import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
+import { decodeConfirmation } from '../src/adapters/confirmations/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 let container: StartedTestContainer;
 const databaseUrl = () =>

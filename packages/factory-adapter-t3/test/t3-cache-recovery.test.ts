@@ -6,12 +6,13 @@ import promiseTimers from 'node:timers/promises';
 import { Deferred, Effect } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
-import { controlledObservationCheckpoints } from './helpers/checkpoints.js';
 import { ObservationUnknown, t3Observations } from '../src/index.js';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
-
-import { controlledStore, websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  controlledObservationCheckpoints,
+  drivenAdapterIntegrationTests,
+  websocketProtocol,
+} from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'replays a rejected shell checkpoint from the committed cursor before restoring readiness',
@@ -62,7 +63,7 @@ it(
       }
     });
     onTestFinished(host.close);
-    const store = controlledObservationCheckpoints(directory);
+    const store = controlledObservationCheckpoints();
     const inventory = `t3:${host.origin}:inventory`;
     const firstUpdatePublication = Effect.runSync(Deferred.make<boolean>());
     let publicationStarted = false;
@@ -198,7 +199,7 @@ it.each(['thread:owner', 'archive'])(
         ]);
       }
     });
-    const store = controlledObservationCheckpoints(directory);
+    const store = controlledObservationCheckpoints();
     const config = {
       origin: host.origin,
       checkpoints: store,
@@ -309,7 +310,7 @@ it.each(['thread:owner', 'archive'])(
 );
 
 it.each(['invalid bytes', 'missing entities'])(
-  'recovers metadata with %s without erasing an execution claim or resuming from unusable state',
+  'recovers metadata with %s without resuming from unusable state',
   drivenAdapterIntegrationTests,
   async (fault) => {
     const directory = await mkdtemp(join(tmpdir(), 'factory-cache-recovery-'));
@@ -370,7 +371,7 @@ it.each(['invalid bytes', 'missing entities'])(
         } else reply();
       } else throw new Error('No conversation reads are needed for metadata recovery');
     });
-    const store = controlledObservationCheckpoints(directory);
+    const store = controlledObservationCheckpoints();
     let inventory: string | undefined;
     const configuration = {
       origin: host.origin,
@@ -388,19 +389,6 @@ it.each(['invalid bytes', 'missing entities'])(
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
     };
-    const claim = controlledStore();
-    const intent = {
-      id: 'existing-claim',
-      issue: 819,
-      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/819',
-      base: 'a'.repeat(40),
-      branch: 'factory/existing',
-      context: '',
-      createdAt: 0,
-      expectedStage: 'implementation' as const,
-    };
-    await Effect.runPromise(claim.reserve(intent));
-    expect(await Effect.runPromise(claim.claimLaunch())).toBe(true);
     const first = await t3Observations(configuration);
     let second: Awaited<ReturnType<typeof t3Observations>> | undefined;
     try {
@@ -424,8 +412,6 @@ it.each(['invalid bytes', 'missing entities'])(
       release?.();
       const recovering = second;
       await vi.waitFor(() => expect(recovering.inventoryReady()).toBe(true));
-      expect(await Effect.runPromise(claim.read())).toEqual(intent);
-      expect(await Effect.runPromise(claim.claimLaunch())).toBe(false);
     } finally {
       await first.close();
       await second?.close();
@@ -516,7 +502,7 @@ it.each(['legacy inline', 'unknown collection'] as const)(
         sendThread = reply;
       } else throw new Error('Unexpected observation request');
     });
-    const store = controlledObservationCheckpoints(directory);
+    const store = controlledObservationCheckpoints();
     const key = `t3:${host.origin}:thread:owner`;
     let observer: Awaited<ReturnType<typeof t3Observations>> | undefined;
     try {

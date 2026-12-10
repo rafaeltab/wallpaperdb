@@ -6,10 +6,11 @@ import promiseTimers from 'node:timers/promises';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/index.js';
-import { controlledObservationCheckpoints } from './helpers/checkpoints.js';
-
-import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  controlledObservationCheckpoints,
+  drivenAdapterIntegrationTests,
+  websocketProtocol,
+} from '@wallpaperdb/factory-test-fixtures';
 
 it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
   'confirms managed inactivity in the background when shell updates are suppressed: %s',
@@ -113,7 +114,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
     });
     const observer = await t3Observations({
       origin: host.origin,
-      checkpoints: controlledObservationCheckpoints(directory),
+      checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
     });

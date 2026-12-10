@@ -5,10 +5,11 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/index.js';
-import { controlledObservationCheckpoints } from './helpers/checkpoints.js';
-
-import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  controlledObservationCheckpoints,
+  drivenAdapterIntegrationTests,
+  websocketProtocol,
+} from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'replaces a rejected observer credential and synchronizes without losing retained facts',
@@ -42,7 +43,7 @@ it(
     });
     const replacements: boolean[] = [];
     let accepted = false;
-    const checkpoints = controlledObservationCheckpoints(directory);
+    const checkpoints = controlledObservationCheckpoints();
     await Effect.runPromise(
       checkpoints.publish('unrelated-retained-fact', 0, { sequence: 5, value: 'preserved' })
     );

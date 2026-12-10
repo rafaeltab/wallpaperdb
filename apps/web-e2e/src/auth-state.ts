@@ -96,10 +96,15 @@ export async function ensureAuthPersonaBypassesClientTrust(
     );
   }
 
-  const rawUsers: unknown = await usersResponse.json();
-  const users = Array.isArray(rawUsers)
-    ? rawUsers.filter(isClerkUserRecord)
-    : [];
+  const users: unknown = await usersResponse.json();
+  if (!Array.isArray(users) || !users.every(isClerkUserRecord)) {
+    throw new Error(
+      formatAuthSetupFailure(
+        persona,
+        "Clerk users response has an unexpected shape.",
+      ),
+    );
+  }
   const user = users.find((candidate) =>
     candidate.email_addresses?.some(
       (address) => address.email_address === email,
@@ -144,8 +149,8 @@ interface ClerkEmailAddress {
 
 interface ClerkUserRecord {
   id: string;
-  email_addresses?: ClerkEmailAddress[];
-  bypass_client_trust?: boolean;
+  email_addresses?: ClerkEmailAddress[] | null;
+  bypass_client_trust?: boolean | null;
 }
 
 function isClerkEmailAddress(value: unknown): value is ClerkEmailAddress {
@@ -168,7 +173,7 @@ function isClerkUserRecord(value: unknown): value is ClerkUserRecord {
   }
   if (
     "email_addresses" in value &&
-    value.email_addresses !== undefined &&
+    value.email_addresses != null &&
     (!Array.isArray(value.email_addresses) ||
       !value.email_addresses.every(isClerkEmailAddress))
   ) {
@@ -176,7 +181,7 @@ function isClerkUserRecord(value: unknown): value is ClerkUserRecord {
   }
   if (
     "bypass_client_trust" in value &&
-    value.bypass_client_trust !== undefined &&
+    value.bypass_client_trust != null &&
     typeof value.bypass_client_trust !== "boolean"
   ) {
     return false;

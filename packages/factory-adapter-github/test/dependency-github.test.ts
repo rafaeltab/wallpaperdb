@@ -34,7 +34,7 @@ function fixture() {
     [757, []],
   ]);
   const adapter = githubIssues(
-    { project: '/unused', base: intent.base, prerequisites: [] },
+    { project: '/unused', base: intent.base },
     async (args) => {
       if (args[0] === 'api' && args[1] === 'graphql')
         return {

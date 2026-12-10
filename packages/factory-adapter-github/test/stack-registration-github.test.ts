@@ -81,7 +81,7 @@ async function withPublication(
         },
       },
     });
-    const adapter = githubIssues({ project: host.repository, base: host.base, prerequisites: [] });
+    const adapter = githubIssues({ project: host.repository, base: host.base });
     const registerStack = adapter.registerStack;
     if (!registerStack) throw new Error('GitHub stack registration is unavailable');
     const publication = {

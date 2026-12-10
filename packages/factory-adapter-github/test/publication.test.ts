@@ -28,7 +28,6 @@ it(
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       ignoredCiChecks: Effect.sync(() => ignoredCiChecks),
     });
     const checks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map((name) => ({
@@ -197,7 +196,6 @@ it.each([undefined, 'comparison', 'landing'] as const)(
       {
         project: '/unused',
         base: head,
-        prerequisites: [],
         ciRevision: Effect.sync(() => {
           const revision = 10 + commands.length;
           revisions.push(revision);
@@ -300,7 +298,6 @@ async function publicationScenario() {
   const adapter = githubIssues({
     project: host.repository,
     base: host.base,
-    prerequisites: [],
     read,
   });
   const pr = {
@@ -458,7 +455,6 @@ it(
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       ignoredCiChecks: Effect.sync(() => ignored),
       read: async (args, signal) => {
         const result = await read(args, signal);
@@ -537,7 +533,6 @@ it.each([
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       ignoredCiChecks: Effect.sync(() => ignored),
       read: async (args, signal) => {
         if (args[1]?.includes('/actions/runs/123/jobs')) {
@@ -586,7 +581,6 @@ it(
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       read: (args, signal) => {
         if (detailsUnavailable && args[1]?.includes('/actions/runs/123/jobs'))
           return Promise.reject(new Error('HTTP 404'));
@@ -649,7 +643,6 @@ it(
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       read,
       ignoredCiChecks: Effect.sync(() => {
         const current = ignored;
@@ -716,7 +709,6 @@ it(
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       read: (args, signal) =>
         args[0] === 'pr' && args[1] === 'view' && args[2] === '999'
           ? Promise.resolve(current)
@@ -755,7 +747,6 @@ it(
         project: host.repository,
         base: host.base,
         prBase: 'main',
-        prerequisites: [],
       });
       const intent: Intent = {
         id: 'fork',
@@ -971,7 +962,6 @@ it.each(['main', 'factory/parent'])(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         read: host.readGitHub,
         managedRebases: Effect.succeed([
           {
@@ -1034,7 +1024,6 @@ it(
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       read,
       managedRebases: Effect.succeed(rebases),
     });

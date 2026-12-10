@@ -97,7 +97,6 @@ it(
     const issues = githubIssues({
       project: f.host.repository,
       base: f.host.base,
-      prerequisites: [],
     });
     const worker = ManagedRuntime.make(
       JobLive.pipe(
@@ -225,7 +224,6 @@ it.each([
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
     } finally {
@@ -243,7 +241,6 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       await f.host.save({ ...f.observation, landedPrerequisites: {} });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
@@ -277,7 +274,7 @@ it(
         'operator pin'
       );
       const pin = f.git('-C', f.host.repository, 'rev-parse', 'HEAD');
-      const issues = githubIssues({ project: f.host.repository, base: pin, prerequisites: [] });
+      const issues = githubIssues({ project: f.host.repository, base: pin });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
       expect(f.git('-C', f.host.repository, 'rev-parse', 'HEAD')).toBe(pin);
       expect(await readFile(join(f.host.repository, 'operator.txt'), 'utf8')).toBe(
@@ -317,7 +314,6 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
     } finally {
@@ -377,7 +373,7 @@ it.each([true, false])(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [{ issue: 574, pr: 592, commit: b }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 574, pr: 592, commit: b }]),
       });
       const result = await Effect.runPromise(issues.inspect(575));
       expect(result.blockersReady).toBe(containsA);
@@ -410,7 +406,6 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       await expect(Effect.runPromise(issues.inspect(574))).rejects.toMatchObject({
         _tag: 'Unavailable',
@@ -455,7 +450,6 @@ it(
         project: f.host.repository,
         base: pin,
         prBase: 'operator/base',
-        prerequisites: [],
       });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({
         blockersReady: true,
@@ -483,7 +477,6 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({
         blockersReady: true,
@@ -518,7 +511,7 @@ async function reservedRuntime(
   f: Awaited<ReturnType<typeof fixture>>,
   afterReservation?: () => Promise<void>
 ) {
-  const issues = githubIssues({ project: f.host.repository, base: f.host.base, prerequisites: [] });
+  const issues = githubIssues({ project: f.host.repository, base: f.host.base });
   const persisted = fileScheduleStore(join(f.host.directory, 'reserved-schedule'));
   let observedReservation = false;
   const store: ScheduleStore = {
@@ -699,7 +692,6 @@ it.each([
       const initial = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       await Effect.runPromise(initial.inspect(574));
       const tip = await advanceDefault(f);
@@ -733,7 +725,6 @@ it.each([
       const issues = githubIssues({
         project: f.host.repository,
         base: kind === 'operator-pin' ? tip : f.host.base,
-        prerequisites: [],
       });
       const result = issues.inspect(574, {
         base: candidate,
@@ -767,7 +758,7 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [{ issue: 573, pr: 591, commit: f.landed }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: f.landed }]),
       });
       for (const state of ['SUCCESS', 'FAILURE', 'changed-head']) {
         await f.host.save({
@@ -796,7 +787,6 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       const selection = {
         includeCodeFromIssues: [],
@@ -837,7 +827,6 @@ it.each([
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       const result = await Effect.runPromise(
         issues.inspect(574, {
@@ -919,7 +908,6 @@ it(
       const issues = githubIssues({
         project: f.host.repository,
         base: f.host.base,
-        prerequisites: [],
       });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({
         prerequisite: { base: f.landed, prBase: 'main' },

@@ -119,7 +119,6 @@ it(
           {
             project: host.repository,
             base: host.base,
-            prerequisites: [],
             synced: syncedEvidence({ project: host.repository }),
           },
           job
@@ -194,7 +193,7 @@ it(
         await expect(
           Effect.runPromise(
             githubPlanning(
-              { project: host.repository, base: host.base, prerequisites: [] },
+              { project: host.repository, base: host.base },
               job
             ).read()
           )

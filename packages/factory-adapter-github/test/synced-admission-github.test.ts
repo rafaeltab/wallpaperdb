@@ -298,7 +298,6 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: () => Effect.succeed(evidence),
       });
       const check = async () => {
@@ -380,7 +379,6 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: () => Effect.succeed(evidence),
       });
       // A planner action inspects with its included code named, as its launch path does.
@@ -484,7 +482,6 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: () => Effect.succeed(evidence),
         read: () => Promise.reject(new Error('GitHub is unreachable')),
       });
@@ -576,7 +573,6 @@ it.each([
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: () => Effect.succeed(evidence),
         read: () => Promise.resolve({ data: { repository: answered } }),
       });
@@ -601,7 +597,6 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: () => Effect.succeed(evidence),
         read: () =>
           Promise.resolve({
@@ -743,7 +738,6 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: syncedEvidence({
           project: host.repository,
           published: Effect.succeed([{ issue: 2, pr: 20, commit: head }]),
@@ -792,7 +786,6 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [],
         synced: syncedEvidence({ project: host.repository }),
       });
 

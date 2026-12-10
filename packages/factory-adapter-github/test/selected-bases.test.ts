@@ -30,7 +30,6 @@ it(
         project: host.repository,
         base: 'f'.repeat(40),
         prBase: 'historical/pin',
-        prerequisites: [],
         read: host.readGitHub,
       });
       expect(
@@ -76,10 +75,11 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [
-          { issue: 573, pr: 591, commit: first },
-          { issue: 574, pr: 592, commit: second },
-        ],
+        readyPrerequisites: () =>
+          Effect.succeed([
+            { issue: 573, pr: 591, commit: first },
+            { issue: 574, pr: 592, commit: second },
+          ]),
         read: host.readGitHub,
       });
       const includeCodeFromIssues = [573, 574];
@@ -123,10 +123,11 @@ it(
       );
       const included = git('rev-parse', 'HEAD');
       await host.save({ prerequisiteHeads: { 591: included } });
+      const published = [{ issue: 573, pr: 591, commit: included }];
       const configuration = {
         project: host.repository,
         base: 'f'.repeat(40),
-        prerequisites: [{ issue: 573, pr: 591, commit: included }],
+        readyPrerequisites: () => Effect.succeed(published),
         read: host.readGitHub,
       };
       const issues = githubIssues(configuration);
@@ -142,7 +143,8 @@ it(
       ).toMatchObject({ blockersReady: false });
       const ambiguous = githubIssues({
         ...configuration,
-        prerequisites: [...configuration.prerequisites, { issue: 573, pr: 592, commit: included }],
+        readyPrerequisites: () =>
+          Effect.succeed([...published, { issue: 573, pr: 592, commit: included }]),
       });
       expect(
         await Effect.runPromise(ambiguous.inspect(580, { includeCodeFromIssues: [573] }))
@@ -182,7 +184,7 @@ it(
       const issues = githubIssues({
         project: consumer,
         base: host.base,
-        prerequisites: [{ issue: 573, pr: 591, commit: included }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: included }]),
         read: host.readGitHub,
       });
       expect(
@@ -245,7 +247,7 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
       const configuration = {
         project: host.repository,
         base: host.base,
-        prerequisites: [{ issue: 573, pr: 591, commit: previousHead }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: previousHead }]),
         ignoredCiChecks: Effect.sync(() => ignored),
         managedRebases: Effect.succeed([clean]),
         read: (args: string[]) =>
@@ -327,7 +329,7 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
       const twoRebases = {
         ...configuration,
         managedRebases: Effect.succeed([{ ...simple, head: intervening }, replay]),
-        prerequisites: [intermediateAssertion],
+        readyPrerequisites: () => Effect.succeed([intermediateAssertion]),
       };
       expect(await read(twoRebases)).toMatchObject({
         blockersReady: true,

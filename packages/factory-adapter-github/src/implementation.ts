@@ -33,8 +33,8 @@ const issueSchema = z.object({
   title: z.string().optional(),
   labels: z.array(z.object({ name: z.string() })),
 });
-/** Verified prerequisites are operator assertions of acceptance/review/CI readiness
- * at a pinned commit. Live PR head and ancestry are checked before using them. */
+/** Open prerequisites come only from the factory's own record of the pull requests it
+ * published. Live PR head and ancestry are checked before using them. */
 export function githubIssues(
   config: {
     project: string;
@@ -47,7 +47,6 @@ export function githubIssues(
     recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
     selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     prBase?: string;
-    prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
     readyPrerequisites?: (
       issues?: readonly number[],
@@ -152,10 +151,9 @@ export function githubIssues(
     // Only the factory's own record can satisfy an open prerequisite of new work.
     if (synced)
       return synced.published.filter((item) => !selected || selected.includes(item.issue));
-    const dynamic = config.readyPrerequisites
+    return config.readyPrerequisites
       ? await runInContext(config.readyPrerequisites(selected), signal)
       : [];
-    return [...dynamic, ...config.prerequisites];
   }
   async function verifiedReadiness(
     numbers: readonly number[],
@@ -321,7 +319,7 @@ export function githubIssues(
       if (await blockerOpen(blocker, signal, synced)) return omittedPrerequisiteBlock(explicit);
     if (!omitted.length) return undefined;
     const landing = await prerequisiteReadiness(
-      synced ? { ...config, prerequisites: [], syncedEvidence: synced } : config,
+      { ...config, prerequisites: [], syncedEvidence: synced },
       omitted,
       gh,
       signal,

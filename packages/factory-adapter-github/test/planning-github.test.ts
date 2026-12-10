@@ -67,7 +67,6 @@ it(
         {
           project: host.repository,
           base: host.base,
-          prerequisites: [],
           synced: syncedEvidence({ project: host.repository }),
         },
         {
@@ -209,7 +208,7 @@ async function observePrerequisite({
       {
         project: host.repository,
         base: head,
-        prerequisites: [{ issue: 573, pr: 591, commit: assertedHead }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: assertedHead }]),
         ciEvidence: Effect.sync(snapshot),
         ciRevision: Effect.sync(() => revision),
         managedRebases: Effect.succeed([
@@ -402,10 +401,11 @@ it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as con
         {
           project: host.repository,
           base: head,
-          prerequisites: [
-            { issue: 573, pr: 591, commit: head },
-            { issue: 574, pr: 592, commit: tip },
-          ],
+          readyPrerequisites: () =>
+            Effect.succeed([
+              { issue: 573, pr: 591, commit: head },
+              { issue: 574, pr: 592, commit: tip },
+            ]),
           ciEvidence: Effect.sync(() => {
             const duringAncestry = existsSync(marker);
             const failedNow = failed || (duringAncestry && change === 'ancestry');
@@ -516,7 +516,6 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       {
         project: '/unused',
         base: onto,
-        prerequisites: [],
         ignoredCiChecks: Effect.succeed([failed[0]]),
         ciEvidence: Effect.sync(() => ({ ignored, failures, repairComparisons })),
         ciRevision: Effect.sync(() => revision),
@@ -788,7 +787,6 @@ it(
         {
           project: host.repository,
           base: commit,
-          prerequisites: [],
           managedRebases: Effect.succeed(managedRebases),
           read: host.readGitHub,
           synced: syncedEvidence({
@@ -827,7 +825,6 @@ it(
     const config: Parameters<typeof githubIssues>[0] = {
       project: host.repository,
       base: host.base,
-      prerequisites: [],
       readyPrerequisites: (included) =>
         included?.length === 0
           ? Effect.succeed([])
@@ -947,7 +944,6 @@ it(
           {
             project: host.repository,
             base: host.base,
-            prerequisites: [],
             synced: syncedEvidence({ project: host.repository }),
           },
           {

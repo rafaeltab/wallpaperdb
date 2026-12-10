@@ -64,7 +64,7 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        prerequisites: [{ issue: 573, pr: 591, commit: a }],
+        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: a }]),
       });
       const schedule = fileScheduleStore(join(host.directory, 'schedule'));
       const jobs = new Map<number, Job>();
@@ -224,7 +224,7 @@ it(
         console.log(
           JSON.stringify({
             provenance:
-              'Production scheduler, jobs, storage and GitHub/T3 adapters; isolated real Git/worktrees; controlled external protocols and deterministic planner. A acceptance/review is an operator assertion, not a live model publication.',
+              'Production scheduler, jobs, storage and GitHub/T3 adapters; isolated real Git/worktrees; controlled external protocols and deterministic planner. A is supplied as a factory-published prerequisite, not a live model publication.',
             comparisons,
           })
         );

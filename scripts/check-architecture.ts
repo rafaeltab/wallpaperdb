@@ -260,79 +260,59 @@ function matchesClassHeritage(
 	);
 }
 
-function isServiceKeyExpression(
-	expression: import("typescript").Expression | undefined,
-): boolean {
-	if (!expression) return false;
-	const unwrapped = unwrapExpression(expression);
-	if (ts.isClassExpression(unwrapped)) {
-		return matchesClassHeritage(unwrapped.heritageClauses, (expr) =>
-			matchesDirectFactoryHead(expr, "Context", [
-				"Service",
-				"GenericTag",
-				"Tag",
-			]),
-		);
-	}
-	return matchesDirectFactoryHead(unwrapped, "Context", [
+function isServiceKeyFactory(expression: import("typescript").Expression) {
+	return matchesDirectFactoryHead(expression, "Context", [
 		"Service",
 		"GenericTag",
 		"Tag",
 	]);
 }
 
-function isTaggedErrorExpression(
+function isTaggedErrorFactory(expression: import("typescript").Expression) {
+	return (
+		matchesDirectFactoryHead(expression, "Data", ["TaggedError"]) ||
+		matchesDirectFactoryHead(expression, "Schema", ["TaggedError"])
+	);
+}
+
+function matchesContractExpression(
 	expression: import("typescript").Expression | undefined,
+	factoryPredicate: (expr: import("typescript").Expression) => boolean,
 ): boolean {
 	if (!expression) return false;
 	const unwrapped = unwrapExpression(expression);
 	if (ts.isClassExpression(unwrapped)) {
-		return matchesClassHeritage(
-			unwrapped.heritageClauses,
-			(expr) =>
-				matchesDirectFactoryHead(expr, "Data", ["TaggedError"]) ||
-				matchesDirectFactoryHead(expr, "Schema", ["TaggedError"]),
+		return matchesClassHeritage(unwrapped.heritageClauses, factoryPredicate);
+	}
+	return factoryPredicate(unwrapped);
+}
+
+function matchesContractStatement(
+	statement: import("typescript").Statement,
+	factoryPredicate: (expr: import("typescript").Expression) => boolean,
+): boolean {
+	if (ts.isClassDeclaration(statement)) {
+		return matchesClassHeritage(statement.heritageClauses, factoryPredicate);
+	}
+	if (ts.isVariableStatement(statement)) {
+		return statement.declarationList.declarations.some((declaration) =>
+			matchesContractExpression(declaration.initializer, factoryPredicate),
 		);
 	}
+	return false;
+}
+
+function isServiceKeyOrTaggedErrorExpression(
+	expression: import("typescript").Expression | undefined,
+) {
 	return (
-		matchesDirectFactoryHead(unwrapped, "Data", ["TaggedError"]) ||
-		matchesDirectFactoryHead(unwrapped, "Schema", ["TaggedError"])
+		matchesContractExpression(expression, isServiceKeyFactory) ||
+		matchesContractExpression(expression, isTaggedErrorFactory)
 	);
 }
 
 function isServiceKeyStatement(statement: import("typescript").Statement) {
-	if (ts.isClassDeclaration(statement)) {
-		return matchesClassHeritage(statement.heritageClauses, (expr) =>
-			matchesDirectFactoryHead(expr, "Context", [
-				"Service",
-				"GenericTag",
-				"Tag",
-			]),
-		);
-	}
-	if (ts.isVariableStatement(statement)) {
-		return statement.declarationList.declarations.some((declaration) =>
-			isServiceKeyExpression(declaration.initializer),
-		);
-	}
-	return false;
-}
-
-function isTaggedErrorStatement(statement: import("typescript").Statement) {
-	if (ts.isClassDeclaration(statement)) {
-		return matchesClassHeritage(
-			statement.heritageClauses,
-			(expr) =>
-				matchesDirectFactoryHead(expr, "Data", ["TaggedError"]) ||
-				matchesDirectFactoryHead(expr, "Schema", ["TaggedError"]),
-		);
-	}
-	if (ts.isVariableStatement(statement)) {
-		return statement.declarationList.declarations.some((declaration) =>
-			isTaggedErrorExpression(declaration.initializer),
-		);
-	}
-	return false;
+	return matchesContractStatement(statement, isServiceKeyFactory);
 }
 
 function isContractStatement(statement: import("typescript").Statement) {
@@ -343,7 +323,31 @@ function isContractStatement(statement: import("typescript").Statement) {
 	) {
 		return true;
 	}
-	return isServiceKeyStatement(statement) || isTaggedErrorStatement(statement);
+	return (
+		matchesContractStatement(statement, isServiceKeyFactory) ||
+		matchesContractStatement(statement, isTaggedErrorFactory)
+	);
+}
+
+function declaredServiceKeyNames(statement: import("typescript").Statement) {
+	const names: string[] = [];
+	if (
+		ts.isClassDeclaration(statement) &&
+		statement.name &&
+		matchesClassHeritage(statement.heritageClauses, isServiceKeyFactory)
+	) {
+		names.push(statement.name.text);
+	} else if (ts.isVariableStatement(statement)) {
+		for (const declaration of statement.declarationList.declarations) {
+			if (
+				ts.isIdentifier(declaration.name) &&
+				matchesContractExpression(declaration.initializer, isServiceKeyFactory)
+			) {
+				names.push(declaration.name.text);
+			}
+		}
+	}
+	return names;
 }
 
 function resolveLocalModule(specifier: string, fromFile: string) {
@@ -376,20 +380,19 @@ function isExportedContractSymbol(
 		}
 		if (
 			ts.isClassDeclaration(statement) &&
-			statement.name?.text === symbolName
+			statement.name?.text === symbolName &&
+			isContractStatement(statement)
 		) {
-			return isContractStatement(statement);
+			return true;
 		}
 		if (ts.isVariableStatement(statement)) {
 			for (const declaration of statement.declarationList.declarations) {
 				if (
 					ts.isIdentifier(declaration.name) &&
-					declaration.name.text === symbolName
+					declaration.name.text === symbolName &&
+					isServiceKeyOrTaggedErrorExpression(declaration.initializer)
 				) {
-					return (
-						isServiceKeyExpression(declaration.initializer) ||
-						isTaggedErrorExpression(declaration.initializer)
-					);
+					return true;
 				}
 			}
 		}
@@ -410,12 +413,16 @@ function isExportedContractSymbol(
 			);
 			if (resolved && capability(resolved) === capabilityName) {
 				const originalName = (match.propertyName ?? match.name).text;
-				return isExportedContractSymbol(
-					resolved,
-					originalName,
-					capabilityName,
-					visited,
-				);
+				if (
+					isExportedContractSymbol(
+						resolved,
+						originalName,
+						capabilityName,
+						visited,
+					)
+				) {
+					return true;
+				}
 			}
 		}
 		if (ts.isExportDeclaration(statement)) {
@@ -434,21 +441,28 @@ function isExportedContractSymbol(
 						statement.moduleSpecifier.text,
 						filename,
 					);
-					if (resolved && capability(resolved) === capabilityName) {
-						return isExportedContractSymbol(
+					if (
+						resolved &&
+						capability(resolved) === capabilityName &&
+						isExportedContractSymbol(
 							resolved,
 							originalName,
 							capabilityName,
 							visited,
-						);
+						)
+					) {
+						return true;
 					}
-				} else {
-					return isExportedContractSymbol(
+				} else if (
+					originalName !== symbolName &&
+					isExportedContractSymbol(
 						filename,
 						originalName,
 						capabilityName,
 						visited,
-					);
+					)
+				) {
+					return true;
 				}
 			} else if (
 				!statement.exportClause &&
@@ -500,12 +514,7 @@ for (const filename of [
 	for (const { specifier, node } of importPaths(source)) {
 		const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
 		const location = `${path.relative(repo, filename)}:${line}`;
-		const resolved = ts.resolveModuleName(
-			specifier,
-			filename,
-			{ moduleResolution: ts.ModuleResolutionKind.Bundler },
-			ts.sys,
-		).resolvedModule?.resolvedFileName;
+		const resolved = resolveLocalModule(specifier, filename);
 		if (specifier === "tsyringe" || specifier === "reflect-metadata")
 			errors.push(
 				`${location}: ${applicationName} uses Effect service layers; remove ${specifier}`,
@@ -567,11 +576,11 @@ for (const filename of [
 				node.exportClause && ts.isNamedExports(node.exportClause)
 					? node.exportClause.elements
 					: [];
-			if (exports.length === 0) {
-				errors.push(
-					`${location}: capability entry point must use explicit named exports`,
-				);
-			} else if (target === owner && !isContractModule(owner, resolved)) {
+			if (
+				exports.length > 0 &&
+				target === owner &&
+				!isContractModule(owner, resolved)
+			) {
 				const relFromCap = capabilityRelativePath(owner, resolved);
 				for (const element of exports) {
 					const exportedName = element.name.text;
@@ -599,6 +608,14 @@ for (const filename of [
 					errors.push(
 						`${path.relative(repo, filename)}:${line}: capability entry point must use direct named re-exports (export { ... } from '...')`,
 					);
+				} else if (
+					!statement.exportClause ||
+					!ts.isNamedExports(statement.exportClause) ||
+					statement.exportClause.elements.length === 0
+				) {
+					errors.push(
+						`${path.relative(repo, filename)}:${line}: capability entry point must use explicit named exports`,
+					);
 				}
 				continue;
 			}
@@ -620,14 +637,40 @@ for (const filename of [
 		}
 	} else if (owner && !isContractModule(owner, filename)) {
 		const relFromCap = capabilityRelativePath(owner, filename);
+		const localServiceKeys = new Set<string>();
 		for (const statement of source.statements) {
-			if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) continue;
-			if (isServiceKeyStatement(statement)) {
-				const line =
-					source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
-				errors.push(
-					`${path.relative(repo, filename)}:${line}: capability service key must reside in contract.ts rather than ${relFromCap}`,
-				);
+			if (hasModifier(statement, ts.SyntaxKind.ExportKeyword)) {
+				if (isServiceKeyStatement(statement)) {
+					const line =
+						source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
+					errors.push(
+						`${path.relative(repo, filename)}:${line}: capability service key must reside in contract.ts rather than ${relFromCap}`,
+					);
+				}
+			} else {
+				for (const name of declaredServiceKeyNames(statement)) {
+					localServiceKeys.add(name);
+				}
+			}
+		}
+		for (const statement of source.statements) {
+			if (
+				!ts.isExportDeclaration(statement) ||
+				statement.moduleSpecifier ||
+				!statement.exportClause ||
+				!ts.isNamedExports(statement.exportClause)
+			) {
+				continue;
+			}
+			for (const element of statement.exportClause.elements) {
+				const originalName = (element.propertyName ?? element.name).text;
+				if (localServiceKeys.has(originalName)) {
+					const line =
+						source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
+					errors.push(
+						`${path.relative(repo, filename)}:${line}: capability service key must reside in contract.ts rather than ${relFromCap}`,
+					);
+				}
 			}
 		}
 	}

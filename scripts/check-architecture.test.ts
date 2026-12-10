@@ -420,7 +420,7 @@ test(
 );
 
 test(
-	"architecture workspace check rejects misconfigured quality.config.json including invalid sharedAdapterModules paths",
+	"architecture workspace check rejects misconfigured quality.config.json fields",
 	serviceCompositionTests,
 	(t) => {
 		const project = fixture(t);
@@ -435,18 +435,48 @@ test(
 		);
 		project.write(
 			"apps/example/quality.config.json",
-			JSON.stringify({
-				capabilities: ["jobs"],
-				sharedAdapterModules: ["adapters/..", "adapters/.", "capabilities/x"],
-			}),
+			JSON.stringify({ capabilities: ["jobs"] }),
 		);
 		const rejected = runWorkspaceCheck(project.root);
 		expect(rejected.status).toBe(1);
 		expect(rejected.stderr).toMatch(/example.*capabilities/);
 		expect(rejected.stderr).toMatch(/example.*publicModules/);
-		expect(rejected.stderr).toMatch(/example.*sharedAdapterModules/);
 	},
 );
+
+for (const invalidPath of [
+	"adapters/..",
+	"adapters/.",
+	"adapters/nested/path",
+	"capabilities/x",
+]) {
+	test(
+		`architecture workspace check rejects invalid sharedAdapterModules entry ${invalidPath}`,
+		serviceCompositionTests,
+		(t) => {
+			const project = fixture(t);
+			project.write(
+				"apps/example/package.json",
+				JSON.stringify({
+					name: "@wallpaperdb/example",
+					scripts: {
+						"lint:architecture": "wallpaperdb-check-architecture apps/example",
+					},
+				}),
+			);
+			project.write(
+				"apps/example/quality.config.json",
+				JSON.stringify({
+					publicModules: [],
+					sharedAdapterModules: [invalidPath],
+				}),
+			);
+			const rejected = runWorkspaceCheck(project.root);
+			expect(rejected.status).toBe(1);
+			expect(rejected.stderr).toMatch(/example.*sharedAdapterModules/);
+		},
+	);
+}
 
 test(
 	"architecture workspace check rejects non-Dockerfile app with quality.config.json missing lint:architecture",
@@ -745,7 +775,7 @@ test(
 );
 
 test(
-	"architecture rejects shared adapter modules importing regular driven adapters and validates sharedAdapterModules config",
+	"architecture rejects shared adapter modules importing regular driven adapters",
 	serviceCompositionTests,
 	(t) => {
 		const project = adapterIsolationFixture(t);
@@ -758,11 +788,14 @@ test(
 		expect(reverseSharedImport.stderr).toMatch(
 			/adapters\/database\/index\.ts:1:.*driven adapter adapters\/database must not import adapters\/billing directly/,
 		);
+	},
+);
 
-		project.source(
-			"adapters/database/index.ts",
-			"export const queryDb = () => 'ok';\n",
-		);
+test(
+	"architecture rejects sharedAdapterModules entries missing their index.ts entry point",
+	serviceCompositionTests,
+	(t) => {
+		const project = adapterIsolationFixture(t);
 		project.write(
 			"apps/example/quality.config.json",
 			JSON.stringify({
@@ -779,19 +812,29 @@ test(
 		expect(missingShared.stderr).toMatch(
 			/shared adapter module adapters\/missing requires src\/adapters\/missing\/index\.ts/,
 		);
-
-		project.write(
-			"apps/example/quality.config.json",
-			JSON.stringify({
-				publicModules: ["adapters/database"],
-				sharedAdapterModules: ["adapters/.."],
-			}),
-		);
-		const traversalShared = project.run();
-		expect(traversalShared.status).toBe(1);
-		expect(traversalShared.stderr).toMatch(/sharedAdapterModules/);
 	},
 );
+
+for (const invalidPath of ["adapters/..", "adapters/."]) {
+	test(
+		`architecture rejects path-traversal sharedAdapterModules entry ${invalidPath}`,
+		serviceCompositionTests,
+		(t) => {
+			const project = adapterIsolationFixture(t);
+			project.source("index.ts", "export const root = true;\n");
+			project.write(
+				"apps/example/quality.config.json",
+				JSON.stringify({
+					publicModules: ["adapters/database"],
+					sharedAdapterModules: [invalidPath],
+				}),
+			);
+			const rejected = project.run();
+			expect(rejected.status).toBe(1);
+			expect(rejected.stderr).toMatch(/sharedAdapterModules/);
+		},
+	);
+}
 
 test(
 	"architecture accepts deliberate named re-exports and rejects wildcard exports",
@@ -881,7 +924,7 @@ test(
 );
 
 test(
-	"architecture rejects inline contract declarations, type wildcards, and split import/export indirection in capability index.ts",
+	"architecture rejects inline contract declarations in capability index.ts",
 	serviceCompositionTests,
 	(t) => {
 		const inlineProject = contractPlacementFixture(t);
@@ -905,7 +948,13 @@ test(
 		expect(inlineDeclared.stderr).toMatch(
 			/capabilities\/catalogue\/index\.ts:4:.*contract\.ts/,
 		);
+	},
+);
 
+test(
+	"architecture rejects type wildcard exports in capability index.ts",
+	serviceCompositionTests,
+	(t) => {
 		const wildcardProject = contractPlacementFixture(t);
 		wildcardProject.source(
 			"capabilities/catalogue/index.ts",
@@ -916,7 +965,13 @@ test(
 		expect(wildcardType.stderr).toMatch(
 			/capability entry point must use explicit named exports/,
 		);
+	},
+);
 
+test(
+	"architecture rejects split import and specifier-less export indirection in capability index.ts",
+	serviceCompositionTests,
+	(t) => {
 		const splitProject = contractPlacementFixture(t);
 		splitProject.source(
 			"capabilities/catalogue/implementation.ts",
@@ -945,7 +1000,7 @@ test(
 );
 
 test(
-	"architecture rejects misplaced public contracts in implementation files including aliased and wildcard re-exports",
+	"architecture rejects misplaced public contracts in implementation files including merged, hoisted, aliased, and wildcard exports",
 	serviceCompositionTests,
 	(t) => {
 		const project = contractPlacementFixture(t);
@@ -964,6 +1019,10 @@ test(
 				"export type MisplacedQuery = string;",
 				"export const MisplacedKey = Context.Service<MisplacedPort>('wallpaperdb.example.Misplaced');",
 				"export class MisplacedError extends Data.TaggedError('MisplacedError')<{}> {}",
+				"export const MergedFilter = { defaultLimit: 10 };",
+				"export type MergedFilter = { readonly defaultLimit: number };",
+				"export { HoistedError };",
+				"class HoistedError extends Data.TaggedError('HoistedError')<{}> {}",
 				"class HiddenError extends Data.TaggedError('HiddenError')<{}> {}",
 				"export { HiddenError as AliasedError };",
 				"export * from './errors.js';",
@@ -972,7 +1031,7 @@ test(
 		project.source(
 			"capabilities/catalogue/index.ts",
 			[
-				"export { MisplacedKey, MisplacedError, AliasedError, StarError, type MisplacedPort } from './implementation.js';",
+				"export { MisplacedKey, MisplacedError, MergedFilter, HoistedError, AliasedError, StarError, type MisplacedPort } from './implementation.js';",
 				"export type { MisplacedQuery } from './implementation.js';",
 			].join("\n"),
 		);
@@ -980,6 +1039,8 @@ test(
 		expect(misplaced.status).toBe(1);
 		expect(misplaced.stderr).toMatch(/MisplacedKey.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/MisplacedError.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/MergedFilter.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/HoistedError.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/AliasedError.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/StarError.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/MisplacedPort.*contract\.ts/);
@@ -988,7 +1049,7 @@ test(
 );
 
 test(
-	"architecture rejects standalone exported service keys in implementation files, contract imports of implementation files, and missing contract.ts",
+	"architecture rejects standalone exported service keys in implementation files including specifier-less exports",
 	serviceCompositionTests,
 	(t) => {
 		const standaloneKeyProject = contractPlacementFixture(t);
@@ -996,7 +1057,9 @@ test(
 			"capabilities/catalogue/implementation.ts",
 			[
 				"import { Context } from 'effect';",
-				"export const HiddenService = Context.Service<{ readonly ok: boolean }>('wallpaperdb.example.Hidden');",
+				"export const InlineHiddenService = Context.Service<{ readonly ok: boolean }>('wallpaperdb.example.InlineHidden');",
+				"const DeferredHiddenService = Context.Service<{ readonly ok: boolean }>('wallpaperdb.example.DeferredHidden');",
+				"export { DeferredHiddenService };",
 				"export function normalizeQuery(text: string) { return text.trim(); }",
 			].join("\n"),
 		);
@@ -1009,7 +1072,16 @@ test(
 		expect(standaloneKey.stderr).toMatch(
 			/capabilities\/catalogue\/implementation\.ts:2: capability service key must reside in contract\.ts rather than implementation\.ts/,
 		);
+		expect(standaloneKey.stderr).toMatch(
+			/capabilities\/catalogue\/implementation\.ts:4: capability service key must reside in contract\.ts rather than implementation\.ts/,
+		);
+	},
+);
 
+test(
+	"architecture rejects capability contract modules importing implementation files",
+	serviceCompositionTests,
+	(t) => {
 		const leakedProject = contractPlacementFixture(t);
 		leakedProject.source(
 			"capabilities/catalogue/implementation.ts",
@@ -1028,7 +1100,13 @@ test(
 		expect(leaked.stderr).toMatch(
 			/capabilities\/catalogue\/contract\.ts:1:.*contract module must not depend on implementation/,
 		);
+	},
+);
 
+test(
+	"architecture requires a contract.ts module for every capability directory",
+	serviceCompositionTests,
+	(t) => {
 		const missingProject = contractPlacementFixture(t);
 		fs.rmSync(
 			path.join(

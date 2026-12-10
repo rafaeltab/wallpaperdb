@@ -79,14 +79,9 @@ function sourceBase() {
 }
 
 function displayedSize(sourceMeta: Metadata) {
-  const swap =
-    sourceMeta.orientation !== undefined &&
-    sourceMeta.orientation >= 5 &&
-    sourceMeta.orientation <= 8;
-  return {
-    width: swap ? (sourceMeta.height ?? 0) : (sourceMeta.width ?? 0),
-    height: swap ? (sourceMeta.width ?? 0) : (sourceMeta.height ?? 0),
-  };
+  const w = Number(sourceMeta.width);
+  const h = Number(sourceMeta.height);
+  return Number(sourceMeta.orientation) >= 5 ? { width: h, height: w } : { width: w, height: h };
 }
 
 function resizedContent(sourceMeta: Metadata) {

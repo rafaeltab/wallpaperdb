@@ -51,13 +51,19 @@ export function qualifiedResizeDepthBits(
   return resizeDepthForFormat(format, supplementary?.depth ?? null);
 }
 
+function validContainContent(cw: number, ch: number, width: number, height: number) {
+  return cw >= 1 && ch >= 1 && cw <= width && ch <= height && (cw < width || ch < height);
+}
+
 function validContainJob(job: RenditionProcessingJob) {
-  if (job.padding === undefined) return false;
+  if (
+    job.padding === undefined ||
+    job.contentWidth === undefined ||
+    job.contentHeight === undefined
+  )
+    return false;
   if (job.padding === 'transparent' && !alphaFormats.has(job.format)) return false;
-  const cw = job.contentWidth;
-  const ch = job.contentHeight;
-  if (cw === undefined || ch === undefined || cw < 1 || ch < 1) return false;
-  return cw <= job.width && ch <= job.height && (cw < job.width || ch < job.height);
+  return validContainContent(job.contentWidth, job.contentHeight, job.width, job.height);
 }
 
 function validJobFraming(job: RenditionProcessingJob) {

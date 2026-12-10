@@ -23,6 +23,7 @@ export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
 export function controlledRenditionProcessor(
   options: {
     readonly qualification?: RenditionQualification;
+    readonly onJob?: (job: RenditionProcessingJob) => void;
     readonly onProcess?: (
       job: RenditionProcessingJob
     ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
@@ -33,6 +34,7 @@ export function controlledRenditionProcessor(
   return {
     qualification,
     process: (job) => {
+      options.onJob?.(job);
       if (qualification === defaultRenditionQualification && !qualifiedResizeJobDepthBits(job))
         return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
       if (options.onProcess) return options.onProcess(job);

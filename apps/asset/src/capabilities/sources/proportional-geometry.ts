@@ -128,31 +128,3 @@ export function resolveProportionalTarget(
     return resolveSingleAxis(height, source.height, source.width, request.fit, false);
   return resolveConcretePair(width as number, height as number, source, request.fit);
 }
-
-function hasCompleteSdrFacts(facts: SourceFacts, supplementary: SupplementaryFacts | null) {
-  return (
-    supplementary?.range === 'sdr' &&
-    supplementary.gamut !== null &&
-    effectiveAlpha(facts, supplementary) !== null
-  );
-}
-
-function qualifiedDepthForFormat(
-  format: Format,
-  depth: SupplementaryFacts['depth']
-): 8 | 16 | undefined {
-  if (depth?.kind !== 'single') return undefined;
-  if (depth.bits === 8) return 8;
-  return format === 'png' && depth.bits === 16 ? 16 : undefined;
-}
-
-/** Single owner of static same-format SDR resize qualification shared with capabilities. */
-export function qualifiedResizeDepthBits(
-  facts: SourceFacts,
-  supplementary: SupplementaryFacts | null
-): 8 | 16 | undefined {
-  const format = formatByMimeType[facts.mimeType];
-  if (!format || !resizeFormats.has(format) || animated(facts)) return undefined;
-  if (!hasCompleteSdrFacts(facts, supplementary)) return undefined;
-  return qualifiedDepthForFormat(format, supplementary?.depth ?? null);
-}

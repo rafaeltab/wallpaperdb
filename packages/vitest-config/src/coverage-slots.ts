@@ -12,8 +12,6 @@ interface SlotLease {
 interface ProcessSlotState {
 	activeRefs: number;
 	activeLeasePromise: Promise<SlotLease> | undefined;
-	workspaceFd: number | undefined;
-	workspacePromise: Promise<number> | undefined;
 }
 
 const SLOT_POLL_MS = 50;
@@ -26,8 +24,6 @@ function getProcessState(): ProcessSlotState {
 		state = {
 			activeRefs: 0,
 			activeLeasePromise: undefined,
-			workspaceFd: undefined,
-			workspacePromise: undefined,
 		};
 		store[STATE_KEY] = state;
 	}
@@ -128,53 +124,17 @@ async function acquirePoolSlot(
 	}
 }
 
-function releaseWorkspaceFd(): void {
-	const state = getProcessState();
-	if (state.workspaceFd !== undefined) {
-		const fd = state.workspaceFd;
-		state.workspaceFd = undefined;
-		state.workspacePromise = undefined;
-		try {
-			closeSync(fd);
-		} catch {}
-	}
-}
-
 function isInheritedSlot(state: ProcessSlotState): boolean {
 	return (
 		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED === "1" &&
 		state.activeRefs === 0 &&
-		!state.workspacePromise
+		!state.activeLeasePromise
 	);
 }
 
 function resetActiveSlotState(state: ProcessSlotState): void {
 	state.activeLeasePromise = undefined;
 	delete process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
-}
-
-/** Acquires the per-workspace lock before Vite initializes caches or browser servers. */
-export async function acquireWorkspaceSlot(): Promise<void> {
-	const slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
-	if (!slotDir) return;
-	const state = getProcessState();
-	if (isInheritedSlot(state)) return;
-	if (!state.workspacePromise) {
-		state.workspacePromise = acquirePoolSlot(
-			slotDir,
-			workspacePoolName(process.cwd()),
-			1,
-		).then((fd) => {
-			state.workspaceFd = fd;
-			return fd;
-		});
-	}
-	try {
-		await state.workspacePromise;
-	} catch (error) {
-		state.workspacePromise = undefined;
-		throw error;
-	}
 }
 
 async function acquireSlots(
@@ -191,7 +151,6 @@ async function acquireSlots(
 				} catch {}
 			}
 		}
-		releaseWorkspaceFd();
 	};
 
 	try {
@@ -202,7 +161,9 @@ async function acquireSlots(
 			);
 			heldFds.push(await acquirePoolSlot(slotDir, "docker", dockerCapacity));
 		}
-		await acquireWorkspaceSlot();
+		heldFds.push(
+			await acquirePoolSlot(slotDir, workspacePoolName(process.cwd()), 1),
+		);
 		const suiteCapacity = parsePositiveInt(
 			process.env.WALLPAPERDB_SUITE_SLOTS,
 			3,
@@ -211,6 +172,26 @@ async function acquireSlots(
 		return { release };
 	} catch (error) {
 		release();
+		throw error;
+	}
+}
+
+/** Acquires workspace and suite slots before Vite starts caches or browser servers. */
+export async function acquireWorkspaceSlot(): Promise<void> {
+	const slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
+	if (!slotDir) return;
+	const state = getProcessState();
+	if (isInheritedSlot(state)) return;
+	if (!state.activeLeasePromise) {
+		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED = "1";
+		state.activeLeasePromise = acquireSlots(slotDir, false);
+	}
+	try {
+		await state.activeLeasePromise;
+	} catch (error) {
+		if (state.activeRefs === 0) {
+			resetActiveSlotState(state);
+		}
 		throw error;
 	}
 }
@@ -238,7 +219,6 @@ export async function setupCoverageSlots(
 		state.activeRefs--;
 		if (state.activeRefs === 0) {
 			resetActiveSlotState(state);
-			releaseWorkspaceFd();
 		}
 		throw error;
 	}

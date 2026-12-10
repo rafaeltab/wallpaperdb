@@ -43,23 +43,10 @@ Apply the [minimal-comments policy](../../../../docs/coding-standards/project-or
 - When an existing comment or doc line is wrong, stale, or contradictory, recommend deleting it rather than expanding prose unless the doc is spec-required or operationally necessary (still flag genuinely false or misleading spec-required operational docs). Treat comment or prose wording polish as non-blocking and skip it.
 
 Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
-and port-contract parity gaps. `make lint` and `make check-types` own mechanical checks—skip
-reporting findings in these tool-enforced categories:
-
-- Formatting, import ordering, TypeScript type checking, unchecked `as <Type>` type assertions, and
-  non-null assertions (`!`).
-- Backend Effect direct runtime execution (`Effect.run*` / `Runtime.run*` in capabilities and
-  driven adapters), plain `Error` construction in capabilities and adapters, and `Effect.logError`
-  failure cause context.
-- `process.env` placement.
-- Unused exports, orphaned helpers, and dead modules.
-- Markdown link integrity and `$<skillname>` skill references.
-- Backend structural architecture boundaries (capability `index.ts`/`contract.ts` layout,
-  `Symbol.for` tokens, `tsyringe`/`reflect-metadata`, driven-adapter isolation, non-Dockerfile
-  capability app coverage, inward imports, acyclicity) and Turbo task ownership.
-- HTTP `about:blank` Problem Details type URIs.
-- Test-hygiene lints (raw `setTimeout` sleeps in tests, focused/skipped/todo tests, floating
-  promises, and Biome test-correctness rules).
+and port-contract parity gaps. Read
+[tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) and skip
+reporting lintable findings in the mechanical categories owned by automated tooling (`make lint`,
+`make check-types`, `format:check`, and Biome formatting/assist).
 
 ## Write the result
 

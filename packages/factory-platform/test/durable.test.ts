@@ -407,12 +407,28 @@ it(
   functionalDetailTests,
   () => {
     expect(childEnvironment()).toBeUndefined();
-    const merged = childEnvironment({ FACTORY_CHILD_ENV_TEST: 'override' });
-    expect(merged).toMatchObject({
-      PATH: process.env.PATH,
-      FACTORY_CHILD_ENV_TEST: 'override',
-    });
-    expect(process.env.FACTORY_CHILD_ENV_TEST).toBeUndefined();
+    const previousBase = process.env.FACTORY_CHILD_ENV_BASE;
+    const previousKeep = process.env.FACTORY_CHILD_ENV_KEEP;
+    process.env.FACTORY_CHILD_ENV_BASE = 'inherited';
+    process.env.FACTORY_CHILD_ENV_KEEP = 'kept';
+    try {
+      const merged = childEnvironment({
+        FACTORY_CHILD_ENV_BASE: 'overridden',
+        FACTORY_CHILD_ENV_ADDED: 'added',
+      });
+      expect(merged).toMatchObject({
+        FACTORY_CHILD_ENV_KEEP: 'kept',
+        FACTORY_CHILD_ENV_BASE: 'overridden',
+        FACTORY_CHILD_ENV_ADDED: 'added',
+      });
+      expect(process.env.FACTORY_CHILD_ENV_BASE).toBe('inherited');
+      expect(process.env.FACTORY_CHILD_ENV_ADDED).toBeUndefined();
+    } finally {
+      if (previousBase === undefined) delete process.env.FACTORY_CHILD_ENV_BASE;
+      else process.env.FACTORY_CHILD_ENV_BASE = previousBase;
+      if (previousKeep === undefined) delete process.env.FACTORY_CHILD_ENV_KEEP;
+      else process.env.FACTORY_CHILD_ENV_KEEP = previousKeep;
+    }
   }
 );
 

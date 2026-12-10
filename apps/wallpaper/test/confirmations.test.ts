@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { decodeConfirmation } from '../src/adapters/asset-workflow/index.js';
+import { decodeConfirmation } from '../src/adapters/confirmations/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 const event = {
   specversion: '1.0',

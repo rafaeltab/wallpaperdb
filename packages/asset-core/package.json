@@ -1,0 +1,53 @@
+{
+  "name": "@wallpaperdb/asset-core",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared immutable asset resolution and quarantine planning/replay utilities for WallpaperDB media services",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./assets": {
+      "types": "./src/assets/index.ts",
+      "workspace-source": "./src/assets/index.ts",
+      "import": "./dist/src/assets/index.js"
+    },
+    "./quarantine": {
+      "types": "./src/quarantine/index.ts",
+      "workspace-source": "./src/quarantine/index.ts",
+      "import": "./dist/src/quarantine/index.js"
+    }
+  },
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/asset-core",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "nats": "^2.29.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/node": "^22.10.2",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

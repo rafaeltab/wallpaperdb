@@ -1784,6 +1784,7 @@ it(
       ).rejects.toMatchObject({
         _tag: 'Unavailable',
         operation: 'planner-proposal',
+        cause: expect.objectContaining({ message: 'Planner request already in progress' }),
       });
       releaseExecution?.();
       await firstAttempt;

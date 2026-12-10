@@ -671,10 +671,7 @@ it.each([false, true])(
         signal: stop.signal,
         clock,
       });
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        requests
-      );
+      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({
         open: true,
         title: 'Controlled issue',
@@ -797,10 +794,7 @@ it.each([429, 503])(
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        requests
-      );
+      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
       await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
         _tag: 'Unavailable',
       });
@@ -875,10 +869,7 @@ it(
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        requests
-      );
+      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
       await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
         _tag: 'Unavailable',
       });
@@ -931,10 +922,7 @@ it.each([
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        requests
-      );
+      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
       const issueViews = async () =>
         (await host.githubRequests()).filter(
           (call) => call.args[0] === 'issue' && call.args[1] === 'view'
@@ -997,10 +985,7 @@ it(
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
-      const reopened = githubIssues(
-        { project: host.repository, base: host.base },
-        requests
-      );
+      const reopened = githubIssues({ project: host.repository, base: host.base }, requests);
       const received = async () =>
         (await host.githubRequests()).map(({ args }) => args.slice(0, 3));
       const spawn = vi.spyOn(childProcess, 'spawn');
@@ -1142,10 +1127,7 @@ it(
       await requests.waitForCycle(stop.signal);
       const afterMetadata = clock.now() - startedAt;
       expect(afterMetadata).toBeGreaterThanOrEqual(3000);
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        requests
-      );
+      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
       await requests.waitForCycle(stop.signal);
       expect(clock.now() - startedAt - afterMetadata).toBeGreaterThanOrEqual(2000);
@@ -1218,10 +1200,7 @@ it.each([
         });
         return {
           requests,
-          issues: githubIssues(
-            { project: host.repository, base: host.base },
-            requests
-          ),
+          issues: githubIssues({ project: host.repository, base: host.base }, requests),
         };
       };
       await host.save({

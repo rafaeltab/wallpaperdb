@@ -33,53 +33,50 @@ function fixture() {
     [758, [757]],
     [757, []],
   ]);
-  const adapter = githubIssues(
-    { project: '/unused', base: intent.base },
-    async (args) => {
-      if (args[0] === 'api' && args[1] === 'graphql')
-        return {
-          ...(projectRead === 'error' ? { errors: [{ message: 'Unavailable project' }] } : {}),
-          data: {
-            repository: {
-              issue: {
-                number: projectRead === 'wrong-issue' ? 1 : intent.issue,
-                url:
-                  projectRead === 'wrong-repository'
-                    ? 'https://github.com/other/wallpaperdb/issues/758'
-                    : intent.issueUrl,
-                projectItems: {
-                  nodes: projects ?? [projectItem('rafaeltab', 7, status)],
-                  pageInfo: { hasNextPage: projectRead === 'incomplete' },
-                },
+  const adapter = githubIssues({ project: '/unused', base: intent.base }, async (args) => {
+    if (args[0] === 'api' && args[1] === 'graphql')
+      return {
+        ...(projectRead === 'error' ? { errors: [{ message: 'Unavailable project' }] } : {}),
+        data: {
+          repository: {
+            issue: {
+              number: projectRead === 'wrong-issue' ? 1 : intent.issue,
+              url:
+                projectRead === 'wrong-repository'
+                  ? 'https://github.com/other/wallpaperdb/issues/758'
+                  : intent.issueUrl,
+              projectItems: {
+                nodes: projects ?? [projectItem('rafaeltab', 7, status)],
+                pageInfo: { hasNextPage: projectRead === 'incomplete' },
               },
             },
           },
-        };
-      if (args[0] === 'api') {
-        if (fallback) throw new Error('HTTP 404');
-        const number = Number(args[1]?.match(/issues\/(\d+)/)?.[1]);
-        return [(graph.get(number) ?? []).map((number) => ({ number }))];
-      }
-      if (args[0] === 'pr')
-        return [
-          {
-            url: prUrl,
-            headRefName: prBranch,
-            state: prState,
-          },
-        ];
-      const number = Number(args[2]);
-      if (!graph.has(number)) throw new Error('Could not resolve to an Issue');
-      return {
-        number: wrongIssue ? 1 : number,
-        state: 'OPEN',
-        url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-        body: fallback
-          ? `Blocked by: ${(graph.get(number) ?? []).map((n) => `#${n}`).join(', ')}`
-          : '',
+        },
       };
+    if (args[0] === 'api') {
+      if (fallback) throw new Error('HTTP 404');
+      const number = Number(args[1]?.match(/issues\/(\d+)/)?.[1]);
+      return [(graph.get(number) ?? []).map((number) => ({ number }))];
     }
-  );
+    if (args[0] === 'pr')
+      return [
+        {
+          url: prUrl,
+          headRefName: prBranch,
+          state: prState,
+        },
+      ];
+    const number = Number(args[2]);
+    if (!graph.has(number)) throw new Error('Could not resolve to an Issue');
+    return {
+      number: wrongIssue ? 1 : number,
+      state: 'OPEN',
+      url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+      body: fallback
+        ? `Blocked by: ${(graph.get(number) ?? []).map((n) => `#${n}`).join(', ')}`
+        : '',
+    };
+  });
   return {
     adapter,
     graph,

@@ -6,6 +6,9 @@
     "adapters/events",
     "adapters/lifecycle",
     "adapters/commands",
-    "adapters/authors"
-  ]
+    "adapters/authors",
+    "adapters/nats",
+    "adapters/telemetry"
+  ],
+  "sharedAdapterModules": ["adapters/nats", "adapters/telemetry"]
 }

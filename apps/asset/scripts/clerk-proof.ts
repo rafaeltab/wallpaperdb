@@ -1,4 +1,4 @@
-import { assetBrokerTransport } from '../src/adapters/nats.js';
+import { assetBrokerTransport } from '../src/adapters/nats/index.js';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';

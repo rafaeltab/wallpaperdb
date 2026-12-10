@@ -1,5 +1,5 @@
 import { connect } from 'nats';
-import { assetBrokerTransport } from '../../src/adapters/nats.js';
+import { assetBrokerTransport } from '../../src/adapters/nats/index.js';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { runOperator } from '../../scripts/operator.js';
 import { readAuthority } from '../../src/authority.js';

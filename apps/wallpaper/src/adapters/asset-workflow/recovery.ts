@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { Creation, WorkflowDelivery } from '../../capabilities/creation/index.js';
-import { decodeConfirmation } from './translation.js';
+import { decodeConfirmation } from '../../workflow-confirmation.js';
 import { observeWorkflow } from './observation.js';
 /** Only trusted operator composition exposes replay of retained valid input. */
 export const recoverConfirmation = (id: string) =>

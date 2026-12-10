@@ -35,7 +35,8 @@
     "authority:operator": "tsx scripts/operator.ts",
     "proof:clerk": "tsx scripts/clerk-proof.ts",
     "test:mutation": "wallpaperdb-mutation-compile test && stryker run",
-    "measure:inspection": "tsx scripts/measure-inspection.ts"
+    "measure:inspection": "tsx scripts/measure-inspection.ts",
+    "measure:renditions": "tsx scripts/measure-renditions.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.709.0",

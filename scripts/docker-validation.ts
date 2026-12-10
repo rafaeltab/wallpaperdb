@@ -5,11 +5,9 @@ import { join } from "node:path";
 import {
 	acquireDockerLease,
 	defaultDockerLock,
-	errorCode,
-	errorMessage,
-	errorStatus,
 	inspectDockerQueue,
 } from "./lib/docker-queue.ts";
+import { errorCode, errorMessage, errorStatus } from "./lib/errors.ts";
 
 const args = process.argv.slice(2);
 const file =

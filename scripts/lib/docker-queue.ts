@@ -18,29 +18,9 @@ import {
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { errorCode, errorMessage } from "./errors.ts";
+
 export const defaultDockerLock = "/tmp/wallpaperdb-perf-validation.lock";
-
-export function errorCode(caught: unknown) {
-	return typeof caught === "object" &&
-		caught !== null &&
-		"code" in caught &&
-		typeof caught.code === "string"
-		? caught.code
-		: undefined;
-}
-
-export function errorMessage(caught: unknown) {
-	return caught instanceof Error ? caught.message : String(caught);
-}
-
-export function errorStatus(caught: unknown) {
-	return typeof caught === "object" &&
-		caught !== null &&
-		"status" in caught &&
-		typeof caught.status === "number"
-		? caught.status
-		: undefined;
-}
 
 function identity(pid: number) {
 	try {

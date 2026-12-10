@@ -147,10 +147,12 @@ function fixture(t: TestContext): Fixture {
 	t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
 	mkdirSync(join(root, "scripts"));
 	mkdirSync(join(root, "scripts/lib"));
-	copyFileSync(
-		join(repository, "scripts/lib/docker-queue.ts"),
-		join(root, "scripts/lib/docker-queue.ts"),
-	);
+	for (const file of ["docker-queue.ts", "errors.ts"] as const) {
+		copyFileSync(
+			join(repository, "scripts/lib", file),
+			join(root, "scripts/lib", file),
+		);
+	}
 	copyFileSync(join(repository, "Makefile"), join(root, "Makefile"));
 	for (const file of ["local-e2e.sh", "local-e2e.ts"] as const) {
 		try {

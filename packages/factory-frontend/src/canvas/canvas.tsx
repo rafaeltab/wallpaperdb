@@ -456,18 +456,16 @@ export function Canvas({
       onFocus: () => setHovered({ id, instance }),
       onBlur: () => setHovered((current) => (current?.instance === instance ? undefined : current)),
       onClick: (e: React.MouseEvent) => {
-        const target = e.target instanceof Element ? e.target : null;
-        if (!target?.closest('a,button')) {
-          const key = target?.closest('[data-expand-title]')?.getAttribute('data-expand-title');
-          if (key && titleMode === 'expand')
-            setExpandedNames((current) => {
-              const next = new Set(current);
-              if (next.has(key)) next.delete(key);
-              else next.add(key);
-              return next;
-            });
-          lock(id, instance);
-        }
+        if (!(e.target instanceof Element) || e.target.closest('a,button')) return;
+        const key = e.target.closest('[data-expand-title]')?.getAttribute('data-expand-title');
+        if (key && titleMode === 'expand')
+          setExpandedNames((current) => {
+            const next = new Set(current);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          });
+        lock(id, instance);
       },
       onKeyDown: (e: React.KeyboardEvent) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {

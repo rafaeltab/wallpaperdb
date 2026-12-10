@@ -146,6 +146,9 @@ describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
     ['an unknown selector', '/assets/asset_1?quality=80'],
     ['both aliases', '/assets/asset_1?w=1&width=1'],
     ['padding outside contain', '/assets/asset_1?padding=%23000000'],
+    ['padding with inside', '/assets/asset_1?fit=inside&padding=%23000000'],
+    ['padding with cover', '/assets/asset_1?fit=cover&padding=transparent'],
+    ['padding with fill', '/assets/asset_1?fit=fill&padding=rgb(0,0,0)'],
   ])('rejects %s before delivery', async (_name, url) => {
     const { app, calls } = await service(unused);
     const response = await app.inject({ url });
@@ -157,6 +160,35 @@ describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
       status: 400,
     });
     expect(calls).toEqual([]);
+  });
+
+  it('forwards normalized explicit fit modes and contain padding colors to delivery', async () => {
+    const { app, calls } = await service(() => Effect.succeed({ kind: 'rendition', rendition }));
+    for (const [url, expected] of [
+      ['/assets/asset_1?w=320&h=160&fit=inside', { width: 320, height: 160, fit: 'inside' }],
+      [
+        '/assets/asset_1?w=320&h=160&fit=contain',
+        { width: 320, height: 160, fit: 'contain', padding: '#000000' },
+      ],
+      [
+        '/assets/asset_1?w=320&h=160&fit=contain&padding=%23FF8800',
+        { width: 320, height: 160, fit: 'contain', padding: '#ff8800' },
+      ],
+      [
+        '/assets/asset_1?w=320&h=160&fit=contain&padding=rgb(1,2,3)',
+        { width: 320, height: 160, fit: 'contain', padding: '#010203' },
+      ],
+      [
+        '/assets/asset_1?w=320&h=160&fit=contain&padding=transparent',
+        { width: 320, height: 160, fit: 'contain', padding: 'transparent' },
+      ],
+      ['/assets/asset_1?w=320&h=160&fit=cover', { width: 320, height: 160, fit: 'cover' }],
+      ['/assets/asset_1?w=320&h=160&fit=fill', { width: 320, height: 160, fit: 'fill' }],
+    ] as const) {
+      const response = await app.inject({ method: 'HEAD', url });
+      expect(response.statusCode).toBe(200);
+      expect(calls.at(-1)?.request).toMatchObject(expected);
+    }
   });
 
   it('omits ETag and Content-Length on HEAD when values require generation', async () => {

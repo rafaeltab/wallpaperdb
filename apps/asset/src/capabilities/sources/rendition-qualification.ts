@@ -16,8 +16,10 @@ import {
   alphaPreserved,
   animated,
   effectiveAlpha,
+  effectivePreserveRefDepth,
   formatByMimeType,
   isOpaqueColorTransparency,
+  requestedFormat,
   resizeFormats,
   sameDepth,
   type Format,
@@ -119,16 +121,7 @@ function mayQualifyRequestFormat(
   format: Format,
   reference: RenditionPotentialInput['reference']
 ) {
-  if (request.format === 'inherit') return true;
-  const expected =
-    request.format === 'preserve' ? formatByMimeType[reference.facts.mimeType] : request.format;
-  return format === expected;
-}
-
-function effectivePreserveRefDepth(request: RenditionRequest, refDepth: SourceDepth): SourceDepth {
-  return request.range === 'sdr' && refDepth.kind === 'gain-map'
-    ? { kind: 'single', bits: refDepth.baseBits }
-    : refDepth;
+  return format === requestedFormat(request, format, reference.facts);
 }
 
 function mayQualifyRequestDepth(

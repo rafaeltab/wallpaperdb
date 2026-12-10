@@ -9,7 +9,6 @@ import type {
 import type { RenditionLimits } from './policy.js';
 
 export type Format = RenditionFormat;
-export type ResizeFormat = 'jpg' | 'png' | 'webp';
 
 export const formatByMimeType: Readonly<Record<string, Format>> = {
   'image/jpeg': 'jpg',
@@ -53,6 +52,24 @@ export function sameDepth(a: SourceDepth, b: SourceDepth) {
         b.kind === 'gain-map' &&
         a.baseBits === b.baseBits &&
         a.mapBits === b.mapBits;
+}
+
+export function requestedFormat(
+  request: RenditionRequest,
+  sourceFormat: Format,
+  reference: SourceFacts
+): Format | undefined {
+  if (request.format === 'inherit') return sourceFormat;
+  return request.format === 'preserve' ? formatByMimeType[reference.mimeType] : request.format;
+}
+
+export function effectivePreserveRefDepth(
+  request: RenditionRequest,
+  refDepth: SourceDepth
+): SourceDepth {
+  return request.range === 'sdr' && refDepth.kind === 'gain-map'
+    ? { kind: 'single', bits: refDepth.baseBits }
+    : refDepth;
 }
 
 export function alphaPreserved(actual: RenditionAlpha, expected: RenditionAlpha) {

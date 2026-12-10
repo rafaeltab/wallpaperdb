@@ -1458,7 +1458,6 @@ describe('Sources.deliver', capabilityTests, () => {
         readonly gamutConvert?: boolean;
         readonly depthConvert?: boolean;
         readonly hdrResize?: boolean;
-        readonly animatedConvert?: boolean;
         readonly backgroundComposite?: boolean;
       } = {}
     ): RenditionQualification {
@@ -1474,8 +1473,7 @@ describe('Sources.deliver', capabilityTests, () => {
           const sourceFormat = formatByMime[candidate.facts.mimeType];
           if (!sourceFormat) return undefined;
           const isAnim = (candidate.facts.animation?.frames ?? 1) > 1;
-          if (target.motion !== (isAnim ? 'animated' : 'static') && !options.animatedConvert)
-            return undefined;
+          if (target.motion !== (isAnim ? 'animated' : 'static')) return undefined;
           if (target.motion === 'animated' && !isAnim) return undefined;
           const formatChanged = target.format !== sourceFormat;
           if (formatChanged && !options.formatConvert) return undefined;
@@ -2624,6 +2622,285 @@ describe('Sources.deliver', capabilityTests, () => {
         ).toEqual({ kind: 'unsupported' });
         expect(
           await h.deliver({ w: '2560', format: 'webp', depth: 'preserve' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for an exact-geometry pending SDR secondary under range=inherit and depth=preserve against a gain-map Default', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-gm', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/jpeg',
+              model: 'gain-map-jpeg',
+            }),
+            jpg('sec-sdr-pending', 1920, 1080),
+          ],
+          'def-gm',
+          {
+            'def-gm': inspected({
+              range: 'hdr',
+              gamut: 'p3',
+              depth: { kind: 'gain-map', baseBits: 8, mapBits: 8 },
+              alpha: 'opaque',
+            }),
+            'sec-sdr-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        )
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', range: 'inherit', gamut: 'inherit', depth: 'preserve' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for an exact-geometry pending SDR WebP secondary under range=sdr and depth=preserve against a 10-bit-base gain-map Default', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-gm10', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/avif',
+              model: 'gain-map-avif',
+            }),
+            source('sec-webp-pending', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/webp',
+              model: 'sdr-webp',
+            }),
+          ],
+          'def-gm10',
+          {
+            'def-gm10': inspected({
+              range: 'hdr',
+              gamut: 'p3',
+              depth: { kind: 'gain-map', baseBits: 10, mapBits: 8 },
+              alpha: 'opaque',
+            }),
+            'sec-webp-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        )
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', format: 'webp', range: 'sdr', gamut: 'inherit', depth: 'preserve' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for an exact-geometry pending GIF secondary under depth=preserve against a 16-bit PNG Default', async () => {
+      const h = harness(
+        asset(
+          [
+            png('def-16', 1280, 720),
+            source('sec-gif-pending', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/gif',
+              model: 'sdr-gif',
+            }),
+          ],
+          'def-16',
+          {
+            'def-16': inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+            'sec-gif-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        )
+      );
+      try {
+        expect(
+          await h.deliver({ w: '1920', format: 'gif', depth: 'preserve' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending SDR transform candidate under range=inherit and depth=preserve against a gain-map Default', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-gm', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/jpeg',
+              model: 'gain-map-jpeg',
+            }),
+            jpg('sec-sdr-pending', 3840, 2160),
+          ],
+          'def-gm',
+          {
+            'def-gm': inspected({
+              range: 'hdr',
+              gamut: 'p3',
+              depth: { kind: 'gain-map', baseBits: 8, mapBits: 8 },
+              alpha: 'opaque',
+            }),
+            'sec-sdr-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        ),
+        { qualification: controlledQualification({ hdrResize: true }) }
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', range: 'inherit', gamut: 'inherit', depth: 'preserve' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending SDR secondary targeting range=hdr with a conversion qualification', async () => {
+      const h = harness(
+        asset([jpg('def-sdr', 1280, 720), jpg('sec-sdr-pending', 3840, 2160)], 'def-sdr', {
+          'def-sdr': inspected(sdr8),
+          'sec-sdr-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+        }),
+        { qualification: controlledQualification({ hdrResize: true, formatConvert: true }) }
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', range: 'hdr', format: 'avif', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending animated secondary targeting JPEG under motion=inherit', async () => {
+      const h = harness(
+        asset(
+          [
+            jpg('def-static', 1280, 720),
+            source('sec-anim-pending', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/webp',
+              model: 'animated-sdr-webp',
+              animation: { frames: 6, loop: 0, delaysMs: [100, 100, 100, 100, 100, 100] },
+            }),
+          ],
+          'def-static',
+          {
+            'def-static': inspected(sdr8),
+            'sec-anim-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        ),
+        { qualification: controlledQualification({ formatConvert: true }) }
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', format: 'jpg', motion: 'inherit', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending secondary targeting GIF under range=preserve against an inspected HDR Default', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-hdr', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/avif',
+              model: 'hdr-avif',
+            }),
+            source('sec-pending', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/avif',
+              model: 'hdr-avif',
+            }),
+          ],
+          'def-hdr',
+          {
+            'def-hdr': inspected({
+              range: 'hdr',
+              gamut: 'p3',
+              depth: { kind: 'single', bits: 10 },
+              alpha: 'opaque',
+            }),
+            'sec-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        ),
+        { qualification: controlledQualification({ hdrResize: true, formatConvert: true }) }
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', format: 'gif', range: 'preserve', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending Default when an inspected HDR secondary targets GIF under range=inherit', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-pending', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/avif',
+              model: 'hdr-avif',
+            }),
+            source('sec-hdr', {
+              width: 3840,
+              height: 2160,
+              mimeType: 'image/avif',
+              model: 'hdr-avif',
+            }),
+          ],
+          'def-pending',
+          {
+            'def-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+            'sec-hdr': inspected({
+              range: 'hdr',
+              gamut: 'p3',
+              depth: { kind: 'single', bits: 10 },
+              alpha: 'opaque',
+            }),
+          }
+        ),
+        { qualification: controlledQualification({ hdrResize: true, formatConvert: true }) }
+      );
+      try {
+        expect(
+          await h.deliver(
+            { w: '1920', format: 'gif', range: 'inherit', gamut: 'preserve' },
+            { bytes: false }
+          )
         ).toEqual({ kind: 'unsupported' });
       } finally {
         await h.runtime.dispose();

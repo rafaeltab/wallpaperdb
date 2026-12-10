@@ -25,11 +25,13 @@ import {
   animated,
   animatedFormats,
   effectiveAlpha,
+  effectivePreserveRefDepth,
   formatByMimeType,
   formatSupportsAlpha,
   intakeRange,
   isOpaqueColorTransparency,
   mimeTypeByFormat,
+  requestedFormat,
   resolveProportionalTarget,
   sameDepth,
   withinLimits,
@@ -102,9 +104,7 @@ function depthKept(request: RenditionRequest, { sourceSup, refSup, isDefault }: 
   if (request.depth === 'preserve') {
     if (isDefault) return true;
     if (!sourceSup?.depth || !refSup?.depth) return false;
-    if (request.range === 'sdr' && refSup.depth.kind === 'gain-map')
-      return singleBits(sourceSup) === refSup.depth.baseBits;
-    return sameDepth(sourceSup.depth, refSup.depth);
+    return sameDepth(sourceSup.depth, effectivePreserveRefDepth(request, refSup.depth));
   }
   return singleBits(sourceSup) === request.depth;
 }
@@ -122,9 +122,7 @@ function transparencyKept(request: RenditionRequest, candidate: ExactCandidate) 
 }
 
 const formatKept = (request: RenditionRequest, { reference, format }: ExactCandidate) =>
-  request.format === 'inherit' ||
-  format ===
-    (request.format === 'preserve' ? formatByMimeType[reference.mimeType] : request.format);
+  format === requestedFormat(request, format, reference);
 
 const paddingKept = (request: RenditionRequest, { format }: ExactCandidate) =>
   request.padding !== 'transparent' || alphaFormats.has(format);
@@ -339,12 +337,7 @@ function resolveTargetFormat(
   src: CompleteSourceFacts,
   reference: AcceptedSource
 ): Format | undefined {
-  const format =
-    request.format === 'inherit'
-      ? src.format
-      : request.format === 'preserve'
-        ? formatByMimeType[reference.facts.mimeType]
-        : request.format;
+  const format = requestedFormat(request, src.format, reference.facts);
   if (!format) return undefined;
   return request.padding === 'transparent' && !alphaFormats.has(format) ? undefined : format;
 }
@@ -631,17 +624,6 @@ interface PotentialMatch {
   readonly targetFormat: Format | undefined;
 }
 
-function potentialTargetFormat(
-  request: RenditionRequest,
-  sourceFormat: Format,
-  reference: AcceptedSource
-): Format | undefined {
-  if (request.format === 'inherit') return sourceFormat;
-  return request.format === 'preserve'
-    ? formatByMimeType[reference.facts.mimeType]
-    : request.format;
-}
-
 function motionTransformPossible(
   source: AcceptedSource,
   targetFormat: Format,
@@ -649,8 +631,17 @@ function motionTransformPossible(
 ) {
   const needAnim =
     ctx.request.motion === 'animated' ||
+    (ctx.request.motion === 'inherit' && animated(source.facts)) ||
     (ctx.request.motion === 'preserve' && animated(ctx.reference.facts));
   return !needAnim || (animated(source.facts) && animatedFormats.has(targetFormat));
+}
+
+function rangeTransformPossible(source: AcceptedSource, targetFormat: Format, ctx: BlockerContext) {
+  if (ctx.request.range === 'hdr' && intakeRange(source.facts) === 'sdr') return false;
+  const needHdr =
+    ctx.request.range === 'hdr' ||
+    (ctx.request.range === 'preserve' && resolvedRange(ctx.reference.facts, ctx.refSup) === 'hdr');
+  return !(needHdr && targetFormat === 'gif');
 }
 
 function unconditionalTransformPossible(
@@ -663,8 +654,10 @@ function unconditionalTransformPossible(
   if (ctx.request.padding === 'transparent' && !alphaFormats.has(targetFormat)) return false;
   if (isOpaqueColorTransparency(ctx.request.transparency) && !alphaFormats.has(sourceFormat))
     return false;
-  if (!motionTransformPossible(source, targetFormat, ctx)) return false;
-  return !(ctx.request.range === 'hdr' && targetFormat === 'gif');
+  return (
+    motionTransformPossible(source, targetFormat, ctx) &&
+    rangeTransformPossible(source, targetFormat, ctx)
+  );
 }
 
 function potentiallySatisfiesWhenInspected(
@@ -676,7 +669,7 @@ function potentiallySatisfiesWhenInspected(
   if (!format) return undefined;
   const target = resolveProportionalTarget(ctx.request, source.facts, ctx.reference.facts);
   if (!target) return undefined;
-  const targetFormat = potentialTargetFormat(ctx.request, format, ctx.reference);
+  const targetFormat = requestedFormat(ctx.request, format, ctx.reference.facts);
   const exact = target.exact && potentiallyMatchesExact(ctx.request, source, ctx.reference, format);
   const transform =
     unconditionalTransformPossible(source, format, targetFormat, ctx) &&
@@ -725,6 +718,8 @@ function inspectedTransformCanMatchWithRef(
   const src = completeSourceFacts(source, sup);
   if (!src || !potential.targetFormat) return false;
   if (request.range === 'hdr' && src.range === 'sdr') return false;
+  if (request.range === 'inherit' && src.range === 'hdr' && potential.targetFormat === 'gif')
+    return false;
   return (
     request.transparency !== 'inherit' || formatSupportsAlpha(potential.targetFormat, src.alpha)
   );
@@ -779,9 +774,14 @@ const refPreserveKnownChecks: readonly ((ctx: BlockerContext) => boolean)[] = [
     request.transparency !== 'preserve' || effectiveAlpha(reference.facts, refSup) !== null,
 ];
 
+const nonGainMapFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'gif']);
+
+const sourceCannotHoldGainMap = (source: AcceptedSource, format: Format) =>
+  intakeRange(source.facts) === 'sdr' || nonGainMapFormats.has(format);
+
 function exactFormatAllowsDepth(format: Format, depth: SourceDepth) {
-  if (depth.kind !== 'single') return true;
-  if (format === 'webp') return depth.bits === 8;
+  if (depth.kind !== 'single') return !nonGainMapFormats.has(format);
+  if (format === 'webp' || format === 'gif') return depth.bits === 8;
   return !(format === 'jpg' && depth.bits === 16);
 }
 
@@ -803,23 +803,34 @@ function gamutPreserveCompatible(
   return potential.transform ? gamutRank[srcGamut] >= gamutRank[refGamut] : srcGamut === refGamut;
 }
 
+function transformDepthPreserveCompatible(
+  ctx: BlockerContext,
+  refDepth: SourceDepth,
+  srcDepth: SourceDepth | null
+) {
+  if (srcDepth === null) return true;
+  const refRange = resolvedRange(ctx.reference.facts, ctx.refSup);
+  const effectiveRange = ctx.request.range === 'sdr' ? 'sdr' : (refRange ?? 'sdr');
+  return (
+    preserveDepthRequirement(ctx.request.range, srcDepth, refDepth, effectiveRange) !== undefined
+  );
+}
+
 function depthPreserveCompatible(
-  request: RenditionRequest,
-  refDepth: SourceDepth | null,
+  ctx: BlockerContext,
+  source: AcceptedSource,
   srcDepth: SourceDepth | null,
-  refRange: RenditionRange | undefined,
   potential: PotentialMatch
 ) {
+  const refDepth = ctx.refSup?.depth ?? null;
   if (refDepth === null) return true;
-  if (potential.transform) {
-    if (srcDepth === null) return true;
-    const effectiveRange = request.range === 'sdr' ? 'sdr' : (refRange ?? 'sdr');
-    return (
-      preserveDepthRequirement(request.range, srcDepth, refDepth, effectiveRange) !== undefined
-    );
-  }
-  if (srcDepth !== null) return sameDepth(srcDepth, refDepth);
-  return exactFormatAllowsDepth(potential.format, refDepth);
+  const effectiveRef = effectivePreserveRefDepth(ctx.request, refDepth);
+  if (effectiveRef.kind === 'gain-map' && sourceCannotHoldGainMap(source, potential.format))
+    return false;
+  if (potential.transform) return transformDepthPreserveCompatible(ctx, refDepth, srcDepth);
+  return srcDepth !== null
+    ? sameDepth(srcDepth, effectiveRef)
+    : exactFormatAllowsDepth(potential.format, effectiveRef);
 }
 
 function transparencyPreserveCompatible(
@@ -854,15 +865,9 @@ const knownPreserveChecks: readonly PreserveCompatibilityCheck[] = [
   ({ request, refSup }, _source, sourceSup, potential) =>
     request.gamut !== 'preserve' ||
     gamutPreserveCompatible(sourceSup?.gamut, refSup?.gamut, potential),
-  ({ request, reference, refSup }, _source, sourceSup, potential) =>
-    request.depth !== 'preserve' ||
-    depthPreserveCompatible(
-      request,
-      refSup?.depth ?? null,
-      sourceSup?.depth ?? null,
-      resolvedRange(reference.facts, refSup),
-      potential
-    ),
+  (ctx, source, sourceSup, potential) =>
+    ctx.request.depth !== 'preserve' ||
+    depthPreserveCompatible(ctx, source, sourceSup?.depth ?? null, potential),
 ];
 
 function nonDefaultPreservePossible(

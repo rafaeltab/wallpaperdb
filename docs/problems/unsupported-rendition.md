@@ -1,5 +1,5 @@
 # Unsupported Rendition
 
-Status `422`. The request is well formed, but no active Source can satisfy every requested characteristic. Exact Source bytes qualify only when recorded facts prove each characteristic; unknown facts never qualify. The service does not substitute a smaller size, another format or weaker preservation.
+Status `422`. The request is well formed, but no active Source can satisfy every requested characteristic through exact Source delivery or a qualified processing path. Unknown facts never qualify a transformation or unproven characteristic. The service does not enlarge Sources, silently clamp zero dimensions, change aspect ratios beyond the allowed one-pixel pair correction, or weaken preservation.
 
-Request inherited or preserved characteristics, or other dimensions. The response is `Cache-Control: no-store`.
+Request inherited or preserved characteristics, proportional dimensions within Source and processing limits, or another supported combination. The response is `Cache-Control: no-store`.

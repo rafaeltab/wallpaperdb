@@ -165,7 +165,7 @@ function expectIsolatedFrom(
 }
 
 describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
-	test("caches every Factory task, excludes Factory files from globalDependencies, and tracks owning source inputs", () => {
+	test("enables Turbo caching on every Factory task", () => {
 		for (const pkg of FACTORY_PACKAGES) {
 			for (const taskId of packageTaskIds(pkg)) {
 				const task = requireTask(taskId);
@@ -175,7 +175,9 @@ describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
 				).toBe(true);
 			}
 		}
+	});
 
+	test("excludes Factory workspace files from root globalDependencies", () => {
 		const factoryPrefixes = FACTORY_PACKAGES.map(packageDirectoryPrefix);
 		const globalFactoryFiles = globalFiles.filter((file) =>
 			factoryPrefixes.some((prefix) => file.startsWith(prefix)),
@@ -184,7 +186,9 @@ describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
 			globalFactoryFiles,
 			"root globalDependencies must not include Factory workspace files",
 		).toEqual([]);
+	});
 
+	test("tracks owning source inputs for Factory package builds", () => {
 		for (const pkg of [
 			"@wallpaperdb/factory-frontend",
 			"@wallpaperdb/factory-adapter-t3",

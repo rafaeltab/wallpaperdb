@@ -29,6 +29,9 @@ for (const selector of [
 	"FORCE",
 	"AFFECTED",
 	"CI_CONCURRENCY",
+	"COVERAGE_CONCURRENCY",
+	"COVERAGE_DOCKER_CONCURRENCY",
+	"COVERAGE_TURBO_CONCURRENCY",
 	"CRAP_THRESHOLD",
 ]) {
 	delete env[selector];
@@ -1255,5 +1258,31 @@ test(
 		const restored = runFixtureTurbo(directory, "run", "format:check");
 		expect(restored.status, restored.stdout + restored.stderr).toBe(0);
 		expect(restored.stdout).toContain("3 cached, 3 total");
+	},
+);
+
+test(
+	"coverage runs bounded parallel suites by default and serializes when concurrency is 1",
+	serviceCompositionTests,
+	() => {
+		const defaultCoverage = output("coverage");
+		expect(defaultCoverage).toMatch(
+			/WALLPAPERDB_SUITE_SLOTS=3 WALLPAPERDB_DOCKER_SLOTS=1 .*run coverage --filter=\/\/ .*--concurrency=12/,
+		);
+		expect(output("coverage", "COVERAGE_CONCURRENCY=1")).toMatch(
+			/WALLPAPERDB_SUITE_SLOTS=1 WALLPAPERDB_DOCKER_SLOTS=1 .*run coverage --filter=\/\/ .*--concurrency=1\b/,
+		);
+		expect(output("coverage", "CI_CONCURRENCY=1")).toMatch(
+			/WALLPAPERDB_SUITE_SLOTS=1 WALLPAPERDB_DOCKER_SLOTS=1 .*run coverage --filter=\/\/ .*--concurrency=1\b/,
+		);
+		expect(
+			output(
+				"coverage",
+				"COVERAGE_CONCURRENCY=2",
+				"COVERAGE_DOCKER_CONCURRENCY=2",
+			),
+		).toMatch(
+			/WALLPAPERDB_SUITE_SLOTS=2 WALLPAPERDB_DOCKER_SLOTS=2 .*run coverage --filter=\/\/ .*--concurrency=12/,
+		);
 	},
 );

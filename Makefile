@@ -227,11 +227,14 @@ nats-stream-info: ## Inspect WALLPAPER stream
 COVERAGE_TASK ?= test:unit test:integration
 COVERAGE_MANIFEST = $(wildcard apps/$(PACKAGE)/package.json packages/$(PACKAGE)/package.json)
 COVERAGE_DOCKER ?= $(if $(and $(COVERAGE_MANIFEST),$(filter-out url-ipv4-resolver,$(PACKAGE))),$(if $(shell rg -l '"test:integration"\s*:' $(COVERAGE_MANIFEST)),1,0),1)
+COVERAGE_CONCURRENCY ?= $(if $(filter 1,$(CI_CONCURRENCY)),1,3)
+COVERAGE_DOCKER_CONCURRENCY ?= 1
+COVERAGE_TURBO_CONCURRENCY ?= $(if $(filter 1,$(COVERAGE_CONCURRENCY)),1,12)
 CRAP_FILTERS = $(if $(PACKAGE),,--filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e') $(TURBO_FLAGS)
-run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(1) --)) $(TURBO) run $(1) $(2) --concurrency=1
+run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(1) --)) $(TURBO) run $(1) $(2) --concurrency=$(or $(3),1)
 
 coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
-	@$(call run-coverage-task,coverage,$(if $(PACKAGE),$(TURBO_FLAGS),--filter=// $(TURBO_FLAGS)))
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,coverage,$(if $(PACKAGE),$(TURBO_FLAGS),--filter=// $(TURBO_FLAGS)),$(COVERAGE_TURBO_CONCURRENCY))
 
 coverage-tasks: ## Run the Turbo tasks used by coverage
 	@$(call run-coverage-task,$(COVERAGE_TASK),$(COVERAGE_FILTERS) $(if $(filter 1,$(FORCE)),--force))
@@ -255,7 +258,7 @@ ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packag
 	@set -e; \
 	start_time=$$(date +%s); \
 	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
-	node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=1 --output-logs="$(CI_OUTPUT_LOGS)"; \
+	WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY) node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=$(COVERAGE_TURBO_CONCURRENCY) --output-logs="$(CI_OUTPUT_LOGS)"; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \
 	echo ""; \

@@ -60,6 +60,10 @@ export {
   type SourcePublication,
   type SourceConfirmationAlert,
   type SourceAcceptanceOutboxPort,
+  type SourcePolicy,
+  type SourceOperations,
+  type RenditionLimits,
+  type ReuseQualityGate,
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
@@ -72,11 +76,7 @@ export {
   initialRenditionLimits,
   initialReuseQualityGate,
   resolveReuseQualityGate,
-  type ReuseQualityGate,
   initialSourcePolicies,
   resolveRenditionLimits,
   resolveSourceOperations,
-  type RenditionLimits,
-  type SourcePolicy,
-  type SourceOperations,
 } from './policy.js';

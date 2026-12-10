@@ -7,7 +7,7 @@ import { limit, projectionContext } from './context.js';
 import { coverageFor } from './coverage.js';
 import { populateIssues } from './issues.js';
 import { populateJobs } from './jobs.js';
-import type { BoardSnapshot, FactoryControl, FactoryPlanningState } from './model.js';
+import type { BoardSnapshot, FactoryControl, FactoryPlanningState } from './contract/model.js';
 import { populatePulls } from './pulls.js';
 import { stacks } from './stacks.js';
 import { populateThreads } from './threads.js';

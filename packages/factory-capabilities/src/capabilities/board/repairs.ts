@@ -1,6 +1,6 @@
 import { type Delivery, executionInProgress, type Stage, type Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
-import type { ActivityCategory, FactoryActivity } from './model.js';
+import type { ActivityCategory, FactoryActivity } from './contract/model.js';
 import * as messages from './messages.js';
 
 type Job = Extract<Status, { kind: 'job' }>;

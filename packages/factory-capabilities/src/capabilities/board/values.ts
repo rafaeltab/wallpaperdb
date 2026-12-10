@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Entity, Fact, Source } from './model.js';
+import type { Entity, Fact, Source } from './contract/model.js';
 import * as messages from './messages.js';
 /** Pure SHA-256 content identity. No keys, provider access or random generation. */
 export const version = (value: unknown) =>
@@ -30,9 +30,9 @@ export const pullId = (n: number) => `pr:rafaeltab/wallpaperdb/${n}` as const;
 export const jobId = (n: number) => `job:rafaeltab/wallpaperdb/${n}` as const;
 export const threadId = (environment: string, id: string) => `thread:${environment}/${id}` as const;
 export function failure(
-  reason: import('./model.js').BoardFailure['reason'],
+  reason: import('./contract/model.js').BoardFailure['reason'],
   message: string,
   commandId: string | null = null
-): import('./model.js').BoardFailure {
+): import('./contract/model.js').BoardFailure {
   return { _tag: 'BoardFailure', reason, message, commandId };
 }

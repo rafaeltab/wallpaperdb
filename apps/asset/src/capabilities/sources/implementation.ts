@@ -22,14 +22,14 @@ import {
   type MaterializedRendition,
   type RenditionRead,
   type RenditionRequest,
+  type ReuseQualityGate,
+  type RenditionLimits,
+  type SourcePolicy,
 } from './contract.js';
 import {
   resolveRenditionLimits,
   resolveReuseQualityGate,
   resolveSourceOperations,
-  type ReuseQualityGate,
-  type RenditionLimits,
-  type SourcePolicy,
 } from './policy.js';
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {

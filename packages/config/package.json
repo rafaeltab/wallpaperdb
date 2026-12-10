@@ -1,0 +1,52 @@
+{
+  "name": "@wallpaperdb/config",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared configuration schemas, environment utilities, health aggregation, and injectable timers for WallpaperDB services",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./health": {
+      "types": "./src/health/index.ts",
+      "workspace-source": "./src/health/index.ts",
+      "import": "./dist/src/health/index.js"
+    },
+    "./timer": {
+      "types": "./src/timer/index.ts",
+      "workspace-source": "./src/timer/index.ts",
+      "import": "./dist/src/timer/index.js"
+    }
+  },
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/config",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/node": "^22.10.2",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

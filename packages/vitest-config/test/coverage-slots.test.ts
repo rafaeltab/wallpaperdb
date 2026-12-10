@@ -70,48 +70,11 @@ async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
 	}
 }
 
-interface SlotHolder {
-	readyPath: string;
-	release(): void;
-	done: Promise<{ status: number | null; stderr: string }>;
-}
-
-function spawnSlotHolder(
-	t: TestContext,
-	options: {
-		slotDir: string;
-		cwd: string;
-		docker: boolean;
-		tagsFilter?: string[];
-		dockerSlots?: number;
-		suiteSlots?: number;
-		preAcquireWorkspace?: boolean;
-		markerDir: string;
-		name: string;
-	},
-): SlotHolder {
-	const readyPath = join(options.markerDir, `${options.name}.ready`);
-	const releasePath = join(options.markerDir, `${options.name}.release`);
-	const script = `
-		import { existsSync, writeFileSync } from "node:fs";
-		import { setTimeout as delay } from "node:timers/promises";
-		import { acquireWorkspaceSlot, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
-
-		const project = {
-			config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} },
-			vitest: { config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} } },
-		};
-		if (${JSON.stringify(Boolean(options.preAcquireWorkspace))}) {
-			await acquireWorkspaceSlot();
-		}
-		const teardown = await setupCoverageSlots(project, ${JSON.stringify(options.docker)});
-		writeFileSync(${JSON.stringify(readyPath)}, String(process.pid));
-		while (!existsSync(${JSON.stringify(releasePath)})) {
-			await delay(20);
-		}
-		if (teardown) await teardown();
-	`;
-
+function slotEnv(options: {
+	slotDir: string;
+	dockerSlots?: number;
+	suiteSlots?: number;
+}): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
 	delete env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
 	env.WALLPAPERDB_COVERAGE_SLOT_DIR = options.slotDir;
@@ -121,9 +84,17 @@ function spawnSlotHolder(
 	if (options.suiteSlots !== undefined) {
 		env.WALLPAPERDB_SUITE_SLOTS = String(options.suiteSlots);
 	}
+	return env;
+}
 
+function spawnNodeModule(
+	t: TestContext,
+	script: string,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+): Promise<{ status: number | null; stderr: string }> {
 	const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-		cwd: options.cwd,
+		cwd,
 		env,
 		stdio: ["ignore", "ignore", "pipe"],
 	});
@@ -161,11 +132,65 @@ function spawnSlotHolder(
 		}
 	});
 
+	return done;
+}
+
+interface SlotHolder {
+	preReadyPath: string;
+	readyPath: string;
+	release(): void;
+	done: Promise<{ status: number | null; stderr: string }>;
+}
+
+function spawnSlotHolder(
+	t: TestContext,
+	options: {
+		slotDir: string;
+		cwd: string;
+		docker: boolean;
+		tagsFilter?: string[];
+		dockerSlots?: number;
+		suiteSlots?: number;
+		preAcquireWorkspace?: boolean;
+		markerDir: string;
+		name: string;
+	},
+): SlotHolder {
+	const preReadyPath = join(options.markerDir, `${options.name}.pre-ready`);
+	const readyPath = join(options.markerDir, `${options.name}.ready`);
+	const releasePath = join(options.markerDir, `${options.name}.release`);
+	const script = `
+		import { existsSync, writeFileSync } from "node:fs";
+		import { setTimeout as delay } from "node:timers/promises";
+		import { acquireWorkspaceSlot, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
+
+		const project = {
+			config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} },
+			vitest: { config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} } },
+		};
+		if (${JSON.stringify(Boolean(options.preAcquireWorkspace))}) {
+			await acquireWorkspaceSlot();
+			writeFileSync(${JSON.stringify(preReadyPath)}, String(process.pid));
+		}
+		const teardown = await setupCoverageSlots(project, ${JSON.stringify(options.docker)});
+		writeFileSync(${JSON.stringify(readyPath)}, String(process.pid));
+		while (!existsSync(${JSON.stringify(releasePath)})) {
+			await delay(20);
+		}
+		if (teardown) await teardown();
+	`;
+
+	const done = spawnNodeModule(t, script, options.cwd, slotEnv(options));
 	return {
+		preReadyPath,
 		readyPath,
 		release: () => writeFileSync(releasePath, "go"),
 		done,
 	};
+}
+
+function isLocked(lockPath: string): boolean {
+	return spawnSync("flock", ["-n", lockPath, "true"]).status !== 0;
 }
 
 describe("coverage slot configuration wiring", detail, () => {
@@ -219,12 +244,17 @@ describe("coverage slot configuration wiring", detail, () => {
 			const nonDockerNative = defineNativeConfig({ test: { name: "factory" } });
 			expect(nonDockerNative.test?.globalSetup).toEqual([suiteSetupPath]);
 			const plugin = (
-				nonDockerNative.plugins as Array<{ name?: string; enforce?: string }>
+				nonDockerNative.plugins as Array<{
+					name?: string;
+					enforce?: string;
+					config?: () => Promise<void>;
+				}>
 			)[0];
 			expect(plugin).toMatchObject({
 				name: "wallpaperdb-workspace-slot",
 				enforce: "pre",
 			});
+			expect(typeof plugin.config).toBe("function");
 		});
 	});
 
@@ -306,6 +336,7 @@ describe("coverage slot flock coordination", detail, () => {
 		});
 
 		await waitForFile(unitBypass.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
 		expect(existsSync(second.readyPath)).toBe(false);
 
 		first.release();
@@ -323,7 +354,87 @@ describe("coverage slot flock coordination", detail, () => {
 		}
 	});
 
-	it("serializes concurrent runs in the same workspace through acquireWorkspaceSlot -> setupCoverageSlots handoff and releases on teardown", async (t) => {
+	it("acquires workspace and suite slots in acquireWorkspaceSlot before setupCoverageSlots and releases them on teardown", async (t) => {
+		const root = createTempDir(t, "wallpaperdb-slots-pre-vite-");
+		const slotDir = join(root, "slots");
+		const markers = join(root, "markers");
+		const wsA = join(root, "ws-a");
+		const wsB = join(root, "ws-b");
+		for (const dir of [slotDir, markers, wsA, wsB]) {
+			mkdirSync(dir, { recursive: true });
+		}
+
+		const firstPreReady = join(markers, "first.pre-ready");
+		const firstProceedToSetup = join(markers, "first.proceed");
+		const firstReady = join(markers, "first.ready");
+		const firstRelease = join(markers, "first.release");
+		const firstDone = spawnNodeModule(
+			t,
+			`
+				import { existsSync, writeFileSync } from "node:fs";
+				import { setTimeout as delay } from "node:timers/promises";
+				import { acquireWorkspaceSlot, setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
+
+				await acquireWorkspaceSlot();
+				writeFileSync(${JSON.stringify(firstPreReady)}, "acquired");
+				while (!existsSync(${JSON.stringify(firstProceedToSetup)})) {
+					await delay(20);
+				}
+				const teardown = await setupCoverageSlots({ config: {}, vitest: { config: {} } }, false);
+				writeFileSync(${JSON.stringify(firstReady)}, "setup");
+				while (!existsSync(${JSON.stringify(firstRelease)})) {
+					await delay(20);
+				}
+				if (teardown) await teardown();
+			`,
+			wsA,
+			slotEnv({ slotDir, suiteSlots: 1 }),
+		);
+
+		await waitForFile(firstPreReady);
+		// Verify both workspace and suite locks are already held before setupCoverageSlots runs.
+		expect(isLocked(join(slotDir, "suite-0.lock"))).toBe(true);
+
+		const sameWsWaiter = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsA,
+			docker: false,
+			suiteSlots: 1,
+			preAcquireWorkspace: true,
+			markerDir: markers,
+			name: "same-ws-waiter",
+		});
+		const otherWsSuiteWaiter = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsB,
+			docker: false,
+			suiteSlots: 1,
+			preAcquireWorkspace: true,
+			markerDir: markers,
+			name: "other-ws-suite-waiter",
+		});
+
+		writeFileSync(firstProceedToSetup, "go");
+		await waitForFile(firstReady);
+		expect(existsSync(sameWsWaiter.preReadyPath)).toBe(false);
+		expect(existsSync(otherWsSuiteWaiter.preReadyPath)).toBe(false);
+
+		writeFileSync(firstRelease, "go");
+		const firstResult = await firstDone;
+		expect(firstResult.status, firstResult.stderr).toBe(0);
+
+		sameWsWaiter.release();
+		otherWsSuiteWaiter.release();
+		const [sameRes, otherRes] = await Promise.all([
+			sameWsWaiter.done,
+			otherWsSuiteWaiter.done,
+		]);
+		expect(sameRes.status, sameRes.stderr).toBe(0);
+		expect(otherRes.status, otherRes.stderr).toBe(0);
+		expect(isLocked(join(slotDir, "suite-0.lock"))).toBe(false);
+	});
+
+	it("serializes concurrent runs in the same workspace while allowing different workspaces to overlap", async (t) => {
 		const root = createTempDir(t, "wallpaperdb-slots-workspace-");
 		const slotDir = join(root, "slots");
 		const markers = join(root, "markers");
@@ -364,7 +475,7 @@ describe("coverage slot flock coordination", detail, () => {
 		});
 
 		await waitForFile(otherWs.readyPath);
-		expect(existsSync(sameWs.readyPath)).toBe(false);
+		expect(existsSync(sameWs.preReadyPath)).toBe(false);
 
 		first.release();
 		await waitForFile(sameWs.readyPath);
@@ -398,9 +509,10 @@ describe("coverage slot flock coordination", detail, () => {
 		});
 		await waitForFile(first.readyPath);
 
-		const nestedDonePath = join(markers, "nested.done");
 		const parentReadyPath = join(markers, "parent.ready");
-		const parentReleasePath = join(markers, "parent.release");
+		const runNestedPath = join(markers, "parent.run-nested");
+		const nestedDonePath = join(markers, "nested.done");
+		const parentTeardownPath = join(markers, "parent.teardown");
 		const parentScript = `
 			import { spawnSync } from "node:child_process";
 			import { existsSync, writeFileSync } from "node:fs";
@@ -410,7 +522,7 @@ describe("coverage slot flock coordination", detail, () => {
 			const project = { config: {}, vitest: { config: {} } };
 			const teardown = await setupCoverageSlots(project, false);
 			writeFileSync(${JSON.stringify(parentReadyPath)}, process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED ?? "");
-			while (!existsSync(${JSON.stringify(parentReleasePath)})) {
+			while (!existsSync(${JSON.stringify(runNestedPath)})) {
 				await delay(20);
 			}
 			const nestedScript = \`
@@ -430,47 +542,17 @@ describe("coverage slot flock coordination", detail, () => {
 				console.error(child.stderr);
 				process.exit(child.status ?? 1);
 			}
+			while (!existsSync(${JSON.stringify(parentTeardownPath)})) {
+				await delay(20);
+			}
 			if (teardown) await teardown();
 		`;
-		const parentEnv: NodeJS.ProcessEnv = { ...process.env };
-		delete parentEnv.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
-		parentEnv.WALLPAPERDB_COVERAGE_SLOT_DIR = slotDir;
-		parentEnv.WALLPAPERDB_SUITE_SLOTS = "2";
-		const parentChild = spawn(
-			process.execPath,
-			["--input-type=module", "-e", parentScript],
-			{ cwd: wsB, env: parentEnv, stdio: ["ignore", "ignore", "pipe"] },
+		const parentDone = spawnNodeModule(
+			t,
+			parentScript,
+			wsB,
+			slotEnv({ slotDir, suiteSlots: 2 }),
 		);
-		let parentStderr = "";
-		let parentExited = false;
-		parentChild.stderr?.on("data", (chunk: Buffer | string) => {
-			parentStderr += chunk.toString();
-		});
-		const parentDone = new Promise<{ status: number | null; stderr: string }>(
-			(resolve, reject) => {
-				parentChild.once("error", (error) => {
-					parentExited = true;
-					reject(error);
-				});
-				parentChild.once("close", (status) => {
-					parentExited = true;
-					resolve({ status, stderr: parentStderr });
-				});
-			},
-		);
-		t.onTestFinished(async () => {
-			if (parentExited) return;
-			try {
-				parentChild.kill("SIGTERM");
-			} catch {}
-			await Promise.race([parentDone.catch(() => {}), delay(500)]);
-			if (!parentExited) {
-				try {
-					parentChild.kill("SIGKILL");
-				} catch {}
-				await parentDone.catch(() => {});
-			}
-		});
 
 		await waitForFile(parentReadyPath);
 		expect(readFileSync(parentReadyPath, "utf8")).toBe("1");
@@ -484,10 +566,15 @@ describe("coverage slot flock coordination", detail, () => {
 			name: "suite-3",
 		});
 
-		writeFileSync(parentReleasePath, "go");
+		writeFileSync(runNestedPath, "go");
 		await waitForFile(nestedDonePath);
 		expect(readFileSync(nestedDonePath, "utf8")).toBe("ok");
+		// Both suite slots are still held by first and parentChild; third must remain blocked.
+		expect(isLocked(join(slotDir, "suite-0.lock"))).toBe(true);
+		expect(isLocked(join(slotDir, "suite-1.lock"))).toBe(true);
+		expect(existsSync(third.readyPath)).toBe(false);
 
+		writeFileSync(parentTeardownPath, "go");
 		const parentResult = await parentDone;
 		expect(parentResult.status, parentResult.stderr).toBe(0);
 
@@ -507,7 +594,8 @@ describe("coverage slot flock coordination", detail, () => {
 		const markers = join(root, "markers");
 		const wsA = join(root, "ws-a");
 		const wsB = join(root, "ws-b");
-		for (const dir of [slotDir, markers, wsA, wsB]) {
+		const wsC = join(root, "ws-c");
+		for (const dir of [slotDir, markers, wsA, wsB, wsC]) {
 			mkdirSync(dir, { recursive: true });
 		}
 
@@ -535,49 +623,16 @@ describe("coverage slot flock coordination", detail, () => {
 			await teardown2();
 			writeFileSync(${JSON.stringify(finalEnvPath)}, String(process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED));
 		`;
-		const env: NodeJS.ProcessEnv = { ...process.env };
-		delete env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
-		env.WALLPAPERDB_COVERAGE_SLOT_DIR = slotDir;
-		env.WALLPAPERDB_DOCKER_SLOTS = "1";
-		env.WALLPAPERDB_SUITE_SLOTS = "3";
-		const multi = spawn(
-			process.execPath,
-			["--input-type=module", "-e", script],
-			{ cwd: wsA, env, stdio: ["ignore", "ignore", "pipe"] },
+		const multiDone = spawnNodeModule(
+			t,
+			script,
+			wsA,
+			slotEnv({ slotDir, dockerSlots: 1, suiteSlots: 3 }),
 		);
-		let multiStderr = "";
-		let multiExited = false;
-		multi.stderr?.on("data", (chunk: Buffer | string) => {
-			multiStderr += chunk.toString();
-		});
-		const multiDone = new Promise<{ status: number | null; stderr: string }>(
-			(resolve, reject) => {
-				multi.once("error", (error) => {
-					multiExited = true;
-					reject(error);
-				});
-				multi.once("close", (status) => {
-					multiExited = true;
-					resolve({ status, stderr: multiStderr });
-				});
-			},
-		);
-		t.onTestFinished(async () => {
-			if (multiExited) return;
-			try {
-				multi.kill("SIGTERM");
-			} catch {}
-			await Promise.race([multiDone.catch(() => {}), delay(500)]);
-			if (!multiExited) {
-				try {
-					multi.kill("SIGKILL");
-				} catch {}
-				await multiDone.catch(() => {});
-			}
-		});
 
 		await waitForFile(afterFirstTeardownPath);
 		expect(readFileSync(afterFirstTeardownPath, "utf8")).toBe("1");
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
 
 		const waiter = spawnSlotHolder(t, {
 			slotDir,
@@ -589,16 +644,31 @@ describe("coverage slot flock coordination", detail, () => {
 			markerDir: markers,
 			name: "docker-waiter",
 		});
-		await delay(100);
+		const nonBlockedPeer = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsC,
+			docker: false,
+			suiteSlots: 3,
+			markerDir: markers,
+			name: "peer",
+		});
+		await waitForFile(nonBlockedPeer.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
 		expect(existsSync(waiter.readyPath)).toBe(false);
 
 		writeFileSync(secondReleasePath, "go");
 		await waitForFile(waiter.readyPath);
+		nonBlockedPeer.release();
 		waiter.release();
 
-		const [multiRes, waiterRes] = await Promise.all([multiDone, waiter.done]);
+		const [multiRes, waiterRes, peerRes] = await Promise.all([
+			multiDone,
+			waiter.done,
+			nonBlockedPeer.done,
+		]);
 		expect(multiRes.status, multiRes.stderr).toBe(0);
 		expect(waiterRes.status, waiterRes.stderr).toBe(0);
+		expect(peerRes.status, peerRes.stderr).toBe(0);
 		expect(readFileSync(finalEnvPath, "utf8")).toBe("undefined");
 	});
 
@@ -633,16 +703,14 @@ describe("coverage slot flock coordination", detail, () => {
 				if (spawnSync("flock", ["-n", join(${JSON.stringify(slotDir)}, entry), "true"]).status !== 0) process.exit(4);
 			}
 		`;
-		const env: NodeJS.ProcessEnv = { ...process.env };
-		delete env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
-		env.WALLPAPERDB_COVERAGE_SLOT_DIR = slotDir;
-		env.WALLPAPERDB_DOCKER_SLOTS = "1";
-		env.WALLPAPERDB_SUITE_SLOTS = "1";
-
 		const result = spawnSync(
 			process.execPath,
 			["--input-type=module", "-e", script],
-			{ cwd: wsA, env, encoding: "utf8" },
+			{
+				cwd: wsA,
+				env: slotEnv({ slotDir, dockerSlots: 1, suiteSlots: 1 }),
+				encoding: "utf8",
+			},
 		);
 		expect(result.status, result.stderr).toBe(0);
 	});

@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
 import type { GridItem, ItemSpan } from '@/features/grid-layout';
-export type { GridItem, ItemSpan, SpanSize } from '@/features/grid-layout';
+export type { GridItem, ItemSpan } from '@/features/grid-layout';
 
 /**
  * Props passed to the item renderer component.
@@ -49,14 +49,4 @@ export interface GridProps {
   onItemLeave?: (item: GridItem) => void;
   /** Set of item IDs that are currently expanded */
   expandedItems?: Set<string>;
-}
-
-/**
- * Registry entry for a grid strategy.
- */
-export interface GridStrategy {
-  /** Unique name for the strategy */
-  name: string;
-  /** The grid component implementation */
-  component: ComponentType<GridProps>;
 }

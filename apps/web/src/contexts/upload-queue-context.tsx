@@ -6,21 +6,11 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type {
-  QueuedFile as QueueFile,
-  UploadQueueState as QueueState,
-} from '@/features/upload-queue';
+import type { QueuedFile as QueueFile } from '@/features/upload-queue';
 import { createBrowserUploadQueue } from '@/features/upload-queue/adapters/browser';
 
-export type {
-  FileStatus,
-  UploadError,
-  UploadErrorType,
-  UploadResponse,
-} from '@/features/upload-queue';
 export { MAX_FILES_PER_BATCH } from '@/features/upload-queue';
 export type QueuedFile = QueueFile<File>;
-export type UploadQueueState = QueueState<File>;
 
 type BrowserUploadQueue = ReturnType<typeof createBrowserUploadQueue>;
 type UploadQueueContextValue = ReturnType<BrowserUploadQueue['getSnapshot']> &

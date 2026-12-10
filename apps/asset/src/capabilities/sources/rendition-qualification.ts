@@ -2,7 +2,10 @@ import type {
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
   RenditionAlpha,
+  RenditionAlphaOperation,
+  RenditionColor,
   RenditionGamut,
+  RenditionGamutOperation,
   RenditionPotentialInput,
   RenditionProcessingJob,
   RenditionQualification,
@@ -19,38 +22,379 @@ import {
   animated,
   effectiveAlpha,
   effectivePreserveRefDepth,
-  exactFormatAllowsDepth,
   formatByMimeType,
+  formatSupportsAlpha,
   isOpaqueColorTransparency,
+  mimeTypeByFormat,
   requestedFormat,
   resizeFormats,
-  sameDepth,
   type Format,
 } from './proportional-geometry.js';
 
-function resizeDepthForFormat(format: Format, depth: SourceDepth | null): 8 | 16 | undefined {
+type OutputBits = 8 | 16;
+
+/** Coded sample depths each output encoder writes on the qualified native path. */
+const outputDepths: Readonly<Record<Format, readonly OutputBits[]>> = {
+  jpg: [8],
+  png: [8, 16],
+  webp: [8],
+  avif: [8],
+  gif: [8],
+};
+const renditionFormats = Object.keys(outputDepths) as Format[];
+const renditionGamuts: readonly RenditionGamut[] = ['srgb', 'p3', 'rec2020'];
+
+interface ConversionSource {
+  readonly format: Format;
+  readonly gamut: RenditionGamut;
+  readonly bits: OutputBits;
+  readonly alpha: RenditionAlpha;
+}
+
+function conversionBits(format: Format, depth: SourceDepth | null): OutputBits | undefined {
   if (depth?.kind !== 'single') return undefined;
   if (depth.bits === 8) return 8;
   return format === 'png' && depth.bits === 16 ? 16 : undefined;
 }
 
-function hasCompleteSdrFacts(facts: SourceFacts, supplementary: SupplementaryFacts | null) {
-  return (
-    supplementary?.range === 'sdr' &&
-    supplementary.gamut !== null &&
-    effectiveAlpha(facts, supplementary) !== null
+/** A static SDR JPEG, PNG or WebP Source with complete facts that the native path decodes. */
+function conversionSource(
+  facts: SourceFacts,
+  supplementary: SupplementaryFacts | null
+): ConversionSource | undefined {
+  const format = formatByMimeType[facts.mimeType];
+  if (!format || !resizeFormats.has(format) || animated(facts)) return undefined;
+  if (supplementary?.range !== 'sdr' || !supplementary.gamut) return undefined;
+  const bits = conversionBits(format, supplementary.depth);
+  const alpha = effectiveAlpha(facts, supplementary);
+  if (!bits || !alpha) return undefined;
+  return { format, gamut: supplementary.gamut, bits, alpha };
+}
+
+/** Same primaries keep the Source encoding. Conversion goes through an 8-bit sRGB working
+ * space, so only 8-bit sRGB targets and sRGB-to-Display-P3 widening are faithful. GIF carries
+ * no profile. */
+function gamutOperation(
+  source: RenditionGamut,
+  target: RenditionGamut,
+  format: Format,
+  bits: { readonly source: OutputBits; readonly output: OutputBits }
+): RenditionGamutOperation | undefined {
+  if (format === 'gif' && target !== 'srgb') return undefined;
+  if (source === target) return 'keep';
+  if (bits.source !== 8 || bits.output !== 8) return undefined;
+  return target === 'srgb' || (target === 'p3' && source === 'srgb') ? 'convert' : undefined;
+}
+
+/** Omitted depth keeps 16-bit PNG precision and otherwise encodes 8 bits; explicit depth must be
+ * one the output encoder writes, which may add precision without inventing detail. */
+function outputBits(
+  format: Format,
+  sourceBits: OutputBits,
+  depth: QualifiedRenditionTarget['depth']
+): OutputBits | undefined {
+  if (depth.kind === 'auto') return format === 'png' && sourceBits === 16 ? 16 : 8;
+  const requested = depth.depth;
+  if (requested.kind !== 'single') return undefined;
+  return outputDepths[format].find((bits) => bits === requested.bits);
+}
+
+interface AlphaHandling {
+  readonly operation: RenditionAlphaOperation;
+  readonly alpha: RenditionAlpha;
+}
+
+const keep: RenditionAlphaOperation = { kind: 'keep' };
+
+function coerceAlpha(format: Format, alpha: RenditionAlpha): AlphaHandling {
+  if (alpha === 'opaque') return { operation: keep, alpha };
+  if (format === 'jpg') return { operation: { kind: 'drop' }, alpha: 'opaque' };
+  if (format === 'gif') return { operation: { kind: 'threshold' }, alpha: 'binary' };
+  return { operation: keep, alpha };
+}
+
+function sourceAlphaHandling(
+  format: Format,
+  alpha: RenditionAlpha,
+  transparency: QualifiedRenditionTarget['transparency']
+): AlphaHandling | undefined {
+  if (transparency.kind === 'coerce') return coerceAlpha(format, alpha);
+  if (transparency.kind === 'background')
+    return alpha === 'opaque'
+      ? { operation: keep, alpha }
+      : { operation: { kind: 'composite', color: transparency.color }, alpha: 'opaque' };
+  return formatSupportsAlpha(format, alpha) ? { operation: keep, alpha } : undefined;
+}
+
+function paddedAlpha(
+  alpha: RenditionAlpha,
+  format: Format,
+  target: QualifiedRenditionTarget
+): RenditionAlpha | undefined {
+  if (target.framing !== 'contain') return alpha;
+  if (target.padding === undefined) return undefined;
+  if (target.padding !== 'transparent') return alpha;
+  if (!alphaFormats.has(format)) return undefined;
+  return alpha === 'fractional' && format !== 'gif' ? 'fractional' : 'binary';
+}
+
+const transferIndependentColors = new Set(['#000000', '#ffffff', 'transparent']);
+const srgbTransferGamuts = new Set<RenditionGamut>(['srgb', 'p3']);
+
+/** Chromatic sRGB colors are only encoded where the output transfer is known to be the sRGB
+ * curve; black, white and transparent are transfer-independent. */
+function colorEncodable(color: RenditionColor | 'transparent', gamut: RenditionGamut | null) {
+  return transferIndependentColors.has(color) || (gamut !== null && srgbTransferGamuts.has(gamut));
+}
+
+/** Only padding a contain canvas actually draws is encoded; unused padding never forces a
+ * re-encode. */
+function paddingEncodable(
+  framing: ResolvedRenditionGeometry['framing'],
+  padding: RenditionRequest['padding'],
+  gamut: RenditionGamut | null
+) {
+  return framing !== 'contain' || padding === undefined || colorEncodable(padding, gamut);
+}
+
+function compositeEncodable(operation: RenditionAlphaOperation, gamut: RenditionGamut) {
+  return operation.kind !== 'composite' || colorEncodable(operation.color, gamut);
+}
+
+function finalAlphaOperation(
+  format: Format,
+  alpha: RenditionAlpha,
+  operation: RenditionAlphaOperation
+): RenditionAlphaOperation {
+  return format === 'gif' && alpha !== 'opaque' && operation.kind === 'keep'
+    ? { kind: 'threshold' }
+    : operation;
+}
+
+function qualifiedPath(
+  src: ConversionSource,
+  target: QualifiedRenditionTarget,
+  bits: OutputBits,
+  gamutOp: RenditionGamutOperation,
+  alpha: RenditionAlpha,
+  alphaOperation: RenditionAlphaOperation
+): QualifiedRenditionPath {
+  const changed =
+    target.format !== src.format ||
+    gamutOp === 'convert' ||
+    bits !== src.bits ||
+    alphaOperation.kind !== 'keep';
+  return {
+    path: changed ? 'convert' : 'sdr-resize',
+    format: target.format,
+    mimeType: mimeTypeByFormat[target.format],
+    motion: 'static',
+    range: 'sdr',
+    gamut: target.gamut,
+    depth: { kind: 'single', bits },
+    alpha,
+    gamutOperation: gamutOp,
+    alphaOperation,
+  };
+}
+
+function qualifyStaticSdrConversion({
+  source,
+  supplementary,
+  target,
+}: RenditionQualificationInput): QualifiedRenditionPath | undefined {
+  const src = conversionSource(source.facts, supplementary);
+  if (!src || target.motion !== 'static' || target.range !== 'sdr') return undefined;
+  const bits = outputBits(target.format, src.bits, target.depth);
+  if (!bits) return undefined;
+  const gamutOp = gamutOperation(src.gamut, target.gamut, target.format, {
+    source: src.bits,
+    output: bits,
+  });
+  const handled = sourceAlphaHandling(target.format, src.alpha, target.transparency);
+  if (!gamutOp || !handled) return undefined;
+  const alpha = paddedAlpha(handled.alpha, target.format, target);
+  if (!alpha || !paddingEncodable(target.framing, target.padding, target.gamut)) return undefined;
+  if (!compositeEncodable(handled.operation, target.gamut)) return undefined;
+  const path = qualifiedPath(
+    src,
+    target,
+    bits,
+    gamutOp,
+    alpha,
+    finalAlphaOperation(target.format, alpha, handled.operation)
+  );
+  // Exact geometry without any conversion is the Source itself, never a pointless re-encode.
+  return target.exactGeometry && path.path === 'sdr-resize' ? undefined : path;
+}
+
+const knownSourceAlpha = (
+  source: RenditionPotentialInput['source'],
+  sup: SupplementaryFacts | null
+) => effectiveAlpha(source.facts, sup);
+
+function potentialTargetGamut(
+  request: RenditionRequest,
+  sourceSup: SupplementaryFacts | null,
+  refSup: SupplementaryFacts | null
+): RenditionGamut | null {
+  if (request.gamut === 'inherit') return sourceSup?.gamut ?? null;
+  if (request.gamut === 'preserve') return refSup?.gamut ?? null;
+  return request.gamut;
+}
+
+function mayQualifyGamut(
+  request: RenditionRequest,
+  formats: { readonly source: Format; readonly output: Format },
+  target: RenditionGamut | null,
+  sourceSup: SupplementaryFacts | null
+) {
+  if (target === null) return true;
+  if (formats.output === 'gif' && target !== 'srgb') return false;
+  const sourceBits = conversionBits(formats.source, sourceSup?.depth ?? null);
+  const sourceGamut = sourceSup?.gamut;
+  if (!sourceGamut || !sourceBits) return true;
+  return outputDepths[formats.output].some(
+    (bits) =>
+      (typeof request.depth !== 'number' || request.depth === bits) &&
+      gamutOperation(sourceGamut, target, formats.output, {
+        source: sourceBits,
+        output: bits,
+      }) !== undefined
   );
 }
 
-/** Single owner of static same-format SDR resize qualification shared with capabilities. */
-export function qualifiedResizeDepthBits(
+function potentialExactDepth(
+  request: RenditionRequest,
+  sourceSup: SupplementaryFacts | null,
+  refSup: SupplementaryFacts | null
+): SourceDepth | null {
+  if (typeof request.depth === 'number') return { kind: 'single', bits: request.depth };
+  if (request.depth === 'preserve' && refSup?.depth)
+    return effectivePreserveRefDepth(request, refSup.depth);
+  if (request.depth === 'inherit' && sourceSup?.depth) return sourceSup.depth;
+  return null;
+}
+
+function mayQualifyDepth(
+  request: RenditionRequest,
+  output: Format,
+  sourceSup: SupplementaryFacts | null,
+  refSup: SupplementaryFacts | null
+) {
+  const depth = potentialExactDepth(request, sourceSup, refSup);
+  if (!depth) return true;
+  return depth.kind === 'single' && outputDepths[output].some((bits) => bits === depth.bits);
+}
+
+function mayQualifyTransparency(
+  input: RenditionPotentialInput,
+  sourceFormat: Format,
+  output: Format
+) {
+  const { request, source, reference, sourceSup, refSup } = input;
+  if (request.padding === 'transparent' && !alphaFormats.has(output)) return false;
+  if (isOpaqueColorTransparency(request.transparency)) return alphaFormats.has(sourceFormat);
+  if (request.transparency === 'coerce') return true;
+  const srcAlpha = knownSourceAlpha(source, sourceSup);
+  if (srcAlpha && !formatSupportsAlpha(output, srcAlpha)) return false;
+  if (request.transparency !== 'preserve') return true;
+  const refAlpha = effectiveAlpha(reference.facts, refSup);
+  return !srcAlpha || !refAlpha || alphaPreserved(srcAlpha, refAlpha);
+}
+
+function mayQualifyColors(input: RenditionPotentialInput, gamut: RenditionGamut | null) {
+  const { request, source, target, sourceSup } = input;
+  if (gamut === null) return true;
+  if (!paddingEncodable(target.framing, request.padding, gamut)) return false;
+  if (!isOpaqueColorTransparency(request.transparency)) return true;
+  // An opaque Source needs no composite, so its background color is never encoded.
+  const alpha = knownSourceAlpha(source, sourceSup);
+  return alpha === null || alpha === 'opaque' || colorEncodable(request.transparency, gamut);
+}
+
+function mayQualifySelectors(input: RenditionPotentialInput) {
+  const { request, reference, refSup } = input;
+  if (request.range === 'hdr' || (request.range === 'preserve' && refSup?.range === 'hdr'))
+    return false;
+  if (request.motion === 'animated') return false;
+  return request.motion !== 'preserve' || !animated(reference.facts);
+}
+
+function mayQualifyStaticSdrConversion(input: RenditionPotentialInput): boolean {
+  const { source, request, reference, sourceSup, refSup } = input;
+  const format = formatByMimeType[source.facts.mimeType];
+  if (!format || !resizeFormats.has(format) || animated(source.facts)) return false;
+  if (sourceSup && !conversionSource(source.facts, sourceSup)) return false;
+  const output = requestedFormat(request, format, reference.facts);
+  if (!output || !mayQualifySelectors(input)) return false;
+  const gamut = potentialTargetGamut(request, sourceSup, refSup);
+  return (
+    mayQualifyGamut(request, { source: format, output }, gamut, sourceSup) &&
+    mayQualifyDepth(request, output, sourceSup, refSup) &&
+    mayQualifyTransparency(input, format, output) &&
+    mayQualifyColors(input, gamut)
+  );
+}
+
+/** Built-in qualification of the native static SDR conversion path: JPEG, PNG and WebP Sources
+ * to any of the five output formats with qualified gamut, depth and transparency handling. */
+export const defaultRenditionQualification: RenditionQualification = {
+  qualify: qualifyStaticSdrConversion,
+  mayQualify: mayQualifyStaticSdrConversion,
+};
+
+/** One jointly qualified output combination of a Source, as published in capabilities. */
+export interface QualifiedOutput {
+  readonly format: Format;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
+}
+
+const transparencyModes = (
+  alpha: RenditionAlpha
+): readonly QualifiedRenditionTarget['transparency'][] => [
+  { kind: 'preserve-alpha', alpha },
+  { kind: 'coerce' },
+  { kind: 'background', color: '#000000' },
+];
+
+function outputsForFormat(src: ConversionSource, format: Format): QualifiedOutput[] {
+  const outputs: QualifiedOutput[] = [];
+  for (const gamut of renditionGamuts)
+    for (const bits of outputDepths[format]) {
+      if (!gamutOperation(src.gamut, gamut, format, { source: src.bits, output: bits })) continue;
+      for (const transparency of transparencyModes(src.alpha)) {
+        if (transparency.kind === 'background' && !alphaFormats.has(src.format)) continue;
+        const handled = sourceAlphaHandling(format, src.alpha, transparency);
+        if (handled)
+          outputs.push({ format, gamut, depth: { kind: 'single', bits }, alpha: handled.alpha });
+      }
+    }
+  return outputs;
+}
+
+/** Every distinct output combination the native path qualifies for this Source at its full
+ * frame; unknown or unsupported Sources have none. */
+export function qualifiedOutputs(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null
-): 8 | 16 | undefined {
-  const format = formatByMimeType[facts.mimeType];
-  if (!format || !resizeFormats.has(format) || animated(facts)) return undefined;
-  if (!hasCompleteSdrFacts(facts, supplementary)) return undefined;
-  return resizeDepthForFormat(format, supplementary?.depth ?? null);
+): readonly QualifiedOutput[] {
+  const src = conversionSource(facts, supplementary);
+  if (!src) return [];
+  const unique = new Map<string, QualifiedOutput>();
+  for (const format of renditionFormats)
+    for (const output of outputsForFormat(src, format)) unique.set(JSON.stringify(output), output);
+  return [...unique.values()];
+}
+
+function validJobAlphaOperation(job: RenditionProcessingJob) {
+  const operation = job.alphaOperation;
+  if (operation.kind === 'drop') return job.format === 'jpg' && job.alpha === 'opaque';
+  if (operation.kind === 'threshold') return job.format === 'gif' && job.alpha !== 'fractional';
+  if (operation.kind === 'composite') return /^#[0-9a-f]{6}$/.test(operation.color);
+  return job.format !== 'gif' || job.alpha === 'opaque';
 }
 
 function validContainContent(cw: number, ch: number, width: number, height: number) {
@@ -71,210 +415,22 @@ function validJobFraming(job: RenditionProcessingJob) {
   );
 }
 
-/** Single owner of native static same-format SDR resize job qualification. */
-export function qualifiedResizeJobDepthBits(job: RenditionProcessingJob): 8 | 16 | undefined {
-  if (job.path !== 'sdr-resize' || job.motion !== 'static' || job.range !== 'sdr') return undefined;
+function validJobColor(job: RenditionProcessingJob) {
+  if (job.gamutOperation === 'convert' && !srgbTransferGamuts.has(job.gamut)) return false;
+  return job.format !== 'gif' || job.gamut === 'srgb';
+}
+
+/** Single owner of native static SDR conversion job qualification; returns the coded output
+ * depth the encoder writes. */
+export function qualifiedJobDepthBits(job: RenditionProcessingJob): OutputBits | undefined {
+  if (job.path !== 'sdr-resize' && job.path !== 'convert') return undefined;
+  if (job.motion !== 'static' || job.range !== 'sdr') return undefined;
   const sourceFormat = formatByMimeType[job.sourceFacts.mimeType];
-  if (!sourceFormat || job.format !== sourceFormat || !resizeFormats.has(job.format))
+  if (!sourceFormat || !resizeFormats.has(sourceFormat) || animated(job.sourceFacts))
     return undefined;
-  if (animated(job.sourceFacts) || !validJobFraming(job)) return undefined;
-  return resizeDepthForFormat(job.format, job.depth);
+  if (!validJobFraming(job) || !validJobColor(job) || !validJobAlphaOperation(job))
+    return undefined;
+  if (job.depth.kind !== 'single' || !formatSupportsAlpha(job.format, job.alpha)) return undefined;
+  const bits = job.depth.bits;
+  return outputDepths[job.format].find((supported) => supported === bits);
 }
-
-function defaultTransparencyMatches(
-  sourceAlpha: RenditionAlpha,
-  sourceFormat: Format,
-  transparency: QualifiedRenditionTarget['transparency']
-) {
-  if (transparency.kind === 'coerce') return true;
-  if (transparency.kind === 'background')
-    return sourceAlpha === 'opaque' && alphaFormats.has(sourceFormat);
-  return alphaPreserved(sourceAlpha, transparency.alpha);
-}
-
-function defaultSelectorsMatch(
-  sourceFormat: Format,
-  supplementary: SupplementaryFacts,
-  target: QualifiedRenditionTarget
-) {
-  return (
-    target.format === sourceFormat &&
-    target.motion === 'static' &&
-    target.range === 'sdr' &&
-    target.gamut === supplementary.gamut
-  );
-}
-
-function defaultDepthMatches(depth: SourceDepth, targetDepth: QualifiedRenditionTarget['depth']) {
-  return targetDepth.kind === 'auto' || sameDepth(depth, targetDepth.depth);
-}
-
-function resolveOutputAlpha(
-  sourceAlpha: RenditionAlpha,
-  sourceFormat: Format,
-  target: QualifiedRenditionTarget
-): RenditionAlpha | undefined {
-  if (target.framing !== 'contain') return sourceAlpha;
-  if (target.padding === undefined) return undefined;
-  if (target.padding !== 'transparent') return sourceAlpha;
-  if (!alphaFormats.has(sourceFormat)) return undefined;
-  return sourceAlpha === 'fractional' ? 'fractional' : 'binary';
-}
-
-const transferIndependentPadding = new Set(['#000000', '#ffffff', 'transparent']);
-const srgbTransferGamuts = new Set<RenditionGamut>(['srgb', 'p3']);
-
-/** Drawn colored contain padding is only encoded where the output transfer is known to be the
- * sRGB curve; black, white and transparent padding are transfer-independent. */
-function paddingEncodable(
-  framing: ResolvedRenditionGeometry['framing'],
-  padding: RenditionRequest['padding'],
-  gamut: RenditionGamut | null
-) {
-  const drawnColor =
-    framing === 'contain' && padding !== undefined && !transferIndependentPadding.has(padding);
-  return !drawnColor || (gamut !== null && srgbTransferGamuts.has(gamut));
-}
-
-function qualifyDefaultSdrResize({
-  source,
-  supplementary,
-  target,
-}: RenditionQualificationInput): QualifiedRenditionPath | undefined {
-  if (target.exactGeometry) return undefined;
-  const depthBits = qualifiedResizeDepthBits(source.facts, supplementary);
-  const sourceFormat = formatByMimeType[source.facts.mimeType];
-  const sourceAlpha = effectiveAlpha(source.facts, supplementary);
-  if (!depthBits || !sourceFormat || !sourceAlpha || !supplementary.gamut) return undefined;
-  const outputAlpha = resolveOutputAlpha(sourceAlpha, sourceFormat, target);
-  if (!outputAlpha) return undefined;
-  const depth: SourceDepth = { kind: 'single', bits: depthBits };
-  const matches =
-    defaultSelectorsMatch(sourceFormat, supplementary, target) &&
-    paddingEncodable(target.framing, target.padding, supplementary.gamut) &&
-    defaultDepthMatches(depth, target.depth) &&
-    defaultTransparencyMatches(sourceAlpha, sourceFormat, target.transparency);
-  if (!matches) return undefined;
-  return {
-    path: 'sdr-resize',
-    format: sourceFormat,
-    mimeType: source.facts.mimeType,
-    motion: 'static',
-    range: 'sdr',
-    gamut: supplementary.gamut,
-    depth,
-    alpha: outputAlpha,
-  };
-}
-
-function mayQualifyRequestFormat(
-  request: RenditionRequest,
-  format: Format,
-  reference: RenditionPotentialInput['reference']
-) {
-  return format === requestedFormat(request, format, reference.facts);
-}
-
-function mayQualifyRequestDepth(
-  request: RenditionRequest,
-  format: Format,
-  refSup: SupplementaryFacts | null
-) {
-  if (typeof request.depth === 'number')
-    return resizeDepthForFormat(format, { kind: 'single', bits: request.depth }) !== undefined;
-  if (request.depth === 'preserve' && refSup?.depth)
-    return (
-      resizeDepthForFormat(format, effectivePreserveRefDepth(request, refSup.depth)) !== undefined
-    );
-  return true;
-}
-
-function mayQualifyRequestAlpha(request: RenditionRequest, format: Format) {
-  if (request.padding === 'transparent' && !alphaFormats.has(format)) return false;
-  return !isOpaqueColorTransparency(request.transparency) || alphaFormats.has(format);
-}
-
-function mayQualifyRequestPadding({ request, target, refSup }: RenditionPotentialInput) {
-  if (request.gamut === 'inherit') return true;
-  if (request.gamut === 'preserve')
-    return !refSup?.gamut || paddingEncodable(target.framing, request.padding, refSup.gamut);
-  return paddingEncodable(target.framing, request.padding, request.gamut);
-}
-
-function mayQualifySourceInput(
-  source: RenditionPotentialInput['source'],
-  request: RenditionRequest,
-  reference: RenditionPotentialInput['reference'],
-  format: Format,
-  refSup: SupplementaryFacts | null
-) {
-  if (!resizeFormats.has(format) || animated(source.facts)) return false;
-  if (request.range === 'hdr' || (request.range === 'preserve' && refSup?.range === 'hdr'))
-    return false;
-  if (request.motion === 'animated') return false;
-  return request.motion !== 'preserve' || !animated(reference.facts);
-}
-
-function inspectedGamutMatches(
-  request: RenditionRequest,
-  sourceSup: SupplementaryFacts,
-  refSup: SupplementaryFacts | null
-) {
-  if (request.gamut === 'inherit') return true;
-  if (request.gamut === 'preserve') return !refSup?.gamut || sourceSup.gamut === refSup.gamut;
-  return sourceSup.gamut === request.gamut;
-}
-
-function inspectedDepthMatches(
-  request: RenditionRequest,
-  depthBits: 8 | 16,
-  reference: RenditionPotentialInput['reference'],
-  refSup: SupplementaryFacts | null
-) {
-  if (typeof request.depth === 'number') return depthBits === request.depth;
-  if (request.depth !== 'preserve') return true;
-  const depth: SourceDepth = { kind: 'single', bits: depthBits };
-  if (refSup?.depth) return sameDepth(depth, effectivePreserveRefDepth(request, refSup.depth));
-  const refFormat = formatByMimeType[reference.facts.mimeType];
-  return !refFormat || exactFormatAllowsDepth(refFormat, depth);
-}
-
-function mayQualifyInspectedSource({
-  source,
-  request,
-  reference,
-  target,
-  sourceSup,
-  refSup,
-}: RenditionPotentialInput) {
-  if (!sourceSup) return true;
-  const depthBits = qualifiedResizeDepthBits(source.facts, sourceSup);
-  if (!depthBits) return false;
-  return (
-    inspectedGamutMatches(request, sourceSup, refSup) &&
-    paddingEncodable(target.framing, request.padding, sourceSup.gamut) &&
-    inspectedDepthMatches(request, depthBits, reference, refSup) &&
-    (!isOpaqueColorTransparency(request.transparency) ||
-      effectiveAlpha(source.facts, sourceSup) === 'opaque')
-  );
-}
-
-function mayQualifyDefaultSdrResize(input: RenditionPotentialInput): boolean {
-  const { source, request, reference, target, refSup } = input;
-  const format = formatByMimeType[source.facts.mimeType];
-  if (!format || target.exact) return false;
-  return (
-    mayQualifySourceInput(source, request, reference, format, refSup) &&
-    mayQualifyRequestFormat(request, format, reference) &&
-    mayQualifyRequestAlpha(request, format) &&
-    mayQualifyRequestPadding(input) &&
-    mayQualifyRequestDepth(request, format, refSup) &&
-    mayQualifyInspectedSource(input)
-  );
-}
-
-/** Built-in qualification matching the currently qualified native static SDR resize path. */
-export const defaultRenditionQualification: RenditionQualification = {
-  qualify: qualifyDefaultSdrResize,
-  mayQualify: mayQualifyDefaultSdrResize,
-};

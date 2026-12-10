@@ -81,6 +81,17 @@ export type RenditionRange = 'sdr' | 'hdr';
 export type RenditionGamut = 'srgb' | 'p3' | 'rec2020';
 export type RenditionAlpha = 'opaque' | 'binary' | 'fractional';
 export type QualifiedPathKind = 'sdr-resize' | 'embedded-sdr-base' | 'hdr-to-sdr' | 'convert';
+/** How a qualified path keeps the Source's primaries: `keep` retains the Source encoding and
+ * profile, `convert` transforms the pixels into the output gamut's profile. */
+export type RenditionGamutOperation = 'keep' | 'convert';
+/** How a qualified path treats Source alpha: `keep` retains it, `drop` removes it while
+ * retaining the underlying color channels, `threshold` makes it binary at 50 percent and
+ * `composite` places the Source over an opaque sRGB color. */
+export type RenditionAlphaOperation =
+  | { readonly kind: 'keep' }
+  | { readonly kind: 'drop' }
+  | { readonly kind: 'threshold' }
+  | { readonly kind: 'composite'; readonly color: RenditionColor };
 export interface RenditionProcessingFacts {
   readonly width: number;
   readonly height: number;
@@ -157,6 +168,8 @@ export interface QualifiedRenditionPath {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
+  readonly gamutOperation: RenditionGamutOperation;
+  readonly alphaOperation: RenditionAlphaOperation;
 }
 export interface RenditionQualificationInput {
   readonly source: AcceptedSource;
@@ -193,6 +206,8 @@ export interface RenditionProcessingJob {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
+  readonly gamutOperation: RenditionGamutOperation;
+  readonly alphaOperation: RenditionAlphaOperation;
   readonly maxOutputBytes: number;
   readonly readExpiresAt: number;
 }

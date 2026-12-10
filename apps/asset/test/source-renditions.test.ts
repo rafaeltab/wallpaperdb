@@ -653,6 +653,7 @@ describe('Sources.deliver', capabilityTests, () => {
         1920,
         1079,
         'big',
+        { d: { status: 'inspected', facts: { ...sdr8, depth: null } } },
       ],
       [
         'inherit width + preserve height resizes larger Source when Default is ineligible',
@@ -664,9 +665,10 @@ describe('Sources.deliver', capabilityTests, () => {
         1922,
         1080,
         'big',
+        { d: { status: 'inspected', facts: { ...sdr8, depth: null } } },
       ],
       [
-        'preserve width + preserve height resizes larger Source when Default format differs',
+        'preserve width + preserve height converts the same-size Default when its format differs',
         [
           source('d', { width: 1920, height: 1080, mimeType: 'image/png', model: 'sdr-png' }),
           jpeg('big', 3840, 2160),
@@ -674,7 +676,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: 'preserve', h: 'preserve', format: 'jpg' },
         1920,
         1080,
-        'big',
+        'd',
       ],
       [
         'numeric width + preserve height within 1-px correction',
@@ -685,7 +687,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', h: 'preserve', format: 'jpg' },
         1920,
         1080,
-        'big',
+        'd',
       ],
       [
         'preserve width + numeric height within 1-px correction',
@@ -698,10 +700,21 @@ describe('Sources.deliver', capabilityTests, () => {
         1080,
         'big',
       ],
-    ])(
+    ] as [
+      string,
+      AcceptedSource[],
+      Record<string, string>,
+      number,
+      number,
+      string,
+      Record<string, SourceInspection>?,
+    ][])(
       'resolves %s',
-      async (_name, sources, query, expectedWidth, expectedHeight, expectedSourceId) => {
-        const inspections = Object.fromEntries(sources.map((s) => [s.sourceId, inspected()]));
+      async (_name, sources, query, expectedWidth, expectedHeight, expectedSourceId, overrides) => {
+        const inspections = {
+          ...Object.fromEntries(sources.map((s) => [s.sourceId, inspected()])),
+          ...overrides,
+        };
         const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
         try {
           const outcome = await h.deliver(query, { bytes: true });
@@ -747,19 +760,20 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1', h: '1' },
       ],
       [
-        'cross-format resize (deferred to #935)',
+        'widening sRGB to Rec. 2020 on resize',
         [jpeg('d', 3840, 2160)],
-        { w: '1920', format: 'webp' },
+        { w: '1920', gamut: 'rec2020' },
       ],
+      ['Display-P3 GIF output', [jpeg('d', 3840, 2160)], { w: '1920', format: 'gif', gamut: 'p3' }],
       [
-        'gamut conversion on resize (deferred to #935)',
-        [jpeg('d', 3840, 2160)],
-        { w: '1920', gamut: 'p3' },
-      ],
-      [
-        'depth conversion on resize (deferred to #935)',
+        'a depth the JPEG encoder does not write',
         [jpeg('d', 3840, 2160)],
         { w: '1920', depth: '16' },
+      ],
+      [
+        'a 10-bit depth no output encoder writes',
+        [jpeg('d', 3840, 2160)],
+        { w: '1920', format: 'avif', depth: '10' },
       ],
       ['HDR range on SDR resize', [jpeg('d', 3840, 2160)], { w: '1920', range: 'hdr' }],
       [
@@ -780,7 +794,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', transparency: '#ffffff' },
       ],
       [
-        'flattening alpha on transparent PNG resize (deferred to #935)',
+        'preserving fractional alpha in a JPEG',
         [
           source('d', {
             width: 1000,
@@ -790,7 +804,7 @@ describe('Sources.deliver', capabilityTests, () => {
             hasAlpha: true,
           }),
         ],
-        { w: '500', transparency: '#ffffff' },
+        { w: '500', format: 'jpg' },
       ],
     ])('rejects %s as unsupported', async (_name, sources, query) => {
       const inspections = Object.fromEntries(
@@ -1122,7 +1136,7 @@ describe('Sources.deliver', capabilityTests, () => {
           srgbOnly: inspected(),
         },
         { w: '2400', gamut: 'p3' },
-        'unsupported',
+        'rendition',
       ],
       [
         'inspected original-only secondary under pending Default',
@@ -1196,7 +1210,7 @@ describe('Sources.deliver', capabilityTests, () => {
           sec: inspected({ ...sdr8, alpha: 'fractional' }),
         },
         { w: '1920', format: 'png' },
-        'unsupported',
+        'metadata-pending',
       ],
       [
         'inspected 16-bit PNG Default and pending JPEG secondary under depth=preserve',
@@ -1600,6 +1614,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
 
@@ -1623,6 +1639,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
 
@@ -1639,6 +1657,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
 
@@ -1669,6 +1689,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
           return undefined;
@@ -2016,7 +2038,8 @@ describe('Sources.deliver', capabilityTests, () => {
           ],
           'def-sdr-png',
           {
-            'def-sdr-png': inspected(sdr8),
+            // Unknown depth keeps the PNG Default from converting to JPEG.
+            'def-sdr-png': inspected({ ...sdr8, depth: null }),
             'sdr-jpg-1080': inspected(sdr8),
             'gm-jpg-4k': inspected(gainMap8),
           }
@@ -2027,6 +2050,22 @@ describe('Sources.deliver', capabilityTests, () => {
         expect(
           await h.deliver({ format: 'jpg', gamut: 'inherit' }, { bytes: false })
         ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'sdr-jpg-1080' } });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('lets a Default that converts to the requested format win over a same-size sibling', async () => {
+      const h = harness(
+        asset([png('def-sdr-png', 1920, 1080), jpg('sdr-jpg-1080', 1920, 1080)], 'def-sdr-png', {
+          'def-sdr-png': inspected(sdr8),
+          'sdr-jpg-1080': inspected(sdr8),
+        })
+      );
+      try {
+        expect(
+          await h.deliver({ format: 'jpg', gamut: 'inherit' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'def-sdr-png' } });
       } finally {
         await h.runtime.dispose();
       }
@@ -2187,7 +2226,7 @@ describe('Sources.deliver', capabilityTests, () => {
             source('def-webp-alpha', {
               width: 1280,
               height: 720,
-              mimeType: 'image/webp',
+              mimeType: 'image/avif',
               hasAlpha: true,
             }),
             png('big-opaque', 3840, 2160, false),
@@ -2399,6 +2438,8 @@ describe('Sources.deliver', capabilityTests, () => {
           gamut: 'srgb',
           depth: { kind: 'single', bits: 8 },
           alpha: 'fractional',
+          gamutOperation: 'keep',
+          alphaOperation: { kind: 'keep' },
         }),
         mayQualify: () => false,
       };
@@ -3347,7 +3388,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('returns unsupported rather than metadata-pending for an exact-geometry inspected 16-bit PNG secondary under depth=preserve against a pending WebP Default', async () => {
+    it('waits for a pending WebP Default under depth=preserve because an exact-geometry 16-bit PNG secondary can quantize to its depth', async () => {
       const h = harness(
         asset(
           [
@@ -3369,13 +3410,13 @@ describe('Sources.deliver', capabilityTests, () => {
       try {
         expect(
           await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
-        ).toEqual({ kind: 'unsupported' });
+        ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
         await h.runtime.dispose();
       }
     });
 
-    it('returns unsupported rather than metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending WebP Default under defaultRenditionQualification', async () => {
+    it('waits for a pending WebP Default under depth=preserve because a 16-bit PNG resize can quantize to its depth', async () => {
       const h = harness(
         asset(
           [
@@ -3397,7 +3438,7 @@ describe('Sources.deliver', capabilityTests, () => {
       try {
         expect(
           await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
-        ).toEqual({ kind: 'unsupported' });
+        ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
         await h.runtime.dispose();
       }

@@ -25,6 +25,7 @@ export {
 } from './encoding.js';
 export {
   centeredPadding,
+  composite16,
   convertSrgbPadding,
   pad16BitCanvas,
   wrapTiff16,

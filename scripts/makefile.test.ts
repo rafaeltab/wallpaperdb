@@ -296,6 +296,7 @@ test(
 			"biome.json",
 			"packages/biome-test-rules/test-correctness.json",
 			"packages/biome-test-rules/src/correctness.ts",
+			"packages/biome-test-rules/src/no-type-assertion.ts",
 		]) {
 			expect(
 				Object.hasOwn(task.inputs, input),
@@ -329,6 +330,7 @@ test.each([
 			"../../biome.json",
 			`${prefix}/biome-test-rules/test-correctness.json`,
 			`${prefix}/biome-test-rules/src/correctness.ts`,
+			`${prefix}/biome-test-rules/src/no-type-assertion.ts`,
 			"biome.json",
 		]) {
 			expect(

@@ -89,7 +89,7 @@ const selectorSchema = {
     padding: {
       type: 'string',
       description:
-        'Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce).',
+        'Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Colors other than #000000 and #ffffff require an output whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut) and fail 422 otherwise, including Rec. 2020.',
     },
     motion: { type: 'string', enum: [...renditionSelectors.motion] },
     range: { type: 'string', enum: [...renditionSelectors.range] },
@@ -207,7 +207,8 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         'omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction ' +
         'toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without ' +
         'padding; contain produces the exact centered padded canvas within supplying Source bounds (default ' +
-        'opaque black preserving Source alpha, explicit sRGB color converted to output gamut, or transparent ' +
+        'opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output ' +
+        'gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent ' +
         'introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); ' +
         'cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-' +
         'specific ETags (HEAD omits values requiring generation).',

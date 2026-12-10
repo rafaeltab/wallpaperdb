@@ -3691,6 +3691,62 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
+    it.each([
+      ['Rec. 2020', 'rec2020', '#ff8800', false],
+      ['Rec. 2020', 'rec2020', '#808080', false],
+      ['Rec. 2020', 'rec2020', '#000000', true],
+      ['Rec. 2020', 'rec2020', '#ffffff', true],
+      ['Display-P3', 'p3', '#ff8800', true],
+      ['sRGB', 'srgb', '#ff8800', true],
+    ] as const)(
+      'gates %s output (%s) with %s contain padding on a known sRGB transfer: qualifies=%s',
+      async (_name, gamut, padding, qualifies) => {
+        const src = jpeg('d', 3000, 2000);
+        const h = harness(asset([src], 'd', { d: inspected({ ...sdr8, gamut }) }));
+        try {
+          const outcome = await h.deliver(
+            { w: '1920', h: '1080', fit: 'contain', padding },
+            { bytes: true }
+          );
+          if (!qualifies) {
+            expect(outcome).toEqual({ kind: 'unsupported' });
+            expect(h.resizeJobs).toEqual([]);
+            return;
+          }
+          if (outcome.kind !== 'rendition')
+            throw new Error(`Expected rendition, got ${outcome.kind}`);
+          expect(h.resizeJobs).toHaveLength(1);
+          expect(h.resizeJobs[0]).toMatchObject({ framing: 'contain', gamut, padding });
+          await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+        } finally {
+          await h.runtime.dispose();
+        }
+      }
+    );
+
+    it.each([
+      ['rec2020', 'unsupported'],
+      ['p3', 'metadata-pending'],
+    ] as const)(
+      'treats colored contain padding with an explicit %s gamut on an uninspected Source as %s',
+      async (gamut, expected) => {
+        const src = jpeg('d', 3000, 2000);
+        const h = harness(
+          asset([src], 'd', { d: { status: 'pending', retryAt: Date.now() + 2000, facts: null } })
+        );
+        try {
+          const outcome = await h.deliver(
+            { w: '1920', h: '1080', fit: 'contain', padding: '#ff8800', gamut },
+            { bytes: true }
+          );
+          expect(outcome.kind).toBe(expected);
+          expect(h.resizeJobs).toEqual([]);
+        } finally {
+          await h.runtime.dispose();
+        }
+      }
+    );
+
     it('preserves Source fractional alpha with black contain padding and introduces binary alpha for opaque PNG/WebP with transparent padding', async () => {
       const alphaPng = png('alpha', 3000, 2000, true);
       const hAlpha = harness(

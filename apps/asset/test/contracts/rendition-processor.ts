@@ -211,5 +211,165 @@ export function renditionProcessorContract(
         await env.close();
       }
     });
+
+    it('qualifies and processes contain, cover and fill jobs while rejecting transparent padding for JPEG', async () => {
+      const env = await setup();
+      try {
+        const w = Math.max(2, Math.floor(env.sampleSource.facts.width / 2));
+        const h = Math.max(2, Math.floor(env.sampleSource.facts.height / 2));
+        const paddedH = Math.min(env.sampleSource.facts.height, h + 20);
+        const target = {
+          width: w,
+          height: paddedH,
+          exactGeometry: false,
+          format: 'jpg' as const,
+          mimeType: 'image/jpeg',
+          motion: 'static' as const,
+          range: 'sdr' as const,
+          gamut: 'srgb' as const,
+          depth: { kind: 'exact' as const, depth: { kind: 'single' as const, bits: 8 } },
+          transparency: { kind: 'preserve-alpha' as const, alpha: 'opaque' as const },
+        };
+
+        const containQualified = env.port.qualification.qualify({
+          source: env.sampleSource,
+          supplementary: env.sampleSupplementary,
+          target: {
+            ...target,
+            fit: 'contain',
+            padding: '#000000',
+            framing: 'contain',
+            contentWidth: w,
+            contentHeight: h,
+            padded: true,
+          },
+        });
+        expect(containQualified).toMatchObject({
+          path: 'sdr-resize',
+          format: 'jpg',
+          alpha: 'opaque',
+        });
+        if (!containQualified) throw new Error('Expected contain path');
+
+        for (const framingJob of [
+          {
+            framing: 'contain' as const,
+            width: w,
+            height: paddedH,
+            contentWidth: w,
+            contentHeight: h,
+            padding: '#000000' as const,
+          },
+          {
+            framing: 'cover' as const,
+            width: w,
+            height: paddedH,
+            contentWidth: w,
+            contentHeight: paddedH,
+          },
+          {
+            framing: 'fill' as const,
+            width: w,
+            height: paddedH,
+            contentWidth: w,
+            contentHeight: paddedH,
+          },
+        ]) {
+          const res = await Effect.runPromise(
+            env.port.process({
+              assetId: 'asset_contract',
+              sourceId: env.sampleSource.sourceId,
+              sourceFacts: env.sampleSource.facts,
+              path: containQualified.path,
+              format: containQualified.format,
+              mimeType: containQualified.mimeType,
+              motion: containQualified.motion,
+              range: containQualified.range,
+              gamut: containQualified.gamut,
+              depth: containQualified.depth,
+              alpha: containQualified.alpha,
+              maxOutputBytes: 64 * 1024 * 1024,
+              readExpiresAt: Date.now() + 60000,
+              ...framingJob,
+            })
+          );
+          expect(res.kind).toBe('processed');
+          if (res.kind !== 'processed') throw new Error('Expected processed');
+          expect(res.facts).toMatchObject({
+            width: w,
+            height: paddedH,
+            format: 'jpg',
+            orientation: 1,
+          });
+          await Effect.runPromise(res.close());
+        }
+
+        // Transparent padding on JPEG must be declined in qualification, mayQualify, and process.
+        expect(
+          env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: env.sampleSupplementary,
+            target: {
+              ...target,
+              fit: 'contain',
+              padding: 'transparent',
+              framing: 'contain',
+              contentWidth: w,
+              contentHeight: h,
+              padded: true,
+            },
+          })
+        ).toBeUndefined();
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: {
+              width: w,
+              height: paddedH,
+              format: 'inherit',
+              fit: 'contain',
+              padding: 'transparent',
+              motion: 'inherit',
+              range: 'sdr',
+              gamut: 'inherit',
+              depth: 'auto',
+              transparency: 'coerce',
+            },
+            reference: env.sampleSource,
+            target: { width: w, height: paddedH, exact: false, padded: true },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(false);
+        const err = await Effect.runPromise(
+          env.port
+            .process({
+              assetId: 'asset_contract',
+              sourceId: env.sampleSource.sourceId,
+              sourceFacts: env.sampleSource.facts,
+              path: 'sdr-resize',
+              format: 'jpg',
+              mimeType: 'image/jpeg',
+              width: w,
+              height: paddedH,
+              framing: 'contain',
+              contentWidth: w,
+              contentHeight: h,
+              padding: 'transparent',
+              motion: 'static',
+              range: 'sdr',
+              gamut: 'srgb',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'binary',
+              maxOutputBytes: 64 * 1024 * 1024,
+              readExpiresAt: Date.now() + 60000,
+            })
+            .pipe(Effect.flip)
+        );
+        expect(err).toMatchObject({ _tag: 'SourceFailure', operation: 'unsupported-path' });
+      } finally {
+        await env.close();
+      }
+    });
   });
 }

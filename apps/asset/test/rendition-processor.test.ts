@@ -650,6 +650,328 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       await runtime.dispose();
     }
   }, 30000);
+
+  it('produces real native cover, fill, and contain outputs verifying geometry, centering, sRGB/P3 color conversion, alpha preservation and 16-bit depth', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // 1. cover centered crop: 300x200 with top 40px red, middle 120px green, bottom 40px blue -> cover 150x60 yields all green.
+      const bandedRaw = Buffer.alloc(300 * 200 * 3);
+      for (let y = 0; y < 200; y++) {
+        const [r, g, b] =
+          y < 40
+            ? ([220, 20, 20] as const)
+            : y < 160
+              ? ([20, 200, 40] as const)
+              : ([20, 40, 220] as const);
+        for (let x = 0; x < 300; x++) {
+          const i = (y * 300 + x) * 3;
+          bandedRaw[i] = r;
+          bandedRaw[i + 1] = g;
+          bandedRaw[i + 2] = b;
+        }
+      }
+      const bandedPng = await sharp(bandedRaw, { raw: { width: 300, height: 200, channels: 3 } })
+        .withMetadata({ exif: { IFD0: { Copyright: 'Cover EXIF Secret' } } })
+        .png()
+        .toBuffer();
+      const coverJob = await makeJob('cover-png', bandedPng, 'png', 150, 60, {
+        framing: 'cover',
+        contentWidth: 150,
+        contentHeight: 60,
+      });
+      const coverRes = await runtime.runPromise(RenditionProcessor.use((p) => p.process(coverJob)));
+      if (coverRes.kind !== 'processed') throw new Error('Expected processed cover PNG');
+      const coverBytes = await drain(coverRes.bytes);
+      await runtime.runPromise(coverRes.closed);
+      expect(coverBytes.includes('Cover EXIF Secret')).toBe(false);
+      const coverRaw = await sharp(coverBytes).raw().toBuffer({ resolveWithObject: true });
+      expect(coverRaw.info).toMatchObject({ width: 150, height: 60, channels: 3 });
+      // Top row, middle row, bottom row must all be green (top/bottom red/blue bands cropped away symmetrically).
+      for (const y of [2, 30, 57]) {
+        const idx = (y * 150 + 75) * 3;
+        expect(coverRaw.data[idx]).toBeLessThan(40);
+        expect(coverRaw.data[idx + 1]).toBeGreaterThan(180);
+        expect(coverRaw.data[idx + 2]).toBeLessThan(60);
+      }
+
+      // 2. fill explicit stretch: 200x100 left-red / right-blue -> fill 100x100 retains both halves across full frame.
+      const splitRaw = Buffer.alloc(200 * 100 * 3);
+      for (let y = 0; y < 100; y++) {
+        for (let x = 0; x < 200; x++) {
+          const i = (y * 200 + x) * 3;
+          splitRaw[i] = x < 100 ? 220 : 20;
+          splitRaw[i + 1] = 20;
+          splitRaw[i + 2] = x < 100 ? 20 : 220;
+        }
+      }
+      const splitPng = await sharp(splitRaw, { raw: { width: 200, height: 100, channels: 3 } })
+        .png()
+        .toBuffer();
+      const fillJob = await makeJob('fill-png', splitPng, 'png', 100, 100, {
+        framing: 'fill',
+        contentWidth: 100,
+        contentHeight: 100,
+      });
+      const fillRes = await runtime.runPromise(RenditionProcessor.use((p) => p.process(fillJob)));
+      if (fillRes.kind !== 'processed') throw new Error('Expected processed fill PNG');
+      const fillBytes = await drain(fillRes.bytes);
+      await runtime.runPromise(fillRes.closed);
+      const fillRaw = await sharp(fillBytes).raw().toBuffer({ resolveWithObject: true });
+      expect(fillRaw.info).toMatchObject({ width: 100, height: 100, channels: 3 });
+      expect(fillRaw.data[(50 * 100 + 25) * 3]).toBeGreaterThan(180);
+      expect(fillRaw.data[(50 * 100 + 75) * 3 + 2]).toBeGreaterThan(180);
+
+      // 3. contain with default opaque black padding on fractional-alpha PNG preserves Source alpha.
+      const alphaPng = await sharp({
+        create: {
+          width: 400,
+          height: 200,
+          channels: 4,
+          background: { r: 30, g: 200, b: 60, alpha: 0.5 },
+        },
+      })
+        .png()
+        .toBuffer();
+      const blackContainJob = await makeJob('contain-alpha-black', alphaPng, 'png', 200, 160, {
+        framing: 'contain',
+        contentWidth: 200,
+        contentHeight: 100,
+        padding: '#000000',
+        alpha: 'fractional',
+      });
+      const blackContainRes = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(blackContainJob))
+      );
+      if (blackContainRes.kind !== 'processed') throw new Error('Expected black-padded PNG');
+      const blackBytes = await drain(blackContainRes.bytes);
+      await runtime.runPromise(blackContainRes.closed);
+      expect(blackContainRes.facts).toMatchObject({
+        width: 200,
+        height: 160,
+        alpha: 'fractional',
+        orientation: 1,
+      });
+      const blackRaw = await sharp(blackBytes).raw().toBuffer({ resolveWithObject: true });
+      expect(blackRaw.info).toMatchObject({ width: 200, height: 160, channels: 4 });
+      // Top/bottom padding is opaque black; centered content retains fractional alpha (~128).
+      expect([...blackRaw.data.subarray((5 * 200 + 100) * 4, (5 * 200 + 100) * 4 + 4)]).toEqual([
+        0, 0, 0, 255,
+      ]);
+      expect([...blackRaw.data.subarray((155 * 200 + 100) * 4, (155 * 200 + 100) * 4 + 4)]).toEqual(
+        [0, 0, 0, 255]
+      );
+      const centerPx = [...blackRaw.data.subarray((80 * 200 + 100) * 4, (80 * 200 + 100) * 4 + 4)];
+      expect(Math.abs((centerPx[0] ?? 0) - 30)).toBeLessThanOrEqual(1);
+      expect(Math.abs((centerPx[1] ?? 0) - 200)).toBeLessThanOrEqual(1);
+      expect(Math.abs((centerPx[2] ?? 0) - 60)).toBeLessThanOrEqual(1);
+      expect(centerPx[3]).toBe(128);
+
+      // 4. contain with explicit sRGB red (#ff0000) on Display-P3 PNG converts padding into Display-P3 gamut.
+      const p3Png = await sharp({
+        create: { width: 400, height: 200, channels: 3, background: { r: 20, g: 40, b: 80 } },
+      })
+        .withIccProfile('p3')
+        .png()
+        .toBuffer();
+      const p3ContainJob = await makeJob('contain-p3-red', p3Png, 'png', 200, 160, {
+        framing: 'contain',
+        contentWidth: 200,
+        contentHeight: 100,
+        padding: '#ff0000',
+        gamut: 'p3',
+      });
+      const p3Res = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(p3ContainJob))
+      );
+      if (p3Res.kind !== 'processed') throw new Error('Expected P3 padded PNG');
+      const p3Bytes = await drain(p3Res.bytes);
+      await runtime.runPromise(p3Res.closed);
+      expect(p3Res.facts).toMatchObject({ width: 200, height: 160, gamut: 'p3', alpha: 'opaque' });
+      const p3Raw = await sharp(p3Bytes)
+        .keepIccProfile()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const p3Border = [...p3Raw.data.subarray((5 * 200 + 100) * 3, (5 * 200 + 100) * 3 + 3)];
+      // Encoded Display-P3 pixels for sRGB #ff0000 are ~(234, 51, 35), distinct from raw P3 (255, 0, 0).
+      expect(p3Border[0]).toBeGreaterThanOrEqual(232);
+      expect(p3Border[0]).toBeLessThanOrEqual(236);
+      expect(p3Border[1]).toBeGreaterThanOrEqual(49);
+      expect(p3Border[1]).toBeLessThanOrEqual(53);
+      expect(p3Border[2]).toBeGreaterThanOrEqual(33);
+      expect(p3Border[2]).toBeLessThanOrEqual(37);
+      // Color-managing the preserved P3 ICC back to sRGB recovers sRGB red ~(255, 0, 0).
+      const p3AsSrgb = await sharp(p3Bytes).raw().toBuffer();
+      const srgbBorder = [...p3AsSrgb.subarray((5 * 200 + 100) * 3, (5 * 200 + 100) * 3 + 3)];
+      expect(srgbBorder[0]).toBeGreaterThanOrEqual(253);
+      expect(srgbBorder[1]).toBeLessThanOrEqual(3);
+      expect(srgbBorder[2]).toBeLessThanOrEqual(3);
+
+      // 5. contain with explicit sRGB color on grayscale 8-bit PNG promotes cleanly to RGB.
+      const grayPng = await sharp({
+        create: { width: 400, height: 200, channels: 3, background: { r: 128, g: 128, b: 128 } },
+      })
+        .toColourspace('b-w')
+        .png()
+        .toBuffer();
+      const grayContainJob = await makeJob('contain-gray-red', grayPng, 'png', 200, 160, {
+        framing: 'contain',
+        contentWidth: 200,
+        contentHeight: 100,
+        padding: '#ff0000',
+      });
+      const grayRes = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(grayContainJob))
+      );
+      if (grayRes.kind !== 'processed') throw new Error('Expected grayscale->RGB padded PNG');
+      const grayBytes = await drain(grayRes.bytes);
+      await runtime.runPromise(grayRes.closed);
+      const grayRaw = await sharp(grayBytes).raw().toBuffer({ resolveWithObject: true });
+      expect([...grayRaw.data.subarray((5 * 200 + 100) * 3, (5 * 200 + 100) * 3 + 3)]).toEqual([
+        255, 0, 0,
+      ]);
+
+      // 6. contain with transparent padding on opaque PNG and opaque WebP introduces binary alpha.
+      const opaquePng = await sharp({
+        create: { width: 400, height: 200, channels: 3, background: { r: 40, g: 90, b: 180 } },
+      })
+        .png()
+        .toBuffer();
+      const transPngJob = await makeJob('contain-opaque-trans-png', opaquePng, 'png', 200, 160, {
+        framing: 'contain',
+        contentWidth: 200,
+        contentHeight: 100,
+        padding: 'transparent',
+        alpha: 'binary',
+      });
+      const transPngRes = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(transPngJob))
+      );
+      if (transPngRes.kind !== 'processed') throw new Error('Expected transparent-padded PNG');
+      const transPngBytes = await drain(transPngRes.bytes);
+      await runtime.runPromise(transPngRes.closed);
+      expect(transPngRes.facts).toMatchObject({ width: 200, height: 160, alpha: 'binary' });
+      const transPngRaw = await sharp(transPngBytes).raw().toBuffer({ resolveWithObject: true });
+      expect(transPngRaw.data[(5 * 200 + 100) * 4 + 3]).toBe(0);
+      expect(transPngRaw.data[(80 * 200 + 100) * 4 + 3]).toBe(255);
+
+      const opaqueWebp = await sharp({
+        create: { width: 400, height: 200, channels: 3, background: { r: 40, g: 90, b: 180 } },
+      })
+        .webp()
+        .toBuffer();
+      const transWebpJob = await makeJob(
+        'contain-opaque-trans-webp',
+        opaqueWebp,
+        'webp',
+        200,
+        160,
+        {
+          framing: 'contain',
+          contentWidth: 200,
+          contentHeight: 100,
+          padding: 'transparent',
+          alpha: 'binary',
+        }
+      );
+      const transWebpRes = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(transWebpJob))
+      );
+      if (transWebpRes.kind !== 'processed') throw new Error('Expected transparent-padded WebP');
+      const transWebpBytes = await drain(transWebpRes.bytes);
+      await runtime.runPromise(transWebpRes.closed);
+      expect(transWebpRes.facts).toMatchObject({ width: 200, height: 160, alpha: 'binary' });
+      const transWebpRaw = await sharp(transWebpBytes).raw().toBuffer({ resolveWithObject: true });
+      expect(transWebpRaw.data[(5 * 200 + 100) * 4 + 3]).toBe(0);
+      expect(transWebpRaw.data[(80 * 200 + 100) * 4 + 3]).toBe(255);
+
+      // 7. 16-bit Display-P3 PNG opaque + transparent padding preserves exact 16-bit depth, P3 ICC, and binary alpha (65535 vs 0).
+      const png16 = await sharp({
+        create: { width: 400, height: 200, channels: 3, background: { r: 60, g: 120, b: 180 } },
+      })
+        .withIccProfile('p3')
+        .toColourspace('rgb16')
+        .png()
+        .toBuffer();
+      const png16Job = await makeJob('contain-16bit-trans', png16, 'png', 200, 160, {
+        framing: 'contain',
+        contentWidth: 200,
+        contentHeight: 100,
+        padding: 'transparent',
+        gamut: 'p3',
+        depth: { kind: 'single', bits: 16 },
+        alpha: 'binary',
+      });
+      const png16Res = await runtime.runPromise(RenditionProcessor.use((p) => p.process(png16Job)));
+      if (png16Res.kind !== 'processed') throw new Error('Expected 16-bit transparent-padded PNG');
+      const png16Bytes = await drain(png16Res.bytes);
+      await runtime.runPromise(png16Res.closed);
+      expect(png16Res.facts).toMatchObject({
+        width: 200,
+        height: 160,
+        gamut: 'p3',
+        depth: { kind: 'single', bits: 16 },
+        alpha: 'binary',
+      });
+      const png16Raw = await sharp(png16Bytes)
+        .toColourspace('rgb16')
+        .raw({ depth: 'ushort' })
+        .toBuffer();
+      const u16 = new Uint16Array(png16Raw.buffer, png16Raw.byteOffset, png16Raw.byteLength / 2);
+      expect(u16[(5 * 200 + 100) * 4 + 3]).toBe(0);
+      expect(u16[(80 * 200 + 100) * 4 + 3]).toBe(65535);
+
+      // 8. 16-bit fractional-alpha PNG with opaque #ff8040 padding preserves 16-bit depth, alpha, and exact padding color.
+      const png16Alpha = await sharp({
+        create: {
+          width: 400,
+          height: 200,
+          channels: 4,
+          background: { r: 40, g: 180, b: 90, alpha: 0.5 },
+        },
+      })
+        .toColourspace('rgb16')
+        .png()
+        .toBuffer();
+      const png16ColorJob = await makeJob('contain-16bit-color', png16Alpha, 'png', 200, 160, {
+        framing: 'contain',
+        contentWidth: 200,
+        contentHeight: 100,
+        padding: '#ff8040',
+        depth: { kind: 'single', bits: 16 },
+        alpha: 'fractional',
+      });
+      const png16ColorRes = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(png16ColorJob))
+      );
+      if (png16ColorRes.kind !== 'processed') throw new Error('Expected 16-bit color-padded PNG');
+      const png16ColorBytes = await drain(png16ColorRes.bytes);
+      await runtime.runPromise(png16ColorRes.closed);
+      expect(png16ColorRes.facts).toMatchObject({
+        width: 200,
+        height: 160,
+        depth: { kind: 'single', bits: 16 },
+        alpha: 'fractional',
+      });
+      const png16ColorRaw = await sharp(png16ColorBytes)
+        .toColourspace('rgb16')
+        .raw({ depth: 'ushort' })
+        .toBuffer();
+      const u16c = new Uint16Array(
+        png16ColorRaw.buffer,
+        png16ColorRaw.byteOffset,
+        png16ColorRaw.byteLength / 2
+      );
+      expect([...u16c.subarray((5 * 200 + 100) * 4, (5 * 200 + 100) * 4 + 4)]).toEqual([
+        65535, 32896, 16448, 65535,
+      ]);
+      expect(u16c[(80 * 200 + 100) * 4 + 3]).toBeGreaterThan(20000);
+      expect(u16c[(80 * 200 + 100) * 4 + 3]).toBeLessThan(45000);
+
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
 });
 
 renditionProcessorContract(drivenAdapterIntegrationTests, async () => {

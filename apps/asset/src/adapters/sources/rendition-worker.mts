@@ -6,9 +6,13 @@ import { finished } from 'node:stream/promises';
 import sharp, { type Metadata } from 'sharp';
 import { z } from 'zod';
 import {
+  centeredPadding,
+  convertSrgbPadding,
+  pad16BitCanvas,
   readEncodingSignalsFile,
   readPngCicpFile,
   stripPngMetadataTransform,
+  wrapTiff16,
 } from '../native/index.js';
 import { inspectSharpFacts } from '../native/sharp-facts.js';
 
@@ -17,6 +21,11 @@ const input = z
     format: z.enum(['jpg', 'png', 'webp']),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
+    framing: z.enum(['proportional', 'contain', 'cover', 'fill']),
+    contentWidth: z.number().int().positive(),
+    contentHeight: z.number().int().positive(),
+    padding: z.union([z.literal('transparent'), z.string().regex(/^#[0-9a-f]{6}$/)]).optional(),
+    gamut: z.enum(['srgb', 'p3', 'rec2020']),
     depthBits: z.union([z.literal(8), z.literal(16)]),
     sourceByteLength: z.number().int().positive(),
     sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -55,24 +64,115 @@ async function streamSourceToFile(): Promise<boolean> {
   }
 }
 
-function buildResizePipeline(space: string | undefined) {
-  let transformer = sharp(input.inputPath, {
-    sequentialRead: true,
-    failOn: 'warning',
-    limitInputPixels: input.sourcePixels,
-  })
-    .rotate()
-    .resize(input.width, input.height, { fit: 'fill' })
-    .keepIccProfile();
-  if (input.format === 'png' && input.depthBits === 16)
-    transformer = transformer.toColourspace(space === 'grey16' ? 'grey16' : 'rgb16');
+function encodeFormat(transformer: sharp.Sharp) {
   if (input.format === 'jpg') return transformer.jpeg({ quality: 90, progressive: true });
   if (input.format === 'png') return transformer.png({ compressionLevel: 6 });
   return transformer.webp({ quality: 90 });
 }
 
-async function encodeBounded(space: string | undefined, preserveCicp: Buffer | undefined) {
-  const transformer = buildResizePipeline(space);
+function sourceBase() {
+  return sharp(input.inputPath, {
+    sequentialRead: true,
+    failOn: 'warning',
+    limitInputPixels: input.sourcePixels,
+  }).rotate();
+}
+
+function displayedSize(sourceMeta: Metadata) {
+  const swap =
+    sourceMeta.orientation !== undefined &&
+    sourceMeta.orientation >= 5 &&
+    sourceMeta.orientation <= 8;
+  return {
+    width: swap ? (sourceMeta.height ?? 0) : (sourceMeta.width ?? 0),
+    height: swap ? (sourceMeta.width ?? 0) : (sourceMeta.height ?? 0),
+  };
+}
+
+function resizedContent(sourceMeta: Metadata) {
+  const displayed = displayedSize(sourceMeta);
+  const base = sourceBase();
+  return input.contentWidth === displayed.width && input.contentHeight === displayed.height
+    ? base
+    : base.resize(input.contentWidth, input.contentHeight, { fit: 'fill' });
+}
+
+async function buildContain16Pipeline(sourceMeta: Metadata) {
+  const paddingRgba: readonly [number, number, number, number] =
+    input.padding === 'transparent'
+      ? [0, 0, 0, 0]
+      : [...convertSrgbPadding(input.padding ?? '#000000', input.gamut, 65535), 65535];
+  const raw = await resizedContent(sourceMeta)
+    .toColourspace('rgb16')
+    .raw({ depth: 'ushort' })
+    .toBuffer({ resolveWithObject: true });
+  const srcChannels: 3 | 4 = raw.info.channels === 4 ? 4 : 3;
+  const src = new Uint16Array(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength / 2);
+  const padded = pad16BitCanvas({
+    src,
+    srcChannels,
+    contentWidth: input.contentWidth,
+    contentHeight: input.contentHeight,
+    width: input.width,
+    height: input.height,
+    paddingRgba,
+  });
+  const tiff = wrapTiff16(
+    input.width,
+    input.height,
+    padded.channels,
+    padded.pixels,
+    sourceMeta.icc
+  );
+  return sharp(tiff, { failOn: 'warning', limitInputPixels: input.width * input.height })
+    .keepIccProfile()
+    .toColourspace('rgb16')
+    .png({ compressionLevel: 6 });
+}
+
+async function buildContain8Pipeline(sourceMeta: Metadata) {
+  const pad = centeredPadding(input.width, input.height, input.contentWidth, input.contentHeight);
+  const transparent = input.padding === 'transparent';
+  const [r, g, b] = transparent
+    ? [0, 0, 0]
+    : convertSrgbPadding(input.padding ?? '#000000', input.gamut, 255);
+  const background = { r, g, b, alpha: transparent ? 0 : 1 };
+  const chromaticOnGray = sourceMeta.space === 'b-w' && (r !== g || g !== b);
+  let base = resizedContent(sourceMeta);
+  if (chromaticOnGray) {
+    const promoted = await base
+      .toColourspace('srgb')
+      .keepIccProfile()
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    base = sharp(promoted, { failOn: 'warning', limitInputPixels: input.width * input.height });
+  }
+  if (transparent) base = base.ensureAlpha(1);
+  return encodeFormat(base.extend({ ...pad, background }).keepIccProfile());
+}
+
+async function buildResizePipeline(sourceMeta: Metadata) {
+  if (input.framing === 'contain') {
+    return input.format === 'png' && input.depthBits === 16
+      ? buildContain16Pipeline(sourceMeta)
+      : buildContain8Pipeline(sourceMeta);
+  }
+  let transformer = sourceBase()
+    .resize(
+      input.width,
+      input.height,
+      input.framing === 'cover' ? { fit: 'cover', position: 'centre' } : { fit: 'fill' }
+    )
+    .keepIccProfile();
+  if (input.format === 'png' && input.depthBits === 16)
+    transformer = transformer.toColourspace(
+      String(sourceMeta.space) === 'grey16' ? 'grey16' : 'rgb16'
+    );
+  return encodeFormat(transformer);
+}
+
+async function encodeBounded(sourceMeta: Metadata, preserveCicp: Buffer | undefined) {
+  const transformer = await buildResizePipeline(sourceMeta);
   const source =
     input.format === 'png'
       ? transformer.pipe(stripPngMetadataTransform(preserveCicp))
@@ -152,7 +252,7 @@ try {
     input.format === 'png'
       ? await readPngCicpFile(input.inputPath, input.sourceByteLength)
       : undefined;
-  const encoded = await encodeBounded(sourceMeta.space, preserveCicp);
+  const encoded = await encodeBounded(sourceMeta, preserveCicp);
   await unlink(input.inputPath).catch(() => undefined);
   if (encoded.limitExceeded) {
     await unlink(input.outputPath).catch(() => undefined);

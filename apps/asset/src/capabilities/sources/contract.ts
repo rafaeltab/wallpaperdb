@@ -65,18 +65,24 @@ export interface SourceInspection {
   readonly retryAt?: number;
   readonly facts: SupplementaryFacts | null;
 }
+export type RenditionFormat = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
+export type RenditionMotion = 'static' | 'animated';
+export type RenditionRange = 'sdr' | 'hdr';
+export type RenditionGamut = 'srgb' | 'p3' | 'rec2020';
+export type RenditionAlpha = 'opaque' | 'binary' | 'fractional';
+export type QualifiedPathKind = 'sdr-resize' | 'embedded-sdr-base' | 'hdr-to-sdr' | 'convert';
 export interface RenditionProcessingFacts {
   readonly width: number;
   readonly height: number;
-  readonly format: 'jpg' | 'png' | 'webp';
+  readonly format: RenditionFormat;
   readonly mimeType: string;
   readonly byteLength: number;
   readonly digest: string;
-  readonly motion: 'static';
-  readonly range: 'sdr' | 'hdr' | null;
-  readonly gamut: 'srgb' | 'p3' | 'rec2020' | null;
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange | null;
+  readonly gamut: RenditionGamut | null;
   readonly depth: SourceDepth | null;
-  readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
+  readonly alpha: RenditionAlpha | null;
   readonly orientation: number;
 }
 /** One deliverable Rendition. For exact Sources and generated GETs, `validator` identifies
@@ -110,14 +116,65 @@ export type RenditionOutcome =
         readonly close: () => Effect.Effect<void>;
       };
     };
-export interface RenditionResizeJob {
+export interface QualifiedRenditionTarget {
+  readonly width: number;
+  readonly height: number;
+  readonly exactGeometry: boolean;
+  readonly format: RenditionFormat;
+  readonly mimeType: string;
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange;
+  readonly gamut: RenditionGamut;
+  readonly depth:
+    | { readonly kind: 'auto' }
+    | { readonly kind: 'exact'; readonly depth: SourceDepth };
+  readonly transparency:
+    | { readonly kind: 'preserve-alpha'; readonly alpha: RenditionAlpha }
+    | { readonly kind: 'coerce' }
+    | { readonly kind: 'background'; readonly color: RenditionColor };
+  readonly fit?: RenditionRequest['fit'];
+  readonly padding?: RenditionRequest['padding'];
+}
+export interface QualifiedRenditionPath {
+  readonly path: QualifiedPathKind;
+  readonly format: RenditionFormat;
+  readonly mimeType: string;
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
+  readonly processingCost?: number;
+}
+export interface RenditionQualificationInput {
+  readonly source: AcceptedSource;
+  readonly supplementary: SupplementaryFacts;
+  readonly target: QualifiedRenditionTarget;
+}
+export interface RenditionPotentialInput {
+  readonly source: AcceptedSource;
+  readonly request: RenditionRequest;
+  readonly reference: AcceptedSource;
+  readonly target: { readonly width: number; readonly height: number; readonly exact: boolean };
+}
+export interface RenditionQualification {
+  readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
+  readonly mayQualify: (input: RenditionPotentialInput) => boolean;
+}
+export interface RenditionProcessingJob {
   readonly assetId: string;
   readonly sourceId: string;
   readonly sourceFacts: SourceFacts;
-  readonly format: 'jpg' | 'png' | 'webp';
+  readonly path: QualifiedPathKind;
+  readonly format: RenditionFormat;
+  readonly mimeType: string;
   readonly width: number;
   readonly height: number;
-  readonly depthBits: 8 | 16;
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
   readonly maxOutputBytes: number;
   readonly readExpiresAt: number;
 }
@@ -131,8 +188,9 @@ export type RenditionProcessingResult =
     }
   | { readonly kind: 'output-limit-exceeded' };
 export interface RenditionProcessorPort {
-  readonly resize: (
-    job: RenditionResizeJob
+  readonly qualification: RenditionQualification;
+  readonly process: (
+    job: RenditionProcessingJob
   ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
 }
 export class RenditionProcessor extends Context.Service<

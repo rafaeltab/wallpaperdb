@@ -1,7 +1,19 @@
-import type { RenditionRequest, SourceFacts, SupplementaryFacts } from './contract.js';
+import type {
+  QualifiedRenditionPath,
+  QualifiedRenditionTarget,
+  RenditionAlpha,
+  RenditionFormat,
+  RenditionPotentialInput,
+  RenditionQualification,
+  RenditionQualificationInput,
+  RenditionRequest,
+  SourceDepth,
+  SourceFacts,
+  SupplementaryFacts,
+} from './contract.js';
 import type { RenditionLimits } from './policy.js';
 
-export type Format = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
+export type Format = RenditionFormat;
 export type ResizeFormat = 'jpg' | 'png' | 'webp';
 
 export const formatByMimeType: Readonly<Record<string, Format>> = {
@@ -11,7 +23,15 @@ export const formatByMimeType: Readonly<Record<string, Format>> = {
   'image/avif': 'avif',
   'image/gif': 'gif',
 };
+export const mimeTypeByFormat: Readonly<Record<Format, string>> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+};
 export const alphaFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'avif', 'gif']);
+export const animatedFormats: ReadonlySet<Format> = new Set(['webp', 'avif', 'gif']);
 export const resizeFormats: ReadonlySet<Format> = new Set(['jpg', 'png', 'webp']);
 
 export const animated = (facts: SourceFacts) => (facts.animation?.frames ?? 1) > 1;
@@ -21,6 +41,22 @@ export const effectiveAlpha = (facts: SourceFacts, supplementary: SupplementaryF
   facts.hasAlpha === false ? ('opaque' as const) : (supplementary?.alpha ?? null);
 export const withinLimits = (width: number, height: number, limits: RenditionLimits) =>
   width <= limits.maxWidth && height <= limits.maxHeight && width * height <= limits.maxPixels;
+
+export function sameDepth(a: SourceDepth, b: SourceDepth) {
+  if (a.kind !== b.kind) return false;
+  return a.kind === 'single' && b.kind === 'single'
+    ? a.bits === b.bits
+    : a.kind === 'gain-map' &&
+        b.kind === 'gain-map' &&
+        a.baseBits === b.baseBits &&
+        a.mapBits === b.mapBits;
+}
+
+export function alphaPreserved(actual: RenditionAlpha, expected: RenditionAlpha) {
+  if (expected === 'opaque') return actual === 'opaque';
+  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
+  return actual === 'fractional';
+}
 
 /** Exact rational half-up rounding for positive integer numerator/denominator. */
 function roundHalfUp(numerator: bigint, denominator: bigint): number {
@@ -117,3 +153,80 @@ export function qualifiedResizeDepthBits(
   if (!hasCompleteSdrFacts(facts, supplementary)) return undefined;
   return qualifiedDepthForFormat(format, supplementary?.depth ?? null);
 }
+
+function defaultTransparencyMatches(
+  sourceAlpha: RenditionAlpha,
+  sourceFormat: Format,
+  transparency: QualifiedRenditionTarget['transparency']
+) {
+  if (transparency.kind === 'coerce') return true;
+  if (transparency.kind === 'background')
+    return sourceAlpha === 'opaque' && alphaFormats.has(sourceFormat);
+  return alphaPreserved(sourceAlpha, transparency.alpha);
+}
+
+function qualifyDefaultSdrResize({
+  source,
+  supplementary,
+  target,
+}: RenditionQualificationInput): QualifiedRenditionPath | undefined {
+  if (target.fit !== undefined || target.exactGeometry) return undefined;
+  const depthBits = qualifiedResizeDepthBits(source.facts, supplementary);
+  const sourceFormat = formatByMimeType[source.facts.mimeType];
+  const sourceAlpha = effectiveAlpha(source.facts, supplementary);
+  if (!depthBits || !sourceFormat || !sourceAlpha || !supplementary.gamut) return undefined;
+  if (
+    target.format !== sourceFormat ||
+    target.motion !== 'static' ||
+    target.range !== 'sdr' ||
+    target.gamut !== supplementary.gamut
+  )
+    return undefined;
+  const depth: SourceDepth = { kind: 'single', bits: depthBits };
+  if (target.depth.kind === 'exact' && !sameDepth(depth, target.depth.depth)) return undefined;
+  if (!defaultTransparencyMatches(sourceAlpha, sourceFormat, target.transparency)) return undefined;
+  return {
+    path: 'sdr-resize',
+    format: sourceFormat,
+    mimeType: source.facts.mimeType,
+    motion: 'static',
+    range: 'sdr',
+    gamut: supplementary.gamut,
+    depth,
+    alpha: sourceAlpha,
+    processingCost: 1,
+  };
+}
+
+function mayQualifyDefaultSdrResize({
+  source,
+  request,
+  reference,
+  target,
+}: RenditionPotentialInput): boolean {
+  const format = formatByMimeType[source.facts.mimeType];
+  if (!format || target.exact || request.fit !== undefined) return false;
+  if (!resizeFormats.has(format) || animated(source.facts)) return false;
+  if (request.range === 'hdr' || request.motion === 'animated') return false;
+  if (request.motion === 'preserve' && animated(reference.facts)) return false;
+  const expectedFormat =
+    request.format === 'preserve' ? formatByMimeType[reference.facts.mimeType] : request.format;
+  if (request.format !== 'inherit' && format !== expectedFormat) return false;
+  if (request.padding === 'transparent' && !alphaFormats.has(format)) return false;
+  const opaqueBg =
+    request.transparency !== 'inherit' &&
+    request.transparency !== 'coerce' &&
+    request.transparency !== 'preserve';
+  if (opaqueBg && !alphaFormats.has(format)) return false;
+  return (
+    typeof request.depth !== 'number' ||
+    request.depth === 8 ||
+    (format === 'png' && request.depth === 16)
+  );
+}
+
+/** Built-in qualification matching the currently qualified native static SDR resize path. */
+export const defaultRenditionQualification: RenditionQualification = {
+  qualify: qualifyDefaultSdrResize,
+  mayQualify: mayQualifyDefaultSdrResize,
+};

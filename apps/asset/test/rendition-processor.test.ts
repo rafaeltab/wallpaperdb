@@ -14,7 +14,7 @@ import {
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
-  type RenditionResizeJob,
+  type RenditionProcessingJob,
   type SourceBytesPort,
 } from '../src/capabilities/sources/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -67,8 +67,8 @@ async function makeJob(
   format: 'jpg' | 'png' | 'webp',
   width: number,
   height: number,
-  overrides: Partial<RenditionResizeJob> = {}
-): Promise<RenditionResizeJob> {
+  overrides: Partial<RenditionProcessingJob> = {}
+): Promise<RenditionProcessingJob> {
   stored.set(sourceId, body);
   const meta = await sharp(body).metadata();
   const swap = meta.orientation !== undefined && meta.orientation >= 5 && meta.orientation <= 8;
@@ -86,10 +86,16 @@ async function makeJob(
       hasAlpha: meta.hasAlpha ?? false,
       orientation: meta.orientation ?? 1,
     },
+    path: 'sdr-resize',
     format,
+    mimeType: mimeByFormat[format],
     width,
     height,
-    depthBits: 8,
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: meta.hasAlpha ? 'fractional' : 'opaque',
     maxOutputBytes: 64 * 1024 * 1024,
     readExpiresAt: Date.now() + 60000,
     ...overrides,
@@ -153,7 +159,9 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         .jpeg()
         .toBuffer();
       const jpegJob = await makeJob('rot-jpeg', rotatedJpeg, 'jpg', 240, 320);
-      const jpegResult = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(jpegJob)));
+      const jpegResult = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(jpegJob))
+      );
       if (jpegResult.kind !== 'processed') throw new Error('Expected processed JPEG');
       const jpegBytes = await drain(jpegResult.bytes);
       await runtime.runPromise(jpegResult.closed);
@@ -192,8 +200,10 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
           .toBuffer(),
         'Private PNG tEXt Secret'
       );
-      const pngJob = await makeJob('p3-png16', png16WithMeta, 'png', 160, 90, { depthBits: 16 });
-      const pngResult = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(pngJob)));
+      const pngJob = await makeJob('p3-png16', png16WithMeta, 'png', 160, 90, {
+        depth: { kind: 'single', bits: 16 },
+      });
+      const pngResult = await runtime.runPromise(RenditionProcessor.use((p) => p.process(pngJob)));
       if (pngResult.kind !== 'processed') throw new Error('Expected processed PNG');
       const pngBytes = await drain(pngResult.bytes);
       await runtime.runPromise(pngResult.closed);
@@ -231,7 +241,9 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         .webp()
         .toBuffer();
       const webpJob = await makeJob('alpha-webp', webpWithMeta, 'webp', 256, 256);
-      const webpResult = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(webpJob)));
+      const webpResult = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(webpJob))
+      );
       if (webpResult.kind !== 'processed') throw new Error('Expected processed WebP');
       const webpBytes = await drain(webpResult.bytes);
       await runtime.runPromise(webpResult.closed);
@@ -267,7 +279,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         largePrefixText
       );
       const cicpJob = await makeJob('png-cicp-p3', cicpPng, 'png', 60, 30);
-      const cicpRes = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(cicpJob)));
+      const cicpRes = await runtime.runPromise(RenditionProcessor.use((p) => p.process(cicpJob)));
       expect(cicpRes.kind).toBe('processed');
       if (cicpRes.kind !== 'processed') throw new Error('expected processed');
       const cicpBytes = await drain(cicpRes.bytes);
@@ -301,7 +313,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         .png()
         .toBuffer();
       const job = await makeJob('oversized', png, 'png', 256, 256, { maxOutputBytes: 1024 });
-      const result = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(job)));
+      const result = await runtime.runPromise(RenditionProcessor.use((p) => p.process(job)));
       expect(result).toEqual({ kind: 'output-limit-exceeded' });
       expect(await readdir(stagingDir)).toEqual([]);
       expect(workerChildren()).toEqual([]);
@@ -324,7 +336,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         sourceFacts: { ...baseJob.sourceFacts, digest: 'f'.repeat(64) },
       };
       const failed = await runtime.runPromise(
-        RenditionProcessor.use((p) => p.resize(tampered)).pipe(Effect.flip)
+        RenditionProcessor.use((p) => p.process(tampered)).pipe(Effect.flip)
       );
       expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
       expect(await readdir(stagingDir)).toEqual([]);
@@ -393,7 +405,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
             .pipe(Effect.forkDetach);
           yield* Deferred.await(bgStarted);
 
-          const fiber = yield* processor.resize(job).pipe(Effect.forkDetach);
+          const fiber = yield* processor.process(job).pipe(Effect.forkDetach);
           let children: number[] = [];
           for (let attempt = 0; attempt < 500 && children.length === 0; attempt++) {
             yield* Effect.sleep('10 millis');
@@ -427,7 +439,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     const timeoutEnv = await createRuntime(400, timeoutStream.storage);
     try {
       const pendingExit = timeoutEnv.runtime.runPromiseExit(
-        RenditionProcessor.use((p) => p.resize(job))
+        RenditionProcessor.use((p) => p.process(job))
       );
       let seenChildren: number[] = [];
       for (let attempt = 0; attempt < 200 && seenChildren.length === 0; attempt++) {
@@ -466,13 +478,13 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     const shutdownEnv = await createRuntime(60000, shutdownStorage);
     try {
       const staged = await shutdownEnv.runtime.runPromise(
-        RenditionProcessor.use((p) => p.resize(smallJob))
+        RenditionProcessor.use((p) => p.process(smallJob))
       );
       expect(staged.kind).toBe('processed');
       expect(await readdir(shutdownEnv.stagingDir)).toHaveLength(1);
 
       const inflight = shutdownEnv.runtime.runPromiseExit(
-        RenditionProcessor.use((p) => p.resize(inflightJob))
+        RenditionProcessor.use((p) => p.process(inflightJob))
       );
       let runningPids: number[] = [];
       for (let attempt = 0; attempt < 500 && runningPids.length === 0; attempt++) {
@@ -526,7 +538,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     const env = await createRuntime(60000, delayingStorage);
     try {
       const processor = await env.runtime.runPromise(RenditionProcessor);
-      const pending = Effect.runPromiseExit(processor.resize(job));
+      const pending = Effect.runPromiseExit(processor.process(job));
       await onReadStarted;
       await env.runtime.dispose();
       releaseRead();
@@ -580,7 +592,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
 
           const expiringJob = { ...smallJob, readExpiresAt: now + 40 };
           const queued = yield* processor
-            .resize(expiringJob)
+            .process(expiringJob)
             .pipe(Effect.provideService(Clock.Clock, clock), Effect.forkDetach);
           yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
           yield* Effect.promise(() => clocks.runPromise(TestClock.setTime(now + 100)));
@@ -602,6 +614,39 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     } finally {
       await expiredEnv.runtime.dispose();
       await clocks.dispose();
+    }
+  }, 30000);
+
+  it('rejects unqualified processing paths before staging or opening Source bytes', async () => {
+    let readCalls = 0;
+    const { runtime, stagingDir } = await createRuntime(60000, {
+      ...sourceBytes,
+      read: (sourceId, assetId, lifetimeMs) => {
+        readCalls++;
+        return sourceBytes.read(sourceId, assetId, lifetimeMs);
+      },
+    });
+    try {
+      const jpg = await sharp({
+        create: { width: 320, height: 180, channels: 3, background: '#112233' },
+      })
+        .jpeg()
+        .toBuffer();
+      const unsupported = await makeJob('unqualified', jpg, 'jpg', 160, 90, {
+        path: 'hdr-to-sdr',
+      });
+      const err = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(unsupported)).pipe(Effect.flip)
+      );
+      expect(err).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'unsupported-path',
+        cause: 'hdr-to-sdr',
+      });
+      expect(readCalls).toBe(0);
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
     }
   }, 30000);
 });

@@ -12,6 +12,8 @@ import {
   normalizeRenditionRequest,
   sourcesLayer,
   type AcceptedSource,
+  type QualifiedRenditionPath,
+  type RenditionFormat,
   type RenditionLimits,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
@@ -1432,6 +1434,911 @@ describe('Sources.deliver', capabilityTests, () => {
       } finally {
         finishRelease();
         await interruptRuntime.dispose();
+      }
+    });
+  });
+
+  describe('faithful multi-Source selection (#933)', () => {
+    const sdr8: SupplementaryFacts = {
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+    };
+    const gainMap8: SupplementaryFacts = {
+      range: 'hdr',
+      gamut: 'p3',
+      depth: { kind: 'gain-map', baseBits: 8, mapBits: 8 },
+      alpha: 'opaque',
+    };
+    const hdr10: SupplementaryFacts = {
+      range: 'hdr',
+      gamut: 'rec2020',
+      depth: { kind: 'single', bits: 10 },
+      alpha: 'opaque',
+    };
+    const inspected = (facts: SupplementaryFacts): SourceInspection => ({
+      status: 'inspected',
+      facts,
+    });
+    const formatByMime: Readonly<Record<string, RenditionFormat>> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/avif': 'avif',
+      'image/gif': 'gif',
+    };
+    const mimeByFormat: Readonly<Record<RenditionFormat, string>> = {
+      jpg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+      avif: 'image/avif',
+      gif: 'image/gif',
+    };
+
+    /** Controlled qualification fixture exercising unavailable native conversion paths. */
+    function controlledQualification(
+      options: {
+        readonly embeddedSdrBase?: boolean;
+        readonly hdrToSdr?: boolean;
+        readonly formatConvert?: boolean;
+        readonly gamutConvert?: boolean;
+        readonly depthConvert?: boolean;
+        readonly hdrResize?: boolean;
+        readonly animatedConvert?: boolean;
+      } = {}
+    ): RenditionQualification {
+      return {
+        qualify: ({ source: candidate, supplementary, target }) => {
+          const builtIn = defaultRenditionQualification.qualify({
+            source: candidate,
+            supplementary,
+            target,
+          });
+          if (builtIn) return builtIn;
+          if (target.fit !== undefined) return undefined;
+          const sourceFormat = formatByMime[candidate.facts.mimeType];
+          if (!sourceFormat) return undefined;
+          const isAnim = (candidate.facts.animation?.frames ?? 1) > 1;
+          if (target.motion !== (isAnim ? 'animated' : 'static') && !options.animatedConvert)
+            return undefined;
+          if (target.motion === 'animated' && !isAnim) return undefined;
+          const formatChanged = target.format !== sourceFormat;
+          if (formatChanged && !options.formatConvert) return undefined;
+          const gamutChanged = target.gamut !== supplementary.gamut;
+          if (gamutChanged && !options.gamutConvert) return undefined;
+          if (target.transparency.kind === 'background') return undefined;
+          const alpha =
+            target.transparency.kind === 'coerce' && target.format === 'jpg'
+              ? 'opaque'
+              : (supplementary.alpha ?? 'opaque');
+
+          // Embedded authored SDR base extraction from gain-map HDR Source.
+          if (
+            options.embeddedSdrBase &&
+            target.range === 'sdr' &&
+            supplementary.depth?.kind === 'gain-map'
+          ) {
+            const baseDepth = { kind: 'single' as const, bits: supplementary.depth.baseBits };
+            const outputDepth = target.depth.kind === 'exact' ? target.depth.depth : baseDepth;
+            if (
+              outputDepth.kind !== 'single' ||
+              (outputDepth.bits !== baseDepth.bits && !options.depthConvert)
+            )
+              return undefined;
+            return {
+              path: 'embedded-sdr-base',
+              format: target.format,
+              mimeType: mimeByFormat[target.format],
+              motion: target.motion,
+              range: 'sdr',
+              gamut: target.gamut,
+              depth: outputDepth,
+              alpha,
+            } satisfies QualifiedRenditionPath;
+          }
+
+          // Qualified HDR-to-SDR tone-mapping conversion from HDR-only Source.
+          if (
+            options.hdrToSdr &&
+            target.range === 'sdr' &&
+            supplementary.range === 'hdr' &&
+            supplementary.depth?.kind === 'single'
+          ) {
+            const outputDepth =
+              target.depth.kind === 'exact'
+                ? target.depth.depth
+                : ({ kind: 'single', bits: 8 } as const);
+            if (outputDepth.kind !== 'single') return undefined;
+            return {
+              path: 'hdr-to-sdr',
+              format: target.format,
+              mimeType: mimeByFormat[target.format],
+              motion: target.motion,
+              range: 'sdr',
+              gamut: target.gamut,
+              depth: outputDepth,
+              alpha,
+            } satisfies QualifiedRenditionPath;
+          }
+
+          // Qualified HDR resize/conversion.
+          if (options.hdrResize && target.range === 'hdr' && supplementary.range === 'hdr') {
+            if (!supplementary.depth) return undefined;
+            const outputDepth =
+              target.depth.kind === 'exact' ? target.depth.depth : supplementary.depth;
+            return {
+              path: 'convert',
+              format: target.format,
+              mimeType: mimeByFormat[target.format],
+              motion: target.motion,
+              range: 'hdr',
+              gamut: target.gamut,
+              depth: outputDepth,
+              alpha,
+            } satisfies QualifiedRenditionPath;
+          }
+
+          // Qualified SDR format / gamut / depth conversion.
+          if (
+            target.range === 'sdr' &&
+            supplementary.range === 'sdr' &&
+            supplementary.depth?.kind === 'single'
+          ) {
+            const outputDepth =
+              target.depth.kind === 'exact' ? target.depth.depth : supplementary.depth;
+            if (outputDepth.kind !== 'single') return undefined;
+            if (outputDepth.bits !== supplementary.depth.bits && !options.depthConvert)
+              return undefined;
+            if (!formatChanged && !gamutChanged && outputDepth.bits === supplementary.depth.bits)
+              return undefined;
+            return {
+              path: 'convert',
+              format: target.format,
+              mimeType: mimeByFormat[target.format],
+              motion: target.motion,
+              range: 'sdr',
+              gamut: target.gamut,
+              depth: outputDepth,
+              alpha,
+            } satisfies QualifiedRenditionPath;
+          }
+          return undefined;
+        },
+        mayQualify: ({ request, target }) => {
+          if (request.fit !== undefined && !target.exact) return false;
+          return Boolean(
+            options.embeddedSdrBase ||
+              options.hdrToSdr ||
+              options.formatConvert ||
+              options.gamutConvert ||
+              options.depthConvert ||
+              options.hdrResize
+          );
+        },
+      };
+    }
+
+    const jpg = (id: string, width: number, height: number, model = 'sdr-jpeg') =>
+      source(id, { model, mimeType: 'image/jpeg', width, height, hasAlpha: false });
+    const png = (id: string, width: number, height: number, hasAlpha = false) =>
+      source(id, { model: 'sdr-png', mimeType: 'image/png', width, height, hasAlpha });
+    const avif = (id: string, width: number, height: number, model = 'hdr-avif') =>
+      source(id, { model, mimeType: 'image/avif', width, height, hasAlpha: false });
+
+    it('ranks authored SDR > embedded authored SDR base > qualified conversion before area (closer conversion loses to authored SDR)', async () => {
+      const authored4k = jpg('authored-4k', 3840, 2160);
+      const gainMap1080 = jpg('gainmap-1080', 1920, 1080, 'gain-map-jpeg');
+      const hdrOnly1080 = avif('hdr-1080', 1920, 1080);
+      const qual = controlledQualification({
+        embeddedSdrBase: true,
+        hdrToSdr: true,
+        formatConvert: true,
+        gamutConvert: true,
+      });
+
+      // All three eligible for w=1920&range=sdr&format=jpg&gamut=srgb:
+      // 4K authored SDR beats exact-size 1080p gain-map and exact-size 1080p HDR-only.
+      const h1 = harness(
+        asset([hdrOnly1080, gainMap1080, authored4k], 'hdr-1080', {
+          'authored-4k': inspected(sdr8),
+          'gainmap-1080': inspected(gainMap8),
+          'hdr-1080': inspected(hdr10),
+        }),
+        { qualification: qual }
+      );
+      try {
+        const res = await h1.deliver(
+          { w: '1920', range: 'sdr', format: 'jpg', gamut: 'srgb' },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'authored-4k', extension: 'jpg' },
+        });
+        expect(h1.resizeJobs[0]).toMatchObject({
+          sourceId: 'authored-4k',
+          path: 'sdr-resize',
+          width: 1920,
+          height: 1080,
+        });
+      } finally {
+        await h1.runtime.dispose();
+      }
+
+      // When authored SDR is too small (1280x720 -> ineligible), 4K gain-map SDR base beats 1080p HDR-only conversion.
+      const smallAuthored = jpg('authored-720', 1280, 720);
+      const gainMap4k = jpg('gainmap-4k', 3840, 2160, 'gain-map-jpeg');
+      const h2 = harness(
+        asset([hdrOnly1080, gainMap4k, smallAuthored], 'hdr-1080', {
+          'authored-720': inspected(sdr8),
+          'gainmap-4k': inspected(gainMap8),
+          'hdr-1080': inspected(hdr10),
+        }),
+        { qualification: qual }
+      );
+      try {
+        const res = await h2.deliver(
+          { w: '1920', range: 'sdr', format: 'jpg', gamut: 'srgb' },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'gainmap-4k', extension: 'jpg' },
+        });
+        expect(h2.resizeJobs[0]).toMatchObject({
+          sourceId: 'gainmap-4k',
+          path: 'embedded-sdr-base',
+          range: 'sdr',
+          gamut: 'srgb',
+        });
+      } finally {
+        await h2.runtime.dispose();
+      }
+
+      // When neither authored SDR nor gain-map is eligible, qualified HDR-to-SDR conversion wins.
+      const h3 = harness(
+        asset([hdrOnly1080, smallAuthored], 'hdr-1080', {
+          'authored-720': inspected(sdr8),
+          'hdr-1080': inspected(hdr10),
+        }),
+        { qualification: qual }
+      );
+      try {
+        const res = await h3.deliver(
+          { w: '1920', range: 'sdr', format: 'jpg', gamut: 'srgb' },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'hdr-1080', extension: 'jpg' },
+        });
+        expect(h3.resizeJobs[0]).toMatchObject({
+          sourceId: 'hdr-1080',
+          path: 'hdr-to-sdr',
+          range: 'sdr',
+          gamut: 'srgb',
+        });
+      } finally {
+        await h3.runtime.dispose();
+      }
+    });
+
+    it('prefers eligible Default within the required SDR precedence class when both axes inherit, otherwise that class largest Source', async () => {
+      const qual = controlledQualification({
+        embeddedSdrBase: true,
+        hdrToSdr: true,
+        formatConvert: true,
+        gamutConvert: true,
+      });
+
+      // Default is 4K HDR-only (class 2); secondaries are 1080p and 2K authored SDR (class 0).
+      // Both axes inherit + range=sdr -> class 0 wins, Default is not in class 0 -> largest in class 0 (2K) wins!
+      const h1 = harness(
+        asset(
+          [avif('hdr-def-4k', 3840, 2160), jpg('sdr-1080', 1920, 1080), jpg('sdr-2k', 2560, 1440)],
+          'hdr-def-4k',
+          {
+            'hdr-def-4k': inspected(hdr10),
+            'sdr-1080': inspected(sdr8),
+            'sdr-2k': inspected(sdr8),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await h1.deliver({ range: 'sdr', format: 'inherit', gamut: 'inherit' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'sdr-2k' } });
+      } finally {
+        await h1.runtime.dispose();
+      }
+
+      // Default is 2K gain-map (class 1); secondary is 4K gain-map (class 1) and 8K HDR-only (class 2).
+      // Best SDR class is class 1, and Default IS eligible in class 1 -> prefer Default (2K gain-map)!
+      const h2 = harness(
+        asset(
+          [
+            jpg('gm-def-2k', 2560, 1440, 'gain-map-jpeg'),
+            jpg('gm-4k', 3840, 2160, 'gain-map-jpeg'),
+            avif('hdr-8k', 7680, 4320),
+          ],
+          'gm-def-2k',
+          {
+            'gm-def-2k': inspected(gainMap8),
+            'gm-4k': inspected(gainMap8),
+            'hdr-8k': inspected(hdr10),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await h2.deliver({ range: 'sdr', format: 'inherit', gamut: 'inherit' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'gm-def-2k' } });
+      } finally {
+        await h2.runtime.dispose();
+      }
+
+      // With range=inherit (NOT an SDR request), HDR Default is preferred over authored SDR secondaries!
+      const h3 = harness(
+        asset([avif('hdr-def-4k', 3840, 2160), jpg('sdr-4k', 3840, 2160)], 'hdr-def-4k', {
+          'hdr-def-4k': inspected(hdr10),
+          'sdr-4k': inspected(sdr8),
+        }),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await h3.deliver(
+            { range: 'inherit', format: 'inherit', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'hdr-def-4k' } });
+      } finally {
+        await h3.runtime.dispose();
+      }
+
+      // When Default (2K JPEG -> WebP) and Secondary (2K WebP exact) have identical native dimensions,
+      // exact Source bytes wins over lossy conversion at equal resolution!
+      const h4 = harness(
+        asset(
+          [
+            jpg('def-jpg', 2000, 1000),
+            source('exact-webp', { width: 2000, height: 1000, mimeType: 'image/webp' }),
+          ],
+          'def-jpg',
+          {
+            'def-jpg': inspected(sdr8),
+            'exact-webp': inspected(sdr8),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        const res = await h4.deliver({ format: 'webp', gamut: 'inherit' }, { bytes: true });
+        expect(res).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'exact-webp' } });
+        expect(h4.resizeJobs).toEqual([]);
+        expect(h4.reads).toEqual(['exact-webp']);
+      } finally {
+        await h4.runtime.dispose();
+      }
+
+      // When Default (2K JPEG -> WebP) is eligible and Secondary is larger (4K WebP exact),
+      // Default's 2K native dimensions establish the target so Default wins.
+      const h5 = harness(
+        asset(
+          [
+            jpg('def-jpg-2k', 2000, 1000),
+            source('big-webp-4k', { width: 4000, height: 2000, mimeType: 'image/webp' }),
+          ],
+          'def-jpg-2k',
+          {
+            'def-jpg-2k': inspected(sdr8),
+            'big-webp-4k': inspected(sdr8),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        const res = await h5.deliver({ format: 'webp', gamut: 'inherit' }, { bytes: true });
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: {
+            sourceId: 'def-jpg-2k',
+            facts: { width: 2000, height: 1000, format: 'webp' },
+          },
+        });
+      } finally {
+        await h5.runtime.dispose();
+      }
+
+      // Omitted range (preserve against SDR Default) still applies SDR precedence when Default is ineligible.
+      const h6 = harness(
+        asset(
+          [
+            png('def-sdr-png', 1920, 1080),
+            jpg('sdr-jpg-1080', 1920, 1080),
+            jpg('gm-jpg-4k', 3840, 2160, 'gain-map-jpeg'),
+          ],
+          'def-sdr-png',
+          {
+            'def-sdr-png': inspected(sdr8),
+            'sdr-jpg-1080': inspected(sdr8),
+            'gm-jpg-4k': inspected(gainMap8),
+          }
+        ),
+        { qualification: controlledQualification({ embeddedSdrBase: true, gamutConvert: true }) }
+      );
+      try {
+        expect(
+          await h6.deliver({ format: 'jpg', gamut: 'inherit' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'sdr-jpg-1080' } });
+      } finally {
+        await h6.runtime.dispose();
+      }
+    });
+
+    it('resolves all inherited characteristics from the one selected Source without mixing provenance', async () => {
+      const h = harness(
+        asset(
+          [
+            png('def-1080', 1920, 1080, true),
+            jpg('sec-a', 2560, 1420),
+            source('sec-b', { width: 3840, height: 2160, mimeType: 'image/webp' }),
+          ],
+          'def-1080',
+          {
+            'def-1080': inspected({ ...sdr8, alpha: 'fractional' }),
+            'sec-a': inspected({ ...sdr8, gamut: 'p3' }),
+            'sec-b': inspected({ ...sdr8, gamut: 'rec2020' }),
+          }
+        )
+      );
+      try {
+        const res = await h.deliver(
+          {
+            w: '2000',
+            format: 'inherit',
+            gamut: 'inherit',
+            depth: 'inherit',
+            transparency: 'inherit',
+            range: 'inherit',
+            motion: 'inherit',
+          },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: {
+            sourceId: 'sec-a',
+            extension: 'jpg',
+            facts: { width: 2000, height: 1109, format: 'jpg', gamut: 'p3', alpha: 'opaque' },
+          },
+        });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('rejects a misbehaving qualification fixture whose declared output violates the resolved target', async () => {
+      const brokenQual: RenditionQualification = {
+        qualify: () => ({
+          path: 'convert',
+          format: 'jpg',
+          mimeType: 'image/jpeg',
+          motion: 'static',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
+          alpha: 'fractional', // impossible for JPEG under coerce!
+        }),
+        mayQualify: () => false,
+      };
+      const h = harness(
+        asset([png('def', 2000, 1000, true)], 'def', {
+          def: inspected({ ...sdr8, alpha: 'fractional' }),
+        }),
+        { qualification: brokenQual }
+      );
+      try {
+        expect(
+          await h.deliver({ format: 'jpg', transparency: 'coerce' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('breaks equal-resolution ties by exact Source bytes, least processing, Default, then stable identity', async () => {
+      const qual = controlledQualification({
+        formatConvert: true,
+        gamutConvert: true,
+      });
+
+      // Equal 1920x1080 area: exact WebP beats Default JPEG needing format conversion.
+      const hExact = harness(
+        asset(
+          [
+            jpg('def-jpg', 1920, 1080),
+            source('sec-webp', { width: 1920, height: 1080, mimeType: 'image/webp' }),
+          ],
+          'def-jpg',
+          { 'def-jpg': inspected(sdr8), 'sec-webp': inspected(sdr8) }
+        ),
+        { qualification: qual }
+      );
+      try {
+        const res = await hExact.deliver(
+          { w: '1920', format: 'webp', gamut: 'srgb' },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'sec-webp' } });
+        expect(hExact.resizeJobs).toEqual([]);
+      } finally {
+        await hExact.runtime.dispose();
+      }
+
+      // Equal 3840x2160 area, all processed for w=1920&format=webp&gamut=srgb:
+      // resize-only (1 step) < resize+format (2 steps) < resize+format+gamut (3 steps), even if higher-cost is Default.
+      const hCost = harness(
+        asset(
+          [
+            jpg('def-p3-jpg', 3840, 2160),
+            jpg('srgb-jpg', 3840, 2160),
+            source('srgb-webp', { width: 3840, height: 2160, mimeType: 'image/webp' }),
+          ],
+          'def-p3-jpg',
+          {
+            'def-p3-jpg': inspected({ ...sdr8, gamut: 'p3' }),
+            'srgb-jpg': inspected(sdr8),
+            'srgb-webp': inspected(sdr8),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await hCost.deliver({ w: '1920', format: 'webp', gamut: 'srgb' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'srgb-webp' } });
+      } finally {
+        await hCost.runtime.dispose();
+      }
+
+      // Removing resize-only leaves resize+format (2 steps) beating Default resize+format+gamut (3 steps).
+      const hCost2 = harness(
+        asset([jpg('def-p3-jpg', 3840, 2160), jpg('srgb-jpg', 3840, 2160)], 'def-p3-jpg', {
+          'def-p3-jpg': inspected({ ...sdr8, gamut: 'p3' }),
+          'srgb-jpg': inspected(sdr8),
+        }),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await hCost2.deliver({ w: '1920', format: 'webp', gamut: 'srgb' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'srgb-jpg' } });
+      } finally {
+        await hCost2.runtime.dispose();
+      }
+
+      // Single-axis inherit: smaller actual displayed area (1921x1070 = 2,055,470, resize)
+      // beats larger actual displayed area (1920x1100 = 2,112,000, exact)!
+      const hArea = harness(
+        asset([jpg('exact-larger', 1920, 1100), jpg('smaller-area', 1921, 1070)], 'exact-larger', {
+          'exact-larger': inspected(sdr8),
+          'smaller-area': inspected(sdr8),
+        })
+      );
+      try {
+        const res = await hArea.deliver({ w: '1920' }, { bytes: true });
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'smaller-area', facts: { width: 1920, height: 1069 } },
+        });
+      } finally {
+        await hArea.runtime.dispose();
+      }
+    });
+
+    it('excludes larger ineligible Sources with lost alpha, gamut, depth, motion, HDR, or unknown facts in favor of smaller faithful Sources', async () => {
+      const qual = controlledQualification({
+        formatConvert: true,
+        gamutConvert: true,
+        depthConvert: true,
+        hdrResize: true,
+      });
+
+      // Lost alpha: 4K opaque PNG loses to 2K fractional-alpha PNG under transparency=preserve.
+      const hAlpha = harness(
+        asset(
+          [
+            png('def-alpha', 1280, 720, true),
+            png('big-opaque', 3840, 2160, false),
+            png('small-alpha', 2560, 1440, true),
+          ],
+          'def-alpha',
+          {
+            'def-alpha': inspected({ ...sdr8, alpha: 'fractional' }),
+            'big-opaque': inspected({ ...sdr8, alpha: 'opaque' }),
+            'small-alpha': inspected({ ...sdr8, alpha: 'fractional' }),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(await hAlpha.deliver({ w: '1920' }, { bytes: false })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'small-alpha' },
+        });
+      } finally {
+        await hAlpha.runtime.dispose();
+      }
+
+      // Lost gamut under gamut=preserve: 4K sRGB loses to 2K P3 even when wider-gamut conversion is qualified!
+      const hGamut = harness(
+        asset(
+          [png('def-p3', 1280, 720), jpg('big-srgb', 3840, 2160), jpg('small-p3', 2560, 1440)],
+          'def-p3',
+          {
+            'def-p3': inspected({ ...sdr8, gamut: 'p3' }),
+            'big-srgb': inspected({ ...sdr8, gamut: 'srgb' }),
+            'small-p3': inspected({ ...sdr8, gamut: 'p3' }),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        // Both axes inherit with format=jpg (Default PNG is ineligible for exact? Wait: use formatConvert: false so Default is ineligible).
+        expect(await hGamut.deliver({ w: '1920', format: 'jpg' }, { bytes: false })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'small-p3' },
+        });
+        // Even with smaller area on big-srgb (2000x1125) vs larger small-p3 (2560x1440), srgb lost P3 gamut!
+      } finally {
+        await hGamut.runtime.dispose();
+      }
+
+      const hLostGamutCloser = harness(
+        asset(
+          [
+            png('def-p3', 1280, 720),
+            jpg('closer-srgb', 2000, 1125),
+            jpg('faithful-p3', 2560, 1440),
+          ],
+          'def-p3',
+          {
+            'def-p3': inspected({ ...sdr8, gamut: 'p3' }),
+            'closer-srgb': inspected({ ...sdr8, gamut: 'srgb' }),
+            'faithful-p3': inspected({ ...sdr8, gamut: 'p3' }),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await hLostGamutCloser.deliver({ w: '1920', format: 'jpg' }, { bytes: false })
+        ).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'faithful-p3' },
+        });
+      } finally {
+        await hLostGamutCloser.runtime.dispose();
+      }
+
+      // Lost depth under depth=preserve: 2000x1125 8-bit loses to 2560x1440 16-bit even when 8->16 is qualified!
+      const hLostDepth = harness(
+        asset(
+          [png('def-16', 1280, 720), png('closer-8', 2000, 1125), png('faithful-16', 2560, 1440)],
+          'def-16',
+          {
+            'def-16': inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+            'closer-8': inspected({ ...sdr8, depth: { kind: 'single', bits: 8 } }),
+            'faithful-16': inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await hLostDepth.deliver({ w: '1920', depth: 'preserve' }, { bytes: false })
+        ).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'faithful-16' },
+        });
+      } finally {
+        await hLostDepth.runtime.dispose();
+      }
+
+      // Lost HDR: 4K SDR AVIF loses to 2K HDR AVIF under range=preserve (HDR Default) and range=hdr.
+      const hLostHdr = harness(
+        asset(
+          [
+            avif('def-hdr', 1280, 720),
+            avif('big-sdr', 3840, 2160, 'sdr-avif'),
+            avif('small-hdr', 2560, 1440),
+          ],
+          'def-hdr',
+          {
+            'def-hdr': inspected(hdr10),
+            'big-sdr': inspected({ ...sdr8, gamut: 'rec2020' }),
+            'small-hdr': inspected(hdr10),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(await hLostHdr.deliver({ w: '1920' }, { bytes: false })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'small-hdr' },
+        });
+      } finally {
+        await hLostHdr.runtime.dispose();
+      }
+
+      // Lost motion (both axes inherit, Default ineligible): 4K static loses to 1080p animated.
+      const hLostMotion = harness(
+        asset(
+          [
+            png('def-static-png', 1280, 720),
+            source('big-static', { width: 3840, height: 2160, mimeType: 'image/webp' }),
+            source('small-anim', {
+              width: 1920,
+              height: 1080,
+              mimeType: 'image/webp',
+              model: 'animated-sdr-webp',
+              animation: { frames: 3, loop: 0, delaysMs: [50, 50, 50] },
+            }),
+          ],
+          'def-static-png',
+          {
+            'def-static-png': inspected(sdr8),
+            'big-static': inspected(sdr8),
+            'small-anim': inspected(sdr8),
+          }
+        )
+      );
+      try {
+        expect(
+          await hLostMotion.deliver(
+            { format: 'webp', motion: 'animated', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'small-anim' } });
+      } finally {
+        await hLostMotion.runtime.dispose();
+      }
+
+      // Unknown facts (original-only): 4K JPEG with gamut: null loses to 2K fully inspected JPEG for resize.
+      const hUnknown = harness(
+        asset([jpg('big-unknown', 3840, 2160), jpg('small-known', 2560, 1440)], 'big-unknown', {
+          'big-unknown': inspected({ ...sdr8, gamut: null }),
+          'small-known': inspected(sdr8),
+        })
+      );
+      try {
+        expect(
+          await hUnknown.deliver({ w: '1920', gamut: 'inherit' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'small-known' } });
+      } finally {
+        await hUnknown.runtime.dispose();
+      }
+    });
+
+    it('enforces gain-map depth=preserve on HDR pair vs narrow SDR-base extraction exception without relaxing general preservation', async () => {
+      const qual = controlledQualification({
+        embeddedSdrBase: true,
+        hdrToSdr: true,
+        formatConvert: true,
+        gamutConvert: true,
+      });
+
+      // HDR depth=preserve against gain-map Default {8, 8}: matching gain-map {8, 8} succeeds; {8, 10} and single 8 reject.
+      const hHdr = harness(
+        asset(
+          [
+            jpg('def-gm', 1920, 1080, 'gain-map-jpeg'),
+            jpg('match-gm', 2560, 1440, 'gain-map-jpeg'),
+            jpg('diff-map-gm', 3840, 2160, 'gain-map-jpeg'),
+            avif('single-hdr', 2560, 1440),
+          ],
+          'def-gm',
+          {
+            'def-gm': inspected(gainMap8),
+            'match-gm': inspected(gainMap8),
+            'diff-map-gm': inspected({
+              ...gainMap8,
+              depth: { kind: 'gain-map', baseBits: 8, mapBits: 10 },
+            }),
+            'single-hdr': inspected({ ...hdr10, depth: { kind: 'single', bits: 8 } }),
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await hHdr.deliver({ w: '2560', range: 'hdr', depth: 'preserve' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'match-gm' } });
+        expect(
+          await hHdr.deliver({ w: '3840', range: 'hdr', depth: 'preserve' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+        expect(
+          await hHdr.deliver(
+            { w: '2560', format: 'avif', range: 'hdr', depth: 'preserve', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await hHdr.runtime.dispose();
+      }
+
+      // Narrow extraction exception: range=sdr&depth=preserve against gain-map Default {8, 8} extracts single 8-bit base.
+      const hExtract = harness(
+        asset([jpg('def-gm', 1920, 1080, 'gain-map-jpeg')], 'def-gm', {
+          'def-gm': inspected(gainMap8),
+        }),
+        { qualification: qual }
+      );
+      try {
+        const res = await hExtract.deliver(
+          { range: 'sdr', depth: 'preserve', gamut: 'srgb' },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: {
+            sourceId: 'def-gm',
+            facts: { range: 'sdr', depth: { kind: 'single', bits: 8 } },
+          },
+        });
+      } finally {
+        await hExtract.runtime.dispose();
+      }
+
+      // General preservation stays Default-relative: 10-bit HDR-only Default + range=sdr&depth=preserve
+      // rejects an 8-bit gain-map SDR base (depth 8 != Default's 10).
+      const hNoRelax = harness(
+        asset(
+          [avif('def-hdr-10', 1920, 1080), jpg('sec-gm-8', 1920, 1080, 'gain-map-jpeg')],
+          'def-hdr-10',
+          {
+            'def-hdr-10': inspected(hdr10),
+            'sec-gm-8': inspected(gainMap8),
+          }
+        ),
+        {
+          qualification: controlledQualification({
+            embeddedSdrBase: true,
+            formatConvert: true,
+            gamutConvert: true,
+          }),
+        }
+      );
+      try {
+        expect(
+          await hNoRelax.deliver(
+            { range: 'sdr', depth: 'preserve', format: 'jpg', gamut: 'srgb' },
+            { bytes: false }
+          )
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await hNoRelax.runtime.dispose();
+      }
+    });
+
+    it('reports metadata-pending when an uninspected Source may qualify under controlled qualification', async () => {
+      const qual = controlledQualification({ hdrToSdr: true, formatConvert: true });
+      const hPending = harness(
+        asset([avif('pending-hdr', 3840, 2160)], 'pending-hdr', {
+          'pending-hdr': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+        }),
+        { qualification: qual }
+      );
+      try {
+        expect(
+          await hPending.deliver({ w: '1920', range: 'sdr', format: 'jpg' }, { bytes: false })
+        ).toMatchObject({ kind: 'metadata-pending' });
+      } finally {
+        await hPending.runtime.dispose();
       }
     });
   });

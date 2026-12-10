@@ -26,11 +26,12 @@ import {
   type RenditionLimits,
   type SourcePolicy,
 } from './policy.js';
+import { sameDepth } from './proportional-geometry.js';
 import {
   alphaPreserved,
   decideRendition,
+  type ProcessingPlan,
   type RenditionDecision,
-  type ResizePlan,
 } from './rendition-planning.js';
 const unavailable = { kind: 'unavailable' } as const;
 const nonterminal = (candidate: Candidate) =>
@@ -247,11 +248,11 @@ function candidateAdmissionRejection(
 
 function protectedSourceFor(decision: RenditionDecision): string | undefined {
   if (decision.kind === 'exact') return decision.rendition.sourceId;
-  return decision.kind === 'resize' ? decision.plan.sourceId : undefined;
+  return decision.kind === 'process' ? decision.plan.sourceId : undefined;
 }
 function processingGeometryMatches(
   facts: RenditionProcessingFacts,
-  plan: ResizePlan,
+  plan: ProcessingPlan,
   maxOutputBytes: number
 ) {
   return (
@@ -263,19 +264,20 @@ function processingGeometryMatches(
     facts.byteLength <= maxOutputBytes
   );
 }
-function processingColorMatches(facts: RenditionProcessingFacts, plan: ResizePlan) {
+function processingColorMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
   return (
-    facts.range === 'sdr' &&
+    facts.motion === plan.motion &&
+    facts.range === plan.range &&
     facts.gamut === plan.gamut &&
-    facts.depth?.kind === 'single' &&
-    facts.depth.bits === plan.depthBits &&
+    facts.depth !== null &&
+    sameDepth(facts.depth, plan.depth) &&
     facts.alpha !== null &&
     alphaPreserved(facts.alpha, plan.alpha)
   );
 }
 function processingFactsMatch(
   facts: RenditionProcessingFacts,
-  plan: ResizePlan,
+  plan: ProcessingPlan,
   maxOutputBytes: number
 ) {
   return (
@@ -352,10 +354,10 @@ export function sourcesLayer(configuration: {
         if (!body) return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
         return { kind: 'rendition', rendition, body };
       });
-      const deliverResize = Effect.fnUntraced(function* (
+      const deliverProcessed = Effect.fnUntraced(function* (
         readId: string,
         assetId: string,
-        plan: ResizePlan,
+        plan: ProcessingPlan,
         read: { readonly bytes: boolean; readonly knownValidators?: 'any' | readonly string[] },
         startedAt: number
       ): Effect.fn.Return<RenditionOutcome, SourceFailure> {
@@ -381,15 +383,15 @@ export function sourcesLayer(configuration: {
                 assetId,
                 sourceId: plan.sourceId,
                 sourceFacts: plan.sourceFacts,
-                path: 'sdr-resize',
+                path: plan.path,
                 format: plan.format,
                 mimeType: plan.mimeType,
                 width: plan.width,
                 height: plan.height,
-                motion: 'static',
-                range: 'sdr',
+                motion: plan.motion,
+                range: plan.range,
                 gamut: plan.gamut,
-                depth: { kind: 'single', bits: plan.depthBits },
+                depth: plan.depth,
                 alpha: plan.alpha,
                 maxOutputBytes: renditionLimits.maxOutputBytes,
                 readExpiresAt: startedAt + lifetimeMs,
@@ -848,7 +850,8 @@ export function sourcesLayer(configuration: {
                 request,
                 read.knownValidators,
                 renditionLimits,
-                startedAt
+                startedAt,
+                processor.qualification
               );
               const protectedSourceId = read.bytes ? protectedSourceFor(decision) : undefined;
               // Public delivery only reads; a null state keeps it off the persistence path.
@@ -864,8 +867,8 @@ export function sourcesLayer(configuration: {
           );
           if (decision.kind === 'exact')
             return yield* deliverExact(readId, assetId, decision.rendition, read.bytes, startedAt);
-          if (decision.kind === 'resize')
-            return yield* deliverResize(readId, assetId, decision.plan, read, startedAt);
+          if (decision.kind === 'process')
+            return yield* deliverProcessed(readId, assetId, decision.plan, read, startedAt);
           return decision;
         }),
       });

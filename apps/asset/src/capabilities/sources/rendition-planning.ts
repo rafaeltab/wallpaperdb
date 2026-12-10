@@ -1,8 +1,18 @@
 import type {
   AcceptedSource,
+  QualifiedPathKind,
+  QualifiedRenditionPath,
+  QualifiedRenditionTarget,
   Rendition,
+  RenditionAlpha,
+  RenditionFormat,
+  RenditionGamut,
+  RenditionMotion,
+  RenditionQualification,
+  RenditionRange,
   RenditionRead,
   RenditionRequest,
+  SourceDepth,
   SourceFacts,
   SourceInspection,
   SourceState,
@@ -11,21 +21,27 @@ import type {
 import type { RenditionLimits } from './policy.js';
 import {
   alphaFormats,
+  alphaPreserved,
   animated,
+  animatedFormats,
+  defaultRenditionQualification,
   effectiveAlpha,
   formatByMimeType,
   intakeRange,
+  mimeTypeByFormat,
   qualifiedResizeDepthBits,
-  resizeFormats,
+  sameDepth,
   resolveProportionalTarget,
   withinLimits,
   type Format,
-  type ResizeFormat,
 } from './proportional-geometry.js';
 
-const maxRetryAfterSeconds = 30;
+export { alphaPreserved };
 
-interface Candidate {
+const maxRetryAfterSeconds = 30;
+const gamutRank: Readonly<Record<RenditionGamut, number>> = { srgb: 0, p3: 1, rec2020: 2 };
+
+interface ExactCandidate {
   readonly source: SourceFacts;
   readonly reference: SourceFacts;
   readonly sourceSup: SupplementaryFacts | null;
@@ -34,7 +50,26 @@ interface Candidate {
   readonly isDefault: boolean;
 }
 
-const motionKept = (request: RenditionRequest, { source, reference }: Candidate) =>
+const resolvedRange = (facts: SourceFacts, sup: SupplementaryFacts | null) =>
+  sup ? (sup.range ?? undefined) : intakeRange(facts);
+
+const singleBits = (sup: SupplementaryFacts | null) =>
+  sup?.depth?.kind === 'single' ? sup.depth.bits : undefined;
+
+const isGainMap = (sup: SupplementaryFacts | null) => sup?.depth?.kind === 'gain-map';
+
+const isOpaqueColorTransparency = (transparency: RenditionRequest['transparency']) =>
+  transparency !== 'inherit' && transparency !== 'coerce' && transparency !== 'preserve';
+
+const sdrRequiredFor = (
+  request: RenditionRequest,
+  reference: AcceptedSource,
+  refSup: SupplementaryFacts | null
+) =>
+  request.range === 'sdr' ||
+  (request.range === 'preserve' && resolvedRange(reference.facts, refSup) === 'sdr');
+
+const motionKept = (request: RenditionRequest, { source, reference }: ExactCandidate) =>
   ({
     inherit: true,
     preserve: animated(source) === animated(reference),
@@ -42,53 +77,40 @@ const motionKept = (request: RenditionRequest, { source, reference }: Candidate)
     animated: animated(source),
   })[request.motion];
 
-const resolvedRange = (facts: SourceFacts, sup: SupplementaryFacts | null) =>
-  sup ? (sup.range ?? undefined) : intakeRange(facts);
-
-const rangeKept = (
+function rangeKept(
   request: RenditionRequest,
-  { source, reference, sourceSup, refSup, isDefault }: Candidate
-) => {
+  { source, reference, sourceSup, refSup, isDefault }: ExactCandidate
+) {
   const current = resolvedRange(source, sourceSup);
   const ref = resolvedRange(reference, refSup);
-  return {
-    inherit: true,
-    preserve: isDefault || (current !== undefined && current === ref),
-    sdr: current === 'sdr',
-    hdr: current === 'hdr',
-  }[request.range];
-};
+  if (request.range === 'inherit') return true;
+  if (request.range === 'sdr') return current === 'sdr' && !isGainMap(sourceSup);
+  if (request.range === 'hdr') return current === 'hdr';
+  if (isDefault) return true;
+  if (current === undefined || current !== ref) return false;
+  return current !== 'sdr' || !isGainMap(sourceSup);
+}
 
-const gamutKept = (request: RenditionRequest, { sourceSup, refSup, isDefault }: Candidate) => {
+const gamutKept = (request: RenditionRequest, { sourceSup, refSup, isDefault }: ExactCandidate) => {
   if (request.gamut === 'inherit') return true;
   if (request.gamut === 'preserve')
     return isDefault || (sourceSup?.gamut != null && sourceSup.gamut === refSup?.gamut);
   return sourceSup?.gamut === request.gamut;
 };
 
-const singleBits = (sup: SupplementaryFacts | null) =>
-  sup?.depth?.kind === 'single' ? sup.depth.bits : undefined;
-
-const depthKept = (request: RenditionRequest, { sourceSup, refSup, isDefault }: Candidate) => {
+function depthKept(request: RenditionRequest, { sourceSup, refSup, isDefault }: ExactCandidate) {
   if (request.depth === 'auto' || request.depth === 'inherit') return true;
-  if (request.depth === 'preserve')
-    return (
-      isDefault ||
-      (singleBits(sourceSup) !== undefined && singleBits(sourceSup) === singleBits(refSup))
-    );
+  if (request.depth === 'preserve') {
+    if (isDefault) return true;
+    if (!sourceSup?.depth || !refSup?.depth) return false;
+    if (request.range === 'sdr' && refSup.depth.kind === 'gain-map')
+      return singleBits(sourceSup) === refSup.depth.baseBits;
+    return sameDepth(sourceSup.depth, refSup.depth);
+  }
   return singleBits(sourceSup) === request.depth;
-};
-
-export function alphaPreserved(
-  actual: 'opaque' | 'binary' | 'fractional',
-  expected: 'opaque' | 'binary' | 'fractional'
-) {
-  if (expected === 'opaque') return actual === 'opaque';
-  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
-  return actual === 'fractional';
 }
 
-function transparencyKept(request: RenditionRequest, candidate: Candidate) {
+function transparencyKept(request: RenditionRequest, candidate: ExactCandidate) {
   const { source, reference, sourceSup, refSup, format, isDefault } = candidate;
   if (request.transparency === 'inherit' || request.transparency === 'coerce') return true;
   const srcAlpha = effectiveAlpha(source, sourceSup);
@@ -100,15 +122,15 @@ function transparencyKept(request: RenditionRequest, candidate: Candidate) {
   return srcAlpha === 'opaque' && alphaFormats.has(format);
 }
 
-const formatKept = (request: RenditionRequest, { reference, format }: Candidate) =>
+const formatKept = (request: RenditionRequest, { reference, format }: ExactCandidate) =>
   request.format === 'inherit' ||
   format ===
     (request.format === 'preserve' ? formatByMimeType[reference.mimeType] : request.format);
 
-const paddingKept = (request: RenditionRequest, { format }: Candidate) =>
+const paddingKept = (request: RenditionRequest, { format }: ExactCandidate) =>
   request.padding !== 'transparent' || alphaFormats.has(format);
 
-const characteristics = [
+const exactCharacteristics = [
   formatKept,
   motionKept,
   rangeKept,
@@ -118,14 +140,14 @@ const characteristics = [
   paddingKept,
 ];
 
-function faithful(
+function exactFaithful(
   request: RenditionRequest,
   selected: AcceptedSource,
   reference: AcceptedSource,
   format: Format,
   inspections: SourceState['inspections']
 ) {
-  const candidate: Candidate = {
+  const candidate: ExactCandidate = {
     source: selected.facts,
     reference: reference.facts,
     sourceSup: inspections?.[selected.sourceId]?.facts ?? null,
@@ -133,141 +155,388 @@ function faithful(
     format,
     isDefault: selected.sourceId === reference.sourceId,
   };
-  return characteristics.every((kept) => kept(request, candidate));
+  return exactCharacteristics.every((kept) => kept(request, candidate));
 }
 
-const byAreaThenDefault =
-  (reference: AcceptedSource) =>
-  (a: { readonly source: AcceptedSource }, b: { readonly source: AcceptedSource }) => {
-    const areaDiff =
-      a.source.facts.width * a.source.facts.height - b.source.facts.width * b.source.facts.height;
-    if (areaDiff !== 0) return areaDiff;
-    const defaultDiff = Number(b.source === reference) - Number(a.source === reference);
-    if (defaultDiff !== 0) return defaultDiff;
-    return a.source.sourceId < b.source.sourceId
-      ? -1
-      : a.source.sourceId > b.source.sourceId
-        ? 1
-        : 0;
-  };
-
-function selectExactSource(
-  state: SourceState,
-  request: RenditionRequest,
-  reference: AcceptedSource
-) {
-  const eligible = state.sources.flatMap((source) => {
-    const format = formatByMimeType[source.facts.mimeType];
-    const target = format
-      ? resolveProportionalTarget(request, source.facts, reference.facts)
-      : undefined;
-    return format &&
-      target?.exact &&
-      faithful(request, source, reference, format, state.inspections)
-      ? [{ source, format }]
-      : [];
-  });
-  if (request.width === 'inherit' && request.height === 'inherit')
-    return (
-      eligible.find((item) => item.source === reference) ??
-      eligible.sort(
-        (a, b) =>
-          b.source.facts.width * b.source.facts.height -
-            a.source.facts.width * a.source.facts.height ||
-          (a.source.sourceId < b.source.sourceId
-            ? -1
-            : a.source.sourceId > b.source.sourceId
-              ? 1
-              : 0)
-      )[0]
-    );
-  return eligible.sort(byAreaThenDefault(reference))[0];
-}
-
-export interface ResizePlan {
+export interface ProcessingPlan {
   readonly deliveryRevision: string;
   readonly sourceId: string;
   readonly sourceFacts: SourceFacts;
-  readonly format: ResizeFormat;
+  readonly path: QualifiedPathKind;
+  readonly format: RenditionFormat;
   readonly mimeType: string;
   readonly width: number;
   readonly height: number;
-  readonly depthBits: 8 | 16;
-  readonly gamut: 'srgb' | 'p3' | 'rec2020';
-  readonly alpha: 'opaque' | 'binary' | 'fractional';
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
 }
 
-function qualifiedResizeFacts(source: AcceptedSource, sup: SupplementaryFacts | null) {
+interface CompleteSourceFacts {
+  readonly format: Format;
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
+}
+
+function completeSourceFacts(
+  source: AcceptedSource,
+  sup: SupplementaryFacts | null
+): CompleteSourceFacts | undefined {
   const format = formatByMimeType[source.facts.mimeType];
-  const depthBits = qualifiedResizeDepthBits(source.facts, sup);
   const alpha = effectiveAlpha(source.facts, sup);
-  if (!format || !resizeFormats.has(format) || !depthBits || !sup?.gamut || !alpha)
-    return undefined;
-  return { format: format as ResizeFormat, depthBits, gamut: sup.gamut, alpha };
-}
-
-function selectResizePlan(
-  state: SourceState,
-  request: RenditionRequest,
-  reference: AcceptedSource,
-  limits: RenditionLimits
-): ResizePlan | undefined {
-  if (request.fit !== undefined) return undefined;
-  const eligible = state.sources.flatMap((source) => {
-    const qualified = qualifiedResizeFacts(
-      source,
-      state.inspections?.[source.sourceId]?.facts ?? null
-    );
-    if (!qualified) return [];
-    const target = resolveProportionalTarget(request, source.facts, reference.facts);
-    if (!target || target.exact || !withinLimits(target.width, target.height, limits)) return [];
-    if (!faithful(request, source, reference, qualified.format, state.inspections)) return [];
-    return [{ source, ...qualified, width: target.width, height: target.height }];
-  });
-  const chosen = eligible.sort(byAreaThenDefault(reference))[0];
-  if (!chosen) return undefined;
+  if (!format || !sup?.range || !sup.gamut || !sup.depth || !alpha) return undefined;
   return {
-    deliveryRevision: state.deliveryRevision,
-    sourceId: chosen.source.sourceId,
-    sourceFacts: chosen.source.facts,
-    format: chosen.format,
-    mimeType: chosen.source.facts.mimeType,
-    width: chosen.width,
-    height: chosen.height,
-    depthBits: chosen.depthBits,
-    gamut: chosen.gamut,
-    alpha: chosen.alpha,
+    format,
+    motion: animated(source.facts) ? 'animated' : 'static',
+    range: sup.range,
+    gamut: sup.gamut,
+    depth: sup.depth,
+    alpha,
   };
 }
 
-function potentiallySupportsResize(
+function resolveTargetMotion(
   request: RenditionRequest,
-  source: AcceptedSource,
-  format: Format,
-  target: { readonly width: number; readonly height: number },
-  limits: RenditionLimits
-) {
-  if (
-    !resizeFormats.has(format) ||
-    animated(source.facts) ||
-    !withinLimits(target.width, target.height, limits)
-  )
-    return false;
-  if (request.range === 'hdr' || request.motion === 'animated') return false;
-  if (typeof request.depth !== 'number') return true;
-  return request.depth === 8 || (format === 'png' && request.depth === 16);
+  src: CompleteSourceFacts,
+  reference: AcceptedSource,
+  format: Format
+): RenditionMotion | undefined {
+  const motion: RenditionMotion =
+    request.motion === 'inherit'
+      ? src.motion
+      : request.motion === 'preserve'
+        ? animated(reference.facts)
+          ? 'animated'
+          : 'static'
+        : request.motion;
+  if (motion === 'animated' && (src.motion !== 'animated' || !animatedFormats.has(format)))
+    return undefined;
+  return motion;
 }
 
-const isOpaqueColorTransparency = (transparency: RenditionRequest['transparency']) =>
-  transparency !== 'inherit' && transparency !== 'coerce' && transparency !== 'preserve';
+function resolveTargetRange(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  reference: AcceptedSource,
+  refSup: SupplementaryFacts | null,
+  format: Format
+): RenditionRange | undefined {
+  const range =
+    request.range === 'inherit'
+      ? src.range
+      : request.range === 'preserve'
+        ? resolvedRange(reference.facts, refSup)
+        : request.range;
+  if (!range) return undefined;
+  if (range === 'hdr' && (src.range === 'sdr' || format === 'gif')) return undefined;
+  return range;
+}
 
-function potentiallyMatchesSharedSelectors(
+function resolveTargetGamut(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  refSup: SupplementaryFacts | null
+): RenditionGamut | undefined {
+  if (request.gamut === 'inherit') return src.gamut;
+  if (request.gamut !== 'preserve') return request.gamut;
+  const refGamut = refSup?.gamut ?? null;
+  if (!refGamut || gamutRank[src.gamut] < gamutRank[refGamut]) return undefined;
+  return refGamut;
+}
+
+const sourceBaseBits = (depth: SourceDepth) =>
+  depth.kind === 'gain-map' ? depth.baseBits : depth.bits;
+
+function preserveDepthRequirement(
+  srcDepth: SourceDepth,
+  refDepth: SourceDepth,
+  range: RenditionRange
+): SourceDepth | undefined {
+  if (refDepth.kind === 'gain-map') {
+    if (range === 'sdr')
+      return sourceBaseBits(srcDepth) < refDepth.baseBits
+        ? undefined
+        : { kind: 'single', bits: refDepth.baseBits };
+    if (srcDepth.kind !== 'gain-map') return undefined;
+    return srcDepth.baseBits < refDepth.baseBits || srcDepth.mapBits < refDepth.mapBits
+      ? undefined
+      : refDepth;
+  }
+  return sourceBaseBits(srcDepth) < refDepth.bits ? undefined : refDepth;
+}
+
+function resolveTargetDepth(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  refSup: SupplementaryFacts | null,
+  range: RenditionRange
+): QualifiedRenditionTarget['depth'] | undefined {
+  if (request.depth === 'auto') return { kind: 'auto' };
+  if (request.depth === 'inherit') return { kind: 'exact', depth: src.depth };
+  if (typeof request.depth === 'number')
+    return { kind: 'exact', depth: { kind: 'single', bits: request.depth } };
+  const refDepth = refSup?.depth ?? null;
+  if (!refDepth) return undefined;
+  const required = preserveDepthRequirement(src.depth, refDepth, range);
+  return required ? { kind: 'exact', depth: required } : undefined;
+}
+
+function resolveTargetTransparency(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  reference: AcceptedSource,
+  refSup: SupplementaryFacts | null
+): QualifiedRenditionTarget['transparency'] | undefined {
+  if (request.transparency === 'inherit') return { kind: 'preserve-alpha', alpha: src.alpha };
+  if (request.transparency === 'coerce') return { kind: 'coerce' };
+  if (request.transparency === 'preserve') {
+    const refAlpha = effectiveAlpha(reference.facts, refSup);
+    return refAlpha && alphaPreserved(src.alpha, refAlpha)
+      ? { kind: 'preserve-alpha', alpha: refAlpha }
+      : undefined;
+  }
+  return alphaFormats.has(src.format)
+    ? { kind: 'background', color: request.transparency }
+    : undefined;
+}
+
+function resolveTransformationTarget(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  reference: AcceptedSource,
+  refSup: SupplementaryFacts | null,
+  geometry: { readonly width: number; readonly height: number; readonly exact: boolean }
+): QualifiedRenditionTarget | undefined {
+  const format =
+    request.format === 'inherit'
+      ? src.format
+      : request.format === 'preserve'
+        ? formatByMimeType[reference.facts.mimeType]
+        : request.format;
+  if (!format || (request.padding === 'transparent' && !alphaFormats.has(format))) return undefined;
+  const motion = resolveTargetMotion(request, src, reference, format);
+  const range = motion ? resolveTargetRange(request, src, reference, refSup, format) : undefined;
+  const gamut = range ? resolveTargetGamut(request, src, refSup) : undefined;
+  const depth = gamut && range ? resolveTargetDepth(request, src, refSup, range) : undefined;
+  const transparency = depth
+    ? resolveTargetTransparency(request, src, reference, refSup)
+    : undefined;
+  if (!motion || !range || !gamut || !depth || !transparency) return undefined;
+  return {
+    width: geometry.width,
+    height: geometry.height,
+    exactGeometry: geometry.exact,
+    format,
+    mimeType: mimeTypeByFormat[format],
+    motion,
+    range,
+    gamut,
+    depth,
+    transparency,
+    ...(request.fit !== undefined ? { fit: request.fit } : {}),
+    ...(request.padding !== undefined ? { padding: request.padding } : {}),
+  };
+}
+
+function coercedAlphaValid(format: Format, alpha: RenditionAlpha) {
+  if (format === 'jpg') return alpha === 'opaque';
+  if (format === 'gif') return alpha !== 'fractional';
+  return true;
+}
+
+function pathMatchesTarget(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
+  if (
+    path.format !== target.format ||
+    path.mimeType !== target.mimeType ||
+    path.motion !== target.motion ||
+    path.range !== target.range ||
+    path.gamut !== target.gamut
+  )
+    return false;
+  if (target.depth.kind === 'exact' && !sameDepth(path.depth, target.depth.depth)) return false;
+  if (target.transparency.kind === 'preserve-alpha')
+    return alphaPreserved(path.alpha, target.transparency.alpha);
+  if (target.transparency.kind === 'background') return path.alpha === 'opaque';
+  return coercedAlphaValid(path.format, path.alpha);
+}
+
+function countTransformSteps(
+  src: CompleteSourceFacts,
+  target: QualifiedRenditionTarget,
+  path: QualifiedRenditionPath
+) {
+  let steps = 0;
+  if (!target.exactGeometry) steps++;
+  if (path.format !== src.format) steps++;
+  if (path.motion !== src.motion) steps++;
+  if (path.range !== src.range || path.path === 'embedded-sdr-base' || path.path === 'hdr-to-sdr')
+    steps++;
+  if (path.gamut !== src.gamut) steps++;
+  if (!sameDepth(path.depth, src.depth)) steps++;
+  if (path.alpha !== src.alpha || target.transparency.kind === 'background') steps++;
+  return Math.max(1, steps, path.processingCost ?? 1);
+}
+
+function sdrPrecedenceRank(
+  sdrRequired: boolean,
+  src: CompleteSourceFacts,
+  path: QualifiedPathKind | 'exact'
+): 0 | 1 | 2 {
+  if (!sdrRequired) return 0;
+  if (src.range === 'sdr' && src.depth.kind !== 'gain-map') return 0;
+  if (src.depth.kind === 'gain-map' && path === 'embedded-sdr-base') return 1;
+  return 2;
+}
+
+type RankedCandidate =
+  | {
+      readonly kind: 'exact';
+      readonly source: AcceptedSource;
+      readonly format: Format;
+      readonly sdrRank: 0 | 1 | 2;
+      readonly area: number;
+      readonly exactRank: 0;
+      readonly processingCost: 0;
+      readonly isDefault: boolean;
+    }
+  | {
+      readonly kind: 'process';
+      readonly source: AcceptedSource;
+      readonly plan: ProcessingPlan;
+      readonly sdrRank: 0 | 1 | 2;
+      readonly area: number;
+      readonly exactRank: 1;
+      readonly processingCost: number;
+      readonly isDefault: boolean;
+    };
+
+function buildProcessCandidate(
+  state: SourceState,
+  source: AcceptedSource,
+  request: RenditionRequest,
+  reference: AcceptedSource,
+  limits: RenditionLimits,
+  qualification: RenditionQualification,
+  geometry: { readonly width: number; readonly height: number; readonly exact: boolean },
+  sdrRequired: boolean
+): RankedCandidate | undefined {
+  if (!withinLimits(geometry.width, geometry.height, limits)) return undefined;
+  const sourceSup = state.inspections?.[source.sourceId]?.facts ?? null;
+  const src = completeSourceFacts(source, sourceSup);
+  if (!src || !sourceSup) return undefined;
+  const refSup = state.inspections?.[reference.sourceId]?.facts ?? null;
+  const target = resolveTransformationTarget(request, src, reference, refSup, geometry);
+  if (!target) return undefined;
+  const qualified = qualification.qualify({ source, supplementary: sourceSup, target });
+  if (!qualified || !pathMatchesTarget(qualified, target)) return undefined;
+  return {
+    kind: 'process',
+    source,
+    plan: {
+      deliveryRevision: state.deliveryRevision,
+      sourceId: source.sourceId,
+      sourceFacts: source.facts,
+      path: qualified.path,
+      format: qualified.format,
+      mimeType: qualified.mimeType,
+      width: target.width,
+      height: target.height,
+      motion: qualified.motion,
+      range: qualified.range,
+      gamut: qualified.gamut,
+      depth: qualified.depth,
+      alpha: qualified.alpha,
+    },
+    sdrRank: sdrPrecedenceRank(sdrRequired, src, qualified.path),
+    area: source.facts.width * source.facts.height,
+    exactRank: 1,
+    processingCost: countTransformSteps(src, target, qualified),
+    isDefault: source.sourceId === reference.sourceId,
+  };
+}
+
+function evaluateCandidate(
+  state: SourceState,
+  source: AcceptedSource,
+  request: RenditionRequest,
+  reference: AcceptedSource,
+  limits: RenditionLimits,
+  qualification: RenditionQualification,
+  sdrRequired: boolean
+): RankedCandidate | undefined {
+  const format = formatByMimeType[source.facts.mimeType];
+  if (!format) return undefined;
+  const geometry = resolveProportionalTarget(request, source.facts, reference.facts);
+  if (!geometry) return undefined;
+  if (geometry.exact && exactFaithful(request, source, reference, format, state.inspections)) {
+    return {
+      kind: 'exact',
+      source,
+      format,
+      sdrRank: 0,
+      area: source.facts.width * source.facts.height,
+      exactRank: 0,
+      processingCost: 0,
+      isDefault: source.sourceId === reference.sourceId,
+    };
+  }
+  return buildProcessCandidate(
+    state,
+    source,
+    request,
+    reference,
+    limits,
+    qualification,
+    geometry,
+    sdrRequired
+  );
+}
+
+function compareTie(a: RankedCandidate, b: RankedCandidate) {
+  if (a.exactRank !== b.exactRank) return a.exactRank - b.exactRank;
+  if (a.processingCost !== b.processingCost) return a.processingCost - b.processingCost;
+  const defaultDiff = Number(b.isDefault) - Number(a.isDefault);
+  if (defaultDiff !== 0) return defaultDiff;
+  return a.source.sourceId < b.source.sourceId ? -1 : a.source.sourceId > b.source.sourceId ? 1 : 0;
+}
+
+function selectWinningCandidate(
+  candidates: readonly RankedCandidate[],
+  request: RenditionRequest,
+  reference: AcceptedSource
+): RankedCandidate | undefined {
+  if (candidates.length === 0) return undefined;
+  const bestRank = Math.min(...candidates.map((item) => item.sdrRank));
+  const inClass = candidates.filter((item) => item.sdrRank === bestRank);
+  if (request.width === 'inherit' && request.height === 'inherit') {
+    const defaultEligible = inClass.some((item) => item.isDefault);
+    if (defaultEligible) {
+      return inClass
+        .filter(
+          (item) =>
+            item.source.facts.width === reference.facts.width &&
+            item.source.facts.height === reference.facts.height
+        )
+        .sort(compareTie)[0];
+    }
+    const maxArea = Math.max(...inClass.map((item) => item.area));
+    return inClass.filter((item) => item.area === maxArea).sort(compareTie)[0];
+  }
+  return [...inClass].sort((a, b) => a.area - b.area || compareTie(a, b))[0];
+}
+
+function potentiallyMatchesExact(
   request: RenditionRequest,
   source: AcceptedSource,
   reference: AcceptedSource,
   format: Format
 ) {
-  const candidate: Candidate = {
+  const candidate: ExactCandidate = {
     source: source.facts,
     reference: reference.facts,
     sourceSup: null,
@@ -289,17 +558,21 @@ function potentiallySatisfiesWhenInspected(
   request: RenditionRequest,
   source: AcceptedSource,
   reference: AcceptedSource,
-  limits: RenditionLimits
+  limits: RenditionLimits,
+  qualification: RenditionQualification
 ): { readonly exact: boolean; readonly format: Format } | undefined {
   const format = formatByMimeType[source.facts.mimeType];
   if (!format) return undefined;
   const target = resolveProportionalTarget(request, source.facts, reference.facts);
   if (!target) return undefined;
-  if (!target.exact && !potentiallySupportsResize(request, source, format, target, limits))
-    return undefined;
-  return potentiallyMatchesSharedSelectors(request, source, reference, format)
-    ? { exact: target.exact, format }
-    : undefined;
+  if (target.exact && potentiallyMatchesExact(request, source, reference, format))
+    return { exact: true, format };
+  if (
+    withinLimits(target.width, target.height, limits) &&
+    qualification.mayQualify({ source, request, reference, target })
+  )
+    return { exact: false, format };
+  return undefined;
 }
 
 type InspectedCheck = (
@@ -319,7 +592,7 @@ const inspectedChecks: readonly InspectedCheck[] = [
     !isOpaqueColorTransparency(request.transparency) ||
     effectiveAlpha(source.facts, sup) === 'opaque',
   (request, _source, sup) => request.gamut !== 'preserve' || sup?.gamut != null,
-  (request, _source, sup) => request.depth !== 'preserve' || singleBits(sup) !== undefined,
+  (request, _source, sup) => request.depth !== 'preserve' || sup?.depth != null,
   (request, source, sup) =>
     request.range !== 'preserve' || resolvedRange(source.facts, sup) !== undefined,
   (request, source, sup) =>
@@ -330,9 +603,18 @@ function inspectedSourceCanMatchWithRef(
   request: RenditionRequest,
   source: AcceptedSource,
   sup: SupplementaryFacts | null,
-  exact: boolean
+  exact: boolean,
+  qualification: RenditionQualification
 ) {
-  if (!exact && qualifiedResizeDepthBits(source.facts, sup) === undefined) return false;
+  if (request.range === 'hdr' && resolvedRange(source.facts, sup) === 'sdr') return false;
+  if (!exact) {
+    if (qualification === defaultRenditionQualification)
+      return (
+        qualifiedResizeDepthBits(source.facts, sup) !== undefined &&
+        inspectedChecks.every((check) => check(request, source, sup))
+      );
+    return completeSourceFacts(source, sup) !== undefined;
+  }
   return inspectedChecks.every((check) => check(request, source, sup));
 }
 
@@ -356,6 +638,7 @@ interface BlockerContext {
   readonly refSup: SupplementaryFacts | null;
   readonly needsRef: boolean;
   readonly limits: RenditionLimits;
+  readonly qualification: RenditionQualification;
 }
 
 type PreserveCompatibilityCheck = (
@@ -367,27 +650,29 @@ type PreserveCompatibilityCheck = (
 
 const refPreserveKnownChecks: readonly ((ctx: BlockerContext) => boolean)[] = [
   ({ request, refSup }) => request.gamut !== 'preserve' || refSup?.gamut != null,
-  ({ request, refSup }) => request.depth !== 'preserve' || singleBits(refSup) !== undefined,
+  ({ request, refSup }) => request.depth !== 'preserve' || refSup?.depth != null,
   ({ request, reference, refSup }) =>
     request.range !== 'preserve' || resolvedRange(reference.facts, refSup) !== undefined,
   ({ request, reference, refSup }) =>
     request.transparency !== 'preserve' || effectiveAlpha(reference.facts, refSup) !== null,
 ];
 
-function formatAllowsDepth(format: Format, bits: number, exact: boolean) {
+function formatAllowsDepth(format: Format, bits: number, exact: boolean, builtIn: boolean) {
   if (format === 'webp') return bits === 8;
   if (format === 'jpg' && bits === 16) return false;
-  return exact || bits === 8 || (format === 'png' && bits === 16);
+  return exact || !builtIn || bits === 8 || (format === 'png' && bits === 16);
 }
 
 function depthPreserveCompatible(
-  refBits: number | undefined,
-  srcBits: number | undefined,
-  potential: { readonly exact: boolean; readonly format: Format }
+  refDepth: SourceDepth | null,
+  srcDepth: SourceDepth | null,
+  potential: { readonly exact: boolean; readonly format: Format },
+  builtIn: boolean
 ) {
-  if (refBits === undefined) return true;
-  if (srcBits !== undefined && srcBits !== refBits) return false;
-  return formatAllowsDepth(potential.format, refBits, potential.exact);
+  if (refDepth === null) return true;
+  if (srcDepth !== null && !sameDepth(srcDepth, refDepth)) return false;
+  if (refDepth.kind !== 'single') return true;
+  return formatAllowsDepth(potential.format, refDepth.bits, potential.exact, builtIn);
 }
 
 const knownPreserveChecks: readonly PreserveCompatibilityCheck[] = [
@@ -408,9 +693,14 @@ const knownPreserveChecks: readonly PreserveCompatibilityCheck[] = [
     sourceSup?.gamut == null ||
     refSup?.gamut == null ||
     sourceSup.gamut === refSup.gamut,
-  ({ request, refSup }, _source, sourceSup, potential) =>
+  ({ request, refSup, qualification }, _source, sourceSup, potential) =>
     request.depth !== 'preserve' ||
-    depthPreserveCompatible(singleBits(refSup), singleBits(sourceSup), potential),
+    depthPreserveCompatible(
+      refSup?.depth ?? null,
+      sourceSup?.depth ?? null,
+      potential,
+      qualification === defaultRenditionQualification
+    ),
 ];
 
 function nonDefaultPreservePossible(
@@ -445,7 +735,8 @@ function blockerForSource(
     ctx.request,
     source,
     ctx.reference,
-    ctx.limits
+    ctx.limits,
+    ctx.qualification
   );
   if (!potential) return undefined;
   const inspection = ctx.inspections[source.sourceId];
@@ -455,7 +746,13 @@ function blockerForSource(
   if (inspection && isMissingInspection(inspection))
     return missingSourceBlocker(source, inspection, ctx);
   if (source === ctx.reference || !ctx.needsRef || !ctx.refInspection) return undefined;
-  return inspectedSourceCanMatchWithRef(ctx.request, source, sourceSup, potential.exact)
+  return inspectedSourceCanMatchWithRef(
+    ctx.request,
+    source,
+    sourceSup,
+    potential.exact,
+    ctx.qualification
+  )
     ? ctx.refInspection
     : undefined;
 }
@@ -464,7 +761,8 @@ function collectInspectionBlockers(
   state: SourceState,
   request: RenditionRequest,
   reference: AcceptedSource,
-  limits: RenditionLimits
+  limits: RenditionLimits,
+  qualification: RenditionQualification
 ): SourceInspection[] {
   const inspections = state.inspections;
   if (!inspections) return [];
@@ -480,6 +778,7 @@ function collectInspectionBlockers(
       isMissingInspection(refInspection) &&
       usesDefaultSupplementaryPreserve(request, reference),
     limits,
+    qualification,
   };
   const blockers: SourceInspection[] = [];
   for (const source of state.sources) {
@@ -503,9 +802,10 @@ function blockingInspectionOutcome(
   request: RenditionRequest,
   reference: AcceptedSource,
   limits: RenditionLimits,
+  qualification: RenditionQualification,
   now: number
 ): RenditionDecision | undefined {
-  const blockers = collectInspectionBlockers(state, request, reference, limits);
+  const blockers = collectInspectionBlockers(state, request, reference, limits, qualification);
   const pending = blockers.filter((item) => item.status === 'pending');
   if (pending.length > 0)
     return { kind: 'metadata-pending', retryAfterSeconds: pendingRetryAfterSeconds(pending, now) };
@@ -523,7 +823,7 @@ export type RenditionDecision =
   | { readonly kind: 'inspection-failed' }
   | { readonly kind: 'not-modified'; readonly rendition: Rendition }
   | { readonly kind: 'exact'; readonly rendition: Rendition }
-  | { readonly kind: 'resize'; readonly plan: ResizePlan };
+  | { readonly kind: 'process'; readonly plan: ProcessingPlan };
 
 /** Lifecycle and membership come from the supplied current state before any validator. */
 export function decideRendition(
@@ -531,14 +831,29 @@ export function decideRendition(
   request: RenditionRequest,
   knownValidators: RenditionRead['knownValidators'],
   limits: RenditionLimits,
-  now: number
+  now: number,
+  qualification: RenditionQualification = defaultRenditionQualification
 ): RenditionDecision {
   if (!state || state.sources.length === 0) return { kind: 'unavailable' };
   const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
   if (!reference) return { kind: 'unavailable' };
-  const exact = selectExactSource(state, request, reference);
-  if (exact) {
-    const { source, format: extension } = exact;
+  const refSup = state.inspections?.[reference.sourceId]?.facts ?? null;
+  const sdrRequired = sdrRequiredFor(request, reference, refSup);
+  const candidates = state.sources.flatMap((source) => {
+    const evaluated = evaluateCandidate(
+      state,
+      source,
+      request,
+      reference,
+      limits,
+      qualification,
+      sdrRequired
+    );
+    return evaluated ? [evaluated] : [];
+  });
+  const chosen = selectWinningCandidate(candidates, request, reference);
+  if (chosen?.kind === 'exact') {
+    const { source, format: extension } = chosen;
     const rendition: Rendition = {
       sourceId: source.sourceId,
       validator: [state.deliveryRevision, source.sourceId, source.facts.digest].join('.'),
@@ -549,9 +864,10 @@ export function decideRendition(
     const known = knownValidators === 'any' || knownValidators?.includes(rendition.validator ?? '');
     return { kind: known ? 'not-modified' : 'exact', rendition };
   }
-  const plan = selectResizePlan(state, request, reference, limits);
-  if (plan) return { kind: 'resize', plan };
+  if (chosen?.kind === 'process') return { kind: 'process', plan: chosen.plan };
   return (
-    blockingInspectionOutcome(state, request, reference, limits, now) ?? { kind: 'unsupported' }
+    blockingInspectionOutcome(state, request, reference, limits, qualification, now) ?? {
+      kind: 'unsupported',
+    }
   );
 }

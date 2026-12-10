@@ -762,6 +762,29 @@ it.each([
   }
 );
 it(
+  'gives a free slot to the next queued implementation when an earlier one is rejected',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    f.setAdmissionChecks({ 1: 'Blocker #7 was added since the sync.' });
+    f.proposeActions([1, 2, 3].map((number) => implementationAction(`work-${number}`, number)));
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: -1, paused: false })
+      );
+      await f.run((s) => s.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie));
+      expect(f.launches).toEqual([2]);
+      expect(f.snapshot().actions?.map(({ action, state }) => [action.id, state])).toEqual([
+        ['work-1', 'failed'],
+        ['work-2', 'running'],
+        ['work-3', 'queued'],
+      ]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
   'releases a parked slot without satisfying its dependent and admits unrelated work',
   capabilityTests,
   async () => {
@@ -4304,12 +4327,13 @@ it(
 );
 
 it(
-  'retries an implementation after observing that another job has freed a slot',
+  'starts a queued implementation after observing that another job has freed a slot',
   capabilityTests,
   async () => {
     const releaseObservation = Effect.runSync(Deferred.make<void>());
     const releaseRebase = Effect.runSync(Deferred.make<void>());
     const firstStarted = Effect.runSync(Deferred.make<void>());
+    const observingPrior = Effect.runSync(Deferred.make<void>());
     const factory = fixture(
       undefined,
       {},
@@ -4361,14 +4385,22 @@ it(
         )
       ).toBe(true);
       factory.gateStatus((issue) =>
-        issue === 3 ? Deferred.await(releaseObservation) : Effect.void
+        issue === 3
+          ? Deferred.succeed(observingPrior, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseObservation))
+            )
+          : Effect.void
       );
       factory.gateLaunch((issue) =>
         issue === 1 ? Deferred.succeed(firstStarted, undefined).pipe(Effect.asVoid) : Effect.void
       );
       const ticking = factory.run((scheduler) => scheduler.tick(base));
       try {
-        await Effect.runPromise(Deferred.await(firstStarted).pipe(Effect.timeout('2 seconds')));
+        await Effect.runPromise(
+          Effect.all([Deferred.await(firstStarted), Deferred.await(observingPrior)]).pipe(
+            Effect.timeout('2 seconds')
+          )
+        );
         expect(factory.launches).toEqual([1]);
         await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
         await vi.waitFor(() => {

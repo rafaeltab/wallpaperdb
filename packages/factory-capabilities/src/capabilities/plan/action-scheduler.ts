@@ -201,7 +201,7 @@ export function actionScheduler({
   runner,
   observeJob,
   reserve,
-  freeSlots,
+  admissibleImplementations,
   hasActionCapacity,
 }: {
   store: ScheduleStore;
@@ -209,7 +209,7 @@ export function actionScheduler({
   observeJob: (admission: Start) => Effect.Effect<Status, Unavailable>;
   reserve: (command: Start, snapshot: ScheduleStatus) => Effect.Effect<boolean, Unavailable>;
   /** Implementations that may still be admitted: free concurrency slots bounded by allowance. */
-  freeSlots: (snapshot: ScheduleStatus) => number;
+  admissibleImplementations: (snapshot: ScheduleStatus) => number;
   hasActionCapacity: (snapshot: ScheduleStatus) => boolean;
 }) {
   const updateAction = (id: string, result: ActionResult) =>
@@ -559,7 +559,7 @@ export function actionScheduler({
               let current = yield* snapshot();
               for (;;) {
                 if (
-                  freeSlots(current) < 1 ||
+                  admissibleImplementations(current) < 1 ||
                   !localPrerequisitesReady(current, included, unobservedIssues(current))
                 )
                   return 'waiting-for-admission' as const;
@@ -758,7 +758,7 @@ export function actionScheduler({
               plan.filter((record) => record.state === 'published').map(({ action }) => action.id)
             );
             // Prepare no more implementations than can be admitted, so slots fill in plan order.
-            const admissible = Math.min(4, freeSlots(current));
+            const admissible = Math.min(4, admissibleImplementations(current));
             const unknown = unobservedIssues(current);
             let { rebasing, preparing } = countActiveWork(active);
             for (const entry of plan) {

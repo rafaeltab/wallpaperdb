@@ -37,8 +37,6 @@ import {
 } from './proportional-geometry.js';
 import { defaultRenditionQualification } from './rendition-qualification.js';
 
-export { alphaPreserved };
-
 const maxRetryAfterSeconds = 30;
 const gamutRank: Readonly<Record<RenditionGamut, number>> = { srgb: 0, p3: 1, rec2020: 2 };
 
@@ -630,6 +628,43 @@ interface PotentialMatch {
   readonly exact: boolean;
   readonly transform: boolean;
   readonly format: Format;
+  readonly targetFormat: Format | undefined;
+}
+
+function potentialTargetFormat(
+  request: RenditionRequest,
+  sourceFormat: Format,
+  reference: AcceptedSource
+): Format | undefined {
+  if (request.format === 'inherit') return sourceFormat;
+  return request.format === 'preserve'
+    ? formatByMimeType[reference.facts.mimeType]
+    : request.format;
+}
+
+function motionTransformPossible(
+  source: AcceptedSource,
+  targetFormat: Format,
+  ctx: BlockerContext
+) {
+  const needAnim =
+    ctx.request.motion === 'animated' ||
+    (ctx.request.motion === 'preserve' && animated(ctx.reference.facts));
+  return !needAnim || (animated(source.facts) && animatedFormats.has(targetFormat));
+}
+
+function unconditionalTransformPossible(
+  source: AcceptedSource,
+  sourceFormat: Format,
+  targetFormat: Format | undefined,
+  ctx: BlockerContext
+) {
+  if (!targetFormat) return false;
+  if (ctx.request.padding === 'transparent' && !alphaFormats.has(targetFormat)) return false;
+  if (isOpaqueColorTransparency(ctx.request.transparency) && !alphaFormats.has(sourceFormat))
+    return false;
+  if (!motionTransformPossible(source, targetFormat, ctx)) return false;
+  return !(ctx.request.range === 'hdr' && targetFormat === 'gif');
 }
 
 function potentiallySatisfiesWhenInspected(
@@ -641,8 +676,10 @@ function potentiallySatisfiesWhenInspected(
   if (!format) return undefined;
   const target = resolveProportionalTarget(ctx.request, source.facts, ctx.reference.facts);
   if (!target) return undefined;
+  const targetFormat = potentialTargetFormat(ctx.request, format, ctx.reference);
   const exact = target.exact && potentiallyMatchesExact(ctx.request, source, ctx.reference, format);
   const transform =
+    unconditionalTransformPossible(source, format, targetFormat, ctx) &&
     withinLimits(target.width, target.height, ctx.limits) &&
     ctx.qualification.mayQualify({
       source,
@@ -652,7 +689,7 @@ function potentiallySatisfiesWhenInspected(
       sourceSup,
       refSup: ctx.refSup,
     });
-  return exact || transform ? { exact, transform, format } : undefined;
+  return exact || transform ? { exact, transform, format, targetFormat } : undefined;
 }
 
 type InspectedCheck = (
@@ -679,6 +716,20 @@ const inspectedChecks: readonly InspectedCheck[] = [
     request.transparency !== 'preserve' || effectiveAlpha(source.facts, sup) !== null,
 ];
 
+function inspectedTransformCanMatchWithRef(
+  request: RenditionRequest,
+  source: AcceptedSource,
+  sup: SupplementaryFacts | null,
+  potential: PotentialMatch
+) {
+  const src = completeSourceFacts(source, sup);
+  if (!src || !potential.targetFormat) return false;
+  if (request.range === 'hdr' && src.range === 'sdr') return false;
+  return (
+    request.transparency !== 'inherit' || formatSupportsAlpha(potential.targetFormat, src.alpha)
+  );
+}
+
 function inspectedSourceCanMatchWithRef(
   request: RenditionRequest,
   source: AcceptedSource,
@@ -686,9 +737,7 @@ function inspectedSourceCanMatchWithRef(
   potential: PotentialMatch
 ) {
   if (potential.exact && inspectedChecks.every((check) => check(request, source, sup))) return true;
-  if (!potential.transform) return false;
-  if (request.range === 'hdr' && resolvedRange(source.facts, sup) === 'sdr') return false;
-  return completeSourceFacts(source, sup) !== undefined;
+  return potential.transform && inspectedTransformCanMatchWithRef(request, source, sup, potential);
 }
 
 function usesDefaultSupplementaryPreserve(request: RenditionRequest, reference: AcceptedSource) {
@@ -773,13 +822,28 @@ function depthPreserveCompatible(
   return exactFormatAllowsDepth(potential.format, refDepth);
 }
 
+function transparencyPreserveCompatible(
+  srcAlpha: RenditionAlpha | null,
+  refAlpha: RenditionAlpha | null,
+  potential: PotentialMatch
+) {
+  if (
+    refAlpha !== null &&
+    potential.targetFormat &&
+    !formatSupportsAlpha(potential.targetFormat, refAlpha)
+  )
+    return false;
+  return srcAlpha === null || refAlpha === null || alphaPreserved(srcAlpha, refAlpha);
+}
+
 const knownPreserveChecks: readonly PreserveCompatibilityCheck[] = [
-  ({ request, reference, refSup }, source, sourceSup) => {
-    if (request.transparency !== 'preserve') return true;
-    const srcAlpha = effectiveAlpha(source.facts, sourceSup);
-    const refAlpha = effectiveAlpha(reference.facts, refSup);
-    return srcAlpha === null || refAlpha === null || alphaPreserved(srcAlpha, refAlpha);
-  },
+  ({ request, reference, refSup }, source, sourceSup, potential) =>
+    request.transparency !== 'preserve' ||
+    transparencyPreserveCompatible(
+      effectiveAlpha(source.facts, sourceSup),
+      effectiveAlpha(reference.facts, refSup),
+      potential
+    ),
   ({ request, reference, refSup }, source, sourceSup, potential) =>
     request.range !== 'preserve' ||
     rangePreserveCompatible(
@@ -852,31 +916,25 @@ function blockerForSource(
   return refBlockerForInspected(source, sourceSup, potential, ctx);
 }
 
-function collectInspectionBlockers(
-  state: SourceState,
-  request: RenditionRequest,
-  reference: AcceptedSource,
-  limits: RenditionLimits,
-  qualification: RenditionQualification
-): SourceInspection[] {
-  const inspections = state.inspections;
+function collectInspectionBlockers(planning: PlanningContext): SourceInspection[] {
+  const inspections = planning.state.inspections;
   if (!inspections) return [];
-  const refInspection = inspections[reference.sourceId];
+  const refInspection = inspections[planning.reference.sourceId];
   const ctx: BlockerContext = {
     inspections,
-    request,
-    reference,
+    request: planning.request,
+    reference: planning.reference,
     refInspection,
     refSup: refInspection?.facts ?? null,
     needsRef:
       refInspection !== undefined &&
       isMissingInspection(refInspection) &&
-      usesDefaultSupplementaryPreserve(request, reference),
-    limits,
-    qualification,
+      usesDefaultSupplementaryPreserve(planning.request, planning.reference),
+    limits: planning.limits,
+    qualification: planning.qualification,
   };
   const blockers: SourceInspection[] = [];
-  for (const source of state.sources) {
+  for (const source of planning.state.sources) {
     const blocker = blockerForSource(source, ctx);
     if (blocker) blockers.push(blocker);
   }
@@ -893,14 +951,10 @@ function pendingRetryAfterSeconds(pending: readonly SourceInspection[], now: num
 }
 
 function blockingInspectionOutcome(
-  state: SourceState,
-  request: RenditionRequest,
-  reference: AcceptedSource,
-  limits: RenditionLimits,
-  qualification: RenditionQualification,
+  planning: PlanningContext,
   now: number
 ): RenditionDecision | undefined {
-  const blockers = collectInspectionBlockers(state, request, reference, limits, qualification);
+  const blockers = collectInspectionBlockers(planning);
   const pending = blockers.filter((item) => item.status === 'pending');
   if (pending.length > 0)
     return { kind: 'metadata-pending', retryAfterSeconds: pendingRetryAfterSeconds(pending, now) };
@@ -968,9 +1022,5 @@ export function decideRendition(
   if (chosen?.kind === 'exact')
     return exactDecision(state.deliveryRevision, chosen, knownValidators);
   if (chosen?.kind === 'process') return { kind: 'process', plan: chosen.plan };
-  return (
-    blockingInspectionOutcome(state, request, reference, limits, qualification, now) ?? {
-      kind: 'unsupported',
-    }
-  );
+  return blockingInspectionOutcome(ctx, now) ?? { kind: 'unsupported' };
 }

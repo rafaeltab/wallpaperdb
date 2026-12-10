@@ -135,39 +135,8 @@ function harness(
             RenditionProcessor,
             controlledRenditionProcessor({
               ...(options.qualification ? { qualification: options.qualification } : {}),
-              onProcess: (job) => {
-                resizeJobs.push(job);
-                if (options.resize) return options.resize(job);
-                const payload = new TextEncoder().encode(
-                  `resized:${job.sourceId}:${job.width}x${job.height}`
-                );
-                const digest = `${job.width}x${job.height}`.padEnd(64, 'a');
-                return Effect.succeed({
-                  kind: 'processed',
-                  facts: {
-                    width: job.width,
-                    height: job.height,
-                    format: job.format,
-                    mimeType: job.mimeType,
-                    byteLength: payload.byteLength,
-                    digest,
-                    motion: job.motion,
-                    range: job.range,
-                    gamut: job.gamut,
-                    depth: job.depth,
-                    alpha: job.alpha,
-                    orientation: 1,
-                  },
-                  bytes: (async function* () {
-                    yield payload;
-                  })(),
-                  closed: Effect.void,
-                  close: () =>
-                    Effect.sync(() => {
-                      resizeClosed.push(`${job.sourceId}:${job.width}x${job.height}`);
-                    }),
-                });
-              },
+              onJob: (job) => resizeJobs.push(job),
+              ...(options.resize ? { onProcess: options.resize } : {}),
               onClose: (key) => resizeClosed.push(key),
             })
           )
@@ -2346,15 +2315,15 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('applies gain-map depth=preserve SDR-base exception only to explicit range=sdr, never range=inherit or single-depth HDR', async () => {
-      const hExtract = harness(
+    it('extracts gain-map SDR base preserving baseBits under explicit range=sdr and depth=preserve', async () => {
+      const h = harness(
         asset([jpg('def-gm', 1920, 1080, 'gain-map-jpeg')], 'def-gm', {
           'def-gm': inspected(gainMap8),
         }),
         { qualification: fullSdrQual }
       );
       try {
-        const res = await hExtract.deliver(
+        const res = await h.deliver(
           { range: 'sdr', depth: 'preserve', gamut: 'srgb' },
           { bytes: true }
         );
@@ -2366,11 +2335,12 @@ describe('Sources.deliver', capabilityTests, () => {
           },
         });
       } finally {
-        await hExtract.runtime.dispose();
+        await h.runtime.dispose();
       }
+    });
 
-      // range=inherit + depth=preserve against gain-map Default rejects BOTH exact and resized 8-bit SDR secondaries.
-      const hInheritRange = harness(
+    it('rejects both exact and resized 8-bit SDR secondaries under range=inherit and depth=preserve against a gain-map Default', async () => {
+      const h = harness(
         asset(
           [
             jpg('def-gm', 1280, 720, 'gain-map-jpeg'),
@@ -2387,23 +2357,24 @@ describe('Sources.deliver', capabilityTests, () => {
       );
       try {
         expect(
-          await hInheritRange.deliver(
+          await h.deliver(
             { w: '1920', range: 'inherit', gamut: 'inherit', depth: 'preserve' },
             { bytes: false }
           )
         ).toEqual({ kind: 'unsupported' });
         expect(
-          await hInheritRange.deliver(
+          await h.deliver(
             { w: '2560', range: 'inherit', gamut: 'inherit', depth: 'preserve' },
             { bytes: false }
           )
         ).toEqual({ kind: 'unsupported' });
       } finally {
-        await hInheritRange.runtime.dispose();
+        await h.runtime.dispose();
       }
+    });
 
-      // range=hdr + depth=preserve against single-depth 8-bit HDR Default rejects a gain-map secondary.
-      const hSingleHdr = harness(
+    it('rejects a gain-map secondary under range=hdr and depth=preserve against a single-depth HDR Default', async () => {
+      const h = harness(
         asset(
           [avif('def-single-hdr', 1280, 720), jpg('sec-gm', 3840, 2160, 'gain-map-jpeg')],
           'def-single-hdr',
@@ -2420,18 +2391,18 @@ describe('Sources.deliver', capabilityTests, () => {
       );
       try {
         expect(
-          await hSingleHdr.deliver(
+          await h.deliver(
             { w: '1920', range: 'hdr', depth: 'preserve', format: 'jpg' },
             { bytes: false }
           )
         ).toEqual({ kind: 'unsupported' });
       } finally {
-        await hSingleHdr.runtime.dispose();
+        await h.runtime.dispose();
       }
+    });
 
-      // General preservation stays Default-relative: 10-bit HDR-only Default + range=sdr&depth=preserve
-      // rejects an 8-bit gain-map SDR base (depth 8 != Default's 10).
-      const hNoRelax = harness(
+    it('keeps general depth preservation Default-relative when a 10-bit HDR Default faces an 8-bit gain-map SDR base', async () => {
+      const h = harness(
         asset(
           [avif('def-hdr-10', 1920, 1080), jpg('sec-gm-8', 1920, 1080, 'gain-map-jpeg')],
           'def-hdr-10',
@@ -2450,13 +2421,13 @@ describe('Sources.deliver', capabilityTests, () => {
       );
       try {
         expect(
-          await hNoRelax.deliver(
+          await h.deliver(
             { range: 'sdr', depth: 'preserve', format: 'jpg', gamut: 'srgb' },
             { bytes: false }
           )
         ).toEqual({ kind: 'unsupported' });
       } finally {
-        await hNoRelax.runtime.dispose();
+        await h.runtime.dispose();
       }
     });
 
@@ -2484,9 +2455,8 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('reports metadata-pending for pending Default when an inspected HDR/gain-map secondary qualifies via conversion (including exact geometry)', async () => {
-      // Case 1: pending uninspected HDR Default with hdrToSdr.
-      const hPending = harness(
+    it('reports metadata-pending for a pending HDR Default when HDR-to-SDR conversion is qualified', async () => {
+      const h = harness(
         asset([avif('pending-hdr', 3840, 2160)], 'pending-hdr', {
           'pending-hdr': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
         }),
@@ -2494,14 +2464,15 @@ describe('Sources.deliver', capabilityTests, () => {
       );
       try {
         expect(
-          await hPending.deliver({ w: '1920', range: 'sdr', format: 'jpg' }, { bytes: false })
+          await h.deliver({ w: '1920', range: 'sdr', format: 'jpg' }, { bytes: false })
         ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
-        await hPending.runtime.dispose();
+        await h.runtime.dispose();
       }
+    });
 
-      // Case 2: pending sdr-jpeg Default + inspected gain-map secondary under range=preserve (w=2560) and exact-geometry range=sdr (w=1920).
-      const hPendingRef = harness(
+    it('reports metadata-pending for a pending SDR Default when an inspected gain-map secondary qualifies via conversion (including exact geometry)', async () => {
+      const h = harness(
         asset(
           [
             jpg('def-sdr', 1280, 720),
@@ -2518,14 +2489,95 @@ describe('Sources.deliver', capabilityTests, () => {
         { qualification: controlledQualification({ embeddedSdrBase: true, gamutConvert: true }) }
       );
       try {
+        expect(await h.deliver({ w: '2560', format: 'jpg' }, { bytes: false })).toMatchObject({
+          kind: 'metadata-pending',
+        });
         expect(
-          await hPendingRef.deliver({ w: '2560', format: 'jpg' }, { bytes: false })
-        ).toMatchObject({ kind: 'metadata-pending' });
-        expect(
-          await hPendingRef.deliver({ w: '1920', format: 'jpg', range: 'sdr' }, { bytes: false })
+          await h.deliver({ w: '1920', format: 'jpg', range: 'sdr' }, { bytes: false })
         ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
-        await hPendingRef.runtime.dispose();
+        await h.runtime.dispose();
+      }
+    });
+
+    it('reports metadata-pending when an authored SDR secondary is pending against an inspected gain-map Default under range=sdr and depth=preserve', async () => {
+      const hPending = harness(
+        asset([jpg('def-gm', 1280, 720, 'gain-map-jpeg'), jpg('sec-sdr', 3840, 2160)], 'def-gm', {
+          'def-gm': inspected(gainMap8),
+          'sec-sdr': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+        })
+      );
+      try {
+        expect(
+          await hPending.deliver(
+            { w: '1920', range: 'sdr', depth: 'preserve', gamut: 'inherit' },
+            { bytes: false }
+          )
+        ).toMatchObject({ kind: 'metadata-pending' });
+      } finally {
+        await hPending.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending non-SDR secondary under range=preserve against an inspected HDR Default with default SDR resize qualification', async () => {
+      const h = harness(
+        asset([avif('def-hdr', 1280, 720), jpg('sec-gm', 3840, 2160, 'gain-map-jpeg')], 'def-hdr', {
+          'def-hdr': inspected(hdr10),
+          'sec-gm': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+        })
+      );
+      try {
+        expect(await h.deliver({ w: '1920', format: 'jpg' }, { bytes: false })).toEqual({
+          kind: 'unsupported',
+        });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending when target format cannot represent preserved or inherited alpha', async () => {
+      const qual = controlledQualification({ formatConvert: true });
+      const hPreserve = harness(
+        asset(
+          [png('def-frac', 1280, 720, true), png('sec-pending', 3840, 2160, true)],
+          'def-frac',
+          {
+            'def-frac': inspected({ ...sdr8, alpha: 'fractional' }),
+            'sec-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          }
+        ),
+        { qualification: qual }
+      );
+      try {
+        expect(await hPreserve.deliver({ w: '1920', format: 'jpg' }, { bytes: false })).toEqual({
+          kind: 'unsupported',
+        });
+        expect(await hPreserve.deliver({ w: '1920', format: 'gif' }, { bytes: false })).toEqual({
+          kind: 'unsupported',
+        });
+      } finally {
+        await hPreserve.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for a pending Default when an inspected fractional-alpha secondary targets JPEG with transparency=inherit', async () => {
+      const h = harness(
+        asset(
+          [png('def-pending', 1280, 720, true), png('sec-frac', 3840, 2160, true)],
+          'def-pending',
+          {
+            'def-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+            'sec-frac': inspected({ ...sdr8, alpha: 'fractional' }),
+          }
+        ),
+        { qualification: controlledQualification({ formatConvert: true }) }
+      );
+      try {
+        expect(
+          await h.deliver({ w: '1920', format: 'jpg', transparency: 'inherit' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
       }
     });
 

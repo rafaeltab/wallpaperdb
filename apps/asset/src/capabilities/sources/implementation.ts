@@ -26,9 +26,8 @@ import {
   type RenditionLimits,
   type SourcePolicy,
 } from './policy.js';
-import { sameDepth } from './proportional-geometry.js';
+import { alphaPreserved, sameDepth } from './proportional-geometry.js';
 import {
-  alphaPreserved,
   decideRendition,
   type ProcessingPlan,
   type RenditionDecision,

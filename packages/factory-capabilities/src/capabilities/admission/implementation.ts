@@ -258,7 +258,6 @@ function overlay(
   });
 }
 
-/** The fresh read replaces the synced check results of each pull request it read. */
 function overlayChecks(
   pulls: readonly PullObservation[],
   fresh: FreshAdmissionFacts

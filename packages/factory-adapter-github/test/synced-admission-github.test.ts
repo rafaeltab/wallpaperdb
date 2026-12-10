@@ -67,30 +67,28 @@ function pull(number: number, head: string, overrides: Record<string, unknown> =
   };
 }
 
-/** The pull request with one check failed on its current head. */
-function failedCheck(fixture: ReturnType<typeof pull>, name: string) {
+type FixturePull = ReturnType<typeof pull>;
+type FixtureCommit = FixturePull['commits']['nodes'][number]['commit'];
+
+/** The pull request with its head commit's check rollup changed. */
+function withRollup(fixture: FixturePull, change: (commit: FixtureCommit) => FixtureCommit) {
   const [node] = fixture.commits.nodes;
-  return {
-    ...fixture,
-    commits: {
-      nodes: [
-        {
-          commit: {
-            ...node.commit,
-            statusCheckRollup: {
-              state: 'FAILURE',
-              contexts: connection(
-                node.commit.statusCheckRollup.contexts.nodes.map((check) =>
-                  check.name === name ? { ...check, conclusion: 'FAILURE' } : check
-                )
-              ),
-            },
-          },
-        },
-      ],
-    },
-  };
+  return { ...fixture, commits: { nodes: [{ commit: change(node.commit) }] } };
 }
+
+/** The pull request with one check failed on its current head. */
+const failedCheck = (fixture: FixturePull, name: string) =>
+  withRollup(fixture, (commit) => ({
+    ...commit,
+    statusCheckRollup: {
+      state: 'FAILURE',
+      contexts: connection(
+        commit.statusCheckRollup.contexts.nodes.map((check) =>
+          check.name === name ? { ...check, conclusion: 'FAILURE' } : check
+        )
+      ),
+    },
+  }));
 
 async function withGithub(work: (host: Host) => Promise<void>) {
   const host = await protocol({ origin: true });
@@ -497,10 +495,22 @@ it(
     })
 );
 
-it(
-  'fails the fresh admission check closed when the head check results are incomplete',
+it.each([
+  [
+    'are incomplete',
+    (commit: FixtureCommit) => ({
+      ...commit,
+      statusCheckRollup: {
+        ...commit.statusCheckRollup,
+        contexts: { ...commit.statusCheckRollup.contexts, pageInfo: { hasNextPage: true } },
+      },
+    }),
+  ],
+  ['belong to another commit', (commit: FixtureCommit) => ({ ...commit, oid: 'f'.repeat(40) })],
+] as const)(
+  'fails the fresh admission check closed when the head check results %s',
   drivenAdapterIntegrationTests,
-  () =>
+  (_, change) =>
     withGithub(async (host) => {
       const head = 'a'.repeat(40);
       await host.save(project(host, head));
@@ -511,29 +521,9 @@ it(
         prerequisites: [],
         synced: () => Effect.succeed(evidence),
       });
-      const paged = project(host, head);
-      const [node] = pull(20, head).commits.nodes;
-      paged.planning.nativePulls[2] = [
-        pull(20, head, {
-          commits: {
-            nodes: [
-              {
-                commit: {
-                  ...node.commit,
-                  statusCheckRollup: {
-                    ...node.commit.statusCheckRollup,
-                    contexts: {
-                      ...node.commit.statusCheckRollup.contexts,
-                      pageInfo: { hasNextPage: true },
-                    },
-                  },
-                },
-              },
-            ],
-          },
-        }),
-      ];
-      await host.save(paged);
+      const unreadable = project(host, head);
+      unreadable.planning.nativePulls[2] = [withRollup(pull(20, head), change)];
+      await host.save(unreadable);
 
       await expect(
         Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))

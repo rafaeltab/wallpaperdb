@@ -3,7 +3,7 @@ import type {
   FreshAdmissionFacts,
   FreshAdmissionScope,
 } from '@wallpaperdb/factory-capabilities/admission';
-import { headCheckFacts, headCommitFields, headCommits } from './check-rollup.js';
+import { headCheckFacts, headCommitFields, headCheckRollup } from './check-rollup.js';
 import { contentBatchSize, fetchContentBatch, type ContentRequest } from './project-sync.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
@@ -39,7 +39,7 @@ const pull = z.object({
   url: z.string(),
   state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
   headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-  commits: headCommits,
+  commits: headCheckRollup,
 });
 const candidateFields =
   'number url state body author { login } labels(first:100) { nodes { name } pageInfo { hasNextPage } } projectItems(first:100) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } pageInfo { hasNextPage } } blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } }';
@@ -105,6 +105,9 @@ export async function readFreshAdmission(
       .map(({ number }) => {
         const key = `PullRequest/${number}`;
         const observed = identified(pull.parse(values.get(key)), number, pullUrl, 'pull request');
+        const commit = observed.commits.nodes[0]?.commit;
+        if (commit && commit.oid !== observed.headRefOid)
+          throw new Error('Admission check results are for another commit');
         return {
           number,
           state: observed.state,

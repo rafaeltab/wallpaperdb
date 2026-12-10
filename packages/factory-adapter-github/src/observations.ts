@@ -15,7 +15,7 @@ type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 import { blockerNumbers } from './implementation.js';
 import { type ProjectSynchronizationOptions, projectSynchronization } from './project-sync.js';
 import { readStackLanding } from './stacks.js';
-import { headCheckFacts, headCommitFields, headCommits } from './check-rollup.js';
+import { headCheckFacts, headCommitFields, headCheckRollup } from './check-rollup.js';
 
 const number = z.number().int().positive();
 const page = z.object({ hasNextPage: z.literal(false) });
@@ -64,7 +64,7 @@ const pull = ref.extend({
   ),
   reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
   closingIssuesReferences: connection(ref),
-  commits: headCommits,
+  commits: headCheckRollup,
 });
 const associationPull = ref.extend({
   __typename: z.literal('PullRequest'),

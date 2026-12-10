@@ -447,12 +447,6 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
       maxPixels: authority.renditionProcessing.maxPixels,
       fits: ['inside', 'contain', 'cover', 'fill'],
     },
-    {
-      maxWidth: authority.renditionProcessing.maxWidth,
-      maxHeight: authority.renditionProcessing.maxHeight,
-      maxPixels: authority.renditionProcessing.maxGifPixels,
-      fits: ['inside', 'contain', 'cover', 'fill'],
-    },
   ]);
 
   // HEAD on generated resize omits ETag and Content-Length without running native work.
@@ -1115,7 +1109,7 @@ it('delivers qualified format, gamut, depth and transparency conversions over HT
     gamut: 'srgb',
     depth: { kind: 'single', bits: 8 },
     alpha: 'binary',
-    coverage: [{ nativeIndex: 0, limitsIndex: 1 }],
+    coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
   });
 
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);

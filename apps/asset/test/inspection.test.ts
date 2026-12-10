@@ -98,8 +98,7 @@ const asset = (
 ): InspectedAsset => ({ assetId: 'asset_1', deliveryRevision, defaultSourceId, sources });
 
 /** Every jointly qualified conversion of a static 8-bit sRGB opaque JPEG, in canonical order.
- * GIF rows use the separate GIF limits entry; Display-P3 16-bit PNG needs an unqualified
- * 16-bit gamut conversion. */
+ * Display-P3 16-bit PNG needs an unqualified 16-bit gamut conversion. */
 function opaqueSrgbJpegRows(natives: readonly number[]) {
   const outputs = [
     ['avif', 'p3', 8],
@@ -121,10 +120,7 @@ function opaqueSrgbJpegRows(natives: readonly number[]) {
     gamut,
     depth: { kind: 'single', bits },
     alpha: 'opaque',
-    coverage: natives.map((nativeIndex) => ({
-      nativeIndex,
-      limitsIndex: format === 'gif' ? 1 : 0,
-    })),
+    coverage: natives.map((nativeIndex) => ({ nativeIndex, limitsIndex: 0 })),
   }));
 }
 
@@ -223,12 +219,6 @@ describe('byte-free capability reads', capabilityTests, () => {
         maxPixels: initialRenditionLimits.maxPixels,
         fits: ['inside', 'contain', 'cover', 'fill'],
       },
-      {
-        maxWidth: initialRenditionLimits.maxWidth,
-        maxHeight: initialRenditionLimits.maxHeight,
-        maxPixels: initialRenditionLimits.maxGifPixels,
-        fits: ['inside', 'contain', 'cover', 'fill'],
-      },
     ]);
     expect(result.snapshot.capabilities).toEqual([
       {
@@ -296,14 +286,7 @@ describe('byte-free capability reads', capabilityTests, () => {
           revision: '1',
           terminal: false,
           nativeCoverage: [{ width: 3840, height: 2160 }],
-          limits: [
-            { ...customLimits, fits: ['inside', 'contain', 'cover', 'fill'] },
-            {
-              ...customLimits,
-              maxPixels: initialRenditionLimits.maxGifPixels,
-              fits: ['inside', 'contain', 'cover', 'fill'],
-            },
-          ],
+          limits: [{ ...customLimits, fits: ['inside', 'contain', 'cover', 'fill'] }],
           capabilities: opaqueSrgbJpegRows([0]),
         },
       });
@@ -337,8 +320,8 @@ describe('byte-free capability reads', capabilityTests, () => {
       'avif p3 8 opaque 0',
       'avif srgb 8 fractional 0',
       'avif srgb 8 opaque 0',
-      'gif srgb 8 binary 1',
-      'gif srgb 8 opaque 1',
+      'gif srgb 8 binary 0',
+      'gif srgb 8 opaque 0',
       'jpg p3 8 opaque 0',
       'jpg srgb 8 opaque 0',
       'png p3 16 fractional 0',

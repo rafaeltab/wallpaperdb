@@ -1317,7 +1317,7 @@
       "get": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified same-format static SDR rendition with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
+        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified static SDR rendition (JPEG, PNG or WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
         "parameters": [
           {
             "schema": {
@@ -1362,7 +1362,8 @@
             },
             "in": "query",
             "name": "format",
-            "required": false
+            "required": false,
+            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB, 8-bit and limited to the configurable 3840x2160-pixel GIF output area."
           },
           {
             "schema": {
@@ -1408,7 +1409,8 @@
             },
             "in": "query",
             "name": "gamut",
-            "required": false
+            "required": false,
+            "description": "Processed outputs keep the Source gamut or convert 8-bit Display-P3 to sRGB and 8-bit sRGB to Display-P3; other gamut changes, including 16-bit conversions and widening to Rec. 2020, fail 422."
           },
           {
             "schema": {
@@ -1417,7 +1419,8 @@
             },
             "in": "query",
             "name": "depth",
-            "required": false
+            "required": false,
+            "description": "Omitted chooses a depth the output format supports (16 only for 16-bit PNG Sources delivered as PNG). Processed outputs support 8 for every format and 16 for PNG."
           },
           {
             "schema": {
@@ -1426,7 +1429,7 @@
             "in": "query",
             "name": "transparency",
             "required": false,
-            "description": "preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b)."
+            "description": "preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b). coerce keeps alpha where the output supports it, thresholds GIF alpha at 50% and otherwise drops alpha keeping color channels; a background color composites translucent Sources and rejects Source formats without transparency, while opaque images are unchanged."
           },
           {
             "schema": {
@@ -1520,7 +1523,7 @@
       "head": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified same-format static SDR rendition with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
+        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified static SDR rendition (JPEG, PNG or WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
         "parameters": [
           {
             "schema": {
@@ -1565,7 +1568,8 @@
             },
             "in": "query",
             "name": "format",
-            "required": false
+            "required": false,
+            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB, 8-bit and limited to the configurable 3840x2160-pixel GIF output area."
           },
           {
             "schema": {
@@ -1611,7 +1615,8 @@
             },
             "in": "query",
             "name": "gamut",
-            "required": false
+            "required": false,
+            "description": "Processed outputs keep the Source gamut or convert 8-bit Display-P3 to sRGB and 8-bit sRGB to Display-P3; other gamut changes, including 16-bit conversions and widening to Rec. 2020, fail 422."
           },
           {
             "schema": {
@@ -1620,7 +1625,8 @@
             },
             "in": "query",
             "name": "depth",
-            "required": false
+            "required": false,
+            "description": "Omitted chooses a depth the output format supports (16 only for 16-bit PNG Sources delivered as PNG). Processed outputs support 8 for every format and 16 for PNG."
           },
           {
             "schema": {
@@ -1629,7 +1635,7 @@
             "in": "query",
             "name": "transparency",
             "required": false,
-            "description": "preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b)."
+            "description": "preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b). coerce keeps alpha where the output supports it, thresholds GIF alpha at 50% and otherwise drops alpha keeping color channels; a background color composites translucent Sources and rejects Source formats without transparency, while opaque images are unchanged."
           },
           {
             "schema": {

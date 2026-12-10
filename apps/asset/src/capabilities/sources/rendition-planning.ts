@@ -541,6 +541,7 @@ function buildProcessCandidate(
   geometry: ResolvedRenditionGeometry,
   ctx: PlanningContext
 ): RankedCandidate | undefined {
+  if (!withinLimits(geometry.width, geometry.height, ctx.limits)) return undefined;
   const sourceSup = supplementaryFor(ctx.state, source.sourceId);
   const src = completeSourceFacts(source, sourceSup);
   if (!src || !sourceSup) return undefined;
@@ -551,8 +552,7 @@ function buildProcessCandidate(
     supplementaryFor(ctx.state, ctx.reference.sourceId),
     geometry
   );
-  if (!target || !withinLimits(target.width, target.height, ctx.limits, target.format))
-    return undefined;
+  if (!target) return undefined;
   const qualified = qualifyVerifiedSource(source, sourceSup, target, ctx.qualification);
   if (!qualified) return undefined;
   return {
@@ -702,8 +702,7 @@ function potentiallySatisfiesWhenInspected(
   const exact = target.exact && potentiallyMatchesExact(ctx.request, source, ctx.reference, format);
   const transform =
     unconditionalTransformPossible(source, format, targetFormat, ctx) &&
-    targetFormat !== undefined &&
-    withinLimits(target.width, target.height, ctx.limits, targetFormat) &&
+    withinLimits(target.width, target.height, ctx.limits) &&
     ctx.qualification.mayQualify({
       source,
       request: ctx.request,

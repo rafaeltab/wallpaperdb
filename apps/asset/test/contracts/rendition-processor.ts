@@ -327,6 +327,57 @@ export function renditionProcessorContract(
       }
     });
 
+    it.each([
+      ['#ff8800', false],
+      ['#000000', true],
+      ['#ffffff', true],
+    ] as const)(
+      'agrees between qualify and mayQualify on %s contain padding for a Rec. 2020 output (qualifies=%s)',
+      async (padding, qualifies) => {
+        const env = await setup();
+        try {
+          const { w, h, paddedH, target } = framingTarget(env);
+          const qualified = env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: { ...env.sampleSupplementary, gamut: 'rec2020' },
+            target: {
+              ...target,
+              gamut: 'rec2020',
+              fit: 'contain',
+              padding,
+              framing: 'contain',
+              contentWidth: w,
+              contentHeight: h,
+            },
+          });
+          expect(qualified !== undefined).toBe(qualifies);
+          expect(
+            env.port.qualification.mayQualify({
+              source: env.sampleSource,
+              request: {
+                width: w,
+                height: paddedH,
+                format: 'inherit',
+                fit: 'contain',
+                padding,
+                motion: 'inherit',
+                range: 'sdr',
+                gamut: 'rec2020',
+                depth: 'auto',
+                transparency: 'inherit',
+              },
+              reference: env.sampleSource,
+              target: { width: w, height: paddedH, exact: false },
+              sourceSup: null,
+              refSup: null,
+            })
+          ).toBe(qualifies);
+        } finally {
+          await env.close();
+        }
+      }
+    );
+
     it('declines transparent contain padding for JPEG in qualification, mayQualify and process', async () => {
       const env = await setup();
       try {

@@ -167,7 +167,7 @@ test.each([
 	{
 		name: "factory frontend integration misses",
 		plan: makePlan({
-			"@wallpaperdb/factory#test:integration:frontend": "MISS",
+			"@wallpaperdb/factory-frontend#test:integration": "MISS",
 		}),
 		expectedStdout: "chromium firefox\n",
 	},

@@ -8,7 +8,12 @@ import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } fr
 import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encodingSignals, NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
+import {
+  encodingSignals,
+  NativeWork,
+  nativeWorkLayer,
+  wrapTiff16,
+} from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   RenditionProcessor,
@@ -1111,6 +1116,395 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     },
     30000
   );
+});
+
+const mimeTypes = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+} as const;
+
+function conversion(
+  format: keyof typeof mimeTypes,
+  overrides: Partial<RenditionProcessingJob> = {}
+): Partial<RenditionProcessingJob> {
+  return { path: 'convert', format, mimeType: mimeTypes[format], ...overrides };
+}
+
+/** Encoded samples without color management, so tests see the output encoding itself. */
+async function encodedPixel(bytes: Buffer, x: number, y: number) {
+  const { data, info } = await sharp(bytes)
+    .keepIccProfile()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const offset = (y * info.width + x) * info.channels;
+  return [...data.subarray(offset, offset + info.channels)];
+}
+
+function expectNear(actual: readonly number[], expected: readonly number[], tolerance: number) {
+  expect(actual).toHaveLength(expected.length);
+  expected.forEach((value, index) =>
+    expect(Math.abs((actual[index] ?? Number.NaN) - value)).toBeLessThanOrEqual(tolerance)
+  );
+}
+
+describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
+  async function convert(
+    runtime: Awaited<ReturnType<typeof createRuntime>>['runtime'],
+    job: RenditionProcessingJob
+  ) {
+    const result = await runtime.runPromise(RenditionProcessor.use((p) => p.process(job)));
+    if (result.kind !== 'processed') throw new Error('Expected processed conversion');
+    const bytes = await drain(result.bytes);
+    await runtime.runPromise(result.closed);
+    expect(result.facts).toMatchObject({
+      byteLength: bytes.length,
+      digest: createHash('sha256').update(bytes).digest('hex'),
+      orientation: 1,
+      motion: 'static',
+      range: 'sdr',
+    });
+    return { facts: result.facts, bytes };
+  }
+
+  it.each([
+    ['png', 'png', 'p3', 'keep'],
+    ['webp', 'webp', 'p3', 'keep'],
+    ['avif', 'heif', 'p3', 'keep'],
+    ['gif', 'gif', 'srgb', 'convert'],
+  ] as const)(
+    'converts a rotated Display-P3 JPEG with private metadata to %s with truthful facts',
+    async (format, sharpFormat, gamut, gamutOperation) => {
+      const { runtime, stagingDir } = await createRuntime();
+      try {
+        const jpeg = await sharp({
+          create: { width: 640, height: 480, channels: 3, background: '#c08040' },
+        })
+          .withMetadata({
+            orientation: 6,
+            exif: { IFD0: { Copyright: 'Private Owner EXIF', Artist: 'Secret Artist' } },
+          })
+          .withIccProfile('p3')
+          .jpeg({ quality: 95 })
+          .toBuffer();
+        const job = await makeJob(
+          `rotated-${format}`,
+          jpeg,
+          'jpg',
+          240,
+          320,
+          conversion(format, { gamut, gamutOperation })
+        );
+        const { facts, bytes } = await convert(runtime, job);
+        expect(facts).toMatchObject({
+          width: 240,
+          height: 320,
+          format,
+          mimeType: mimeTypes[format],
+          gamut,
+          depth: { kind: 'single', bits: 8 },
+          alpha: 'opaque',
+        });
+        const meta = await sharp(bytes).metadata();
+        expect(meta).toMatchObject({ format: sharpFormat, width: 240, height: 320 });
+        expect(meta.orientation ?? 1).toBe(1);
+        expect(meta.exif).toBeUndefined();
+        expect(meta.xmp).toBeUndefined();
+        expect(bytes.includes('Private Owner EXIF')).toBe(false);
+        expect(bytes.includes('Secret Artist')).toBe(false);
+        expect(Boolean(meta.icc)).toBe(format !== 'gif');
+        // Kept Display-P3 encodes the Source samples; GIF converts them into sRGB.
+        const sample = await encodedPixel(bytes, 120, 160);
+        expectNear(sample.slice(0, 3), gamut === 'p3' ? [183, 131, 74] : [192, 128, 62], 8);
+        expect(await readdir(stagingDir)).toEqual([]);
+      } finally {
+        await runtime.dispose();
+      }
+    },
+    60000
+  );
+
+  it('converts sRGB into Display-P3 and Display-P3 into sRGB through the output profile', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const srgb = await sharp({
+        create: { width: 64, height: 32, channels: 3, background: '#ff0000' },
+      })
+        .png()
+        .toBuffer();
+      const widened = await convert(
+        runtime,
+        await makeJob('to-p3', srgb, 'png', 32, 16, {
+          path: 'convert',
+          gamut: 'p3',
+          gamutOperation: 'convert',
+        })
+      );
+      expect(widened.facts).toMatchObject({ format: 'png', gamut: 'p3' });
+      expectNear(await encodedPixel(widened.bytes, 16, 8), [234, 51, 34], 2);
+
+      const p3 = await sharp({
+        create: { width: 64, height: 32, channels: 3, background: '#c08040' },
+      })
+        .withIccProfile('p3')
+        .png()
+        .toBuffer();
+      const narrowed = await convert(
+        runtime,
+        await makeJob(
+          'to-srgb',
+          p3,
+          'png',
+          32,
+          16,
+          conversion('jpg', { gamut: 'srgb', gamutOperation: 'convert' })
+        )
+      );
+      expect(narrowed.facts).toMatchObject({ format: 'jpg', gamut: 'srgb' });
+      expectNear(await encodedPixel(narrowed.bytes, 16, 8), [192, 128, 64], 3);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('encodes explicit 16-bit PNG from 8 bits and quantizes 16-bit PNG to 8-bit WebP and PNG', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const eight = await sharp({
+        create: { width: 64, height: 32, channels: 3, background: '#336699' },
+      })
+        .png()
+        .toBuffer();
+      const widened = await convert(
+        runtime,
+        await makeJob('to-16', eight, 'png', 32, 16, {
+          path: 'convert',
+          depth: { kind: 'single', bits: 16 },
+        })
+      );
+      expect(widened.facts.depth).toEqual({ kind: 'single', bits: 16 });
+      expect((await sharp(widened.bytes).metadata()).depth).toBe('ushort');
+
+      const sixteen = await sharp(eight).toColourspace('rgb16').png().toBuffer();
+      for (const format of ['webp', 'png'] as const) {
+        const quantized = await convert(
+          runtime,
+          await makeJob(`from-16-${format}`, sixteen, 'png', 32, 16, conversion(format))
+        );
+        expect(quantized.facts).toMatchObject({ format, depth: { kind: 'single', bits: 8 } });
+        expect((await sharp(quantized.bytes).metadata()).depth).toBe('uchar');
+        expectNear((await encodedPixel(quantized.bytes, 16, 8)).slice(0, 3), [51, 102, 153], 3);
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('drops alpha for JPEG while keeping the underlying color channels at native size and when resizing', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const raw = Buffer.alloc(64 * 64 * 4);
+      for (let i = 0; i < 64 * 64; i++) raw.set([200, 100, 50, i % 64 < 32 ? 0 : 128], i * 4);
+      const png = await sharp(raw, { raw: { width: 64, height: 64, channels: 4 } })
+        .png()
+        .toBuffer();
+      for (const size of [64, 32]) {
+        const { facts, bytes } = await convert(
+          runtime,
+          await makeJob(
+            `drop-${size}`,
+            png,
+            'png',
+            size,
+            size,
+            conversion('jpg', { alpha: 'opaque', alphaOperation: { kind: 'drop' } })
+          )
+        );
+        expect(facts).toMatchObject({ format: 'jpg', alpha: 'opaque' });
+        expectNear(await encodedPixel(bytes, size / 8, size / 2), [200, 100, 50], 4);
+        expectNear(await encodedPixel(bytes, size - 2, size / 2), [200, 100, 50], 4);
+      }
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it.each([8, 16] as const)(
+    'thresholds %i-bit alpha at 50 percent for GIF',
+    async (bits) => {
+      const { runtime } = await createRuntime();
+      try {
+        const max = bits === 8 ? 255 : 65535;
+        const below = bits === 8 ? 127 : 32767;
+        const pixels = new Uint16Array(64 * 32 * 4);
+        for (let i = 0; i < 64 * 32; i++)
+          pixels.set([200 * 257, 100 * 257, 50 * 257, i % 64 < 32 ? below : below + 1], i * 4);
+        const source =
+          bits === 8
+            ? await sharp(
+                Buffer.from(Array.from(pixels, (value, i) => (i % 4 === 3 ? value : value / 257))),
+                { raw: { width: 64, height: 32, channels: 4 } }
+              )
+                .png()
+                .toBuffer()
+            : await sharp(wrapTiff16(64, 32, 4, pixels))
+                .toColourspace('rgb16')
+                .png()
+                .toBuffer();
+        expect((await sharp(source).metadata()).depth).toBe(bits === 8 ? 'uchar' : 'ushort');
+        expect(max).toBeGreaterThan(below);
+        const { facts, bytes } = await convert(
+          runtime,
+          await makeJob(
+            `gif-${bits}`,
+            source,
+            'png',
+            64,
+            32,
+            conversion('gif', {
+              alpha: 'binary',
+              alphaOperation: { kind: 'threshold' },
+            })
+          )
+        );
+        expect(facts).toMatchObject({ format: 'gif', alpha: 'binary', gamut: 'srgb' });
+        expect((await encodedPixel(bytes, 10, 16))[3]).toBe(0);
+        const opaque = await encodedPixel(bytes, 50, 16);
+        expect(opaque[3]).toBe(255);
+        expectNear(opaque.slice(0, 3), [200, 100, 50], 6);
+      } finally {
+        await runtime.dispose();
+      }
+    },
+    30000
+  );
+
+  it('composites 8-bit and 16-bit Source alpha over an opaque color in the output encoding', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const raw = Buffer.alloc(64 * 32 * 4);
+      for (let i = 0; i < 64 * 32; i++)
+        raw.set(i % 64 < 32 ? [10, 20, 30, 0] : [255, 0, 0, 128], i * 4);
+      const eight = await sharp(raw, { raw: { width: 64, height: 32, channels: 4 } })
+        .png()
+        .toBuffer();
+      const composite = { kind: 'composite', color: '#ffffff' } as const;
+      const webp = await convert(
+        runtime,
+        await makeJob(
+          'composite-8',
+          eight,
+          'png',
+          64,
+          32,
+          conversion('webp', { alpha: 'opaque', alphaOperation: composite })
+        )
+      );
+      expect(webp.facts).toMatchObject({ format: 'webp', alpha: 'opaque' });
+      expectNear(await encodedPixel(webp.bytes, 10, 16), [255, 255, 255], 3);
+      expectNear(await encodedPixel(webp.bytes, 50, 16), [255, 127, 127], 4);
+
+      const sixteen = await sharp(eight).toColourspace('rgb16').png().toBuffer();
+      const png16 = await convert(
+        runtime,
+        await makeJob('composite-16', sixteen, 'png', 64, 32, {
+          path: 'convert',
+          depth: { kind: 'single', bits: 16 },
+          alpha: 'opaque',
+          alphaOperation: composite,
+        })
+      );
+      expect(png16.facts).toMatchObject({ alpha: 'opaque', depth: { kind: 'single', bits: 16 } });
+      const samples = await sharp(png16.bytes)
+        .toColourspace('rgb16')
+        .raw({ depth: 'ushort' })
+        .toBuffer();
+      const u16 = new Uint16Array(samples.buffer, samples.byteOffset, samples.byteLength / 2);
+      expect([...u16.subarray((16 * 64 + 10) * 3, (16 * 64 + 10) * 3 + 3)]).toEqual([
+        65535, 65535, 65535,
+      ]);
+
+      const p3 = await sharp(Buffer.alloc(32 * 16 * 4), {
+        raw: { width: 32, height: 16, channels: 4 },
+      })
+        .withIccProfile('p3')
+        .png()
+        .toBuffer();
+      const p3Red = await convert(
+        runtime,
+        await makeJob('composite-p3', p3, 'png', 32, 16, {
+          path: 'convert',
+          gamut: 'p3',
+          alpha: 'opaque',
+          alphaOperation: { kind: 'composite', color: '#ff0000' },
+        })
+      );
+      expect(p3Red.facts).toMatchObject({ gamut: 'p3', alpha: 'opaque' });
+      expectNear(await encodedPixel(p3Red.bytes, 16, 8), [234, 51, 34], 2);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('promotes a grayscale Source to RGB for a chromatic composite', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const grey = await sharp(Buffer.alloc(32 * 16 * 2), {
+        raw: { width: 32, height: 16, channels: 2 },
+      })
+        .toColourspace('b-w')
+        .png()
+        .toBuffer();
+      expect((await sharp(grey).metadata()).channels).toBe(2);
+      const { facts, bytes } = await convert(
+        runtime,
+        await makeJob(
+          'composite-grey',
+          grey,
+          'png',
+          32,
+          16,
+          conversion('jpg', {
+            alpha: 'opaque',
+            alphaOperation: { kind: 'composite', color: '#ff8800' },
+          })
+        )
+      );
+      expect(facts).toMatchObject({ format: 'jpg', alpha: 'opaque' });
+      expectNear(await encodedPixel(bytes, 16, 8), [255, 136, 0], 6);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('rejects converting a cICP-only Display-P3 PNG that another container would mislabel', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const cicpOnly = addPngChunk(
+        await sharp({ create: { width: 32, height: 16, channels: 3, background: '#808080' } })
+          .png()
+          .toBuffer(),
+        'cICP',
+        Buffer.from([12, 13, 0, 1])
+      );
+      const job = await makeJob(
+        'cicp-webp',
+        cicpOnly,
+        'png',
+        16,
+        8,
+        conversion('webp', { gamut: 'p3' })
+      );
+      const exit = await runtime.runPromiseExit(RenditionProcessor.use((p) => p.process(job)));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
 });
 
 renditionProcessorContract(drivenAdapterIntegrationTests, async () => {

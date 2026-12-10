@@ -82,7 +82,7 @@ The limit on distinct issue reservations, including reservations whose external 
 _Avoid_: Concurrency
 
 **Concurrency**:
-The limit on simultaneous active work, including review, publication, CI waits and active recovery. Parked work releases active capacity without restoring its consumed admission.
+The limit on simultaneous active work, including review, publication, CI waits and active recovery. Parked work releases active capacity without restoring its consumed admission. It limits execution, not planning; accepted actions beyond it wait in the action plan.
 _Avoid_: Admission allowance
 
 **Job**:

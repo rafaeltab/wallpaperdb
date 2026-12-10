@@ -10,7 +10,7 @@ import {
 import { Context, Data, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { CleanupBytes, CleanupFailure } from '../../capabilities/cleanup/index.js';
-import { observeCleanup } from '../cleanup/index.js';
+import { observeCleanup } from '../telemetry/index.js';
 import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
 import {
   SourceBytes,

@@ -5,7 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { observeWorkflow } from '../commands/index.js';
+import { observeWorkflow } from '../telemetry/index.js';
 import {
   SourceStore,
   SourceAcceptanceOutbox,

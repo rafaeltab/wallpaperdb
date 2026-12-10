@@ -227,7 +227,7 @@ nats-stream-info: ## Inspect WALLPAPER stream
 COVERAGE_TASK ?= test:unit test:integration
 COVERAGE_MANIFEST = $(wildcard apps/$(PACKAGE)/package.json packages/$(PACKAGE)/package.json)
 COVERAGE_DOCKER ?= $(if $(and $(COVERAGE_MANIFEST),$(filter-out url-ipv4-resolver,$(PACKAGE))),$(if $(shell rg -l '"test:integration"\s*:' $(COVERAGE_MANIFEST)),1,0),1)
-COVERAGE_CONCURRENCY ?= $(if $(filter 1,$(CI_CONCURRENCY)),1,3)
+COVERAGE_CONCURRENCY ?= $(if $(filter 1,$(CI_CONCURRENCY)),1,2)
 COVERAGE_DOCKER_CONCURRENCY ?= 1
 COVERAGE_TURBO_CONCURRENCY ?= $(if $(filter 1,$(COVERAGE_CONCURRENCY)),1,12)
 CRAP_FILTERS = $(if $(PACKAGE),,--filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e') $(TURBO_FLAGS)

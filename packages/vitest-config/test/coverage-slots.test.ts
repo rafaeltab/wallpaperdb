@@ -91,6 +91,8 @@ function slotEnv(options: {
 }): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
 	delete env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
+	delete env.WALLPAPERDB_DOCKER_SLOTS;
+	delete env.WALLPAPERDB_SUITE_SLOTS;
 	env.WALLPAPERDB_COVERAGE_SLOT_DIR = options.slotDir;
 	if (options.dockerSlots !== undefined) {
 		env.WALLPAPERDB_DOCKER_SLOTS = String(options.dockerSlots);
@@ -669,7 +671,6 @@ describe("coverage slot flock coordination", detail, () => {
 			slotDir,
 			cwd: wsA,
 			dockerMode: "none",
-			suiteSlots: 2,
 			markerDir: markers,
 			name: "suite-1",
 		});
@@ -717,7 +718,7 @@ describe("coverage slot flock coordination", detail, () => {
 			t,
 			parentScript,
 			wsB,
-			slotEnv({ slotDir, suiteSlots: 2 }),
+			slotEnv({ slotDir }),
 		);
 
 		await waitForFile(parentReadyPath);
@@ -727,7 +728,6 @@ describe("coverage slot flock coordination", detail, () => {
 			slotDir,
 			cwd: wsC,
 			dockerMode: "none",
-			suiteSlots: 2,
 			markerDir: markers,
 			name: "suite-3",
 		});

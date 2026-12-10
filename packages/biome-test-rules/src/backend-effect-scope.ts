@@ -1,27 +1,49 @@
 import type { AnyJsAstNode, AnyJsExpression } from "@biomejs/runtime/plugin";
 
-const BACKEND_APP_SOURCE_PATTERN =
-	/(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))[^/]+\/src\/(.*)$/;
+// Backend code is each backend application's sources plus the Factory hexagon
+// packages split out of apps/factory. Every Factory adapter package is a driven
+// adapter as a whole; frontend, contract, fixture, and shared library packages
+// stay outside backend scope.
+const BACKEND_SOURCE_ROOTS = [
+	{
+		pattern: /(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))[^/]+\/src\/(.*)$/,
+		drivenAdapter: false,
+	},
+	{
+		pattern: /(?:^|\/)packages\/factory-(?:capabilities|platform)\/src\/(.*)$/,
+		drivenAdapter: false,
+	},
+	{
+		pattern: /(?:^|\/)packages\/factory-adapter-[^/]+\/src\/(.*)$/,
+		drivenAdapter: true,
+	},
+] as const;
 const BACKEND_CAPABILITY_OR_ADAPTER_PATTERN = /^(?:capabilities|adapters)\//;
 const TEST_FILE_PATTERN =
 	/(?:^|\/)(?:test|tests|specs)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-function backendSourceRelativePath(filePath: string) {
-	const match = BACKEND_APP_SOURCE_PATTERN.exec(filePath.replaceAll("\\", "/"));
-	if (!match) return undefined;
-	const relativePath = match[1];
-	return TEST_FILE_PATTERN.test(relativePath) ? undefined : relativePath;
+function backendSource(filePath: string) {
+	const normalized = filePath.replaceAll("\\", "/");
+	for (const root of BACKEND_SOURCE_ROOTS) {
+		const match = root.pattern.exec(normalized);
+		if (!match) continue;
+		const relativePath = match[1];
+		if (TEST_FILE_PATTERN.test(relativePath)) return undefined;
+		return { relativePath, drivenAdapter: root.drivenAdapter };
+	}
+	return undefined;
 }
 
 export function isBackendApplicationSource(filePath: string) {
-	return backendSourceRelativePath(filePath) !== undefined;
+	return backendSource(filePath) !== undefined;
 }
 
 export function isBackendCapabilityOrDrivenAdapter(filePath: string) {
-	const relativePath = backendSourceRelativePath(filePath);
+	const source = backendSource(filePath);
 	return (
-		relativePath !== undefined &&
-		BACKEND_CAPABILITY_OR_ADAPTER_PATTERN.test(relativePath)
+		source !== undefined &&
+		(source.drivenAdapter ||
+			BACKEND_CAPABILITY_OR_ADAPTER_PATTERN.test(source.relativePath))
 	);
 }
 

@@ -534,7 +534,7 @@ test.each([
 	[
 		"Effect.runFork in capability",
 		staticMember(identifier("Effect"), "runFork"),
-		"apps/factory/src/capabilities/job/implementation.ts",
+		"packages/factory-capabilities/src/capabilities/job/implementation.ts",
 		true,
 	],
 	[
@@ -558,13 +558,13 @@ test.each([
 	[
 		"Effect.runPromiseWith in driven adapter",
 		staticMember(identifier("Effect"), "runPromiseWith"),
-		"apps/factory/src/adapters/github/context.ts",
+		"packages/factory-adapter-github/src/implementation.ts",
 		true,
 	],
 	[
 		"Effect.runSyncWith in driven adapter (Windows path)",
 		staticMember(identifier("Effect"), "runSyncWith"),
-		"C:\\repo\\apps\\factory\\src\\adapters\\github\\context.ts",
+		"C:\\repo\\packages\\factory-adapter-t3\\src\\planner.ts",
 		true,
 	],
 	[
@@ -673,9 +673,57 @@ test.each([
 		false,
 	],
 	[
-		"Effect.runPromise in apps/factory/frontend",
+		"Effect.runFork in Factory store driven adapter package",
+		staticMember(identifier("Effect"), "runFork"),
+		"/repo/packages/factory-adapter-store/src/attempts.ts",
+		true,
+	],
+	[
+		"Effect.runSync in Factory git driven adapter package",
+		staticMember(identifier("Effect"), "runSync"),
+		"packages/factory-adapter-git/src/clock.ts",
+		true,
+	],
+	[
+		"Effect.runPromise in Factory platform outside capabilities and adapters",
 		staticMember(identifier("Effect"), "runPromise"),
-		"apps/factory/frontend/src/adapters/example.ts",
+		"packages/factory-platform/src/process.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in Factory driven adapter package tests",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/factory-adapter-github/test/fixtures/requests.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in Factory frontend package",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/factory-frontend/src/adapters/example.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in Factory HTTP contract package",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/factory-http-contract/src/server.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in Factory test fixtures package",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/factory-test-fixtures/src/protocol.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in shared library package",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/connections/src/adapters/example.ts",
+		false,
+	],
+	[
+		"Effect.runPromise in nested src under Factory adapter package tests",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/factory-adapter-github/test/src/example.ts",
 		false,
 	],
 	[
@@ -950,7 +998,7 @@ test.each([
 		callExpr(staticMember(identifier("Effect"), "logError"), [
 			identifier("error"),
 		]),
-		"apps/factory/src/adapters/github/implementation.ts",
+		"packages/factory-adapter-github/src/implementation.ts",
 		false,
 	],
 	[
@@ -1219,11 +1267,59 @@ test.each([
 		false,
 	],
 	[
-		"apps/factory/frontend is excluded",
+		"Factory frontend package is excluded",
 		callExpr(staticMember(identifier("Effect"), "logError"), [
 			stringLiteral("UI error"),
 		]),
-		"apps/factory/frontend/src/App.tsx",
+		"packages/factory-frontend/src/canvas/canvas.tsx",
+		false,
+	],
+	[
+		"Factory driven adapter package is checked",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Adapter failed"),
+		]),
+		"packages/factory-adapter-t3/src/planner.ts",
+		true,
+	],
+	[
+		"Factory capabilities package is checked",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Capability failed"),
+		]),
+		"/repo/packages/factory-capabilities/src/capabilities/job/implementation.ts",
+		true,
+	],
+	[
+		"Factory platform package is checked",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Platform failed"),
+		]),
+		"packages/factory-platform/src/durable.ts",
+		true,
+	],
+	[
+		"Factory capabilities package tests are excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Fixture failed"),
+		]),
+		"packages/factory-capabilities/test/fixtures/job.ts",
+		false,
+	],
+	[
+		"Factory test fixtures package is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Fixture failed"),
+		]),
+		"packages/factory-test-fixtures/src/protocol.ts",
+		false,
+	],
+	[
+		"shared library package is excluded",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Library failed"),
+		]),
+		"packages/telemetry/src/index.ts",
 		false,
 	],
 	[

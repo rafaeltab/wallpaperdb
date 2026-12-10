@@ -42,6 +42,13 @@ export function importPaths(
 		) {
 			imports.push({ specifier: node.arguments[0].text, node });
 		}
+		if (
+			ts.isImportTypeNode(node) &&
+			ts.isLiteralTypeNode(node.argument) &&
+			ts.isStringLiteral(node.argument.literal)
+		) {
+			imports.push({ specifier: node.argument.literal.text, node });
+		}
 		ts.forEachChild(node, visit);
 	}
 	visit(source);

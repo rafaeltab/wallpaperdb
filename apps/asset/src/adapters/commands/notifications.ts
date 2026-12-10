@@ -1,10 +1,11 @@
-import { assetBrokerTransport } from '../nats.js';
+import { assetBrokerTransport } from '../nats/index.js';
 import { createHash } from 'node:crypto';
 import { Cause, Context, Data, Effect, Fiber, Layer, Ref, Stream } from 'effect';
 import { connect, type JsMsg, type NatsConnection } from 'nats';
 import { z } from 'zod';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
-import { CommandBrokerFailure, observeWorkflow } from './runtime.js';
+import { observeWorkflow } from '../telemetry/index.js';
+import { CommandBrokerFailure } from './runtime.js';
 
 class OperatorWebhookError extends Data.TaggedError('OperatorWebhookError')<{
   readonly message: string;

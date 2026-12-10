@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { Cause, Context, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect } from 'nats';
 import { Cleanup, CleanupFailure, CleanupStore } from '../../capabilities/cleanup/index.js';
-import { observeCleanup } from './telemetry.js';
-import { assetBrokerTransport } from '../nats.js';
+import { observeCleanup } from '../telemetry/index.js';
+import { assetBrokerTransport } from '../nats/index.js';
 
 export class CleanupHealth extends Context.Service<
   CleanupHealth,

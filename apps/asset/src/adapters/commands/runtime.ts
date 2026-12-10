@@ -1,8 +1,6 @@
-import { assetBrokerTransport } from '../nats.js';
+import { assetBrokerTransport } from '../nats/index.js';
 import { createHash } from 'node:crypto';
-import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import { context as otelContext, propagation, trace } from '@opentelemetry/api';
-import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer, Ref, Stream } from 'effect';
+import { Cause, Context, Data, Effect, Fiber, Layer, Ref, Stream } from 'effect';
 import { connect, type JsMsg, type NatsConnection, type StreamConfig } from 'nats';
 import {
   Lifecycle,
@@ -11,6 +9,7 @@ import {
   type LifecyclePort,
   type ResultOutboxPort,
 } from '../../capabilities/lifecycle/index.js';
+import { observeWorkflow } from '../telemetry/index.js';
 import { decodeAssetCommand, encodeAssetResult, type CommandRoute } from './transport.js';
 
 export class CommandBrokerFailure extends Data.TaggedError('CommandBrokerFailure')<{
@@ -121,38 +120,6 @@ const quarantine = Effect.fn('asset.commands.quarantine')(function* (
     )
   );
 });
-export function observeWorkflow<A extends string, E, R>(
-  name: string,
-  context: CommandContext | undefined,
-  attributes: Readonly<Record<string, string | number>>,
-  effect: Effect.Effect<A, E, R>
-) {
-  const observed = Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis;
-    yield* Effect.annotateCurrentSpan(attributes);
-    return yield* effect.pipe(
-      Effect.onExit((exit) =>
-        Effect.gen(function* () {
-          const diagnostic = {
-            'event.outcome': Exit.isSuccess(exit) ? exit.value : 'failed',
-            'event.duration_ms': (yield* Clock.currentTimeMillis) - started,
-          };
-          yield* Effect.annotateCurrentSpan(diagnostic);
-          yield* Effect.logInfo('Asset durable workflow transition', diagnostic);
-        })
-      )
-    );
-  }).pipe(Effect.annotateLogs(attributes), Effect.withSpan(name));
-  const parent =
-    context &&
-    trace.getSpanContext(
-      propagation.extract(otelContext.active(), {
-        traceparent: context.traceparent,
-        tracestate: context.tracestate,
-      })
-    );
-  return parent ? observed.pipe(OtelTracer.withSpanContext(parent)) : observed;
-}
 function processCommand(
   connection: NatsConnection,
   message: JsMsg,

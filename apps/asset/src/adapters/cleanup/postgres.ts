@@ -3,7 +3,7 @@ import { and, asc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Clock, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
-import { observeCleanup } from './telemetry.js';
+import { observeCleanup } from '../telemetry/index.js';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import {
   CleanupStore,

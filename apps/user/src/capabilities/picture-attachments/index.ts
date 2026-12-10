@@ -6,8 +6,6 @@ export {
   PictureAttachments,
 } from './contract.js';
 export type {
-  AttachmentTrace,
-  SourceIntent,
   PictureAttachment,
   AttachmentProfile,
   AttachmentOutcome,

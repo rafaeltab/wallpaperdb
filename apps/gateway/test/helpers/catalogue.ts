@@ -36,7 +36,7 @@ export function profile(id: string, handle = id): Profile {
     updatedAt: timestamp,
   };
 }
-export class ReadAdapter implements CatalogueRead {
+class ReadAdapter implements CatalogueRead {
   selections: SearchSelection[] = [];
   response: SearchBatch = { entries: [], total: 0 };
   profileSelections: ProfileSearchSelection[] = [];

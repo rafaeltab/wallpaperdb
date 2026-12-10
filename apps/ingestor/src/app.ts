@@ -21,7 +21,7 @@ interface AppOptions {
   readonly otelHealthy?: boolean;
 }
 /** One application graph owns shared adapters, request fibers, and recovery workers. */
-export function ingestorLayer(config: Config, options: AppOptions = {}) {
+function ingestorLayer(config: Config, options: AppOptions = {}) {
   const database = postgresUploadsLayer({ databaseUrl: Redacted.value(config.databaseUrl) });
   const assets = assetsLayer({
     endpoint: config.s3Endpoint,

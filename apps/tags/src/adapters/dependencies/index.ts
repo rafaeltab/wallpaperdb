@@ -12,7 +12,7 @@ export interface DependencyProbeConfig {
   readonly healthTimeoutMs?: number;
 }
 
-export class DependencyStartupFailure extends Schema.TaggedError<DependencyStartupFailure>()(
+class DependencyStartupFailure extends Schema.TaggedError<DependencyStartupFailure>()(
   'DependencyStartupFailure',
   { cause: Schema.Defect() }
 ) {}

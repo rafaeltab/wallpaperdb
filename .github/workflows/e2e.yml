@@ -80,8 +80,8 @@ jobs:
       - name: Build
         run: make build
 
-      - name: Install Playwright browsers
-        run: make run PACKAGE=web-e2e SCRIPT=test:browser:install
+      - name: Install Chromium headless shell for browser E2E
+        run: make run PACKAGE=web-e2e SCRIPT=test:browser:install:ci
 
       - name: Set up Docker image store
         uses: docker/setup-docker-action@v5
@@ -266,8 +266,8 @@ jobs:
       - name: Build
         run: make build
 
-      - name: Install factory browser
-        run: make run PACKAGE=factory SCRIPT=test:browser:install
+      - name: Install factory Chromium headless shell
+        run: make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium
 
       - name: &container-test-step Run container E2E tests
         run: |

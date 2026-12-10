@@ -906,10 +906,11 @@ it('delivers explicit inside, contain (black, sRGB, transparent), cover and fill
   ]);
   expect(blackRaw.data[(80 * 320 + 160) * 4 + 3]).toBe(128);
   // 240-wide content is centered: padding spans x 0-39 and 280-319.
-  expect([...blackRaw.data.subarray((80 * 320 + 314) * 4, (80 * 320 + 314) * 4 + 4)]).toEqual([
-    0, 0, 0, 255,
-  ]);
-  for (const x of [45, 274]) expect(blackRaw.data[(80 * 320 + x) * 4 + 3]).toBe(128);
+  for (const x of [39, 280, 314])
+    expect([...blackRaw.data.subarray((80 * 320 + x) * 4, (80 * 320 + x) * 4 + 4)]).toEqual([
+      0, 0, 0, 255,
+    ]);
+  for (const x of [40, 279]) expect(blackRaw.data[(80 * 320 + x) * 4 + 3]).toBe(128);
 
   // Explicit contain with sRGB color produces exact colored padding and a distinct strong ETag + 304.
   const containColor = await app.inject({
@@ -930,7 +931,7 @@ it('delivers explicit inside, contain (black, sRGB, transparent), cover and fill
     ).statusCode
   ).toBe(304);
 
-  // Cover and fill both produce exact 320x160 outputs.
+  // Cover and fill both produce exact 320x160 outputs that keep Source fractional alpha.
   for (const fit of ['cover', 'fill'] as const) {
     const res = await app.inject({ url: `${url}?w=320&h=160&fit=${fit}` });
     expect(res.statusCode).toBe(200);
@@ -939,6 +940,9 @@ it('delivers explicit inside, contain (black, sRGB, transparent), cover and fill
       height: 160,
       format: 'png',
     });
+    const raw = await sharp(res.rawPayload).raw().toBuffer({ resolveWithObject: true });
+    expect(raw.info.channels).toBe(4);
+    expect(raw.data[(80 * 320 + 160) * 4 + 3]).toBe(128);
   }
 
   // Entire contain canvas cannot exceed supplying Source (600x450 > 600x400 height).

@@ -366,7 +366,7 @@ function resolveTargetColor(
   return gamut && depth && transparency ? { gamut, depth, transparency } : undefined;
 }
 
-function optionalFraming(request: RenditionRequest, geometry: ResolvedRenditionGeometry) {
+function resolvedFraming(request: RenditionRequest, geometry: ResolvedRenditionGeometry) {
   const framing: RenditionFraming =
     geometry.framing === 'exact' ? 'proportional' : geometry.framing;
   return {
@@ -402,7 +402,7 @@ function resolveTransformationTarget(
     motion,
     range,
     ...color,
-    ...optionalFraming(request, geometry),
+    ...resolvedFraming(request, geometry),
   };
 }
 

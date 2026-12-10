@@ -3692,15 +3692,13 @@ describe('Sources.deliver', capabilityTests, () => {
     });
 
     it.each([
-      ['Rec. 2020', 'rec2020', '#ff8800', false],
-      ['Rec. 2020', 'rec2020', '#808080', false],
-      ['Rec. 2020', 'rec2020', '#000000', true],
-      ['Rec. 2020', 'rec2020', '#ffffff', true],
-      ['Display-P3', 'p3', '#ff8800', true],
-      ['sRGB', 'srgb', '#ff8800', true],
+      ['#ff8800', 'rec2020'],
+      ['#808080', 'rec2020'],
+      ['#FF8800', 'rec2020'],
+      ['rgb(255,136,0)', 'rec2020'],
     ] as const)(
-      'gates %s output (%s) with %s contain padding on a known sRGB transfer: qualifies=%s',
-      async (_name, gamut, padding, qualifies) => {
+      'rejects colored contain padding %s for a %s output whose transfer is not known to be sRGB',
+      async (padding, gamut) => {
         const src = jpeg('d', 3000, 2000);
         const h = harness(asset([src], 'd', { d: inspected({ ...sdr8, gamut }) }));
         try {
@@ -3708,15 +3706,40 @@ describe('Sources.deliver', capabilityTests, () => {
             { w: '1920', h: '1080', fit: 'contain', padding },
             { bytes: true }
           );
-          if (!qualifies) {
-            expect(outcome).toEqual({ kind: 'unsupported' });
-            expect(h.resizeJobs).toEqual([]);
-            return;
-          }
+          expect(outcome).toEqual({ kind: 'unsupported' });
+          expect(h.resizeJobs).toEqual([]);
+        } finally {
+          await h.runtime.dispose();
+        }
+      }
+    );
+
+    it.each([
+      ['#000000', 'rec2020', '#000000', 'opaque', false],
+      ['#ffffff', 'rec2020', '#ffffff', 'opaque', false],
+      ['rgb(255,255,255)', 'rec2020', '#ffffff', 'opaque', false],
+      ['transparent', 'rec2020', 'transparent', 'binary', true],
+      ['#ff8800', 'p3', '#ff8800', 'opaque', false],
+      ['#ff8800', 'srgb', '#ff8800', 'opaque', false],
+    ] as const)(
+      'qualifies contain padding %s for a %s output',
+      async (padding, gamut, jobPadding, alpha, alphaFormat) => {
+        const src = alphaFormat ? png('d', 3000, 2000) : jpeg('d', 3000, 2000);
+        const h = harness(asset([src], 'd', { d: inspected({ ...sdr8, gamut }) }));
+        try {
+          const outcome = await h.deliver(
+            { w: '1920', h: '1080', fit: 'contain', padding },
+            { bytes: true }
+          );
           if (outcome.kind !== 'rendition')
             throw new Error(`Expected rendition, got ${outcome.kind}`);
           expect(h.resizeJobs).toHaveLength(1);
-          expect(h.resizeJobs[0]).toMatchObject({ framing: 'contain', gamut, padding });
+          expect(h.resizeJobs[0]).toMatchObject({
+            framing: 'contain',
+            gamut,
+            padding: jobPadding,
+            alpha,
+          });
           await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
         } finally {
           await h.runtime.dispose();
@@ -3746,6 +3769,74 @@ describe('Sources.deliver', capabilityTests, () => {
         }
       }
     );
+
+    it('serves exact Rec. 2020 Source bytes for colored contain padding that needs no processing', async () => {
+      const src = jpeg('d', 1920, 1080);
+      const h = harness(asset([src], 'd', { d: inspected({ ...sdr8, gamut: 'rec2020' }) }));
+      try {
+        const outcome = await h.deliver(
+          { w: '1920', h: '1080', fit: 'contain', padding: '#ff8800' },
+          { bytes: true }
+        );
+        if (outcome.kind !== 'rendition')
+          throw new Error(`Expected rendition, got ${outcome.kind}`);
+        expect(h.reads).toEqual(['d']);
+        expect(h.resizeJobs).toEqual([]);
+        await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('rejects colored contain padding preserving a Rec. 2020 Default without waiting for other Sources', async () => {
+      const def = jpeg('def', 3000, 2000);
+      const other = jpeg('other', 3000, 2000);
+      const h = harness(
+        asset([def, other], 'def', {
+          def: inspected({ ...sdr8, gamut: 'rec2020' }),
+          other: { status: 'pending', retryAt: Date.now() + 2000, facts: null },
+        })
+      );
+      try {
+        const outcome = await h.deliver(
+          { w: '1920', h: '1080', fit: 'contain', padding: '#ff8800', gamut: 'preserve' },
+          { bytes: true }
+        );
+        expect(outcome).toEqual({ kind: 'unsupported' });
+        expect(h.resizeJobs).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('selects an sRGB Source for colored contain padding when the Rec. 2020 Default cannot encode it', async () => {
+      const def = jpeg('def', 3000, 2000);
+      const srgb = jpeg('srgb', 3000, 2000);
+      const h = harness(
+        asset([def, srgb], 'def', {
+          def: inspected({ ...sdr8, gamut: 'rec2020' }),
+          srgb: inspected(),
+        })
+      );
+      try {
+        const outcome = await h.deliver(
+          { w: '1920', h: '1080', fit: 'contain', padding: '#ff8800', gamut: 'inherit' },
+          { bytes: true }
+        );
+        if (outcome.kind !== 'rendition')
+          throw new Error(`Expected rendition, got ${outcome.kind}`);
+        expect(h.resizeJobs).toHaveLength(1);
+        expect(h.resizeJobs[0]).toMatchObject({
+          sourceId: 'srgb',
+          framing: 'contain',
+          gamut: 'srgb',
+          padding: '#ff8800',
+        });
+        await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
 
     it('preserves Source fractional alpha with black contain padding and introduces binary alpha for opaque PNG/WebP with transparent padding', async () => {
       const alphaPng = png('alpha', 3000, 2000, true);

@@ -517,6 +517,7 @@ it(
         await Effect.runPromise(
           adapter.propose({
             ...input,
+            capacity: { concurrency: 5, admission: -1, occupied: 3 },
             maximumSelections: 0,
             publicationSources: [{ issue: 578, pr: 702 }],
             actionPlan: [
@@ -543,13 +544,24 @@ it(
       ).prompt;
       const request = explicitPrompt.match(/^Request: (.+)$/m)?.[1];
       expect(JSON.parse(request ?? '{}')).toMatchObject({
+        capacity: { concurrency: 5, admission: -1, occupied: 3 },
         maximumSelections: 0,
         publicationSources: [{ issue: 578, pr: 702 }],
         availableCode: [],
       });
       expect(explicitPrompt).toContain(
-        'Count implementations with a concrete main or PR base toward maximumSelections.'
+        'Concurrency limits how much Factory runs at once, not how much you may propose.'
       );
+      expect(explicitPrompt).toContain(
+        'capacity.occupied counts the work holding a slot now: admitted implementation jobs that are not parked or finished, including review, publication and CI waits; conflict resolutions holding a slot; and running CI repairs. Managed rebases and queued actions hold no slot.'
+      );
+      expect(explicitPrompt).toContain(
+        'Proposing modestly more implementations than the free slots is fine because Factory queues the excess and starts it in plan order as slots free. Do not propose wildly more than the limit, such as 50 with a limit of 5.'
+      );
+      expect(explicitPrompt).toContain(
+        'maximumSelections is the remaining admission allowance. Count implementations with a concrete main or PR base toward maximumSelections.'
+      );
+      expect(explicitPrompt).not.toMatch(/maximumSelections[^.]*concurrency/);
       expect(explicitPrompt).toContain(
         'An implementation with a rebase result as its base does not count toward that limit.'
       );

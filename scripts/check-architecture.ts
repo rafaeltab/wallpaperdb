@@ -130,6 +130,13 @@ if (!fs.existsSync(capabilitiesRoot)) {
 				`${applicationName}: capability ${entry.name} requires src/capabilities/${entry.name}/index.ts`,
 			);
 		}
+		if (
+			!fs.existsSync(path.join(capabilitiesRoot, entry.name, "contract.ts"))
+		) {
+			errors.push(
+				`${applicationName}: capability ${entry.name} requires src/capabilities/${entry.name}/contract.ts`,
+			);
+		}
 	}
 	if (isSharedPackage) {
 		errors.push(
@@ -143,6 +150,14 @@ function capability(filename: string) {
 	if (relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
 	const segment = relative.split(path.sep)[0];
 	return capabilityNames.has(segment) ? segment : undefined;
+}
+
+function isContractModule(capabilityName: string, filename: string) {
+	const relative = path
+		.relative(path.join(capabilitiesRoot, capabilityName), filename)
+		.split(path.sep)
+		.join("/");
+	return relative === "contract.ts" || relative.startsWith("contract/");
 }
 
 function publicModule(filename: string) {
@@ -190,6 +205,161 @@ function symbolForNodes(source: import("typescript").SourceFile) {
 	return matches;
 }
 
+const parsedSources = new Map<string, import("typescript").SourceFile>();
+function parseSourceFile(filename: string) {
+	const cached = parsedSources.get(filename);
+	if (cached) return cached;
+	const parsed = ts.createSourceFile(
+		filename,
+		fs.readFileSync(filename, "utf8"),
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	parsedSources.set(filename, parsed);
+	return parsed;
+}
+
+function hasModifier(
+	node: import("typescript").Node,
+	kind: import("typescript").SyntaxKind,
+) {
+	return (
+		ts.canHaveModifiers(node) &&
+		(ts.getModifiers(node)?.some((modifier) => modifier.kind === kind) ?? false)
+	);
+}
+
+function containsCallTo(
+	root: import("typescript").Node | undefined,
+	objectName: string,
+	propertyNames: readonly string[],
+) {
+	if (!root) return false;
+	let found = false;
+	function visit(node: import("typescript").Node) {
+		if (found) return;
+		if (
+			ts.isPropertyAccessExpression(node) &&
+			ts.isIdentifier(node.expression) &&
+			node.expression.text === objectName &&
+			propertyNames.includes(node.name.text)
+		) {
+			found = true;
+			return;
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(root);
+	return found;
+}
+
+function isServiceKeyNode(node: import("typescript").Node | undefined) {
+	return containsCallTo(node, "Context", ["Service", "GenericTag", "Tag"]);
+}
+
+function isTaggedErrorNode(node: import("typescript").Node | undefined) {
+	return (
+		containsCallTo(node, "Data", ["TaggedError"]) ||
+		containsCallTo(node, "Schema", ["TaggedError"])
+	);
+}
+
+function isContractStatement(statement: import("typescript").Statement) {
+	if (
+		ts.isInterfaceDeclaration(statement) ||
+		ts.isTypeAliasDeclaration(statement) ||
+		ts.isEnumDeclaration(statement)
+	) {
+		return true;
+	}
+	if (ts.isClassDeclaration(statement)) {
+		const heritage = statement.heritageClauses;
+		return (
+			heritage?.some(
+				(clause) => isServiceKeyNode(clause) || isTaggedErrorNode(clause),
+			) ?? false
+		);
+	}
+	if (ts.isVariableStatement(statement)) {
+		return statement.declarationList.declarations.some(
+			(declaration) =>
+				isServiceKeyNode(declaration.initializer) ||
+				isTaggedErrorNode(declaration.initializer),
+		);
+	}
+	return false;
+}
+
+function isExportedContractSymbol(
+	filename: string,
+	symbolName: string,
+	capabilityName: string,
+	visited = new Set<string>(),
+): boolean {
+	const key = `${filename}:${symbolName}`;
+	if (visited.has(key) || !fs.existsSync(filename)) return false;
+	visited.add(key);
+	const source = parseSourceFile(filename);
+	for (const statement of source.statements) {
+		if (
+			(ts.isInterfaceDeclaration(statement) ||
+				ts.isTypeAliasDeclaration(statement) ||
+				ts.isEnumDeclaration(statement)) &&
+			statement.name.text === symbolName
+		) {
+			return true;
+		}
+		if (
+			ts.isClassDeclaration(statement) &&
+			statement.name?.text === symbolName
+		) {
+			return isContractStatement(statement);
+		}
+		if (ts.isVariableStatement(statement)) {
+			for (const declaration of statement.declarationList.declarations) {
+				if (
+					ts.isIdentifier(declaration.name) &&
+					declaration.name.text === symbolName
+				) {
+					return (
+						isServiceKeyNode(declaration.initializer) ||
+						isTaggedErrorNode(declaration.initializer)
+					);
+				}
+			}
+		}
+		if (
+			ts.isExportDeclaration(statement) &&
+			statement.moduleSpecifier &&
+			ts.isStringLiteral(statement.moduleSpecifier) &&
+			statement.exportClause &&
+			ts.isNamedExports(statement.exportClause)
+		) {
+			const match = statement.exportClause.elements.find(
+				(element) => element.name.text === symbolName,
+			);
+			if (!match) continue;
+			if (statement.isTypeOnly || match.isTypeOnly) return true;
+			const resolved = ts.resolveModuleName(
+				statement.moduleSpecifier.text,
+				filename,
+				{ moduleResolution: ts.ModuleResolutionKind.Bundler },
+				ts.sys,
+			).resolvedModule?.resolvedFileName;
+			if (resolved && capability(resolved) === capabilityName) {
+				const originalName = (match.propertyName ?? match.name).text;
+				return isExportedContractSymbol(
+					resolved,
+					originalName,
+					capabilityName,
+					visited,
+				);
+			}
+		}
+	}
+	return false;
+}
+
 const sourceFiles = files(src);
 const testDir = path.join(application, "test");
 const testFiles = fs.existsSync(testDir) ? files(testDir) : [];
@@ -197,12 +367,7 @@ const graph: Map<string, string[]> = new Map(
 	sourceFiles.map((filename: string) => [filename, []]),
 );
 for (const filename of [...sourceFiles, ...testFiles]) {
-	const source = ts.createSourceFile(
-		filename,
-		fs.readFileSync(filename, "utf8"),
-		ts.ScriptTarget.Latest,
-		true,
-	);
+	const source = parseSourceFile(filename);
 	if (filename.startsWith(`${src}${path.sep}`)) {
 		for (const node of symbolForNodes(source)) {
 			const line =
@@ -264,9 +429,22 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 			);
 		if (
 			owner &&
+			target === owner &&
+			isContractModule(owner, filename) &&
+			!isContractModule(owner, resolved)
+		) {
+			const relFromCap = path
+				.relative(path.join(capabilitiesRoot, owner), resolved)
+				.split(path.sep)
+				.join("/");
+			errors.push(
+				`${location}: capability contract module must not depend on implementation file ${relFromCap}`,
+			);
+		}
+		if (
+			owner &&
 			filename === path.join(capabilitiesRoot, owner, "index.ts") &&
-			ts.isExportDeclaration(node) &&
-			!node.isTypeOnly
+			ts.isExportDeclaration(node)
 		) {
 			const exports =
 				node.exportClause && ts.isNamedExports(node.exportClause)
@@ -276,25 +454,70 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 				errors.push(
 					`${location}: capability entry point must use explicit named exports`,
 				);
+			} else if (target === owner && !isContractModule(owner, resolved)) {
+				const relFromCap = path
+					.relative(path.join(capabilitiesRoot, owner), resolved)
+					.split(path.sep)
+					.join("/");
+				for (const element of exports) {
+					const exportedName = element.name.text;
+					const originalName = (element.propertyName ?? element.name).text;
+					if (
+						node.isTypeOnly ||
+						element.isTypeOnly ||
+						isExportedContractSymbol(resolved, originalName, owner)
+					) {
+						errors.push(
+							`${location}: capability public contract declaration ${exportedName} must reside in contract.ts rather than ${relFromCap}`,
+						);
+					}
+				}
 			}
 		}
 	}
 	if (owner && filename === path.join(capabilitiesRoot, owner, "index.ts")) {
 		for (const statement of source.statements) {
 			if (
-				ts.isFunctionDeclaration(statement) ||
-				(ts.isVariableStatement(statement) &&
-					statement.declarationList.declarations.some(
-						(declaration: import("typescript").VariableDeclaration) =>
-							/\b(?:Effect\.gen|Layer\.(?:effect|succeed|scoped))\b/.test(
-								declaration.initializer?.getText(source) ?? "",
-							),
-					))
+				ts.isExportDeclaration(statement) ||
+				ts.isImportDeclaration(statement) ||
+				ts.isEmptyStatement(statement)
 			) {
+				continue;
+			}
+			const line =
+				source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
+			if (isContractStatement(statement)) {
+				errors.push(
+					`${path.relative(repo, filename)}:${line}: capability entry point must re-export public contract declarations from contract.ts rather than declaring them inline`,
+				);
+			} else {
+				errors.push(
+					`${path.relative(repo, filename)}:${line}: capability entry point must declare the contract, not implement behavior`,
+				);
+			}
+		}
+	} else if (owner && !isContractModule(owner, filename)) {
+		const relFromCap = path
+			.relative(path.join(capabilitiesRoot, owner), filename)
+			.split(path.sep)
+			.join("/");
+		for (const statement of source.statements) {
+			if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) continue;
+			const isExportedServiceKey =
+				(ts.isClassDeclaration(statement) &&
+					(statement.heritageClauses?.some((clause) =>
+						isServiceKeyNode(clause),
+					) ??
+						false)) ||
+				(ts.isVariableStatement(statement) &&
+					statement.declarationList.declarations.some((declaration) =>
+						isServiceKeyNode(declaration.initializer),
+					));
+			if (isExportedServiceKey) {
 				const line =
 					source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
 				errors.push(
-					`${path.relative(repo, filename)}:${line}: capability entry point must declare the contract, not implement behavior`,
+					`${path.relative(repo, filename)}:${line}: capability service key must reside in contract.ts rather than ${relFromCap}`,
 				);
 			}
 		}

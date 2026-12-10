@@ -503,14 +503,19 @@ test(
 		expect(markdownTask.command).toBe("node scripts/check-markdown-links.ts");
 		for (const input of [
 			"scripts/check-markdown-links.ts",
+			"scripts/package.json",
+			"pnpm-lock.yaml",
 			"skills-lock.json",
+			"Makefile",
 			"AGENTS.md",
 			"README.md",
+			"apps/asset/src/authority.ts",
 			"apps/factory/OPERATIONS.md",
 			"docs/coding-standards/project-organization.md",
 			".agents/skills/README.md",
 			".agents/skills/wallpaperdb/testing/SKILL.md",
 			".github/ISSUE_TEMPLATE/scaffold-new-service.md",
+			".github/workflows/ci.yml",
 		]) {
 			expect(
 				Object.hasOwn(markdownTask.inputs, input),

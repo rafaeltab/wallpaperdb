@@ -48,6 +48,18 @@
   "files": {
     "includes": ["src/**/*.ts", "*.ts", "*.json"]
   },
+  "overrides": [
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ],
   "root": false,
   "extends": "//"
 }

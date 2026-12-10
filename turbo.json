@@ -340,16 +340,17 @@
         },
         "//#lint:markdown": {
             "inputs": [
-                "scripts/check-markdown-links.ts",
-                "skills-lock.json",
-                "**/*.md",
-                "**/*.MD",
-                ".agents/**/*.md",
-                ".agents/**/*.MD",
-                ".github/**/*.md",
-                ".github/**/*.MD",
+                "**/*",
+                ".*/**/*",
                 "!**/node_modules/**",
-                "!**/{dist,build,coverage,.turbo,.next,.output}/**"
+                "!**/{dist,build,coverage,.turbo,.next,.output,.coverage-runtime,playwright-report,test-results}/**",
+                "!.git/**",
+                "!.claude/**",
+                "!.mise/**",
+                "!.pnpm-store/**",
+                "!.repos/**",
+                "!.sandcastle/**",
+                "!.vite/**"
             ],
             "outputs": []
         }

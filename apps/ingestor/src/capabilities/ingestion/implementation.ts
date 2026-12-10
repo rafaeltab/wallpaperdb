@@ -17,7 +17,7 @@ import {
   UploadEvents,
 } from './contract.js';
 
-export const validationLimits: ValidationLimits = {
+const validationLimits: ValidationLimits = {
   maxFileSizeImage: 50 * 1024 * 1024,
   maxFileSizeVideo: 200 * 1024 * 1024,
   maxWidth: 20000,

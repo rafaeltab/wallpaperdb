@@ -38,6 +38,6 @@ const schema = z
       new Set(value.identityProviders.map((p) => p.issuer)).size === value.identityProviders.length
   );
 export type WorkflowConfig = z.infer<typeof schema>;
-export const parseWorkflowConfig = (input: unknown): WorkflowConfig => schema.parse(input);
+const parseWorkflowConfig = (input: unknown): WorkflowConfig => schema.parse(input);
 export const readWorkflowConfig = (path: string): WorkflowConfig =>
   parseWorkflowConfig(JSON.parse(readFileSync(path, 'utf8')));

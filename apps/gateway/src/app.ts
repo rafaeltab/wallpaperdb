@@ -26,7 +26,7 @@ interface AppOptions {
 }
 
 /** The one production graph selects implementations and owns shared lifetimes. */
-export function gatewayLayer(config: Config, options: AppOptions = {}) {
+function gatewayLayer(config: Config, options: AppOptions = {}) {
   const search = openSearchLayer({
     url: config.opensearchUrl,
     username: config.opensearchUsername,

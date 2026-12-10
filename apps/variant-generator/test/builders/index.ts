@@ -1,4 +1,1 @@
-export {
-  InProcessVariantGeneratorTesterBuilder,
-  type InProcessVariantGeneratorOptions,
-} from './InProcessVariantGeneratorBuilder.js';
+export { InProcessVariantGeneratorTesterBuilder } from './InProcessVariantGeneratorBuilder.js';

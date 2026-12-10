@@ -13,7 +13,7 @@ import {
 } from './contract.js';
 import * as messages from './messages.js';
 
-export const ASPECT_RATIO_CATEGORIES = {
+const ASPECT_RATIO_CATEGORIES = {
   ultrawide: { ratio: 21 / 9, tolerance: 0.1 },
   standard: { ratio: 16 / 9, tolerance: 0.15 },
   phone: { ratio: 9 / 18, tolerance: 0.25 },
@@ -23,7 +23,7 @@ export const ASPECT_RATIO_CATEGORIES = {
  * Resolution presets grouped by aspect ratio category.
  * Only presets smaller than the original will be generated.
  */
-export const RESOLUTION_PRESETS: Record<AspectRatioCategory, ResolutionPreset[]> = {
+const RESOLUTION_PRESETS: Record<AspectRatioCategory, ResolutionPreset[]> = {
   // Standard (16:9) - monitors and TVs
   standard: [
     { width: 3840, height: 2160, label: messages.label4k },

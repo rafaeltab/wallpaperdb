@@ -65,7 +65,7 @@ export function sendProfile(reply: FastifyReply, outcome: ProfileOutcome) {
         : {}),
     });
 }
-export function profileCommand(
+function profileCommand(
   execution: Execution,
   operation: (
     profiles: Profiles,

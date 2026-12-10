@@ -1,6 +1,6 @@
 import type { Facts } from '../observe/index.js';
 import type { PermissionReport } from '../plan/index.js';
-import type { Coverage, Tables } from './model.js';
+import type { Coverage, Tables } from './contract/model.js';
 export function coverageFor(
   issues: Tables['issues'],
   facts?: Facts,

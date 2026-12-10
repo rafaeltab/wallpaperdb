@@ -23,11 +23,8 @@ export {
   type SourcePublication,
   type SourceConfirmationAlert,
   type SourceAcceptanceOutboxPort,
-} from './contract.js';
-export { sourcesLayer } from './implementation.js';
-export {
-  initialSourcePolicies,
-  resolveSourceOperations,
   type SourcePolicy,
   type SourceOperations,
-} from './policy.js';
+} from './contract.js';
+export { sourcesLayer } from './implementation.js';
+export { initialSourcePolicies, resolveSourceOperations } from './policy.js';

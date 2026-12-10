@@ -1,7 +1,7 @@
 import { executionInProgress } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import { jobObservationFailed } from './job-activity.js';
-import type { ActivityCategory, FactoryActivity } from './model.js';
+import type { ActivityCategory, FactoryActivity } from './contract/model.js';
 
 const categories: readonly ActivityCategory[] = [
   'implementing',

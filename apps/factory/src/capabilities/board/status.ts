@@ -1,4 +1,4 @@
-import type { Attention, Job, PullRequest, StatusCode } from './model.js';
+import type { Attention, Job, PullRequest, StatusCode } from './contract/model.js';
 const stageStatus: Record<Job['stage'], StatusCode> = {
   implementation: 'implementing',
   review: 'reviewing-code',

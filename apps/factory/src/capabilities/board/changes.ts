@@ -1,4 +1,4 @@
-import type { EntityChange, Tables } from './model.js';
+import type { EntityChange, Tables } from './contract/model.js';
 function diff<Value extends { readonly id: string }>(
   before: Readonly<Record<string, Value>>,
   after: Readonly<Record<string, Value>>

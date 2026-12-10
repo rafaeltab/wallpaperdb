@@ -6,7 +6,7 @@ import {
 } from '../job/index.js';
 import type { Facts, IssueObservation, PullObservation } from '../observe/index.js';
 import type { ScheduleState } from '../plan/index.js';
-import type { Comparison, Decision, Relationship } from './model.js';
+import type { Comparison, Decision, Relationship } from './contract/model.js';
 import { known, pullId, unknown } from './values.js';
 export function issueEligibility(issue: IssueObservation, state: ScheduleState): Decision {
   const decision = (status: Decision['state'], message: string): Decision => ({

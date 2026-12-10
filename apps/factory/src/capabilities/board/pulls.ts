@@ -6,7 +6,7 @@ import type {
   PullRequest,
   Readiness,
   ReviewSummary,
-} from './model.js';
+} from './contract/model.js';
 import { entity, pullId, unknown } from './values.js';
 type ItemFact = ReturnType<ProjectionContext['itemFact']>;
 type CheckRuns = NonNullable<PullObservation['checkRuns']>;

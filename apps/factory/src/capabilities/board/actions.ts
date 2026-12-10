@@ -1,6 +1,6 @@
 import { permissionBlockedMessage } from '../plan/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
-import type { Action, ActionKind, BoardSnapshot, ItemDetails } from './model.js';
+import type { Action, ActionKind, BoardSnapshot, ItemDetails } from './contract/model.js';
 import { entity, jobId, version } from './values.js';
 import type { RetryTarget } from './contract.js';
 type MakeAction = (

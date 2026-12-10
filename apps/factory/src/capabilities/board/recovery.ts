@@ -1,6 +1,6 @@
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { Stage } from '../job/index.js';
-import type { ActivityCategory, FactoryActivity } from './model.js';
+import type { ActivityCategory, FactoryActivity } from './contract/model.js';
 import { timestamp } from './values.js';
 
 const responsibilities: Partial<Record<Stage, ActivityCategory>> = {

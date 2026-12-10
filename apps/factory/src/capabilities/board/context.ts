@@ -1,6 +1,6 @@
 import { publishedRebases } from '../plan/index.js';
 import type { ObservedLabel, ObservedUser, ScheduleSnapshot } from '../observe/index.js';
-import type { Decision, Fact, ItemDetails, Source, Tables } from './model.js';
+import type { Decision, Fact, ItemDetails, Source, Tables } from './contract/model.js';
 import { entity, issueId, known, timestamp, unknown } from './values.js';
 export const gh = 'source:github',
   local = 'source:factory',
@@ -50,7 +50,7 @@ const decision = (state: Decision['state'], message: string): Decision => ({
   reasons: message ? [reason(state, message)] : [],
   sourceIds: [gh, local],
 });
-export const limit = (value: number): import('./model.js').Limit =>
+export const limit = (value: number): import('./contract/model.js').Limit =>
   value === -1 ? { kind: 'unlimited' } : { kind: 'limited', maximum: value };
 export function projectionContext(input: ScheduleSnapshot, at: string) {
   const tables: {

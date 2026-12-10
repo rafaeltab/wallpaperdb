@@ -1,5 +1,5 @@
 import { CiRepair } from './contract.js';
-import type { ActionRecord } from './action-contract.js';
+import type { ActionRecord } from './contract/actions.js';
 import { reconcileCiRepairs } from './ci-repair.js';
 import { actionRunner } from './action-runner.js';
 import {
@@ -44,7 +44,7 @@ import {
   type ExecutionCycle,
 } from './contract.js';
 import { locallyBlocked, planningInputIdentity, requirementsIdentity } from './implementation.js';
-import { PlanningSafety } from './safety-contract.js';
+import { PlanningSafety } from './contract/safety.js';
 const maxIgnoredCiChecksBytes = 16 * 1024;
 const limit = (value: number) => Number.isSafeInteger(value) && (value === -1 || value > 0);
 const active = (job: Status) => holdsSlot(job, false) && job.kind === 'job';

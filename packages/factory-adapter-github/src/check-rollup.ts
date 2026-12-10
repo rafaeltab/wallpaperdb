@@ -25,7 +25,10 @@ export const headCommits = z.object({
           .object({
             state: z.string(),
             contexts: z
-              .object({ nodes: z.array(check), pageInfo: z.object({ hasNextPage: z.literal(false) }) })
+              .object({
+                nodes: z.array(check),
+                pageInfo: z.object({ hasNextPage: z.literal(false) }),
+              })
               .optional(),
           })
           .nullable(),

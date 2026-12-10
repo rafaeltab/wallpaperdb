@@ -566,7 +566,13 @@ it.each([
         },
         i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
         i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
-        p20: { number: 20, url: pullUrl(20), state: 'OPEN', headRefOid: head, commits: pull(20, head).commits },
+        p20: {
+          number: 20,
+          url: pullUrl(20),
+          state: 'OPEN',
+          headRefOid: head,
+          commits: pull(20, head).commits,
+        },
         p30: {
           number: 30,
           url: pullUrl(30),

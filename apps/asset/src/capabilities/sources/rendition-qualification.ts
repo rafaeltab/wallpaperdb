@@ -2,6 +2,7 @@ import type {
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
   RenditionAlpha,
+  RenditionGamut,
   RenditionPotentialInput,
   RenditionProcessingJob,
   RenditionQualification,
@@ -119,6 +120,26 @@ function resolveOutputAlpha(
   return sourceAlpha === 'fractional' ? 'fractional' : 'binary';
 }
 
+const transferIndependentPadding = new Set(['#000000', '#ffffff', 'transparent']);
+const srgbTransferGamuts = new Set<RenditionGamut>(['srgb', 'p3']);
+
+/** Colored contain padding is only encoded where the output transfer is known to be the sRGB
+ * curve; black, white and transparent padding are transfer-independent. */
+function paddingNeedsSrgbTransfer(request: Pick<RenditionRequest, 'fit' | 'padding'>) {
+  return (
+    request.fit === 'contain' &&
+    request.padding !== undefined &&
+    !transferIndependentPadding.has(request.padding)
+  );
+}
+
+function paddingEncodable(
+  request: Pick<RenditionRequest, 'fit' | 'padding'>,
+  gamut: RenditionGamut | null
+) {
+  return !paddingNeedsSrgbTransfer(request) || (gamut !== null && srgbTransferGamuts.has(gamut));
+}
+
 function qualifyDefaultSdrResize({
   source,
   supplementary,
@@ -134,6 +155,7 @@ function qualifyDefaultSdrResize({
   const depth: SourceDepth = { kind: 'single', bits: depthBits };
   const matches =
     defaultSelectorsMatch(sourceFormat, supplementary, target) &&
+    paddingEncodable(target, supplementary.gamut) &&
     defaultDepthMatches(depth, target.depth) &&
     defaultTransparencyMatches(sourceAlpha, sourceFormat, target.transparency);
   if (!matches) return undefined;
@@ -174,6 +196,13 @@ function mayQualifyRequestDepth(
 function mayQualifyRequestAlpha(request: RenditionRequest, format: Format) {
   if (request.padding === 'transparent' && !alphaFormats.has(format)) return false;
   return !isOpaqueColorTransparency(request.transparency) || alphaFormats.has(format);
+}
+
+function mayQualifyRequestPadding(request: RenditionRequest, refSup: SupplementaryFacts | null) {
+  if (request.gamut === 'inherit') return true;
+  if (request.gamut === 'preserve')
+    return !refSup?.gamut || paddingEncodable(request, refSup.gamut);
+  return paddingEncodable(request, request.gamut);
 }
 
 function mayQualifySourceInput(
@@ -226,6 +255,7 @@ function mayQualifyInspectedSource({
   if (!depthBits) return false;
   return (
     inspectedGamutMatches(request, sourceSup, refSup) &&
+    paddingEncodable(request, sourceSup.gamut) &&
     inspectedDepthMatches(request, depthBits, reference, refSup) &&
     (!isOpaqueColorTransparency(request.transparency) ||
       effectiveAlpha(source.facts, sourceSup) === 'opaque')
@@ -240,6 +270,7 @@ function mayQualifyDefaultSdrResize(input: RenditionPotentialInput): boolean {
     mayQualifySourceInput(source, request, reference, format, refSup) &&
     mayQualifyRequestFormat(request, format, reference) &&
     mayQualifyRequestAlpha(request, format) &&
+    mayQualifyRequestPadding(request, refSup) &&
     mayQualifyRequestDepth(request, format, refSup) &&
     mayQualifyInspectedSource(input)
   );

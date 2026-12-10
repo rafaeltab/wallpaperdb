@@ -1,25 +1,18 @@
 import { Effect } from 'effect';
-import type { ObservationCheckpoints } from '@wallpaperdb/factory-capabilities/observe';
+import type { ObservationCheckpoints } from '../../src/capabilities/observe/index.js';
 
-interface StoredStream {
+export interface StoredObservationCheckpoint {
   revision: number;
   sequence: number;
   value: string;
   entities: Map<string, string>;
 }
 
-const stores = new Map<string, Map<string, StoredStream>>();
+export type ObservationCheckpointStore = Map<string, StoredObservationCheckpoint>;
 
-export function controlledObservationCheckpoints(key?: string): ObservationCheckpoints {
-  const streams = key
-    ? (stores.get(key) ??
-      (() => {
-        const created = new Map<string, StoredStream>();
-        stores.set(key, created);
-        return created;
-      })())
-    : new Map<string, StoredStream>();
-
+export function controlledObservationCheckpoints(
+  streams: ObservationCheckpointStore = new Map()
+): ObservationCheckpoints {
   return {
     read: (stream) =>
       Effect.sync(() => {
@@ -42,7 +35,8 @@ export function controlledObservationCheckpoints(key?: string): ObservationCheck
           if (current) return false;
           const entities = new Map<string, string>();
           for (const entity of checkpoint.entities ?? []) {
-            if (entity.value !== null) entities.set(entity.id, entity.value);
+            if (entity.value === null) entities.delete(entity.id);
+            else entities.set(entity.id, entity.value);
           }
           streams.set(stream, {
             revision: 1,

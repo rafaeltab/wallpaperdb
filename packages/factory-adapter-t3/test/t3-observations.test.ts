@@ -5,11 +5,12 @@ import { expect, it, vi } from 'vitest';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { t3Execution, t3Observations, ObservationUnknown } from '../src/index.js';
-import { controlledObservationCheckpoints } from './helpers/checkpoints.js';
-
 import type { ObservationCheckpointUpdate } from '@wallpaperdb/factory-capabilities/observe';
-import { websocketProtocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  controlledObservationCheckpoints,
+  drivenAdapterIntegrationTests,
+  websocketProtocol,
+} from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'preserves busy archived descendants discovered while shell metadata awaits family recovery',
@@ -87,7 +88,7 @@ it(
         ]);
       }
     });
-    const checkpoints = controlledObservationCheckpoints(directory);
+    const checkpoints = controlledObservationCheckpoints();
     const observer = await t3Observations({
       origin: host.origin,
       checkpoints,
@@ -237,7 +238,7 @@ it.each(['owner', 'child'])(
     });
     const observer = await t3Observations({
       origin: host.origin,
-      checkpoints: controlledObservationCheckpoints(directory),
+      checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
     });
@@ -386,7 +387,8 @@ it(
       update: ObservationCheckpointUpdate;
     }[] = [];
     let rejectOwnerUpdate = true;
-    const checkpoints = controlledObservationCheckpoints(directory);
+    const backing = new Map();
+    const checkpoints = controlledObservationCheckpoints(backing);
     const observer = await t3Observations({
       origin: host.origin,
       checkpoints: {
@@ -473,7 +475,7 @@ it(
       await observer.close();
       const reopened = await t3Observations({
         origin: host.origin,
-        checkpoints: controlledObservationCheckpoints(directory),
+        checkpoints: controlledObservationCheckpoints(backing),
         credential: async () => ({
           token: 'controlled-observer',
           expiresAt: Date.now() + 86400000,
@@ -564,7 +566,7 @@ it(
     });
     const observer = await t3Observations({
       origin: host.origin,
-      checkpoints: controlledObservationCheckpoints(directory),
+      checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
     });
@@ -694,7 +696,7 @@ it(
     });
     const observer = await t3Observations({
       origin: host.origin,
-      checkpoints: controlledObservationCheckpoints(directory),
+      checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
     });
@@ -833,7 +835,7 @@ it.each([
     });
     const observer = await t3Observations({
       origin: host.origin,
-      checkpoints: controlledObservationCheckpoints(directory),
+      checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
     });
@@ -942,7 +944,7 @@ it(
         ]);
       }
     });
-    const checkpoints = controlledObservationCheckpoints(directory);
+    const checkpoints = controlledObservationCheckpoints();
     let threadStream: string | undefined;
     const trackedCheckpoints = {
       read: checkpoints.read,

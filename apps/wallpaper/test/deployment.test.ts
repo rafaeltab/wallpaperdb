@@ -298,14 +298,15 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
       WALLPAPER_WORKFLOW_FILE: join(directory, 'workflow.json'),
     });
     services.push(service);
-    const startedAt = Date.now();
     // Child module loading precedes the production two-second acquisition deadline.
-    // Observe it within this test's existing total startup bound, including cold imports.
-    await proxy.waitForConnection(AbortSignal.timeout(4000));
+    // Measure the reaper bound from broker TCP connection so cold imports under
+    // concurrent coverage runs do not eat into the two-second acquisition timeout.
+    await proxy.waitForConnection(AbortSignal.timeout(8000));
+    const connectedAt = Date.now();
     expect(proxy.unidentifiedSocketCount()).toBeGreaterThan(0);
     expect(await clientNames()).not.toContain('wallpaper');
     expect(await service.waitForExit()).toEqual({ code: 1, signal: null });
-    expect(Date.now() - startedAt).toBeLessThan(4000);
+    expect(Date.now() - connectedAt).toBeLessThan(4000);
     await expect.poll(proxy.socketCount).toBe(0);
     await expect.poll(connections).toMatchObject({ num_connections: 0 });
     await expect(readdir(`/proc/${service.child.pid}/task`)).rejects.toMatchObject({

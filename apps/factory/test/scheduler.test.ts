@@ -135,6 +135,7 @@ function fixture(
   let basePullRequest: number | undefined;
   let observedBase: { open: boolean; head: string } | undefined;
   const observedBasePullRequests: number[] = [];
+  const registeredStacks: Parameters<NonNullable<Issues['registerStack']>>[0][] = [];
   let inspectGate: (...args: Parameters<Issues['inspect']>) => Effect.Effect<void> = () =>
     Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
@@ -381,6 +382,11 @@ function fixture(
           );
         }),
       pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+      registerStack: (publication) =>
+        Effect.sync(() => {
+          registeredStacks.push(publication);
+          return 'registered' as const;
+        }),
     }),
     Layer.succeed(ScheduleStore, store),
     Layer.succeed(JobPool, pool),
@@ -485,6 +491,7 @@ function fixture(
       observedBase = value;
     },
     observedBasePullRequests,
+    registeredStacks,
     gateStatus: (gate: typeof statusGate) => {
       statusGate = gate;
     },
@@ -2450,6 +2457,12 @@ it(
         },
       ]);
       expect(snapshot.state.admissions).toEqual([]);
+      expect(factory.registeredStacks).toEqual([
+        {
+          parent: { pr: 42, branch: 'issue-42' },
+          topic: { pr: 43, branch: 'issue-43', head: secondHead },
+        },
+      ]);
     } finally {
       await factory.runtime.dispose();
     }

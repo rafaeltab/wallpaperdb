@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { t3RebaseResolver, t3Restacker } from '../src/adapters/t3/index.js';
+import { t3RebaseResolver, t3Restacker, type T3Observations } from '../src/adapters/t3/index.js';
 import { managedRebase, type RebaseProgress } from '../src/capabilities/rebase/index.js';
 import { publisher, readRecord } from '../src/platform/index.js';
 // classification/uncertain: service-composition/integration — every test here: capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?
@@ -1687,6 +1687,109 @@ it.each(['prose', 'malformed', 'invalid-version-one', 'supported-negative'] as c
         expect(await resolved(open())).not.toHaveProperty('commit');
         expect(await callsTo(f, 'send')).toHaveLength(1);
       }
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it(
+  'completes focused review of a complex managed conflict through t3RebaseResolver',
+  serviceCompositionTests,
+  async () => {
+    const f = await persistentFixture({
+      conflict: true,
+      restack: { outcome: 'COMPLEX', review: true },
+    });
+    try {
+      const { checkpoint } = managedConflictOperation(f);
+      const conflicted = await checkpoint(await checkpoint());
+      const reviewing = await checkpoint(conflicted);
+      expect(reviewing.phase).toBe('reviewing');
+      const replayed = await checkpoint(reviewing);
+      expect(replayed.phase).toBe('replayed');
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it(
+  'observes restack worker discovery and inactivity through live T3 observations',
+  serviceCompositionTests,
+  async () => {
+    const f = await persistentFixture({
+      inProcess: true,
+      conflict: true,
+      restack: { outcome: 'SIMPLE' },
+    });
+    try {
+      const retained: string[] = [];
+      let cached:
+        | {
+            thread: {
+              threadId: string;
+              projectId: string;
+              title: string;
+              providerInstanceId: string;
+              model: string;
+              branch: string | null;
+              worktreePath: string | null;
+              status: string;
+              pendingRequestCount: number;
+              latestRunId: string | null;
+              runCount: number;
+            };
+            messages: { role: string; runId?: string; text: string }[];
+          }
+        | undefined;
+      let inactivity: 'idle' | 'active' = 'active';
+      const observations = {
+        inventoryReady: () => true,
+        retainIdentity: (identity: string) => {
+          retained.push(identity);
+        },
+        releaseIdentity: () => {},
+        list: (projectId: string) =>
+          cached && cached.thread.projectId === projectId
+            ? [{ threadId: cached.thread.threadId, title: cached.thread.title }]
+            : [],
+        show: (threadId: string) => {
+          if (!cached || cached.thread.threadId !== threadId)
+            throw new Error(`Missing cached thread ${threadId}`);
+          return {
+            ...cached,
+            thread: { ...cached.thread, latestRunOrdinal: cached.thread.runCount },
+          };
+        },
+        activity: (threadId: string) => {
+          if (!cached || cached.thread.threadId !== threadId)
+            throw new Error(`Missing cached activity ${threadId}`);
+          return {
+            thread: {
+              threadId: cached.thread.threadId,
+              latestRunId: cached.thread.latestRunId,
+              status: cached.thread.status,
+            },
+          };
+        },
+        inactive: () => inactivity,
+      } as unknown as T3Observations;
+
+      const { open } = journaledRestack(f, { observations });
+      const launched = await resolved(open());
+      expect(launched.bindingAvailable).toBe(false);
+      expect(retained).toEqual(['Factory restack ace104']);
+
+      cached = (await worker(f)).state;
+      const busy = await resolved(open());
+      expect(busy.active).toBe(true);
+      expect(busy.commit).toBeUndefined();
+
+      inactivity = 'idle';
+      const settled = await resolved(open());
+      expect(settled.commit).toMatch(/^[a-f0-9]{40}$/);
+      expect(settled.classification).toBe('SIMPLE');
     } finally {
       await f.close();
     }

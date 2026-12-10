@@ -10,7 +10,8 @@ lifecycleStoreContract(drivenAdapterUnitTests, async () => ({
   ...controlledLifecycle(),
   close: async () => {},
 }));
-import { controlledSources } from './fixtures/controlled-sources.js';
+import { controlledRenditionProcessor, controlledSources } from './fixtures/controlled-sources.js';
+import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { sourceStoreContract, contractSourceState } from './contracts/source-store.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 sourceStoreContract(drivenAdapterUnitTests, async () => {
@@ -23,3 +24,27 @@ sourceStoreContract(drivenAdapterUnitTests, async () => {
     close: async () => {},
   };
 });
+renditionProcessorContract(drivenAdapterUnitTests, async () => ({
+  port: controlledRenditionProcessor(),
+  sampleSource: {
+    sourceId: 'source_contract_jpg',
+    layout: 'asset-layout-1',
+    facts: {
+      model: 'sdr-jpeg',
+      mimeType: 'image/jpeg',
+      width: 640,
+      height: 360,
+      byteLength: 1024,
+      digest: 'a'.repeat(64),
+      hasAlpha: false,
+      orientation: 1,
+    },
+  },
+  sampleSupplementary: {
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'opaque',
+  },
+  close: async () => {},
+}));

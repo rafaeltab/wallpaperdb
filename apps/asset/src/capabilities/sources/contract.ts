@@ -144,7 +144,6 @@ export interface QualifiedRenditionPath {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
-  readonly processingCost?: number;
 }
 export interface RenditionQualificationInput {
   readonly source: AcceptedSource;
@@ -156,6 +155,8 @@ export interface RenditionPotentialInput {
   readonly request: RenditionRequest;
   readonly reference: AcceptedSource;
   readonly target: { readonly width: number; readonly height: number; readonly exact: boolean };
+  readonly sourceSup: SupplementaryFacts | null;
+  readonly refSup: SupplementaryFacts | null;
 }
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;

@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { constants } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { constants, tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	acquireDockerLease,
 	defaultDockerLock,
@@ -48,6 +50,7 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
 }
 
 let lease: Awaited<ReturnType<typeof acquireDockerLease>> | undefined;
+let ownedSlotDir: string | undefined;
 try {
 	if (args.length === 1 && args[0] === "--status") {
 		const queue = inspectDockerQueue(file);
@@ -82,6 +85,11 @@ try {
 			report: console.log,
 		});
 		lease = activeLease;
+		let slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
+		if (!slotDir) {
+			ownedSlotDir = mkdtempSync(join(tmpdir(), "wallpaperdb-slots-"));
+			slotDir = ownedSlotDir;
+		}
 		const start = Date.now();
 		const [command, ...commandArgs] = args.slice(separator + 1);
 		const result = await new Promise<number>((resolve, reject) => {
@@ -92,6 +100,7 @@ try {
 					...process.env,
 					WALLPAPERDB_DOCKER_LEASE_FD: "3",
 					WALLPAPERDB_DOCKER_LEASE_FILE: activeLease.file,
+					WALLPAPERDB_COVERAGE_SLOT_DIR: slotDir,
 				},
 			});
 			child.on("error", reject);
@@ -117,5 +126,6 @@ try {
 } finally {
 	await stopping;
 	clearTimeout(killer);
+	if (ownedSlotDir) rmSync(ownedSlotDir, { recursive: true, force: true });
 	lease?.release();
 }

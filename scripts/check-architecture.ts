@@ -85,11 +85,15 @@ function capability(filename: string) {
 	return capabilityNames.has(segment) ? segment : undefined;
 }
 
-function isContractModule(capabilityName: string, filename: string) {
-	const relative = path
+function capabilityRelativePath(capabilityName: string, filename: string) {
+	return path
 		.relative(path.join(capabilitiesRoot, capabilityName), filename)
 		.split(path.sep)
 		.join("/");
+}
+
+function isContractModule(capabilityName: string, filename: string) {
+	const relative = capabilityRelativePath(capabilityName, filename);
 	return relative === "contract.ts" || relative.startsWith("contract/");
 }
 
@@ -205,39 +209,130 @@ function hasModifier(
 	);
 }
 
-function containsCallTo(
-	root: import("typescript").Node | undefined,
+function unwrapExpression(
+	expression: import("typescript").Expression,
+): import("typescript").Expression {
+	let current = expression;
+	while (true) {
+		if (ts.isParenthesizedExpression(current)) {
+			current = current.expression;
+		} else if (
+			ts.isAsExpression(current) ||
+			ts.isSatisfiesExpression(current) ||
+			ts.isTypeAssertionExpression(current) ||
+			ts.isNonNullExpression(current)
+		) {
+			current = current.expression;
+		} else {
+			return current;
+		}
+	}
+}
+
+function matchesDirectFactoryHead(
+	expression: import("typescript").Expression | undefined,
 	objectName: string,
 	propertyNames: readonly string[],
-) {
-	if (!root) return false;
-	let found = false;
-	function visit(node: import("typescript").Node) {
-		if (found) return;
-		if (
-			ts.isPropertyAccessExpression(node) &&
-			ts.isIdentifier(node.expression) &&
-			node.expression.text === objectName &&
-			propertyNames.includes(node.name.text)
-		) {
-			found = true;
-			return;
-		}
-		ts.forEachChild(node, visit);
+): boolean {
+	if (!expression) return false;
+	let current = unwrapExpression(expression);
+	while (ts.isCallExpression(current) || ts.isNewExpression(current)) {
+		current = unwrapExpression(current.expression);
 	}
-	visit(root);
-	return found;
-}
-
-function isServiceKeyNode(node: import("typescript").Node | undefined) {
-	return containsCallTo(node, "Context", ["Service", "GenericTag", "Tag"]);
-}
-
-function isTaggedErrorNode(node: import("typescript").Node | undefined) {
 	return (
-		containsCallTo(node, "Data", ["TaggedError"]) ||
-		containsCallTo(node, "Schema", ["TaggedError"])
+		ts.isPropertyAccessExpression(current) &&
+		ts.isIdentifier(current.expression) &&
+		current.expression.text === objectName &&
+		propertyNames.includes(current.name.text)
 	);
+}
+
+function matchesClassHeritage(
+	heritageClauses:
+		| import("typescript").NodeArray<import("typescript").HeritageClause>
+		| undefined,
+	predicate: (expr: import("typescript").Expression) => boolean,
+) {
+	return (
+		heritageClauses?.some((clause) =>
+			clause.types.some((typeNode) => predicate(typeNode.expression)),
+		) ?? false
+	);
+}
+
+function isServiceKeyExpression(
+	expression: import("typescript").Expression | undefined,
+): boolean {
+	if (!expression) return false;
+	const unwrapped = unwrapExpression(expression);
+	if (ts.isClassExpression(unwrapped)) {
+		return matchesClassHeritage(unwrapped.heritageClauses, (expr) =>
+			matchesDirectFactoryHead(expr, "Context", [
+				"Service",
+				"GenericTag",
+				"Tag",
+			]),
+		);
+	}
+	return matchesDirectFactoryHead(unwrapped, "Context", [
+		"Service",
+		"GenericTag",
+		"Tag",
+	]);
+}
+
+function isTaggedErrorExpression(
+	expression: import("typescript").Expression | undefined,
+): boolean {
+	if (!expression) return false;
+	const unwrapped = unwrapExpression(expression);
+	if (ts.isClassExpression(unwrapped)) {
+		return matchesClassHeritage(
+			unwrapped.heritageClauses,
+			(expr) =>
+				matchesDirectFactoryHead(expr, "Data", ["TaggedError"]) ||
+				matchesDirectFactoryHead(expr, "Schema", ["TaggedError"]),
+		);
+	}
+	return (
+		matchesDirectFactoryHead(unwrapped, "Data", ["TaggedError"]) ||
+		matchesDirectFactoryHead(unwrapped, "Schema", ["TaggedError"])
+	);
+}
+
+function isServiceKeyStatement(statement: import("typescript").Statement) {
+	if (ts.isClassDeclaration(statement)) {
+		return matchesClassHeritage(statement.heritageClauses, (expr) =>
+			matchesDirectFactoryHead(expr, "Context", [
+				"Service",
+				"GenericTag",
+				"Tag",
+			]),
+		);
+	}
+	if (ts.isVariableStatement(statement)) {
+		return statement.declarationList.declarations.some((declaration) =>
+			isServiceKeyExpression(declaration.initializer),
+		);
+	}
+	return false;
+}
+
+function isTaggedErrorStatement(statement: import("typescript").Statement) {
+	if (ts.isClassDeclaration(statement)) {
+		return matchesClassHeritage(
+			statement.heritageClauses,
+			(expr) =>
+				matchesDirectFactoryHead(expr, "Data", ["TaggedError"]) ||
+				matchesDirectFactoryHead(expr, "Schema", ["TaggedError"]),
+		);
+	}
+	if (ts.isVariableStatement(statement)) {
+		return statement.declarationList.declarations.some((declaration) =>
+			isTaggedErrorExpression(declaration.initializer),
+		);
+	}
+	return false;
 }
 
 function isContractStatement(statement: import("typescript").Statement) {
@@ -248,22 +343,16 @@ function isContractStatement(statement: import("typescript").Statement) {
 	) {
 		return true;
 	}
-	if (ts.isClassDeclaration(statement)) {
-		const heritage = statement.heritageClauses;
-		return (
-			heritage?.some(
-				(clause) => isServiceKeyNode(clause) || isTaggedErrorNode(clause),
-			) ?? false
-		);
-	}
-	if (ts.isVariableStatement(statement)) {
-		return statement.declarationList.declarations.some(
-			(declaration) =>
-				isServiceKeyNode(declaration.initializer) ||
-				isTaggedErrorNode(declaration.initializer),
-		);
-	}
-	return false;
+	return isServiceKeyStatement(statement) || isTaggedErrorStatement(statement);
+}
+
+function resolveLocalModule(specifier: string, fromFile: string) {
+	return ts.resolveModuleName(
+		specifier,
+		fromFile,
+		{ moduleResolution: ts.ModuleResolutionKind.Bundler },
+		ts.sys,
+	).resolvedModule?.resolvedFileName;
 }
 
 function isExportedContractSymbol(
@@ -298,30 +387,27 @@ function isExportedContractSymbol(
 					declaration.name.text === symbolName
 				) {
 					return (
-						isServiceKeyNode(declaration.initializer) ||
-						isTaggedErrorNode(declaration.initializer)
+						isServiceKeyExpression(declaration.initializer) ||
+						isTaggedErrorExpression(declaration.initializer)
 					);
 				}
 			}
 		}
 		if (
-			ts.isExportDeclaration(statement) &&
-			statement.moduleSpecifier &&
+			ts.isImportDeclaration(statement) &&
 			ts.isStringLiteral(statement.moduleSpecifier) &&
-			statement.exportClause &&
-			ts.isNamedExports(statement.exportClause)
+			statement.importClause?.namedBindings &&
+			ts.isNamedImports(statement.importClause.namedBindings)
 		) {
-			const match = statement.exportClause.elements.find(
+			const match = statement.importClause.namedBindings.elements.find(
 				(element) => element.name.text === symbolName,
 			);
 			if (!match) continue;
-			if (statement.isTypeOnly || match.isTypeOnly) return true;
-			const resolved = ts.resolveModuleName(
+			if (statement.importClause.isTypeOnly || match.isTypeOnly) return true;
+			const resolved = resolveLocalModule(
 				statement.moduleSpecifier.text,
 				filename,
-				{ moduleResolution: ts.ModuleResolutionKind.Bundler },
-				ts.sys,
-			).resolvedModule?.resolvedFileName;
+			);
 			if (resolved && capability(resolved) === capabilityName) {
 				const originalName = (match.propertyName ?? match.name).text;
 				return isExportedContractSymbol(
@@ -330,6 +416,61 @@ function isExportedContractSymbol(
 					capabilityName,
 					visited,
 				);
+			}
+		}
+		if (ts.isExportDeclaration(statement)) {
+			if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+				const match = statement.exportClause.elements.find(
+					(element) => element.name.text === symbolName,
+				);
+				if (!match) continue;
+				if (statement.isTypeOnly || match.isTypeOnly) return true;
+				const originalName = (match.propertyName ?? match.name).text;
+				if (
+					statement.moduleSpecifier &&
+					ts.isStringLiteral(statement.moduleSpecifier)
+				) {
+					const resolved = resolveLocalModule(
+						statement.moduleSpecifier.text,
+						filename,
+					);
+					if (resolved && capability(resolved) === capabilityName) {
+						return isExportedContractSymbol(
+							resolved,
+							originalName,
+							capabilityName,
+							visited,
+						);
+					}
+				} else {
+					return isExportedContractSymbol(
+						filename,
+						originalName,
+						capabilityName,
+						visited,
+					);
+				}
+			} else if (
+				!statement.exportClause &&
+				statement.moduleSpecifier &&
+				ts.isStringLiteral(statement.moduleSpecifier)
+			) {
+				const resolved = resolveLocalModule(
+					statement.moduleSpecifier.text,
+					filename,
+				);
+				if (
+					resolved &&
+					capability(resolved) === capabilityName &&
+					isExportedContractSymbol(
+						resolved,
+						symbolName,
+						capabilityName,
+						visited,
+					)
+				) {
+					return true;
+				}
 			}
 		}
 	}
@@ -412,10 +553,7 @@ for (const filename of [
 			isContractModule(owner, filename) &&
 			!isContractModule(owner, resolved)
 		) {
-			const relFromCap = path
-				.relative(path.join(capabilitiesRoot, owner), resolved)
-				.split(path.sep)
-				.join("/");
+			const relFromCap = capabilityRelativePath(owner, resolved);
 			errors.push(
 				`${location}: capability contract module must not depend on implementation file ${relFromCap}`,
 			);
@@ -434,10 +572,7 @@ for (const filename of [
 					`${location}: capability entry point must use explicit named exports`,
 				);
 			} else if (target === owner && !isContractModule(owner, resolved)) {
-				const relFromCap = path
-					.relative(path.join(capabilitiesRoot, owner), resolved)
-					.split(path.sep)
-					.join("/");
+				const relFromCap = capabilityRelativePath(owner, resolved);
 				for (const element of exports) {
 					const exportedName = element.name.text;
 					const originalName = (element.propertyName ?? element.name).text;
@@ -456,15 +591,23 @@ for (const filename of [
 	}
 	if (owner && filename === path.join(capabilitiesRoot, owner, "index.ts")) {
 		for (const statement of source.statements) {
-			if (
-				ts.isExportDeclaration(statement) ||
-				ts.isImportDeclaration(statement) ||
-				ts.isEmptyStatement(statement)
-			) {
-				continue;
-			}
+			if (ts.isEmptyStatement(statement)) continue;
 			const line =
 				source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
+			if (ts.isExportDeclaration(statement)) {
+				if (!statement.moduleSpecifier) {
+					errors.push(
+						`${path.relative(repo, filename)}:${line}: capability entry point must use direct named re-exports (export { ... } from '...')`,
+					);
+				}
+				continue;
+			}
+			if (ts.isImportDeclaration(statement)) {
+				errors.push(
+					`${path.relative(repo, filename)}:${line}: capability entry point must use direct named re-exports rather than import statements`,
+				);
+				continue;
+			}
 			if (isContractStatement(statement)) {
 				errors.push(
 					`${path.relative(repo, filename)}:${line}: capability entry point must re-export public contract declarations from contract.ts rather than declaring them inline`,
@@ -476,23 +619,10 @@ for (const filename of [
 			}
 		}
 	} else if (owner && !isContractModule(owner, filename)) {
-		const relFromCap = path
-			.relative(path.join(capabilitiesRoot, owner), filename)
-			.split(path.sep)
-			.join("/");
+		const relFromCap = capabilityRelativePath(owner, filename);
 		for (const statement of source.statements) {
 			if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) continue;
-			const isExportedServiceKey =
-				(ts.isClassDeclaration(statement) &&
-					(statement.heritageClauses?.some((clause) =>
-						isServiceKeyNode(clause),
-					) ??
-						false)) ||
-				(ts.isVariableStatement(statement) &&
-					statement.declarationList.declarations.some((declaration) =>
-						isServiceKeyNode(declaration.initializer),
-					));
-			if (isExportedServiceKey) {
+			if (isServiceKeyStatement(statement)) {
 				const line =
 					source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
 				errors.push(

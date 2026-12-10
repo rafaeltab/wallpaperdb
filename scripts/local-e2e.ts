@@ -16,13 +16,13 @@ import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
+import { acquireDockerLease, defaultDockerLock } from "./lib/docker-queue.ts";
 import {
-	acquireDockerLease,
-	defaultDockerLock,
 	errorCode,
 	errorMessage,
+	errorPhase,
 	errorStatus,
-} from "./lib/docker-queue.ts";
+} from "./lib/errors.ts";
 
 const [turbo, ...arguments_] = process.argv.slice(2);
 const separator = arguments_.indexOf("--");
@@ -67,15 +67,6 @@ function orchestrationEnvironment(values: NodeJS.ProcessEnv) {
 
 for (const stream of [process.stdout, process.stderr] as const) {
 	stream.on("error", (cause) => failOutput(stream, cause));
-}
-
-function errorPhase(caught: unknown) {
-	return typeof caught === "object" &&
-		caught !== null &&
-		"phase" in caught &&
-		typeof caught.phase === "string"
-		? caught.phase
-		: undefined;
 }
 
 function failOutput(stream: unknown, cause: unknown) {

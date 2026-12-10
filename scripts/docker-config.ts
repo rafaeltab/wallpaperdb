@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorCode } from "./lib/errors.ts";
 
 // Docker and Compose discover plugins from configuration, not the executable
 // PATH. Keep a private derived config, retaining the source credentials/context.
@@ -34,15 +35,6 @@ const directory = fileURLToPath(
 );
 const pluginDirectory = join(directory, "cli-plugins");
 mkdirSync(pluginDirectory, { recursive: true, mode: 0o700 });
-function errorCode(caught: unknown) {
-	return typeof caught === "object" &&
-		caught !== null &&
-		"code" in caught &&
-		typeof caught.code === "string"
-		? caught.code
-		: undefined;
-}
-
 function link(target: string, path: string) {
 	try {
 		symlinkSync(target, path);

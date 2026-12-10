@@ -559,7 +559,7 @@ it(
         'Proposing modestly more implementations than the free slots is fine because Factory queues the excess and starts it in plan order as slots free. Do not propose wildly more than the limit, such as 50 with a limit of 5.'
       );
       expect(explicitPrompt).toContain(
-        'maximumSelections is the remaining admission allowance. Count implementations with a concrete main or PR base toward maximumSelections.'
+        'maximumSelections is the remaining admission allowance, already reduced by queued implementations with a concrete base in the action plan; do not subtract them again. Count new implementations with a concrete main or PR base toward maximumSelections.'
       );
       expect(explicitPrompt).not.toMatch(/maximumSelections[^.]*concurrency/);
       expect(explicitPrompt).toContain(

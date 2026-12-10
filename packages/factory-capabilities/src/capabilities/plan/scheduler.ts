@@ -79,14 +79,12 @@ const actionSlots = (snapshot: ScheduleStatus) =>
       entry.repairSlot ||
       (entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair'))
   ).length ?? 0;
-const freeSlots = (snapshot: ScheduleStatus) => {
+const admissibleImplementations = (snapshot: ScheduleStatus) => {
   const { state } = snapshot;
   if (state.paused) return 0;
-  const concurrency =
-    state.concurrency === -1 ? Infinity : state.concurrency - capacityOccupied(snapshot);
-  return Math.max(0, Math.min(concurrency, remainingAllowance(state) ?? Infinity));
+  return Math.max(0, Math.min(freeConcurrency(snapshot), remainingAllowance(state) ?? Infinity));
 };
-const available = (snapshot: ScheduleStatus) => freeSlots(snapshot) > 0;
+const available = (snapshot: ScheduleStatus) => admissibleImplementations(snapshot) > 0;
 /** Only an accepted cycle records its requirements scope. */
 const accepted = (cycle: ExecutionCycle | undefined) => cycle?.scope !== undefined;
 export const SchedulerLive = Layer.effect(
@@ -219,7 +217,7 @@ export const SchedulerLive = Layer.effect(
       runner,
       observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
-      freeSlots,
+      admissibleImplementations,
       hasActionCapacity: (snapshot) => concurrencyAvailable(snapshot),
     });
     const withReceiptDispatch = <A>(
@@ -362,8 +360,6 @@ export const SchedulerLive = Layer.effect(
         const gathered = { ...input, scheduleRevision: snapshot.state.revision + 1 };
         return { kind: 'continue' as const, cycle, gathered };
       });
-    // Concurrency limits execution only; accepted actions queue for a free slot.
-    const maximumPlanningSelections = ({ state }: ScheduleStatus) => planningAllowance(state);
     const clearRetiredPlanningCycle = (cycle: ExecutionCycle, readStatus: ReadScheduleStatus) =>
       Effect.gen(function* () {
         const ownership = planner ? yield* planner.ownership(false, cycle.requestId) : undefined;
@@ -381,7 +377,8 @@ export const SchedulerLive = Layer.effect(
       plan
         .preview({
           input: gathered,
-          maximumSelections: maximumPlanningSelections(snapshot),
+          // Concurrency limits execution only; accepted actions queue for a free slot.
+          maximumSelections: planningAllowance(snapshot.state),
           requestId: cycle.requestId,
           automatic: true,
           attemptStartedAt: cycle.startedAt,
@@ -894,10 +891,13 @@ function prerequisiteJobs(
     : snapshot.jobs;
 }
 
+function freeConcurrency(snapshot: ScheduleStatus) {
+  const { concurrency } = snapshot.state;
+  return concurrency === -1 ? Infinity : concurrency - capacityOccupied(snapshot);
+}
+
 function concurrencyAvailable(snapshot: ScheduleStatus) {
-  return (
-    snapshot.state.concurrency === -1 || capacityOccupied(snapshot) < snapshot.state.concurrency
-  );
+  return freeConcurrency(snapshot) > 0;
 }
 
 function resumeIdentity(command: import('../job/index.js').Resume) {
@@ -907,7 +907,7 @@ function resumeIdentity(command: import('../job/index.js').Resume) {
 }
 
 /** Distinct admissions still permitted, or undefined when the allowance is unlimited. */
-export function remainingAllowance(state: ScheduleState) {
+function remainingAllowance(state: ScheduleState) {
   return state.allowance === -1
     ? undefined
     : Math.max(0, state.allowance - state.admissions.length);

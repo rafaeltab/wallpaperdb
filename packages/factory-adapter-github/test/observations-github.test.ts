@@ -192,10 +192,7 @@ it(
         };
         await expect(
           Effect.runPromise(
-            githubPlanning(
-              { project: host.repository, base: host.base },
-              job
-            ).read()
+            githubPlanning({ project: host.repository, base: host.base }, job).read()
           )
         ).rejects.toMatchObject({ _tag: 'Unavailable' });
       } finally {

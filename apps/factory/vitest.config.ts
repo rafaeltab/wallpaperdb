@@ -13,7 +13,6 @@ const longRunningFiles = [
   'v2-commands-composition.test.js',
   'restack-reconciliation.test.js',
   'composition.test.js',
-  'stage-protocol.test.js',
   'restart.test.js',
   'v2-refresh-composition.test.js',
   'landed-prerequisites.test.js',

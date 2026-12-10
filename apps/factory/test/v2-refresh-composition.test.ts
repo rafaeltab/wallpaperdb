@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore, fileStore } from '@wallpaperdb/factory-adapter-store';
-import type { FactoryV2Snapshot } from '../src/http/index.js';
+import type { FactoryV2Delta, FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
@@ -561,9 +561,7 @@ it(
             if (!frame.startsWith('event: change\n')) continue;
             const data = frame.split('\n').find((line) => line.startsWith('data: '));
             if (!data) throw new Error('Missing change data');
-            const delta = JSON.parse(
-              data.slice(6)
-            ) as import('../src/http/index.js').FactoryV2Delta;
+            const delta = JSON.parse(data.slice(6)) as FactoryV2Delta;
             for (const change of delta.changes) {
               if (change.operation !== 'upsert' || change.table !== 'sources') continue;
               const current = change.entity;

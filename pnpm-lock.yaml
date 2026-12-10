@@ -439,9 +439,6 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
-      '@types/ws':
-        specifier: 8.18.1
-        version: 8.18.1
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools

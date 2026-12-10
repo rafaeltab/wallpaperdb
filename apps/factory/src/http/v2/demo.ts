@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { fakeV2Server } from '../index.js';
+import { fakeV2Server } from '@wallpaperdb/factory-http-contract';
 
 const port = z.coerce
   .number()

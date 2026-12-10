@@ -99,6 +99,7 @@ it.each(['invalid bytes', 'missing entities'] as const)(
       },
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     };
 
     const claim = fileStore(directory);

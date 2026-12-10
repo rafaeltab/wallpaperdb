@@ -1793,9 +1793,6 @@ importers:
       pg:
         specifier: ^8.13.1
         version: 8.16.3
-      zod:
-        specifier: ^3.24.1
-        version: 3.25.76
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.2

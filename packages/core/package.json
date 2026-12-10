@@ -21,31 +21,6 @@
       "types": "./src/connections/base/index.ts",
       "workspace-source": "./src/connections/base/index.ts",
       "import": "./dist/src/connections/base/index.js"
-    },
-    "./config": {
-      "types": "./src/config/index.ts",
-      "workspace-source": "./src/config/index.ts",
-      "import": "./dist/src/config/index.js"
-    },
-    "./health": {
-      "types": "./src/health/index.ts",
-      "workspace-source": "./src/health/index.ts",
-      "import": "./dist/src/health/index.js"
-    },
-    "./timer": {
-      "types": "./src/timer/index.ts",
-      "workspace-source": "./src/timer/index.ts",
-      "import": "./dist/src/timer/index.js"
-    },
-    "./assets": {
-      "types": "./src/assets/index.ts",
-      "workspace-source": "./src/assets/index.ts",
-      "import": "./dist/src/assets/index.js"
-    },
-    "./quarantine": {
-      "types": "./src/quarantine/index.ts",
-      "workspace-source": "./src/quarantine/index.ts",
-      "import": "./dist/src/quarantine/index.js"
     }
   },
   "scripts": {
@@ -76,8 +51,7 @@
     "drizzle-orm": "^0.38.3",
     "ioredis": "^5.8.2",
     "nats": "^2.29.1",
-    "pg": "^8.13.1",
-    "zod": "^3.24.1"
+    "pg": "^8.13.1"
   },
   "peerDependencies": {
     "drizzle-orm": "^0.38.0"

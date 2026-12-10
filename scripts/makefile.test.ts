@@ -395,6 +395,14 @@ test(
 				`${input} must invalidate //#lint:markdown`,
 			).toBeTruthy();
 		}
+		const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
+			input: Object.keys(markdownTask.inputs).join("\n"),
+			encoding: "utf8",
+		});
+		expect(
+			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
+			"//#lint:markdown inputs must exclude gitignored local, secret, and build files",
+		).toEqual([]);
 	},
 );
 

@@ -1,13 +1,8 @@
 export type {
   EffectivePicturePolicy,
-  PicturePolicyOutcome,
-  PictureCursor,
   PictureImport,
-  PictureImportCursor,
   PictureLimits,
   PictureRejection,
-  PicturesPolicy,
-  ProcessedPicture,
   StageOutcome,
   StoredPicture,
 } from './contract.js';

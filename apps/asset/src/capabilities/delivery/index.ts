@@ -1,10 +1,8 @@
 export type {
   AssetBody,
   DeliveryLimits,
-  ImageGeometry,
   AssetOutcome,
   ResizeOptions,
-  StoredAsset,
   Variant,
   Wallpaper,
 } from './contract.js';

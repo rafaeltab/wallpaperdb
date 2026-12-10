@@ -1,3 +1,3 @@
-export type { DependencyHealth, Health, Readiness } from './contract.js';
+export type { DependencyHealth, Health } from './contract.js';
 export { Availability, AvailabilityProbe } from './contract.js';
 export { availabilityLayer } from './implementation.js';

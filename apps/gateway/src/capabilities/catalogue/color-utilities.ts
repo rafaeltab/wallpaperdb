@@ -6,7 +6,7 @@ import {
 import type { ColorDescriptor, ColorQuality } from './contract.js';
 
 export const COLOR_UTILITY_VERSION = 'linked-3-linear-10-v1';
-export const COLOR_QUALITY_PRESETS = {
+const COLOR_QUALITY_PRESETS = {
   relaxed: { influence: 0, weighting: 0 },
   favorite: { influence: 0.5, weighting: 1 },
   strict: { influence: 1, weighting: 3 },

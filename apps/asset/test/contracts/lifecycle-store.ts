@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { expect, it, type TestOptions } from 'vitest';
 import type { Acceptance, LifecycleStorePort } from '../../src/capabilities/lifecycle/index.js';
-export const contractAcceptance: Acceptance = {
+const contractAcceptance: Acceptance = {
   context: { occurrence: { source: 'https://test/contracts', id: 'create' } },
   revision: 'revision-1',
   applicationId: 'user',

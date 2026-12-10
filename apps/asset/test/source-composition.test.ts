@@ -1174,15 +1174,29 @@ it(
               fits: ['inside', 'contain', 'cover', 'fill'],
             },
           ],
-          capabilities: [
-            {
-              kind: 'qualified',
-              format: 'png',
-              motion: 'static',
-              ...facts,
-              coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
-            },
-          ],
+          // A 16-bit Display-P3 PNG keeps its gamut through every qualified conversion.
+          capabilities: (
+            [
+              ['avif', 8, 'fractional'],
+              ['avif', 8, 'opaque'],
+              ['jpg', 8, 'opaque'],
+              ['png', 16, 'fractional'],
+              ['png', 16, 'opaque'],
+              ['png', 8, 'fractional'],
+              ['png', 8, 'opaque'],
+              ['webp', 8, 'fractional'],
+              ['webp', 8, 'opaque'],
+            ] as const
+          ).map(([format, bits, alpha]) => ({
+            kind: 'qualified',
+            format,
+            motion: 'static',
+            range: 'sdr',
+            gamut: 'p3',
+            depth: { kind: 'single', bits },
+            alpha,
+            coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+          })),
         },
       });
       expect(

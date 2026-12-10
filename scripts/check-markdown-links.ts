@@ -109,13 +109,6 @@ function resolveSkillTarget(
 	return undefined;
 }
 
-function resolveSourceSkillDir(
-	root: string,
-	posixSource: string,
-): string | undefined {
-	return resolveAgentsSkill(root, posixSource)?.dir;
-}
-
 function readThirdPartySkills(root: string): {
 	readonly skills: ReadonlySet<string>;
 	readonly errors: readonly string[];
@@ -214,7 +207,7 @@ export function markdownLinkErrors(root: string, file: string): string[] {
 	});
 
 	const posixFile = toPosixPath(relative(root, file));
-	const sourceSkillDir = resolveSourceSkillDir(root, posixFile);
+	const sourceSkillDir = resolveAgentsSkill(root, posixFile)?.dir;
 	const errors: string[] = [];
 
 	visit(tree, (node) => {

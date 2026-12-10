@@ -319,20 +319,36 @@ async function scanPngFile(handle: FileHandle, byteLength: number) {
   return { signals, cicp: state.cicp };
 }
 
-async function nextJpegFileMarker(handle: FileHandle, start: number, byteLength: number) {
-  const probe = Buffer.alloc(64);
-  for (let offset = start; offset < byteLength; ) {
-    const { bytesRead } = await handle.read(
-      probe,
-      0,
-      Math.min(probe.length, byteLength - offset),
-      offset
-    );
-    if (bytesRead === 0) return null;
-    const found = nextJpegMarker(probe.subarray(0, bytesRead), 0);
-    if (found) return { marker: found.marker, next: offset + found.next };
-    const keepTrailing = bytesRead > 1 && probe[bytesRead - 1] === 0xff ? 1 : 0;
-    offset += bytesRead - keepTrailing;
+const jpegWindowSize = 65536;
+
+interface JpegWindow {
+  readonly handle: FileHandle;
+  readonly byteLength: number;
+  readonly buf: Buffer;
+  start: number;
+  end: number;
+}
+
+async function refillJpegWindow(win: JpegWindow, offset: number): Promise<boolean> {
+  if (offset >= win.byteLength) return false;
+  const toRead = Math.min(jpegWindowSize, win.byteLength - offset);
+  const { bytesRead } = await win.handle.read(win.buf, 0, toRead, offset);
+  win.start = offset;
+  win.end = offset + bytesRead;
+  return bytesRead > 0;
+}
+
+async function nextJpegFileMarker(win: JpegWindow, start: number) {
+  for (let offset = start; offset < win.byteLength; ) {
+    const needsRefill =
+      offset < win.start || offset >= win.end || (win.end - offset < 2 && win.end < win.byteLength);
+    if (needsRefill && !(await refillJpegWindow(win, offset))) return null;
+    const localStart = offset - win.start;
+    const localEnd = win.end - win.start;
+    const found = nextJpegMarker(win.buf.subarray(0, localEnd), localStart);
+    if (found) return { marker: found.marker, next: win.start + found.next };
+    const keepTrailing = localEnd - localStart > 1 && win.buf[localEnd - 1] === 0xff ? 1 : 0;
+    offset = win.end - keepTrailing;
   }
   return null;
 }
@@ -370,8 +386,15 @@ async function applyJpegFileSegment(
 
 async function scanJpegFile(handle: FileHandle, byteLength: number): Promise<EncodingSignals> {
   const state: JpegFileState = { bits: null, gainMap: false, xmpPayloads: [] };
+  const win: JpegWindow = {
+    handle,
+    byteLength,
+    buf: Buffer.allocUnsafe(Math.min(jpegWindowSize, Math.max(byteLength, 1))),
+    start: 0,
+    end: 0,
+  };
   for (let offset = 2; offset < byteLength; ) {
-    const found = await nextJpegFileMarker(handle, offset, byteLength);
+    const found = await nextJpegFileMarker(win, offset);
     if (!found || found.marker === 0xd8 || found.marker === 0xd9) break;
     if (isStandaloneJpegMarker(found.marker)) {
       offset = found.next;
@@ -456,21 +479,6 @@ export function alphaCoverage(max: 255 | 65535) {
 
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pngPrivacyChunks = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME']);
-
-/** Reads the 4-byte PNG cICP chunk payload when present before IDAT/IEND. */
-export function extractPngCicp(bytes: Buffer): Buffer | undefined {
-  if (bytes.length < 8 || !bytes.subarray(0, 8).equals(pngSignature)) return undefined;
-  for (let offset = 8; offset + 12 <= bytes.length; ) {
-    const length = bytes.readUInt32BE(offset);
-    if (length > bytes.length - offset - 12) break;
-    const type = bytes.toString('ascii', offset + 4, offset + 8);
-    if (type === 'IDAT' || type === 'IEND') break;
-    if (type === 'cICP' && length === 4)
-      return Buffer.from(bytes.subarray(offset + 8, offset + 12));
-    offset += 12 + length;
-  }
-  return undefined;
-}
 
 function buildPngChunk(type: string, data: Buffer): Buffer {
   const chunk = Buffer.alloc(12 + data.length);

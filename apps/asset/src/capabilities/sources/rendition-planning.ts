@@ -79,13 +79,13 @@ const depthKept = (request: RenditionRequest, { sourceSup, refSup, isDefault }: 
   return singleBits(sourceSup) === request.depth;
 };
 
-function alphaPreserved(
-  srcAlpha: 'opaque' | 'binary' | 'fractional',
-  refAlpha: 'opaque' | 'binary' | 'fractional'
+export function alphaPreserved(
+  actual: 'opaque' | 'binary' | 'fractional',
+  expected: 'opaque' | 'binary' | 'fractional'
 ) {
-  if (refAlpha === 'opaque') return srcAlpha === 'opaque';
-  if (refAlpha === 'binary') return srcAlpha === 'binary' || srcAlpha === 'fractional';
-  return srcAlpha === 'fractional';
+  if (expected === 'opaque') return actual === 'opaque';
+  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
+  return actual === 'fractional';
 }
 
 function transparencyKept(request: RenditionRequest, candidate: Candidate) {

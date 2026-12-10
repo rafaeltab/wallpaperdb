@@ -366,6 +366,52 @@ test(
 );
 
 test(
+	"root lint plans Markdown link checking with maintained doc, lockfile, and checker inputs",
+	serviceCompositionTests,
+	() => {
+		expect(plannedTask("lint", "root", "lint").dependencies).toContain(
+			"//#lint:markdown",
+		);
+		const markdownTask = plannedTask("lint", "root", "lint:markdown");
+		expect(markdownTask.command).toBe("node scripts/check-markdown-links.ts");
+		for (const input of [
+			"scripts/check-markdown-links.ts",
+			"scripts/package.json",
+			"pnpm-lock.yaml",
+			"skills-lock.json",
+			"Makefile",
+			"AGENTS.md",
+			"README.md",
+			"apps/asset/src/authority.ts",
+			"apps/factory/OPERATIONS.md",
+			"docs/coding-standards/project-organization.md",
+			".agents/skills/README.md",
+			".agents/skills/wallpaperdb/testing/SKILL.md",
+			".github/ISSUE_TEMPLATE/scaffold-new-service.md",
+			".github/workflows/ci.yml",
+		]) {
+			expect(
+				Object.hasOwn(markdownTask.inputs, input),
+				`${input} must invalidate //#lint:markdown`,
+			).toBeTruthy();
+		}
+		const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
+			input: Object.keys(markdownTask.inputs).join("\n"),
+			encoding: "utf8",
+		});
+		expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
+		expect(
+			ignoredInputs.status,
+			`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
+		).toBe(1);
+		expect(
+			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
+			"//#lint:markdown inputs must exclude gitignored local, secret, and build files",
+		).toEqual([]);
+	},
+);
+
+test(
 	"local infrastructure owns its stream setup test",
 	serviceCompositionTests,
 	() => {

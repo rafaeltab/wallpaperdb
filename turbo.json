@@ -322,6 +322,9 @@
             "outputs": []
         },
         "//#lint": {
+            "dependsOn": [
+                "//#lint:markdown"
+            ],
             "inputs": [
                 "test/**",
                 "vitest*.config*",
@@ -332,6 +335,13 @@
                 "packages/biome-test-rules/src/**",
                 "package.json",
                 "pnpm-lock.yaml"
+            ],
+            "outputs": []
+        },
+        "//#lint:markdown": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "!.claude/**"
             ],
             "outputs": []
         }

@@ -17,6 +17,7 @@
         "test:integration": "vitest run --config vitest.integration.config.ts --tags-filter=boundary/integration",
         "check-types": "tsc --project tsconfig.tooling.json",
         "lint": "biome lint --error-on-warnings test vitest*.config* turbo.json*",
+        "lint:markdown": "node scripts/check-markdown-links.ts",
         "format": "biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json",
         "format:check": "biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json"
     },

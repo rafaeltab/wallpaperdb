@@ -36,6 +36,25 @@ Flag an issue only when all of these are true:
 Do not flag speculative concerns, pre-existing problems, intentional behavior changes, or style
 nits that do not obscure the code.
 
+Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
+and port-contract parity gaps. `make lint` and `make check-types` own mechanical checks—skip
+reporting findings in these tool-enforced categories:
+
+- Formatting, import ordering, TypeScript type checking, unchecked `as <Type>` type assertions, and
+  non-null assertions (`!`).
+- Backend Effect direct runtime execution (`Effect.run*` / `Runtime.run*` in capabilities and
+  driven adapters), plain `Error` construction in capabilities and adapters, and `Effect.logError`
+  failure cause context.
+- `process.env` placement.
+- Unused exports, orphaned helpers, and dead modules.
+- Markdown link integrity and `$<skillname>` skill references.
+- Backend structural architecture boundaries (capability `index.ts`/`contract.ts` layout,
+  `Symbol.for` tokens, `tsyringe`/`reflect-metadata`, driven-adapter isolation, non-Dockerfile
+  capability app coverage, inward imports, acyclicity) and Turbo task ownership.
+- HTTP `about:blank` Problem Details type URIs.
+- Test-hygiene lints (raw `setTimeout` sleeps in tests, focused/skipped/todo tests, floating
+  promises, and Biome test-correctness rules).
+
 ## Write the result
 
 Present findings first, ordered by severity. Use one entry per issue in this form:

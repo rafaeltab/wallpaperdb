@@ -2,7 +2,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { testingGlossaryTags, testTagViolations } from "../src/test-tags.ts";
+import {
+	createTestingGlossaryTags,
+	selectsQuarantinedTests,
+	testingGlossaryTags,
+	testTagViolations,
+} from "../src/test-tags.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const glossary = readFileSync(
@@ -110,5 +115,46 @@ describe("glossary test tag policy", detail, () => {
 		expect(
 			testTagViolations(["scope/detail", "boundary/unit", "scope/detail"]),
 		).toEqual([]);
+	});
+
+	it.each([
+		[["vitest", "run"], false],
+		[["vitest", "run", "--tags-filter=boundary/unit"], false],
+		[["vitest", "run", "--tags-filter=!status/quarantined"], false],
+		[
+			["vitest", "run", "--tags-filter=boundary/unit && !status/quarantined"],
+			false,
+		],
+		[["vitest", "run", "--tags-filter=status/quarantined"], true],
+		[["vitest", "run", "--tags-filter", "status/quarantined"], true],
+		[
+			["vitest", "run", "--tags-filter=boundary/e2e && status/quarantined"],
+			true,
+		],
+	])("detects quarantined tag selection for %j -> %s", (argv, expected) => {
+		expect(selectsQuarantinedTests(argv)).toBe(expected);
+		const quarantined = createTestingGlossaryTags(argv).find(
+			(tag) => tag.name === "status/quarantined",
+		);
+		expect(quarantined?.skip).toBe(!expected);
+	});
+
+	it("skips status/quarantined tests in default boundary runs and executes them when explicitly selected", () => {
+		const skippedRun = runFixtures(
+			"policy/quarantined",
+			"--tags-filter=boundary/e2e",
+		);
+		expect(skippedRun.status, skippedRun.stdout + skippedRun.stderr).toBe(0);
+		expect(skippedRun.stdout).toContain("1 skipped");
+
+		const quarantineSuiteRun = runFixtures(
+			"policy/quarantined",
+			"--tags-filter=status/quarantined",
+		);
+		expect(
+			quarantineSuiteRun.status,
+			quarantineSuiteRun.stdout + quarantineSuiteRun.stderr,
+		).toBe(0);
+		expect(quarantineSuiteRun.stdout).toContain("1 passed");
 	});
 });

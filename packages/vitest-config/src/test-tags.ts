@@ -76,10 +76,40 @@ const descriptions: Record<string, string> = {
 	"status/quarantined": "Temporarily excluded pending repair",
 };
 
+const POSITIVE_QUARANTINED_FILTER =
+	/(?<!![ \t]*)(?<![\w/-])status\/quarantined(?![\w/-])/;
+
+/** Returns whether CLI `--tags-filter` arguments explicitly opt in to quarantined tests. */
+export function selectsQuarantinedTests(
+	argv: readonly string[] = process.argv,
+): boolean {
+	for (let index = 0; index < argv.length; index++) {
+		const arg = argv[index];
+		const filter = arg.startsWith("--tags-filter=")
+			? arg.slice("--tags-filter=".length)
+			: arg === "--tags-filter"
+				? argv[index + 1]
+				: undefined;
+		if (filter && POSITIVE_QUARANTINED_FILTER.test(filter)) return true;
+	}
+	return false;
+}
+
+/** Builds TESTING_GLOSSARY.md tag definitions, skipping quarantined tests unless explicitly selected. */
+export function createTestingGlossaryTags(
+	argv: readonly string[] = process.argv,
+): TestTagDefinition[] {
+	const skipQuarantined = !selectsQuarantinedTests(argv);
+	return Object.entries(descriptions).map(([name, description]) =>
+		name === "status/quarantined"
+			? { name, description, skip: skipQuarantined }
+			: { name, description },
+	);
+}
+
 /** Tag definitions from TESTING_GLOSSARY.md for Vitest's `test.tags` option. */
-export const testingGlossaryTags: TestTagDefinition[] = Object.entries(
-	descriptions,
-).map(([name, description]) => ({ name, description }));
+export const testingGlossaryTags: TestTagDefinition[] =
+	createTestingGlossaryTags();
 
 function valuesOf(tags: readonly string[], dimension: string) {
 	const prefix = `${dimension}/`;

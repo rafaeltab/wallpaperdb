@@ -4,13 +4,13 @@ T3 Code execution, semantic planning, restack, CI repair, observation, runtime d
 
 ## Capabilities
 
-- **Execution, restack, and CI repair (`t3Execution`, `t3ExecutionConfiguration`, `t3Restacker`, `t3RebaseResolver`, `t3CiRepair`)**: Launches and resumes T3 threads across Factory stages, validates structured agent responses and comparison proofs, and detects inactivity, questions, and provider usage limits.
-- **Semantic planner (`t3Planner`, `plannerState`, `reconcileRejectedPlanner`)**: Sends planning requests, persists planner claim records through `@wallpaperdb/factory-platform`, validates action plans, and supports attested reconciliation of rejected launches.
-- **Metadata and live observations (`t3Metadata`, `t3Observations`, `t3Subscription`, `t3ReadRpc`)**: Reads thread metadata via MCP, streams live WebSocket subscriptions with checkpointed replay, and reports `ObservationUnknown` when authority cannot be verified.
-- **Runtime, permissions, and credentials (`t3Runtime`, `t3PermissionObservations`, `managedMcpAuthorization`, `fileMcpAuthorization`, `t3McpSessionIssuer`, `t3ObserverCredential`)**: Discovers installed T3 runtime binaries, probes orchestration permissions, and manages renewable MCP and observer credentials.
+- **Execution, restack, and CI repair**: Launches and resumes T3 threads across Factory stages, validates structured agent responses and comparison proofs, and detects inactivity, pending questions, and provider usage limits.
+- **Semantic planner**: Sends planning requests, persists planner claim records through [`@wallpaperdb/factory-platform`](../factory-platform/README.md), validates action plans, and supports attested reconciliation of rejected launches.
+- **Metadata and live observations**: Reads thread metadata via MCP, streams live WebSocket subscriptions with checkpointed replay, and surfaces unknown authority rather than guessing.
+- **Runtime, permissions, and credentials**: Discovers installed T3 runtime binaries, probes orchestration permissions, and manages renewable MCP and observer credentials.
 
 ## Boundaries and constraints
 
-- Depends only on `@wallpaperdb/factory-capabilities`, `@wallpaperdb/factory-platform`, `effect`, `ws`, `zod`, and Node built-ins; it has no dependencies on other Factory adapter packages, `@wallpaperdb/factory-frontend`, or `@wallpaperdb/factory`.
-- Communicates with T3 over local CLI subprocesses and authenticated WebSocket connections without importing SQLite store implementations directly (accepting `ObservationCheckpoints` via port interfaces).
+- Depends internally only on [`@wallpaperdb/factory-capabilities`](../factory-capabilities/README.md) and [`@wallpaperdb/factory-platform`](../factory-platform/README.md), with no dependencies on other Factory adapters, frontend assets, or the service entry point.
+- Communicates with T3 over local CLI subprocesses and authenticated `ws` WebSocket connections without importing SQLite store implementations directly (accepting `ObservationCheckpoints` through the observe port).
 - See [`@wallpaperdb/factory`](../../apps/factory/README.md) and the [Factory host operations guide](../../apps/factory/OPERATIONS.md) for credential security, usage-limit handling, and reconciliation rules.

@@ -11,11 +11,6 @@
       "types": "./src/index.ts",
       "workspace-source": "./src/index.ts",
       "import": "./dist/src/index.js"
-    },
-    "./clock": {
-      "types": "./src/clock.ts",
-      "workspace-source": "./src/clock.ts",
-      "import": "./dist/src/clock.js"
     }
   },
   "files": [

@@ -4,13 +4,13 @@ GitHub CLI, GraphQL/REST observation, publication, project sync, and repository 
 
 ## Capabilities
 
-- **Issue, PR, and publication verification (`githubIssues`, `readProjectStatus`, `syncedAdmission`)**: Reads issue/PR state, verifies comparison-bound checks and reviews, evaluates landed prerequisites, inspects WallpaperDB Project status, and confirms synced admission evidence.
-- **Metadata collection and planning discovery (`githubObservations`, `githubPlanning`, `scheduledStackRegistrations`)**: Syncs WallpaperDB Project items, collects rich PR metadata and open-issue search indexes with bounded parallelism, and resolves stack registrations and planning context.
-- **Shared request budgeting (`githubRequests`)**: Coordinates GitHub CLI calls against primary and secondary quota budgets, persisting budget state through `@wallpaperdb/factory-platform` and deferring automatic refreshes when quota thresholds are reached.
-- **Rebase hosting and permission probes (`githubRebaseHosting`, `verifyCiRepairComparison`, `githubPermissionObservations`, `gitPermissionObservations`)**: Validates managed rebase hosting and CI repair comparisons and probes GitHub and Git repository permissions.
+- **Issue, PR, and publication verification**: Reads issue and pull request state, verifies comparison-bound checks and reviews, evaluates landed prerequisites, inspects WallpaperDB Project status, and confirms synced admission evidence.
+- **Metadata collection and planning discovery**: Syncs WallpaperDB Project items, collects rich PR metadata and open-issue search indexes with bounded parallelism, and resolves stack registrations and planning context.
+- **Shared request budgeting**: Coordinates GitHub CLI calls against primary and secondary quota budgets, persisting budget state through [`@wallpaperdb/factory-platform`](../factory-platform/README.md) and deferring automatic refreshes when quota thresholds are reached.
+- **Rebase hosting and permission probes**: Validates managed rebase hosting and CI repair comparisons and probes GitHub and Git repository permissions.
 
 ## Boundaries and constraints
 
-- Depends only on `@wallpaperdb/factory-capabilities`, `@wallpaperdb/factory-platform`, `drizzle-orm`, `effect`, `zod`, and Node built-ins; it has no dependencies on other Factory adapter packages, `@wallpaperdb/factory-frontend`, or `@wallpaperdb/factory`.
-- Executes GitHub operations through the `gh` CLI (and local `git` where verifying ancestry or repository permissions) via `@wallpaperdb/factory-platform`.
+- Depends internally only on [`@wallpaperdb/factory-capabilities`](../factory-capabilities/README.md) and [`@wallpaperdb/factory-platform`](../factory-platform/README.md), with no dependencies on other Factory adapters, frontend assets, or the service entry point.
+- Executes GitHub operations through the `gh` CLI (and local `git` where verifying ancestry or repository permissions) via [`@wallpaperdb/factory-platform`](../factory-platform/README.md).
 - See [`@wallpaperdb/factory`](../../apps/factory/README.md) and the [Factory V2 interface specification](../../docs/factory-interface-v2.md) for quota policy, observation freshness, and service-level orchestration.

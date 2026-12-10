@@ -141,28 +141,17 @@ async function receipt(
   return terminal;
 }
 async function start(running: Running) {
-  const selectStart = () => action(running, 'start', 'issue:rafaeltab/wallpaperdb/577');
-  let request = {
-    ...(await selectStart()),
+  const request = {
+    ...(await action(running, 'start', 'issue:rafaeltab/wallpaperdb/577')),
     commandId: '00000000-0000-4000-8000-000000000031',
     kind: 'start',
     payload: { context: 'Only issue 577. Keep the approved boundary.' },
   };
-  const submit = () =>
-    running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: request });
-  let response = await submit();
-  // An automatic planning cycle can advance the schedule revision between reading and submitting the action.
-  for (let refreshes = 0; refreshes < 3 && response.statusCode === 412; refreshes++) {
-    expect(response.json(), response.body).toMatchObject({
-      code: 'stale-action',
-      retry: 'refresh',
-      commandId: request.commandId,
-    });
-    const retained = await running.app.inject(`/api/v2/commands/${request.commandId}`);
-    expect(retained.statusCode, retained.body).toBe(404);
-    request = { ...request, ...(await selectStart()) };
-    response = await submit();
-  }
+  const response = await running.app.inject({
+    method: 'POST',
+    url: '/api/v2/commands',
+    payload: request,
+  });
   expect(response.statusCode, response.body).toBe(202);
   const result = await receipt(running, request.commandId);
   expect(result.result).toEqual({ jobId: 'job:rafaeltab/wallpaperdb/577' });
@@ -181,6 +170,62 @@ async function stageMessages(host: Awaited<ReturnType<typeof protocol>>) {
       : [];
   });
 }
+
+it(
+  'accepts a Start precondition read before a sync that found no new information',
+  serviceCompositionTests,
+  ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const issueId = 'issue:rafaeltab/wallpaperdb/577';
+    return composed(
+      async ({ running }) => {
+        const read = async () =>
+          (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const tick = (check: (board: FactoryV2Snapshot) => void) =>
+          vi.waitFor(
+            async () => {
+              await vi.advanceTimersByTimeAsync(1000);
+              check(await read());
+            },
+            { timeout: 10000, interval: 40 }
+          );
+        await tick((board) =>
+          expect(board.entities.actions[`action:start/${issueId}`]?.availability.state).toBe(
+            'available'
+          )
+        );
+        const before = await read();
+        const action = before.entities.actions[`action:start/${issueId}`];
+        if (action.availability.state !== 'available') throw new Error('Start unavailable');
+        const observed = before.entities.issues[issueId].observation?.attemptedAt;
+
+        await tick((board) =>
+          expect(board.entities.issues[issueId].observation?.attemptedAt).toBeGreaterThan(
+            observed ?? 0
+          )
+        );
+
+        const response = await running.app.inject({
+          method: 'POST',
+          url: '/api/v2/commands',
+          payload: {
+            commandId: '00000000-0000-4000-8000-000000001108',
+            kind: 'start',
+            actionId: action.id,
+            precondition: action.availability.precondition,
+            payload: { context: '' },
+          },
+        });
+        expect(response.statusCode, response.body).toBe(202);
+      },
+      {},
+      { paused: false }
+    );
+  }
+);
 
 it(
   'retains a reserved admission across worker preflight failure and launches once after capabilities recover',

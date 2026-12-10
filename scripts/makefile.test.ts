@@ -399,6 +399,11 @@ test(
 			input: Object.keys(markdownTask.inputs).join("\n"),
 			encoding: "utf8",
 		});
+		expect(ignoredInputs.error, ignoredInputs.error?.message).toBe(undefined);
+		expect(
+			ignoredInputs.status,
+			`git check-ignore failed (stderr: ${ignoredInputs.stderr}, ignored: ${ignoredInputs.stdout})`,
+		).toBe(1);
 		expect(
 			ignoredInputs.stdout.trim().split("\n").filter(Boolean),
 			"//#lint:markdown inputs must exclude gitignored local, secret, and build files",

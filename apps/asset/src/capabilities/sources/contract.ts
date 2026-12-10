@@ -66,6 +66,17 @@ export interface SourceInspection {
   readonly facts: SupplementaryFacts | null;
 }
 export type RenditionFormat = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
+export type RenditionFraming = 'proportional' | 'contain' | 'cover' | 'fill';
+export interface ResolvedRenditionGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly exact: boolean;
+  readonly fullFrameProportional: boolean;
+  readonly framing: 'exact' | RenditionFraming;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+  readonly padded: boolean;
+}
 export type RenditionMotion = 'static' | 'animated';
 export type RenditionRange = 'sdr' | 'hdr';
 export type RenditionGamut = 'srgb' | 'p3' | 'rec2020';

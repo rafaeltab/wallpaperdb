@@ -383,6 +383,9 @@
             "outputs": []
         },
         "//#lint": {
+            "dependsOn": [
+                "//#lint:markdown"
+            ],
             "inputs": [
                 "test/**",
                 "vitest*.config*",
@@ -393,6 +396,21 @@
                 "packages/biome-test-rules/src/**",
                 "package.json",
                 "pnpm-lock.yaml"
+            ],
+            "outputs": []
+        },
+        "//#lint:markdown": {
+            "inputs": [
+                "scripts/check-markdown-links.ts",
+                "skills-lock.json",
+                "**/*.md",
+                "**/*.MD",
+                ".agents/**/*.md",
+                ".agents/**/*.MD",
+                ".github/**/*.md",
+                ".github/**/*.MD",
+                "!**/node_modules/**",
+                "!**/{dist,build,coverage,.turbo,.next,.output}/**"
             ],
             "outputs": []
         }

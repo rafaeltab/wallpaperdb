@@ -493,6 +493,34 @@ test(
 );
 
 test(
+	"root lint plans Markdown link checking with maintained doc, lockfile, and checker inputs",
+	serviceCompositionTests,
+	() => {
+		expect(plannedTask("lint", "root", "lint").dependencies).toContain(
+			"//#lint:markdown",
+		);
+		const markdownTask = plannedTask("lint", "root", "lint:markdown");
+		expect(markdownTask.command).toBe("node scripts/check-markdown-links.ts");
+		for (const input of [
+			"scripts/check-markdown-links.ts",
+			"skills-lock.json",
+			"AGENTS.md",
+			"README.md",
+			"apps/factory/OPERATIONS.md",
+			"docs/coding-standards/project-organization.md",
+			".agents/skills/README.md",
+			".agents/skills/wallpaperdb/testing/SKILL.md",
+			".github/ISSUE_TEMPLATE/scaffold-new-service.md",
+		]) {
+			expect(
+				Object.hasOwn(markdownTask.inputs, input),
+				`${input} must invalidate //#lint:markdown`,
+			).toBeTruthy();
+		}
+	},
+);
+
+test(
 	"local infrastructure owns its stream setup test",
 	serviceCompositionTests,
 	() => {

@@ -135,6 +135,7 @@ it(
         });
         const prompt = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).prompt;
         expect(prompt).toContain('"maximumSelections":1');
+        expect(prompt).toContain('"capacity":{"concurrency":2,"admission":2,"occupied":0}');
         process.stdout.write(
           `Selected execution: ${JSON.stringify({ maximumSelections: 1, issue: dependent, includeCodeFromIssues: [prerequisite], publishedBy: started.intent.id, pr, base: head, prBase: `factory/pr-${pr}` })}\n`
         );

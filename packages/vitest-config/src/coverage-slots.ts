@@ -184,7 +184,7 @@ async function acquireSlots(
 		);
 		const suiteCapacity = parsePositiveInt(
 			process.env.WALLPAPERDB_SUITE_SLOTS,
-			3,
+			2,
 		);
 		heldFds.push(await acquirePoolSlot(slotDir, "suite", suiteCapacity));
 		return { release };

@@ -146,7 +146,7 @@ it.each([
 			{
 				stage: "coverage",
 				args: `run coverage --filter=// --concurrency=12 --output-logs=${mode}`,
-				suiteSlots: "3",
+				suiteSlots: "2",
 				dockerSlots: "1",
 			},
 		]);

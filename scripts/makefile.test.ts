@@ -1267,7 +1267,7 @@ test(
 	() => {
 		const defaultCoverage = output("coverage");
 		expect(defaultCoverage).toMatch(
-			/WALLPAPERDB_SUITE_SLOTS=3 WALLPAPERDB_DOCKER_SLOTS=1 .*run coverage --filter=\/\/ .*--concurrency=12/,
+			/WALLPAPERDB_SUITE_SLOTS=2 WALLPAPERDB_DOCKER_SLOTS=1 .*run coverage --filter=\/\/ .*--concurrency=12/,
 		);
 		expect(output("coverage", "COVERAGE_CONCURRENCY=1")).toMatch(
 			/WALLPAPERDB_SUITE_SLOTS=1 WALLPAPERDB_DOCKER_SLOTS=1 .*run coverage --filter=\/\/ .*--concurrency=1\b/,
@@ -1278,11 +1278,11 @@ test(
 		expect(
 			output(
 				"coverage",
-				"COVERAGE_CONCURRENCY=2",
+				"COVERAGE_CONCURRENCY=3",
 				"COVERAGE_DOCKER_CONCURRENCY=2",
 			),
 		).toMatch(
-			/WALLPAPERDB_SUITE_SLOTS=2 WALLPAPERDB_DOCKER_SLOTS=2 .*run coverage --filter=\/\/ .*--concurrency=12/,
+			/WALLPAPERDB_SUITE_SLOTS=3 WALLPAPERDB_DOCKER_SLOTS=2 .*run coverage --filter=\/\/ .*--concurrency=12/,
 		);
 	},
 );

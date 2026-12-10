@@ -34,6 +34,18 @@
       "*.json"
     ]
   },
+  "overrides": [
+    {
+      "includes": ["src/utils/env-parser.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ],
   "root": false,
   "extends": "//"
 }

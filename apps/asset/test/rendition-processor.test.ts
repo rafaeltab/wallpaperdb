@@ -97,6 +97,9 @@ async function makeJob(
     gamut: 'srgb',
     depth: { kind: 'single', bits: 8 },
     alpha: meta.hasAlpha ? 'fractional' : 'opaque',
+    framing: 'proportional',
+    contentWidth: width,
+    contentHeight: height,
     maxOutputBytes: 64 * 1024 * 1024,
     readExpiresAt: Date.now() + 60000,
     ...overrides,
@@ -651,10 +654,10 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     }
   }, 30000);
 
-  it('produces real native cover, fill, and contain outputs verifying geometry, centering, sRGB/P3 color conversion, alpha preservation and 16-bit depth', async () => {
+  it('crops cover outputs around the center and strips private metadata', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
-      // 1. cover centered crop: 300x200 with top 40px red, middle 120px green, bottom 40px blue -> cover 150x60 yields all green.
+      // cover centered crop: 300x200 with top 40px red, middle 120px green, bottom 40px blue -> cover 150x60 yields all green.
       const bandedRaw = Buffer.alloc(300 * 200 * 3);
       for (let y = 0; y < 200; y++) {
         const [r, g, b] =
@@ -694,14 +697,23 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         expect(coverRaw.data[idx + 2]).toBeLessThan(60);
       }
 
-      // 2. fill explicit stretch: 200x100 left-red / right-blue -> fill 100x100 retains both halves across full frame.
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('stretches fill outputs across the full frame', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // fill explicit stretch: 200x100 with a red left quarter -> fill 100x100 keeps the red band (a centered cover crop would drop it).
       const splitRaw = Buffer.alloc(200 * 100 * 3);
       for (let y = 0; y < 100; y++) {
         for (let x = 0; x < 200; x++) {
           const i = (y * 200 + x) * 3;
-          splitRaw[i] = x < 100 ? 220 : 20;
+          splitRaw[i] = x < 50 ? 220 : 20;
           splitRaw[i + 1] = 20;
-          splitRaw[i + 2] = x < 100 ? 20 : 220;
+          splitRaw[i + 2] = x < 50 ? 20 : 220;
         }
       }
       const splitPng = await sharp(splitRaw, { raw: { width: 200, height: 100, channels: 3 } })
@@ -718,10 +730,23 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       await runtime.runPromise(fillRes.closed);
       const fillRaw = await sharp(fillBytes).raw().toBuffer({ resolveWithObject: true });
       expect(fillRaw.info).toMatchObject({ width: 100, height: 100, channels: 3 });
-      expect(fillRaw.data[(50 * 100 + 25) * 3]).toBeGreaterThan(180);
-      expect(fillRaw.data[(50 * 100 + 75) * 3 + 2]).toBeGreaterThan(180);
+      expect(fillRaw.data[(50 * 100 + 10) * 3]).toBeGreaterThan(180);
+      expect(fillRaw.data[(50 * 100 + 10) * 3 + 2]).toBeLessThan(60);
+      for (const x of [40, 75]) {
+        expect(fillRaw.data[(50 * 100 + x) * 3]).toBeLessThan(60);
+        expect(fillRaw.data[(50 * 100 + x) * 3 + 2]).toBeGreaterThan(180);
+      }
 
-      // 3. contain with default opaque black padding on fractional-alpha PNG preserves Source alpha.
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('keeps Source alpha inside default black contain padding', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // contain with default opaque black padding on fractional-alpha PNG preserves Source alpha.
       const alphaPng = await sharp({
         create: {
           width: 400,
@@ -766,7 +791,16 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(Math.abs((centerPx[2] ?? 0) - 60)).toBeLessThanOrEqual(1);
       expect(centerPx[3]).toBe(128);
 
-      // 4. contain with explicit sRGB red (#ff0000) on Display-P3 PNG converts padding into Display-P3 gamut.
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('converts explicit sRGB contain padding into the Display-P3 output encoding', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // contain with explicit sRGB red (#ff0000) on Display-P3 PNG converts padding into Display-P3 gamut.
       const p3Png = await sharp({
         create: { width: 400, height: 200, channels: 3, background: { r: 20, g: 40, b: 80 } },
       })
@@ -806,7 +840,16 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(srgbBorder[1]).toBeLessThanOrEqual(3);
       expect(srgbBorder[2]).toBeLessThanOrEqual(3);
 
-      // 5. contain with explicit sRGB color on grayscale 8-bit PNG promotes cleanly to RGB.
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('promotes a grayscale Source to RGB for chromatic contain padding', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // contain with explicit sRGB color on grayscale 8-bit PNG promotes cleanly to RGB.
       const grayPng = await sharp({
         create: { width: 400, height: 200, channels: 3, background: { r: 128, g: 128, b: 128 } },
       })
@@ -830,7 +873,16 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         255, 0, 0,
       ]);
 
-      // 6. contain with transparent padding on opaque PNG and opaque WebP introduces binary alpha.
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('adds binary alpha for transparent contain padding on opaque PNG and WebP', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // contain with transparent padding on opaque PNG and opaque WebP introduces binary alpha.
       const opaquePng = await sharp({
         create: { width: 400, height: 200, channels: 3, background: { r: 40, g: 90, b: 180 } },
       })
@@ -884,7 +936,16 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(transWebpRaw.data[(5 * 200 + 100) * 4 + 3]).toBe(0);
       expect(transWebpRaw.data[(80 * 200 + 100) * 4 + 3]).toBe(255);
 
-      // 7. 16-bit Display-P3 PNG opaque + transparent padding preserves exact 16-bit depth, P3 ICC, and binary alpha (65535 vs 0).
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('keeps 16-bit depth, P3 profile and binary alpha for transparent 16-bit contain padding', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // 16-bit Display-P3 PNG opaque + transparent padding preserves exact 16-bit depth, P3 ICC, and binary alpha (65535 vs 0).
       const png16 = await sharp({
         create: { width: 400, height: 200, channels: 3, background: { r: 60, g: 120, b: 180 } },
       })
@@ -912,15 +973,41 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         depth: { kind: 'single', bits: 16 },
         alpha: 'binary',
       });
-      const png16Raw = await sharp(png16Bytes)
-        .toColourspace('rgb16')
-        .raw({ depth: 'ushort' })
-        .toBuffer();
-      const u16 = new Uint16Array(png16Raw.buffer, png16Raw.byteOffset, png16Raw.byteLength / 2);
-      expect(u16[(5 * 200 + 100) * 4 + 3]).toBe(0);
-      expect(u16[(80 * 200 + 100) * 4 + 3]).toBe(65535);
+      const encodedP3 = async (png: Buffer) => {
+        const raw = await sharp(png)
+          .keepIccProfile()
+          .toColourspace('rgb16')
+          .raw({ depth: 'ushort' })
+          .toBuffer({ resolveWithObject: true });
+        return {
+          channels: raw.info.channels,
+          u16: new Uint16Array(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength / 2),
+        };
+      };
+      const source16 = await encodedP3(png16);
+      const output16 = await encodedP3(png16Bytes);
+      expect(output16.channels).toBe(4);
+      expect(output16.u16[(5 * 200 + 100) * 4 + 3]).toBe(0);
+      expect(output16.u16[(80 * 200 + 100) * 4 + 3]).toBe(65535);
+      const sourceCenter = [
+        ...source16.u16.subarray((100 * 400 + 200) * 3, (100 * 400 + 200) * 3 + 3),
+      ];
+      const outputCenter = [
+        ...output16.u16.subarray((80 * 200 + 100) * 4, (80 * 200 + 100) * 4 + 3),
+      ];
+      for (const [channel, value] of outputCenter.entries())
+        expect(Math.abs(value - (sourceCenter[channel] ?? -1))).toBeLessThanOrEqual(1);
 
-      // 8. 16-bit fractional-alpha PNG with opaque #ff8040 padding preserves 16-bit depth, alpha, and exact padding color.
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('keeps 16-bit depth, fractional alpha and exact color for opaque 16-bit contain padding', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      // 16-bit fractional-alpha PNG with opaque #ff8040 padding preserves 16-bit depth, alpha, and exact padding color.
       const png16Alpha = await sharp({
         create: {
           width: 400,
@@ -972,6 +1059,56 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       await runtime.dispose();
     }
   }, 30000);
+
+  it.each([
+    { padding: '#000000', alpha: 'opaque', channels: 1, space: 'grey16', border: [0] },
+    { padding: 'transparent', alpha: 'binary', channels: 2, space: 'grey16', border: [0, 0] },
+    { padding: '#ff0000', alpha: 'opaque', channels: 3, space: 'rgb16', border: [65535, 0, 0] },
+  ] as const)(
+    'pads a 16-bit grayscale Source with $padding contain padding as $space',
+    async ({ padding, alpha, channels, space, border }) => {
+      const { runtime, stagingDir } = await createRuntime();
+      try {
+        const grey16 = await sharp({
+          create: { width: 400, height: 200, channels: 3, background: { r: 128, g: 128, b: 128 } },
+        })
+          .toColourspace('grey16')
+          .png()
+          .toBuffer();
+        const job = await makeJob(`contain-grey16-${channels}`, grey16, 'png', 200, 160, {
+          framing: 'contain',
+          contentWidth: 200,
+          contentHeight: 100,
+          padding,
+          depth: { kind: 'single', bits: 16 },
+          alpha,
+        });
+        const res = await runtime.runPromise(RenditionProcessor.use((p) => p.process(job)));
+        if (res.kind !== 'processed') throw new Error('Expected 16-bit grayscale contain PNG');
+        const bytes = await drain(res.bytes);
+        await runtime.runPromise(res.closed);
+        expect(res.facts).toMatchObject({
+          width: 200,
+          height: 160,
+          depth: { kind: 'single', bits: 16 },
+          alpha,
+        });
+        expect(await sharp(bytes).metadata()).toMatchObject({ channels, space, depth: 'ushort' });
+        const raw = await sharp(bytes).toColourspace(space).raw({ depth: 'ushort' }).toBuffer();
+        const u16 = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
+        expect([...u16.subarray((5 * 200 + 100) * channels, (5 * 200 + 101) * channels)]).toEqual(
+          border
+        );
+        const center = (80 * 200 + 100) * channels;
+        expect(Math.abs((u16[center] ?? 0) - 128 * 257)).toBeLessThanOrEqual(257);
+        if (channels === 2) expect(u16[center + 1]).toBe(65535);
+        expect(await readdir(stagingDir)).toEqual([]);
+      } finally {
+        await runtime.dispose();
+      }
+    },
+    30000
+  );
 });
 
 renditionProcessorContract(drivenAdapterIntegrationTests, async () => {

@@ -112,7 +112,6 @@ function exactGeometry(
     framing: 'exact',
     contentWidth: width,
     contentHeight: height,
-    padded: false,
   };
 }
 
@@ -129,7 +128,6 @@ function proportionalGeometry(
     framing: 'proportional',
     contentWidth: width,
     contentHeight: height,
-    padded: false,
   };
 }
 
@@ -185,7 +183,6 @@ function resolveCanvasFit(
       framing: 'contain',
       contentWidth: inside.width,
       contentHeight: inside.height,
-      padded: true,
     };
   }
   return {
@@ -196,7 +193,6 @@ function resolveCanvasFit(
     framing: fit,
     contentWidth: reqW,
     contentHeight: reqH,
-    padded: false,
   };
 }
 

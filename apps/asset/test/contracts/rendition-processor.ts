@@ -33,6 +33,9 @@ export function renditionProcessorContract(
           target: {
             width: targetWidth,
             height: targetHeight,
+            framing: 'proportional',
+            contentWidth: targetWidth,
+            contentHeight: targetHeight,
             exactGeometry: false,
             format: 'jpg',
             mimeType: 'image/jpeg',
@@ -64,6 +67,9 @@ export function renditionProcessorContract(
           mimeType: qualified.mimeType,
           width: targetWidth,
           height: targetHeight,
+          framing: 'proportional',
+          contentWidth: targetWidth,
+          contentHeight: targetHeight,
           motion: qualified.motion,
           range: qualified.range,
           gamut: qualified.gamut,
@@ -105,6 +111,9 @@ export function renditionProcessorContract(
             target: {
               width: targetWidth,
               height: targetHeight,
+              framing: 'proportional',
+              contentWidth: targetWidth,
+              contentHeight: targetHeight,
               exactGeometry: false,
               format: 'webp',
               mimeType: 'image/webp',
@@ -127,6 +136,9 @@ export function renditionProcessorContract(
             mimeType: 'image/webp',
             width: targetWidth,
             height: targetHeight,
+            framing: 'proportional',
+            contentWidth: targetWidth,
+            contentHeight: targetHeight,
             motion: 'static' as const,
             range: 'sdr' as const,
             gamut: 'srgb' as const,
@@ -144,6 +156,9 @@ export function renditionProcessorContract(
             mimeType: 'image/jpeg',
             width: targetWidth,
             height: targetHeight,
+            framing: 'proportional',
+            contentWidth: targetWidth,
+            contentHeight: targetHeight,
             motion: 'static' as const,
             range: 'sdr' as const,
             gamut: 'srgb' as const,
@@ -212,24 +227,29 @@ export function renditionProcessorContract(
       }
     });
 
-    it('qualifies and processes contain, cover and fill jobs while rejecting transparent padding for JPEG', async () => {
+    const framingTarget = (env: RenditionProcessorContractParticipant) => {
+      const w = Math.max(2, Math.floor(env.sampleSource.facts.width / 2));
+      const h = Math.max(2, Math.floor(env.sampleSource.facts.height / 2));
+      const paddedH = Math.min(env.sampleSource.facts.height, h + 20);
+      const target = {
+        width: w,
+        height: paddedH,
+        exactGeometry: false,
+        format: 'jpg' as const,
+        mimeType: 'image/jpeg',
+        motion: 'static' as const,
+        range: 'sdr' as const,
+        gamut: 'srgb' as const,
+        depth: { kind: 'exact' as const, depth: { kind: 'single' as const, bits: 8 } },
+        transparency: { kind: 'preserve-alpha' as const, alpha: 'opaque' as const },
+      };
+      return { w, h, paddedH, target };
+    };
+
+    it('qualifies and processes contain, cover and fill jobs', async () => {
       const env = await setup();
       try {
-        const w = Math.max(2, Math.floor(env.sampleSource.facts.width / 2));
-        const h = Math.max(2, Math.floor(env.sampleSource.facts.height / 2));
-        const paddedH = Math.min(env.sampleSource.facts.height, h + 20);
-        const target = {
-          width: w,
-          height: paddedH,
-          exactGeometry: false,
-          format: 'jpg' as const,
-          mimeType: 'image/jpeg',
-          motion: 'static' as const,
-          range: 'sdr' as const,
-          gamut: 'srgb' as const,
-          depth: { kind: 'exact' as const, depth: { kind: 'single' as const, bits: 8 } },
-          transparency: { kind: 'preserve-alpha' as const, alpha: 'opaque' as const },
-        };
+        const { w, h, paddedH, target } = framingTarget(env);
 
         const containQualified = env.port.qualification.qualify({
           source: env.sampleSource,
@@ -241,7 +261,6 @@ export function renditionProcessorContract(
             framing: 'contain',
             contentWidth: w,
             contentHeight: h,
-            padded: true,
           },
         });
         expect(containQualified).toMatchObject({
@@ -303,8 +322,15 @@ export function renditionProcessorContract(
           });
           await Effect.runPromise(res.close());
         }
+      } finally {
+        await env.close();
+      }
+    });
 
-        // Transparent padding on JPEG must be declined in qualification, mayQualify, and process.
+    it('declines transparent contain padding for JPEG in qualification, mayQualify and process', async () => {
+      const env = await setup();
+      try {
+        const { w, h, paddedH, target } = framingTarget(env);
         expect(
           env.port.qualification.qualify({
             source: env.sampleSource,
@@ -316,7 +342,6 @@ export function renditionProcessorContract(
               framing: 'contain',
               contentWidth: w,
               contentHeight: h,
-              padded: true,
             },
           })
         ).toBeUndefined();
@@ -336,7 +361,7 @@ export function renditionProcessorContract(
               transparency: 'coerce',
             },
             reference: env.sampleSource,
-            target: { width: w, height: paddedH, exact: false, padded: true },
+            target: { width: w, height: paddedH, exact: false },
             sourceSup: null,
             refSup: null,
           })

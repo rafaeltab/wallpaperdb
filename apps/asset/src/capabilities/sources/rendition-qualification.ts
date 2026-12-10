@@ -56,23 +56,17 @@ function validContainContent(cw: number, ch: number, width: number, height: numb
 }
 
 function validContainJob(job: RenditionProcessingJob) {
-  if (
-    job.padding === undefined ||
-    job.contentWidth === undefined ||
-    job.contentHeight === undefined
-  )
-    return false;
+  if (job.padding === undefined) return false;
   if (job.padding === 'transparent' && !alphaFormats.has(job.format)) return false;
   return validContainContent(job.contentWidth, job.contentHeight, job.width, job.height);
 }
 
 function validJobFraming(job: RenditionProcessingJob) {
   if (job.width > job.sourceFacts.width || job.height > job.sourceFacts.height) return false;
-  const framing = job.framing ?? 'proportional';
-  if (framing === 'contain') return validContainJob(job);
-  if (job.padding !== undefined) return false;
-  if (job.contentWidth !== undefined && job.contentWidth !== job.width) return false;
-  return job.contentHeight === undefined || job.contentHeight === job.height;
+  if (job.framing === 'contain') return validContainJob(job);
+  return (
+    job.padding === undefined && job.contentWidth === job.width && job.contentHeight === job.height
+  );
 }
 
 /** Single owner of native static same-format SDR resize job qualification. */
@@ -118,7 +112,7 @@ function resolveOutputAlpha(
   sourceFormat: Format,
   target: QualifiedRenditionTarget
 ): RenditionAlpha | undefined {
-  if (!target.padded) return sourceAlpha;
+  if (target.framing !== 'contain') return sourceAlpha;
   if (target.padding === undefined) return undefined;
   if (target.padding !== 'transparent') return sourceAlpha;
   if (!alphaFormats.has(sourceFormat)) return undefined;

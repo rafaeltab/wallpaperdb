@@ -375,7 +375,6 @@ function optionalFraming(request: RenditionRequest, geometry: ResolvedRenditionG
     framing,
     contentWidth: geometry.contentWidth,
     contentHeight: geometry.contentHeight,
-    padded: geometry.padded,
   };
 }
 
@@ -419,7 +418,7 @@ function pathCoreMatches(path: QualifiedRenditionPath, target: QualifiedRenditio
 
 function pathAlphaMatches(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
   if (!formatSupportsAlpha(path.format, path.alpha)) return false;
-  const transparentPadding = target.padded === true && target.padding === 'transparent';
+  const transparentPadding = target.framing === 'contain' && target.padding === 'transparent';
   if (transparentPadding && path.alpha === 'opaque') return false;
   if (target.transparency.kind === 'preserve-alpha') {
     const required =
@@ -498,7 +497,6 @@ function toProcessingPlan(
   target: QualifiedRenditionTarget,
   qualified: QualifiedRenditionPath
 ): ProcessingPlan {
-  const framing: RenditionFraming = target.framing ?? 'proportional';
   return {
     deliveryRevision,
     sourceId: source.sourceId,
@@ -508,10 +506,12 @@ function toProcessingPlan(
     mimeType: qualified.mimeType,
     width: target.width,
     height: target.height,
-    framing,
-    contentWidth: target.contentWidth ?? target.width,
-    contentHeight: target.contentHeight ?? target.height,
-    ...(target.padded && target.padding !== undefined ? { padding: target.padding } : {}),
+    framing: target.framing,
+    contentWidth: target.contentWidth,
+    contentHeight: target.contentHeight,
+    ...(target.framing === 'contain' && target.padding !== undefined
+      ? { padding: target.padding }
+      : {}),
     motion: qualified.motion,
     range: qualified.range,
     gamut: qualified.gamut,

@@ -905,6 +905,11 @@ it('delivers explicit inside, contain (black, sRGB, transparent), cover and fill
     0, 0, 0, 255,
   ]);
   expect(blackRaw.data[(80 * 320 + 160) * 4 + 3]).toBe(128);
+  // 240-wide content is centered: padding spans x 0-39 and 280-319.
+  expect([...blackRaw.data.subarray((80 * 320 + 314) * 4, (80 * 320 + 314) * 4 + 4)]).toEqual([
+    0, 0, 0, 255,
+  ]);
+  for (const x of [45, 274]) expect(blackRaw.data[(80 * 320 + x) * 4 + 3]).toBe(128);
 
   // Explicit contain with sRGB color produces exact colored padding and a distinct strong ETag + 304.
   const containColor = await app.inject({

@@ -402,16 +402,28 @@
         "//#lint:markdown": {
             "inputs": [
                 "**/*",
-                ".*/**/*",
                 "!**/node_modules/**",
-                "!**/{dist,build,coverage,.turbo,.next,.output,.coverage-runtime,playwright-report,test-results}/**",
+                "!**/{dist,build,coverage,.turbo,.next,.output,.coverage-runtime,.nyc_output,.vite,.auth,playwright-report,test-results}/**",
                 "!.git/**",
                 "!.claude/**",
                 "!.mise/**",
                 "!.pnpm-store/**",
                 "!.repos/**",
                 "!.sandcastle/**",
-                "!.vite/**"
+                "!.worktree",
+                "!mise.local.toml",
+                "!mise.local.lock",
+                "!**/.env",
+                "!**/.env.local",
+                "!**/.env.*.local",
+                "!**/*.tsbuildinfo",
+                "!**/routeTree.gen.ts",
+                "!apps/asset/.authority.json",
+                "!apps/user/.workflow.json",
+                "!apps/wallpaper/.workflow.json",
+                "!infra/nats/.generated.conf",
+                "!infra/.operator-inbox.json",
+                "!api/environments/local.bru"
             ],
             "outputs": []
         }

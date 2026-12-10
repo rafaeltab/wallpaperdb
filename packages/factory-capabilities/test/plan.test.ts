@@ -634,11 +634,12 @@ it(
 it.each([
   [3, 2, 2],
   [-1, 2, 2],
-  [3, -1, 3],
+  [3, -1, 4],
   [-1, -1, 4],
-  [0, 2, 0],
+  [0, 2, 2],
+  [2, 0, 0],
 ])(
-  'bounds model selection by available concurrency %s and admissions %s',
+  'bounds model selection by admissions, not concurrency %s, with admissions %s',
   capabilityTests,
   async (concurrency, admission, expected) => {
     const inputs: PlanningInput[] = [];

@@ -75,7 +75,7 @@ export interface PlanningIssue {
 }
 export interface PlanningInput {
   readonly actionPlan?: readonly ActionRecord[];
-  /** Current limit for new implementations with concrete bases. */
+  /** Remaining admission allowance for new implementations with concrete bases. Concurrency never bounds a proposal; it bounds how many accepted actions run at once. */
   readonly maximumSelections?: number;
   /** Accepted issue and PR associations before CI eligibility is applied. */
   readonly publicationSources?: readonly { readonly issue: number; readonly pr: number }[];
@@ -90,7 +90,12 @@ export interface PlanningInput {
   readonly scheduleRevision?: number;
   readonly admissions?: readonly number[];
   readonly paused?: boolean;
-  readonly capacity: { readonly concurrency: number; readonly admission: number };
+  readonly capacity: {
+    readonly concurrency: number;
+    readonly admission: number;
+    /** Work currently holding a concurrency slot. */
+    readonly occupied?: number;
+  };
 }
 /** Complete bounded discovery, including parent and blocker context. Failure must not yield partial facts. */
 export interface PlanningSource {

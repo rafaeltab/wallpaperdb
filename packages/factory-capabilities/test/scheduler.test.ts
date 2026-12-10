@@ -682,6 +682,37 @@ it.each(['ready', 'landed'] as const)(
   }
 );
 it(
+  'accepts a proposal larger than free slots and starts queued actions as slots free',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    f.proposeActions([1, 2, 3, 4].map((number) => implementationAction(`work-${number}`, number)));
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 2, allowance: -1, paused: false })
+      );
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([1, 2]);
+      expect(f.snapshot().actions?.map(({ action, state }) => [action.id, state])).toEqual([
+        ['work-1', 'running'],
+        ['work-2', 'running'],
+        ['work-3', 'queued'],
+        ['work-4', 'queued'],
+      ]);
+      const first = f.statuses.get(1);
+      if (first?.kind !== 'job') throw new Error('Missing first job');
+      f.statuses.set(1, {
+        ...first,
+        delivery: { stage: 'ci', commit: base, ready: true, landed: false },
+      });
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([1, 2, 3]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
   'releases a parked slot without satisfying its dependent and admits unrelated work',
   capabilityTests,
   async () => {

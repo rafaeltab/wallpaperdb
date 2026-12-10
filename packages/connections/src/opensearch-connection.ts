@@ -6,7 +6,7 @@ import type { OpenSearchConfig } from "./types.js";
 export interface OpenSearchConnectionOptions {
   /**
    * Whether to reject unauthorized SSL certificates.
-   * Default: true in production, false in test environments
+   * When omitted, OpenSearch client defaults apply.
    */
   rejectUnauthorized?: boolean;
 
@@ -48,7 +48,7 @@ export class OpenSearchConnection extends BaseConnection<Client, OpenSearchConfi
 
   protected async createClient(): Promise<Client> {
     const client = createOpenSearchClient(this.config, {
-      rejectUnauthorized: startupTlsVerification(this.options.rejectUnauthorized),
+      rejectUnauthorized: this.options.rejectUnauthorized,
     });
     await pingForStartup(client, this.options.retries ?? 2, this.options.retryDelay ?? 1000);
     return client;
@@ -80,12 +80,6 @@ export class OpenSearchConnection extends BaseConnection<Client, OpenSearchConfi
       return false;
     }
   }
-}
-
-function startupTlsVerification(configured: boolean | undefined): boolean | undefined {
-  const isTest = process.env.NODE_ENV === "test";
-  if (configured === undefined && !isTest) return undefined;
-  return configured ?? !isTest;
 }
 
 async function pingForStartup(client: Client, retries: number, delay: number): Promise<void> {

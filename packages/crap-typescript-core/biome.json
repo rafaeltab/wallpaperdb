@@ -3,6 +3,19 @@
   "files": {
     "includes": ["*.json", "**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}"]
   },
+  "overrides": [
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off",
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ],
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2,

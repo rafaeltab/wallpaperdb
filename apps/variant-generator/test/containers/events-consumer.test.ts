@@ -1,4 +1,4 @@
-import { planQuarantine, decodeQuarantineReplay } from '@wallpaperdb/core/quarantine';
+import { planQuarantine, decodeQuarantineReplay } from '@wallpaperdb/asset-core/quarantine';
 import { uploadEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
 import {
   createDefaultTesterBuilder,

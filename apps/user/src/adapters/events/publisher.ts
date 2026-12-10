@@ -1,5 +1,5 @@
 import { ProfileCreatedEventSchema, ProfileUpdatedEventSchema } from '@wallpaperdb/events/schemas';
-import { resolveProfilePictureAsset } from '@wallpaperdb/core/assets';
+import { resolveProfilePictureAsset } from '@wallpaperdb/asset-core/assets';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import { eq } from 'drizzle-orm';

@@ -1,4 +1,4 @@
-import { OtelConfigSchema, ServerConfigSchema } from '@wallpaperdb/core/config';
+import { OtelConfigSchema, ServerConfigSchema } from '@wallpaperdb/config';
 import { z } from 'zod';
 import { readWorkflowConfig, type WorkflowConfig } from './workflow-config.js';
 

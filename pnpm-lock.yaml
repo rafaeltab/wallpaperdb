@@ -109,9 +109,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/asset-core':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/asset-core
+      '@wallpaperdb/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -272,9 +275,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/asset-core':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/asset-core
+      '@wallpaperdb/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -686,9 +692,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/asset-core':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/asset-core
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -870,9 +876,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/config':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/config
       '@wallpaperdb/openapi':
         specifier: workspace:*
         version: link:../../packages/openapi
@@ -1024,9 +1030,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/asset-core':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/asset-core
+      '@wallpaperdb/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -1196,9 +1205,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/asset-core':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/asset-core
+      '@wallpaperdb/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -1335,9 +1347,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/config':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/config
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events

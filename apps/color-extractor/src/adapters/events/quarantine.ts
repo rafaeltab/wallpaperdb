@@ -1,4 +1,4 @@
-import { quarantineRecordMatches, planQuarantine } from '@wallpaperdb/core/quarantine';
+import { quarantineRecordMatches, planQuarantine } from '@wallpaperdb/asset-core/quarantine';
 import { createHash, randomUUID } from 'node:crypto';
 import { Effect, Schema } from 'effect';
 import {

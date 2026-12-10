@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { Clock, Context, Effect, Layer, Metric, Semaphore } from 'effect';
-import { resolveOriginalAsset, resolveVariantAsset } from '@wallpaperdb/core/assets';
+import { resolveOriginalAsset, resolveVariantAsset } from '@wallpaperdb/asset-core/assets';
 import { encodeImage, inspectImage } from './process.js';
 import { storeVariant } from './storage.js';
 import {

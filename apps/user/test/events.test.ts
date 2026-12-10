@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { inspect } from 'node:util';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createNatsContainer } from '@wallpaperdb/testcontainers';
-import { resolveProfilePictureAsset } from '@wallpaperdb/core/assets';
+import { resolveProfilePictureAsset } from '@wallpaperdb/asset-core/assets';
 import { Deferred, Effect, Layer, Logger, ManagedRuntime } from 'effect';
 import { connect, DiscardPolicy, headers, type NatsConnection } from 'nats';
 import postgres from 'postgres';

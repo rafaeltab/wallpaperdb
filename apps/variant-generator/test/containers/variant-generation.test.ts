@@ -1,6 +1,6 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { WallpaperVariantUploadedEventSchema } from '@wallpaperdb/events/schemas';
-import { resolveVariantAsset } from '@wallpaperdb/core/assets';
+import { resolveVariantAsset } from '@wallpaperdb/asset-core/assets';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,

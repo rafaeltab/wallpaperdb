@@ -5,7 +5,7 @@ import {
   OtelConfigSchema,
   parseIntEnv,
   ServerConfigSchema,
-} from '@wallpaperdb/core/config';
+} from '@wallpaperdb/config';
 import { config as loadEnv } from 'dotenv';
 import { z } from 'zod';
 

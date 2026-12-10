@@ -6,7 +6,7 @@ import {
   parseIntEnv,
   S3ConfigSchema,
   ServerConfigSchema,
-} from '@wallpaperdb/core/config';
+} from '@wallpaperdb/config';
 import { config as loadEnv } from 'dotenv';
 import { z } from 'zod';
 import { readAuthority, type Authority } from './authority.js';

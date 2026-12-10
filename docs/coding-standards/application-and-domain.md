@@ -12,7 +12,7 @@ Scope: backend capabilities, their application-owned ports, domain policy, and t
 ## Outcomes and failures
 
 - Represent normal domain and application decisions, including absence, validation rejection, quota denial, and intentional no-ops, as explicit values. Use discriminated unions where callers must distinguish outcomes; do not introduce a result wrapper when the returned value already expresses the outcome.
-- Represent technical failures that prevent an operation from completing as application-owned tagged errors in Effect's typed error channel; [no-plain-error.ts](../../packages/biome-test-rules/src/no-plain-error.ts) mechanically rejects plain `Error` construction in backend capabilities and adapters during `make lint`. Unexpected defects and violated programmer assumptions remain defects, not ordinary application outcomes.
+- Represent technical failures that prevent an operation from completing as application-owned tagged errors in Effect's typed error channel; [no-plain-error.ts](../../packages/biome-test-rules/src/no-plain-error.ts) mechanically rejects plain `Error` construction in backend capabilities and driven adapters during `make lint`. Unexpected defects and violated programmer assumptions remain defects, not ordinary application outcomes.
 - Underlying causes may be retained as opaque diagnostic context on application-owned errors. Application and domain code must not inspect vendor errors, library validation details, or error-message text to make decisions.
 
 For translation of external failures and safe responses, follow [adapter boundary translation](adapters.md#boundary-translation). For recording diagnostic context, follow [observability](composition-and-operations.md#observability).

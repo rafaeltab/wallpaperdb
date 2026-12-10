@@ -6,7 +6,7 @@ import type {
   ImplementationAction,
   PublishedActionResult,
   RebaseAction,
-} from './action-contract.js';
+} from './contract/actions.js';
 import {
   changedRebase,
   conflictActionId,

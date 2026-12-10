@@ -15,8 +15,9 @@ import {
   type SourceFacts,
   type SourcesPort,
   type SourceStorePort,
+  type SourcePolicy,
 } from './contract.js';
-import { resolveSourceOperations, type SourcePolicy } from './policy.js';
+import { resolveSourceOperations } from './policy.js';
 import { decideRendition } from './exact-rendition.js';
 class SourceInvariantError extends Data.TaggedError('SourceInvariantError')<{
   readonly message: string;

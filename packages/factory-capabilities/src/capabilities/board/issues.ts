@@ -1,7 +1,7 @@
 import type { IssueObservation } from '../observe/index.js';
 import { type ProjectionContext, gh, repositoryId } from './context.js';
 import { issueEligibility, relationshipEvidence, satisfaction } from './eligibility.js';
-import type { Issue } from './model.js';
+import type { Issue } from './contract/model.js';
 import { entity, unknown } from './values.js';
 import * as messages from './messages.js';
 

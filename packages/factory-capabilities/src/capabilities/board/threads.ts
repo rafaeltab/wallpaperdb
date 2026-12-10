@@ -1,6 +1,6 @@
 import type { ThreadFacts, ThreadMetadata } from '../observe/index.js';
 import { type ProjectionContext, t3 } from './context.js';
-import type { IssueId, PullRequestId, Thread } from './model.js';
+import type { IssueId, PullRequestId, Thread } from './contract/model.js';
 import { entity, known, pullId, threadId, timestamp, unknown } from './values.js';
 import * as messages from './messages.js';
 export function populateThreads(context: ProjectionContext) {

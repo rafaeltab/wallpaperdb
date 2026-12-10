@@ -13,7 +13,7 @@ import {
   Unavailable,
   type Status,
 } from '../job/index.js';
-import type { ActionRecord, ImplementationAction } from './action-contract.js';
+import type { ActionRecord, ImplementationAction } from './contract/actions.js';
 import {
   Plan,
   PlanningSource,

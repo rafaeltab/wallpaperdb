@@ -2,13 +2,19 @@ import { cursorPayload } from './cursors.js';
 import { Effect, Option, Semaphore } from 'effect';
 import { Time } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
-import type { BoardPlan } from './contract.js';
 import { planningIdentity } from './plan-basis.js';
 import { AttemptStore, IPlanner } from '../plan/index.js';
 import { actions } from './actions.js';
 import { retainFacts, retainFact } from './retention.js';
 import { entityChanges } from './changes.js';
-import { BoardCommands, BoardStore, type BoardRecord, type CommandRecord } from './contract.js';
+import {
+  BoardCommands,
+  BoardStore,
+  type Board,
+  type BoardPlan,
+  type BoardRecord,
+  type CommandRecord,
+} from './contract.js';
 import type {
   Action,
   BoardChanges,
@@ -16,7 +22,7 @@ import type {
   BoardDelta,
   BoardFailure,
   EntityId,
-} from './model.js';
+} from './contract/model.js';
 import { includePlan, planDetails } from './plans.js';
 import { project } from './projection.js';
 import { issueSearch } from './search.js';
@@ -368,7 +374,7 @@ export function makeBoard(config: {
         }
       }).pipe(worker.withPermits(1), Effect.withSpan('factory.board.commands'));
     yield* publish(config.initial, config.initialPlan);
-    return {
+    const board: Board = {
       snapshot: () => current.snapshot,
       publish,
       submit,
@@ -439,9 +445,9 @@ export function makeBoard(config: {
         listeners.clear();
       },
     };
+    return board;
   });
 }
-export type Board = Effect.Success<ReturnType<typeof makeBoard>>;
 
 function storedProjection(record: BoardRecord, details = record.details) {
   return {

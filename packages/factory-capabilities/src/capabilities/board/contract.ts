@@ -2,7 +2,17 @@ import { Context, type Effect } from 'effect';
 import type { Unavailable } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { PlanningAttempt } from '../plan/index.js';
-import type { BoardCommand, CommandReceipt, BoardDelta, BoardSnapshot } from './model.js';
+import type {
+  BoardChanges,
+  BoardCommand,
+  BoardDelta,
+  BoardFailure,
+  BoardSnapshot,
+  CommandReceipt,
+  IssueSearch,
+  ItemDetails,
+  PlanDetails,
+} from './contract/model.js';
 export interface BoardInput {
   schedule: ScheduleSnapshot;
   plan?: PlanningAttempt;
@@ -14,13 +24,13 @@ export interface BoardRecord {
   planningNoticeTarget?: CommandRecord['planningNotice'];
   snapshot: BoardSnapshot;
   inputVersion: string;
-  details: Readonly<Record<string, import('./model.js').ItemDetails>>;
+  details: Readonly<Record<string, import('./contract/model.js').ItemDetails>>;
   history: readonly BoardDelta[];
 }
 export interface CommandRecord {
   retryTarget?: RetryTarget | null;
   planningNotice?: { readonly id: string; readonly version: number } | null;
-  basis?: import('./model.js').PlanAttempt['basis'] | null;
+  basis?: import('./contract/model.js').PlanAttempt['basis'] | null;
   request: BoardCommand;
   receipt: CommandReceipt;
 }
@@ -55,27 +65,27 @@ export interface BoardStore {
    */
   interruptPending(
     reasons: {
-      readonly unstarted: import('./model.js').Reason;
-      readonly started: import('./model.js').Reason;
+      readonly unstarted: import('./contract/model.js').Reason;
+      readonly started: import('./contract/model.js').Reason;
     },
-    at: import('./model.js').Timestamp
+    at: import('./contract/model.js').Timestamp
   ): Effect.Effect<void, Unavailable>;
   planBasis(
     id: string
-  ): Effect.Effect<import('./model.js').PlanAttempt['basis'] | undefined, Unavailable>;
+  ): Effect.Effect<import('./contract/model.js').PlanAttempt['basis'] | undefined, Unavailable>;
 }
 export const BoardStore = Context.Service<BoardStore>('wallpaperdb.factory.BoardStore');
 export interface BoardCommands {
   execute(
     command: BoardCommand,
-    target: import('./model.js').Action,
+    target: import('./contract/model.js').Action,
     input: ScheduleSnapshot,
     targets?: Pick<CommandRecord, 'planningNotice' | 'retryTarget'>
   ): Effect.Effect<
     {
       state: 'succeeded' | 'rejected' | 'uncertain';
       result: CommandReceipt['result'];
-      reasons: readonly import('./model.js').Reason[];
+      reasons: readonly import('./contract/model.js').Reason[];
     },
     Unavailable
   >;
@@ -102,3 +112,27 @@ export interface ReconciliationReset {
 export const ReconciliationReset = Context.Service<ReconciliationReset>(
   'wallpaperdb.factory.ReconciliationReset'
 );
+
+export interface Board {
+  readonly snapshot: () => BoardSnapshot;
+  readonly publish: (
+    nextInput: ScheduleSnapshot,
+    plan?: BoardPlan
+  ) => Effect.Effect<void, Unavailable>;
+  readonly submit: (
+    request: BoardCommand
+  ) => Effect.Effect<
+    | { readonly kind: 'accepted' | 'pending' | 'completed'; readonly receipt: CommandReceipt }
+    | BoardFailure,
+    Unavailable
+  >;
+  readonly processPending: (commandId?: string) => Effect.Effect<void, Unavailable>;
+  readonly changes: (after: string) => BoardChanges | BoardFailure;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly receipt: (id: string) => Effect.Effect<CommandReceipt | undefined, Unavailable>;
+  readonly hasPending: () => boolean;
+  readonly search: (query: string, limit: number, token?: string) => IssueSearch | BoardFailure;
+  readonly details: (id: string) => ItemDetails | undefined;
+  readonly plan: (id: string) => Effect.Effect<PlanDetails | undefined, Unavailable>;
+  readonly close: () => void;
+}

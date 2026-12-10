@@ -1,6 +1,6 @@
 import { Context, type Effect } from 'effect';
-import type { Unavailable } from '../job/index.js';
-import type { ScheduleState } from './contract.js';
+import type { Unavailable } from '../../job/index.js';
+import type { ScheduleState } from '../contract.js';
 
 export interface AutomaticDeadlineFailure {
   readonly attemptId: string;
@@ -75,7 +75,7 @@ export interface PlanningSafety {
     readonly version: number;
   }): Effect.Effect<'saved' | 'stale', Unavailable>;
   configure(
-    command: Parameters<import('./contract.js').Scheduler['configure']>[0]
+    command: Parameters<import('../contract.js').Scheduler['configure']>[0]
   ): Effect.Effect<'saved' | 'conflict' | 'rejected' | 'acknowledgement-required', Unavailable>;
   status(): Effect.Effect<{ schedule: ScheduleState; planning: PlanningSafetyView }, Unavailable>;
   mayLaunch(): Effect.Effect<boolean, Unavailable>;

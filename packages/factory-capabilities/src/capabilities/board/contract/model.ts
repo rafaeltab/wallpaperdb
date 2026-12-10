@@ -239,8 +239,8 @@ export interface Thread extends Entity<ThreadId> {
 }
 export interface Job extends Entity<JobId> {
   readonly observedModel?: string;
-  readonly executionSettings?: import('../job/index.js').ExecutionSettings;
-  readonly observedExecution?: import('../job/index.js').ObservedExecution;
+  readonly executionSettings?: import('../../job/index.js').ExecutionSettings;
+  readonly observedExecution?: import('../../job/index.js').ObservedExecution;
   readonly lastAcceptedDelivery?: {
     readonly stage: 'implementation' | 'review' | 'publication' | 'babysitting' | 'ci';
     readonly index: number;
@@ -370,9 +370,9 @@ export interface AutomaticModelDeadlineFailure {
 }
 export interface FactoryControl extends Entity<EntityId<'factory'>> {
   readonly ignoredCiChecks?: readonly string[];
-  readonly execution?: import('../job/index.js').ExecutionSettings;
-  readonly executionCatalog?: import('../job/index.js').ExecutionCatalog;
-  readonly permissions?: import('../plan/index.js').PermissionReport;
+  readonly execution?: import('../../job/index.js').ExecutionSettings;
+  readonly executionCatalog?: import('../../job/index.js').ExecutionCatalog;
+  readonly permissions?: import('../../plan/index.js').PermissionReport;
   readonly planning: FactoryPlanningState;
   readonly paused: boolean;
   readonly concurrency: { readonly limit: Limit; readonly occupied: number };
@@ -400,8 +400,8 @@ export interface Action extends Entity<ActionId> {
 }
 
 export interface PlanAttempt extends Entity<EntityId<'plan'>> {
-  readonly executionSettings?: import('../job/index.js').ExecutionSettings;
-  readonly observedExecution?: import('../job/index.js').ObservedExecution;
+  readonly executionSettings?: import('../../job/index.js').ExecutionSettings;
+  readonly observedExecution?: import('../../job/index.js').ObservedExecution;
   readonly startedAt: Timestamp;
   /** Model deadline, null until durable model handoff; not a discovery/freshness deadline. */
   readonly deadline: Timestamp | null;
@@ -542,7 +542,7 @@ export type BoardCommand = {
       readonly kind: 'configure';
       readonly payload: {
         readonly ignoredCiChecks?: readonly string[];
-        readonly execution?: import('../job/index.js').ExecutionSettings;
+        readonly execution?: import('../../job/index.js').ExecutionSettings;
         readonly paused: boolean;
         readonly concurrency: Limit;
         readonly admissionAllowance: Limit;

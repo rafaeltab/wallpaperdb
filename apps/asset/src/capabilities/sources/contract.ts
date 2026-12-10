@@ -48,14 +48,46 @@ export interface RenditionRequest {
 export type RenditionRequestNormalization =
   | { readonly kind: 'valid'; readonly request: RenditionRequest }
   | { readonly kind: 'invalid'; readonly reason: string };
-/** One deliverable Rendition. Its opaque validator identifies the delivery revision, the
- * selected Source and that Source's actual bytes. */
+export type SourceDepth =
+  | { readonly kind: 'single'; readonly bits: number }
+  | { readonly kind: 'gain-map'; readonly baseBits: number; readonly mapBits: number };
+/** Supplementary Source facts. Null is an explicit unknown, never an assumed value. */
+export interface SupplementaryFacts {
+  readonly range: 'sdr' | 'hdr' | null;
+  readonly gamut: 'srgb' | 'p3' | 'rec2020' | null;
+  readonly depth: SourceDepth | null;
+  readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
+}
+/** `facts` are the latest usable facts. Reinspection retains them until explicitly invalidated. */
+export interface SourceInspection {
+  readonly status: 'pending' | 'inspected' | 'uninspectable' | 'failed';
+  /** Earliest time, in epoch milliseconds, a pending inspection can finish or retry. */
+  readonly retryAt?: number;
+  readonly facts: SupplementaryFacts | null;
+}
+export interface RenditionProcessingFacts {
+  readonly width: number;
+  readonly height: number;
+  readonly format: 'jpg' | 'png' | 'webp';
+  readonly mimeType: string;
+  readonly byteLength: number;
+  readonly digest: string;
+  readonly motion: 'static';
+  readonly range: 'sdr' | 'hdr' | null;
+  readonly gamut: 'srgb' | 'p3' | 'rec2020' | null;
+  readonly depth: SourceDepth | null;
+  readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
+  readonly orientation: number;
+}
+/** One deliverable Rendition. For exact Sources and generated GETs, `validator` identifies
+ * the delivery revision, selected Source and actual bytes; HEAD omits values requiring generation. */
 export interface Rendition {
   readonly sourceId: string;
-  readonly validator: string;
+  readonly validator?: string;
   readonly mimeType: string;
   readonly extension: string;
-  readonly byteLength: number;
+  readonly byteLength?: number;
+  readonly facts?: RenditionProcessingFacts;
 }
 /** `knownValidators` lists validators a caller already holds; `any` accepts every Rendition. */
 export interface RenditionRead {
@@ -65,6 +97,10 @@ export interface RenditionRead {
 export type RenditionOutcome =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'unsupported' }
+  | { readonly kind: 'output-limit-exceeded' }
+  | { readonly kind: 'metadata-pending'; readonly retryAfterSeconds: number }
+  | { readonly kind: 'source-uninspectable' }
+  | { readonly kind: 'inspection-failed' }
   | { readonly kind: 'not-modified'; readonly rendition: Rendition }
   | {
       readonly kind: 'rendition';
@@ -74,6 +110,35 @@ export type RenditionOutcome =
         readonly close: () => Effect.Effect<void>;
       };
     };
+export interface RenditionResizeJob {
+  readonly assetId: string;
+  readonly sourceId: string;
+  readonly sourceFacts: SourceFacts;
+  readonly format: 'jpg' | 'png' | 'webp';
+  readonly width: number;
+  readonly height: number;
+  readonly depthBits: 8 | 16;
+  readonly maxOutputBytes: number;
+  readonly readLifetimeMs: number;
+}
+export type RenditionProcessingResult =
+  | {
+      readonly kind: 'processed';
+      readonly facts: RenditionProcessingFacts;
+      readonly bytes: AsyncIterable<Uint8Array>;
+      readonly close: () => Effect.Effect<void>;
+      readonly closed: Effect.Effect<void>;
+    }
+  | { readonly kind: 'output-limit-exceeded' };
+export interface RenditionProcessorPort {
+  readonly resize: (
+    job: RenditionResizeJob
+  ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
+}
+export class RenditionProcessor extends Context.Service<
+  RenditionProcessor,
+  RenditionProcessorPort
+>()('asset/sources/RenditionProcessor') {}
 export type SourceOperation = 'add' | 'replace-one' | 'replace-set';
 export interface CandidateIntent {
   readonly operation: SourceOperation;
@@ -121,6 +186,8 @@ export interface SourceState {
   candidatePage?: { readonly nextCursor?: string; readonly valid: boolean };
   /** Includes expired records until their durable status becomes terminal. */
   nonterminalCandidateCount: number;
+  /** Read-only supplementary inspection snapshot hydrated when `includeInspections` is set. */
+  inspections?: Readonly<Record<string, SourceInspection>>;
 }
 export interface SourceConfirmation {
   readonly context: CommandContext;
@@ -184,6 +251,7 @@ export interface SourceStorePort {
       readonly pendingAfter?: string;
       readonly pendingLimit?: number;
       readonly cursor?: string;
+      readonly includeInspections?: boolean;
     }
   ) => Effect.Effect<A, SourceFailure>;
   readonly releaseRead: (readId: string) => Effect.Effect<void, SourceFailure>;

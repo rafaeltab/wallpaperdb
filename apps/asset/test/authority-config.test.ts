@@ -45,6 +45,47 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     for (const inspection of [{ timeoutMs: 999 }, { timeoutMs: 600001 }, {}])
       expect(() => parseAuthority({ ...raw, inspection })).toThrow();
   });
+  it('defaults the configurable 64 MiB generated output cap and measured rendition limits', () => {
+    const raw = authorityFixture();
+    const defaults = parseAuthority(raw).renditionProcessing;
+    expect(defaults.maxOutputBytes).toBe(64 * 1024 * 1024);
+    expect(defaults.timeoutMs).toBeGreaterThanOrEqual(1000);
+    expect(defaults.maxWidth).toBeGreaterThanOrEqual(1);
+    expect(defaults.maxHeight).toBeGreaterThanOrEqual(1);
+    expect(defaults.maxPixels).toBeGreaterThanOrEqual(1);
+    expect(
+      parseAuthority({
+        ...raw,
+        renditionProcessing: {
+          maxOutputBytes: 1024 * 1024,
+          timeoutMs: 15000,
+          maxWidth: 4096,
+          maxHeight: 4096,
+          maxPixels: 16777216,
+        },
+      }).renditionProcessing
+    ).toEqual({
+      maxOutputBytes: 1024 * 1024,
+      timeoutMs: 15000,
+      maxWidth: 4096,
+      maxHeight: 4096,
+      maxPixels: 16777216,
+    });
+    for (const renditionProcessing of [
+      { maxOutputBytes: 0 },
+      { maxOutputBytes: 268435457 },
+      { timeoutMs: 999 },
+      { timeoutMs: 600001 },
+      { maxWidth: 0 },
+      { maxWidth: 20001 },
+      { maxHeight: 0 },
+      { maxHeight: 20001 },
+      { maxPixels: 0 },
+      { maxPixels: 100000001 },
+      { extra: true },
+    ])
+      expect(() => parseAuthority({ ...raw, renditionProcessing })).toThrow();
+  });
   it('computes order-independent non-secret configuration identity and rejects unsafe routing', () => {
     const raw = authorityFixture();
     const parsed = parseAuthority(raw);

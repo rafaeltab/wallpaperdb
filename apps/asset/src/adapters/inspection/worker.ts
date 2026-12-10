@@ -66,9 +66,16 @@ export function inspectionWorkerLayer(options: Options) {
         const { alerts, unroutable } = yield* store.pendingAlerts([...connections.keys()]);
         // Unroutable quarantines stay durable and unhealthy without holding back others.
         if (unroutable > 0)
-          yield* Effect.logError('Quarantined inspections have no configured application', {
-            unroutable,
-          });
+          yield* Effect.logError(
+            'Quarantined inspections have no configured application',
+            { unroutable },
+            Cause.fail(
+              new InspectionFailure({
+                operation: 'notify-quarantine',
+                cause: 'unconfigured-application',
+              })
+            )
+          );
         for (const alert of alerts) {
           const connection = connections.get(alert.applicationId);
           if (!connection) continue;
@@ -112,9 +119,11 @@ export function inspectionWorkerLayer(options: Options) {
             return progress.completed + progress.failed;
           }).pipe(
             Effect.catch((error) =>
-              Effect.logError('Inspection remains durable while a dependency is unavailable', {
-                operation: error.operation,
-              }).pipe(Effect.andThen(Ref.set(healthy, false)), Effect.as(0))
+              Effect.logError(
+                'Inspection remains durable while a dependency is unavailable',
+                { operation: error.operation },
+                Cause.fail(error)
+              ).pipe(Effect.andThen(Ref.set(healthy, false)), Effect.as(0))
             )
           );
           // Continue immediately while work remains; otherwise poll.

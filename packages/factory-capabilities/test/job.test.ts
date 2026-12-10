@@ -1191,6 +1191,7 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as co
     let loseClaim = true;
     let eligibility: typeof state | 'ci-pending' = 'eligible';
     let projectStatus = 'Planned';
+    let inspections = 0;
     const launches: Intent[] = [];
     const interrupts: Intent[] = [];
     const dependencies = Layer.mergeAll(
@@ -1217,19 +1218,20 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as co
           Effect.gen(function* () {
             expect(number).toBe(command.issue);
             expect(comparison).toMatchObject({ explicit: true, base, prBase });
+            inspections++;
             if (eligibility === 'claimed') yield* store.claimLaunch();
+            const qualifying = eligibility === 'eligible' || eligibility === 'unplanned';
             return {
               open: eligibility !== 'unauthorized',
               author: 'rafaeltab',
               labels: ['ready-for-agent'],
-              projectStatus: eligibility === 'unplanned' ? 'In Progress' : projectStatus,
+              projectStatus,
               blockers: [],
-              blockersReady: eligibility === 'eligible' || eligibility === 'unplanned',
+              blockersReady: qualifying,
               url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-              prerequisite:
-                eligibility === 'eligible' || eligibility === 'unplanned'
-                  ? { base, prBase, pullRequest: 42, evidence: '[]' }
-                  : undefined,
+              prerequisite: qualifying
+                ? { base, prBase, pullRequest: 42, evidence: '[]' }
+                : undefined,
             };
           }),
       }),
@@ -1267,6 +1269,7 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as co
     expect(retained).toMatchObject({ actionId: 'first' });
     loseClaim = false;
     eligibility = state;
+    if (state === 'unplanned') projectStatus = 'In Progress';
     if (state === 'claimed') {
       await expect(start()).resolves.toEqual({ kind: 'occupied' });
       expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
@@ -1282,6 +1285,7 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as co
       });
       expect(await Effect.runPromise(store.launchClaim())).toBe('rejected');
       eligibility = 'eligible';
+      projectStatus = 'Planned';
       expect(await start()).toEqual(rejected);
       expect(launches).toHaveLength(0);
       return;
@@ -1305,7 +1309,9 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as co
     await expect(start()).resolves.toEqual({ kind: 'occupied' });
     expect(launches).toEqual([retained]);
     projectStatus = 'In Progress';
+    const inspectedBeforeStatusChange = inspections;
     await expect(start()).resolves.toEqual({ kind: 'occupied' });
+    expect(inspections).toBe(inspectedBeforeStatusChange);
     expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
     expect(await Effect.runPromise(store.readControl())).toMatchObject({ cancelled: false });
     expect(launches).toEqual([retained]);

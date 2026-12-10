@@ -297,6 +297,9 @@ test(
 			"packages/biome-test-rules/test-correctness.json",
 			"packages/biome-test-rules/src/correctness.ts",
 			"packages/biome-test-rules/src/no-type-assertion.ts",
+			"packages/biome-test-rules/src/backend-effect-scope.ts",
+			"packages/biome-test-rules/src/no-effect-runtime-execution.ts",
+			"packages/biome-test-rules/src/require-effect-log-error-cause.ts",
 		]) {
 			expect(
 				Object.hasOwn(task.inputs, input),
@@ -315,6 +318,9 @@ test.each([
 	["config", "packages/config"],
 	["connections", "packages/connections"],
 	["factory-adapter-github", "packages/factory-adapter-github"],
+	["factory-adapter-store", "packages/factory-adapter-store"],
+	["factory-adapter-t3", "packages/factory-adapter-t3"],
+	["factory-capabilities", "packages/factory-capabilities"],
 	["factory-platform", "packages/factory-platform"],
 	["factory-test-fixtures", "packages/factory-test-fixtures"],
 	["react-muuri", "packages/react-muuri"],
@@ -331,6 +337,9 @@ test.each([
 			`${prefix}/biome-test-rules/test-correctness.json`,
 			`${prefix}/biome-test-rules/src/correctness.ts`,
 			`${prefix}/biome-test-rules/src/no-type-assertion.ts`,
+			`${prefix}/biome-test-rules/src/backend-effect-scope.ts`,
+			`${prefix}/biome-test-rules/src/no-effect-runtime-execution.ts`,
+			`${prefix}/biome-test-rules/src/require-effect-log-error-cause.ts`,
 			"biome.json",
 		]) {
 			expect(

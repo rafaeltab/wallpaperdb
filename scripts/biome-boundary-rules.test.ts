@@ -119,6 +119,11 @@ const workspaceConfigs = [
 	"packages/connections/biome.json",
 	"packages/crap-typescript-core/biome.json",
 	"packages/factory-adapter-github/biome.json",
+	"packages/factory-adapter-store/biome.json",
+	"packages/factory-adapter-t3/biome.json",
+	"packages/factory-capabilities/biome.json",
+	"packages/factory-http-contract/biome.json",
+	"packages/factory-platform/biome.json",
 	"packages/factory-frontend/biome.json",
 	"packages/factory-test-fixtures/biome.json",
 	"packages/istanbul-lib-coverage/biome.json",
@@ -675,63 +680,76 @@ describe(
 
 describe(
 	"backend Effect runtime execution boundary rule",
-	functionalDetailTests,
+	serviceCompositionTests,
 	() => {
+		const runtimeErrors = (diagnostics: BiomeDiagnostic[]) =>
+			diagnostics.filter(
+				(diagnostic) =>
+					diagnostic.category === "plugin" &&
+					diagnostic.message.startsWith("noEffectRuntimeExecution:"),
+			);
+		const runPromise =
+			"export function run(Effect: { runPromise: (x: unknown) => unknown }, eff: unknown) { return Effect.runPromise(eff); }\n";
+
 		test.each([
 			[
 				"Effect.runPromise in backend capability",
 				"apps/asset",
-				"apps/asset/src/capabilities/example/handler.ts",
-				"export function run(Effect: { runPromise: (x: unknown) => unknown }, eff: unknown) { return Effect.runPromise(eff); }\n",
+				"src/capabilities/example/handler.ts",
+				runPromise,
 				"Effect.runPromise",
 				{ line: 1, column: 93 },
 			],
 			[
 				"Effect.runSync in backend driven adapter",
 				"apps/asset",
-				"apps/asset/src/adapters/example/store.ts",
+				"src/adapters/example/store.ts",
 				"export function run(Effect: { runSync: (x: unknown) => unknown }, eff: unknown) { return Effect.runSync(eff); }\n",
 				"Effect.runSync",
 				{ line: 1, column: 90 },
 			],
 			[
-				"Effect.runPromiseWith in backend driven adapter",
-				"apps/factory",
-				"apps/factory/src/adapters/github/example.ts",
+				"Effect.runPromise in Factory capabilities package",
+				"packages/factory-capabilities",
+				"src/capabilities/job/example.ts",
+				runPromise,
+				"Effect.runPromise",
+				{ line: 1, column: 93 },
+			],
+			[
+				"Effect.runPromiseWith in Factory GitHub driven adapter package",
+				"packages/factory-adapter-github",
+				"src/example.ts",
 				"export function run(Effect: { runPromiseWith: (ctx: unknown) => (x: unknown) => unknown }, ctx: unknown, eff: unknown) { return Effect.runPromiseWith(ctx)(eff); }\n",
 				"Effect.runPromiseWith",
 				{ line: 1, column: 129 },
 			],
 			[
-				"Effect.runPromise value reference in driven adapter",
-				"apps/factory",
-				"apps/factory/src/adapters/t3/example.ts",
+				"Effect.runPromise value reference in Factory T3 driven adapter package",
+				"packages/factory-adapter-t3",
+				"src/example.ts",
 				"export function choose(Effect: { runPromise: (x: unknown) => unknown }, custom?: (x: unknown) => unknown) { return custom ?? Effect.runPromise; }\n",
 				"Effect.runPromise",
 				{ line: 1, column: 126 },
 			],
 		] as const)(
 			"rejects %s with actionable diagnostic and location",
-			(_, workspaceDir, filePath, source, expectedCall, start) => {
-				const json = lintFixture(workspaceDir, filePath, source, "json");
+			(_, workspaceDir, relativePath, source, expectedCall, start) => {
+				const json = lintFixture({ workspaceDir, relativePath, source });
 				expect(json.status).toBe(1);
 				expect(json.checked).toBe(1);
 				expect(json.skipped).toBe(0);
-				const match = json.diagnostics.find(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("noEffectRuntimeExecution:"),
-				);
+				const [match] = runtimeErrors(json.diagnostics);
 				expect(match).toBeDefined();
 				expect(match?.location?.path).toBe(json.target);
 				expect(match?.location?.start).toEqual(start);
 
-				const terminal = lintFixture(
+				const terminal = lintFixture({
 					workspaceDir,
-					filePath,
+					relativePath,
 					source,
-					"terminal",
-				);
+					reporter: "terminal",
+				});
 				expect(terminal.status).toBe(1);
 				expect(terminal.output).toContain(
 					`${terminal.target}:${start.line}:${start.column}`,
@@ -773,19 +791,13 @@ describe(
 				"export const run = (Effect: { runPromise: (x: unknown) => unknown }, x: unknown) => Effect['runPromise'](x);\n",
 			],
 		] as const)("rejects sibling runner %s in capability code", (_, source) => {
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/src/capabilities/example/handler.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/capabilities/example/handler.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(1);
-			expect(
-				result.diagnostics.filter(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("noEffectRuntimeExecution:"),
-				),
-			).toHaveLength(1);
+			expect(runtimeErrors(result.diagnostics)).toHaveLength(1);
 		});
 
 		test("accepts Effect composition and scoped FiberSet helpers in capabilities and driven adapters", () => {
@@ -796,87 +808,90 @@ describe(
 				"}",
 				"",
 			].join("\n");
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/src/adapters/example/store.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/adapters/example/store.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(0);
 			expect(result.checked).toBe(1);
 			expect(result.diagnostics).toStrictEqual([]);
 		});
 
 		test.each([
-			[
-				"HTTP driving adapter",
-				"apps/gateway",
-				"apps/gateway/src/http/example.ts",
-			],
-			[
-				"GraphQL driving adapter",
-				"apps/gateway",
-				"apps/gateway/src/graphql/example.ts",
-			],
+			["HTTP driving adapter", "apps/gateway", "src/http/example.ts"],
+			["GraphQL driving adapter", "apps/gateway", "src/graphql/example.ts"],
 			[
 				"composition root directory",
 				"apps/factory",
-				"apps/factory/src/composition/example.ts",
+				"src/composition/example.ts",
+			],
+			["bootstrap composition root", "apps/asset", "src/bootstrap.ts"],
+			["factory executable entry point", "apps/factory", "src/main.ts"],
+			["config loader", "apps/gateway", "src/config.ts"],
+			[
+				"Factory platform package outside capabilities and adapters",
+				"packages/factory-platform",
+				"src/example.ts",
 			],
 			[
-				"bootstrap composition root",
-				"apps/asset",
-				"apps/asset/src/bootstrap.ts",
+				"Factory HTTP contract package",
+				"packages/factory-http-contract",
+				"src/example.ts",
 			],
-			["executable entry point", "apps/asset", "apps/asset/src/index.mts"],
 			[
-				"factory executable entry point",
-				"apps/factory",
-				"apps/factory/src/main.ts",
+				"Factory test fixtures package",
+				"packages/factory-test-fixtures",
+				"src/example.ts",
 			],
-			["config loader", "apps/gateway", "apps/gateway/src/config.ts"],
+			[
+				"shared library package",
+				"packages/connections",
+				"src/adapters/example.ts",
+			],
 			[
 				"frontend apps/web workspace",
 				"apps/web",
-				"apps/web/src/capabilities/example.ts",
+				"src/capabilities/example.ts",
 			],
 			[
 				"frontend apps/web-e2e workspace",
 				"apps/web-e2e",
-				"apps/web-e2e/src/adapters/example.ts",
+				"src/adapters/example.ts",
 			],
 			[
-				"factory frontend workspace",
-				"apps/factory",
-				"apps/factory/frontend/src/adapters/example.ts",
+				"Factory frontend package",
+				"packages/factory-frontend",
+				"src/adapters/example.ts",
 			],
-			["repository script", "scripts", "scripts/adapters/example.ts"],
-			["app script", "apps/asset", "apps/asset/scripts/adapters/example.ts"],
-			["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
+			["repository script", "scripts", "adapters/example.ts"],
+			["unit test file", "apps/asset", "test/example.test.ts"],
+			[
+				"Factory driven adapter package test fixture",
+				"packages/factory-adapter-github",
+				"test/fixtures/example.ts",
+			],
 			[
 				"colocated adapter test file",
 				"apps/gateway",
-				"apps/gateway/src/adapters/opensearch/example.test.ts",
+				"src/adapters/opensearch/example.test.ts",
 			],
 			[
 				"colocated capability spec file",
 				"apps/asset",
-				"apps/asset/src/capabilities/example/handler.spec.ts",
+				"src/capabilities/example/handler.spec.ts",
 			],
 		] as const)(
 			"allows Effect.runPromise in permitted scope: %s",
-			(_, workspaceDir, filePath) => {
-				const source =
-					"export function run(Effect: { runPromise: (x: unknown) => unknown }, eff: unknown) { return Effect.runPromise(eff); }\n";
-				const result = lintFixture(workspaceDir, filePath, source);
+			(_, workspaceDir, relativePath) => {
+				const result = lintFixture({
+					workspaceDir,
+					relativePath,
+					source: runPromise,
+				});
 				expect(result.status).toBe(0);
 				expect(result.checked).toBe(1);
-				expect(
-					result.diagnostics.filter(
-						(diagnostic) =>
-							diagnostic.category === "plugin" &&
-							diagnostic.message.startsWith("noEffectRuntimeExecution:"),
-					),
-				).toStrictEqual([]);
+				expect(runtimeErrors(result.diagnostics)).toStrictEqual([]);
 			},
 		);
 	},
@@ -884,52 +899,71 @@ describe(
 
 describe(
 	"backend Effect.logError cause context boundary rule",
-	functionalDetailTests,
+	serviceCompositionTests,
 	() => {
+		const causeErrors = (diagnostics: BiomeDiagnostic[]) =>
+			diagnostics.filter(
+				(diagnostic) =>
+					diagnostic.category === "plugin" &&
+					diagnostic.message.startsWith("requireEffectLogErrorCause:"),
+			);
+		const bareMessage =
+			"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Provider unavailable'); }\n";
+
 		test.each([
 			[
 				"bare string in driven adapter",
 				"apps/asset",
-				"apps/asset/src/adapters/authors/example.ts",
-				"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Provider unavailable'); }\n",
+				"src/adapters/authors/example.ts",
+				bareMessage,
 				{ line: 1, column: 82 },
 			],
 			[
 				"object payload omitting cause in capability",
 				"apps/asset",
-				"apps/asset/src/capabilities/sources/example.ts",
+				"src/capabilities/sources/example.ts",
 				"export function log(Effect: { logError: (...a: unknown[]) => unknown }, op: string) { return Effect.logError('Failed', { operation: op }); }\n",
 				{ line: 1, column: 94 },
 			],
 			[
 				"piped annotateLogs omitting cause in composition root",
 				"apps/gateway",
-				"apps/gateway/src/bootstrap.ts",
+				"src/bootstrap.ts",
 				"export function log(Effect: { logError: (...a: unknown[]) => { pipe: (...ops: unknown[]) => unknown }; annotateLogs: (x: unknown) => unknown }, op: string) { return Effect.logError('Startup failed').pipe(Effect.annotateLogs({ operation: op })); }\n",
 				{ line: 1, column: 166 },
 			],
+			[
+				"bare string in Factory store driven adapter package",
+				"packages/factory-adapter-store",
+				"src/example.ts",
+				bareMessage,
+				{ line: 1, column: 82 },
+			],
+			[
+				"bare string in Factory platform package",
+				"packages/factory-platform",
+				"src/example.ts",
+				bareMessage,
+				{ line: 1, column: 82 },
+			],
 		] as const)(
 			"rejects %s with actionable diagnostic and location",
-			(_, workspaceDir, filePath, source, start) => {
-				const json = lintFixture(workspaceDir, filePath, source, "json");
+			(_, workspaceDir, relativePath, source, start) => {
+				const json = lintFixture({ workspaceDir, relativePath, source });
 				expect(json.status).toBe(1);
 				expect(json.checked).toBe(1);
 				expect(json.skipped).toBe(0);
-				const match = json.diagnostics.find(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("requireEffectLogErrorCause:"),
-				);
+				const [match] = causeErrors(json.diagnostics);
 				expect(match).toBeDefined();
 				expect(match?.location?.path).toBe(json.target);
 				expect(match?.location?.start).toEqual(start);
 
-				const terminal = lintFixture(
+				const terminal = lintFixture({
 					workspaceDir,
-					filePath,
+					relativePath,
 					source,
-					"terminal",
-				);
+					reporter: "terminal",
+				});
 				expect(terminal.status).toBe(1);
 				expect(terminal.output).toContain(
 					`${terminal.target}:${start.line}:${start.column}`,
@@ -965,19 +999,13 @@ describe(
 				"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Failed', { cause: '' }); }\n",
 			],
 		] as const)("rejects %s in backend code", (_, source) => {
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/src/adapters/example/store.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/adapters/example/store.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(1);
-			expect(
-				result.diagnostics.filter(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("requireEffectLogErrorCause:"),
-				),
-			).toHaveLength(1);
+			expect(causeErrors(result.diagnostics)).toHaveLength(1);
 		});
 
 		test("accepts Effect.logError with direct cause, structured payload, point-free reference, and annotateLogs cause", () => {
@@ -1002,52 +1030,53 @@ describe(
 				"}",
 				"",
 			].join("\n");
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/src/adapters/example/store.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/adapters/example/store.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(0);
 			expect(result.checked).toBe(1);
 			expect(result.diagnostics).toStrictEqual([]);
 		});
 
 		test.each([
-			["frontend apps/web workspace", "apps/web", "apps/web/src/lib/logger.ts"],
+			["frontend apps/web workspace", "apps/web", "src/lib/logger.ts"],
 			[
 				"frontend apps/web-e2e workspace",
 				"apps/web-e2e",
-				"apps/web-e2e/src/verify-environment.ts",
+				"src/verify-environment.ts",
+			],
+			["Factory frontend package", "packages/factory-frontend", "src/App.tsx"],
+			[
+				"Factory HTTP contract package",
+				"packages/factory-http-contract",
+				"src/example.ts",
 			],
 			[
-				"factory frontend workspace",
-				"apps/factory",
-				"apps/factory/frontend/src/App.tsx",
+				"Factory test fixtures package",
+				"packages/factory-test-fixtures",
+				"src/example.ts",
 			],
-			["shared package", "packages/core", "packages/core/src/example.ts"],
-			["repository script", "scripts", "scripts/example.ts"],
-			["app script", "apps/asset", "apps/asset/scripts/example.ts"],
-			["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
+			["shared library package", "packages/connections", "src/example.ts"],
+			["repository script", "scripts", "example.ts"],
+			["unit test file", "apps/asset", "test/example.test.ts"],
 			[
 				"colocated spec file",
 				"apps/asset",
-				"apps/asset/src/capabilities/example/handler.spec.ts",
+				"src/capabilities/example/handler.spec.ts",
 			],
 		] as const)(
 			"does not enforce requireEffectLogErrorCause outside backend scope: %s",
-			(_, workspaceDir, filePath) => {
-				const source =
-					"export function log(Effect: { logError: (m: string) => unknown }) { return Effect.logError('Plain message'); }\n";
-				const result = lintFixture(workspaceDir, filePath, source);
+			(_, workspaceDir, relativePath) => {
+				const result = lintFixture({
+					workspaceDir,
+					relativePath,
+					source: bareMessage,
+				});
 				expect(result.status).toBe(0);
 				expect(result.checked).toBe(1);
-				expect(
-					result.diagnostics.filter(
-						(diagnostic) =>
-							diagnostic.category === "plugin" &&
-							diagnostic.message.startsWith("requireEffectLogErrorCause:"),
-					),
-				).toStrictEqual([]);
+				expect(causeErrors(result.diagnostics)).toStrictEqual([]);
 			},
 		);
 	},

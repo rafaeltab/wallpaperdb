@@ -553,7 +553,7 @@ it(
         'Concurrency limits how much Factory runs at once, not how much you may propose.'
       );
       expect(explicitPrompt).toContain(
-        'capacity.occupied counts the work holding a slot now: admitted implementation jobs that are not parked or finished, including review, publication and CI waits; conflict resolutions holding a slot; and running CI repairs. Managed rebases and queued actions hold no slot.'
+        'capacity.occupied counts the work holding a slot now: reserved or admitted implementation jobs until they are ready, landed or cancelled, including review, publication and CI waits, except parked jobs that are not resuming and CI waits whose exact PR head has a queued or running CI repair; conflict resolutions holding a slot; and CI repairs holding a slot, including a stopped repair whose slot release is unconfirmed. Managed rebases and queued actions hold no slot.'
       );
       expect(explicitPrompt).toContain(
         'Proposing modestly more implementations than the free slots is fine because Factory queues the excess and starts it in plan order as slots free. Do not propose wildly more than the limit, such as 50 with a limit of 5.'

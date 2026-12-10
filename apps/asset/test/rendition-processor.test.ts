@@ -1145,9 +1145,8 @@ async function encodedPixel(bytes: Buffer, x: number, y: number) {
 
 function expectNear(actual: readonly number[], expected: readonly number[], tolerance: number) {
   expect(actual).toHaveLength(expected.length);
-  expected.forEach((value, index) =>
-    expect(Math.abs((actual[index] ?? Number.NaN) - value)).toBeLessThanOrEqual(tolerance)
-  );
+  for (const [index, value] of expected.entries())
+    expect(Math.abs((actual[index] ?? Number.NaN) - value)).toBeLessThanOrEqual(tolerance);
 }
 
 describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
@@ -1337,25 +1336,19 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     async (bits) => {
       const { runtime } = await createRuntime();
       try {
-        const max = bits === 8 ? 255 : 65535;
         const below = bits === 8 ? 127 : 32767;
         const pixels = new Uint16Array(64 * 32 * 4);
         for (let i = 0; i < 64 * 32; i++)
           pixels.set([200 * 257, 100 * 257, 50 * 257, i % 64 < 32 ? below : below + 1], i * 4);
-        const source =
+        const eightBit = Buffer.from(
+          Array.from(pixels, (value, i) => (i % 4 === 3 ? value : value / 257))
+        );
+        const fixture =
           bits === 8
-            ? await sharp(
-                Buffer.from(Array.from(pixels, (value, i) => (i % 4 === 3 ? value : value / 257))),
-                { raw: { width: 64, height: 32, channels: 4 } }
-              )
-                .png()
-                .toBuffer()
-            : await sharp(wrapTiff16(64, 32, 4, pixels))
-                .toColourspace('rgb16')
-                .png()
-                .toBuffer();
+            ? sharp(eightBit, { raw: { width: 64, height: 32, channels: 4 } })
+            : sharp(wrapTiff16(64, 32, 4, pixels)).toColourspace('rgb16');
+        const source = await fixture.png().toBuffer();
         expect((await sharp(source).metadata()).depth).toBe(bits === 8 ? 'uchar' : 'ushort');
-        expect(max).toBeGreaterThan(below);
         const { facts, bytes } = await convert(
           runtime,
           await makeJob(

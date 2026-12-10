@@ -6,6 +6,7 @@
   "scripts": {
     "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
     "test:browser:install": "playwright install --with-deps chromium",
+    "test:browser:install:ci": "playwright install --only-shell chromium",
     "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
     "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
     "test:e2e": "node --experimental-strip-types ./src/verify-environment.ts && playwright test --config playwright.config.ts --grep @boundary/e2e",

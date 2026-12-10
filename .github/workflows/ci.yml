@@ -71,11 +71,30 @@ jobs:
         if: env.USE_VERCEL_CACHE != 'true'
         run: echo '::warning::Vercel Remote Cache is unavailable for this run; Turbo tasks have no shared cache.'
 
-      - name: Install Chromium and Firefox for browser adapter contracts
-        run: make run PACKAGE=factory SCRIPT=test:browser:install
-
       - name: Build, lint, and type-check
         run: make check
+
+      - name: Determine required Playwright browsers
+        id: playwright-browsers
+        run: |
+          if [[ "${USE_VERCEL_CACHE:-}" == "true" ]]; then
+            browsers=$(make --no-print-directory coverage TURBO_FLAGS='--dry=json' | node scripts/ci-playwright-browsers.ts) || browsers="chromium firefox"
+          else
+            browsers="chromium firefox"
+          fi
+          echo "browsers=$browsers" >> "$GITHUB_OUTPUT"
+          echo "Required Playwright browsers: ${browsers:-none (all browser tasks cached)}"
+
+      - name: Install Playwright browsers for browser tests
+        if: steps.playwright-browsers.outputs.browsers != ''
+        env:
+          PLAYWRIGHT_BROWSERS: ${{ steps.playwright-browsers.outputs.browsers }}
+        run: |
+          if [[ "$PLAYWRIGHT_BROWSERS" == "chromium" ]]; then
+            make run PACKAGE=factory SCRIPT=test:browser:install:ci:chromium
+          else
+            make run PACKAGE=factory SCRIPT=test:browser:install:ci
+          fi
 
       - name: Run unit and integration coverage
         run: make coverage

@@ -93,9 +93,9 @@ export async function t3Observations(config: {
   checkpoints: ObservationCheckpoints;
   credential: (replace?: boolean, signal?: AbortSignal) => Promise<Credential>;
   report: (error: unknown) => void;
-  run?: <A>(operation: Effect.Effect<A, unknown>) => Promise<A>;
+  run: <A>(operation: Effect.Effect<A, unknown>) => Promise<A>;
 }) {
-  const run = config.run ?? Effect.runPromise;
+  const { run } = config;
   // Archive merges cannot interleave with staged shell metadata or its checkpoint.
   const metadataChanges = Semaphore.makeUnsafe(1);
   const changeMetadata = (work: () => void | Promise<void>) =>

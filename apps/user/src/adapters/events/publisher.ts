@@ -68,8 +68,11 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
                 cause: new Error('Invalid recorded Profile event'),
               })
             ).pipe(
-              Effect.tapError(() =>
-                Effect.logError('Recorded Profile event is invalid', { 'event.id': eventId })
+              Effect.tapError((failure) =>
+                Effect.logError('Recorded Profile event is invalid', {
+                  'event.id': eventId,
+                  cause: failure.cause,
+                })
               )
             );
           const { stored } = decoded;

@@ -155,10 +155,11 @@ export const picturesLayer = (policy: PicturesPolicy) =>
                 })
               );
             }).pipe(
-              Effect.catchTag('PictureUnavailable', () =>
+              Effect.catchTag('PictureUnavailable', (error) =>
                 Effect.gen(function* () {
                   yield* Effect.logError('Initial picture import failed; will retry', {
                     profileId: id,
+                    cause: error.cause,
                   });
                   return true;
                 })
@@ -179,12 +180,13 @@ export const picturesLayer = (policy: PicturesPolicy) =>
                 if (isStopping()) break;
                 cursor = candidate;
                 const deleted = yield* deleteExpired(candidate, now).pipe(
-                  Effect.catchTag('PictureUnavailable', () =>
+                  Effect.catchTag('PictureUnavailable', (error) =>
                     Effect.gen(function* () {
                       result.failed++;
                       yield* Effect.logError('Profile picture cleanup failed; will retry', {
                         category: 'profile-picture-retention',
                         assetId: candidate.id,
+                        cause: error.cause,
                       });
                       return false;
                     })

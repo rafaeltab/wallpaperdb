@@ -7,7 +7,7 @@ import {
   type ObserveAdmission,
   Unavailable,
 } from '@wallpaperdb/factory-capabilities/job';
-import { contextualPromise, runInContext } from './context.js';
+import { normalizeUnavailable, operationPromise } from './settled-promise.js';
 import { command } from '@wallpaperdb/factory-platform';
 import {
   freshAdmissionCheck,
@@ -72,113 +72,131 @@ export function githubIssues(
   // The sync each issue's latest inspection decided on. The fresh check compares GitHub
   // against that same sync, so a sync landing in between cannot hide a changed blocker.
   const decided = new Map<number, SyncedEvidence>();
+  const inspectStep = <A>(work: (signal: AbortSignal) => Promise<A>) =>
+    operationPromise('inspect-issue', work);
   const inspect = (number: number, candidate?: Parameters<Issues['inspect']>[1]) =>
-    contextualPromise({
-      try: async (signal) => {
-        const synced = await syncedEvidence(candidate, signal);
-        if (synced) decided.set(number, synced);
-        if (candidate?.includeCodeFromIssues === undefined)
-          return await inspectIssue(number, signal, candidate, synced);
-        const included = candidate.includeCodeFromIssues;
-        if (
-          included.length > 100 ||
-          included.includes(number) ||
-          new Set(included).size !== included.length ||
-          included.some((item) => !Number.isSafeInteger(item) || item < 1)
-        )
-          throw new Error('Invalid included issue identities');
-        let base = candidate.selectionBase;
-        if (!base) {
-          // Fetch failure is authoritative. Never substitute a stale tracking ref or configured pin.
+    Effect.gen(function* () {
+      const synced = yield* syncedEvidence(candidate);
+      if (synced) decided.set(number, synced);
+      if (candidate?.includeCodeFromIssues === undefined)
+        return yield* inspectIssue(number, candidate, synced);
+      const included = candidate.includeCodeFromIssues;
+      if (
+        included.length > 100 ||
+        included.includes(number) ||
+        new Set(included).size !== included.length ||
+        included.some((item) => !Number.isSafeInteger(item) || item < 1)
+      )
+        return yield* Effect.fail(
+          new Unavailable({
+            operation: 'inspect-issue',
+            cause: new Error('Invalid included issue identities'),
+          })
+        );
+      let base = candidate.selectionBase;
+      if (!base) {
+        // Fetch failure is authoritative. Never substitute a stale tracking ref or configured pin.
+        base = yield* inspectStep(async (signal) => {
           const observed = await command(
             'git',
             ['ls-remote', '--exit-code', 'origin', 'refs/heads/main'],
             config.project,
             signal
           );
-          base = z
+          const resolved = z
             .string()
             .regex(/^[a-f0-9]{40}$/)
             .parse(observed.trim().split(/\s+/)[0]);
           await command(
             'git',
-            ['fetch', '--no-write-fetch-head', 'origin', base],
+            ['fetch', '--no-write-fetch-head', 'origin', resolved],
             config.project,
             signal
           );
-        }
-        const selected = githubIssues(
-          {
-            ...config,
-            base,
-            prBase: 'main',
-            selection: { included, explicit: candidate.explicit },
-            synced: synced ? () => Effect.succeed(synced) : undefined,
-          },
-          gh
-        );
-        const comparison = selectionComparison(candidate);
-        return {
-          ...(await runInContext(selected.inspect(number, comparison), signal)),
-          selectionBase: base,
-        };
-      },
-      catch: (cause) => new Unavailable({ operation: 'inspect-issue', cause }),
+          return resolved;
+        });
+      }
+      const selected = githubIssues(
+        {
+          ...config,
+          base,
+          prBase: 'main',
+          selection: { included, explicit: candidate.explicit },
+          synced: synced ? () => Effect.succeed(synced) : undefined,
+        },
+        gh
+      );
+      const comparison = selectionComparison(candidate);
+      return {
+        ...(yield* selected.inspect(number, comparison)),
+        selectionBase: base,
+      };
     }).pipe(
+      normalizeUnavailable('inspect-issue'),
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.inspect')
     );
   // Admitted work keeps reading GitHub directly; everything else decides from the sync.
-  async function syncedEvidence(
-    candidate: Parameters<Issues['inspect']>[1],
-    signal: AbortSignal
-  ): Promise<SyncedEvidence | undefined> {
-    if (!config.synced || candidate?.continuation) return undefined;
-    const synced = await runInContext(config.synced(), signal);
-    if (!synced) throw new Error('No complete sync is available');
-    return synced;
+  function syncedEvidence(
+    candidate: Parameters<Issues['inspect']>[1]
+  ): Effect.Effect<SyncedEvidence | undefined, Unavailable> {
+    if (!config.synced || candidate?.continuation) return Effect.succeed(undefined);
+    const readSynced = config.synced;
+    return Effect.flatMap(readSynced(), (synced) =>
+      synced
+        ? Effect.succeed(synced)
+        : Effect.fail(
+            new Unavailable({
+              operation: 'inspect-issue',
+              cause: new Error('No complete sync is available'),
+            })
+          )
+    );
   }
-  type Readiness = Awaited<ReturnType<typeof prerequisiteReadiness>>;
+  type Readiness = Effect.Success<ReturnType<typeof prerequisiteReadiness>>;
   type InspectionReadiness = Pick<
     Effect.Success<ReturnType<Issues['inspect']>>,
     'blockersReady' | 'prerequisite' | 'blockedReason' | 'comparisonInvalid'
   >;
-  async function publishedAssertions(
+  function publishedAssertions(
     numbers: readonly number[],
-    signal: AbortSignal,
     synced: SyncedEvidence | undefined
-  ) {
+  ): Effect.Effect<readonly VerifiedPrerequisite[], Unavailable> {
     const selected = config.selection?.explicit ? numbers : undefined;
     // Only the factory's own record can satisfy an open prerequisite of new work.
     if (synced)
-      return synced.published.filter((item) => !selected || selected.includes(item.issue));
-    const dynamic = config.readyPrerequisites
-      ? await runInContext(config.readyPrerequisites(selected), signal)
-      : [];
-    return [...dynamic, ...config.prerequisites];
+      return Effect.succeed(
+        synced.published.filter((item) => !selected || selected.includes(item.issue))
+      );
+    if (!config.readyPrerequisites) return Effect.succeed([...config.prerequisites]);
+    return Effect.map(config.readyPrerequisites(selected), (dynamic) => [
+      ...dynamic,
+      ...config.prerequisites,
+    ]);
   }
-  async function verifiedReadiness(
+  function verifiedReadiness(
     numbers: readonly number[],
-    signal: AbortSignal,
     candidate?: Parameters<Issues['inspect']>[1],
     synced?: SyncedEvidence
-  ) {
-    const { divergent, ...readiness } = await prerequisiteReadiness(
-      {
-        ...config,
-        fetchIncludedCode: config.selection !== undefined,
-        prerequisites: await publishedAssertions(numbers, signal, synced),
-        syncedEvidence: synced,
-      },
-      numbers,
-      gh,
-      signal,
-      candidate?.base ? { base: candidate.base, prBase: candidate.prBase } : undefined
-    );
-    // An explicit proposal cannot become executable again without new rebase actions.
-    return divergent && config.selection?.explicit
-      ? { ...readiness, comparisonInvalid: true as const }
-      : readiness;
+  ): Effect.Effect<InspectionReadiness, Unavailable> {
+    return Effect.gen(function* () {
+      const prerequisites = yield* publishedAssertions(numbers, synced);
+      const { divergent, ...readiness } = yield* prerequisiteReadiness(
+        {
+          ...config,
+          fetchIncludedCode: config.selection !== undefined,
+          prerequisites,
+          syncedEvidence: synced,
+        },
+        numbers,
+        gh,
+        candidate?.base ? { base: candidate.base, prBase: candidate.prBase } : undefined
+      );
+      // An explicit proposal cannot become executable again without new rebase actions.
+      return divergent && config.selection?.explicit
+        ? { ...readiness, comparisonInvalid: true as const }
+        : readiness;
+    });
   }
   function omittedPrerequisiteBlock(comparisonInvalid: boolean): InspectionReadiness {
     return {
@@ -311,73 +329,79 @@ export function githubIssues(
     return observed.state === 'OPEN';
   }
   // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
-  async function omittedReadiness(
+  function omittedReadiness(
     omitted: readonly number[],
     explicit: boolean,
-    signal: AbortSignal,
     synced: SyncedEvidence | undefined
-  ): Promise<InspectionReadiness | undefined> {
-    for (const blocker of omitted)
-      if (await blockerOpen(blocker, signal, synced)) return omittedPrerequisiteBlock(explicit);
-    if (!omitted.length) return undefined;
-    const landing = await prerequisiteReadiness(
-      synced ? { ...config, prerequisites: [], syncedEvidence: synced } : config,
-      omitted,
-      gh,
-      signal,
-      { base: config.base, prBase: 'main' }
-    );
-    return omittedLandingBlock(landing);
+  ): Effect.Effect<InspectionReadiness | undefined, Unavailable> {
+    return Effect.gen(function* () {
+      for (const blocker of omitted) {
+        if (yield* inspectStep((signal) => blockerOpen(blocker, signal, synced)))
+          return omittedPrerequisiteBlock(explicit);
+      }
+      if (!omitted.length) return undefined;
+      const landing = yield* prerequisiteReadiness(
+        synced ? { ...config, prerequisites: [], syncedEvidence: synced } : config,
+        omitted,
+        gh,
+        { base: config.base, prBase: 'main' }
+      );
+      return omittedLandingBlock(landing);
+    });
   }
-  async function inspectIssue(
+  function inspectIssue(
     number: number,
-    signal: AbortSignal,
     candidate?: Parameters<Issues['inspect']>[1],
     synced?: SyncedEvidence
   ) {
-    if (!synced)
-      return inspectObserved(await readIssue(number, candidate, signal), signal, candidate);
-    const issue = syncedIssue(number, synced);
-    return issue ? inspectObserved(issue, signal, candidate, synced) : offProject(number);
+    return Effect.gen(function* () {
+      if (!synced) {
+        const observed = yield* inspectStep((signal) => readIssue(number, candidate, signal));
+        return yield* inspectObserved(observed, candidate);
+      }
+      const issue = syncedIssue(number, synced);
+      return issue ? yield* inspectObserved(issue, candidate, synced) : offProject(number);
+    });
   }
-  async function inspectObserved(
+  function inspectObserved(
     issue: InspectedIssue,
-    signal: AbortSignal,
     candidate?: Parameters<Issues['inspect']>[1],
     synced?: SyncedEvidence
   ) {
-    const selection = config.selection;
-    const included = selection ? selection.included : issue.blockers;
-    const readiness =
-      (selection
-        ? await omittedReadiness(
+    return Effect.gen(function* () {
+      const selection = config.selection;
+      const included = selection ? selection.included : issue.blockers;
+      const omitted = selection
+        ? yield* omittedReadiness(
             issue.blockers.filter((blocker) => !included.includes(blocker)),
             selection.explicit === true,
-            signal,
             synced
           )
-        : undefined) ??
-      withSelectedBaseFallback(await verifiedReadiness(included, signal, candidate, synced));
-    return { ...issue, ...readiness };
+        : undefined;
+      const readiness =
+        omitted ?? withSelectedBaseFallback(yield* verifiedReadiness(included, candidate, synced));
+      return { ...issue, ...readiness };
+    });
   }
   const checkAdmission: NonNullable<Issues['checkAdmission']> = (number) =>
-    contextualPromise({
-      try: async (signal) => {
-        // Without a sync to compare against, inspection itself reads current GitHub state.
-        if (!config.synced) return { kind: 'admitted' as const };
-        const synced = decided.get(number) ?? (await syncedEvidence(undefined, signal));
-        if (!synced) throw new Error('No complete sync is available');
-        decided.delete(number);
-        const fresh = await readFreshAdmission(
-          gh,
-          freshAdmissionScope(number, synced),
-          blockerNumbers,
-          signal
+    Effect.gen(function* () {
+      // Without a sync to compare against, inspection itself reads current GitHub state.
+      if (!config.synced) return { kind: 'admitted' as const };
+      const synced = decided.get(number) ?? (yield* syncedEvidence(undefined));
+      if (!synced)
+        return yield* Effect.fail(
+          new Unavailable({
+            operation: 'fresh-admission-check',
+            cause: new Error('No complete sync is available'),
+          })
         );
-        return freshAdmissionCheck(synced, fresh);
-      },
-      catch: (cause) => new Unavailable({ operation: 'fresh-admission-check', cause }),
+      decided.delete(number);
+      const fresh = yield* operationPromise('fresh-admission-check', (signal) =>
+        readFreshAdmission(gh, freshAdmissionScope(number, synced), blockerNumbers, signal)
+      );
+      return freshAdmissionCheck(synced, fresh);
     }).pipe(
+      normalizeUnavailable('fresh-admission-check'),
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.fresh-admission-check')
     );
@@ -387,38 +411,35 @@ export function githubIssues(
     );
   return {
     observeImplementationBase: (pr) =>
-      contextualPromise({
-        try: async (signal) => {
-          const observed = z
-            .object({
-              url: z.string().url(),
-              headRefName: z.string().min(1),
-              state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-              headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-            })
-            .parse(
-              await gh(
-                [
-                  'pr',
-                  'view',
-                  String(pr),
-                  '--repo',
-                  'rafaeltab/wallpaperdb',
-                  '--json',
-                  'url,state,headRefOid,headRefName',
-                ],
-                signal
-              )
-            );
-          if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
-            throw new Error('Mismatched implementation base PR');
-          return {
-            head: observed.headRefOid,
-            branch: observed.headRefName,
-            open: observed.state === 'OPEN',
-          };
-        },
-        catch: (cause) => new Unavailable({ operation: 'observe-implementation-base', cause }),
+      operationPromise('observe-implementation-base', async (signal) => {
+        const observed = z
+          .object({
+            url: z.string().url(),
+            headRefName: z.string().min(1),
+            state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+            headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+          })
+          .parse(
+            await gh(
+              [
+                'pr',
+                'view',
+                String(pr),
+                '--repo',
+                'rafaeltab/wallpaperdb',
+                '--json',
+                'url,state,headRefOid,headRefName',
+              ],
+              signal
+            )
+          );
+        if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+          throw new Error('Mismatched implementation base PR');
+        return {
+          head: observed.headRefOid,
+          branch: observed.headRefName,
+          open: observed.state === 'OPEN',
+        };
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.implementation-base')

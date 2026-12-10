@@ -1,3 +1,4 @@
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { WallpaperPublishedSchema } from '@wallpaperdb/events/schemas';
 import { randomUUID, createHash } from 'node:crypto';
 import { Context, Effect, Layer } from 'effect';
@@ -50,11 +51,13 @@ export function workflowPostgresLayer(options: Options) {
             statement_timeout: 5000,
             idle_in_transaction_session_timeout: 5000,
           });
-          p.on('error', (cause) => {
-            void Effect.runPromise(
-              Effect.logError('Wallpaper idle database connection failed', { cause })
-            );
-          });
+          p.on('error', (cause) =>
+            logs.getLogger('wallpaper.workflow').emit({
+              severityNumber: SeverityNumber.ERROR,
+              body: 'Wallpaper idle database connection failed',
+              attributes: { 'error.type': cause.name, 'error.message': cause.message },
+            })
+          );
           return p;
         }),
         (p) => Effect.promise(() => p.end())

@@ -402,12 +402,11 @@ export function t3Planner(config: {
       });
     }
   };
-  const resumePreparedAttempt = async (attempt: NonNullable<PlannerAttempt>) => {
+  const hasPreparedBoundRequest = async (attempt: NonNullable<PlannerAttempt>) => {
     const previous = await journal.read();
     // Acquisition already ended for this bound request, even if background
     // reconciliation must settle before we can observe its result.
-    if (previous?.run && previous.requestId === attempt.requestId && attempt.prepared)
-      await Effect.runPromise(attempt.prepared);
+    return Boolean(previous?.run && previous.requestId === attempt.requestId);
   };
   const preparePrompt = async (input: PlannerInput, requestId: string, revision: number) => {
     const prompt = plannerMessage(input, requestId);
@@ -486,17 +485,12 @@ export function t3Planner(config: {
       phase: 'running',
     });
   };
-  const launchPlanner = async (
+  const commitPlannerLaunch = async (
     input: PlannerInput,
     attempt: PlannerAttempt,
-    signal: AbortSignal
+    prepared: Awaited<ReturnType<typeof preparePlannerLaunch>>
   ) => {
-    const { requestId, revision, execution, launch } = await preparePlannerLaunch(
-      input,
-      attempt,
-      signal
-    );
-    if (attempt?.prepared) await Effect.runPromise(attempt.prepared);
+    const { requestId, revision, execution, launch } = prepared;
     const handedOffAt = Date.now();
     const intent = await journal.save({
       revision,
@@ -576,37 +570,68 @@ export function t3Planner(config: {
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.t3.planner.ownership')
       ),
-    propose: (input, attempt) =>
-      Effect.tryPromise({
-        try: async (signal) => {
-          if (busy) throw new Error('Planner request already in progress');
-          busy = true;
+    propose: (input, attempt) => {
+      const toUnavailable = (cause: unknown) =>
+        new Unavailable({
+          operation: cause instanceof ModelDeadline ? 'model-deadline' : 'planner-proposal',
+          cause,
+        });
+      const step = <A>(work: (signal: AbortSignal) => Promise<A>) =>
+        Effect.callback<A, Unavailable>((resume, signal) => {
+          let pending: Promise<A>;
           try {
-            if (attempt?.prepared) await resumePreparedAttempt(attempt);
-            await waitForReconciliation(signal);
-            const recovered = await recover(input, signal, attempt?.requestId);
-            if (recovered) return recovered;
-            if (
-              attempt?.automatic &&
-              config.automaticPolicy &&
-              !(await config.automaticPolicy.mayLaunch())
-            )
-              return { kind: 'paused' as const };
-            const bound = await launchPlanner(input, attempt, signal);
-            return await poll(bound, signal);
-          } finally {
-            busy = false;
+            pending = work(signal);
+          } catch (cause) {
+            resume(Effect.fail(toUnavailable(cause)));
+            return;
           }
-        },
-        catch: (cause) =>
-          new Unavailable({
-            operation: cause instanceof ModelDeadline ? 'model-deadline' : 'planner-proposal',
-            cause,
-          }),
+          const settled = pending.then(
+            (value) => resume(Effect.succeed(value)),
+            (cause) => resume(Effect.fail(toUnavailable(cause)))
+          );
+          // Cooperative abort: keep `busy` locked until in-flight journal/launch promises settle.
+          return Effect.promise(() => settled);
+        });
+      return Effect.gen(function* () {
+        if (busy)
+          return yield* Effect.fail(
+            new Unavailable({
+              operation: 'planner-proposal',
+              cause: new Error('Planner request already in progress'),
+            })
+          );
+        busy = true;
+        return yield* Effect.gen(function* () {
+          if (attempt?.prepared && (yield* step(() => hasPreparedBoundRequest(attempt))))
+            yield* attempt.prepared;
+          yield* step((signal) => waitForReconciliation(signal));
+          const recovered = yield* step((signal) => recover(input, signal, attempt?.requestId));
+          if (recovered) return recovered;
+          const automaticPolicy = config.automaticPolicy;
+          if (
+            attempt?.automatic &&
+            automaticPolicy &&
+            !(yield* step(() => automaticPolicy.mayLaunch()))
+          )
+            return { kind: 'paused' as const };
+          const preparedLaunch = yield* step((signal) =>
+            preparePlannerLaunch(input, attempt, signal)
+          );
+          if (attempt?.prepared) yield* attempt.prepared;
+          const bound = yield* step(() => commitPlannerLaunch(input, attempt, preparedLaunch));
+          return yield* step((signal) => poll(bound, signal));
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              busy = false;
+            })
+          )
+        );
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.t3.plan')
-      ),
+      );
+    },
   };
 }
 

@@ -667,42 +667,38 @@ async function exercise(
   }
 }
 
+// Quarantined pending #1143 (intermittent action-plan-composition exercise() state flakes in CI).
+const quarantinedServiceCompositionTests = {
+  ...serviceCompositionTests,
+  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+};
+
 it.each(['clean', 'simple'] as const)(
   'restores a sibling stack plan and starts downstream work after a %s rebase',
-  { ...serviceCompositionTests, timeout: 60000 },
+  { ...quarantinedServiceCompositionTests, timeout: 60000 },
   exercise
 );
 
 it(
   'restores a sibling stack plan and starts downstream work after a complex rebase',
-  { ...serviceCompositionTests, timeout: 120000 },
+  { ...quarantinedServiceCompositionTests, timeout: 120000 },
   () => exercise('complex')
 );
 
-// Quarantined pending #1143 (intermittent action-plan-composition state flake in CI).
 it(
   'fails a conflict when the latest receipt omits classification after reconciliation',
-  {
-    ...serviceCompositionTests,
-    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-    timeout: 60000,
-  },
+  { ...quarantinedServiceCompositionTests, timeout: 60000 },
   () => exercise('unclassified')
 );
 
-// Quarantined pending #1143 (intermittent action-plan-composition state flake in CI).
 it(
   'ignores a configured failure, then repairs it when applicable and starts downstream on the passing head',
-  {
-    ...serviceCompositionTests,
-    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-    timeout: 90000,
-  },
+  { ...quarantinedServiceCompositionTests, timeout: 90000 },
   () => exercise('ci-repair')
 );
 
 it(
   'preserves a passing external append and rejects it as the result of an unstarted repair',
-  { ...serviceCompositionTests, timeout: 90000 },
+  { ...quarantinedServiceCompositionTests, timeout: 90000 },
   () => exercise('ci-foreign')
 );

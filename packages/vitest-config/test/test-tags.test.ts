@@ -125,6 +125,16 @@ describe("glossary test tag policy", detail, () => {
 			["vitest", "run", "--tags-filter=boundary/unit && !status/quarantined"],
 			false,
 		],
+		[["vitest", "run", "--tags-filter=not status/quarantined"], false],
+		[
+			[
+				"vitest",
+				"run",
+				"--tags-filter=not status/quarantined || scope/journey",
+			],
+			false,
+		],
+		[["vitest", "run", "--tags-filter=!(status/quarantined)"], false],
 		[["vitest", "run", "--tags-filter=status/quarantined"], true],
 		[["vitest", "run", "--tags-filter", "status/quarantined"], true],
 		[

@@ -44,11 +44,13 @@ import {
 import {
   Unavailable,
   Issues,
+  type AdmissionCheck,
   type Intent,
   type Job,
   type Status,
 } from '../src/capabilities/job/index.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
+import { prerequisiteCiFailedAfterSync } from './fixtures/prerequisite-ci.js';
 import { capabilityTests } from './helpers/tags.js';
 const base = 'a'.repeat(40);
 const issue = (number: number): PlanningIssue => ({
@@ -263,7 +265,7 @@ function fixture(
   // Status observed by the admission-time reread, when it differs from the planning snapshot.
   let freshStatuses: Record<number, string | null> = {};
   // Outcome of the fresh admission check; an absent entry admits.
-  let admissionChecks: Record<number, string | 'unavailable'> = {};
+  let admissionChecks: Record<number, string | 'unavailable' | AdmissionCheck> = {};
   const admissionChecked: number[] = [];
   const source = {
     verify: () => Effect.sync(onVerify).pipe(Effect.as(undefined)),
@@ -375,6 +377,7 @@ function fixture(
             return Effect.fail(
               new Unavailable({ operation: 'controlled-admission-check', cause: 'offline' })
             );
+          if (typeof outcome === 'object') return Effect.succeed(outcome);
           return Effect.succeed(
             outcome === undefined
               ? { kind: 'admitted' as const }
@@ -526,7 +529,7 @@ function fixture(
     setFreshStatuses: (next: Record<number, string | null>) => {
       freshStatuses = next;
     },
-    setAdmissionChecks: (next: Record<number, string | 'unavailable'>) => {
+    setAdmissionChecks: (next: Record<number, string | 'unavailable' | AdmissionCheck>) => {
       admissionChecks = next;
     },
     admissionChecked,
@@ -1219,6 +1222,47 @@ it(
   }
 );
 it(
+  'fails a planner action and its dependents when prerequisite CI failed after the sync, reserving no admission',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 2, allowance: 2, paused: false })
+      );
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      f.proposeActions([
+        implementationAction('dependent', 1),
+        {
+          kind: 'rebase',
+          id: 'follow-up',
+          reason: 'Restack the dependent once published',
+          dependsOn: ['dependent'],
+          topic: { kind: 'action', id: 'dependent' },
+          destination: { kind: 'branch', branch: 'main' },
+        },
+      ]);
+      f.setAdmissionChecks({ 1: prerequisiteCiFailedAfterSync(1, 9) });
+      const { state } = await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([]);
+      expect(f.admissionChecked).toEqual([1]);
+      expect(state.admissions).toEqual([]);
+      expect(state.allowance).toBe(2);
+      expect(state.actions).toMatchObject([
+        {
+          action: { id: 'dependent' },
+          state: 'failed',
+          reason:
+            'Fresh admission check rejected the admission: Prerequisite #9 pull request #90 has no eligible CI on its head.',
+        },
+        { action: { id: 'follow-up' }, state: 'failed', reason: 'Dependency dependent failed' },
+      ]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
   'never admits a planner action while the fresh admission check is unreadable',
   capabilityTests,
   async () => {
@@ -1264,6 +1308,25 @@ it(
       });
       expect(f.launches).toEqual([1]);
       expect(f.admissionChecked).toEqual([1, 1, 1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'rejects a manual start when prerequisite CI failed after the sync',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      f.setAdmissionChecks({ 1: prerequisiteCiFailedAfterSync(1, 9) });
+      expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
+        kind: 'rejected',
+        reason: 'Prerequisite #9 pull request #90 has no eligible CI on its head.',
+      });
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toEqual([]);
     } finally {
       await f.runtime.dispose();
     }

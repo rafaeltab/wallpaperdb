@@ -305,6 +305,36 @@ function resolveTargetTransparency(
     : undefined;
 }
 
+function resolveTargetFormat(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  reference: AcceptedSource
+): Format | undefined {
+  const format =
+    request.format === 'inherit'
+      ? src.format
+      : request.format === 'preserve'
+        ? formatByMimeType[reference.facts.mimeType]
+        : request.format;
+  if (!format) return undefined;
+  return request.padding === 'transparent' && !alphaFormats.has(format) ? undefined : format;
+}
+
+function resolveTargetColor(
+  request: RenditionRequest,
+  src: CompleteSourceFacts,
+  reference: AcceptedSource,
+  refSup: SupplementaryFacts | null,
+  range: RenditionRange
+) {
+  const gamut = resolveTargetGamut(request, src, refSup);
+  const depth = gamut ? resolveTargetDepth(request, src, refSup, range) : undefined;
+  const transparency = depth
+    ? resolveTargetTransparency(request, src, reference, refSup)
+    : undefined;
+  return gamut && depth && transparency ? { gamut, depth, transparency } : undefined;
+}
+
 function resolveTransformationTarget(
   request: RenditionRequest,
   src: CompleteSourceFacts,
@@ -312,21 +342,12 @@ function resolveTransformationTarget(
   refSup: SupplementaryFacts | null,
   geometry: { readonly width: number; readonly height: number; readonly exact: boolean }
 ): QualifiedRenditionTarget | undefined {
-  const format =
-    request.format === 'inherit'
-      ? src.format
-      : request.format === 'preserve'
-        ? formatByMimeType[reference.facts.mimeType]
-        : request.format;
-  if (!format || (request.padding === 'transparent' && !alphaFormats.has(format))) return undefined;
-  const motion = resolveTargetMotion(request, src, reference, format);
-  const range = motion ? resolveTargetRange(request, src, reference, refSup, format) : undefined;
-  const gamut = range ? resolveTargetGamut(request, src, refSup) : undefined;
-  const depth = gamut && range ? resolveTargetDepth(request, src, refSup, range) : undefined;
-  const transparency = depth
-    ? resolveTargetTransparency(request, src, reference, refSup)
-    : undefined;
-  if (!motion || !range || !gamut || !depth || !transparency) return undefined;
+  const format = resolveTargetFormat(request, src, reference);
+  const motion = format ? resolveTargetMotion(request, src, reference, format) : undefined;
+  const range =
+    format && motion ? resolveTargetRange(request, src, reference, refSup, format) : undefined;
+  const color = range ? resolveTargetColor(request, src, reference, refSup, range) : undefined;
+  if (!format || !motion || !range || !color) return undefined;
   return {
     width: geometry.width,
     height: geometry.height,
@@ -335,9 +356,7 @@ function resolveTransformationTarget(
     mimeType: mimeTypeByFormat[format],
     motion,
     range,
-    gamut,
-    depth,
-    transparency,
+    ...color,
     ...(request.fit !== undefined ? { fit: request.fit } : {}),
     ...(request.padding !== undefined ? { padding: request.padding } : {}),
   };
@@ -349,37 +368,47 @@ function coercedAlphaValid(format: Format, alpha: RenditionAlpha) {
   return true;
 }
 
-function pathMatchesTarget(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
-  if (
-    path.format !== target.format ||
-    path.mimeType !== target.mimeType ||
-    path.motion !== target.motion ||
-    path.range !== target.range ||
-    path.gamut !== target.gamut
-  )
-    return false;
-  if (target.depth.kind === 'exact' && !sameDepth(path.depth, target.depth.depth)) return false;
+function pathCoreMatches(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
+  return (
+    path.format === target.format &&
+    path.mimeType === target.mimeType &&
+    path.motion === target.motion &&
+    path.range === target.range &&
+    path.gamut === target.gamut
+  );
+}
+
+function pathAlphaMatches(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
   if (target.transparency.kind === 'preserve-alpha')
     return alphaPreserved(path.alpha, target.transparency.alpha);
   if (target.transparency.kind === 'background') return path.alpha === 'opaque';
   return coercedAlphaValid(path.format, path.alpha);
 }
 
+function pathMatchesTarget(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
+  if (!pathCoreMatches(path, target)) return false;
+  if (target.depth.kind === 'exact' && !sameDepth(path.depth, target.depth.depth)) return false;
+  return pathAlphaMatches(path, target);
+}
+
+const rangeStepChanged = (src: CompleteSourceFacts, path: QualifiedRenditionPath) =>
+  path.range !== src.range || path.path === 'embedded-sdr-base' || path.path === 'hdr-to-sdr';
+
 function countTransformSteps(
   src: CompleteSourceFacts,
   target: QualifiedRenditionTarget,
   path: QualifiedRenditionPath
 ) {
-  let steps = 0;
-  if (!target.exactGeometry) steps++;
-  if (path.format !== src.format) steps++;
-  if (path.motion !== src.motion) steps++;
-  if (path.range !== src.range || path.path === 'embedded-sdr-base' || path.path === 'hdr-to-sdr')
-    steps++;
-  if (path.gamut !== src.gamut) steps++;
-  if (!sameDepth(path.depth, src.depth)) steps++;
-  if (path.alpha !== src.alpha || target.transparency.kind === 'background') steps++;
-  return Math.max(1, steps, path.processingCost ?? 1);
+  const changed = [
+    !target.exactGeometry,
+    path.format !== src.format,
+    path.motion !== src.motion,
+    rangeStepChanged(src, path),
+    path.gamut !== src.gamut,
+    !sameDepth(path.depth, src.depth),
+    path.alpha !== src.alpha || target.transparency.kind === 'background',
+  ];
+  return Math.max(1, changed.filter(Boolean).length, path.processingCost ?? 1);
 }
 
 function sdrPrecedenceRank(
@@ -415,6 +444,42 @@ type RankedCandidate =
       readonly isDefault: boolean;
     };
 
+function toProcessingPlan(
+  deliveryRevision: string,
+  source: AcceptedSource,
+  target: QualifiedRenditionTarget,
+  qualified: QualifiedRenditionPath
+): ProcessingPlan {
+  return {
+    deliveryRevision,
+    sourceId: source.sourceId,
+    sourceFacts: source.facts,
+    path: qualified.path,
+    format: qualified.format,
+    mimeType: qualified.mimeType,
+    width: target.width,
+    height: target.height,
+    motion: qualified.motion,
+    range: qualified.range,
+    gamut: qualified.gamut,
+    depth: qualified.depth,
+    alpha: qualified.alpha,
+  };
+}
+
+function qualifyVerifiedSource(
+  source: AcceptedSource,
+  sourceSup: SupplementaryFacts,
+  target: QualifiedRenditionTarget,
+  qualification: RenditionQualification
+) {
+  const qualified = qualification.qualify({ source, supplementary: sourceSup, target });
+  return qualified && pathMatchesTarget(qualified, target) ? qualified : undefined;
+}
+
+const supplementaryFor = (state: SourceState, sourceId: string) =>
+  state.inspections?.[sourceId]?.facts ?? null;
+
 function buildProcessCandidate(
   state: SourceState,
   source: AcceptedSource,
@@ -426,32 +491,23 @@ function buildProcessCandidate(
   sdrRequired: boolean
 ): RankedCandidate | undefined {
   if (!withinLimits(geometry.width, geometry.height, limits)) return undefined;
-  const sourceSup = state.inspections?.[source.sourceId]?.facts ?? null;
+  const sourceSup = supplementaryFor(state, source.sourceId);
   const src = completeSourceFacts(source, sourceSup);
   if (!src || !sourceSup) return undefined;
-  const refSup = state.inspections?.[reference.sourceId]?.facts ?? null;
-  const target = resolveTransformationTarget(request, src, reference, refSup, geometry);
+  const target = resolveTransformationTarget(
+    request,
+    src,
+    reference,
+    supplementaryFor(state, reference.sourceId),
+    geometry
+  );
   if (!target) return undefined;
-  const qualified = qualification.qualify({ source, supplementary: sourceSup, target });
-  if (!qualified || !pathMatchesTarget(qualified, target)) return undefined;
+  const qualified = qualifyVerifiedSource(source, sourceSup, target, qualification);
+  if (!qualified) return undefined;
   return {
     kind: 'process',
     source,
-    plan: {
-      deliveryRevision: state.deliveryRevision,
-      sourceId: source.sourceId,
-      sourceFacts: source.facts,
-      path: qualified.path,
-      format: qualified.format,
-      mimeType: qualified.mimeType,
-      width: target.width,
-      height: target.height,
-      motion: qualified.motion,
-      range: qualified.range,
-      gamut: qualified.gamut,
-      depth: qualified.depth,
-      alpha: qualified.alpha,
-    },
+    plan: toProcessingPlan(state.deliveryRevision, source, target, qualified),
     sdrRank: sdrPrecedenceRank(sdrRequired, src, qualified.path),
     area: source.facts.width * source.facts.height,
     exactRank: 1,
@@ -825,21 +881,37 @@ export type RenditionDecision =
   | { readonly kind: 'exact'; readonly rendition: Rendition }
   | { readonly kind: 'process'; readonly plan: ProcessingPlan };
 
-/** Lifecycle and membership come from the supplied current state before any validator. */
-export function decideRendition(
-  state: SourceState | null,
-  request: RenditionRequest,
-  knownValidators: RenditionRead['knownValidators'],
-  limits: RenditionLimits,
-  now: number,
-  qualification: RenditionQualification = defaultRenditionQualification
+function exactDecision(
+  deliveryRevision: string,
+  chosen: Extract<RankedCandidate, { readonly kind: 'exact' }>,
+  knownValidators: RenditionRead['knownValidators']
 ): RenditionDecision {
-  if (!state || state.sources.length === 0) return { kind: 'unavailable' };
-  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
-  if (!reference) return { kind: 'unavailable' };
-  const refSup = state.inspections?.[reference.sourceId]?.facts ?? null;
-  const sdrRequired = sdrRequiredFor(request, reference, refSup);
-  const candidates = state.sources.flatMap((source) => {
+  const { source, format: extension } = chosen;
+  const validator = [deliveryRevision, source.sourceId, source.facts.digest].join('.');
+  const rendition: Rendition = {
+    sourceId: source.sourceId,
+    validator,
+    mimeType: source.facts.mimeType,
+    extension,
+    byteLength: source.facts.byteLength,
+  };
+  const known = knownValidators === 'any' || knownValidators?.includes(validator);
+  return { kind: known ? 'not-modified' : 'exact', rendition };
+}
+
+function collectCandidates(
+  state: SourceState,
+  request: RenditionRequest,
+  reference: AcceptedSource,
+  limits: RenditionLimits,
+  qualification: RenditionQualification
+) {
+  const sdrRequired = sdrRequiredFor(
+    request,
+    reference,
+    state.inspections?.[reference.sourceId]?.facts ?? null
+  );
+  return state.sources.flatMap((source) => {
     const evaluated = evaluateCandidate(
       state,
       source,
@@ -851,19 +923,26 @@ export function decideRendition(
     );
     return evaluated ? [evaluated] : [];
   });
-  const chosen = selectWinningCandidate(candidates, request, reference);
-  if (chosen?.kind === 'exact') {
-    const { source, format: extension } = chosen;
-    const rendition: Rendition = {
-      sourceId: source.sourceId,
-      validator: [state.deliveryRevision, source.sourceId, source.facts.digest].join('.'),
-      mimeType: source.facts.mimeType,
-      extension,
-      byteLength: source.facts.byteLength,
-    };
-    const known = knownValidators === 'any' || knownValidators?.includes(rendition.validator ?? '');
-    return { kind: known ? 'not-modified' : 'exact', rendition };
-  }
+}
+
+/** Lifecycle and membership come from the supplied current state before any validator. */
+export function decideRendition(
+  state: SourceState | null,
+  request: RenditionRequest,
+  knownValidators: RenditionRead['knownValidators'],
+  limits: RenditionLimits,
+  now: number,
+  qualification: RenditionQualification = defaultRenditionQualification
+): RenditionDecision {
+  const reference = state?.sources.find((source) => source.sourceId === state.defaultSourceId);
+  if (!state || !reference) return { kind: 'unavailable' };
+  const chosen = selectWinningCandidate(
+    collectCandidates(state, request, reference, limits, qualification),
+    request,
+    reference
+  );
+  if (chosen?.kind === 'exact')
+    return exactDecision(state.deliveryRevision, chosen, knownValidators);
   if (chosen?.kind === 'process') return { kind: 'process', plan: chosen.plan };
   return (
     blockingInspectionOutcome(state, request, reference, limits, qualification, now) ?? {

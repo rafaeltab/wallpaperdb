@@ -11,7 +11,8 @@ import {
   attachmentQuarantine,
 } from '../../db/schema.js';
 import type { AttachmentDatabase, AttachmentQuery } from './types.js';
-import { confirmationTarget, reconcileAttention, type ConfirmationTarget } from './attention.js';
+import { reconcileAttention } from '../database/index.js';
+import { confirmationTarget, type ConfirmationTarget } from './attention.js';
 type AttachmentTransaction = Parameters<Parameters<AttachmentDatabase['transaction']>[0]>[0];
 /** Delivery writers use the same Profile -> intent -> outbox order as attachment transitions. */
 async function lockIntent(

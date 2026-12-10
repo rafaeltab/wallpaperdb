@@ -165,6 +165,23 @@ function defaultTransparencyMatches(
   return alphaPreserved(sourceAlpha, transparency.alpha);
 }
 
+function defaultSelectorsMatch(
+  sourceFormat: Format,
+  supplementary: SupplementaryFacts,
+  target: QualifiedRenditionTarget
+) {
+  return (
+    target.format === sourceFormat &&
+    target.motion === 'static' &&
+    target.range === 'sdr' &&
+    target.gamut === supplementary.gamut
+  );
+}
+
+function defaultDepthMatches(depth: SourceDepth, targetDepth: QualifiedRenditionTarget['depth']) {
+  return targetDepth.kind === 'auto' || sameDepth(depth, targetDepth.depth);
+}
+
 function qualifyDefaultSdrResize({
   source,
   supplementary,
@@ -175,16 +192,12 @@ function qualifyDefaultSdrResize({
   const sourceFormat = formatByMimeType[source.facts.mimeType];
   const sourceAlpha = effectiveAlpha(source.facts, supplementary);
   if (!depthBits || !sourceFormat || !sourceAlpha || !supplementary.gamut) return undefined;
-  if (
-    target.format !== sourceFormat ||
-    target.motion !== 'static' ||
-    target.range !== 'sdr' ||
-    target.gamut !== supplementary.gamut
-  )
-    return undefined;
   const depth: SourceDepth = { kind: 'single', bits: depthBits };
-  if (target.depth.kind === 'exact' && !sameDepth(depth, target.depth.depth)) return undefined;
-  if (!defaultTransparencyMatches(sourceAlpha, sourceFormat, target.transparency)) return undefined;
+  const matches =
+    defaultSelectorsMatch(sourceFormat, supplementary, target) &&
+    defaultDepthMatches(depth, target.depth) &&
+    defaultTransparencyMatches(sourceAlpha, sourceFormat, target.transparency);
+  if (!matches) return undefined;
   return {
     path: 'sdr-resize',
     format: sourceFormat,
@@ -198,6 +211,41 @@ function qualifyDefaultSdrResize({
   };
 }
 
+const isOpaqueColor = (transparency: RenditionRequest['transparency']) =>
+  transparency !== 'inherit' && transparency !== 'coerce' && transparency !== 'preserve';
+
+function mayQualifyRequestFormat(
+  request: RenditionRequest,
+  format: Format,
+  reference: RenditionPotentialInput['reference']
+) {
+  if (request.format === 'inherit') return true;
+  const expected =
+    request.format === 'preserve' ? formatByMimeType[reference.facts.mimeType] : request.format;
+  return format === expected;
+}
+
+function mayQualifyRequestDepth(request: RenditionRequest, format: Format) {
+  if (typeof request.depth !== 'number') return true;
+  return request.depth === 8 || (format === 'png' && request.depth === 16);
+}
+
+function mayQualifyRequestAlpha(request: RenditionRequest, format: Format) {
+  if (request.padding === 'transparent' && !alphaFormats.has(format)) return false;
+  return !isOpaqueColor(request.transparency) || alphaFormats.has(format);
+}
+
+function mayQualifySourceInput(
+  source: RenditionPotentialInput['source'],
+  request: RenditionRequest,
+  reference: RenditionPotentialInput['reference'],
+  format: Format
+) {
+  if (!resizeFormats.has(format) || animated(source.facts)) return false;
+  if (request.range === 'hdr' || request.motion === 'animated') return false;
+  return request.motion !== 'preserve' || !animated(reference.facts);
+}
+
 function mayQualifyDefaultSdrResize({
   source,
   request,
@@ -206,22 +254,11 @@ function mayQualifyDefaultSdrResize({
 }: RenditionPotentialInput): boolean {
   const format = formatByMimeType[source.facts.mimeType];
   if (!format || target.exact || request.fit !== undefined) return false;
-  if (!resizeFormats.has(format) || animated(source.facts)) return false;
-  if (request.range === 'hdr' || request.motion === 'animated') return false;
-  if (request.motion === 'preserve' && animated(reference.facts)) return false;
-  const expectedFormat =
-    request.format === 'preserve' ? formatByMimeType[reference.facts.mimeType] : request.format;
-  if (request.format !== 'inherit' && format !== expectedFormat) return false;
-  if (request.padding === 'transparent' && !alphaFormats.has(format)) return false;
-  const opaqueBg =
-    request.transparency !== 'inherit' &&
-    request.transparency !== 'coerce' &&
-    request.transparency !== 'preserve';
-  if (opaqueBg && !alphaFormats.has(format)) return false;
   return (
-    typeof request.depth !== 'number' ||
-    request.depth === 8 ||
-    (format === 'png' && request.depth === 16)
+    mayQualifySourceInput(source, request, reference, format) &&
+    mayQualifyRequestFormat(request, format, reference) &&
+    mayQualifyRequestAlpha(request, format) &&
+    mayQualifyRequestDepth(request, format)
   );
 }
 

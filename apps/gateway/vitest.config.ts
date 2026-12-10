@@ -56,4 +56,4 @@ export const configuration = {
   },
 } satisfies ViteUserConfig;
 
-export default defineNativeConfig(configuration);
+export default defineNativeConfig(configuration, { docker: true });

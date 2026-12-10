@@ -31,19 +31,19 @@ export function known<Value>(
 ): Fact<Value> {
   return { state: 'known', value, sourceId, observedAt: at };
 }
-export function issueId(n: number): IssueId {
+function issueId(n: number): IssueId {
   return `issue:${n}`;
 }
-export function jobId(n: number): JobId {
+function jobId(n: number): JobId {
   return `job:${n}`;
 }
-export function pullId(n: number): PullRequestId {
+function pullId(n: number): PullRequestId {
   return `pr:${n}`;
 }
-export function threadId(n: number): ThreadId {
+function threadId(n: number): ThreadId {
   return `thread:${n}`;
 }
-export function startId(n: number): ActionId {
+function startId(n: number): ActionId {
   return `action:start-${n}`;
 }
 export function cancelId(n: number): ActionId {

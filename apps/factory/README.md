@@ -14,7 +14,7 @@ Composition shell and host runtime for repository-owned operational infrastructu
 - [`@wallpaperdb/factory-adapter-github`](../../packages/factory-adapter-github/README.md) — GitHub CLI, GraphQL/REST collection, publication, and request-budget adapters
 - [`@wallpaperdb/factory-adapter-t3`](../../packages/factory-adapter-t3/README.md) — T3 Code execution, semantic planning, restack, CI repair, MCP, and WebSocket observation adapters
 - [`@wallpaperdb/factory-adapter-git`](../../packages/factory-adapter-git/README.md) — managed Git worktree rebase and system clock adapters
-- [`@wallpaperdb/factory-test-fixtures`](../../packages/factory-test-fixtures/README.md) — shared protocol simulators, durable-state helpers, and test tags
+- [`@wallpaperdb/factory-test-fixtures`](../../packages/factory-test-fixtures/README.md) — shared protocol simulators, process helpers, and test tags
 
 ## Frontend prototyping
 

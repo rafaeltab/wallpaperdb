@@ -31,13 +31,33 @@ function runCi(
 			`#!/bin/sh
 stage=workspace
 case "$*" in *test:e2e*) stage=e2e ;; *"run coverage"*) stage=coverage ;; esac
-printf '%s\\t%s\\n' "$stage" "$*" >> "$CI_TEST_LOG"
+printf '%s\\t%s\\t%s\\t%s\\n' "$stage" "$*" "\${WALLPAPERDB_SUITE_SLOTS:-}" "\${WALLPAPERDB_DOCKER_SLOTS:-}" >> "$CI_TEST_LOG"
 test "$stage" != "$CI_TEST_FAILURE"
 `,
 			{ mode: 0o700 },
 		);
 		const log = join(directory, "calls.log");
 		writeFileSync(log, "");
+		const childEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			PATH: `${directory}:${process.env.PATH}`,
+			MAKEFLAGS: "",
+			MFLAGS: "",
+			CI_OUTPUT_LOGS: undefined,
+			CI_TEST_LOG: log,
+			DOCKER_VALIDATION_LOCK_FILE: join(directory, "host.lock"),
+			DOCKER_VALIDATION_TIMEOUT: "5",
+			CI_TEST_FAILURE: failingStage,
+		};
+		for (const variable of [
+			"COVERAGE_CONCURRENCY",
+			"COVERAGE_DOCKER_CONCURRENCY",
+			"COVERAGE_TURBO_CONCURRENCY",
+			"WALLPAPERDB_SUITE_SLOTS",
+			"WALLPAPERDB_DOCKER_SLOTS",
+		]) {
+			delete childEnv[variable];
+		}
 		const result = spawnSync(
 			"make",
 			[
@@ -53,17 +73,7 @@ test "$stage" != "$CI_TEST_FAILURE"
 				cwd: directory,
 				encoding: "utf8",
 				timeout: 10_000,
-				env: {
-					...process.env,
-					PATH: `${directory}:${process.env.PATH}`,
-					MAKEFLAGS: "",
-					MFLAGS: "",
-					CI_OUTPUT_LOGS: undefined,
-					CI_TEST_LOG: log,
-					DOCKER_VALIDATION_LOCK_FILE: join(directory, "host.lock"),
-					DOCKER_VALIDATION_TIMEOUT: "5",
-					CI_TEST_FAILURE: failingStage,
-				},
+				env: childEnv,
 			},
 		);
 		if (result.error) throw result.error;
@@ -74,8 +84,9 @@ test "$stage" != "$CI_TEST_FAILURE"
 				.trim()
 				.split("\n")
 				.map((line) => {
-					const [stage, args] = line.split("\t");
-					return { stage, args };
+					const [stage, args, suiteSlots = "", dockerSlots = ""] =
+						line.split("\t");
+					return { stage, args, suiteSlots, dockerSlots };
 				}),
 		};
 	} finally {
@@ -129,10 +140,14 @@ it.each([
 			{
 				stage: "workspace",
 				args: `run build lint check-types format:check --concurrency=4 --output-logs=${mode}`,
+				suiteSlots: "",
+				dockerSlots: "",
 			},
 			{
 				stage: "coverage",
 				args: `run coverage --filter=// --concurrency=12 --output-logs=${mode}`,
+				suiteSlots: "3",
+				dockerSlots: "1",
 			},
 		]);
 	},
@@ -148,10 +163,37 @@ it(
 			{
 				stage: "workspace",
 				args: "run build lint check-types format:check --concurrency=1 --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
 			},
 			{
 				stage: "coverage",
 				args: "run coverage --filter=// --concurrency=1 --output-logs=errors-only",
+				suiteSlots: "1",
+				dockerSlots: "1",
+			},
+		]);
+	},
+);
+
+it(
+	"serializes the coverage stage when COVERAGE_CONCURRENCY=1",
+	serviceCompositionTests,
+	() => {
+		const result = runCi("", "none", "COVERAGE_CONCURRENCY=1");
+		expect(result.status).toBe(0);
+		expect(result.calls).toEqual([
+			{
+				stage: "workspace",
+				args: "run build lint check-types format:check --concurrency=4 --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
+			},
+			{
+				stage: "coverage",
+				args: "run coverage --filter=// --concurrency=1 --output-logs=errors-only",
+				suiteSlots: "1",
+				dockerSlots: "1",
 			},
 		]);
 	},

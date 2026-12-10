@@ -130,6 +130,17 @@ function withTestTags<T extends ViteUserConfig>(config: T): T {
 	);
 }
 
+function finalizeConfig<T extends ViteUserConfig>(
+	config: T,
+	docker = false,
+): T {
+	const configured = withCoverageSlots(
+		withTestExecutions(withTestTags(config)),
+		docker,
+	);
+	return docker ? configured : withWorkspaceSlotPlugin(configured);
+}
+
 interface NativeConfigOptions {
 	source?: boolean;
 	docker?: boolean;
@@ -167,11 +178,7 @@ export function defineNativeConfig(
 			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
 		},
 	});
-	const configured = withCoverageSlots(
-		withTestExecutions(withTestTags(native)),
-		docker,
-	);
-	return docker ? configured : withWorkspaceSlotPlugin(configured);
+	return finalizeConfig(native, docker);
 }
 
 interface BrowserTestConfig {
@@ -181,30 +188,16 @@ interface BrowserTestConfig {
 export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 	if (!config.test?.browser?.enabled || config.test.projects)
 		throw new Error("defineBrowserConfig requires a single browser project");
-	return withWorkspaceSlotPlugin(
-		withCoverageSlots(
-			withTestExecutions(
-				withTestTags(
-					mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
-				),
-			),
-			false,
-		),
+	return finalizeConfig(
+		mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
 	);
 }
 
 export function defineWebConfig(config: object) {
-	return withWorkspaceSlotPlugin(
-		withCoverageSlots(
-			withTestExecutions(
-				withTestTags(
-					mergeConfig(mergeConfig(defaults, config), {
-						test: { experimental: { viteModuleRunner: true } },
-					}),
-				),
-			),
-			false,
-		),
+	return finalizeConfig(
+		mergeConfig(mergeConfig(defaults, config), {
+			test: { experimental: { viteModuleRunner: true } },
+		}),
 	);
 }
 

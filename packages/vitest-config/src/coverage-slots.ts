@@ -140,18 +140,25 @@ function releaseWorkspaceFd(): void {
 	}
 }
 
+function isInheritedSlot(state: ProcessSlotState): boolean {
+	return (
+		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED === "1" &&
+		state.activeRefs === 0 &&
+		!state.workspacePromise
+	);
+}
+
+function resetActiveSlotState(state: ProcessSlotState): void {
+	state.activeLeasePromise = undefined;
+	delete process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
+}
+
 /** Acquires the per-workspace lock before Vite initializes caches or browser servers. */
 export async function acquireWorkspaceSlot(): Promise<void> {
 	const slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
 	if (!slotDir) return;
 	const state = getProcessState();
-	if (
-		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED === "1" &&
-		!state.workspacePromise &&
-		state.activeRefs === 0
-	) {
-		return;
-	}
+	if (isInheritedSlot(state)) return;
 	if (!state.workspacePromise) {
 		state.workspacePromise = acquirePoolSlot(
 			slotDir,
@@ -215,13 +222,7 @@ export async function setupCoverageSlots(
 	const slotDir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR;
 	if (!slotDir) return undefined;
 	const state = getProcessState();
-	if (
-		process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED === "1" &&
-		state.activeRefs === 0 &&
-		!state.workspacePromise
-	) {
-		return undefined;
-	}
+	if (isInheritedSlot(state)) return undefined;
 
 	const needsDocker = requiresDocker && !isUnitOnlyRun(project);
 	state.activeRefs++;
@@ -236,8 +237,7 @@ export async function setupCoverageSlots(
 	} catch (error) {
 		state.activeRefs--;
 		if (state.activeRefs === 0) {
-			state.activeLeasePromise = undefined;
-			delete process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
+			resetActiveSlotState(state);
 			releaseWorkspaceFd();
 		}
 		throw error;
@@ -246,8 +246,7 @@ export async function setupCoverageSlots(
 	return async () => {
 		state.activeRefs--;
 		if (state.activeRefs === 0) {
-			state.activeLeasePromise = undefined;
-			delete process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED;
+			resetActiveSlotState(state);
 			lease.release();
 		}
 	};

@@ -15,6 +15,7 @@ type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 import { blockerNumbers } from './implementation.js';
 import { type ProjectSynchronizationOptions, projectSynchronization } from './project-sync.js';
 import { readStackLanding } from './stacks.js';
+import { headCheckFacts, headCommitFields, headCommits } from './check-rollup.js';
 
 const number = z.number().int().positive();
 const page = z.object({ hasNextPage: z.literal(false) });
@@ -34,19 +35,6 @@ const label = z.object({
   color: z.string().regex(/^[a-f0-9]{6}$/i),
 });
 const choice = z.object({ name: z.string(), optionId: z.string().optional() });
-const check = z.object({
-  __typename: z.string(),
-  id: z.string(),
-  name: z.string().optional(),
-  context: z.string().optional(),
-  status: z.string().optional(),
-  state: z.string().optional(),
-  conclusion: z.string().nullable().optional(),
-  detailsUrl: z.string().nullable().optional(),
-  targetUrl: z.string().nullable().optional(),
-  startedAt: z.string().nullable().optional(),
-  completedAt: z.string().nullable().optional(),
-});
 const userFields = 'id login name avatarUrl url';
 const labelFields = 'id name color';
 const pull = ref.extend({
@@ -76,18 +64,7 @@ const pull = ref.extend({
   ),
   reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
   closingIssuesReferences: connection(ref),
-  commits: z.object({
-    nodes: z.array(
-      z.object({
-        commit: z.object({
-          oid: z.string(),
-          statusCheckRollup: z
-            .object({ state: z.string(), contexts: connection(check).optional() })
-            .nullable(),
-        }),
-      })
-    ),
-  }),
+  commits: headCommits,
 });
 const associationPull = ref.extend({
   __typename: z.literal('PullRequest'),
@@ -238,7 +215,7 @@ function translateIssue(
 const pullMetadataFields = '__typename number url title isDraft updatedAt';
 const closingIssuesFields =
   'closingIssuesReferences(first:100) { nodes { number url } pageInfo { hasNextPage } }';
-const pullRuntimeFields = `number url labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } mergeable reviewRequests(first:100) { nodes { requestedReviewer { __typename ... on User { ${userFields} } ... on Team { id } } } pageInfo { hasNextPage } } state headRefOid headRefName baseRefOid baseRefName mergedAt mergeCommit { oid } reviewDecision reviews(first:100) { nodes { state submittedAt author { login avatarUrl url ... on User { id name } ... on Bot { id } } commit { oid } } pageInfo { hasNextPage } } commits(last:1) { nodes { commit { oid statusCheckRollup { state contexts(first:100) { nodes { __typename ... on CheckRun { id name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { id context state targetUrl } } pageInfo { hasNextPage } } } } } }`;
+const pullRuntimeFields = `number url labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } mergeable reviewRequests(first:100) { nodes { requestedReviewer { __typename ... on User { ${userFields} } ... on Team { id } } } pageInfo { hasNextPage } } state headRefOid headRefName baseRefOid baseRefName mergedAt mergeCommit { oid } reviewDecision reviews(first:100) { nodes { state submittedAt author { login avatarUrl url ... on User { id name } ... on Bot { id } } commit { oid } } pageInfo { hasNextPage } } ${headCommitFields}`;
 
 type IssueWithAssociations = z.infer<typeof schema>['data']['repository']['issue'];
 
@@ -788,31 +765,6 @@ export function githubObservations(
 type ParsedPull = z.infer<typeof pull>;
 type PullReviewer = NonNullable<PullObservation['reviewers']>[number];
 
-const rollupStates: ReadonlyMap<string, PullObservation['ci']> = new Map([
-  ['SUCCESS', 'SUCCESS'],
-  ['FAILURE', 'FAILURE'],
-  ['ERROR', 'FAILURE'],
-  ['PENDING', 'PENDING'],
-  ['EXPECTED', 'PENDING'],
-]);
-
-function pullCheckFacts(pr: ParsedPull): Pick<PullObservation, 'ci' | 'checkRuns'> {
-  const commit = pr.commits.nodes[0]?.commit;
-  const rollup = commit?.oid === pr.headRefOid ? commit.statusCheckRollup : undefined;
-  return {
-    ci: rollupStates.get(rollup?.state ?? '') ?? 'UNKNOWN',
-    checkRuns: rollup?.contexts?.nodes.map((check) => ({
-      id: check.id,
-      name: check.name ?? check.context ?? 'Unknown check',
-      state: checkState(check.conclusion ?? check.state ?? check.status),
-      url: check.detailsUrl ?? check.targetUrl ?? null,
-      head: pr.headRefOid,
-      startedAt: check.startedAt ?? null,
-      completedAt: check.completedAt ?? null,
-    })),
-  };
-}
-
 function pullReviewerFacts(
   pr: ParsedPull
 ): Pick<PullObservation, 'reviewersComplete' | 'reviewers'> {
@@ -844,7 +796,7 @@ function pullReviewerFacts(
 }
 
 function translatePull(pr: ParsedPull, defaultBranch?: string): PullObservation {
-  const { ci, checkRuns } = pullCheckFacts(pr);
+  const { ci, checkRuns } = headCheckFacts(pr.headRefOid, pr.commits);
   const { reviewersComplete, reviewers } = pullReviewerFacts(pr);
   return {
     title: pr.title,
@@ -883,29 +835,6 @@ function selectedChoice(value: z.infer<typeof choice> | null, order: string[] = 
   if (!value?.optionId) return null;
   const rank = order.indexOf(value.name);
   return { id: value.optionId, name: value.name, rank: rank < 0 ? null : rank };
-}
-type CheckRunState = NonNullable<PullObservation['checkRuns']>[number]['state'];
-
-const checkStates: ReadonlyMap<string, CheckRunState> = new Map([
-  ['SUCCESS', 'passed'],
-  ['FAILURE', 'failed'],
-  ['ERROR', 'failed'],
-  ['TIMED_OUT', 'failed'],
-  ['CANCELLED', 'failed'],
-  ['ACTION_REQUIRED', 'failed'],
-  ['STARTUP_FAILURE', 'failed'],
-  ['IN_PROGRESS', 'running'],
-  ['PENDING', 'running'],
-  ['QUEUED', 'queued'],
-  ['WAITING', 'queued'],
-  ['REQUESTED', 'queued'],
-  ['EXPECTED', 'queued'],
-  ['SKIPPED', 'skipped'],
-  ['NEUTRAL', 'neutral'],
-]);
-
-function checkState(value: string | null | undefined): CheckRunState {
-  return checkStates.get(value ?? '') ?? 'unknown';
 }
 function reviewState(value: string): NonNullable<PullObservation['reviewers']>[number]['state'] {
   switch (value) {

@@ -334,7 +334,7 @@ const fresh: FreshAdmissionFacts = {
     blockers: [2],
   },
   blockers: [{ number: 2, open: true }],
-  pullRequests: [{ number: 20, state: 'OPEN', head }],
+  pullRequests: [{ number: 20, state: 'OPEN', head, checkRuns: factoryPull.checkRuns }],
 };
 
 it(
@@ -381,12 +381,14 @@ it.each([
   ],
   [
     "a direct blocker's pull request head changed",
-    { pullRequests: [{ number: 20, state: 'OPEN' as const, head: 'b'.repeat(40) }] },
+    {
+      pullRequests: [{ ...fresh.pullRequests[0], head: 'b'.repeat(40) }],
+    },
     'Pull request #20 of blocker #2 changed its head or state since the sync.',
   ],
   [
     "a direct blocker's pull request state changed",
-    { pullRequests: [{ number: 20, state: 'MERGED' as const, head }] },
+    { pullRequests: [{ ...fresh.pullRequests[0], state: 'MERGED' as const }] },
     'Pull request #20 of blocker #2 changed its head or state since the sync.',
   ],
   [
@@ -407,10 +409,114 @@ it('rejects the admission when a landed blocker was reopened', capabilityTests, 
   expect(
     freshAdmissionCheck(snapshot, {
       ...fresh,
-      pullRequests: [{ number: 20, state: 'MERGED', head }],
+      pullRequests: [{ ...fresh.pullRequests[0], state: 'MERGED' }],
     })
   ).toEqual({
     kind: 'rejected',
     reason: 'Prerequisite #2 is open without a pull request published by the factory.',
   });
 });
+
+const checks = (state: 'passed' | 'running' | 'failed', name?: string) =>
+  factoryPull.checkRuns?.map((check) =>
+    name === undefined || check.name === name ? { ...check, state } : check
+  );
+const restacked = 'b'.repeat(40);
+const restack = (classification?: 'simple' | 'complex') => ({
+  pr: 20,
+  url: factoryPull.url,
+  head: restacked,
+  branch: factoryPull.headBranch,
+  previousHead: head,
+  previousTarget: 'main',
+  target: 'main',
+  onto: tip,
+  previousChecks: requiredChecks.map((name) => ({ name, state: 'passed' as const })),
+  ...(classification ? { classification } : {}),
+});
+function restackedSnapshot(
+  synced: 'passed' | 'running',
+  classification?: 'simple' | 'complex',
+  ignored: readonly string[] = []
+) {
+  const restackedPull = {
+    ...factoryPull,
+    head: restacked,
+    evidenceHead: restacked,
+    checkRuns: checks(synced)?.map((check) => ({ ...check, head: restacked })),
+  };
+  return evidence([issue(1, { blockers: [2] }), openBlocker], [restackedPull], {
+    published: factoryRecord,
+    ci: { ignored, failures: [], managedRebases: [restack(classification)] },
+  });
+}
+const freshChecks = (state: 'passed' | 'running' | 'failed', name?: string) => ({
+  ...fresh,
+  pullRequests: [
+    {
+      number: 20,
+      state: 'OPEN' as const,
+      head: restacked,
+      checkRuns: checks(state, name)?.map((check) => ({ ...check, head: restacked })),
+    },
+  ],
+});
+const ciRejection = {
+  kind: 'rejected',
+  reason: 'Prerequisite #2 pull request #20 has no eligible CI on its head.',
+};
+
+it.each([
+  ['CI still runs with a usable carried-forward pass', 'running', 'running', 'simple', []],
+  ['current CI passed', 'running', 'passed', 'simple', []],
+  ['a failure is only in an ignored check', 'running', 'failed', 'simple', ['E2E Tests']],
+] as const)(
+  'admits on fresh CI when %s',
+  capabilityTests,
+  (_, synced, current, classification, ignored) => {
+    const failing = current === 'failed' ? 'E2E Tests' : undefined;
+    expect(
+      freshAdmissionCheck(
+        restackedSnapshot(synced, classification, ignored),
+        freshChecks(current, failing)
+      )
+    ).toEqual({ kind: 'admitted' });
+  }
+);
+
+it(
+  'rejects when an applicable check failed on the unchanged head after the sync',
+  capabilityTests,
+  () => {
+    expect(
+      freshAdmissionCheck(restackedSnapshot('running', 'simple'), freshChecks('failed', 'E2E Tests'))
+    ).toEqual(ciRejection);
+  }
+);
+
+it(
+  'rejects when a complex resolution runs CI again without a fresh pass, as at sync time',
+  capabilityTests,
+  () => {
+    const snapshot = restackedSnapshot('passed', 'complex');
+    expect(admissionVerdict(1, snapshot)).toMatchObject({ allowed: true });
+    expect(freshAdmissionCheck(snapshot, freshChecks('running'))).toEqual(ciRejection);
+    expect(admissionVerdict(1, restackedSnapshot('running', 'complex'))).toMatchObject({
+      allowed: false,
+      reason: ciRejection.reason,
+    });
+  }
+);
+
+it(
+  'rejects when the fresh read shows no check results on a head without carried-forward CI',
+  capabilityTests,
+  () => {
+    expect(
+      freshAdmissionCheck(planned, {
+        ...fresh,
+        pullRequests: [{ ...fresh.pullRequests[0], checkRuns: undefined }],
+      })
+    ).toEqual(ciRejection);
+  }
+);

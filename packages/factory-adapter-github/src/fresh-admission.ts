@@ -3,6 +3,7 @@ import type {
   FreshAdmissionFacts,
   FreshAdmissionScope,
 } from '@wallpaperdb/factory-capabilities/admission';
+import { headCheckFacts, headCommitFields, headCommits } from './check-rollup.js';
 import { contentBatchSize, fetchContentBatch, type ContentRequest } from './project-sync.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
@@ -38,6 +39,7 @@ const pull = z.object({
   url: z.string(),
   state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
   headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+  commits: headCommits,
 });
 const candidateFields =
   'number url state body author { login } labels(first:100) { nodes { name } pageInfo { hasNextPage } } projectItems(first:100) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } pageInfo { hasNextPage } } blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } }';
@@ -45,8 +47,9 @@ const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/i
 const pullUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`;
 
 /**
- * Read the candidate, its direct blockers and their proof pull requests uncached.
- * One request serves up to the sync's batch size; incomplete or mismatched content throws.
+ * Read the candidate, its direct blockers and their proof pull requests with their
+ * current head's check results, uncached. One request serves up to the sync's batch
+ * size; incomplete or mismatched content throws.
  */
 export async function readFreshAdmission(
   read: Read,
@@ -62,7 +65,7 @@ export async function readFreshAdmission(
     ...[...new Set(scope.pullRequests)].map((number) => ({
       kind: 'PullRequest' as const,
       number,
-      fields: 'number url state headRefOid',
+      fields: `number url state headRefOid ${headCommitFields}`,
     })),
   ];
   const values = new Map<string, unknown>();
@@ -102,7 +105,12 @@ export async function readFreshAdmission(
       .map(({ number }) => {
         const key = `PullRequest/${number}`;
         const observed = identified(pull.parse(values.get(key)), number, pullUrl, 'pull request');
-        return { number, state: observed.state, head: observed.headRefOid };
+        return {
+          number,
+          state: observed.state,
+          head: observed.headRefOid,
+          checkRuns: headCheckFacts(observed.headRefOid, observed.commits).checkRuns,
+        };
       }),
   };
 }

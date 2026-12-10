@@ -1,5 +1,5 @@
 import type { AdmissionCheck } from '../job/index.js';
-import type { Facts } from '../observe/index.js';
+import type { Facts, PullObservation } from '../observe/index.js';
 import type { CiFailureEvidence } from '../plan/index.js';
 import type { PublishedRebase } from '../rebase/index.js';
 
@@ -83,6 +83,8 @@ export interface FreshAdmissionFacts {
     readonly number: number;
     readonly state: 'OPEN' | 'CLOSED' | 'MERGED';
     readonly head: string;
+    /** Check results read for this head; absent when GitHub reported none for it. */
+    readonly checkRuns: PullObservation['checkRuns'];
   }[];
 }
 

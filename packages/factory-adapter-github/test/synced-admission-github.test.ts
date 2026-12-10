@@ -67,6 +67,31 @@ function pull(number: number, head: string, overrides: Record<string, unknown> =
   };
 }
 
+/** The pull request with one check failed on its current head. */
+function failedCheck(fixture: ReturnType<typeof pull>, name: string) {
+  const [node] = fixture.commits.nodes;
+  return {
+    ...fixture,
+    commits: {
+      nodes: [
+        {
+          commit: {
+            ...node.commit,
+            statusCheckRollup: {
+              state: 'FAILURE',
+              contexts: connection(
+                node.commit.statusCheckRollup.contexts.nodes.map((check) =>
+                  check.name === name ? { ...check, conclusion: 'FAILURE' } : check
+                )
+              ),
+            },
+          },
+        },
+      ],
+    },
+  };
+}
+
 async function withGithub(work: (host: Host) => Promise<void>) {
   const host = await protocol({ origin: true });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
@@ -309,6 +334,22 @@ it(
       await host.save(relabelled);
       expect((await check()).decision).toEqual({ kind: 'admitted' });
 
+      // The head's check results are part of that same request.
+      expect(request?.args.join(' ')).toMatch(
+        /p20:pullRequest\(number:20\) \{[^}]*headRefOid commits\(last:1\) \{ nodes \{ commit \{ oid statusCheckRollup/
+      );
+
+      // CI failed on the blocker's unchanged head after the sync.
+      const failing = project(host, head);
+      failing.planning.nativePulls[2] = [failedCheck(pull(20, head), 'E2E Tests')];
+      await host.save(failing);
+      const failed = await check();
+      expect(failed.decision).toEqual({
+        kind: 'rejected',
+        reason: 'Prerequisite #2 pull request #20 has no eligible CI on its head.',
+      });
+      expect(failed.requests).toHaveLength(1);
+
       // The blocker's pull request moved since the sync.
       await host.save(project(host, 'd'.repeat(40)));
       const moved = await check();
@@ -456,6 +497,50 @@ it(
     })
 );
 
+it(
+  'fails the fresh admission check closed when the head check results are incomplete',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const head = 'a'.repeat(40);
+      await host.save(project(host, head));
+      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        prerequisites: [],
+        synced: () => Effect.succeed(evidence),
+      });
+      const paged = project(host, head);
+      const [node] = pull(20, head).commits.nodes;
+      paged.planning.nativePulls[2] = [
+        pull(20, head, {
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  ...node.commit,
+                  statusCheckRollup: {
+                    ...node.commit.statusCheckRollup,
+                    contexts: {
+                      ...node.commit.statusCheckRollup.contexts,
+                      pageInfo: { hasNextPage: true },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        }),
+      ];
+      await host.save(paged);
+
+      await expect(
+        Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
+      ).rejects.toMatchObject({ operation: 'fresh-admission-check' });
+    })
+);
+
 it.each([
   ['candidate', { i1: { number: 9 } }],
   ['blocker', { i2: { url: issueUrl(9) } }],
@@ -481,8 +566,14 @@ it.each([
         },
         i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
         i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
-        p20: { number: 20, url: pullUrl(20), state: 'OPEN', headRefOid: head },
-        p30: { number: 30, url: pullUrl(30), state: 'MERGED', headRefOid: 'c'.repeat(40) },
+        p20: { number: 20, url: pullUrl(20), state: 'OPEN', headRefOid: head, commits: pull(20, head).commits },
+        p30: {
+          number: 30,
+          url: pullUrl(30),
+          state: 'MERGED',
+          headRefOid: 'c'.repeat(40),
+          commits: pull(30, 'c'.repeat(40)).commits,
+        },
       };
       for (const [alias, fields] of Object.entries(mismatch))
         answered[alias] = { ...answered[alias], ...fields };
@@ -532,8 +623,20 @@ it(
                 },
                 i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
                 i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
-                p20: { number: 20, url: pullUrl(20), state: 'OPEN', headRefOid: head },
-                p30: { number: 30, url: pullUrl(30), state: 'MERGED', headRefOid: 'c'.repeat(40) },
+                p20: {
+                  number: 20,
+                  url: pullUrl(20),
+                  state: 'OPEN',
+                  headRefOid: head,
+                  commits: pull(20, head).commits,
+                },
+                p30: {
+                  number: 30,
+                  url: pullUrl(30),
+                  state: 'MERGED',
+                  headRefOid: 'c'.repeat(40),
+                  commits: pull(30, 'c'.repeat(40)).commits,
+                },
               },
             },
           }),

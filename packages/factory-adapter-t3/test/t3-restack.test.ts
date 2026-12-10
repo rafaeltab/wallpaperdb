@@ -240,6 +240,14 @@ process.exit(2);
     return git(worktree, ['rev-parse', 'HEAD']);
   };
 
+  const openJournal = (name: string) => {
+    const dir = join(directory, name);
+    return {
+      read: (record: string) => readRecord(dir, record),
+      write: publisher(dir),
+    };
+  };
+
   return {
     directory,
     project,
@@ -252,6 +260,7 @@ process.exit(2);
     saveState,
     loadState,
     initWorktreeOn,
+    openJournal,
     mcp: {
       mcpEndpoint: 'http://127.0.0.1:1/mcp',
       mcpAuthorization: fileMcpAuthorization(join(directory, 'auth')),
@@ -283,6 +292,79 @@ function stateReceipt(
   return classification ? `<RESTACK>${classification}</RESTACK>\n${payload}` : payload;
 }
 
+function createRestackObservations(
+  worktree: string,
+  opId: string,
+  branch: string,
+  state: { status: string; pending: number }
+): T3Observations {
+  return {
+    inventoryReady: () => true,
+    retain: () => undefined,
+    retainIdentity: () => undefined,
+    releaseIdentity: () => undefined,
+    retainJob: () => undefined,
+    list: () => [
+      { threadId: 'obs-restack', title: `Factory restack ${opId}`, status: state.status },
+    ],
+    show: () => ({
+      thread: {
+        threadId: 'obs-restack',
+        projectId: 'project-id',
+        title: `Factory restack ${opId}`,
+        branch,
+        worktreePath: worktree,
+        providerInstanceId: 'codex',
+        model: 'gpt-6.1-sol',
+        status: state.status,
+        pendingRequestCount: state.pending,
+        latestRunId: 'run-obs',
+        latestRunOrdinal: 1,
+      },
+      messages: [],
+    }),
+    inactive: () => 'idle' as const,
+    activity: () => ({
+      thread: {
+        threadId: 'obs-restack',
+        status: state.status,
+        latestRunId: 'run-obs',
+        pendingRequestCount: state.pending,
+        blockedOnThreadWait: false,
+        pendingBackgroundTasks: [],
+        activeRunId: null,
+        pullRequests: [],
+      },
+      recentRuns: [
+        {
+          runId: 'run-obs',
+          ordinal: 1,
+          status: state.status,
+          startedAt: '2026-12-09T00:00:00.000Z',
+        },
+      ],
+      items: state.pending
+        ? [
+            {
+              itemId: 'q-obs',
+              runId: 'run-obs',
+              type: 'user_input_request',
+              status: 'waiting',
+              text: 'Observed pending question?',
+              sourceThreadId: 'obs-restack',
+              visibility: 'local',
+              position: 0,
+              updatedAt: '2026-12-09T00:00:00.000Z',
+            },
+          ]
+        : [],
+      hasMore: false,
+      nextPosition: null,
+    }),
+    close: async () => undefined,
+  } as unknown as T3Observations;
+}
+
 it(
   'resolves SIMPLE and COMPLEX managed conflicts and completes independent review via t3RebaseResolver',
   drivenAdapterIntegrationTests,
@@ -310,7 +392,6 @@ it(
         },
       };
 
-      // First call launches the recovery worker and reports pending while running.
       expect(await Effect.runPromise(resolver.resolve(request))).toEqual({ kind: 'pending' });
       const state = await f.loadState();
       expect(state.threads).toHaveLength(1);
@@ -318,7 +399,6 @@ it(
       const resolvedHead = await f.initWorktreeOn(thread.branch, f.onto);
       const key = thread.branch.replace('factory-restack/', '');
 
-      // Complete the worker with a COMPLEX receipt.
       thread.status = 'completed';
       thread.runs = [{ id: 'run-1', ordinal: 1, status: 'completed' }];
       thread.messages.push({
@@ -334,14 +414,12 @@ it(
         classification: 'complex',
       });
 
-      // Review sends the review instruction and waits while running/without review receipt.
       expect(await Effect.runPromise(resolver.review(request, resolvedHead))).toEqual({
         kind: 'pending',
       });
       const afterReviewSend = await f.loadState();
       expect(afterReviewSend.sent).toHaveLength(1);
 
-      // Worker completes review with a new repaired commit and matching review receipt.
       await writeFile(join(f.worktree, 'review-fix.txt'), 'reviewed');
       f.git(f.worktree, ['add', '.']);
       f.git(f.worktree, ['commit', '-m', 'review fix']);
@@ -368,16 +446,58 @@ it(
 );
 
 it(
-  'reconciles malformed and legacy recovery responses up to budget exhaustion and detects drift, questions, owner changes, and cancellation',
+  'parks t3Restacker in awaiting-answer while the recovery thread has a pending question',
   drivenAdapterIntegrationTests,
   async () => {
     const f = await setupRestackFixture();
     try {
-      const journalDir = join(f.directory, 'restack-journal');
-      const journal = {
-        read: (name: string) => readRecord(journalDir, name),
-        write: publisher(journalDir),
+      const operation = {
+        mode: 'managed-conflict' as const,
+        id: 'op-question',
+        number: 205,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/205',
+        oldHead: f.oldHead,
+        parent: f.boundary,
+        onto: f.onto,
+        context: 'preserve tests',
       };
+      const restacker = t3Restacker(
+        { binary: f.binary, project: f.project, projectId: 'project-id', ...f.mcp },
+        operation,
+        f.openJournal('question-journal')
+      );
+
+      const launched = await Effect.runPromise(restacker.resolve());
+      expect(launched.bindingAvailable).toBe(false);
+      const state = await f.loadState();
+      const thread = state.threads[0];
+      await f.initWorktreeOn(thread.branch, f.onto);
+
+      thread.pendingRequestCount = 1;
+      thread.pendingQuestion = {
+        id: 'req-1',
+        text: 'Should we preserve the legacy flag?',
+        startedAt: '2026-12-09T00:00:00.000Z',
+      };
+      await f.saveState(state);
+
+      expect(await Effect.runPromise(restacker.resolve())).toMatchObject({
+        phase: 'awaiting-answer',
+        active: false,
+        question: 'Should we preserve the legacy flag?',
+      });
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'reconciles malformed and legacy recovery responses without charging migration against ordinary budget until exhaustion',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupRestackFixture();
+    try {
       const operation = {
         mode: 'managed-conflict' as const,
         id: 'op-reconcile',
@@ -397,44 +517,22 @@ it(
           ...f.mcp,
         },
         operation,
-        journal
+        f.openJournal('reconcile-journal')
       );
 
-      // Launch worker.
-      const launched = await Effect.runPromise(restacker.resolve());
-      expect(launched.bindingAvailable).toBe(false);
+      await Effect.runPromise(restacker.resolve());
       const state = await f.loadState();
       const thread = state.threads[0];
-      const resolvedHead = await f.initWorktreeOn(thread.branch, f.onto);
+      await f.initWorktreeOn(thread.branch, f.onto);
 
-      // Pending question parks the worker in awaiting-answer.
-      thread.pendingRequestCount = 1;
-      thread.pendingQuestion = {
-        id: 'req-1',
-        text: 'Should we preserve the legacy flag?',
-        startedAt: '2026-12-09T00:00:00.000Z',
-      };
-      await f.saveState(state);
-      const awaiting = await Effect.runPromise(restacker.resolve());
-      expect(awaiting).toMatchObject({
-        phase: 'awaiting-answer',
-        active: false,
-        question: 'Should we preserve the legacy flag?',
-      });
-
-      // Clear question and complete with a malformed JSON reply -> triggers reconciliation attempt 1.
-      thread.pendingRequestCount = 0;
-      thread.pendingQuestion = undefined;
       thread.status = 'completed';
       thread.runs = [{ id: 'run-1', ordinal: 1, status: 'completed' }];
       thread.messages.push({ role: 'assistant', runId: 'run-1', text: '{"operation": "broken' });
       await f.saveState(state);
-      const firstReconcile = await Effect.runPromise(restacker.resolve());
-      expect(firstReconcile.commit).toBeUndefined();
+      expect((await Effect.runPromise(restacker.resolve())).commit).toBeUndefined();
       const afterFirst = await f.loadState();
       expect(afterFirst.sent).toHaveLength(1);
 
-      // Reply with legacy format (operation/outcome) -> triggers separate migration without spending ordinary budget.
       const t2 = afterFirst.threads[0];
       t2.status = 'completed';
       t2.latestRunId = 'run-2';
@@ -445,12 +543,10 @@ it(
         text: JSON.stringify({ operation: operation.id, outcome: 'SIMPLE' }),
       });
       await f.saveState(afterFirst);
-      const migration = await Effect.runPromise(restacker.resolve());
-      expect(migration.commit).toBeUndefined();
+      expect((await Effect.runPromise(restacker.resolve())).commit).toBeUndefined();
       const afterMigration = await f.loadState();
       expect(afterMigration.sent).toHaveLength(2);
 
-      // Reply without valid receipt -> spends attempt 2, then next failure exhausts budget -> manual-recovery.
       const t3 = afterMigration.threads[0];
       t3.status = 'completed';
       t3.latestRunId = 'run-3';
@@ -466,87 +562,10 @@ it(
       t4.runs.push({ id: 'run-4', ordinal: 4, status: 'completed' });
       t4.messages.push({ role: 'assistant', runId: 'run-4', text: 'Exhausted' });
       await f.saveState(afterThird);
-      const exhausted = await Effect.runPromise(restacker.resolve());
-      expect(exhausted).toMatchObject({ phase: 'manual-recovery', active: false });
-
-      // Separate operation: verify resolution drift, cancellation, and owner change.
-      const driftDir = join(f.directory, 'drift-journal');
-      const driftJournal = {
-        read: (name: string) => readRecord(driftDir, name),
-        write: publisher(driftDir),
-      };
-      const driftOp = { ...operation, id: 'op-drift' };
-      const driftRestacker = t3Restacker(
-        { binary: f.binary, project: f.project, projectId: 'project-id', ...f.mcp },
-        driftOp,
-        driftJournal
-      );
-      await Effect.runPromise(driftRestacker.resolve());
-      const driftState = await f.loadState();
-      const driftThread = driftState.threads.find(
-        (t) => t.title === `Factory restack ${driftOp.id}`
-      );
-      if (!driftThread) throw new Error('Expected drift thread');
-      const head1 = await f.initWorktreeOn(driftThread.branch, f.onto);
-      driftThread.status = 'completed';
-      driftThread.runs = [{ id: 'run-1', ordinal: 1, status: 'completed' }];
-      driftThread.messages.push({
-        role: 'assistant',
-        runId: 'run-1',
-        text: stateReceipt(driftOp.id, 205, f.onto, head1, undefined, 'SIMPLE'),
-      });
-      await f.saveState(driftState);
-      expect(await Effect.runPromise(driftRestacker.resolve())).toMatchObject({
-        commit: head1,
-        classification: 'SIMPLE',
-      });
-
-      // Mutating head after SIMPLE acceptance triggers manual-recovery drift.
-      await writeFile(join(f.worktree, 'extra.txt'), 'drift');
-      f.git(f.worktree, ['add', '.']);
-      f.git(f.worktree, ['commit', '-m', 'drift']);
-      const head2 = f.git(f.worktree, ['rev-parse', 'HEAD']);
-      driftThread.messages.push({
-        role: 'assistant',
-        runId: 'run-1',
-        text: stateReceipt(driftOp.id, 205, f.onto, head2, undefined, 'SIMPLE'),
-      });
-      await f.saveState(driftState);
-      expect(await Effect.runPromise(driftRestacker.resolve())).toMatchObject({
-        phase: 'manual-recovery',
-        progress: 'Resolution head changed before publication',
-      });
-
-      // Cancelled thread persists cancelled.json and stops recovery.
-      driftThread.status = 'cancelled';
-      await f.saveState(driftState);
-      expect(await Effect.runPromise(driftRestacker.resolve())).toMatchObject({
+      expect(await Effect.runPromise(restacker.resolve())).toMatchObject({
         phase: 'manual-recovery',
         active: false,
       });
-      expect(await Effect.runPromise(driftRestacker.review(head2))).toBe(false);
-
-      // Owner change detection when threadId mismatches worker.json.
-      const ownerDir = join(f.directory, 'owner-journal');
-      const ownerJournal = {
-        read: (name: string) => readRecord(ownerDir, name),
-        write: publisher(ownerDir),
-      };
-      await ownerJournal.write('worker.json', { threadId: 'different-owner' });
-      await ownerJournal.write('launch.json', driftOp);
-      const ownerRestacker = t3Restacker(
-        { binary: f.binary, project: f.project, projectId: 'project-id', ...f.mcp },
-        driftOp,
-        ownerJournal
-      );
-      expect(await Effect.runPromise(ownerRestacker.resolve())).toMatchObject({
-        phase: 'manual-recovery',
-        active: false,
-        threadId: 'different-owner',
-      });
-
-      // Verify invalid comparison checks (branch without onto ancestor, dirty tree, merge commit).
-      expect(resolvedHead).toMatch(/^[a-f0-9]{40}$/);
     } finally {
       await f.cleanup();
     }
@@ -554,7 +573,164 @@ it(
 );
 
 it(
-  'uses T3Observations in t3Execution and t3Restacker when provided',
+  'enters manual-recovery when the resolution head drifts after acceptance',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupRestackFixture();
+    try {
+      const operation = {
+        mode: 'managed-conflict' as const,
+        id: 'op-drift',
+        number: 205,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/205',
+        oldHead: f.oldHead,
+        parent: f.boundary,
+        onto: f.onto,
+        context: 'preserve tests',
+      };
+      const restacker = t3Restacker(
+        { binary: f.binary, project: f.project, projectId: 'project-id', ...f.mcp },
+        operation,
+        f.openJournal('drift-journal')
+      );
+
+      await Effect.runPromise(restacker.resolve());
+      const state = await f.loadState();
+      const thread = state.threads[0];
+      const head1 = await f.initWorktreeOn(thread.branch, f.onto);
+      thread.status = 'completed';
+      thread.runs = [{ id: 'run-1', ordinal: 1, status: 'completed' }];
+      thread.messages.push({
+        role: 'assistant',
+        runId: 'run-1',
+        text: stateReceipt(operation.id, 205, f.onto, head1, undefined, 'SIMPLE'),
+      });
+      await f.saveState(state);
+      expect(await Effect.runPromise(restacker.resolve())).toMatchObject({
+        commit: head1,
+        classification: 'SIMPLE',
+      });
+
+      await writeFile(join(f.worktree, 'extra.txt'), 'drift');
+      f.git(f.worktree, ['add', '.']);
+      f.git(f.worktree, ['commit', '-m', 'drift']);
+      const head2 = f.git(f.worktree, ['rev-parse', 'HEAD']);
+      thread.messages.push({
+        role: 'assistant',
+        runId: 'run-1',
+        text: stateReceipt(operation.id, 205, f.onto, head2, undefined, 'SIMPLE'),
+      });
+      await f.saveState(state);
+
+      expect(await Effect.runPromise(restacker.resolve())).toMatchObject({
+        phase: 'manual-recovery',
+        progress: 'Resolution head changed before publication',
+      });
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'persists cancellation and rejects review when the restack thread is cancelled',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupRestackFixture();
+    try {
+      const operation = {
+        mode: 'managed-conflict' as const,
+        id: 'op-cancel',
+        number: 205,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/205',
+        oldHead: f.oldHead,
+        parent: f.boundary,
+        onto: f.onto,
+        context: '',
+      };
+      const restacker = t3Restacker(
+        { binary: f.binary, project: f.project, projectId: 'project-id', ...f.mcp },
+        operation,
+        f.openJournal('cancel-journal')
+      );
+
+      await Effect.runPromise(restacker.resolve());
+      const state = await f.loadState();
+      const thread = state.threads[0];
+      const head = await f.initWorktreeOn(thread.branch, f.onto);
+      thread.status = 'cancelled';
+      await f.saveState(state);
+
+      expect(await Effect.runPromise(restacker.resolve())).toMatchObject({
+        phase: 'manual-recovery',
+        active: false,
+      });
+      expect(await Effect.runPromise(restacker.review(head))).toBe(false);
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'enters manual-recovery when the persisted worker owner mismatches the live thread',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupRestackFixture();
+    try {
+      const operation = {
+        mode: 'managed-conflict' as const,
+        id: 'op-owner',
+        number: 205,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/205',
+        oldHead: f.oldHead,
+        parent: f.boundary,
+        onto: f.onto,
+        context: '',
+      };
+      const branch = `factory-restack/${operation.id}`;
+      await f.initWorktreeOn(branch, f.onto);
+      await f.saveState({
+        threads: [
+          {
+            threadId: 'live-owner',
+            projectId: 'project-id',
+            title: `Factory restack ${operation.id}`,
+            branch,
+            worktreePath: f.worktree,
+            providerInstanceId: 'codex',
+            model: 'gpt-6.1-sol',
+            status: 'completed',
+            pendingRequestCount: 0,
+            latestRunId: 'run-1',
+            runs: [{ id: 'run-1', ordinal: 1, status: 'completed' }],
+            messages: [],
+          },
+        ],
+        sent: [],
+      });
+      const ownerJournal = f.openJournal('owner-journal');
+      await ownerJournal.write('worker.json', { threadId: 'different-owner' });
+      await ownerJournal.write('launch.json', operation);
+
+      const ownerRestacker = t3Restacker(
+        { binary: f.binary, project: f.project, projectId: 'project-id', ...f.mcp },
+        operation,
+        ownerJournal
+      );
+      expect(await Effect.runPromise(ownerRestacker.resolve())).toMatchObject({
+        phase: 'manual-recovery',
+        active: false,
+        threadId: 'different-owner',
+      });
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'uses T3Observations in t3Execution and reports ambiguous while thread details are unknown',
   drivenAdapterIntegrationTests,
   async () => {
     const f = await setupRestackFixture();
@@ -609,15 +785,26 @@ it(
         createdAt: 1,
         expectedStage: 'implementation' as const,
       };
-      // ObservationUnknown causes observe to report ambiguous.
       expect(await Effect.runPromise(exec.observe(intent))).toEqual({ kind: 'ambiguous' });
 
       showThrowsUnknown = false;
-      const observed = await Effect.runPromise(exec.observe(intent));
-      expect(observed).toMatchObject({ kind: 'unverified', threadId: 'obs-1', status: 'running' });
+      expect(await Effect.runPromise(exec.observe(intent))).toMatchObject({
+        kind: 'unverified',
+        threadId: 'obs-1',
+        status: 'running',
+      });
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
 
-      // Exercise observedCall inside mcpCall (t3_thread_read) and t3Restacker with observations,
-      // detached-HEAD managed replay, and non-onto branch detection.
+it(
+  'reads pending questions through T3Observations and rejects branches that do not contain onto',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupRestackFixture();
+    try {
       const obsOp = {
         mode: 'managed-conflict' as const,
         id: 'op-observed',
@@ -630,111 +817,78 @@ it(
       };
       const obsBranch = `factory-restack/${obsOp.id}`;
       f.git(f.worktree, ['checkout', '-B', obsBranch, f.oldHead]);
-      const obsJournalDir = join(f.directory, 'obs-restack-journal');
-      const obsJournal = {
-        read: (name: string) => readRecord(obsJournalDir, name),
-        write: publisher(obsJournalDir),
-      };
+      const obsJournal = f.openJournal('obs-restack-journal');
       await obsJournal.write('launch.json', obsOp);
-      let obsStatus = 'completed';
-      let obsPending = 1;
-      const restackObservations = {
-        inventoryReady: () => true,
-        retain: () => undefined,
-        retainIdentity: () => undefined,
-        releaseIdentity: () => undefined,
-        retainJob: () => undefined,
-        list: () => [
-          { threadId: 'obs-restack', title: `Factory restack ${obsOp.id}`, status: obsStatus },
-        ],
-        show: () => ({
-          thread: {
-            threadId: 'obs-restack',
-            projectId: 'project-id',
-            title: `Factory restack ${obsOp.id}`,
-            branch: obsBranch,
-            worktreePath: f.worktree,
-            providerInstanceId: 'codex',
-            model: 'gpt-6.1-sol',
-            status: obsStatus,
-            pendingRequestCount: obsPending,
-            latestRunId: 'run-obs',
-            latestRunOrdinal: 1,
-          },
-          messages: [],
-        }),
-        inactive: () => 'idle' as const,
-        activity: () => ({
-          thread: {
-            threadId: 'obs-restack',
-            status: obsStatus,
-            latestRunId: 'run-obs',
-            pendingRequestCount: obsPending,
-            blockedOnThreadWait: false,
-            pendingBackgroundTasks: [],
-            activeRunId: null,
-            pullRequests: [],
-          },
-          recentRuns: [
-            {
-              runId: 'run-obs',
-              ordinal: 1,
-              status: obsStatus,
-              startedAt: '2026-12-09T00:00:00.000Z',
-            },
-          ],
-          items: obsPending
-            ? [
-                {
-                  itemId: 'q-obs',
-                  runId: 'run-obs',
-                  type: 'user_input_request',
-                  status: 'waiting',
-                  text: 'Observed pending question?',
-                  sourceThreadId: 'obs-restack',
-                  visibility: 'local',
-                  position: 0,
-                  updatedAt: '2026-12-09T00:00:00.000Z',
-                },
-              ]
-            : [],
-          hasMore: false,
-          nextPosition: null,
-        }),
-        close: async () => undefined,
-      } as unknown as T3Observations;
+
+      const obsState = { status: 'completed', pending: 1 };
       const obsRestacker = t3Restacker(
         {
           binary: f.binary,
           project: f.project,
           projectId: 'project-id',
-          observations: restackObservations,
+          observations: createRestackObservations(f.worktree, obsOp.id, obsBranch, obsState),
         },
         obsOp,
         obsJournal
       );
-      // Pending question served through observedCall (mcpCall -> observations.activity).
+
       expect(await Effect.runPromise(obsRestacker.resolve())).toMatchObject({
         phase: 'awaiting-answer',
         question: 'Observed pending question?',
       });
 
-      // Clear question while branch head is at f.oldHead (does not contain f.onto -> containsOnto returns false).
-      obsPending = 0;
+      obsState.pending = 0;
       const nonOnto = await Effect.runPromise(obsRestacker.resolve());
       expect(nonOnto.commit).toBeUndefined();
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
 
-      // Detached HEAD without rebase-merge/rebase-apply returns null observation -> pending reconciliation.
+it(
+  'treats plain detached HEAD as unavailable and recognizes an active rebase-merge head-name as a managed replay',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupRestackFixture();
+    try {
+      const obsOp = {
+        mode: 'managed-conflict' as const,
+        id: 'op-replay-detached',
+        number: 700,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/700',
+        oldHead: f.oldHead,
+        parent: f.boundary,
+        onto: f.onto,
+        context: '',
+      };
+      const obsBranch = `factory-restack/${obsOp.id}`;
+      f.git(f.worktree, ['checkout', '-B', obsBranch, f.oldHead]);
       f.git(f.worktree, ['checkout', '--detach', f.oldHead]);
+      const obsJournal = f.openJournal('detached-journal');
+      await obsJournal.write('launch.json', obsOp);
+
+      const obsState = { status: 'completed', pending: 0 };
+      const obsRestacker = t3Restacker(
+        {
+          binary: f.binary,
+          project: f.project,
+          projectId: 'project-id',
+          observations: createRestackObservations(f.worktree, obsOp.id, obsBranch, obsState),
+        },
+        obsOp,
+        obsJournal
+      );
+
       expect(await Effect.runPromise(obsRestacker.resolve())).toMatchObject({
         bindingAvailable: false,
       });
 
-      // Detached HEAD with active rebase-merge head-name matching branch is recognized by hasManagedReplay.
       const gitDir = f.git(f.worktree, ['rev-parse', '--absolute-git-dir']);
       await mkdir(join(gitDir, 'rebase-merge'), { recursive: true });
       await writeFile(join(gitDir, 'rebase-merge', 'head-name'), `refs/heads/${obsBranch}\n`);
-      obsStatus = 'running';
+      obsState.status = 'running';
+
       expect(await Effect.runPromise(obsRestacker.resolve())).toMatchObject({
         phase: 'resolving',
         bindingAvailable: true,

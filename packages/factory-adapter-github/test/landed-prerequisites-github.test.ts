@@ -49,38 +49,38 @@ async function setupLandedRepository() {
   const newerMain = git('-C', publisher, 'rev-parse', 'HEAD');
   git('-C', publisher, 'push', 'origin', 'main');
 
-  return { host, git, landed, newerMain, publisher };
+  await host.save({
+    blockers: [{ number: 573, state: 'closed' }],
+    issueStates: { 573: 'CLOSED' },
+    defaultBranch: { name: 'main', tip: newerMain },
+    landedPrerequisites: { 573: [591] },
+    mergedPrerequisites: {
+      591: {
+        merged: true,
+        merge_commit_sha: landed,
+        head: { sha: landed },
+        base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
+        html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
+      },
+    },
+  });
+
+  const issues = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    read: host.readGitHub,
+  });
+
+  return { host, git, landed, newerMain, publisher, issues };
 }
 
 it(
-  'verifies candidate continuation bases against the certified prerequisite lineage',
+  'retains a valid continuation base between the landed prerequisite and current main tip',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, git, landed, newerMain } = await setupLandedRepository();
+    const { host, landed, issues } = await setupLandedRepository();
     try {
-      await host.save({
-        blockers: [{ number: 573, state: 'closed' }],
-        issueStates: { 573: 'CLOSED' },
-        defaultBranch: { name: 'main', tip: newerMain },
-        landedPrerequisites: { 573: [591] },
-        mergedPrerequisites: {
-          591: {
-            merged: true,
-            merge_commit_sha: landed,
-            head: { sha: landed },
-            base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
-            html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
-          },
-        },
-      });
-      const issues = githubIssues({
-        project: host.repository,
-        base: host.base,
-        prerequisites: [],
-        read: host.readGitHub,
-      });
-
-      // Valid candidate base between landed prerequisite and current main tip is retained.
       const valid = await Effect.runPromise(
         issues.inspect(580, { base: landed, prBase: 'main', continuation: true })
       );
@@ -88,26 +88,66 @@ it(
         blockersReady: true,
         prerequisite: { base: landed, prBase: 'main' },
       });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
 
-      // Malformed SHA candidate is rejected as comparisonInvalid.
+it(
+  'rejects a malformed SHA continuation base as comparisonInvalid',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host, issues } = await setupLandedRepository();
+    try {
       const invalidSha = await Effect.runPromise(
         issues.inspect(580, { base: 'not-a-sha', prBase: 'main', continuation: true })
       );
       expect(invalidSha).toMatchObject({ blockersReady: false, comparisonInvalid: true });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
 
-      // Mismatched prBase is rejected as comparisonInvalid.
+it(
+  'rejects a mismatched continuation prBase as comparisonInvalid',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host, landed, issues } = await setupLandedRepository();
+    try {
       const wrongPrBase = await Effect.runPromise(
         issues.inspect(580, { base: landed, prBase: 'feat/other', continuation: true })
       );
       expect(wrongPrBase).toMatchObject({ blockersReady: false, comparisonInvalid: true });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
 
-      // Candidate that omits the required landed prerequisite is rejected.
+it(
+  'rejects a continuation base that omits the required landed prerequisite',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host, issues } = await setupLandedRepository();
+    try {
       const missingPrereq = await Effect.runPromise(
         issues.inspect(580, { base: host.base, prBase: 'main', continuation: true })
       );
       expect(missingPrereq).toMatchObject({ blockersReady: false, comparisonInvalid: true });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
 
-      // Divergent commit not on current main lineage is rejected.
+it(
+  'rejects a divergent continuation commit not on the current main lineage',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host, git, issues } = await setupLandedRepository();
+    try {
       git('-C', host.repository, 'switch', '-c', 'side', host.base);
       git(
         '-C',
@@ -133,34 +173,11 @@ it(
 );
 
 it(
-  'permits an omitted closed prerequisite when landed on the selected base and blocks unlanded omissions',
+  'permits an omitted closed prerequisite when landed on the selected base',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, landed, newerMain } = await setupLandedRepository();
+    const { host, newerMain, issues } = await setupLandedRepository();
     try {
-      await host.save({
-        blockers: [{ number: 573, state: 'closed' }],
-        issueStates: { 573: 'CLOSED' },
-        defaultBranch: { name: 'main', tip: newerMain },
-        landedPrerequisites: { 573: [591] },
-        mergedPrerequisites: {
-          591: {
-            merged: true,
-            merge_commit_sha: landed,
-            head: { sha: landed },
-            base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
-            html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
-          },
-        },
-      });
-      const issues = githubIssues({
-        project: host.repository,
-        base: host.base,
-        prerequisites: [],
-        read: host.readGitHub,
-      });
-
-      // Omitted closed prerequisite already landed on origin/main is allowed.
       const landedOmission = await Effect.runPromise(
         issues.inspect(580, { includeCodeFromIssues: [] })
       );
@@ -168,8 +185,18 @@ it(
         blockersReady: true,
         prerequisite: { base: newerMain, prBase: 'main' },
       });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
 
-      // When the closed blocker has multiple merged closing PRs (ambiguous landing), omission is blocked.
+it(
+  'blocks omitting a closed prerequisite when landing evidence is ambiguous across multiple merged PRs',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host, landed, issues } = await setupLandedRepository();
+    try {
       await host.save({
         blockers: [{ number: 573, state: 'closed' }],
         issueStates: { 573: 'CLOSED' },

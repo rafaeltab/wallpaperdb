@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { initializeState } from '@wallpaperdb/factory-platform';
+import { initializeState, readRecord, type Executable } from '@wallpaperdb/factory-platform';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures/tags';
 import {
   fileMcpAuthorization,
@@ -23,11 +24,13 @@ interface FakeThread {
   latestRunId: string | null;
 }
 
-function fakeObservations(state: {
+interface ObsState {
   ready: boolean;
   threads: FakeThread[];
   inactive: 'idle' | 'busy';
-}): T3Observations & { released: string[] } {
+}
+
+function fakeObservations(state: ObsState): T3Observations & { released: string[] } {
   const released: string[] = [];
   return {
     released,
@@ -69,27 +72,43 @@ function initRepo(dir: string) {
   return { git, base: git(['rev-parse', 'HEAD']) };
 }
 
-it(
-  'launches, tracks, verifies head ownership, and stops a CI repair worker',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-ci-repair-'));
-    try {
-      initializeState(directory);
-      const project = join(directory, 'repo');
-      const worktree = join(directory, 'worktree');
-      execFileSync('mkdir', ['-p', project, worktree]);
-      const { base } = initRepo(project);
-      const wt = initRepo(worktree);
-      wt.git(['commit', '--allow-empty', '-m', 'fix']);
-      const fixHead = wt.git(['rev-parse', 'HEAD']);
+function repairOwnerDirectory(
+  repairRoot: string,
+  action: { id: string },
+  comparison: { url: string; branch: string; target: string }
+) {
+  const key = createHash('sha256')
+    .update(JSON.stringify([action.id, comparison.url, comparison.branch, comparison.target]))
+    .digest('hex');
+  return join(repairRoot, key);
+}
 
-      await writeFile(join(directory, 'auth'), 'Bearer controlled', { mode: 0o600 });
-      const binary = join(directory, 't3');
-      const launches: { title: string; branch: string; message: string }[] = [];
-      await writeFile(
-        binary,
-        `#!/usr/bin/env node
+async function setupCiRepairFixture(options?: {
+  ready?: boolean;
+  inactive?: 'idle' | 'busy';
+  binary?: Executable;
+  binaryScript?: (launchesPath: string) => string;
+  ignoredChecks?: readonly string[];
+  policyUrl?: string;
+  readExecution?: () => Promise<undefined>;
+}) {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-ci-repair-'));
+  initializeState(directory);
+  const project = join(directory, 'repo');
+  const worktree = join(directory, 'worktree');
+  await mkdir(project, { recursive: true });
+  await mkdir(worktree, { recursive: true });
+  const { base } = initRepo(project);
+  const wt = initRepo(worktree);
+  wt.git(['commit', '--allow-empty', '-m', 'fix']);
+  const fixHead = wt.git(['rev-parse', 'HEAD']);
+
+  await writeFile(join(directory, 'auth'), 'Bearer controlled', { mode: 0o600 });
+  const launchesPath = join(directory, 'launches.ndjson');
+  const defaultBinary = join(directory, 't3');
+  const script =
+    options?.binaryScript?.(launchesPath) ??
+    `#!/usr/bin/env node
 const args = process.argv.slice(2);
 const flag = (name) => {
   const index = args.indexOf(name);
@@ -97,63 +116,94 @@ const flag = (name) => {
 };
 if (args[0] === 'thread' && args[1] === 'start') {
   require('node:fs').appendFileSync(
-    ${JSON.stringify(join(directory, 'launches.ndjson'))},
+    ${JSON.stringify(launchesPath)},
     JSON.stringify({ title: flag('--title'), branch: flag('--branch'), message: flag('--message') }) + '\\n'
   );
   console.log(JSON.stringify({ threadId: 'repair-thread' }));
   process.exit(0);
 }
 process.exit(2);
-`
-      );
-      await chmod(binary, 0o700);
+`;
+  await writeFile(defaultBinary, script);
+  await chmod(defaultBinary, 0o700);
 
-      const obsState = {
-        ready: false,
-        threads: [] as FakeThread[],
-        inactive: 'busy' as 'idle' | 'busy',
-      };
-      const observations = fakeObservations(obsState);
-      const worker = t3CiRepair({
-        binary,
-        project,
-        projectId: 'project-id',
-        mcpEndpoint: 'http://127.0.0.1:1/mcp',
-        mcpAuthorization: fileMcpAuthorization(join(directory, 'auth')),
-        directory: join(directory, 'ci-repair'),
-        trustedBase: base,
-        observations,
-        readExecution: async () => undefined,
-        ignoredChecks: Effect.succeed(['ignored-check']),
-        policyUrl: () => 'https://example.invalid/ci-policy',
-      });
-      const action = {
-        id: 'repair-1',
-        kind: 'ci-repair' as const,
-        pr: 42,
-        head: base,
-        reason: 'ci failed',
-        dependsOn: ['rebase-1'] as const,
-      };
-      const comparison = {
-        pr: 42,
-        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-        branch: 'feat/42',
-        head: base,
-        previousHead: base,
-        previousTarget: 'main',
-        target: 'main',
-        onto: base,
-        previousChecks: [],
-      };
+  const obsState: ObsState = {
+    ready: options?.ready ?? true,
+    threads: [],
+    inactive: options?.inactive ?? 'busy',
+  };
+  const observations = fakeObservations(obsState);
+  const repairRoot = join(directory, 'ci-repair');
+  const worker = t3CiRepair({
+    binary: options?.binary ?? defaultBinary,
+    project,
+    projectId: 'project-id',
+    mcpEndpoint: 'http://127.0.0.1:1/mcp',
+    mcpAuthorization: fileMcpAuthorization(join(directory, 'auth')),
+    directory: repairRoot,
+    trustedBase: base,
+    observations,
+    readExecution: options?.readExecution ?? (async () => undefined),
+    ignoredChecks: Effect.succeed(options?.ignoredChecks ?? ['ignored-check']),
+    policyUrl: () => options?.policyUrl,
+  });
 
-      // Unclaimed worker does not own any head.
-      expect(await Effect.runPromise(worker.ownsHead(action, comparison, fixHead))).toBe('foreign');
+  const action = {
+    id: 'repair-1',
+    kind: 'ci-repair' as const,
+    pr: 42,
+    head: base,
+    reason: 'ci failed',
+    dependsOn: ['rebase-1'] as const,
+  };
+  const comparison = {
+    pr: 42,
+    url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+    branch: 'feat/42',
+    head: base,
+    previousHead: base,
+    previousTarget: 'main',
+    target: 'main',
+    onto: base,
+    previousChecks: [],
+  };
 
-      // Parks when inventory is not ready.
+  const readLaunches = async (): Promise<{ title: string; branch: string; message: string }[]> => {
+    try {
+      const text = (await readFile(launchesPath, 'utf8')).trim();
+      return text ? text.split('\n').map((line) => JSON.parse(line)) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  return {
+    directory,
+    repairRoot,
+    ownerDir: repairOwnerDirectory(repairRoot, action, comparison),
+    worktree,
+    wt,
+    base,
+    fixHead,
+    obsState,
+    observations,
+    worker,
+    action,
+    comparison,
+    readLaunches,
+    cleanup: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+it(
+  'parks before launching when observation inventory is not ready',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupCiRepairFixture({ ready: false });
+    try {
       expect(
         await Effect.runPromise(
-          worker.run(action, comparison, {
+          f.worker.run(f.action, f.comparison, {
             allowLaunch: true,
             trustedHead: false,
             failingChecks: ['ci/test'],
@@ -161,12 +211,22 @@ process.exit(2);
           })
         )
       ).toBe('parked');
+      expect(await f.readLaunches()).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
 
-      obsState.ready = true;
-      // Parks when all failing checks are ignored or launch authorization declines.
+it(
+  'parks when all failing checks are ignored or launch authorization declines',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupCiRepairFixture({ ready: true, ignoredChecks: ['ignored-check'] });
+    try {
       expect(
         await Effect.runPromise(
-          worker.run(action, comparison, {
+          f.worker.run(f.action, f.comparison, {
             allowLaunch: true,
             trustedHead: true,
             failingChecks: ['ignored-check'],
@@ -174,9 +234,10 @@ process.exit(2);
           })
         )
       ).toBe('parked');
+
       expect(
         await Effect.runPromise(
-          worker.run(action, comparison, {
+          f.worker.run(f.action, f.comparison, {
             allowLaunch: true,
             trustedHead: true,
             failingChecks: ['ci/test'],
@@ -185,10 +246,52 @@ process.exit(2);
         )
       ).toBe('parked');
 
-      // Launches and returns pending.
+      expect(await f.readLaunches()).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'parks without launching when launch preparation fails',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupCiRepairFixture({
+      ready: true,
+      readExecution: () => Promise.reject(new Error('execution settings unavailable')),
+    });
+    try {
       expect(
         await Effect.runPromise(
-          worker.run(action, comparison, {
+          f.worker.run(f.action, f.comparison, {
+            allowLaunch: true,
+            trustedHead: true,
+            failingChecks: ['ci/test'],
+            authorizeLaunch: () => Effect.succeed(true),
+          })
+        )
+      ).toBe('parked');
+      expect(await f.readLaunches()).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'launches a CI repair worker with applicable checks, reports stopped once idle, and releases identity',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupCiRepairFixture({
+      ready: true,
+      ignoredChecks: ['ignored-check'],
+      policyUrl: 'https://example.invalid/ci-policy',
+    });
+    try {
+      expect(
+        await Effect.runPromise(
+          f.worker.run(f.action, f.comparison, {
             allowLaunch: true,
             trustedHead: false,
             failingChecks: ['ci/test', 'ignored-check'],
@@ -197,66 +300,37 @@ process.exit(2);
         )
       ).toBe('pending');
 
-      const rawLaunches = execFileSync('cat', [join(directory, 'launches.ndjson')], {
-        encoding: 'utf8',
-      })
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line));
-      launches.push(...rawLaunches);
+      const launches = await f.readLaunches();
       expect(launches).toHaveLength(1);
       const { title, branch } = launches[0];
 
-      // Before the thread appears in observations, ownsHead returns pending.
-      expect(await Effect.runPromise(worker.ownsHead(action, comparison, fixHead))).toBe('pending');
-
-      // Duplicate threads are treated as uncertain -> ownsHead stays pending.
-      obsState.threads = [
+      f.obsState.threads = [
         {
           threadId: 't1',
           title,
           branch,
           status: 'running',
           projectId: 'project-id',
-          worktreePath: worktree,
+          worktreePath: f.worktree,
           latestRunId: 'r1',
         },
-        {
-          threadId: 't2',
-          title,
-          branch,
-          status: 'running',
-          projectId: 'project-id',
-          worktreePath: worktree,
-          latestRunId: 'r2',
-        },
       ];
-      expect(await Effect.runPromise(worker.ownsHead(action, comparison, fixHead))).toBe('pending');
-
-      // Single owned thread with worker branch pointing at fixHead verifies ownership.
-      wt.git(['branch', branch, fixHead]);
-      obsState.threads = [obsState.threads[0]];
-      expect(await Effect.runPromise(worker.ownsHead(action, comparison, fixHead))).toBe(
-        'verified'
-      );
-
-      // Unrelated commit while busy is pending, and foreign once idle.
-      wt.git(['checkout', '-b', 'unrelated', wt.base]);
-      wt.git(['commit', '--allow-empty', '-m', 'other']);
-      const foreignHead = wt.git(['rev-parse', 'HEAD']);
-      expect(await Effect.runPromise(worker.ownsHead(action, comparison, foreignHead))).toBe(
-        'pending'
-      );
-      obsState.threads[0].status = 'completed';
-      obsState.inactive = 'idle';
-      expect(await Effect.runPromise(worker.ownsHead(action, comparison, foreignHead))).toBe(
-        'foreign'
-      );
-
-      // Run sees the idle owned worker and reports stopped with attempted checks.
       expect(
         await Effect.runPromise(
-          worker.run(action, comparison, {
+          f.worker.run(f.action, f.comparison, {
+            allowLaunch: true,
+            trustedHead: false,
+            failingChecks: ['ci/test'],
+            authorizeLaunch: () => Effect.succeed(true),
+          })
+        )
+      ).toBe('pending');
+
+      f.obsState.threads[0].status = 'completed';
+      f.obsState.inactive = 'idle';
+      expect(
+        await Effect.runPromise(
+          f.worker.run(f.action, f.comparison, {
             allowLaunch: true,
             trustedHead: false,
             failingChecks: ['ci/test'],
@@ -265,68 +339,105 @@ process.exit(2);
         )
       ).toEqual({ kind: 'stopped', attemptedChecks: ['ci/test'] });
 
-      await Effect.runPromise(worker.release(action, comparison));
-      expect(observations.released).toEqual([title]);
+      await Effect.runPromise(f.worker.release(f.action, f.comparison));
+      expect(f.observations.released).toEqual([title]);
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await f.cleanup();
     }
   }
 );
 
 it(
-  'records spawn failure when T3 explicitly rejects a CI repair launch',
+  'verifies head ownership across unclaimed, missing, duplicate, owned, busy-unrelated, and idle-foreign commits',
   drivenAdapterIntegrationTests,
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'factory-ci-repair-reject-'));
+    const f = await setupCiRepairFixture({ ready: true });
     try {
-      initializeState(directory);
-      await writeFile(join(directory, 'auth'), 'Bearer controlled', { mode: 0o600 });
-      const binary = join(directory, 't3');
-      await writeFile(
-        binary,
-        `#!/usr/bin/env node
-console.error('JSON-RPC error -32602: Invalid params');
-process.exit(1);
-`
+      expect(await Effect.runPromise(f.worker.ownsHead(f.action, f.comparison, f.fixHead))).toBe(
+        'foreign'
       );
-      await chmod(binary, 0o700);
 
-      const observations = fakeObservations({ ready: true, threads: [], inactive: 'idle' });
-      const worker = t3CiRepair({
-        binary: join(directory, 'missing-t3'),
-        project: directory,
-        projectId: 'project-id',
-        mcpEndpoint: 'http://127.0.0.1:1/mcp',
-        mcpAuthorization: fileMcpAuthorization(join(directory, 'auth')),
-        directory: join(directory, 'ci-repair'),
-        trustedBase: 'a'.repeat(40),
-        observations,
-        readExecution: async () => undefined,
-        ignoredChecks: Effect.succeed([]),
-        policyUrl: () => undefined,
-      });
-      const action = {
-        id: 'repair-reject',
-        kind: 'ci-repair' as const,
-        pr: 99,
-        head: 'a'.repeat(40),
-        reason: 'ci failed',
-        dependsOn: ['rebase-1'] as const,
-      };
-      const comparison = {
-        pr: 99,
-        url: 'https://github.com/rafaeltab/wallpaperdb/pull/99',
-        branch: 'feat/99',
-        head: 'a'.repeat(40),
-        previousHead: 'a'.repeat(40),
-        previousTarget: 'main',
-        target: 'main',
-        onto: 'a'.repeat(40),
-        previousChecks: [],
-      };
+      expect(
+        await Effect.runPromise(
+          f.worker.run(f.action, f.comparison, {
+            allowLaunch: true,
+            trustedHead: false,
+            failingChecks: ['ci/test'],
+            authorizeLaunch: () => Effect.succeed(true),
+          })
+        )
+      ).toBe('pending');
+      const [{ title, branch }] = await f.readLaunches();
 
+      expect(await Effect.runPromise(f.worker.ownsHead(f.action, f.comparison, f.fixHead))).toBe(
+        'pending'
+      );
+
+      f.obsState.threads = [
+        {
+          threadId: 't1',
+          title,
+          branch,
+          status: 'running',
+          projectId: 'project-id',
+          worktreePath: f.worktree,
+          latestRunId: 'r1',
+        },
+        {
+          threadId: 't2',
+          title,
+          branch,
+          status: 'running',
+          projectId: 'project-id',
+          worktreePath: f.worktree,
+          latestRunId: 'r2',
+        },
+      ];
+      expect(await Effect.runPromise(f.worker.ownsHead(f.action, f.comparison, f.fixHead))).toBe(
+        'pending'
+      );
+
+      f.wt.git(['branch', branch, f.fixHead]);
+      f.obsState.threads = [f.obsState.threads[0]];
+      expect(await Effect.runPromise(f.worker.ownsHead(f.action, f.comparison, f.fixHead))).toBe(
+        'verified'
+      );
+
+      f.wt.git(['checkout', '-b', 'unrelated', f.wt.base]);
+      f.wt.git(['commit', '--allow-empty', '-m', 'other']);
+      const foreignHead = f.wt.git(['rev-parse', 'HEAD']);
+      expect(await Effect.runPromise(f.worker.ownsHead(f.action, f.comparison, foreignHead))).toBe(
+        'pending'
+      );
+
+      f.obsState.threads[0].status = 'completed';
+      f.obsState.inactive = 'idle';
+      expect(await Effect.runPromise(f.worker.ownsHead(f.action, f.comparison, foreignHead))).toBe(
+        'foreign'
+      );
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'records launch-not-started when T3 explicitly rejects a CI repair launch with JSON-RPC -32602',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupCiRepairFixture({
+      ready: true,
+      inactive: 'idle',
+      ignoredChecks: [],
+      binaryScript: (launchesPath) => `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ args: process.argv.slice(2) }) + '\\n');
+console.error(JSON.stringify({ code: -32602, message: 'Invalid params' }));
+process.exit(1);
+`,
+    });
+    try {
       const first = await Effect.runPromise(
-        worker.run(action, comparison, {
+        f.worker.run(f.action, f.comparison, {
           allowLaunch: true,
           trustedHead: true,
           failingChecks: ['ci/lint'],
@@ -334,11 +445,25 @@ process.exit(1);
         })
       );
       expect(first).toEqual({ kind: 'stopped', attemptedChecks: ['ci/lint'] });
+      expect(await f.readLaunches()).toHaveLength(1);
+      expect(await readRecord(f.ownerDir, 'launch-not-started.json')).toEqual({
+        reason: 'T3 rejected the request with -32602',
+      });
 
-      // Subsequent observation sees persisted spawnFailed record.
       expect(
         await Effect.runPromise(
-          worker.run(action, comparison, {
+          f.worker.run(f.action, f.comparison, {
+            allowLaunch: true,
+            trustedHead: true,
+            failingChecks: ['ci/lint'],
+            authorizeLaunch: () => Effect.succeed(true),
+          })
+        )
+      ).toEqual({ kind: 'stopped', attemptedChecks: ['ci/lint'] });
+
+      expect(
+        await Effect.runPromise(
+          f.worker.run(f.action, f.comparison, {
             allowLaunch: true,
             trustedHead: true,
             failingChecks: [],
@@ -347,43 +472,83 @@ process.exit(1);
         )
       ).toBe('parked');
 
-      // Runtime unavailability during preparation parks cleanly without crashing.
-      const unavailableWorker = t3CiRepair({
-        binary: () => Promise.reject(new T3RuntimeUnavailable('state-missing', '/missing')),
-        project: directory,
-        projectId: 'project-id',
-        mcpEndpoint: 'http://127.0.0.1:1/mcp',
-        mcpAuthorization: fileMcpAuthorization(join(directory, 'auth')),
-        directory: join(directory, 'ci-repair-unavail'),
-        trustedBase: 'a'.repeat(40),
-        observations,
-        readExecution: async () => undefined,
-        ignoredChecks: Effect.succeed([]),
-        policyUrl: () => undefined,
+      expect(await f.readLaunches()).toHaveLength(1);
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
+it(
+  'records launch-not-started when spawning the T3 CLI fails with ENOENT',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'factory-ci-repair-enoent-'));
+    try {
+      const f = await setupCiRepairFixture({
+        ready: true,
+        inactive: 'idle',
+        ignoredChecks: [],
+        binary: join(directory, 'missing-t3'),
       });
-      expect(
-        await Effect.runPromise(
-          unavailableWorker.run(
-            {
-              id: 'repair-unavail',
-              kind: 'ci-repair',
-              pr: 100,
-              head: 'a'.repeat(40),
-              reason: 'ci failed',
-              dependsOn: ['rebase-unavail'],
-            },
-            comparison,
-            {
+      try {
+        const result = await Effect.runPromise(
+          f.worker.run(f.action, f.comparison, {
+            allowLaunch: true,
+            trustedHead: true,
+            failingChecks: ['ci/lint'],
+            authorizeLaunch: () => Effect.succeed(true),
+          })
+        );
+        expect(result).toEqual({ kind: 'stopped', attemptedChecks: ['ci/lint'] });
+        expect(await readRecord(f.ownerDir, 'launch-not-started.json')).toEqual({
+          reason: 'T3 CLI could not start (ENOENT)',
+        });
+        expect(
+          await Effect.runPromise(
+            f.worker.run(f.action, f.comparison, {
               allowLaunch: true,
               trustedHead: true,
-              failingChecks: ['ci/lint'],
+              failingChecks: [],
               authorizeLaunch: () => Effect.succeed(true),
-            }
+            })
           )
-        )
-      ).toEqual({ kind: 'stopped', attemptedChecks: ['ci/lint'] });
+        ).toBe('parked');
+      } finally {
+        await f.cleanup();
+      }
     } finally {
       await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+it(
+  'records launch-not-started and reports stopped when T3 runtime is unavailable during launch',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const f = await setupCiRepairFixture({
+      ready: true,
+      inactive: 'idle',
+      ignoredChecks: [],
+      binary: () => Promise.reject(new T3RuntimeUnavailable('state-missing', '/missing')),
+    });
+    try {
+      expect(
+        await Effect.runPromise(
+          f.worker.run(f.action, f.comparison, {
+            allowLaunch: true,
+            trustedHead: true,
+            failingChecks: ['ci/lint'],
+            authorizeLaunch: () => Effect.succeed(true),
+          })
+        )
+      ).toEqual({ kind: 'stopped', attemptedChecks: ['ci/lint'] });
+      expect(await readRecord(f.ownerDir, 'launch-not-started.json')).toEqual({
+        reason: 'T3 runtime unavailable (state-missing)',
+      });
+    } finally {
+      await f.cleanup();
     }
   }
 );

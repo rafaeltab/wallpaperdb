@@ -29,7 +29,9 @@ function isNonEmptyModulePath(value: unknown): value is string {
 }
 
 function isAdapterModulePath(value: unknown): value is string {
-	return typeof value === "string" && /^adapters\/[^/]+$/.test(value);
+	if (typeof value !== "string") return false;
+	const match = /^adapters\/([^/\\]+)$/.exec(value);
+	return match !== null && match[1] !== "." && match[1] !== "..";
 }
 
 function parsePublicModules(

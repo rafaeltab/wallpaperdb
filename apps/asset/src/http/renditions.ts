@@ -53,13 +53,16 @@ function knownValidators(header: string | undefined): RenditionRead['knownValida
 }
 /** Revalidation headers shared by full and not-modified responses. */
 function validated(reply: FastifyReply, rendition: Rendition) {
-  return reply.header('Cache-Control', 'no-cache').header('ETag', entityTag(rendition.validator));
+  reply.header('Cache-Control', 'no-cache');
+  if (rendition.validator !== undefined) reply.header('ETag', entityTag(rendition.validator));
+  return reply;
 }
 function describe(reply: FastifyReply, id: string, rendition: Rendition) {
-  return validated(reply, rendition)
+  validated(reply, rendition)
     .type(rendition.mimeType)
-    .header('Content-Length', rendition.byteLength)
     .header('Content-Disposition', `inline; filename="${id}.${rendition.extension}"`);
+  if (rendition.byteLength !== undefined) reply.header('Content-Length', rendition.byteLength);
+  return reply;
 }
 const selectorSchema = {
   type: 'object',

@@ -4,17 +4,25 @@ export {
   SourceStore,
   SourceBytes,
   MandatoryInspection,
+  RenditionProcessor,
   Sources,
   SourceAcceptanceOutbox,
+  type SourceDepth,
+  type SupplementaryFacts,
+  type SourceInspection,
   type SourceFacts,
   type SourceOperation,
   type RenditionRequest,
   type RenditionRequestNormalization,
+  type RenditionProcessingFacts,
   type Rendition,
   type RenditionColor,
   renditionSelectors,
   type RenditionRead,
   type RenditionOutcome,
+  type RenditionResizeJob,
+  type RenditionProcessingResult,
+  type RenditionProcessorPort,
   type CandidateIntent,
   type Candidate,
   type AcceptedSource,
@@ -33,9 +41,13 @@ export {
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
+export { qualifiedResizeDepthBits } from './exact-rendition.js';
 export {
+  initialRenditionLimits,
   initialSourcePolicies,
+  resolveRenditionLimits,
   resolveSourceOperations,
+  type RenditionLimits,
   type SourcePolicy,
   type SourceOperations,
 } from './policy.js';

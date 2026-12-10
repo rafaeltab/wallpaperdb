@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { AssetIdentifierSchema, OwnerValueSchema } from '@wallpaperdb/events/schemas';
 import { z } from 'zod';
-import { resolveSourceOperations } from './capabilities/sources/index.js';
+import {
+  initialRenditionLimits,
+  resolveRenditionLimits,
+  resolveSourceOperations,
+} from './capabilities/sources/index.js';
 import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
 
 const credential = z
@@ -114,6 +118,17 @@ const schema = z
       })
       .strict()
       .default({ timeoutMs: 30000 }),
+    renditionProcessing: z
+      .object({
+        maxOutputBytes: z.number().int().min(1).max(268435456).optional(),
+        timeoutMs: z.number().int().min(1000).max(600000).optional(),
+        maxWidth: z.number().int().min(1).max(20000).optional(),
+        maxHeight: z.number().int().min(1).max(20000).optional(),
+        maxPixels: z.number().int().min(1).max(100000000).optional(),
+      })
+      .strict()
+      .default(initialRenditionLimits)
+      .transform(resolveRenditionLimits),
     delivery: z
       .object({
         maxAttempts: z.number().int().min(1).max(100),

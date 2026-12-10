@@ -1,33 +1,23 @@
 import { Context, Data, type Effect } from 'effect';
 import type { CommandContext } from '../lifecycle/index.js';
-import type { SourceFacts } from '../sources/index.js';
+import type {
+  SourceDepth,
+  SourceFacts,
+  SourceInspection,
+  SupplementaryFacts,
+} from '../sources/index.js';
+
+export type { SourceDepth, SourceInspection, SupplementaryFacts };
 
 export class InspectionFailure extends Data.TaggedError('InspectionFailure')<{
   readonly operation: string;
   readonly cause: unknown;
 }> {}
 
-export type SourceDepth =
-  | { readonly kind: 'single'; readonly bits: number }
-  | { readonly kind: 'gain-map'; readonly baseBits: number; readonly mapBits: number };
-/** Supplementary Source facts. Null is an explicit unknown, never an assumed value. */
-export interface SupplementaryFacts {
-  readonly range: 'sdr' | 'hdr' | null;
-  readonly gamut: 'srgb' | 'p3' | 'rec2020' | null;
-  readonly depth: SourceDepth | null;
-  readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
-}
 export type InspectionOutcome =
   | { readonly kind: 'inspected'; readonly facts: SupplementaryFacts }
   /** The bytes are deterministically unreadable or unsupported by supplementary inspection. */
   | { readonly kind: 'uninspectable' };
-/** `facts` are the latest usable facts. Reinspection retains them until explicitly invalidated. */
-export interface SourceInspection {
-  readonly status: 'pending' | 'inspected' | 'uninspectable' | 'failed';
-  /** Earliest time, in epoch milliseconds, a pending inspection can finish or retry. */
-  readonly retryAt?: number;
-  readonly facts: SupplementaryFacts | null;
-}
 export interface InspectedAsset {
   readonly assetId: string;
   readonly deliveryRevision: string;

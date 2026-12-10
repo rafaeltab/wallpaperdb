@@ -305,11 +305,24 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(result).toEqual({ kind: 'output-limit-exceeded' });
       expect(await readdir(stagingDir)).toEqual([]);
       expect(workerChildren()).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
 
-      // Digest mismatch fails cleanly and removes transient staging.
-      const tampered = await makeJob('tampered', png, 'png', 256, 256, {
-        sourceFacts: { ...job.sourceFacts, digest: 'f'.repeat(64) },
-      });
+  it('rejects a Source digest mismatch and removes transient staging', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const png = await sharp({
+        create: { width: 64, height: 64, channels: 3, background: '#112233' },
+      })
+        .png()
+        .toBuffer();
+      const baseJob = await makeJob('tampered', png, 'png', 32, 32);
+      const tampered = {
+        ...baseJob,
+        sourceFacts: { ...baseJob.sourceFacts, digest: 'f'.repeat(64) },
+      };
       const failed = await runtime.runPromise(
         RenditionProcessor.use((p) => p.resize(tampered)).pipe(Effect.flip)
       );

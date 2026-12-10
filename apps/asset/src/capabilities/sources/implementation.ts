@@ -26,7 +26,12 @@ import {
   type RenditionLimits,
   type SourcePolicy,
 } from './policy.js';
-import { decideRendition, type RenditionDecision, type ResizePlan } from './rendition-planning.js';
+import {
+  alphaPreserved,
+  decideRendition,
+  type RenditionDecision,
+  type ResizePlan,
+} from './rendition-planning.js';
 const unavailable = { kind: 'unavailable' } as const;
 const nonterminal = (candidate: Candidate) =>
   !['accepted', 'rejected', 'cancelled'].includes(candidate.status);
@@ -244,14 +249,6 @@ function protectedSourceFor(decision: RenditionDecision): string | undefined {
   if (decision.kind === 'exact') return decision.rendition.sourceId;
   return decision.kind === 'resize' ? decision.plan.sourceId : undefined;
 }
-function alphaFactMatches(
-  actual: RenditionProcessingFacts['alpha'],
-  expected: ResizePlan['alpha']
-) {
-  if (expected === 'opaque') return actual === 'opaque';
-  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
-  return actual === 'fractional';
-}
 function processingGeometryMatches(
   facts: RenditionProcessingFacts,
   plan: ResizePlan,
@@ -272,7 +269,8 @@ function processingColorMatches(facts: RenditionProcessingFacts, plan: ResizePla
     facts.gamut === plan.gamut &&
     facts.depth?.kind === 'single' &&
     facts.depth.bits === plan.depthBits &&
-    alphaFactMatches(facts.alpha, plan.alpha)
+    facts.alpha !== null &&
+    alphaPreserved(facts.alpha, plan.alpha)
   );
 }
 function processingFactsMatch(

@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import {
   alphaCoverage,
   encodingSignals,
-  extractPngCicp,
   iccSignals,
   readEncodingSignalsFile,
   readPngCicpFile,
@@ -335,10 +334,6 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
     const base = await image().withIccProfile('p3').png().toBuffer();
     const cicpBytes = Buffer.from([12, 13, 0, 1]);
     const withCicp = withPngChunk(base, 'cICP', cicpBytes);
-    expect(extractPngCicp(withCicp)).toEqual(cicpBytes);
-    expect(extractPngCicp(base)).toBeUndefined();
-    expect(extractPngCicp(Buffer.from('not png'))).toBeUndefined();
-    expect(extractPngCicp(base.subarray(0, 20))).toBeUndefined();
 
     const decorated = withPngChunk(
       withPngChunk(base, 'tEXt', Buffer.from('Comment\0Secret')),
@@ -351,7 +346,6 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
     const filtered = await runFilter(slices, cicpBytes);
     expect(filtered.includes('Secret')).toBe(false);
     expect(filtered.includes('ExifSecret')).toBe(false);
-    expect(extractPngCicp(filtered)).toEqual(cicpBytes);
     expect(encodingSignals('png', filtered)).toMatchObject({ gamut: 'p3', hdr: false });
     const meta = await sharp(filtered).metadata();
     expect(meta.format).toBe('png');
@@ -359,7 +353,7 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
 
     // Avoid duplicating cICP if the stream already carries one.
     const alreadyTagged = await runFilter([withCicp], cicpBytes);
-    expect(extractPngCicp(alreadyTagged)).toEqual(cicpBytes);
+    expect(encodingSignals('png', alreadyTagged)).toMatchObject({ gamut: 'p3', hdr: false });
   });
 
   it('rejects non-PNG and truncated PNG streams', async () => {
@@ -431,6 +425,52 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
         bits: 8,
         gainMap: true,
       });
+
+      // Multi-window JPEG scan across a 64 KiB boundary with an inter-scan gain-map APP2 whose
+      // 0xFF marker byte lands at the exact window edge (offset 65535 from the scan start).
+      const noisyRaw = Buffer.alloc(1024 * 1024 * 3);
+      for (let i = 0; i < noisyRaw.length; i++) noisyRaw[i] = (i * 2654435761) >>> 24;
+      const noisyJpeg = await sharp(noisyRaw, { raw: { width: 1024, height: 1024, channels: 3 } })
+        .jpeg({ quality: 92, progressive: true })
+        .toBuffer();
+      expect(noisyJpeg.length).toBeGreaterThan(200_000);
+      const noisyJpegPath = join(dir, 'noisy.jpg');
+      await writeFile(noisyJpegPath, noisyJpeg);
+      expect(await readEncodingSignalsFile('jpg', noisyJpegPath, noisyJpeg.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+
+      const baseJpeg = await image().jpeg().toBuffer();
+      const sos = baseJpeg.indexOf(Buffer.from([0xff, 0xda]));
+      const eoi = baseJpeg.subarray(baseJpeg.length - 2);
+      const beforeScan = baseJpeg.subarray(0, baseJpeg.length - 2);
+      // Place 0xFF of APP2 (0xFF 0xE2) at exact offset 2 + 65535 = 65537 (last byte of first 64 KiB window).
+      const targetMarkerOffset = 2 + 65535;
+      const padLen = targetMarkerOffset - beforeScan.length;
+      expect(sos).toBeGreaterThan(0);
+      expect(padLen).toBeGreaterThan(60_000);
+      const isoPayload = Buffer.from('urn:iso:std:iso:ts:21496:-1\0payload');
+      const app2Head = Buffer.from([0xff, 0xe2, 0, 0]);
+      app2Head.writeUInt16BE(isoPayload.length + 2, 2);
+      const splitBoundaryJpeg = Buffer.concat([
+        beforeScan,
+        Buffer.alloc(padLen, 0x11),
+        app2Head,
+        isoPayload,
+        eoi,
+      ]);
+      expect(splitBoundaryJpeg[targetMarkerOffset]).toBe(0xff);
+      expect(splitBoundaryJpeg[targetMarkerOffset + 1]).toBe(0xe2);
+      const boundaryPath = join(dir, 'boundary-app2.jpg');
+      await writeFile(boundaryPath, splitBoundaryJpeg);
+      expect(await readEncodingSignalsFile('jpg', boundaryPath, splitBoundaryJpeg.length)).toEqual(
+        encodingSignals('jpg', splitBoundaryJpeg)
+      );
+      expect(
+        await readEncodingSignalsFile('jpg', boundaryPath, splitBoundaryJpeg.length)
+      ).toMatchObject({ bits: 8, gainMap: true });
 
       expect(await readEncodingSignalsFile('webp', jpegPath, bigJpeg.length)).toEqual({
         bits: 8,

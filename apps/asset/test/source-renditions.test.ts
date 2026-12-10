@@ -910,7 +910,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('revalidates generated GET with actual byte validator, cleans up transient output on 304, and maps output-limit-exceeded', async () => {
+    it('revalidates generated GET with actual byte validator and cleans up transient output on 304', async () => {
       const h = harness(asset([jpeg('d', 3840, 2160)], 'd', { d: inspected() }));
       try {
         const first = await h.deliver({ w: '1920' }, { bytes: true });
@@ -929,7 +929,9 @@ describe('Sources.deliver', capabilityTests, () => {
       } finally {
         await h.runtime.dispose();
       }
+    });
 
+    it('maps output-limit-exceeded from the processor and releases read protection', async () => {
       const oversized = harness(asset([jpeg('d', 3840, 2160)], 'd', { d: inspected() }), {
         resize: () => Effect.succeed({ kind: 'output-limit-exceeded' }),
       });
@@ -1033,176 +1035,203 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('returns unsupported or terminal Default status rather than metadata-pending for impossible multi-Source preserve combinations', async () => {
-      const pending: SourceInspection = {
-        status: 'pending',
-        retryAt: Date.now() + 4000,
-        facts: null,
-      };
-      const cases: readonly [
+    it.each<
+      [
         string,
         AcceptedSource[],
         Readonly<Record<string, SourceInspection>>,
         Record<string, unknown>,
         string,
-      ][] = [
+      ]
+    >([
+      [
+        'exact range=hdr against pending sdr-jpeg',
+        [jpeg('def', 1920, 1080)],
+        { def: { status: 'pending', retryAt: Date.now() + 4000, facts: null } },
+        { range: 'hdr' },
+        'unsupported',
+      ],
+      [
+        'inspected srgb secondary for gamut=p3 under pending Default',
+        [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160)],
+        {
+          def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+          srgbOnly: inspected(),
+        },
+        { w: '2400', gamut: 'p3' },
+        'unsupported',
+      ],
+      [
+        'inspected original-only secondary under pending Default',
+        [jpeg('def', 1920, 1080), jpeg('orig', 3840, 2160)],
+        {
+          def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+          orig: inspected({ ...sdr8, gamut: null }),
+        },
+        { w: '2400' },
+        'unsupported',
+      ],
+      [
+        'inspected Default with gamut: null and pending secondary under gamut=preserve',
+        [jpeg('def', 1920, 1080), jpeg('sec', 3840, 2160)],
+        {
+          def: inspected({ ...sdr8, gamut: null }),
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400' },
+        'unsupported',
+      ],
+      [
+        'uninspectable Default and pending secondary under gamut=preserve',
+        [jpeg('def', 1920, 1080), jpeg('sec', 3840, 2160)],
+        {
+          def: { status: 'uninspectable', facts: null },
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400' },
+        'source-uninspectable',
+      ],
+      [
+        'inspected fractional Default and pending opaque-intake secondary under transparency=preserve',
         [
-          'exact range=hdr against pending sdr-jpeg',
-          [jpeg('def', 1920, 1080)],
-          { def: pending },
-          { range: 'hdr' },
-          'unsupported',
+          source('def', {
+            width: 1920,
+            height: 1080,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: true,
+          }),
+          source('sec', {
+            width: 3840,
+            height: 2160,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
         ],
+        {
+          def: inspected({ ...sdr8, alpha: 'fractional' }),
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400' },
+        'unsupported',
+      ],
+      [
+        'pending opaque-intake Default and inspected fractional secondary under transparency=preserve',
         [
-          'inspected srgb secondary for gamut=p3 under pending Default',
-          [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160)],
-          { def: pending, srgbOnly: inspected() },
-          { w: '2400', gamut: 'p3' },
-          'unsupported',
+          jpeg('def', 1920, 1080),
+          source('sec', {
+            width: 3840,
+            height: 2160,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: true,
+          }),
         ],
+        {
+          def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+          sec: inspected({ ...sdr8, alpha: 'fractional' }),
+        },
+        { w: '1920', format: 'png' },
+        'unsupported',
+      ],
+      [
+        'inspected 16-bit PNG Default and pending JPEG secondary under depth=preserve',
         [
-          'inspected original-only secondary under pending Default',
-          [jpeg('def', 1920, 1080), jpeg('orig', 3840, 2160)],
-          { def: pending, orig: inspected({ ...sdr8, gamut: null }) },
-          { w: '2400' },
-          'unsupported',
+          source('def', {
+            width: 1920,
+            height: 1080,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
+          jpeg('sec', 3840, 2160),
         ],
+        {
+          def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400', format: 'jpg', depth: 'preserve' },
+        'unsupported',
+      ],
+      [
+        'inspected 16-bit PNG Default and pending WebP secondary under depth=preserve',
         [
-          'inspected Default with gamut: null and pending secondary under gamut=preserve',
-          [jpeg('def', 1920, 1080), jpeg('sec', 3840, 2160)],
-          { def: inspected({ ...sdr8, gamut: null }), sec: pending },
-          { w: '2400' },
-          'unsupported',
+          source('def', {
+            width: 1920,
+            height: 1080,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
+          source('sec', {
+            width: 3840,
+            height: 2160,
+            mimeType: 'image/webp',
+            model: 'sdr-webp',
+            hasAlpha: false,
+          }),
         ],
+        {
+          def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400', format: 'webp', depth: 'preserve' },
+        'unsupported',
+      ],
+      [
+        'inspected 10-bit PNG Default and pending PNG secondary resize under depth=preserve',
         [
-          'uninspectable Default and pending secondary under gamut=preserve',
-          [jpeg('def', 1920, 1080), jpeg('sec', 3840, 2160)],
-          { def: { status: 'uninspectable', facts: null }, sec: pending },
-          { w: '2400' },
-          'source-uninspectable',
+          source('def', {
+            width: 1920,
+            height: 1080,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
+          source('sec', {
+            width: 3840,
+            height: 2160,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
         ],
+        {
+          def: inspected({ ...sdr8, depth: { kind: 'single', bits: 10 } }),
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400', depth: 'preserve' },
+        'unsupported',
+      ],
+      [
+        'inspected 16-bit PNG Default and pending PNG secondary resize under depth=preserve stays pending',
         [
-          'inspected fractional Default and pending opaque-intake secondary under transparency=preserve',
-          [
-            source('def', {
-              width: 1920,
-              height: 1080,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: true,
-            }),
-            source('sec', {
-              width: 3840,
-              height: 2160,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-          ],
-          { def: inspected({ ...sdr8, alpha: 'fractional' }), sec: pending },
-          { w: '2400' },
-          'unsupported',
+          source('def', {
+            width: 1920,
+            height: 1080,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
+          source('sec', {
+            width: 3840,
+            height: 2160,
+            mimeType: 'image/png',
+            model: 'sdr-png',
+            hasAlpha: false,
+          }),
         ],
-        [
-          'pending opaque-intake Default and inspected fractional secondary under transparency=preserve',
-          [
-            jpeg('def', 1920, 1080),
-            source('sec', {
-              width: 3840,
-              height: 2160,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: true,
-            }),
-          ],
-          { def: pending, sec: inspected({ ...sdr8, alpha: 'fractional' }) },
-          { w: '1920', format: 'png' },
-          'unsupported',
-        ],
-        [
-          'inspected 16-bit PNG Default and pending JPEG secondary under depth=preserve',
-          [
-            source('def', {
-              width: 1920,
-              height: 1080,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-            jpeg('sec', 3840, 2160),
-          ],
-          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }), sec: pending },
-          { w: '2400', format: 'jpg', depth: 'preserve' },
-          'unsupported',
-        ],
-        [
-          'inspected 16-bit PNG Default and pending WebP secondary under depth=preserve',
-          [
-            source('def', {
-              width: 1920,
-              height: 1080,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-            source('sec', {
-              width: 3840,
-              height: 2160,
-              mimeType: 'image/webp',
-              model: 'sdr-webp',
-              hasAlpha: false,
-            }),
-          ],
-          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }), sec: pending },
-          { w: '2400', format: 'webp', depth: 'preserve' },
-          'unsupported',
-        ],
-        [
-          'inspected 10-bit PNG Default and pending PNG secondary resize under depth=preserve',
-          [
-            source('def', {
-              width: 1920,
-              height: 1080,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-            source('sec', {
-              width: 3840,
-              height: 2160,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-          ],
-          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 10 } }), sec: pending },
-          { w: '2400', depth: 'preserve' },
-          'unsupported',
-        ],
-        [
-          'inspected 16-bit PNG Default and pending PNG secondary resize under depth=preserve stays pending',
-          [
-            source('def', {
-              width: 1920,
-              height: 1080,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-            source('sec', {
-              width: 3840,
-              height: 2160,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              hasAlpha: false,
-            }),
-          ],
-          { def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }), sec: pending },
-          { w: '2400', depth: 'preserve' },
-          'metadata-pending',
-        ],
-      ];
-      for (const [_label, sources, inspections, query, expectedKind] of cases) {
+        {
+          def: inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+          sec: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+        },
+        { w: '2400', depth: 'preserve' },
+        'metadata-pending',
+      ],
+    ])(
+      'handles multi-Source preserve combination: %s',
+      async (_label, sources, inspections, query, expectedKind) => {
         const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
         try {
           expect(await h.deliver(query, { bytes: true })).toMatchObject({ kind: expectedKind });
@@ -1210,7 +1239,7 @@ describe('Sources.deliver', capabilityTests, () => {
           await h.runtime.dispose();
         }
       }
-    });
+    );
 
     it('rejects inconsistent processing facts (geometry, gamut, range, depth, orientation, alpha) and closes staged output', async () => {
       const baseBadFacts = {

@@ -169,6 +169,9 @@ async function main() {
   results.push(await measure('png8-noisy-5000x5000-to-3840x3840', noisyPng, 'png', 3840, 3840));
   results.push(await measure('png8-noisy-5000x5000-to-4800x4800', noisyPng, 'png', 4800, 4800));
 
+  const noisyJpeg = await noisyRgb(7680, 4320).jpeg({ quality: 92, progressive: true }).toBuffer();
+  results.push(await measure('jpeg-noisy-7680x4320-to-7200x4050', noisyJpeg, 'jpg', 7200, 4050));
+
   console.log(
     JSON.stringify(
       {

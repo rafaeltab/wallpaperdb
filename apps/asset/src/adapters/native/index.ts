@@ -17,7 +17,6 @@ export {
 export {
   alphaCoverage,
   encodingSignals,
-  extractPngCicp,
   iccSignals,
   readEncodingSignalsFile,
   readPngCicpFile,

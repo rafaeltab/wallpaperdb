@@ -83,6 +83,18 @@ function fill16BitCanvas(
   }
 }
 
+function copy16BitPixel(
+  src: Uint16Array,
+  srcChannels: 3 | 4,
+  si: number,
+  out: Uint16Array,
+  channels: 3 | 4,
+  di: number
+) {
+  out.set(src.subarray(si, si + 3), di);
+  if (channels === 4) out[di + 3] = srcChannels === 4 ? Number(src[si + 3]) : 65535;
+}
+
 /** Places 16-bit RGB/RGBA pixels centered on a 16-bit canvas without 8-bit quantization of alpha or color. */
 export function pad16BitCanvas(options: {
   readonly src: Uint16Array;
@@ -106,11 +118,7 @@ export function pad16BitCanvas(options: {
     for (let x = 0; x < options.contentWidth; x++) {
       const si = (y * options.contentWidth + x) * options.srcChannels;
       const di = ((y + top) * options.width + (x + left)) * channels;
-      pixels[di] = options.src[si] ?? 0;
-      pixels[di + 1] = options.src[si + 1] ?? 0;
-      pixels[di + 2] = options.src[si + 2] ?? 0;
-      if (channels === 4)
-        pixels[di + 3] = options.srcChannels === 4 ? (options.src[si + 3] ?? 0) : 65535;
+      copy16BitPixel(options.src, options.srcChannels, si, pixels, channels, di);
     }
   }
   return { channels, pixels };
@@ -122,15 +130,16 @@ const writeU16 = (buf: Buffer, val: number, offset: number) =>
 const writeU32 = (buf: Buffer, val: number, offset: number) =>
   isLE ? buf.writeUInt32LE(val, offset) : buf.writeUInt32BE(val, offset);
 
-/** Wraps native-endian 16-bit RGB/RGBA pixels + optional ICC profile in an uncompressed TIFF for libvips. */
-export function wrapTiff16(
+type TiffEntry = readonly [number, number, number, number];
+
+function buildTiffEntries(
   width: number,
   height: number,
   channels: 3 | 4,
-  pixels: Uint16Array,
-  icc?: Buffer
-): Buffer {
-  const entries: readonly (readonly [number, number, number, number])[] = [
+  byteLength: number,
+  icc: Buffer | undefined
+): readonly TiffEntry[] {
+  const base: TiffEntry[] = [
     [256, 4, 1, width],
     [257, 4, 1, height],
     [258, 3, channels, 0],
@@ -139,10 +148,36 @@ export function wrapTiff16(
     [273, 4, 1, 0],
     [277, 3, 1, channels],
     [278, 4, 1, height],
-    [279, 4, 1, pixels.byteLength],
-    ...(channels === 4 ? [[338, 3, 1, 2] as const] : []),
-    ...(icc ? [[34675, 7, icc.length, 0] as const] : []),
+    [279, 4, 1, byteLength],
   ];
+  if (channels === 4) base.push([338, 3, 1, 2]);
+  if (icc) base.push([34675, 7, icc.length, 0]);
+  return base;
+}
+
+function writeTiffEntry(
+  header: Buffer,
+  pos: number,
+  [tag, type, count, value]: TiffEntry,
+  offsets: Readonly<Record<number, number>>
+) {
+  writeU16(header, tag, pos);
+  writeU16(header, type, pos + 2);
+  writeU32(header, count, pos + 4);
+  const resolved = offsets[tag] ?? value;
+  if (type === 3 && count === 1) writeU16(header, resolved, pos + 8);
+  else writeU32(header, resolved, pos + 8);
+}
+
+/** Wraps native-endian 16-bit RGB/RGBA pixels + optional ICC profile in an uncompressed TIFF for libvips. */
+export function wrapTiff16(
+  width: number,
+  height: number,
+  channels: 3 | 4,
+  pixels: Uint16Array,
+  icc?: Buffer
+): Buffer {
+  const entries = buildTiffEntries(width, height, channels, pixels.byteLength, icc);
   const ifdOffset = 8;
   const bpsOffset = ifdOffset + 2 + entries.length * 12 + 4;
   const iccOffset = bpsOffset + channels * 2;
@@ -152,15 +187,14 @@ export function wrapTiff16(
   writeU16(header, 42, 2);
   writeU32(header, ifdOffset, 4);
   writeU16(header, entries.length, ifdOffset);
+  const offsets: Readonly<Record<number, number>> = {
+    258: bpsOffset,
+    273: pixelOffset,
+    34675: iccOffset,
+  };
   let pos = ifdOffset + 2;
-  for (const [tag, type, count, value] of entries) {
-    writeU16(header, tag, pos);
-    writeU16(header, type, pos + 2);
-    writeU32(header, count, pos + 4);
-    const resolved =
-      tag === 258 ? bpsOffset : tag === 273 ? pixelOffset : tag === 34675 ? iccOffset : value;
-    if (type === 3 && count === 1) writeU16(header, resolved, pos + 8);
-    else writeU32(header, resolved, pos + 8);
+  for (const entry of entries) {
+    writeTiffEntry(header, pos, entry, offsets);
     pos += 12;
   }
   writeU32(header, 0, pos);

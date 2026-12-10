@@ -15,6 +15,9 @@ const suiteSlotSetup = fileURLToPath(
 const dockerSlotSetup = fileURLToPath(
 	new URL("./coverage-docker-slots-setup.js", import.meta.url),
 );
+const exclusiveSlotSetup = fileURLToPath(
+	new URL("./coverage-exclusive-slots-setup.js", import.meta.url),
+);
 const browserSlotSetup = fileURLToPath(
 	new URL("./coverage-browser-slots-setup.js", import.meta.url),
 );
@@ -23,6 +26,8 @@ function slotSetupFile(dockerMode: DockerSlotMode): string {
 	switch (dockerMode) {
 		case "always":
 			return browserSlotSetup;
+		case "exclusive-integration":
+			return exclusiveSlotSetup;
 		case "integration":
 			return dockerSlotSetup;
 		case "none":
@@ -160,6 +165,7 @@ function finalizeConfig<T extends ViteUserConfig>(
 interface NativeConfigOptions {
 	source?: boolean;
 	docker?: boolean;
+	exclusive?: boolean;
 }
 
 interface NativeTestConfig {
@@ -176,7 +182,11 @@ export function defineNativeConfig<T extends object>(
 ): T;
 export function defineNativeConfig(
 	config: NativeTestConfig,
-	{ source = false, docker = false }: NativeConfigOptions = {},
+	{
+		source = false,
+		docker = false,
+		exclusive = false,
+	}: NativeConfigOptions = {},
 ) {
 	for (const project of config.test?.projects ?? []) {
 		if (
@@ -194,7 +204,12 @@ export function defineNativeConfig(
 			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
 		},
 	});
-	return finalizeConfig(native, docker ? "integration" : "none");
+	const slotMode: DockerSlotMode = exclusive
+		? "exclusive-integration"
+		: docker
+			? "integration"
+			: "none";
+	return finalizeConfig(native, slotMode);
 }
 
 interface BrowserTestConfig {

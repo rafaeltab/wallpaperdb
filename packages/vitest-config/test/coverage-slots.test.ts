@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -8,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, type TestContext } from "vitest";
@@ -35,6 +36,9 @@ const suiteSetupPath = fileURLToPath(
 );
 const dockerSetupPath = fileURLToPath(
 	new URL("../src/coverage-docker-slots-setup.js", import.meta.url),
+);
+const exclusiveSetupPath = fileURLToPath(
+	new URL("../src/coverage-exclusive-slots-setup.js", import.meta.url),
 );
 const browserSetupPath = fileURLToPath(
 	new URL("../src/coverage-browser-slots-setup.js", import.meta.url),
@@ -162,6 +166,7 @@ function spawnNodeModule(
 }
 
 interface SlotHolder {
+	startedPath: string;
 	preReadyPath: string;
 	readyPath: string;
 	release(): void;
@@ -173,7 +178,7 @@ function spawnSlotHolder(
 	options: {
 		slotDir: string;
 		cwd: string;
-		dockerMode: "none" | "integration" | "always";
+		dockerMode: "none" | "integration" | "exclusive-integration" | "always";
 		tagsFilter?: string[];
 		extraArgs?: string[];
 		dockerSlots?: number;
@@ -183,6 +188,7 @@ function spawnSlotHolder(
 		name: string;
 	},
 ): SlotHolder {
+	const startedPath = join(options.markerDir, `${options.name}.started`);
 	const preReadyPath = join(options.markerDir, `${options.name}.pre-ready`);
 	const readyPath = join(options.markerDir, `${options.name}.ready`);
 	const releasePath = join(options.markerDir, `${options.name}.release`);
@@ -195,6 +201,7 @@ function spawnSlotHolder(
 			config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} },
 			vitest: { config: { tagsFilter: ${JSON.stringify(options.tagsFilter)} } },
 		};
+		writeFileSync(${JSON.stringify(startedPath)}, String(process.pid));
 		if (${JSON.stringify(Boolean(options.preAcquire))}) {
 			await acquirePreViteSlots(${JSON.stringify(options.dockerMode)});
 			writeFileSync(${JSON.stringify(preReadyPath)}, String(process.pid));
@@ -215,6 +222,7 @@ function spawnSlotHolder(
 		options.extraArgs,
 	);
 	return {
+		startedPath,
 		preReadyPath,
 		readyPath,
 		release: () => writeFileSync(releasePath, "go"),
@@ -222,8 +230,26 @@ function spawnSlotHolder(
 	};
 }
 
+function workspaceLockPath(slotDir: string, cwd: string): string {
+	const hash = createHash("sha256")
+		.update(resolve(cwd))
+		.digest("hex")
+		.slice(0, 16);
+	return join(slotDir, `workspace-${hash}-0.lock`);
+}
+
 function isLocked(lockPath: string): boolean {
 	return spawnSync("flock", ["-n", lockPath, "true"]).status !== 0;
+}
+
+async function waitForLock(lockPath: string, timeoutMs = 5000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!isLocked(lockPath)) {
+		if (Date.now() >= deadline) {
+			throw new Error(`Timed out waiting for lock ${lockPath}`);
+		}
+		await delay(20);
+	}
 }
 
 describe("coverage slot configuration wiring", detail, () => {
@@ -270,6 +296,28 @@ describe("coverage slot configuration wiring", detail, () => {
 			expect(instProject.test?.globalSetup).toBeUndefined();
 			const plugin = (
 				dockerConfig.plugins as Array<{
+					name?: string;
+					enforce?: string;
+					config?: () => Promise<void>;
+				}>
+			)[0];
+			expect(plugin).toMatchObject({
+				name: "wallpaperdb-coverage-slots",
+				enforce: "pre",
+			});
+			expect(typeof plugin.config).toBe("function");
+		});
+	});
+
+	it("wires exclusive globalSetup and enforce-pre coverage slot plugin for exclusive native configs", () => {
+		withSlotDirEnv("/tmp/slot-config-test", () => {
+			const exclusiveNative = defineNativeConfig(
+				{ test: { name: "factory" } },
+				{ exclusive: true },
+			);
+			expect(exclusiveNative.test?.globalSetup).toEqual([exclusiveSetupPath]);
+			const plugin = (
+				exclusiveNative.plugins as Array<{
 					name?: string;
 					enforce?: string;
 					config?: () => Promise<void>;
@@ -838,6 +886,125 @@ describe("coverage slot flock coordination", detail, () => {
 		expect(readFileSync(finalEnvPath, "utf8")).toBe("undefined");
 	});
 
+	it("drains active suites and holds all suite slots for exclusive integration runs while letting unit runs bypass exclusivity", async (t) => {
+		const root = createTempDir(t, "wallpaperdb-slots-exclusive-");
+		const slotDir = join(root, "slots");
+		const markers = join(root, "markers");
+		const wsA = join(root, "ws-a");
+		const wsB = join(root, "ws-b");
+		const wsC = join(root, "ws-c");
+		const wsD = join(root, "ws-d");
+		const wsE = join(root, "ws-e");
+		for (const dir of [slotDir, markers, wsA, wsB, wsC, wsD, wsE]) {
+			mkdirSync(dir, { recursive: true });
+		}
+
+		// Unit-only run on an exclusive config must not acquire docker or all suite slots.
+		const exclusiveUnit = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsA,
+			dockerMode: "exclusive-integration",
+			tagsFilter: ["boundary/unit"],
+			extraArgs: ["--tags-filter=boundary/unit"],
+			preAcquire: true,
+			dockerSlots: 1,
+			suiteSlots: 2,
+			markerDir: markers,
+			name: "exclusive-unit",
+		});
+		await waitForFile(exclusiveUnit.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(false);
+
+		const activePeer = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsB,
+			dockerMode: "none",
+			preAcquire: true,
+			dockerSlots: 1,
+			suiteSlots: 2,
+			markerDir: markers,
+			name: "active-peer",
+		});
+		await waitForFile(activePeer.readyPath);
+
+		exclusiveUnit.release();
+		const unitResult = await exclusiveUnit.done;
+		expect(unitResult.status, unitResult.stderr).toBe(0);
+
+		// Exclusive integration run must wait until activePeer finishes, then hold docker-0 and all suite slots.
+		const exclusiveIntegration = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsC,
+			dockerMode: "exclusive-integration",
+			tagsFilter: ["boundary/integration"],
+			extraArgs: ["--tags-filter=boundary/integration"],
+			preAcquire: true,
+			dockerSlots: 1,
+			suiteSlots: 2,
+			markerDir: markers,
+			name: "exclusive-int",
+		});
+
+		await waitForLock(join(slotDir, "docker-0.lock"));
+		expect(existsSync(exclusiveIntegration.preReadyPath)).toBe(false);
+
+		activePeer.release();
+		await waitForFile(exclusiveIntegration.readyPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
+		expect(isLocked(join(slotDir, "suite-0.lock"))).toBe(true);
+		expect(isLocked(join(slotDir, "suite-1.lock"))).toBe(true);
+
+		const blockedPeer = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsD,
+			dockerMode: "none",
+			preAcquire: true,
+			dockerSlots: 1,
+			suiteSlots: 2,
+			markerDir: markers,
+			name: "blocked-peer",
+		});
+		const blockedDocker = spawnSlotHolder(t, {
+			slotDir,
+			cwd: wsE,
+			dockerMode: "integration",
+			tagsFilter: ["boundary/integration"],
+			extraArgs: ["--tags-filter=boundary/integration"],
+			preAcquire: true,
+			dockerSlots: 1,
+			suiteSlots: 2,
+			markerDir: markers,
+			name: "blocked-docker",
+		});
+
+		await waitForLock(workspaceLockPath(slotDir, wsD));
+		await waitForFile(blockedDocker.startedPath);
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(true);
+		expect(isLocked(join(slotDir, "suite-0.lock"))).toBe(true);
+		expect(isLocked(join(slotDir, "suite-1.lock"))).toBe(true);
+		expect(existsSync(blockedPeer.preReadyPath)).toBe(false);
+		expect(existsSync(blockedDocker.preReadyPath)).toBe(false);
+
+		exclusiveIntegration.release();
+		await waitForFile(blockedPeer.readyPath);
+		await waitForFile(blockedDocker.readyPath);
+		blockedPeer.release();
+		blockedDocker.release();
+
+		const results = await Promise.all([
+			activePeer.done,
+			exclusiveIntegration.done,
+			blockedPeer.done,
+			blockedDocker.done,
+		]);
+		for (const result of results) {
+			expect(result.status, result.stderr).toBe(0);
+		}
+		expect(isLocked(join(slotDir, "docker-0.lock"))).toBe(false);
+		expect(isLocked(join(slotDir, "suite-0.lock"))).toBe(false);
+		expect(isLocked(join(slotDir, "suite-1.lock"))).toBe(false);
+	});
+
 	it("closes already-held descriptors and clears inherited state when slot acquisition fails mid-sequence", async (t) => {
 		const root = createTempDir(t, "wallpaperdb-slots-rollback-");
 		const slotDir = join(root, "slots");
@@ -875,6 +1042,49 @@ describe("coverage slot flock coordination", detail, () => {
 			{
 				cwd: wsA,
 				env: slotEnv({ slotDir, dockerSlots: 1, suiteSlots: 1 }),
+				encoding: "utf8",
+			},
+		);
+		expect(result.status, result.stderr).toBe(0);
+	});
+
+	it("releases docker, workspace, and earlier suite slots when exclusive acquisition fails mid-sequence", async (t) => {
+		const root = createTempDir(t, "wallpaperdb-slots-exclusive-rollback-");
+		const slotDir = join(root, "slots");
+		const wsA = join(root, "ws-a");
+		mkdirSync(slotDir, { recursive: true });
+		mkdirSync(wsA, { recursive: true });
+		// Pre-create suite-1.lock as a directory so exclusive acquisition acquires docker, workspace, and suite-0 before failing.
+		mkdirSync(join(slotDir, "suite-1.lock"));
+
+		const script = `
+			import { spawnSync } from "node:child_process";
+			import { readdirSync } from "node:fs";
+			import { join } from "node:path";
+			import { setupCoverageSlots } from ${JSON.stringify(coverageSlotsUrl)};
+			const project = {
+				config: { tagsFilter: ["boundary/integration"] },
+				vitest: { config: { tagsFilter: ["boundary/integration"] } },
+			};
+			let failed = false;
+			try {
+				await setupCoverageSlots(project, "exclusive-integration");
+			} catch {
+				failed = true;
+			}
+			if (!failed) process.exit(2);
+			if (process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED !== undefined) process.exit(3);
+			for (const entry of readdirSync(${JSON.stringify(slotDir)})) {
+				if (entry === "suite-1.lock" || !entry.endsWith(".lock")) continue;
+				if (spawnSync("flock", ["-n", join(${JSON.stringify(slotDir)}, entry), "true"]).status !== 0) process.exit(4);
+			}
+		`;
+		const result = spawnSync(
+			process.execPath,
+			["--input-type=module", "-e", script],
+			{
+				cwd: wsA,
+				env: slotEnv({ slotDir, dockerSlots: 1, suiteSlots: 2 }),
 				encoding: "utf8",
 			},
 		);

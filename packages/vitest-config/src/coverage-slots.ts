@@ -24,7 +24,12 @@ const SLOT_POLL_MS = 50;
 const STATE_KEY = Symbol.for("wallpaperdb.coverageSlots");
 
 function isProcessSlotState(value: unknown): value is ProcessSlotState {
-	return typeof value === "object" && value !== null && "activeRefs" in value;
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"activeRefs" in value &&
+		typeof value.activeRefs === "number"
+	);
 }
 
 function getProcessState(): ProcessSlotState {

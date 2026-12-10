@@ -17,6 +17,7 @@ import {
   animated,
   effectiveAlpha,
   effectivePreserveRefDepth,
+  exactFormatAllowsDepth,
   formatByMimeType,
   isOpaqueColorTransparency,
   requestedFormat,
@@ -157,35 +158,50 @@ function mayQualifySourceInput(
   return request.motion !== 'preserve' || !animated(reference.facts);
 }
 
-function explicitGamutMatches(request: RenditionRequest, sourceSup: SupplementaryFacts) {
-  return (
-    request.gamut === 'inherit' || request.gamut === 'preserve' || sourceSup.gamut === request.gamut
-  );
-}
-
-function mayQualifyInspectedSource(
-  facts: SourceFacts,
+function inspectedGamutMatches(
   request: RenditionRequest,
-  sourceSup: SupplementaryFacts | null
+  sourceSup: SupplementaryFacts,
+  refSup: SupplementaryFacts | null
 ) {
-  if (!sourceSup) return true;
-  const depthBits = qualifiedResizeDepthBits(facts, sourceSup);
-  if (!depthBits || !explicitGamutMatches(request, sourceSup)) return false;
-  if (typeof request.depth === 'number' && depthBits !== request.depth) return false;
-  return (
-    !isOpaqueColorTransparency(request.transparency) ||
-    effectiveAlpha(facts, sourceSup) === 'opaque'
-  );
+  if (request.gamut === 'inherit') return true;
+  if (request.gamut === 'preserve') return !refSup?.gamut || sourceSup.gamut === refSup.gamut;
+  return sourceSup.gamut === request.gamut;
 }
 
-function mayQualifyDefaultSdrResize({
+function inspectedDepthMatches(
+  request: RenditionRequest,
+  depthBits: 8 | 16,
+  reference: RenditionPotentialInput['reference'],
+  refSup: SupplementaryFacts | null
+) {
+  if (typeof request.depth === 'number') return depthBits === request.depth;
+  if (request.depth !== 'preserve') return true;
+  const depth: SourceDepth = { kind: 'single', bits: depthBits };
+  if (refSup?.depth) return sameDepth(depth, effectivePreserveRefDepth(request, refSup.depth));
+  const refFormat = formatByMimeType[reference.facts.mimeType];
+  return !refFormat || exactFormatAllowsDepth(refFormat, depth);
+}
+
+function mayQualifyInspectedSource({
   source,
   request,
   reference,
-  target,
   sourceSup,
   refSup,
-}: RenditionPotentialInput): boolean {
+}: RenditionPotentialInput) {
+  if (!sourceSup) return true;
+  const depthBits = qualifiedResizeDepthBits(source.facts, sourceSup);
+  if (!depthBits) return false;
+  return (
+    inspectedGamutMatches(request, sourceSup, refSup) &&
+    inspectedDepthMatches(request, depthBits, reference, refSup) &&
+    (!isOpaqueColorTransparency(request.transparency) ||
+      effectiveAlpha(source.facts, sourceSup) === 'opaque')
+  );
+}
+
+function mayQualifyDefaultSdrResize(input: RenditionPotentialInput): boolean {
+  const { source, request, reference, target, refSup } = input;
   const format = formatByMimeType[source.facts.mimeType];
   if (!format || target.exact || request.fit !== undefined) return false;
   return (
@@ -193,7 +209,7 @@ function mayQualifyDefaultSdrResize({
     mayQualifyRequestFormat(request, format, reference) &&
     mayQualifyRequestAlpha(request, format) &&
     mayQualifyRequestDepth(request, format, refSup) &&
-    mayQualifyInspectedSource(source.facts, request, sourceSup)
+    mayQualifyInspectedSource(input)
   );
 }
 

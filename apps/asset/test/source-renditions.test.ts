@@ -2980,7 +2980,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('returns metadata-pending for a pending animated secondary targeting animated-capable WebP under motion=inherit', async () => {
+    it('returns metadata-pending for a pending animated secondary targeting animated-capable GIF under motion=inherit', async () => {
       const h = harness(
         asset(
           [
@@ -3004,7 +3004,7 @@ describe('Sources.deliver', capabilityTests, () => {
       try {
         expect(
           await h.deliver(
-            { w: '1920', format: 'webp', motion: 'inherit', gamut: 'inherit' },
+            { w: '1920', format: 'gif', motion: 'inherit', gamut: 'inherit' },
             { bytes: false }
           )
         ).toMatchObject({ kind: 'metadata-pending' });
@@ -3223,6 +3223,79 @@ describe('Sources.deliver', capabilityTests, () => {
         expect(
           await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
         ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns unsupported rather than metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending WebP Default under defaultRenditionQualification', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-webp-pending', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/webp',
+              model: 'sdr-webp',
+            }),
+            png('sec-16', 3840, 2160),
+          ],
+          'def-webp-pending',
+          {
+            'def-webp-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+            'sec-16': inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+          }
+        )
+      );
+      try {
+        expect(
+          await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
+        ).toEqual({ kind: 'unsupported' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending WebP Default when depthConvert is qualified', async () => {
+      const h = harness(
+        asset(
+          [
+            source('def-webp-pending', {
+              width: 1280,
+              height: 720,
+              mimeType: 'image/webp',
+              model: 'sdr-webp',
+            }),
+            png('sec-16', 3840, 2160),
+          ],
+          'def-webp-pending',
+          {
+            'def-webp-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+            'sec-16': inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+          }
+        ),
+        { qualification: controlledQualification({ depthConvert: true }) }
+      );
+      try {
+        expect(
+          await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
+        ).toMatchObject({ kind: 'metadata-pending' });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('returns metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending PNG Default under defaultRenditionQualification', async () => {
+      const h = harness(
+        asset([png('def-png-pending', 1280, 720), png('sec-16', 3840, 2160)], 'def-png-pending', {
+          'def-png-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },
+          'sec-16': inspected({ ...sdr8, depth: { kind: 'single', bits: 16 } }),
+        })
+      );
+      try {
+        expect(
+          await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
+        ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
         await h.runtime.dispose();
       }

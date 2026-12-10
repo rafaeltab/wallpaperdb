@@ -26,11 +26,13 @@ import {
   animatedFormats,
   effectiveAlpha,
   effectivePreserveRefDepth,
+  exactFormatAllowsDepth,
   formatByMimeType,
   formatSupportsAlpha,
   intakeRange,
   isOpaqueColorTransparency,
   mimeTypeByFormat,
+  nonGainMapFormats,
   requestedFormat,
   resolveProportionalTarget,
   sameDepth,
@@ -776,16 +778,8 @@ const refPreserveKnownChecks: readonly ((ctx: BlockerContext) => boolean)[] = [
     request.transparency !== 'preserve' || effectiveAlpha(reference.facts, refSup) !== null,
 ];
 
-const nonGainMapFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'gif']);
-
-const sourceCannotHoldGainMap = (source: AcceptedSource, format: Format) =>
-  intakeRange(source.facts) === 'sdr' || nonGainMapFormats.has(format);
-
-function exactFormatAllowsDepth(format: Format, depth: SourceDepth) {
-  if (depth.kind !== 'single') return !nonGainMapFormats.has(format);
-  if (format === 'webp' || format === 'gif') return depth.bits === 8;
-  return !(format === 'jpg' && depth.bits === 16);
-}
+const cannotHoldGainMap = (source: AcceptedSource, format: Format | undefined) =>
+  intakeRange(source.facts) === 'sdr' || (format !== undefined && nonGainMapFormats.has(format));
 
 function rangePreserveCompatible(
   srcRange: RenditionRange | undefined,
@@ -805,10 +799,6 @@ function gamutPreserveCompatible(
   return potential.transform ? gamutRank[srcGamut] >= gamutRank[refGamut] : srcGamut === refGamut;
 }
 
-const refCannotHoldGainMap = (reference: AcceptedSource, refFormat: Format | undefined) =>
-  intakeRange(reference.facts) === 'sdr' ||
-  (refFormat !== undefined && nonGainMapFormats.has(refFormat));
-
 function pendingRefDepthCompatible(
   ctx: BlockerContext,
   srcDepth: SourceDepth,
@@ -816,7 +806,7 @@ function pendingRefDepthCompatible(
 ) {
   const refFormat = formatByMimeType[ctx.reference.facts.mimeType];
   if (srcDepth.kind === 'gain-map') {
-    if (!refCannotHoldGainMap(ctx.reference, refFormat)) return true;
+    if (!cannotHoldGainMap(ctx.reference, refFormat)) return true;
     return potential.transform && ctx.request.range !== 'hdr' && ctx.request.range !== 'inherit';
   }
   return !refFormat || potential.transform || exactFormatAllowsDepth(refFormat, srcDepth);
@@ -832,8 +822,7 @@ function depthPreserveCompatible(
   if (refDepth === null)
     return srcDepth === null || pendingRefDepthCompatible(ctx, srcDepth, potential);
   const effectiveRef = effectivePreserveRefDepth(ctx.request, refDepth);
-  if (effectiveRef.kind === 'gain-map' && sourceCannotHoldGainMap(source, potential.format))
-    return false;
+  if (effectiveRef.kind === 'gain-map' && cannotHoldGainMap(source, potential.format)) return false;
   return exactFormatAllowsDepth(potential.format, effectiveRef);
 }
 

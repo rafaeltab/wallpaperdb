@@ -377,14 +377,20 @@ export function sourcesLayer(configuration: {
               return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
             }
             const processed = yield* restore(
-              processor.resize({
+              processor.process({
                 assetId,
                 sourceId: plan.sourceId,
                 sourceFacts: plan.sourceFacts,
+                path: 'sdr-resize',
                 format: plan.format,
+                mimeType: plan.mimeType,
                 width: plan.width,
                 height: plan.height,
-                depthBits: plan.depthBits,
+                motion: 'static',
+                range: 'sdr',
+                gamut: plan.gamut,
+                depth: { kind: 'single', bits: plan.depthBits },
+                alpha: plan.alpha,
                 maxOutputBytes: renditionLimits.maxOutputBytes,
                 readExpiresAt: startedAt + lifetimeMs,
               })

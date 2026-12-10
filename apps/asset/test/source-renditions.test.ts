@@ -7,14 +7,16 @@ import {
   SourceFailure,
   SourceStore,
   Sources,
+  defaultRenditionQualification,
   initialSourcePolicies,
   normalizeRenditionRequest,
   sourcesLayer,
   type AcceptedSource,
   type RenditionLimits,
+  type RenditionProcessingJob,
   type RenditionProcessingResult,
+  type RenditionQualification,
   type RenditionRead,
-  type RenditionResizeJob,
   type SourceFacts,
   type SourceInspection,
   type SourceState,
@@ -67,13 +69,14 @@ function harness(
     readonly readLifetimeMs?: number;
     readonly assetId?: string;
     readonly renditionLimits?: Partial<RenditionLimits>;
+    readonly qualification?: RenditionQualification;
     readonly resize?: (
-      job: RenditionResizeJob
+      job: RenditionProcessingJob
     ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
   } = {}
 ) {
   const reads: string[] = [];
-  const resizeJobs: RenditionResizeJob[] = [];
+  const resizeJobs: RenditionProcessingJob[] = [];
   const resizeClosed: string[] = [];
   const protections = new Set<string>();
   const stateWrites: unknown[] = [];
@@ -127,10 +130,10 @@ function harness(
           }),
           Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
           Layer.succeed(RenditionProcessor, {
-            resize: (job) => {
+            qualification: options.qualification ?? defaultRenditionQualification,
+            process: (job) => {
               resizeJobs.push(job);
               if (options.resize) return options.resize(job);
-              const sup = initial.inspections?.[job.sourceId]?.facts ?? null;
               const payload = new TextEncoder().encode(
                 `resized:${job.sourceId}:${job.width}x${job.height}`
               );
@@ -141,14 +144,14 @@ function harness(
                   width: job.width,
                   height: job.height,
                   format: job.format,
-                  mimeType: job.sourceFacts.mimeType,
+                  mimeType: job.mimeType,
                   byteLength: payload.byteLength,
                   digest,
-                  motion: 'static',
-                  range: 'sdr',
-                  gamut: sup?.gamut ?? 'srgb',
-                  depth: { kind: 'single', bits: job.depthBits },
-                  alpha: sup?.alpha ?? (job.sourceFacts.hasAlpha ? 'fractional' : 'opaque'),
+                  motion: job.motion,
+                  range: job.range,
+                  gamut: job.gamut,
+                  depth: job.depth,
+                  alpha: job.alpha,
                   orientation: 1,
                 },
                 bytes: (async function* () {
@@ -984,7 +987,7 @@ describe('Sources.deliver', capabilityTests, () => {
           format: 'png',
           width: 1000,
           height: 500,
-          depthBits: 16,
+          depth: { kind: 'single', bits: 16 },
         });
       } finally {
         await reinspecting.runtime.dispose();
@@ -1370,21 +1373,22 @@ describe('Sources.deliver', capabilityTests, () => {
               }),
               Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
               Layer.succeed(RenditionProcessor, {
-                resize: (job) =>
+                qualification: defaultRenditionQualification,
+                process: (job) =>
                   Effect.succeed({
                     kind: 'processed',
                     facts: {
                       width: job.width,
                       height: job.height,
                       format: job.format,
-                      mimeType: job.sourceFacts.mimeType,
+                      mimeType: job.mimeType,
                       byteLength: 4,
                       digest: 'c'.repeat(64),
-                      motion: 'static',
-                      range: 'sdr',
-                      gamut: 'srgb',
-                      depth: { kind: 'single', bits: job.depthBits },
-                      alpha: 'opaque',
+                      motion: job.motion,
+                      range: job.range,
+                      gamut: job.gamut,
+                      depth: job.depth,
+                      alpha: job.alpha,
                       orientation: 1,
                     },
                     bytes: (async function* () {

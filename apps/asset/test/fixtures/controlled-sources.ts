@@ -1,5 +1,6 @@
 import { Effect, Layer } from 'effect';
 import {
+  defaultRenditionQualification,
   RenditionProcessor,
   SourceFailure,
   type SourceInspection,
@@ -10,7 +11,8 @@ import {
 type Change = ReturnType<Parameters<SourceStorePort['transact']>[2]>;
 
 export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
-  resize: () => Effect.die('unused'),
+  qualification: defaultRenditionQualification,
+  process: () => Effect.die('unused'),
 });
 
 export function controlledSources(

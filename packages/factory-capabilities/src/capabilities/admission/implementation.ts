@@ -202,7 +202,8 @@ export function freshAdmissionScope(
 
 /**
  * Compare one fresh read with the planning snapshot. Only a failed admission rule,
- * an added blocker or a changed direct-blocker pull request rejects the admission.
+ * an added blocker, a changed direct-blocker pull request or its current CI no longer
+ * being eligible rejects the admission.
  */
 export function freshAdmissionCheck(
   planned: AdmissionEvidence,
@@ -232,7 +233,11 @@ export function freshAdmissionCheck(
   if (unread !== undefined) return rejected(messages.blockerCouldNotBeRead(unread));
   const verdict = admissionVerdict(number, {
     ...planned,
-    facts: { ...planned.facts, issues: overlay(planned.facts.issues, fresh) },
+    facts: {
+      ...planned.facts,
+      issues: overlay(planned.facts.issues, fresh),
+      pullRequests: overlayChecks(planned.facts.pullRequests, fresh),
+    },
   });
   return verdict.allowed
     ? { kind: 'admitted' }
@@ -250,5 +255,16 @@ function overlay(
     }
     const blocker = fresh.blockers.find((item) => item.number === issue.number);
     return blocker ? { ...issue, open: blocker.open } : issue;
+  });
+}
+
+/** The fresh read replaces the synced check results of each pull request it read. */
+function overlayChecks(
+  pulls: readonly PullObservation[],
+  fresh: FreshAdmissionFacts
+): PullObservation[] {
+  return pulls.map((pull) => {
+    const current = fresh.pullRequests.find((item) => item.number === pull.number);
+    return current ? { ...pull, checkRuns: current.checkRuns } : pull;
   });
 }

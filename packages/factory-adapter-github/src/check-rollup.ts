@@ -16,7 +16,7 @@ const check = z.object({
 });
 
 /** The latest commit of a pull request with its complete check rollup. */
-export const headCommits = z.object({
+export const headCheckRollup = z.object({
   nodes: z.array(
     z.object({
       commit: z.object({
@@ -75,7 +75,7 @@ function checkState(value: string | null | undefined): CheckRunState {
 /** Check results of the pull request's current head; none when the rollup is for another commit. */
 export function headCheckFacts(
   head: string,
-  commits: z.infer<typeof headCommits>
+  commits: z.infer<typeof headCheckRollup>
 ): Pick<PullObservation, 'ci' | 'checkRuns'> {
   const commit = commits.nodes[0]?.commit;
   const rollup = commit?.oid === head ? commit.statusCheckRollup : undefined;

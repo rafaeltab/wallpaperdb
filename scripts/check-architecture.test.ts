@@ -140,61 +140,86 @@ test(
 	},
 );
 
-test(
-	"Turbo reuses architecture results for skill metadata and invalidates them for cross-workspace imports",
-	serviceCompositionTests,
-	(t) => {
-		const project = fixture(t);
-		validGraph(project);
-		project.write(
-			"package.json",
-			JSON.stringify({
-				name: "@wallpaperdb/root",
-				private: true,
-				packageManager: "pnpm@10.18.3",
-				scripts: { "architecture:workspaces": 'node -e ""' },
-			}),
-		);
-		project.write(
-			"pnpm-workspace.yaml",
-			"packages:\n  - apps/*\n  - packages/*\n",
-		);
-		project.write(
-			"pnpm-lock.yaml",
-			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n  packages/other: {}\n",
-		);
-		project.write(".gitignore", "node_modules/\n.turbo/\n");
-		const productionConfiguration = JSON.parse(
-			fs.readFileSync(path.join(repository, "turbo.json"), "utf8"),
-		);
-		const productionTasks = productionConfiguration.tasks;
-		project.write(
-			"turbo.json",
-			JSON.stringify({
-				futureFlags: productionConfiguration.futureFlags,
-				tasks: {
-					"//#architecture:workspaces":
-						productionTasks["//#architecture:workspaces"],
-					"lint:architecture": productionTasks["lint:architecture"],
-				},
-			}),
-		);
-		fs.copyFileSync(
-			path.join(repository, "scripts/check-architecture-workspaces.ts"),
-			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
-		);
+function runWorkspaceCheck(root: string) {
+	fs.copyFileSync(
+		path.join(repository, "scripts/check-architecture-workspaces.ts"),
+		path.join(root, "scripts/check-architecture-workspaces.ts"),
+	);
+	const result = spawnSync(
+		process.execPath,
+		[path.join(root, "scripts/check-architecture-workspaces.ts")],
+		{
+			cwd: root,
+			encoding: "utf8",
+		},
+	);
+	expect(result.error, result.error?.message).toBe(undefined);
+	return result;
+}
+
+function setupTurboWorkspace(
+	project: ReturnType<typeof fixture>,
+	options: {
+		readonly workspaceScript: string;
+		readonly exampleArchitectureScript: string;
+		readonly includeOtherPackage?: boolean;
+		readonly includeDockerfile?: boolean;
+	},
+) {
+	validGraph(project);
+	project.write(
+		"package.json",
+		JSON.stringify({
+			name: "@wallpaperdb/root",
+			private: true,
+			packageManager: "pnpm@10.18.3",
+			scripts: { "architecture:workspaces": options.workspaceScript },
+		}),
+	);
+	project.write(
+		"pnpm-workspace.yaml",
+		"packages:\n  - apps/*\n  - packages/*\n",
+	);
+	project.write(
+		"pnpm-lock.yaml",
+		options.includeOtherPackage
+			? "lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n  packages/other: {}\n"
+			: "lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n",
+	);
+	project.write(".gitignore", "node_modules/\n.turbo/\n");
+	const productionConfiguration = JSON.parse(
+		fs.readFileSync(path.join(repository, "turbo.json"), "utf8"),
+	);
+	const productionTasks = productionConfiguration.tasks;
+	project.write(
+		"turbo.json",
+		JSON.stringify({
+			futureFlags: productionConfiguration.futureFlags,
+			tasks: {
+				"//#architecture:workspaces":
+					productionTasks["//#architecture:workspaces"],
+				"lint:architecture": productionTasks["lint:architecture"],
+			},
+		}),
+	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/check-architecture-workspaces.ts"),
+		path.join(project.root, "scripts/check-architecture-workspaces.ts"),
+	);
+	if (options.includeDockerfile) {
 		project.write("apps/example/Dockerfile", "FROM scratch\n");
-		project.write(
-			"apps/example/package.json",
-			JSON.stringify({
-				name: "@wallpaperdb/example",
-				type: "module",
-				scripts: {
-					"lint:architecture":
-						"node ../../scripts/check-architecture.ts apps/example",
-				},
-			}),
-		);
+	}
+	project.write(
+		"apps/example/package.json",
+		JSON.stringify({
+			name: "@wallpaperdb/example",
+			type: "module",
+			scripts: {
+				"lint:architecture": options.exampleArchitectureScript,
+			},
+		}),
+	);
+	if (options.includeOtherPackage) {
 		project.write(
 			"packages/other/package.json",
 			JSON.stringify({ name: "@wallpaperdb/other" }),
@@ -203,24 +228,35 @@ test(
 			"packages/other/test/consumer.ts",
 			"export const consumer = true;\n",
 		);
-		expect(spawnSync("git", ["init", "-q"], { cwd: project.root }).status).toBe(
-			0,
-		);
-		expect(spawnSync("git", ["add", "."], { cwd: project.root }).status).toBe(
-			0,
-		);
-		const turbo = path.join(repository, "node_modules/.bin/turbo");
+	}
+	expect(spawnSync("git", ["init", "-q"], { cwd: project.root }).status).toBe(
+		0,
+	);
+	expect(spawnSync("git", ["add", "."], { cwd: project.root }).status).toBe(0);
+	const turbo = path.join(repository, "node_modules/.bin/turbo");
+	return (...args: string[]) =>
+		spawnSync(turbo, ["run", ...args], {
+			cwd: project.root,
+			encoding: "utf8",
+			timeout: 30_000,
+			env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+		});
+}
+
+test(
+	"Turbo reuses architecture results for skill metadata and invalidates them for cross-workspace imports",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		const runTurbo = setupTurboWorkspace(project, {
+			workspaceScript: 'node -e ""',
+			exampleArchitectureScript:
+				"node ../../scripts/check-architecture.ts apps/example",
+			includeOtherPackage: true,
+			includeDockerfile: true,
+		});
 		const run = () =>
-			spawnSync(
-				turbo,
-				["run", "lint:architecture", "--filter=@wallpaperdb/example"],
-				{
-					cwd: project.root,
-					encoding: "utf8",
-					timeout: 30_000,
-					env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
-				},
-			);
+			runTurbo("lint:architecture", "--filter=@wallpaperdb/example");
 		const first = run();
 		expect(first.status, first.stdout + first.stderr).toBe(0);
 		const cached = run();
@@ -250,91 +286,29 @@ test(
 );
 
 test(
-	"Turbo invalidates architecture workspace checks when a non-Dockerfile capability app is added or checker config helper changes",
+	"Turbo invalidates architecture workspace checks when a non-Dockerfile capability app is added",
 	serviceCompositionTests,
 	(t) => {
 		const project = fixture(t);
-		validGraph(project);
-		project.write(
-			"package.json",
-			JSON.stringify({
-				name: "@wallpaperdb/root",
-				private: true,
-				packageManager: "pnpm@10.18.3",
-				scripts: {
-					"architecture:workspaces":
-						"node scripts/check-architecture-workspaces.ts",
-				},
-			}),
-		);
-		project.write(
-			"pnpm-workspace.yaml",
-			"packages:\n  - apps/*\n  - packages/*\n",
-		);
-		project.write(
-			"pnpm-lock.yaml",
-			"lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n",
-		);
-		project.write(".gitignore", "node_modules/\n.turbo/\n");
-		const productionConfiguration = JSON.parse(
-			fs.readFileSync(path.join(repository, "turbo.json"), "utf8"),
-		);
-		const productionTasks = productionConfiguration.tasks;
-		project.write(
-			"turbo.json",
-			JSON.stringify({
-				futureFlags: productionConfiguration.futureFlags,
-				tasks: {
-					"//#architecture:workspaces":
-						productionTasks["//#architecture:workspaces"],
-					"lint:architecture": productionTasks["lint:architecture"],
-				},
-			}),
-		);
-		fs.copyFileSync(
-			path.join(repository, "scripts/check-architecture-workspaces.ts"),
-			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
-		);
-		project.write(
-			"apps/example/package.json",
-			JSON.stringify({
-				name: "@wallpaperdb/example",
-				type: "module",
-				scripts: {
-					"lint:architecture": "wallpaperdb-check-architecture apps/example",
-				},
-			}),
-		);
-		expect(spawnSync("git", ["init", "-q"], { cwd: project.root }).status).toBe(
-			0,
-		);
-		expect(spawnSync("git", ["add", "."], { cwd: project.root }).status).toBe(
-			0,
-		);
-		const turbo = path.join(repository, "node_modules/.bin/turbo");
-		const run = () =>
-			spawnSync(turbo, ["run", "//#architecture:workspaces"], {
-				cwd: project.root,
-				encoding: "utf8",
-				timeout: 30_000,
-				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
-			});
-		const first = run();
+		const runTurbo = setupTurboWorkspace(project, {
+			workspaceScript: "node scripts/check-architecture-workspaces.ts",
+			exampleArchitectureScript: "wallpaperdb-check-architecture apps/example",
+		});
+		const first = runTurbo("//#architecture:workspaces");
 		expect(first.status, first.stdout + first.stderr).toBe(0);
-		const cached = run();
+		const cached = runTurbo("//#architecture:workspaces");
 		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
 		expect(cached.stdout).toMatch(/cache hit/);
 
-		// Adding a non-Dockerfile capability app without quality.config.json invalidates the cache and fails
 		project.write(
 			"apps/worker/package.json",
 			JSON.stringify({ name: "@wallpaperdb/worker" }),
 		);
 		project.write(
 			"apps/worker/src/capabilities/jobs/index.ts",
-			"export const job = true;\n",
+			"export type { Job } from './contract.js';\n",
 		);
-		const invalidated = run();
+		const invalidated = runTurbo("//#architecture:workspaces");
 		expect(invalidated.status, invalidated.stdout + invalidated.stderr).toBe(1);
 		expect(invalidated.stdout + invalidated.stderr).toMatch(
 			/worker.*quality\.config\.json/,
@@ -343,25 +317,51 @@ test(
 );
 
 test(
+	"Turbo invalidates both workspace and package architecture checks when scripts/lib/architecture-config.ts changes",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		const runTurbo = setupTurboWorkspace(project, {
+			workspaceScript: 'node -e ""',
+			exampleArchitectureScript:
+				"node ../../scripts/check-architecture.ts apps/example",
+		});
+		const first = runTurbo(
+			"lint:architecture",
+			"--filter=@wallpaperdb/example",
+		);
+		expect(first.status, first.stdout + first.stderr).toBe(0);
+		const cached = runTurbo(
+			"lint:architecture",
+			"--filter=@wallpaperdb/example",
+		);
+		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
+		expect(cached.stdout.match(/cache hit/g) ?? []).toHaveLength(2);
+
+		const helperPath = path.join(
+			project.root,
+			"scripts/lib/architecture-config.ts",
+		);
+		fs.appendFileSync(helperPath, "\n// cache invalidation marker\n");
+		const afterHelperChange = runTurbo(
+			"lint:architecture",
+			"--filter=@wallpaperdb/example",
+		);
+		expect(
+			afterHelperChange.status,
+			afterHelperChange.stdout + afterHelperChange.stderr,
+		).toBe(0);
+		expect(afterHelperChange.stdout.match(/cache miss/g) ?? []).toHaveLength(2);
+	},
+);
+
+test(
 	"architecture workspace check rejects a deployable backend without opt-in",
 	serviceCompositionTests,
 	(t) => {
 		const project = fixture(t);
-		fs.copyFileSync(
-			path.join(repository, "scripts/check-architecture-workspaces.ts"),
-			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
-		);
 		project.write("apps/example/Dockerfile", "FROM scratch\n");
-		const run = () =>
-			spawnSync(
-				process.execPath,
-				[path.join(project.root, "scripts/check-architecture-workspaces.ts")],
-				{
-					cwd: project.root,
-					encoding: "utf8",
-				},
-			);
-		const missing = run();
+		const missing = runWorkspaceCheck(project.root);
 		expect(missing.status).toBe(1);
 		expect(missing.stderr).toMatch(/example.*lint:architecture/);
 		project.write(
@@ -373,28 +373,21 @@ test(
 				},
 			}),
 		);
-		expect(run().status).toBe(0);
+		expect(runWorkspaceCheck(project.root).status).toBe(0);
 	},
 );
 
 test(
-	"architecture workspace check discovers non-Dockerfile capability apps and rejects missing or invalid config",
+	"architecture workspace check discovers non-Dockerfile capability apps and ignores plain frontend apps",
 	serviceCompositionTests,
 	(t) => {
 		const project = fixture(t);
-		fs.copyFileSync(
-			path.join(repository, "scripts/check-architecture-workspaces.ts"),
-			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
-		);
-		// Remove example's quality.config.json so example is skipped unless configured
 		fs.rmSync(path.join(project.root, "apps/example/quality.config.json"));
-		// A plain frontend app without Dockerfile, capabilities, or quality config is ignored
 		project.write(
 			"apps/web/package.json",
 			JSON.stringify({ name: "@wallpaperdb/web" }),
 		);
 		project.write("apps/web/src/main.ts", "export const app = true;\n");
-		// A capability app without a Dockerfile (like apps/factory)
 		project.write(
 			"apps/worker/src/capabilities/jobs/contract.ts",
 			"export interface JobPort { readonly run: () => void }\n",
@@ -407,24 +400,13 @@ test(
 			"apps/worker/package.json",
 			JSON.stringify({ name: "@wallpaperdb/worker" }),
 		);
-		const run = () =>
-			spawnSync(
-				process.execPath,
-				[path.join(project.root, "scripts/check-architecture-workspaces.ts")],
-				{
-					cwd: project.root,
-					encoding: "utf8",
-				},
-			);
-
-		const unconfigured = run();
+		const unconfigured = runWorkspaceCheck(project.root);
 		expect(unconfigured.status).toBe(1);
 		expect(unconfigured.stderr).toMatch(/worker.*quality\.config\.json/);
 
-		// Misconfigured quality.config.json (missing publicModules & forbidden capabilities list)
 		project.write(
 			"apps/worker/quality.config.json",
-			JSON.stringify({ capabilities: ["jobs"] }),
+			JSON.stringify({ publicModules: [] }),
 		);
 		project.write(
 			"apps/worker/package.json",
@@ -435,19 +417,38 @@ test(
 				},
 			}),
 		);
-		const misconfigured = run();
-		expect(misconfigured.status).toBe(1);
-		expect(misconfigured.stderr).toMatch(/worker.*capabilities/);
-		expect(misconfigured.stderr).toMatch(/worker.*publicModules/);
-
-		// Valid non-Dockerfile capability app passes
-		project.write(
-			"apps/worker/quality.config.json",
-			JSON.stringify({ publicModules: [] }),
-		);
-		const valid = run();
+		const valid = runWorkspaceCheck(project.root);
 		expect(valid.status, valid.stderr).toBe(0);
 		expect(valid.stdout).toMatch(/1 backend application/);
+	},
+);
+
+test(
+	"architecture workspace check rejects misconfigured quality.config.json including invalid sharedAdapterModules paths",
+	serviceCompositionTests,
+	(t) => {
+		const project = fixture(t);
+		project.write(
+			"apps/example/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example",
+				scripts: {
+					"lint:architecture": "wallpaperdb-check-architecture apps/example",
+				},
+			}),
+		);
+		project.write(
+			"apps/example/quality.config.json",
+			JSON.stringify({
+				capabilities: ["jobs"],
+				sharedAdapterModules: ["adapters/..", "adapters/.", "capabilities/x"],
+			}),
+		);
+		const rejected = runWorkspaceCheck(project.root);
+		expect(rejected.status).toBe(1);
+		expect(rejected.stderr).toMatch(/example.*capabilities/);
+		expect(rejected.stderr).toMatch(/example.*publicModules/);
+		expect(rejected.stderr).toMatch(/example.*sharedAdapterModules/);
 	},
 );
 
@@ -456,21 +457,7 @@ test(
 	serviceCompositionTests,
 	(t) => {
 		const project = fixture(t);
-		fs.copyFileSync(
-			path.join(repository, "scripts/check-architecture-workspaces.ts"),
-			path.join(project.root, "scripts/check-architecture-workspaces.ts"),
-		);
-		// apps/example has quality.config.json from fixture(t), no Dockerfile, and no lint:architecture
-		const run = () =>
-			spawnSync(
-				process.execPath,
-				[path.join(project.root, "scripts/check-architecture-workspaces.ts")],
-				{
-					cwd: project.root,
-					encoding: "utf8",
-				},
-			);
-		const rejected = run();
+		const rejected = runWorkspaceCheck(project.root);
 		expect(rejected.status).toBe(1);
 		expect(rejected.stderr).toMatch(/example.*lint:architecture/);
 	},
@@ -647,63 +634,74 @@ test(
 	},
 );
 
+function adapterIsolationFixture(t: TestContext & object) {
+	const project = fixture(
+		t,
+		{},
+		{
+			publicModules: [
+				"adapters/search",
+				"adapters/billing",
+				"adapters/database",
+			],
+			sharedAdapterModules: ["adapters/database"],
+		},
+	);
+	validGraph(project);
+	project.source(
+		"adapters/database/internal.ts",
+		"export const poolName = 'example';\n",
+	);
+	project.source(
+		"adapters/database/index.ts",
+		"import { poolName } from './internal.js';\nexport const queryDb = () => poolName;\n",
+	);
+	project.source(
+		"adapters/search/query.ts",
+		"export const normalizeSearch = (text: string) => text.trim();\n",
+	);
+	project.source(
+		"adapters/search/index.ts",
+		[
+			"import { search } from '../../capabilities/catalogue/index.js';",
+			"import { queryDb } from '../database/index.js';",
+			"import { normalizeSearch } from './query.js';",
+			"export const runSearch = (value: string) => queryDb() + ':' + search(normalizeSearch(value));",
+		].join("\n"),
+	);
+	project.source(
+		"adapters/billing/index.ts",
+		[
+			"import { queryDb } from '../database/index.js';",
+			"export const charge = () => queryDb();",
+		].join("\n"),
+	);
+	project.source(
+		"app.ts",
+		[
+			"import { runSearch } from './adapters/search/index.js';",
+			"import { charge } from './adapters/billing/index.js';",
+			"export const start = () => [runSearch('x'), charge()];",
+		].join("\n"),
+	);
+	return project;
+}
+
 test(
-	"architecture enforces driven-adapter isolation while allowing declared shared adapter infrastructure boundaries",
+	"architecture allows intra-adapter imports, port imports, composition wiring, and declared sharedAdapterModules entry points",
 	serviceCompositionTests,
 	(t) => {
-		const project = fixture(
-			t,
-			{},
-			{
-				publicModules: [
-					"adapters/search",
-					"adapters/billing",
-					"adapters/database",
-				],
-				sharedAdapterModules: ["adapters/database"],
-			},
-		);
-		validGraph(project);
-		project.source(
-			"adapters/database/internal.ts",
-			"export const poolName = 'example';\n",
-		);
-		project.source(
-			"adapters/database/index.ts",
-			"import { poolName } from './internal.js';\nexport const queryDb = () => poolName;\n",
-		);
-		project.source(
-			"adapters/search/query.ts",
-			"export const normalizeSearch = (text: string) => text.trim();\n",
-		);
-		project.source(
-			"adapters/search/index.ts",
-			[
-				"import { search } from '../../capabilities/catalogue/index.js';",
-				"import { queryDb } from '../database/index.js';",
-				"import { normalizeSearch } from './query.js';",
-				"export const runSearch = (value: string) => queryDb() + ':' + search(normalizeSearch(value));",
-			].join("\n"),
-		);
-		project.source(
-			"adapters/billing/index.ts",
-			[
-				"import { queryDb } from '../database/index.js';",
-				"export const charge = () => queryDb();",
-			].join("\n"),
-		);
-		project.source(
-			"app.ts",
-			[
-				"import { runSearch } from './adapters/search/index.js';",
-				"import { charge } from './adapters/billing/index.js';",
-				"export const start = () => [runSearch('x'), charge()];",
-			].join("\n"),
-		);
+		const project = adapterIsolationFixture(t);
 		const valid = project.run();
 		expect(valid.status, valid.stderr).toBe(0);
+	},
+);
 
-		// Defect 1: direct static and dynamic driven-adapter-to-driven-adapter imports
+test(
+	"architecture rejects direct static and dynamic imports between driven adapters",
+	serviceCompositionTests,
+	(t) => {
+		const project = adapterIsolationFixture(t);
 		project.source(
 			"adapters/search/index.ts",
 			[
@@ -719,39 +717,42 @@ test(
 		expect(directCross.stderr).toMatch(
 			/adapters\/search\/index\.ts:2:.*driven adapter adapters\/search must not import adapters\/billing directly/,
 		);
+	},
+);
 
-		// Defect 2: driven adapter importing an undeclared top-level file directly under src/adapters/
+test(
+	"architecture rejects driven-adapter imports of undeclared top-level adapter files and private shared-adapter internals",
+	serviceCompositionTests,
+	(t) => {
+		const project = adapterIsolationFixture(t);
 		project.source(
 			"adapters/helper.ts",
 			"export const sharedHelper = () => 'helper';\n",
 		);
 		project.source(
 			"adapters/search/index.ts",
-			"import { sharedHelper } from '../helper.js';\nexport const runSearch = sharedHelper;\n",
+			[
+				"import { sharedHelper } from '../helper.js';",
+				"import { poolName } from '../database/internal.js';",
+				"export const runSearch = () => sharedHelper() + poolName;",
+			].join("\n"),
 		);
-		const topLevelAdapterFile = project.run();
-		expect(topLevelAdapterFile.status).toBe(1);
-		expect(topLevelAdapterFile.stderr).toMatch(
+		const rejected = project.run();
+		expect(rejected.status).toBe(1);
+		expect(rejected.stderr).toMatch(
 			/adapters\/search\/index\.ts:1:.*driven adapter adapters\/search must not import adapters\/helper\.ts directly/,
 		);
-		fs.rmSync(path.join(project.root, "apps/example/src/adapters/helper.ts"));
+		expect(rejected.stderr).toMatch(
+			/adapters\/search\/index\.ts:2: import adapters\/database through its index\.ts entry point/,
+		);
+	},
+);
 
-		// Defect 3: driven adapter bypassing index.ts of a declared sharedAdapterModules boundary
-		project.source(
-			"adapters/search/index.ts",
-			"import { poolName } from '../database/internal.js';\nexport const runSearch = () => poolName;\n",
-		);
-		const privateSharedImport = project.run();
-		expect(privateSharedImport.status).toBe(1);
-		expect(privateSharedImport.stderr).toMatch(
-			/adapters\/search\/index\.ts:1: import adapters\/database through its index\.ts entry point/,
-		);
-
-		// Defect 4: declared shared adapter module importing a regular driven adapter
-		project.source(
-			"adapters/search/index.ts",
-			"import { queryDb } from '../database/index.js';\nexport const runSearch = queryDb;\n",
-		);
+test(
+	"architecture rejects shared adapter modules importing regular driven adapters and validates sharedAdapterModules config",
+	serviceCompositionTests,
+	(t) => {
+		const project = adapterIsolationFixture(t);
 		project.source(
 			"adapters/database/index.ts",
 			"import { charge } from '../billing/index.js';\nexport const queryDb = charge;\n",
@@ -762,7 +763,6 @@ test(
 			/adapters\/database\/index\.ts:1:.*driven adapter adapters\/database must not import adapters\/billing directly/,
 		);
 
-		// Defect 5: sharedAdapterModules entry pointing to a non-existent adapter module
 		project.source(
 			"adapters/database/index.ts",
 			"export const queryDb = () => 'ok';\n",
@@ -783,6 +783,17 @@ test(
 		expect(missingShared.stderr).toMatch(
 			/shared adapter module adapters\/missing requires src\/adapters\/missing\/index\.ts/,
 		);
+
+		project.write(
+			"apps/example/quality.config.json",
+			JSON.stringify({
+				publicModules: ["adapters/database"],
+				sharedAdapterModules: ["adapters/.."],
+			}),
+		);
+		const traversalShared = project.run();
+		expect(traversalShared.status).toBe(1);
+		expect(traversalShared.stderr).toMatch(/sharedAdapterModules/);
 	},
 );
 
@@ -827,47 +838,58 @@ test(
 	},
 );
 
+function contractPlacementFixture(t: TestContext & object) {
+	const project = fixture(t);
+	project.source(
+		"capabilities/catalogue/contract.ts",
+		[
+			"import { Context, Data } from 'effect';",
+			"export interface CataloguePort { readonly find: (id: string) => string; }",
+			"export const Catalogue = Context.Service<CataloguePort>('wallpaperdb.example.Catalogue');",
+			"export class CatalogueUnavailable extends Data.TaggedError('CatalogueUnavailable')<{ readonly cause: unknown }> {}",
+		].join("\n"),
+	);
+	project.source(
+		"capabilities/catalogue/contract/query.ts",
+		"export type CatalogueQuery = { readonly text: string };\n",
+	);
+	project.source(
+		"capabilities/catalogue/implementation.ts",
+		[
+			"import { Data, Effect, Layer } from 'effect';",
+			"import { Catalogue } from './contract.js';",
+			"class InternalParsingError extends Data.TaggedError('InternalParsingError')<{ readonly message: string }> {}",
+			"export const catalogueLayer = Layer.effect(Catalogue, Effect.gen(function* () { class LocalRetryError extends Data.TaggedError('LocalRetryError')<{}> {} void LocalRetryError; return { find: (id: string) => id }; }));",
+			"export function normalizeQuery(text: string) { if (!text) throw new InternalParsingError({ message: 'empty' }); return text.trim(); }",
+		].join("\n"),
+	);
+	project.source(
+		"capabilities/catalogue/index.ts",
+		[
+			"export { Catalogue, CatalogueUnavailable, type CataloguePort } from './contract.js';",
+			"export type { CatalogueQuery } from './contract/query.js';",
+			"export { catalogueLayer, normalizeQuery } from './implementation.js';",
+		].join("\n"),
+	);
+	return project;
+}
+
 test(
-	"architecture enforces capability public contract placement in contract modules while allowing public layers and private errors in implementation files",
+	"architecture allows public contract declarations in contract modules and private tagged errors inside exported layers",
 	serviceCompositionTests,
 	(t) => {
-		const project = fixture(t);
-		project.source(
-			"capabilities/catalogue/contract.ts",
-			[
-				"import { Context, Data } from 'effect';",
-				"export interface CataloguePort { readonly find: (id: string) => string; }",
-				"export const Catalogue = Context.Service<CataloguePort>('wallpaperdb.example.Catalogue');",
-				"export class CatalogueUnavailable extends Data.TaggedError('CatalogueUnavailable')<{ readonly cause: unknown }> {}",
-			].join("\n"),
-		);
-		project.source(
-			"capabilities/catalogue/contract/query.ts",
-			"export type CatalogueQuery = { readonly text: string };\n",
-		);
-		project.source(
-			"capabilities/catalogue/implementation.ts",
-			[
-				"import { Data, Layer } from 'effect';",
-				"import { Catalogue } from './contract.js';",
-				"class InternalParsingError extends Data.TaggedError('InternalParsingError')<{ readonly message: string }> {}",
-				"export const catalogueLayer = Layer.succeed(Catalogue, { find: (id) => id });",
-				"export function normalizeQuery(text: string) { if (!text) throw new InternalParsingError({ message: 'empty' }); return text.trim(); }",
-			].join("\n"),
-		);
-		project.source(
-			"capabilities/catalogue/index.ts",
-			[
-				"export { Catalogue, CatalogueUnavailable, type CataloguePort } from './contract.js';",
-				"export type { CatalogueQuery } from './contract/query.js';",
-				"export { catalogueLayer, normalizeQuery } from './implementation.js';",
-			].join("\n"),
-		);
+		const project = contractPlacementFixture(t);
 		const valid = project.run();
 		expect(valid.status, valid.stderr).toBe(0);
+	},
+);
 
-		// Defect 1: inline contract declarations in index.ts
-		project.source(
+test(
+	"architecture rejects inline contract declarations, type wildcards, and split import/export indirection in capability index.ts",
+	serviceCompositionTests,
+	(t) => {
+		const inlineProject = contractPlacementFixture(t);
+		inlineProject.source(
 			"capabilities/catalogue/index.ts",
 			[
 				"import { Context, Data } from 'effect';",
@@ -876,7 +898,7 @@ test(
 				"export class InlineError extends Data.TaggedError('InlineError')<{}> {}",
 			].join("\n"),
 		);
-		const inlineDeclared = project.run();
+		const inlineDeclared = inlineProject.run();
 		expect(inlineDeclared.status).toBe(1);
 		expect(inlineDeclared.stderr).toMatch(
 			/capabilities\/catalogue\/index\.ts:2:.*contract\.ts/,
@@ -888,18 +910,56 @@ test(
 			/capabilities\/catalogue\/index\.ts:4:.*contract\.ts/,
 		);
 
-		// Defect 2: type-only wildcard export in index.ts
-		project.source(
+		const wildcardProject = contractPlacementFixture(t);
+		wildcardProject.source(
 			"capabilities/catalogue/index.ts",
 			"export type * from './contract.js';\n",
 		);
-		const wildcardType = project.run();
+		const wildcardType = wildcardProject.run();
 		expect(wildcardType.status).toBe(1);
 		expect(wildcardType.stderr).toMatch(
 			/capability entry point must use explicit named exports/,
 		);
 
-		// Defect 3: public contract declarations mixed into implementation.ts and re-exported by index.ts
+		const splitProject = contractPlacementFixture(t);
+		splitProject.source(
+			"capabilities/catalogue/implementation.ts",
+			[
+				"import { Data } from 'effect';",
+				"export interface MisplacedPort { readonly ok: boolean }",
+				"export class MisplacedError extends Data.TaggedError('MisplacedError')<{}> {}",
+			].join("\n"),
+		);
+		splitProject.source(
+			"capabilities/catalogue/index.ts",
+			[
+				"import { MisplacedError, type MisplacedPort } from './implementation.js';",
+				"export { MisplacedError, type MisplacedPort };",
+			].join("\n"),
+		);
+		const splitReexport = splitProject.run();
+		expect(splitReexport.status).toBe(1);
+		expect(splitReexport.stderr).toMatch(
+			/capabilities\/catalogue\/index\.ts:1:.*direct named re-exports/,
+		);
+		expect(splitReexport.stderr).toMatch(
+			/capabilities\/catalogue\/index\.ts:2:.*direct named re-exports/,
+		);
+	},
+);
+
+test(
+	"architecture rejects misplaced public contracts in implementation files including aliased and wildcard re-exports",
+	serviceCompositionTests,
+	(t) => {
+		const project = contractPlacementFixture(t);
+		project.source(
+			"capabilities/catalogue/errors.ts",
+			[
+				"import { Data } from 'effect';",
+				"export class StarError extends Data.TaggedError('StarError')<{}> {}",
+			].join("\n"),
+		);
 		project.source(
 			"capabilities/catalogue/implementation.ts",
 			[
@@ -908,12 +968,15 @@ test(
 				"export type MisplacedQuery = string;",
 				"export const MisplacedKey = Context.Service<MisplacedPort>('wallpaperdb.example.Misplaced');",
 				"export class MisplacedError extends Data.TaggedError('MisplacedError')<{}> {}",
+				"class HiddenError extends Data.TaggedError('HiddenError')<{}> {}",
+				"export { HiddenError as AliasedError };",
+				"export * from './errors.js';",
 			].join("\n"),
 		);
 		project.source(
 			"capabilities/catalogue/index.ts",
 			[
-				"export { MisplacedKey, MisplacedError, type MisplacedPort } from './implementation.js';",
+				"export { MisplacedKey, MisplacedError, AliasedError, StarError, type MisplacedPort } from './implementation.js';",
 				"export type { MisplacedQuery } from './implementation.js';",
 			].join("\n"),
 		);
@@ -921,44 +984,71 @@ test(
 		expect(misplaced.status).toBe(1);
 		expect(misplaced.stderr).toMatch(/MisplacedKey.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/MisplacedError.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/AliasedError.*contract\.ts/);
+		expect(misplaced.stderr).toMatch(/StarError.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/MisplacedPort.*contract\.ts/);
 		expect(misplaced.stderr).toMatch(/MisplacedQuery.*contract\.ts/);
+	},
+);
 
-		// Defect 4: contract.ts importing from an implementation file inside the same capability
-		project.source(
+test(
+	"architecture rejects standalone exported service keys in implementation files, contract imports of implementation files, and missing contract.ts",
+	serviceCompositionTests,
+	(t) => {
+		const standaloneKeyProject = contractPlacementFixture(t);
+		standaloneKeyProject.source(
+			"capabilities/catalogue/implementation.ts",
+			[
+				"import { Context } from 'effect';",
+				"export const HiddenService = Context.Service<{ readonly ok: boolean }>('wallpaperdb.example.Hidden');",
+				"export function normalizeQuery(text: string) { return text.trim(); }",
+			].join("\n"),
+		);
+		standaloneKeyProject.source(
+			"capabilities/catalogue/index.ts",
+			"export { normalizeQuery } from './implementation.js';\n",
+		);
+		const standaloneKey = standaloneKeyProject.run();
+		expect(standaloneKey.status).toBe(1);
+		expect(standaloneKey.stderr).toMatch(
+			/capabilities\/catalogue\/implementation\.ts:2: capability service key must reside in contract\.ts rather than implementation\.ts/,
+		);
+
+		const leakedProject = contractPlacementFixture(t);
+		leakedProject.source(
 			"capabilities/catalogue/implementation.ts",
 			"export interface Hidden { readonly value: string }\n",
 		);
-		project.source(
+		leakedProject.source(
 			"capabilities/catalogue/contract.ts",
 			"import type { Hidden } from './implementation.js';\nexport type Leaked = Hidden;\n",
 		);
-		project.source(
+		leakedProject.source(
 			"capabilities/catalogue/index.ts",
 			"export type { Leaked } from './contract.js';\n",
 		);
-		const leaked = project.run();
+		const leaked = leakedProject.run();
 		expect(leaked.status).toBe(1);
 		expect(leaked.stderr).toMatch(
 			/capabilities\/catalogue\/contract\.ts:1:.*contract module must not depend on implementation/,
 		);
 
-		// Defect 5: capability missing contract.ts altogether
+		const missingProject = contractPlacementFixture(t);
 		fs.rmSync(
 			path.join(
-				project.root,
+				missingProject.root,
 				"apps/example/src/capabilities/catalogue/contract.ts",
 			),
 		);
-		project.source(
+		missingProject.source(
 			"capabilities/catalogue/index.ts",
 			"export { normalizeQuery } from './implementation.js';\n",
 		);
-		project.source(
+		missingProject.source(
 			"capabilities/catalogue/implementation.ts",
 			"export function normalizeQuery(text: string) { return text.trim(); }\n",
 		);
-		const missingContract = project.run();
+		const missingContract = missingProject.run();
 		expect(missingContract.status).toBe(1);
 		expect(missingContract.stderr).toMatch(/catalogue.*contract\.ts/);
 	},

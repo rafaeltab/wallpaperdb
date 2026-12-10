@@ -87,7 +87,7 @@ export function UploadQueueToast({
 
   const handleToastClick = (e: React.MouseEvent) => {
     // Don't navigate if clicking on buttons
-    if ((e.target as HTMLElement).closest('button')) {
+    if (e.target instanceof Element && e.target.closest('button')) {
       return;
     }
     onNavigateToUpload();

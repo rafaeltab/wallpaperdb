@@ -104,6 +104,7 @@ export class OpenSearchTesterBuilder extends BaseTesterBuilder<
     return class OpenSearch extends Base {
       /** @internal */
       _openSearchConfig: OpenSearchConfig | undefined;
+      // biome-ignore lint/plugin/noTypeAssertion: TypeScript mixin class `this` cannot statically prove the composed TesterInstance type
       readonly opensearch = new OpenSearchHelpers(this as TesterInstance<OpenSearchTesterBuilder>);
 
       withOpenSearch(configure: (opensearch: OpenSearchBuilder) => OpenSearchBuilder = (a) => a) {

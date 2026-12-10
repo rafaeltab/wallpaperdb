@@ -70,7 +70,7 @@ export class FakeTimerService implements TimerService {
   // ── public API ────────────────────────────────────────────────────────────
 
   setInterval(callback: () => void | Promise<void>, ms: number): NodeJS.Timeout {
-    const handle = this.nextHandle++ as unknown as NodeJS.Timeout;
+    const handle = this.allocateHandle();
     this.intervals.set(handle, {
       callback,
       intervalMs: ms,
@@ -86,7 +86,7 @@ export class FakeTimerService implements TimerService {
   }
 
   setTimeout(callback: () => void | Promise<void>, ms: number): NodeJS.Timeout {
-    const handle = this.nextHandle++ as unknown as NodeJS.Timeout;
+    const handle = this.allocateHandle();
     this.timeouts.set(handle, {
       callback,
       fireAt: this.currentTime + ms,
@@ -151,6 +151,11 @@ export class FakeTimerService implements TimerService {
   }
 
   // ── private helpers ───────────────────────────────────────────────────────
+
+  private allocateHandle(): NodeJS.Timeout {
+    // biome-ignore lint/plugin/noTypeAssertion: NodeJS.Timeout cannot be constructed without scheduling a real timer; FakeTimerService issues opaque synthetic handles
+    return this.nextHandle++ as unknown as NodeJS.Timeout;
+  }
 
   /**
    * Returns the earliest fire time of any pending event that is ≤ ceiling,

@@ -386,7 +386,7 @@ export class S3TesterBuilder extends BaseTesterBuilder<
                 logger.debug({ bucket }, 'Created S3 bucket');
                 this._s3Config.buckets.push(bucket);
               } catch (error) {
-                if ((error as Error).name !== 'BucketAlreadyOwnedByYou') {
+                if (!(error instanceof Error && error.name === 'BucketAlreadyOwnedByYou')) {
                   throw error;
                 }
               }

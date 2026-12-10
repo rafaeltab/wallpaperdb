@@ -15,7 +15,7 @@ export default defineBrowserConfig({
     browser: {
       enabled: true,
       headless: true,
-      // pnpm peer variants give the provider and Vitest separate private server types.
+      // biome-ignore lint/plugin/noTypeAssertion: pnpm peer variants give @vitest/browser-playwright and vitest separate private server types
       provider: playwright() as unknown as BrowserProviderOption,
       instances: [{ browser: 'chromium' }],
     },

@@ -256,7 +256,7 @@ test(
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));
 		try {
-			mkdirSync(join(directory, "scripts"));
+			mkdirSync(join(directory, "scripts/lib"), { recursive: true });
 			for (const file of [
 				"Makefile",
 				"mise.toml",
@@ -264,6 +264,7 @@ test(
 				"package.json",
 				"scripts/mise-shell.sh",
 				"scripts/toolchain.ts",
+				"scripts/lib/errors.ts",
 			]) {
 				copyFileSync(file, join(directory, file));
 			}
@@ -357,6 +358,7 @@ test(
 				"scripts/toolchain-bin/docker",
 				"scripts/docker-validation.ts",
 				"scripts/lib/docker-queue.ts",
+				"scripts/lib/errors.ts",
 			]) {
 				mkdirSync(dirname(join(checkout, name)), { recursive: true });
 				copyFileSync(name, join(checkout, name));

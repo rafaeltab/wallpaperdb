@@ -23,7 +23,11 @@ function runCi(
 	try {
 		writeFileSync(join(directory, "Makefile"), makefile);
 		mkdirSync(join(directory, "scripts/lib"), { recursive: true });
-		for (const name of ["docker-validation.ts", "lib/docker-queue.ts"]) {
+		for (const name of [
+			"docker-validation.ts",
+			"lib/docker-queue.ts",
+			"lib/errors.ts",
+		]) {
 			cpSync(new URL(name, import.meta.url), join(directory, "scripts", name));
 		}
 		writeFileSync(

@@ -15,13 +15,17 @@ const equal = (left: string | undefined, right: string) => {
 		supplied.length === expected.length && timingSafeEqual(supplied, expected)
 	);
 };
+const htmlEntities: Record<string, string> = {
+	"&": "&amp;",
+	"<": "&lt;",
+	">": "&gt;",
+	'"': "&quot;",
+	"'": "&#39;",
+};
 const escapeHtml = (value: string | number) =>
 	String(value).replace(
 		/[&<>"']/g,
-		(character) =>
-			({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-				character as "&" | "<" | ">" | '"' | "'"
-			],
+		(character) => htmlEntities[character] ?? character,
 	);
 type Notice = Record<string, unknown>;
 type Receipt = { notice: Notice; receivedAt: string };
@@ -92,8 +96,12 @@ export async function createOperatorInbox({
 			]),
 		);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		const isMissing =
+			typeof caught === "object" &&
+			caught !== null &&
+			"code" in caught &&
+			caught.code === "ENOENT";
+		if (!isMissing) throw caught;
 	}
 	let writing = Promise.resolve();
 	return createServer(async (request, response) => {

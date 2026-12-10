@@ -21,6 +21,7 @@ import { execSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { getProjectName } from "./lib/worktree-project.ts";
+import { errorMessage } from "./lib/errors.ts";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -244,9 +245,8 @@ function releaseSlotFile(slotFilePath: string) {
 		unlinkSync(slotFilePath);
 		console.log(`  Slot file released: ${slotFilePath}`);
 	} catch (caught) {
-		const err = caught as NodeJS.ErrnoException & { status?: number };
 		console.warn(
-			`  Warning: Could not delete slot file ${slotFilePath}: ${err.message}`,
+			`  Warning: Could not delete slot file ${slotFilePath}: ${errorMessage(caught)}`,
 		);
 	}
 }

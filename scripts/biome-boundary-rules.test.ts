@@ -501,3 +501,173 @@ describe("process.env placement boundary rule", serviceCompositionTests, () => {
 		).toStrictEqual([]);
 	});
 });
+
+describe(
+	"unchecked type assertion boundary rule",
+	serviceCompositionTests,
+	() => {
+		const unchecked =
+			"export function parse(input: unknown) { return input as { id: string }; }\n";
+		const pluginErrors = (diagnostics: BiomeDiagnostic[]) =>
+			diagnostics.filter(
+				(diagnostic) =>
+					diagnostic.category === "plugin" &&
+					diagnostic.message.startsWith("noTypeAssertion:"),
+			);
+
+		test.each([
+			[
+				"backend capability source",
+				"apps/asset",
+				"src/capabilities/example/handler.ts",
+			],
+			["composition root", "apps/factory", "src/composition/example.ts"],
+			["frontend TSX component", "apps/web", "src/components/example.tsx"],
+			[
+				"factory frontend TSX component",
+				"packages/factory-frontend",
+				"src/canvas/example.tsx",
+			],
+			["shared connections source", "packages/connections", "src/example.ts"],
+			[
+				"factory platform source",
+				"packages/factory-platform",
+				"src/example.ts",
+			],
+			["repository script", "scripts", "example.ts"],
+		] as const)(
+			"rejects unchecked as <Type> assertion in %s with actionable diagnostic and location",
+			(_, workspaceDir, relativePath) => {
+				expect(existsSync(join(repository, workspaceDir)), workspaceDir).toBe(
+					true,
+				);
+				const json = lintFixture({
+					workspaceDir,
+					relativePath,
+					source: unchecked,
+					reporter: "json",
+				});
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const [match] = pluginErrors(json.diagnostics);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual({ line: 1, column: 48 });
+
+				const terminal = lintFixture({
+					workspaceDir,
+					relativePath,
+					source: unchecked,
+					reporter: "terminal",
+				});
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(`${terminal.target}:1:48`);
+				expect(terminal.output).toMatch(/noTypeAssertion:/);
+				expect(terminal.output).toMatch(/structural schema/);
+				expect(terminal.output).toMatch(
+					/biome-ignore lint\/plugin\/noTypeAssertion:/,
+				);
+			},
+		);
+
+		test.each([
+			[
+				"double cast through unknown",
+				"export function cast(input: string) { return input as unknown as number; }\n",
+			],
+			[
+				"as any assertion",
+				"export function cast(input: unknown) { return input as any; }\n",
+			],
+			[
+				"angle-bracket type assertion",
+				"export function cast(input: unknown) { return <number>input; }\n",
+			],
+			[
+				"assignment target assertion to unknown",
+				"export function assign(target: { a: number }) { (target as unknown) = 1; }\n",
+			],
+			[
+				"suppression without rationale",
+				[
+					"// biome-ignore lint/plugin/noTypeAssertion",
+					"export function cast(input: unknown) { return input as number; }",
+					"",
+				].join("\n"),
+			],
+		] as const)("rejects %s in production code", (_, source) => {
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/capabilities/example/handler.ts",
+				source,
+			});
+			expect(result.status).toBe(1);
+			expect(result.checked).toBe(1);
+			expect(pluginErrors(result.diagnostics)).toHaveLength(1);
+		});
+
+		test("accepts as const, widening to unknown, satisfies, type narrowing, and documented narrow suppression", () => {
+			const source = [
+				'export const modes = ["vibe", "proportions"] as const;',
+				"export const settings = { retries: 3 } satisfies { retries: number };",
+				"export function parseJson(text: string) {",
+				"  const raw = JSON.parse(text) as unknown;",
+				"  const wrapped = raw as (unknown);",
+				'  return typeof wrapped === "string" ? wrapped : "";',
+				"}",
+				"export function bridged(value: unknown): number {",
+				"  // biome-ignore lint/plugin/noTypeAssertion: third-party typing limitation requires cast",
+				"  return value as number;",
+				"}",
+				"",
+			].join("\n");
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/capabilities/example/handler.ts",
+				source,
+			});
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			["unit test file", "apps/asset", "test/example.test.ts"],
+			["test helper file", "apps/asset", "test/helpers/fixture.ts"],
+			["colocated spec file", "apps/asset", "src/example.spec.ts"],
+			["frontend TSX test file", "apps/web", "src/example.test.tsx"],
+			[
+				"vendored crap-typescript-core source",
+				"packages/crap-typescript-core",
+				"src/example.ts",
+			],
+		] as const)(
+			"allows type assertions in excluded linted scope: %s",
+			(_, workspaceDir, relativePath) => {
+				const result = lintFixture({
+					workspaceDir,
+					relativePath,
+					source: unchecked,
+				});
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(result.skipped).toBe(0);
+				expect(pluginErrors(result.diagnostics)).toStrictEqual([]);
+			},
+		);
+
+		test("excludes vendored istanbul-lib-coverage source via documented workspace boundary", () => {
+			const result = lintFixture({
+				workspaceDir: "packages/istanbul-lib-coverage",
+				relativePath: "src/example.ts",
+				source: unchecked,
+				allowUnmatched: true,
+			});
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(0);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+	},
+);

@@ -219,9 +219,10 @@ export const MuuriGrid = forwardRef<Muuri | null, MuuriGridProps>(function Muuri
       };
 
       // Strip undefined values - Muuri expects properties to be absent rather than undefined
-      const options = Object.fromEntries(
-        Object.entries(rawOptions).filter(([, v]) => v !== undefined)
-      ) as GridOptions;
+      const options: GridOptions = { ...rawOptions };
+      for (const [key, value] of Object.entries(options)) {
+        if (value === undefined) Reflect.deleteProperty(options, key);
+      }
 
       // Create Muuri instance
       muuriInstance = new MuuriClass(containerRef.current, options);

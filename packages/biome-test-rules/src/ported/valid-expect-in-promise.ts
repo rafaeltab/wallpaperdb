@@ -180,7 +180,8 @@ function statementConsumption(
 			return expressionConsumption(node.expression, identifier, context);
 		case AST_NODE_TYPES.BlockStatement:
 			if (
-				isValueAwaitedOrReturned(identifier, node.body as SyntaxNode[], context)
+				Array.isArray(node.body) &&
+				isValueAwaitedOrReturned(identifier, node.body, context)
 			)
 				return true;
 	}
@@ -250,8 +251,11 @@ function isPromiseAssertion(call: SyntaxNode, name: string, context: Context) {
 const findFirstBlockBodyUp = (node: SyntaxNode) => {
 	let parent: SyntaxNode | undefined = node;
 	while (parent) {
-		if (parent.type === AST_NODE_TYPES.BlockStatement) {
-			return parent.body as SyntaxNode[];
+		if (
+			parent.type === AST_NODE_TYPES.BlockStatement &&
+			Array.isArray(parent.body)
+		) {
+			return parent.body;
 		}
 		parent = parent.parent;
 	}

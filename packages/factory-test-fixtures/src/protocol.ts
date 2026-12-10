@@ -1106,7 +1106,7 @@ export async function runProtocol(
             const snapshots = database
               .prepare('SELECT value FROM records WHERE name = ? AND namespace LIKE ?')
               .all('recovery-progress.json', shared ? 'joins/%' : '%')
-              .map((record) => JSON.parse(record.value as string));
+              .map((record) => JSON.parse(String(record.value)));
             writeFileSync(
               join(config.directory, 'review-capacity-observed.json'),
               JSON.stringify(snapshots)
@@ -1343,7 +1343,10 @@ export async function runProtocol(
           ? Number(
               Object.entries(state.prs).find(
                 ([, value]) =>
-                  (value as { branch: string }).branch === args[args.indexOf('--head') + 1]
+                  typeof value === 'object' &&
+                  value !== null &&
+                  'branch' in value &&
+                  value.branch === args[args.indexOf('--head') + 1]
               )?.[0]
             )
           : Number(args[2]);

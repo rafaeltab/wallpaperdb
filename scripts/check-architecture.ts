@@ -84,14 +84,19 @@ if (config.capabilitiesPackage !== undefined) {
 			);
 		} else {
 			const expectedScript = `wallpaperdb-check-architecture packages/${path.basename(matchedDir)}`;
-			const scripts =
-				(matchedPkg.scripts as Record<string, string> | undefined) ?? {};
+			const scripts = matchedPkg.scripts;
+			const lintArchitecture =
+				typeof scripts === "object" &&
+				scripts !== null &&
+				"lint:architecture" in scripts
+					? scripts["lint:architecture"]
+					: undefined;
 			if (!fs.existsSync(path.join(matchedDir, "quality.config.json"))) {
 				errors.push(
 					`${applicationName}: capabilitiesPackage ${targetName} requires quality.config.json`,
 				);
 			}
-			if (scripts["lint:architecture"] !== expectedScript) {
+			if (lintArchitecture !== expectedScript) {
 				errors.push(
 					`${applicationName}: capabilitiesPackage ${targetName} requires lint:architecture set to "${expectedScript}"`,
 				);

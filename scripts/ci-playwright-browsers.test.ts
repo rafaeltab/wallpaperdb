@@ -153,6 +153,57 @@ test(
 	},
 );
 
+test(
+	"parses dry-run payloads and treats unreadable tasks and cache states as misses",
+	functionalDetailTests,
+	() => {
+		const hit = { status: "HIT" };
+		expect(
+			parseDryRunRequiredBrowsers(
+				JSON.stringify({
+					tasks: COVERAGE_BROWSER_TASKS.map(({ taskId }) => ({
+						taskId,
+						cache: hit,
+					})),
+				}),
+			),
+		).toEqual([]);
+		expect(
+			parseDryRunRequiredBrowsers(
+				JSON.stringify({
+					tasks: [
+						null,
+						"@wallpaperdb/web#test:unit:browser",
+						{ taskId: 7, cache: hit },
+						{ taskId: "@wallpaperdb/web#test:unit:browser", cache: "HIT" },
+						{
+							taskId: "@wallpaperdb/web#test:integration:browser",
+							cache: { status: 1 },
+						},
+						{ taskId: "@wallpaperdb/react-muuri#test:unit", cache: null },
+						{ taskId: "@wallpaperdb/factory-frontend#test:integration" },
+					],
+				}),
+			),
+		).toEqual(["chromium", "firefox"]);
+		expect(
+			parseDryRunRequiredBrowsers(
+				JSON.stringify({
+					tasks: [
+						{
+							taskId: "@wallpaperdb/factory-frontend#test:integration",
+							cache: hit,
+						},
+						{ taskId: "@wallpaperdb/web#test:unit:browser", cache: hit },
+						{ taskId: "@wallpaperdb/web#test:integration:browser", cache: hit },
+						{ taskId: "@wallpaperdb/react-muuri#test:unit", cache: {} },
+					],
+				}),
+			),
+		).toEqual(["chromium"]);
+	},
+);
+
 test.each([
 	{
 		name: "all browser tasks cached",

@@ -88,10 +88,7 @@ function withCoverageSlots<T extends ViteUserConfig>(
 			...project,
 			test: {
 				...project.test,
-				globalSetup: prependGlobalSetup(
-					project.test.globalSetup as string | string[],
-					setupFile,
-				),
+				globalSetup: prependGlobalSetup(project.test.globalSetup, setupFile),
 			},
 		};
 	});

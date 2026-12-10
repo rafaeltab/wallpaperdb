@@ -1,3 +1,4 @@
+import { open, type FileHandle } from 'node:fs/promises';
 import { endianness } from 'node:os';
 import { Transform } from 'node:stream';
 import { crc32 } from 'node:zlib';
@@ -248,6 +249,176 @@ export function encodingSignals(format: 'jpg' | 'png' | 'webp', bytes: Buffer): 
   if (format === 'jpg') return jpegSignals(bytes);
   // Admitted lossy and lossless WebP code 8-bit samples.
   return { bits: 8, hdr: false, gainMap: false };
+}
+
+async function readExact(handle: FileHandle, offset: number, length: number) {
+  const buf = Buffer.alloc(length);
+  const { bytesRead } = await handle.read(buf, 0, length, offset);
+  return bytesRead === length ? buf : undefined;
+}
+
+interface PngFileState {
+  bits: number | null;
+  hdr: boolean;
+  gamut?: Gamut | null;
+  cicp?: Buffer;
+}
+
+async function applyPngCicpChunk(
+  handle: FileHandle,
+  payloadOffset: number,
+  length: number,
+  state: PngFileState
+) {
+  if (length < 4) return;
+  const data = await readExact(handle, payloadOffset, 4);
+  if (!data) return;
+  state.gamut = pngCicpGamut(data);
+  if (length === 4) state.cicp = data;
+  if (pngChunkSignalsHdr('cICP', data)) state.hdr = true;
+}
+
+async function applyPngFileChunk(
+  handle: FileHandle,
+  type: string,
+  payloadOffset: number,
+  length: number,
+  state: PngFileState
+) {
+  if (type === 'mDCV' || type === 'cLLI') {
+    state.hdr = true;
+    return;
+  }
+  if (type === 'IHDR' && length >= 10) {
+    const data = await readExact(handle, payloadOffset, 10);
+    if (data) state.bits = pngHeaderBits(data) ?? state.bits;
+    return;
+  }
+  if (type === 'cICP') await applyPngCicpChunk(handle, payloadOffset, length, state);
+}
+
+async function scanPngFile(handle: FileHandle, byteLength: number) {
+  const state: PngFileState = { bits: null, hdr: false };
+  const sig = await readExact(handle, 0, 8);
+  if (!sig?.equals(pngSignature))
+    return { signals: { bits: null, hdr: false, gainMap: false } as EncodingSignals };
+  for (let offset = 8; offset + 12 <= byteLength; ) {
+    const head = await readExact(handle, offset, 8);
+    if (!head) break;
+    const length = head.readUInt32BE(0);
+    if (length > byteLength - offset - 12) break;
+    const type = head.toString('ascii', 4, 8);
+    if (type === 'IDAT' || type === 'IEND') break;
+    await applyPngFileChunk(handle, type, offset + 8, length, state);
+    offset += 12 + length;
+  }
+  const signals: EncodingSignals =
+    state.gamut === undefined
+      ? { bits: state.bits, hdr: state.hdr, gainMap: false }
+      : { bits: state.bits, hdr: state.hdr, gainMap: false, gamut: state.gamut };
+  return { signals, cicp: state.cicp };
+}
+
+async function nextJpegFileMarker(handle: FileHandle, start: number, byteLength: number) {
+  const probe = Buffer.alloc(64);
+  for (let offset = start; offset < byteLength; ) {
+    const { bytesRead } = await handle.read(
+      probe,
+      0,
+      Math.min(probe.length, byteLength - offset),
+      offset
+    );
+    if (bytesRead === 0) return null;
+    const found = nextJpegMarker(probe.subarray(0, bytesRead), 0);
+    if (found) return { marker: found.marker, next: offset + found.next };
+    const keepTrailing = bytesRead > 1 && probe[bytesRead - 1] === 0xff ? 1 : 0;
+    offset += bytesRead - keepTrailing;
+  }
+  return null;
+}
+
+interface JpegFileState {
+  bits: number | null;
+  gainMap: boolean;
+  readonly xmpPayloads: Buffer[];
+}
+
+async function applyJpegFileSegment(
+  handle: FileHandle,
+  marker: number,
+  payloadOffset: number,
+  payloadLen: number,
+  state: JpegFileState
+) {
+  if (payloadLen <= 0) return;
+  if (sofMarkers.has(marker)) {
+    const data = await readExact(handle, payloadOffset, 1);
+    if (data) state.bits = data.readUInt8(0);
+    return;
+  }
+  if (marker === 0xe2) {
+    const prefix = await readExact(handle, payloadOffset, Math.min(payloadLen, 32));
+    if (prefix && jpegApp2HasGainMap(prefix)) state.gainMap = true;
+    return;
+  }
+  if (marker !== 0xe1) return;
+  const data = await readExact(handle, payloadOffset, payloadLen);
+  if (!data) return;
+  if (hasGainMapXmpDeclaration(data)) state.gainMap = true;
+  state.xmpPayloads.push(data);
+}
+
+async function scanJpegFile(handle: FileHandle, byteLength: number): Promise<EncodingSignals> {
+  const state: JpegFileState = { bits: null, gainMap: false, xmpPayloads: [] };
+  for (let offset = 2; offset < byteLength; ) {
+    const found = await nextJpegFileMarker(handle, offset, byteLength);
+    if (!found || found.marker === 0xd8 || found.marker === 0xd9) break;
+    if (isStandaloneJpegMarker(found.marker)) {
+      offset = found.next;
+      continue;
+    }
+    const lenBuf = await readExact(handle, found.next, 2);
+    if (!lenBuf) break;
+    const length = lenBuf.readUInt16BE(0);
+    if (length < 2 || found.next + length > byteLength) break;
+    await applyJpegFileSegment(handle, found.marker, found.next + 2, length - 2, state);
+    offset = found.next + length;
+  }
+  return {
+    bits: state.bits,
+    hdr: false,
+    gainMap: state.gainMap || hasExtendedGainMapDeclaration(state.xmpPayloads),
+  };
+}
+
+/** Reads PNG cICP directly via chunk seeks in O(1) memory regardless of preceding metadata size. */
+export async function readPngCicpFile(
+  path: string,
+  byteLength: number
+): Promise<Buffer | undefined> {
+  const handle = await open(path, 'r');
+  try {
+    return (await scanPngFile(handle, byteLength)).cicp;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Reads container header signals directly via chunk/marker seeks without a fixed prefix cap. */
+export async function readEncodingSignalsFile(
+  format: 'jpg' | 'png' | 'webp',
+  path: string,
+  byteLength: number
+): Promise<EncodingSignals> {
+  if (format === 'webp') return { bits: 8, hdr: false, gainMap: false };
+  const handle = await open(path, 'r');
+  try {
+    return format === 'png'
+      ? (await scanPngFile(handle, byteLength)).signals
+      : await scanJpegFile(handle, byteLength);
+  } finally {
+    await handle.close();
+  }
 }
 
 const littleEndian = endianness() === 'LE';

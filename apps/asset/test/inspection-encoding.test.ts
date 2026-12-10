@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +9,8 @@ import {
   encodingSignals,
   extractPngCicp,
   iccSignals,
+  readEncodingSignalsFile,
+  readPngCicpFile,
   stripPngMetadataTransform,
 } from '../src/adapters/native/index.js';
 import { functionalDetailTests } from './helpers/tags.js';
@@ -361,5 +366,79 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
     await expect(runFilter([Buffer.from('not a png stream')])).rejects.toThrow(/Invalid PNG/);
     const base = await image().png().toBuffer();
     await expect(runFilter([base.subarray(0, 20)])).rejects.toThrow(/Truncated PNG/);
+  });
+
+  it('scans PNG cICP and JPEG SOF/gain-map signals from files beyond 256 KiB of preceding metadata', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'encoding-file-scan-'));
+    try {
+      const basePng = await image().png().toBuffer();
+      const hugeText = Buffer.concat([Buffer.from('Comment\0'), Buffer.alloc(300_000, 0x41)]);
+      const cicpBytes = Buffer.from([12, 13, 0, 1]);
+      // Place cICP after a 300 KiB tEXt chunk (beyond any 256 KiB prefix).
+      const bigPng = withPngChunk(withPngChunk(basePng, 'cICP', cicpBytes), 'tEXt', hugeText);
+      const pngPath = join(dir, 'big.png');
+      await writeFile(pngPath, bigPng);
+      expect(await readPngCicpFile(pngPath, bigPng.length)).toEqual(cicpBytes);
+      expect(await readEncodingSignalsFile('png', pngPath, bigPng.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+        gamut: 'p3',
+      });
+
+      const hdrPng = withPngChunk(basePng, 'mDCV', Buffer.alloc(24));
+      const hdrPngPath = join(dir, 'hdr.png');
+      await writeFile(hdrPngPath, hdrPng);
+      expect(await readEncodingSignalsFile('png', hdrPngPath, hdrPng.length)).toMatchObject({
+        bits: 8,
+        hdr: true,
+      });
+
+      const notPngPath = join(dir, 'bad.png');
+      await writeFile(notPngPath, Buffer.from('not png'));
+      expect(await readPngCicpFile(notPngPath, 7)).toBeUndefined();
+
+      // JPEG with >300 KiB of APP2 segments before SOF0 + gain-map XMP/MPF.
+      let bigJpeg = await image().jpeg().toBuffer();
+      const iccPad = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x06'), Buffer.alloc(60_000, 1)]);
+      for (let i = 0; i < 6; i++) bigJpeg = withJpegSegment(bigJpeg, 0xe2, iccPad);
+      const jpegPath = join(dir, 'big.jpg');
+      await writeFile(jpegPath, bigJpeg);
+      expect(await readEncodingSignalsFile('jpg', jpegPath, bigJpeg.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+
+      const mpfJpeg = withJpegSegment(bigJpeg, 0xe2, Buffer.from('MPF\0II'));
+      const mpfPath = join(dir, 'mpf.jpg');
+      await writeFile(mpfPath, mpfJpeg);
+      expect(await readEncodingSignalsFile('jpg', mpfPath, mpfJpeg.length)).toMatchObject({
+        bits: 8,
+        gainMap: true,
+      });
+
+      const xmpJpeg = withJpegSegment(
+        bigJpeg,
+        0xe1,
+        Buffer.from(
+          'http://ns.adobe.com/xap/1.0/\0<x xmlns:g="http://ns.adobe.com/hdr-gain-map/1.0/"/>'
+        )
+      );
+      const xmpPath = join(dir, 'xmp.jpg');
+      await writeFile(xmpPath, xmpJpeg);
+      expect(await readEncodingSignalsFile('jpg', xmpPath, xmpJpeg.length)).toMatchObject({
+        bits: 8,
+        gainMap: true,
+      });
+
+      expect(await readEncodingSignalsFile('webp', jpegPath, bigJpeg.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

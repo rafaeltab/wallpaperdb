@@ -4,7 +4,8 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { encodingSignals, NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
@@ -19,7 +20,6 @@ import {
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const stored = new Map<string, Buffer>();
-const closedReads: string[] = [];
 const stagingDirs: string[] = [];
 afterEach(async () => {
   await Promise.all(stagingDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
@@ -36,10 +36,7 @@ const sourceBytes: SourceBytesPort = {
         bytes: (async function* () {
           yield body;
         })(),
-        close: () =>
-          Effect.sync(() => {
-            closedReads.push(sourceId);
-          }),
+        close: () => Effect.void,
         closed: Effect.void,
       });
     }),
@@ -252,21 +249,30 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         orientation: 1,
       });
 
-      // 5. PNG carrying Display P3 cICP primaries (even alongside an sRGB fallback ICC profile)
-      // preserves its cICP gamut across sharp/libvips PNG->PNG resize.
+      // 5. PNG carrying Display P3 cICP primaries after >256 KiB of preceding metadata (even
+      // alongside an sRGB fallback ICC profile) strips text metadata and preserves cICP gamut.
       const cicpBase = await sharp({
         create: { width: 120, height: 60, channels: 3, background: { r: 20, g: 180, b: 90 } },
       })
         .withIccProfile('srgb')
         .png()
         .toBuffer();
-      const cicpPng = addPngChunk(cicpBase, 'cICP', Buffer.from([12, 13, 0, 1]));
+      const largePrefixText = Buffer.concat([
+        Buffer.from('Comment\0'),
+        Buffer.alloc(300_000, 0x58),
+      ]);
+      const cicpPng = addPngChunk(
+        addPngChunk(cicpBase, 'cICP', Buffer.from([12, 13, 0, 1])),
+        'tEXt',
+        largePrefixText
+      );
       const cicpJob = await makeJob('png-cicp-p3', cicpPng, 'png', 60, 30);
       const cicpRes = await runtime.runPromise(RenditionProcessor.use((p) => p.resize(cicpJob)));
       expect(cicpRes.kind).toBe('processed');
       if (cicpRes.kind !== 'processed') throw new Error('expected processed');
       const cicpBytes = await drain(cicpRes.bytes);
       await runtime.runPromise(cicpRes.close());
+      expect(cicpBytes.includes('XXXXXXXX')).toBe(false);
       expect(cicpRes.facts).toMatchObject({
         width: 60,
         height: 30,
@@ -314,16 +320,50 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     }
   });
 
-  it('uses the shared foreground native limiter, reaps children on cancellation, timeout and shutdown, and cleans transient files', async () => {
-    const noise = Buffer.alloc(2400 * 2400 * 3);
-    for (let i = 0; i < noise.length; i++) noise[i] = (i * 2654435761) >>> 24;
-    const largePng = await sharp(noise, { raw: { width: 2400, height: 2400, channels: 3 } })
-      .png({ compressionLevel: 0 })
-      .toBuffer();
-    const largeJob = await makeJob('large-png', largePng, 'png', 1800, 1800);
+  // Stalled Source stream keeps the spawned worker alive deterministically until cancelled/timed out/shut down.
+  const makeStalledBytes = (): { storage: SourceBytesPort; release: () => void } => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      release,
+      storage: {
+        ...sourceBytes,
+        read: (sourceId) =>
+          Effect.suspend(() => {
+            const body = stored.get(sourceId);
+            if (!body)
+              return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
+            return Effect.succeed({
+              bytes: (async function* () {
+                yield body.subarray(0, 16);
+                await hold;
+              })(),
+              close: () =>
+                Effect.sync(() => {
+                  release();
+                }),
+              closed: Effect.void,
+            });
+          }),
+      },
+    };
+  };
 
-    // 1. Cancellation kills and reaps the child, cleans transient staging, and frees the shared native slot.
-    const cancelEnv = await createRuntime(60000);
+  const makeSmallJob = async (sourceId: string) => {
+    const smallJpeg = await sharp({
+      create: { width: 128, height: 128, channels: 3, background: '#112233' },
+    })
+      .jpeg()
+      .toBuffer();
+    return makeJob(sourceId, smallJpeg, 'jpg', 64, 64);
+  };
+
+  it('uses the shared foreground native limiter, kills and reaps children on cancellation, and cleans staging', async () => {
+    const cancelStream = makeStalledBytes();
+    const job = await makeSmallJob('cancel-jpg');
+    const cancelEnv = await createRuntime(60000, cancelStream.storage);
     try {
       await cancelEnv.runtime.runPromise(
         Effect.gen(function* () {
@@ -340,7 +380,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
             .pipe(Effect.forkDetach);
           yield* Deferred.await(bgStarted);
 
-          const fiber = yield* processor.resize(largeJob).pipe(Effect.forkDetach);
+          const fiber = yield* processor.resize(job).pipe(Effect.forkDetach);
           let children: number[] = [];
           for (let attempt = 0; attempt < 500 && children.length === 0; attempt++) {
             yield* Effect.sleep('10 millis');
@@ -363,46 +403,18 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(await readdir(cancelEnv.stagingDir)).toEqual([]);
       expect(workerChildren()).toEqual([]);
     } finally {
+      cancelStream.release();
       await cancelEnv.runtime.dispose();
     }
+  }, 30000);
 
-    // Stalled Source stream keeps the spawned worker alive deterministically until cancelled/timed out/shut down.
-    const stalledBytes = (): { storage: SourceBytesPort; release: () => void } => {
-      let release!: () => void;
-      const hold = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      return {
-        release,
-        storage: {
-          ...sourceBytes,
-          read: (sourceId) =>
-            Effect.suspend(() => {
-              const body = stored.get(sourceId);
-              if (!body)
-                return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
-              return Effect.succeed({
-                bytes: (async function* () {
-                  yield body.subarray(0, 16);
-                  await hold;
-                })(),
-                close: () =>
-                  Effect.sync(() => {
-                    release();
-                  }),
-                closed: Effect.void,
-              });
-            }),
-        },
-      };
-    };
-
-    // 2. Timeout kills and reaps an actually running child with typed timeout failure and cleans staging.
-    const timeoutStream = stalledBytes();
+  it('kills and reaps a running native child on timeout with typed failure and cleans staging', async () => {
+    const timeoutStream = makeStalledBytes();
+    const job = await makeSmallJob('timeout-jpg');
     const timeoutEnv = await createRuntime(400, timeoutStream.storage);
     try {
       const pendingExit = timeoutEnv.runtime.runPromiseExit(
-        RenditionProcessor.use((p) => p.resize(largeJob))
+        RenditionProcessor.use((p) => p.resize(job))
       );
       let seenChildren: number[] = [];
       for (let attempt = 0; attempt < 200 && seenChildren.length === 0; attempt++) {
@@ -425,15 +437,12 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       timeoutStream.release();
       await timeoutEnv.runtime.dispose();
     }
+  }, 30000);
 
-    // 3. Shutdown stops and reaps an in-flight native child AND cleans both active and unconsumed staging.
-    const shutdownStream = stalledBytes();
-    const smallJpeg = await sharp({
-      create: { width: 128, height: 128, channels: 3, background: '#112233' },
-    })
-      .jpeg()
-      .toBuffer();
-    const smallJob = await makeJob('shutdown-jpg', smallJpeg, 'jpg', 64, 64);
+  it('stops and reaps in-flight native children on shutdown and cleans active and unconsumed staging', async () => {
+    const shutdownStream = makeStalledBytes();
+    const smallJob = await makeSmallJob('shutdown-small');
+    const inflightJob = await makeSmallJob('shutdown-inflight');
     const shutdownStorage: SourceBytesPort = {
       ...sourceBytes,
       read: (sourceId, assetId, lifetimeMs) =>
@@ -450,7 +459,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(await readdir(shutdownEnv.stagingDir)).toHaveLength(1);
 
       const inflight = shutdownEnv.runtime.runPromiseExit(
-        RenditionProcessor.use((p) => p.resize(largeJob))
+        RenditionProcessor.use((p) => p.resize(inflightJob))
       );
       let runningPids: number[] = [];
       for (let attempt = 0; attempt < 500 && runningPids.length === 0; attempt++) {
@@ -468,8 +477,64 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     } finally {
       shutdownStream.release();
     }
+  }, 30000);
 
-    // 4. Read protection expiring while waiting for a NativeWork foreground slot rejects before reading bytes.
+  it('rechecks shutdown after storage.read resolves so no native child spawns post-dispose', async () => {
+    const job = await makeSmallJob('shutdown-read');
+    let readStarted!: () => void;
+    const onReadStarted = new Promise<void>((resolve) => {
+      readStarted = resolve;
+    });
+    let releaseRead!: () => void;
+    const waitRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let closedRead = false;
+    const delayingStorage: SourceBytesPort = {
+      ...sourceBytes,
+      read: (sourceId) =>
+        Effect.promise(async () => {
+          readStarted();
+          await waitRead;
+          const body = stored.get(sourceId);
+          if (!body) throw new Error('missing fixture');
+          return {
+            bytes: (async function* () {
+              yield body;
+            })(),
+            close: () =>
+              Effect.sync(() => {
+                closedRead = true;
+              }),
+            closed: Effect.void,
+          };
+        }),
+    };
+    const env = await createRuntime(60000, delayingStorage);
+    try {
+      const processor = await env.runtime.runPromise(RenditionProcessor);
+      const pending = Effect.runPromiseExit(processor.resize(job));
+      await onReadStarted;
+      await env.runtime.dispose();
+      releaseRead();
+      const exit = await pending;
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (!Exit.isFailure(exit)) throw new Error('expected shutting-down failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'resize-rendition',
+        cause: 'shutting-down',
+      });
+      expect(closedRead).toBe(true);
+      expect(workerChildren()).toEqual([]);
+      expect(await readdir(env.stagingDir)).toEqual([]);
+    } finally {
+      releaseRead();
+    }
+  }, 30000);
+
+  it('rejects read protection that expired while waiting for a NativeWork foreground slot without reading bytes', async () => {
+    const smallJob = await makeSmallJob('expired-slot');
     let readCalls = 0;
     const trackingStorage: SourceBytesPort = {
       ...sourceBytes,
@@ -478,6 +543,9 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         return sourceBytes.read(sourceId, assetId, lifetimeMs);
       },
     };
+    const clocks = ManagedRuntime.make(TestClock.layer());
+    const now = 1_000_000;
+    const clock = await clocks.runPromise(TestClock.setTime(now).pipe(Effect.andThen(Clock.Clock)));
     const expiredEnv = await createRuntime(60000, trackingStorage, {
       maxFiles: 1,
       maxBackgroundFiles: 1,
@@ -497,9 +565,12 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
             .pipe(Effect.forkDetach);
           yield* Deferred.await(started);
 
-          const expiringJob = { ...smallJob, readExpiresAt: Date.now() + 40 };
-          const queued = yield* processor.resize(expiringJob).pipe(Effect.forkDetach);
-          yield* Effect.sleep('90 millis');
+          const expiringJob = { ...smallJob, readExpiresAt: now + 40 };
+          const queued = yield* processor
+            .resize(expiringJob)
+            .pipe(Effect.provideService(Clock.Clock, clock), Effect.forkDetach);
+          yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+          yield* Effect.promise(() => clocks.runPromise(TestClock.setTime(now + 100)));
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(blocker);
 
@@ -517,6 +588,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       expect(await readdir(expiredEnv.stagingDir)).toEqual([]);
     } finally {
       await expiredEnv.runtime.dispose();
+      await clocks.dispose();
     }
-  }, 60000);
+  }, 30000);
 });

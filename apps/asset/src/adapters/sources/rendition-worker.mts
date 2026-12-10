@@ -1,18 +1,16 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { open, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { once } from 'node:events';
 import { finished } from 'node:stream/promises';
 import sharp, { type Metadata } from 'sharp';
 import { z } from 'zod';
 import {
-  alphaCoverage,
-  encodingSignals,
-  extractPngCicp,
-  iccSignals,
+  readEncodingSignalsFile,
+  readPngCicpFile,
   stripPngMetadataTransform,
-  type EncodingSignals,
 } from '../native/index.js';
+import { inspectSharpFacts } from '../native/sharp-facts.js';
 
 const input = z
   .object({
@@ -32,7 +30,6 @@ const input = z
 
 const sharpFormats = { jpg: 'jpeg', png: 'png', webp: 'webp' } as const;
 const mimeByFormat = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const;
-const srgbSpaces = new Set(['srgb', 'rgb16', 'b-w', 'grey16']);
 
 async function streamSourceToFile(): Promise<boolean> {
   const hash = createHash('sha256');
@@ -107,18 +104,6 @@ async function encodeBounded(space: string | undefined, preserveCicp: Buffer | u
   }
 }
 
-async function readHeaderPrefix(path: string, byteLength: number) {
-  const handle = await open(path, 'r');
-  try {
-    const size = Math.min(byteLength, 262144);
-    const buffer = Buffer.alloc(size);
-    const { bytesRead } = await handle.read(buffer, 0, size, 0);
-    return buffer.subarray(0, bytesRead);
-  } finally {
-    await handle.close();
-  }
-}
-
 function assertValidOutputMetadata(outMeta: Metadata) {
   const upright = outMeta.orientation === undefined || outMeta.orientation === 1;
   const clean = !outMeta.exif && !outMeta.xmp && !outMeta.iptc;
@@ -130,43 +115,12 @@ function assertValidOutputMetadata(outMeta: Metadata) {
   if (!upright || !clean || !matched) throw new Error('Output verification failed');
 }
 
-function detectOutputGamut(
-  signals: EncodingSignals,
-  profile: ReturnType<typeof iccSignals> | undefined,
-  space: string | undefined
-) {
-  if (signals.gamut !== undefined) return signals.gamut;
-  if (profile) return profile.gamut;
-  return srgbSpaces.has(space ?? '') ? ('srgb' as const) : null;
-}
-
-async function scanOutputAlpha(
-  outMeta: Metadata,
-  options: { readonly failOn: 'warning'; readonly limitInputPixels: number }
-) {
-  if (!outMeta.hasAlpha || !outMeta.channels) return 'opaque' as const;
-  const wide = outMeta.depth === 'ushort';
-  const coverage = alphaCoverage(wide ? 65535 : 255);
-  const reader = sharp(input.outputPath, options);
-  const prepared = wide
-    ? reader.toColourspace(String(outMeta.space) === 'grey16' ? 'grey16' : 'rgb16')
-    : reader;
-  const decoded = prepared
-    .extractChannel((outMeta.channels - 1) as 0 | 1 | 2 | 3)
-    .raw(wide ? { depth: 'ushort' } : {});
-  for await (const chunk of decoded) coverage.add(chunk);
-  return coverage.result();
-}
-
 async function inspectOutput(byteLength: number, digest: string) {
   const options = { failOn: 'warning', limitInputPixels: input.width * input.height } as const;
   const outMeta = await sharp(input.outputPath, options).metadata();
   assertValidOutputMetadata(outMeta);
-  const header = await readHeaderPrefix(input.outputPath, byteLength);
-  const signals = encodingSignals(input.format, header);
-  const profile = outMeta.icc ? iccSignals(outMeta.icc) : undefined;
-  const hdr = signals.hdr || profile?.hdr === true;
-  const alpha = await scanOutputAlpha(outMeta, options);
+  const signals = await readEncodingSignalsFile(input.format, input.outputPath, byteLength);
+  const classified = await inspectSharpFacts(input.outputPath, outMeta, signals, options);
   return {
     width: input.width,
     height: input.height,
@@ -175,13 +129,7 @@ async function inspectOutput(byteLength: number, digest: string) {
     byteLength,
     digest,
     motion: 'static' as const,
-    range: hdr || signals.gainMap ? null : ('sdr' as const),
-    gamut: detectOutputGamut(signals, profile, outMeta.space),
-    depth:
-      signals.gainMap || signals.bits === null
-        ? null
-        : { kind: 'single' as const, bits: signals.bits },
-    alpha,
+    ...classified,
     orientation: outMeta.orientation ?? 1,
   };
 }
@@ -202,7 +150,7 @@ try {
   }
   const preserveCicp =
     input.format === 'png'
-      ? extractPngCicp(await readHeaderPrefix(input.inputPath, input.sourceByteLength))
+      ? await readPngCicpFile(input.inputPath, input.sourceByteLength)
       : undefined;
   const encoded = await encodeBounded(sourceMeta.space, preserveCicp);
   await unlink(input.inputPath).catch(() => undefined);

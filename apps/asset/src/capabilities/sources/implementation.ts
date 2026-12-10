@@ -249,7 +249,8 @@ function alphaFactMatches(
   expected: ResizePlan['alpha']
 ) {
   if (expected === 'opaque') return actual === 'opaque';
-  return actual === 'binary' || actual === 'fractional';
+  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
+  return actual === 'fractional';
 }
 function processingGeometryMatches(
   facts: RenditionProcessingFacts,

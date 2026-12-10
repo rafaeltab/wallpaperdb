@@ -158,6 +158,11 @@ export function renditionProcessorLayer(options: Options) {
               storage.read(job.sourceId, job.assetId, Math.min(options.timeoutMs, remainingReadMs)),
               (stream) => stream.close()
             );
+            if (disposed)
+              return yield* new SourceFailure({
+                operation: 'resize-rendition',
+                cause: 'shutting-down',
+              });
             return yield* runNativeChild({
               path: workerPath,
               argument: workerArgument(job, dir),
@@ -194,6 +199,13 @@ export function renditionProcessorLayer(options: Options) {
               });
               stagedDirs.add(dir);
               const cleanupDir = Effect.promise(() => removeDir(dir));
+              if (disposed) {
+                yield* cleanupDir;
+                return yield* new SourceFailure({
+                  operation: 'resize-rendition',
+                  cause: 'shutting-down',
+                });
+              }
               const outcome = yield* restore(executeBounded(job, dir)).pipe(
                 Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupDir : Effect.void))
               );

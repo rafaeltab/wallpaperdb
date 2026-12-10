@@ -51,9 +51,6 @@ export function controlledSources(
   };
   return {
     port,
-    setInspection: (sourceId: string, inspection: SourceInspection) => {
-      inspections.set(sourceId, structuredClone(inspection));
-    },
     get state() {
       return structuredClone(state);
     },

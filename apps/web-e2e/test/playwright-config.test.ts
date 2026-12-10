@@ -470,6 +470,50 @@ describe("auth state contract", functionalDetailTests, () => {
       }),
     );
   });
+
+  const clerkEnv = {
+    E2E_BASE_TEST_EMAIL: "test.base@example.com",
+    E2E_BASE_TEST_PASSWORD: "secret",
+    CLERK_SECRET_KEY: "sk_test_123",
+  } as NodeJS.ProcessEnv;
+
+  it.each([
+    ["a non-array body", { data: [] }],
+    ["a user without an id", [{ email_addresses: [] }]],
+    [
+      "a malformed email address",
+      [{ id: "user_123", email_addresses: [{ email_address: 42 }] }],
+    ],
+  ])("reports an unexpected Clerk users response for %s", async (_, body) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(body), { status: 200 }),
+      );
+
+    await expect(
+      ensureAuthPersonaBypassesClientTrust(clerkEnv, BASE_USER_AUTH, fetchMock),
+    ).rejects.toThrowError(/Clerk users response has an unexpected shape/);
+  });
+
+  it("tolerates null optional Clerk user fields when no user matches", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          {
+            id: "user_123",
+            email_addresses: null,
+            bypass_client_trust: null,
+          },
+        ]),
+        { status: 200 },
+      ),
+    );
+
+    await expect(
+      ensureAuthPersonaBypassesClientTrust(clerkEnv, BASE_USER_AUTH, fetchMock),
+    ).rejects.toThrowError(/No Clerk user found for test\.base@example\.com/);
+  });
 });
 
 describe("environment contract", functionalDetailTests, () => {

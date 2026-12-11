@@ -1,4 +1,5 @@
 import type { Issue } from './issue.js';
+import type { RestIssue } from './issue-dependencies.js';
 import type { RateLimit } from './rate-limit.js';
 import type { Repository } from './repository.js';
 
@@ -25,6 +26,11 @@ export interface CallOptions {
 export interface IssueReadOptions extends CallOptions {
   /** Names of the Project fields to read on each Project item of an issue. Defaults to none. */
   readonly projectFields?: readonly string[];
+}
+
+export interface PagedOptions extends CallOptions {
+  /** How many entries each request asks for: 100 at most, which is the default. */
+  readonly pageSize?: number;
 }
 
 export interface IssueListOptions extends IssueReadOptions {
@@ -119,4 +125,12 @@ export interface GitHub {
   ): Promise<GitHubResult<readonly IssueLookup[]>>;
   /** Reads every page, each with a request of its own, or fails as a whole. */
   listIssues(options?: IssueListOptions): Promise<GitHubResult<IssueList>>;
+  /**
+   * Reads the issues that block an issue through the REST dependencies endpoint, in the order the
+   * dependencies were added. Reads every page, each with a request of its own, or fails as a whole.
+   */
+  readIssueBlockedBy(
+    number: number,
+    options?: PagedOptions
+  ): Promise<GitHubResult<readonly RestIssue[]>>;
 }

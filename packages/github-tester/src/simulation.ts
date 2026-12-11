@@ -21,6 +21,7 @@ const operations = {
   readIssue: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
   listIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readIssueBlockedBy: { api: 'rest', resource: 'core', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */

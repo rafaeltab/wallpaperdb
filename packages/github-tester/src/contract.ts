@@ -13,7 +13,8 @@ export type OperationName =
   | 'readRateLimit'
   | 'readIssue'
   | 'readIssues'
-  | 'listIssues';
+  | 'listIssues'
+  | 'readIssueBlockedBy';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */

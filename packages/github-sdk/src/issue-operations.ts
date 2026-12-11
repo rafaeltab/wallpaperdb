@@ -7,11 +7,15 @@ import {
   projectFieldDeclarations,
   projectFieldVariables,
 } from './issue.js';
+import { restIssuesSchema } from './issue-dependencies.js';
 import { pageBounds, readPages } from './pagination.js';
 import type { Requests } from './requests.js';
 import { count } from './scalars.js';
 
-type IssueOperations = Pick<GitHub, 'readIssue' | 'readIssues' | 'listIssues'>;
+type IssueOperations = Pick<
+  GitHub,
+  'readIssue' | 'readIssues' | 'listIssues' | 'readIssueBlockedBy'
+>;
 
 function issueNumber(number: number): number {
   if (Number.isSafeInteger(number) && number > 0) return number;
@@ -120,6 +124,7 @@ function reportsMissingIssue({ type, path }: GraphqlErrorDetail): boolean {
 
 export function issueOperations(requests: Requests, config: GitHubConfig): IssueOperations {
   const repository = { owner: config.owner, name: config.repository };
+  const repositoryPath = `repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}`;
   return {
     async readIssue(number, { projectFields = [], ...options } = {}) {
       return requests.graphql(
@@ -164,6 +169,14 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
       if (!read.ok) return read;
       const { entries, last } = read.value;
       return { ...read, value: { issues: entries, totalCount: last.totalCount } };
+    },
+
+    async readIssueBlockedBy(number, { pageSize, ...options } = {}) {
+      const path = `${repositoryPath}/issues/${issueNumber(number)}/dependencies/blocked_by`;
+      const read = await readPages(1, pageBounds(pageSize), (page, size) =>
+        requests.restPage(path, { number: page, size }, restIssuesSchema, options)
+      );
+      return read.ok ? { ...read, value: read.value.entries } : read;
     },
   };
 }

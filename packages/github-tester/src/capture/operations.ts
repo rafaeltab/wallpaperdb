@@ -22,6 +22,7 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
   readIssue: (github) => github.readIssue(capturedIssues.issue, { projectFields: ['Status'] }),
   readIssues: (github) =>
     github.readIssues([capturedIssues.issue, capturedIssues.closedBlocker, missingIssue]),
-  // Pages smaller than the list, so that the capture holds how GitHub continues one.
+  // Pages smaller than the lists, so that the capture holds how GitHub continues one.
   listIssues: (github) => github.listIssues({ pageSize: 2 }),
+  readIssueBlockedBy: (github) => github.readIssueBlockedBy(capturedIssues.issue, { pageSize: 1 }),
 };

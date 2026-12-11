@@ -1,4 +1,6 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -281,6 +283,14 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
 it.each([
   ['no token', { GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
   ['an empty token', { GITHUB_CAPTURE_TOKEN: '', GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
+  [
+    'a token with a line break',
+    { GITHUB_CAPTURE_TOKEN: `${token}\nsecond-line`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+  ],
+  [
+    'a token with a space',
+    { GITHUB_CAPTURE_TOKEN: `Bearer ${token}`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+  ],
   ['no repository', { GITHUB_CAPTURE_TOKEN: token }],
   [
     'a repository without an owner',
@@ -305,6 +315,34 @@ it.each([
       ]);
       expect(tester.http?.requests()).toEqual([]);
     });
+  }
+);
+
+it(
+  'never reports the token, even when a refusal repeats it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const refusing = createServer((request, response) => {
+      request.resume();
+      response.writeHead(404, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: `Nothing is visible to ${token}` }));
+    });
+    await new Promise<void>((resolve) => refusing.listen(0, '127.0.0.1', resolve));
+    const { port } = refusing.address() as AddressInfo;
+    const reported: string[] = [];
+
+    const exitCode = await runCapture(
+      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+      (line) => reported.push(line),
+      { baseUrl: `http://127.0.0.1:${port}`, directory: tmpdir() }
+    );
+    refusing.closeAllConnections();
+    await new Promise<void>((resolve) => refusing.close(() => resolve()));
+
+    expect(exitCode).toBe(1);
+    expect(reported).toEqual([
+      'octocat/demo could not be read: not-found (Nothing is visible to <redacted>)',
+    ]);
   }
 );
 

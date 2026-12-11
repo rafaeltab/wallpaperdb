@@ -109,7 +109,6 @@ const sentBySdk = (name: string) => !transportHeaders.has(name);
 const describesApi = (name: string) =>
   apiResponseHeaders.has(name) || name.startsWith('x-ratelimit-');
 
-/** Turns an exchange into what is stored: no credentials, no cookies, no email or IP addresses. */
 export function scrubExchange({ request, response }: RecordedExchange, token: string) {
   const scrubbed: CapturedExchange = {
     request: {

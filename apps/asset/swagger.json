@@ -1363,7 +1363,7 @@
             "in": "query",
             "name": "format",
             "required": false,
-            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB, 8-bit and limited to the configurable 3840x2160-pixel GIF output area."
+            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit."
           },
           {
             "schema": {
@@ -1569,7 +1569,7 @@
             "in": "query",
             "name": "format",
             "required": false,
-            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB, 8-bit and limited to the configurable 3840x2160-pixel GIF output area."
+            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit."
           },
           {
             "schema": {

@@ -422,7 +422,6 @@ test(
 				scripts: {
 					lint: 'node -e ""',
 					"lint:markdown": "node scripts/check-markdown-links.ts",
-					"lint:dead-code": 'node -e ""',
 				},
 			}),
 		);
@@ -440,7 +439,6 @@ test(
 				tasks: {
 					"//#lint": productionTasks["//#lint"],
 					"//#lint:markdown": productionTasks["//#lint:markdown"],
-					"//#lint:dead-code": { outputs: [] },
 				},
 			}),
 		);

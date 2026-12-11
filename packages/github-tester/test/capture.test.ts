@@ -245,6 +245,21 @@ it(
   }
 );
 
+it(
+  'stores nothing when the token is left where the scrubbing does not look',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.setQuota(token, { limit: 1 });
+
+      const refusal = await capture().catch((error: Error) => error.message);
+
+      expect(refusal).toBe('readRateLimit holds the token. Nothing was stored.');
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
 it('runs from a token and a repository name alone', drivenAdapterIntegrationTests, async () => {
   await withCaptureRepository(async ({ tester, directory }) => {
     const reported: string[] = [];

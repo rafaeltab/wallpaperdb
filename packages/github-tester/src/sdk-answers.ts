@@ -1,9 +1,19 @@
-import type { CallOptions, GitHubFailure, GitHubResult } from '@wallpaperdb/github-sdk';
+import type {
+  CallOptions,
+  GitHubFailure,
+  GitHubResult,
+  GraphqlErrorDetail,
+} from '@wallpaperdb/github-sdk';
 import type { OperationName } from './contract.js';
 import type { PageBounds } from './issue-reads.js';
 
 /** What GitHub answers a request with: the value the SDK reports, or the failure it reports. */
-export type Reading<Value> = { readonly value: Value } | { readonly failure: GitHubFailure };
+export type Reading<Value> = ({ readonly value: Value } | { readonly failure: GitHubFailure }) & {
+  /** Errors GitHub lists beside the data it answers with, for what the request asks. */
+  readonly errors?: readonly GraphqlErrorDetail[];
+  /** Tells an error the SDK reads from the data, which therefore does not fail the read. */
+  readonly expects?: (error: GraphqlErrorDetail) => boolean;
+};
 
 /**
  * Makes one request of the simulated GitHub and reports it as the SDK would. `read` is what GitHub

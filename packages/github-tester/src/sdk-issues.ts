@@ -1,4 +1,10 @@
-import type { GitHub, GitHubFailure, Issue, IssueLookup } from '@wallpaperdb/github-sdk';
+import type {
+  GitHub,
+  GitHubFailure,
+  GraphqlErrorDetail,
+  Issue,
+  IssueLookup,
+} from '@wallpaperdb/github-sdk';
 import type { GitHubSimulation } from './contract.js';
 import {
   incompleteRead,
@@ -20,22 +26,29 @@ type IssueOperations = Pick<
 /** What the SDK reports when the REST API has nothing at the address. */
 const notFound: GitHubFailure = { kind: 'not-found', status: 404, message: 'Not Found' };
 
-/** Where the SDK's `ReadIssue` document selects the issue, which GitHub names in its error. */
-const readIssueLocation = { line: 3, column: 5 };
-
-function missingIssue(number: number): GitHubFailure {
+/**
+ * GitHub's error for an issue the repository does not have. It names the field that asked for the
+ * issue and where the SDK's document selects it: the third line, or three lines further for each
+ * issue a read of many asks for before it.
+ */
+function missingIssue(number: number, field = 'issue', index = 0): GraphqlErrorDetail {
   return {
-    kind: 'graphql-errors',
-    errors: [
-      {
-        type: 'NOT_FOUND',
-        message: missingIssueMessage(number),
-        path: ['repository', 'issue'],
-        locations: [readIssueLocation],
-        extensions: null,
-      },
-    ],
+    type: 'NOT_FOUND',
+    message: missingIssueMessage(number),
+    path: ['repository', field],
+    locations: [{ line: 3 + 3 * index, column: 5 }],
+    extensions: null,
   };
+}
+
+/** The SDK reads an issue a read of many does not find from the data, not from its error. */
+function reportsMissingIssue({ type, path }: GraphqlErrorDetail): boolean {
+  return (
+    type === 'NOT_FOUND' &&
+    path?.length === 2 &&
+    path[0] === 'repository' &&
+    /^issue\d+$/.test(String(path[1]))
+  );
 }
 
 /** The SDK's issue operations, answered from the model as the SDK reports GitHub's answers. */
@@ -45,7 +58,9 @@ export function issueOperations(simulation: GitHubSimulation, answer: Answer): I
       const wanted = issueNumber(number);
       return answer('readIssue', options, (): Reading<Issue> => {
         const issue = simulation.issue(wanted);
-        if (!issue) return { failure: missingIssue(wanted) };
+        if (!issue) {
+          return { failure: { kind: 'graphql-errors', errors: [missingIssue(wanted)] } };
+        }
         const failure = incompleteRead(issue, 'repository.issue');
         return failure ? { failure } : { value: issue };
       });
@@ -58,7 +73,14 @@ export function issueOperations(simulation: GitHubSimulation, answer: Answer): I
         const failure = incompleteReads(
           found.map(({ issue }, index) => ({ issue, path: `repository.issue${index}` }))
         );
-        return failure ? { failure } : { value: found };
+        const errors = found.flatMap(({ number, issue }, index) =>
+          issue ? [] : [missingIssue(number, `issue${index}`, index)]
+        );
+        return {
+          ...(failure ? { failure } : { value: found }),
+          errors,
+          expects: reportsMissingIssue,
+        };
       };
       return answer('readIssues', options, read, issueQueryCost(wanted.length));
     },

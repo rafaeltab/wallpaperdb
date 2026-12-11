@@ -1,11 +1,15 @@
 import type {
+  Admission,
   GitHubDsl,
   GitHubSimulation,
   OperationName,
   RecordedRequest,
   Refusal,
+  RequestOutcome,
+  SimulatedFailure,
   SimulatedTarget,
 } from './contract.js';
+import { createFailureScript, type Disruption } from './failure-script.js';
 import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
@@ -46,36 +50,63 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     return new UnsupportedByGitHubTester([feature]);
   }
 
+  const script = createFailureScript((operation) => operations[operation].api, unsupported);
+
+  function record(operation: OperationName, cost: number, failure: SimulatedFailure | null) {
+    const { api, resource } = operations[operation];
+    recorded.push({ operation, api, resource, cost, at: new Date(nowMs).toISOString(), failure });
+  }
+
+  function currentFacts(operation: OperationName): Admission {
+    return { quota: quota.snapshot(operations[operation].resource), scopes, graphqlCost: null };
+  }
+
+  /** `null` when the disruption leaves GitHub answering the request. */
+  function withoutAnswer(operation: OperationName, disruption: Disruption): RequestOutcome | null {
+    if (disruption.kind === 'graphql-errors') return null;
+    if (disruption.kind !== 'refused') return disruption;
+    const { reportsQuota, ...refusal } = disruption.refusal;
+    return {
+      kind: 'refused',
+      refusal: { ...refusal, facts: reportsQuota ? currentFacts(operation) : null },
+    };
+  }
+
+  function quotaExhausted(operation: OperationName): RequestOutcome {
+    return {
+      kind: 'refused',
+      refusal: {
+        failure: 'primary-quota-exhausted',
+        message: 'API rate limit exceeded for user ID 1.',
+        facts: currentFacts(operation),
+        retryAfterSeconds: null,
+        ...quotaRefusals[operations[operation].api],
+      },
+    };
+  }
+
   return {
     protocol: {
       target,
       receive(operation) {
         const { api, resource, cost } = operations[operation];
-        const record = (charged: number) =>
-          recorded.push({
-            operation,
-            api,
-            resource,
-            cost: charged,
-            at: new Date(nowMs).toISOString(),
-          });
+        const scripted = script.take(operation);
+        const unanswered = scripted && withoutAnswer(operation, scripted.disruption);
+        if (unanswered) {
+          record(operation, 0, scripted.failure);
+          return unanswered;
+        }
         const charged = quota.charge(resource, cost);
         if (!charged) {
-          record(0);
-          return {
-            kind: 'refused',
-            refusal: {
-              failure: 'primary-quota-exhausted',
-              message: 'API rate limit exceeded for user ID 1.',
-              facts: { quota: quota.snapshot(resource), scopes, graphqlCost: null },
-              ...quotaRefusals[api],
-            },
-          };
+          record(operation, 0, { kind: 'primary-quota-exhausted' });
+          return quotaExhausted(operation);
         }
-        record(cost);
+        record(operation, cost, scripted?.failure ?? null);
         return {
           kind: 'answered',
           admission: { quota: charged, scopes, graphqlCost: api === 'graphql' ? cost : null },
+          graphqlErrors:
+            scripted?.disruption.kind === 'graphql-errors' ? scripted.disruption.errors : [],
         };
       },
       repository: repository.read,
@@ -96,6 +127,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
         if (!(milliseconds >= 0)) throw new RangeError('The tester clock only moves forward.');
         nowMs += milliseconds;
       },
+      failNextRequest: (failure, scope = {}) => script.add(failure, scope),
+      clearScriptedFailures: script.clear,
       requests: () => [...recorded],
     },
     verifySupported() {

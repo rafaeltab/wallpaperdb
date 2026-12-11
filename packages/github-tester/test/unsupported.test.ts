@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   httpDriver,
+  runThroughEveryDriver,
+  type ScriptedFailure,
   sdkDriver,
   startGitHubTester,
   UnsupportedByGitHubTester,
@@ -76,6 +78,46 @@ it.each([
     expect(answer).toEqual({ status: 501, body: { message } });
     await expect(stopped).rejects.toThrow(message);
     expect(tester.requests()).toEqual([]);
+  }
+);
+
+it.each<[string, ScriptedFailure, 'readRateLimit' | undefined, string]>([
+  [
+    'an HTTP status GitHub is not scripted to send',
+    { kind: 'http-status', status: 418 },
+    undefined,
+    'answering with HTTP 418',
+  ],
+  [
+    'a status that is not a number GitHub sends',
+    { kind: 'http-status', status: 500.5 },
+    undefined,
+    'answering with HTTP 500.5',
+  ],
+  [
+    'GraphQL errors from a REST operation',
+    { kind: 'graphql-errors', errors: [{ message: 'Timed out.' }] },
+    'readRateLimit',
+    'GraphQL errors from the REST operation readRateLimit',
+  ],
+])(
+  'fails a scenario that scripts %s, through both drivers',
+  drivenAdapterIntegrationTests,
+  async (_case, failure, operation, feature) => {
+    let scripting: unknown;
+    const run = runThroughEveryDriver(async (tester) => {
+      try {
+        tester.failNextRequest(failure, { operation });
+      } catch (error) {
+        scripting = error;
+      }
+      return (await tester.github.readRateLimit()).ok;
+    });
+
+    const message = `The GitHub tester does not support ${feature}.`;
+    await expect(run).rejects.toThrow(new UnsupportedByGitHubTester([feature]));
+    expect(scripting).toEqual(new UnsupportedByGitHubTester([feature]));
+    expect(scripting).toHaveProperty('message', message);
   }
 );
 

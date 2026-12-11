@@ -979,13 +979,13 @@ test(
 		const inlineDeclared = inlineProject.run();
 		expect(inlineDeclared.status).toBe(1);
 		expect(inlineDeclared.stderr).toMatch(
-			/capabilities\/catalogue\/index\.ts:2:.*contract\.ts/,
+			/capabilities\/catalogue\/index\.ts:2:.*from the contract module/,
 		);
 		expect(inlineDeclared.stderr).toMatch(
-			/capabilities\/catalogue\/index\.ts:3:.*contract\.ts/,
+			/capabilities\/catalogue\/index\.ts:3:.*from the contract module/,
 		);
 		expect(inlineDeclared.stderr).toMatch(
-			/capabilities\/catalogue\/index\.ts:4:.*contract\.ts/,
+			/capabilities\/catalogue\/index\.ts:4:.*from the contract module/,
 		);
 	},
 );
@@ -1109,10 +1109,10 @@ test(
 		const standaloneKey = standaloneKeyProject.run();
 		expect(standaloneKey.status).toBe(1);
 		expect(standaloneKey.stderr).toMatch(
-			/capabilities\/catalogue\/implementation\.ts:2: capability service key must reside in contract\.ts rather than implementation\.ts/,
+			/capabilities\/catalogue\/implementation\.ts:2: capability service key must reside in the contract module \(contract\.ts or contract\/\) rather than implementation\.ts/,
 		);
 		expect(standaloneKey.stderr).toMatch(
-			/capabilities\/catalogue\/implementation\.ts:4: capability service key must reside in contract\.ts rather than implementation\.ts/,
+			/capabilities\/catalogue\/implementation\.ts:4: capability service key must reside in the contract module \(contract\.ts or contract\/\) rather than implementation\.ts/,
 		);
 	},
 );
@@ -2299,7 +2299,7 @@ test(
 		const result = project.run("packages/example-capabilities");
 		expect(result.status).toBe(1);
 		expect(result.stderr).toMatch(
-			/capability public contract declaration Listing must reside in contract\.ts rather than implementation\.ts/,
+			/capability public contract declaration Listing must reside in the contract module \(contract\.ts or contract\/\) rather than implementation\.ts/,
 		);
 		expect(result.stderr).toMatch(
 			/catalogue\/implementation\.ts:2: remove Symbol\.for service token/,

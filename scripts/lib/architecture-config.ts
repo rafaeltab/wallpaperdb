@@ -2,9 +2,7 @@ import fs from "node:fs";
 
 export interface ArchitectureConfig {
 	readonly capabilitiesPackage?: string;
-	/** Driven adapter packages of an application that delegates its hexagon to packages. */
 	readonly adapterPackages: readonly string[];
-	/** Shared infrastructure packages those adapter packages may import. */
 	readonly sharedAdapterPackages: readonly string[];
 	readonly publicModules: readonly string[];
 	readonly sharedAdapterModules: readonly string[];

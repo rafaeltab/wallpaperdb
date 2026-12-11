@@ -4230,7 +4230,6 @@ describe('Sources.deliver', capabilityTests, () => {
     it.each([
       ['sRGB to Display-P3', 'srgb', { gamut: 'p3' }, 'p3', 'convert'],
       ['Display-P3 to explicit sRGB', 'p3', { gamut: 'srgb' }, 'srgb', 'convert'],
-      ['Rec. 2020 to explicit sRGB', 'rec2020', { gamut: 'srgb' }, 'srgb', 'convert'],
       ['Rec. 2020 kept for WebP', 'rec2020', { format: 'webp' }, 'rec2020', 'keep'],
       [
         'Display-P3 GIF narrowed explicitly',
@@ -4255,6 +4254,8 @@ describe('Sources.deliver', capabilityTests, () => {
     it.each([
       ['Display-P3 to Rec. 2020', 'p3', { gamut: 'rec2020' }],
       ['Rec. 2020 to Display-P3', 'rec2020', { gamut: 'p3' }],
+      ['Rec. 2020 to sRGB', 'rec2020', { gamut: 'srgb' }],
+      ['a Rec. 2020 GIF', 'rec2020', { format: 'gif' }],
       ['sRGB to Rec. 2020', 'srgb', { gamut: 'rec2020' }],
       ['a preserved Display-P3 GIF', 'p3', { format: 'gif' }],
       ['HDR from an SDR Source', 'srgb', { range: 'hdr' }],
@@ -4451,8 +4452,9 @@ describe('Sources.deliver', capabilityTests, () => {
         gamut: 'rec2020',
         alphaOperation: { kind: 'composite', color: '#ffffff' },
       });
+      const p3 = { d: sdr({ gamut: 'p3', alpha: 'fractional' }) };
       expect(
-        await job([png('d', true)], rec2020, { w: '960', transparency: '#ff8800', gamut: 'srgb' })
+        await job([png('d', true)], p3, { w: '960', transparency: '#ff8800', gamut: 'srgb' })
       ).toMatchObject({
         gamut: 'srgb',
         gamutOperation: 'convert',

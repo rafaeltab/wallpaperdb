@@ -372,6 +372,13 @@ async function sourceCicp(sourceMeta: Metadata) {
   return { preserve: keepsCicp ? cicp : undefined, unsupported };
 }
 
+/** The bytes match the qualified Source format and frame count; ICC gamut conversion is only
+ * faithful for 8-bit samples. */
+const supportedSource = (sourceMeta: Metadata) =>
+  sourceMeta.format === sharpFormats[input.sourceFormat] &&
+  (sourceMeta.pages ?? 1) === 1 &&
+  !(convertGamut && sourceMeta.depth === 'ushort');
+
 try {
   const valid = await streamSourceToFile();
   if (!valid) {
@@ -383,11 +390,7 @@ try {
     limitInputPixels: input.sourcePixels,
   }).metadata();
   const cicp = await sourceCicp(sourceMeta);
-  if (
-    sourceMeta.format !== sharpFormats[input.sourceFormat] ||
-    (sourceMeta.pages ?? 1) !== 1 ||
-    cicp.unsupported
-  ) {
+  if (!supportedSource(sourceMeta) || cicp.unsupported) {
     await removeStaged();
     process.exit(3);
   }

@@ -72,8 +72,11 @@ function conversionSource(
 }
 
 /** Same primaries keep the Source encoding. Conversion goes through an 8-bit sRGB working
- * space, so only 8-bit sRGB targets and sRGB-to-Display-P3 widening are faithful. GIF carries
- * no profile. */
+ * space and is verified natively only between 8-bit sRGB and Display-P3. GIF carries no
+ * profile. */
+const srgbP3Conversion = (source: RenditionGamut, target: RenditionGamut) =>
+  (source === 'srgb' && target === 'p3') || (source === 'p3' && target === 'srgb');
+
 function gamutOperation(
   source: RenditionGamut,
   target: RenditionGamut,
@@ -83,7 +86,7 @@ function gamutOperation(
   if (format === 'gif' && target !== 'srgb') return undefined;
   if (source === target) return 'keep';
   if (bits.source !== 8 || bits.output !== 8) return undefined;
-  return target === 'srgb' || (target === 'p3' && source === 'srgb') ? 'convert' : undefined;
+  return srgbP3Conversion(source, target) ? 'convert' : undefined;
 }
 
 /** Omitted depth keeps 16-bit PNG precision and otherwise encodes 8 bits; explicit depth must be
@@ -234,11 +237,6 @@ function qualifyStaticSdrConversion({
   return target.exactGeometry && path.path === 'sdr-resize' ? undefined : path;
 }
 
-const knownSourceAlpha = (
-  source: RenditionPotentialInput['source'],
-  sup: SupplementaryFacts | null
-) => effectiveAlpha(source.facts, sup);
-
 function potentialTargetGamut(
   request: RenditionRequest,
   sourceSup: SupplementaryFacts | null,
@@ -302,7 +300,7 @@ function mayQualifyTransparency(
   if (request.padding === 'transparent' && !alphaFormats.has(output)) return false;
   if (isOpaqueColorTransparency(request.transparency)) return alphaFormats.has(sourceFormat);
   if (request.transparency === 'coerce') return true;
-  const srcAlpha = knownSourceAlpha(source, sourceSup);
+  const srcAlpha = effectiveAlpha(source.facts, sourceSup);
   if (srcAlpha && !formatSupportsAlpha(output, srcAlpha)) return false;
   if (request.transparency !== 'preserve') return true;
   const refAlpha = effectiveAlpha(reference.facts, refSup);
@@ -315,7 +313,7 @@ function mayQualifyColors(input: RenditionPotentialInput, gamut: RenditionGamut 
   if (!paddingEncodable(target.framing, request.padding, gamut)) return false;
   if (!isOpaqueColorTransparency(request.transparency)) return true;
   // An opaque Source needs no composite, so its background color is never encoded.
-  const alpha = knownSourceAlpha(source, sourceSup);
+  const alpha = effectiveAlpha(source.facts, sourceSup);
   return alpha === null || alpha === 'opaque' || colorEncodable(request.transparency, gamut);
 }
 
@@ -395,11 +393,16 @@ export function qualifiedOutputs(
   return [...unique.values()];
 }
 
+/** Compositing leaves the Source opaque; only transparent padding may add binary alpha. */
+const validCompositeJob = (job: RenditionProcessingJob, color: string) =>
+  /^#[0-9a-f]{6}$/.test(color) &&
+  (job.alpha === 'opaque' || (job.alpha === 'binary' && job.padding === 'transparent'));
+
 function validJobAlphaOperation(job: RenditionProcessingJob) {
   const operation = job.alphaOperation;
   if (operation.kind === 'drop') return job.format === 'jpg' && job.alpha === 'opaque';
   if (operation.kind === 'threshold') return job.format === 'gif' && job.alpha !== 'fractional';
-  if (operation.kind === 'composite') return /^#[0-9a-f]{6}$/.test(operation.color);
+  if (operation.kind === 'composite') return validCompositeJob(job, operation.color);
   return job.format !== 'gif' || job.alpha === 'opaque';
 }
 
@@ -421,13 +424,15 @@ function validJobFraming(job: RenditionProcessingJob) {
   );
 }
 
+/** The ICC conversion is only faithful from and to 8-bit samples; the worker rejects 16-bit
+ * Sources it finds. */
 function validJobColor(job: RenditionProcessingJob) {
-  if (job.gamutOperation === 'convert' && !srgbTransferGamuts.has(job.gamut)) return false;
+  const eightBit = job.depth.kind === 'single' && job.depth.bits === 8;
+  if (job.gamutOperation === 'convert' && (!srgbTransferGamuts.has(job.gamut) || !eightBit))
+    return false;
   return job.format !== 'gif' || job.gamut === 'srgb';
 }
 
-/** Single owner of native static SDR conversion job qualification; returns the coded output
- * depth the encoder writes. */
 function validJobKind(job: RenditionProcessingJob) {
   if (job.path !== 'sdr-resize' && job.path !== 'convert') return false;
   if (job.motion !== 'static' || job.range !== 'sdr') return false;
@@ -435,6 +440,8 @@ function validJobKind(job: RenditionProcessingJob) {
   return !!sourceFormat && resizeFormats.has(sourceFormat) && !animated(job.sourceFacts);
 }
 
+/** Single owner of native static SDR conversion job qualification; returns the coded output
+ * depth the encoder writes. */
 export function qualifiedJobDepthBits(job: RenditionProcessingJob): OutputBits | undefined {
   if (!validJobKind(job)) return undefined;
   if (!validJobFraming(job) || !validJobColor(job) || !validJobAlphaOperation(job))

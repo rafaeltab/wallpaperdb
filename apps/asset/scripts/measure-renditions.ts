@@ -16,6 +16,7 @@ import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   RenditionProcessor,
+  type RenditionProcessingJob,
   SourceBytes,
   initialRenditionLimits,
   type SourceFacts,
@@ -77,7 +78,8 @@ async function measure(
   targetWidth: number,
   targetHeight: number,
   depthBits: 8 | 16 = 8,
-  output: keyof typeof mimeByFormat = format
+  output: keyof typeof mimeByFormat = format,
+  overrides: Partial<RenditionProcessingJob> = {}
 ) {
   const metadata = await sharp(body, { limitInputPixels: false }).metadata();
   fixtures.set(name, body);
@@ -123,6 +125,7 @@ async function measure(
         alpha: sourceFacts.hasAlpha ? (output === 'gif' ? 'binary' : 'fractional') : 'opaque',
         maxOutputBytes: initialRenditionLimits.maxOutputBytes,
         readExpiresAt: Date.now() + 600000,
+        ...overrides,
       });
       if (result.kind === 'processed') {
         yield* result.close();
@@ -236,6 +239,66 @@ async function main() {
       4320,
       8,
       'avif'
+    )
+  );
+  // Alpha drop before resizing stages a full-resolution PNG; compositing 16-bit samples runs
+  // in raw memory; gamut conversion runs through the ICC transform.
+  const translucent100mp = await sharp({
+    create: {
+      width: 10000,
+      height: 10000,
+      channels: 4,
+      background: { r: 30, g: 60, b: 90, alpha: 0.5 },
+    },
+  })
+    .toColourspace('rgb16')
+    .png()
+    .toBuffer();
+  const opaqueOutput = { alpha: 'opaque', path: 'convert' } as const;
+  results.push(
+    await measure(
+      'png16-alpha-10000x10000-drop-to-jpg-5760x5760',
+      translucent100mp,
+      'png',
+      5760,
+      5760,
+      8,
+      'jpg',
+      {
+        ...opaqueOutput,
+        alphaOperation: { kind: 'drop' },
+      }
+    )
+  );
+  results.push(
+    await measure(
+      'png16-alpha-10000x10000-composite-to-png16-5760x5760',
+      translucent100mp,
+      'png',
+      5760,
+      5760,
+      16,
+      'png',
+      {
+        ...opaqueOutput,
+        alphaOperation: { kind: 'composite', color: '#ff8800' },
+      }
+    )
+  );
+  const p3Photo = await noisyRgb(13332, 7499).withIccProfile('p3').jpeg({ quality: 92 }).toBuffer();
+  results.push(
+    await measure(
+      'jpeg-p3-13332x7499-to-srgb-webp-7680x4320',
+      p3Photo,
+      'jpg',
+      7680,
+      4320,
+      8,
+      'webp',
+      {
+        path: 'convert',
+        gamutOperation: 'convert',
+      }
     )
   );
   const translucent = await sharp({

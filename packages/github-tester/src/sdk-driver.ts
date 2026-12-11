@@ -70,8 +70,16 @@ export function sdkDriver(): ProtocolDriver {
         if (options.signal?.aborted) {
           return { ok: false, failure: { kind: 'cancelled' }, ...noResponseFacts };
         }
-        const admission = simulation.admit(operation);
-        return { ok: true, value: read(), ...responseFacts(admission) };
+        const outcome = simulation.receive(operation);
+        if (outcome.kind === 'refused') {
+          const { failure, status, message, facts } = outcome.refusal;
+          return {
+            ok: false,
+            failure: { kind: failure, status, message },
+            ...(facts ? responseFacts(facts) : noResponseFacts),
+          };
+        }
+        return { ok: true, value: read(), ...responseFacts(outcome.admission) };
       }
 
       const github: GitHub = {

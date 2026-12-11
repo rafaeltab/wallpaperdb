@@ -74,7 +74,7 @@ it(
 
       expect(result).toMatchObject({
         ok: false,
-        failure: { kind: 'unclassified', status: 401, message: 'Bad credentials' },
+        failure: { kind: 'authentication', status: 401, message: 'Bad credentials' },
         scopes: null,
       });
       expect(tester.requests()).toEqual([]);
@@ -152,9 +152,14 @@ it(
       expect(result).toMatchObject({
         ok: false,
         failure: {
-          kind: 'unclassified',
-          status: 200,
-          message: "Could not resolve to a Repository with the name 'octocat/missing'.",
+          kind: 'graphql-errors',
+          errors: [
+            {
+              type: 'NOT_FOUND',
+              message: "Could not resolve to a Repository with the name 'octocat/missing'.",
+              path: ['repository'],
+            },
+          ],
         },
         quota: { resource: 'graphql', remaining: 4999, graphqlCost: 1 },
       });

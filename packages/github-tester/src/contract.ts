@@ -1,4 +1,4 @@
-import type { GitHub, ProjectReference, Repository } from '@wallpaperdb/github-sdk';
+import type { GitHub, GitHubRefusal, ProjectReference, Repository } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
 export type OperationName = 'readRepository' | 'readRateLimit';
@@ -40,6 +40,21 @@ export interface Admission {
   readonly graphqlCost: number | null;
 }
 
+/** An answer in which GitHub refuses the request. */
+export interface Refusal {
+  readonly failure: GitHubRefusal['kind'];
+  readonly status: number;
+  readonly message: string;
+  /** `null` when the answer carries no quota facts or token scopes. */
+  readonly facts: Admission | null;
+  /** Set when GitHub reports the refusal as a GraphQL error entry instead of an HTTP error. */
+  readonly graphqlErrorType: string | null;
+}
+
+export type RequestOutcome =
+  | { readonly kind: 'answered'; readonly admission: Admission }
+  | { readonly kind: 'refused'; readonly refusal: Refusal };
+
 export interface SimulatedTarget {
   readonly owner: string;
   readonly repository: string;
@@ -50,8 +65,8 @@ export interface SimulatedTarget {
 /** What a protocol driver needs from the model to answer its consumers. */
 export interface GitHubSimulation {
   readonly target: SimulatedTarget;
-  /** Records the request and charges its quota, as GitHub does before answering. */
-  admit(operation: OperationName): Admission;
+  /** Records the request and decides how GitHub treats it, charging quota when it is answered. */
+  receive(operation: OperationName): RequestOutcome;
   repository(): Repository;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;

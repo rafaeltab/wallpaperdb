@@ -3,6 +3,7 @@ import type {
   GitHubSimulation,
   OperationName,
   RecordedRequest,
+  Refusal,
   SimulatedTarget,
 } from './contract.js';
 import { createQuotaLedger } from './quota.js';
@@ -13,6 +14,12 @@ const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
   readRateLimit: { api: 'rest', resource: 'core', cost: 0 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
+
+/** How GitHub reports an exhausted primary quota on each API. */
+const quotaRefusals = {
+  graphql: { status: 200, graphqlErrorType: 'RATE_LIMITED' },
+  rest: { status: 403, graphqlErrorType: null },
+} as const satisfies Record<RecordedRequest['api'], Pick<Refusal, 'status' | 'graphqlErrorType'>>;
 
 export interface Simulation {
   readonly protocol: GitHubSimulation;
@@ -42,12 +49,34 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   return {
     protocol: {
       target,
-      admit(operation) {
+      receive(operation) {
         const { api, resource, cost } = operations[operation];
+        const record = (charged: number) =>
+          recorded.push({
+            operation,
+            api,
+            resource,
+            cost: charged,
+            at: new Date(nowMs).toISOString(),
+          });
         const charged = quota.charge(resource, cost);
-        if (!charged) throw unsupported(`requests beyond the ${resource} quota`);
-        recorded.push({ operation, api, resource, cost, at: new Date(nowMs).toISOString() });
-        return { quota: charged, scopes, graphqlCost: api === 'graphql' ? cost : null };
+        if (!charged) {
+          record(0);
+          return {
+            kind: 'refused',
+            refusal: {
+              failure: 'primary-quota-exhausted',
+              message: 'API rate limit exceeded for user ID 1.',
+              facts: { quota: quota.snapshot(resource), scopes, graphqlCost: null },
+              ...quotaRefusals[api],
+            },
+          };
+        }
+        record(cost);
+        return {
+          kind: 'answered',
+          admission: { quota: charged, scopes, graphqlCost: api === 'graphql' ? cost : null },
+        };
       },
       repository: repository.read,
       rateLimit() {

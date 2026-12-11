@@ -300,6 +300,16 @@ function processingFactsMatch(
     processingGeometryMatches(facts, plan, maxOutputBytes) && processingColorMatches(facts, plan)
   );
 }
+/** Encoders merge identical consecutive frames, so frames that are or become identical encode
+ * as one still and leave no animation timeline to deliver. */
+const animationCollapsed = (
+  facts: RenditionProcessingFacts,
+  plan: ProcessingPlan,
+  maxOutputBytes: number
+) =>
+  plan.motion === 'animated' &&
+  facts.motion === 'static' &&
+  processingFactsMatch(facts, { ...plan, motion: 'static' }, maxOutputBytes);
 
 export function sourcesLayer(configuration: {
   readonly revision: string;
@@ -421,6 +431,10 @@ export function sourcesLayer(configuration: {
             ).pipe(Effect.onExit(() => release));
             if (processed.kind === 'output-limit-exceeded')
               return { kind: 'output-limit-exceeded' } as const;
+            if (animationCollapsed(processed.facts, plan, renditionLimits.maxOutputBytes)) {
+              yield* processed.close();
+              return { kind: 'unsupported' } as const;
+            }
             if (!processingFactsMatch(processed.facts, plan, renditionLimits.maxOutputBytes)) {
               yield* processed.close();
               return yield* new SourceFailure({

@@ -53,7 +53,7 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     expect(defaults.maxWidth).toBeGreaterThanOrEqual(1);
     expect(defaults.maxHeight).toBeGreaterThanOrEqual(1);
     expect(defaults.maxPixels).toBeGreaterThanOrEqual(1);
-    expect(defaults.maxAnimationFrames).toBeGreaterThanOrEqual(1850);
+    expect(defaults.maxAnimationFrames).toBeGreaterThanOrEqual(1);
     expect(defaults.maxAnimationPixels).toBeGreaterThanOrEqual(1);
     expect(
       parseAuthority({

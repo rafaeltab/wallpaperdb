@@ -2215,6 +2215,40 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
     }
   });
 
+  it('reports a still when every encoded frame merges, leaving no timeline to verify', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const identical = await animatedWebp(64, 48, 0, [
+        { fill: red, delayMs: 100 },
+        { fill: red, delayMs: 50, rect: { x: 8, y: 8, width: 16, height: 16 } },
+      ]);
+      // Only the left corner moves, so a centred cover crop keeps identical frames.
+      const corner = await animatedWebp(96, 48, 0, [
+        { fill: red, delayMs: 100 },
+        { fill: clear, delayMs: 50, rect: { x: 0, y: 0, width: 8, height: 8 }, replace: true },
+      ]);
+      for (const job of [
+        await animatedJob('identical-gif', identical, 64, 48, {
+          ...conversion('gif'),
+          alphaOperation: { kind: 'threshold' },
+          alpha: 'opaque',
+        }),
+        await animatedJob('identical-webp', identical, 32, 24, { alpha: 'opaque' }),
+        await animatedJob('cover-identical', corner, 24, 24, { framing: 'cover', alpha: 'opaque' }),
+      ]) {
+        const result = await runtime.runPromise(RenditionProcessor.use((p) => p.process(job)));
+        if (result.kind !== 'processed') throw new Error('Expected processed output');
+        const bytes = await drain(result.bytes);
+        await runtime.runPromise(result.closed);
+        expect(result.facts, job.sourceId).toMatchObject({ motion: 'static' });
+        expect(result.facts.animation, job.sourceId).toBeUndefined();
+        expect((await sharp(bytes, { animated: true }).metadata()).pages ?? 1).toBe(1);
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('converts every frame of an sRGB animation into the Display-P3 output profile', async () => {
     const { runtime } = await createRuntime();
     try {

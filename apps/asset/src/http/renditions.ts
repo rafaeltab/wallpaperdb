@@ -100,7 +100,7 @@ const selectorSchema = {
       type: 'string',
       enum: [...renditionSelectors.motion],
       description:
-        'preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), or beyond the configured animation frame and frame-pixel limits.',
+        'preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), beyond the configured animation frame and frame-pixel limits, or when every frame is or becomes identical, which the encoders merge into one still.',
     },
     range: { type: 'string', enum: [...renditionSelectors.range] },
     gamut: {

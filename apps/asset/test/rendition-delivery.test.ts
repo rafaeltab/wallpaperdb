@@ -1264,3 +1264,49 @@ it('delivers animations and their first frames over HTTP with real native verifi
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });
+
+it('rejects animations the encoders collapse to a single frame as unsupported', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const red = { r: 255, g: 0, b: 0, alpha: 1 };
+  const identical = await animatedWebp(512, 512, 0, [
+    { fill: red, delayMs: 100 },
+    { fill: red, delayMs: 50, rect: { x: 64, y: 64, width: 128, height: 128 } },
+  ]);
+  const corner = await animatedWebp(512, 512, 0, [
+    { fill: red, delayMs: 100 },
+    {
+      fill: { r: 0, g: 0, b: 255, alpha: 1 },
+      delayMs: 50,
+      rect: { x: 0, y: 0, width: 64, height: 64 },
+    },
+  ]);
+  const identicalId = await createAsset('picture');
+  await accept(identicalId, 'add', '0', identical);
+  const cornerId = await createAsset('picture');
+  await accept(cornerId, 'add', '0', corner);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+
+  // Identical Source frames, and frames a cover crop makes identical, leave no timeline to
+  // encode; the failure is permanent, so it is not a retryable delivery failure.
+  for (const path of [
+    `/assets/${identicalId}?format=gif`,
+    `/assets/${identicalId}?w=256`,
+    `/assets/${cornerId}?w=128&h=512&fit=cover`,
+  ]) {
+    const rejected = await app.inject({ url: path });
+    expect(rejected.statusCode, path).toBe(422);
+    expect(rejected.json().type).toContain('/docs/problems/unsupported-rendition.md');
+  }
+  // The uncropped animation and every first frame are still delivered.
+  expect((await app.inject({ url: `/assets/${cornerId}?w=128` })).statusCode).toBe(200);
+  for (const path of [
+    `/assets/${identicalId}?motion=static`,
+    `/assets/${cornerId}?w=128&h=512&fit=cover&motion=static`,
+  ])
+    expect((await app.inject({ url: path })).statusCode, path).toBe(200);
+
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});

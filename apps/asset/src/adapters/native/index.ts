@@ -2,9 +2,6 @@ export {
   NativeWork,
   nativeWorkLayer,
   initialNativeLimits,
-  type NativeLane,
-  type NativeLimits,
-  type NativeWorkPort,
   nativeLimitsSchema,
 } from './limiter.js';
 export {

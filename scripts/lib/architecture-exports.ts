@@ -79,7 +79,7 @@ function hasAllowedExportTarget(value: unknown): boolean {
 	return false;
 }
 
-export function isDeclaredPackageExport(
+function isDeclaredPackageExport(
 	exportsField: unknown,
 	pkgName: string,
 	specifier: string,

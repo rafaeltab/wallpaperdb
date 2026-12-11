@@ -300,6 +300,7 @@ test(
 			"packages/biome-test-rules/src/backend-effect-scope.ts",
 			"packages/biome-test-rules/src/no-effect-runtime-execution.ts",
 			"packages/biome-test-rules/src/require-effect-log-error-cause.ts",
+			"packages/biome-test-rules/src/no-plain-error.ts",
 		]) {
 			expect(
 				Object.hasOwn(task.inputs, input),
@@ -340,6 +341,7 @@ test.each([
 			`${prefix}/biome-test-rules/src/backend-effect-scope.ts`,
 			`${prefix}/biome-test-rules/src/no-effect-runtime-execution.ts`,
 			`${prefix}/biome-test-rules/src/require-effect-log-error-cause.ts`,
+			`${prefix}/biome-test-rules/src/no-plain-error.ts`,
 			"biome.json",
 		]) {
 			expect(

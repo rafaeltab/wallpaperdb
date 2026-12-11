@@ -375,12 +375,8 @@ export function storedInputPlan(
   plan: ProcessingPlan,
   gate: ReuseQualityGate
 ): ProcessingPlan | undefined {
+  if (!reusableInput(stored, plan)) return undefined;
   const { facts } = stored;
-  if (plan.framing !== 'proportional' || !reusableFormats.has(facts.format)) return undefined;
-  if (facts.orientation !== 1) return undefined;
-  if (!withinEvidenceScope(facts) || !withinEvidenceScope(plan)) return undefined;
-  if (facts.width < plan.width || facts.height < plan.height) return undefined;
-  if (!fullSourceFrame(stored, plan.sourceFacts)) return undefined;
   const geometry: ReuseGeometry =
     facts.width === plan.width && facts.height === plan.height ? 'same-size' : 'downscale';
   const combination = {
@@ -391,4 +387,20 @@ export function storedInputPlan(
   };
   if (!reuseQualified(gate, combination)) return undefined;
   return { ...plan, input: stored, gamutOperation: 'keep', alphaOperation: { kind: 'keep' } };
+}
+
+/** An upright full-frame stored input at least as large as a full-frame target, within the
+ * measured evidence scope. */
+function reusableInput(stored: MaterializedRendition, plan: ProcessingPlan) {
+  const { facts } = stored;
+  return (
+    plan.framing === 'proportional' &&
+    reusableFormats.has(facts.format) &&
+    facts.orientation === 1 &&
+    withinEvidenceScope(facts) &&
+    withinEvidenceScope(plan) &&
+    facts.width >= plan.width &&
+    facts.height >= plan.height &&
+    fullSourceFrame(stored, plan.sourceFacts)
+  );
 }

@@ -209,6 +209,17 @@ async function loadMaterialized(tx: SourceTransaction, initial: SourceState) {
     .filter((item) => activeSource(initial, item.sourceId, item.sourceDigest));
 }
 
+async function hydrate(
+  tx: SourceTransaction,
+  initial: SourceState,
+  assetId: string,
+  selection: SourceSelection
+) {
+  await loadCandidateWindow(tx, initial, assetId, selection);
+  if (selection?.includeInspections) await loadInspections(tx, initial);
+  if (selection?.includeMaterialized) await loadMaterialized(tx, initial);
+}
+
 async function loadLockedSourceState(
   tx: SourceTransaction,
   assetId: string,
@@ -250,11 +261,7 @@ async function loadLockedSourceState(
           nonterminalCandidateCount: 0,
         })
       : null;
-  if (initial) {
-    await loadCandidateWindow(tx, initial, assetId, selection);
-    if (selection?.includeInspections) await loadInspections(tx, initial);
-    if (selection?.includeMaterialized) await loadMaterialized(tx, initial);
-  }
+  if (initial) await hydrate(tx, initial, assetId, selection);
   return { asset, initial };
 }
 

@@ -1,5 +1,7 @@
+import { batchedReads } from './batched-reads.js';
 import type { GitHub, GitHubConfig } from './contract.js';
 import { issueOperations } from './issue-operations.js';
+import { pullRequestOperations } from './pull-request-operations.js';
 import { rateLimitSchema } from './rate-limit.js';
 import { readRepositoryData, readRepositoryDocument } from './repository.js';
 import { createRequests } from './requests.js';
@@ -18,5 +20,7 @@ export function createGitHub(config: GitHubConfig): GitHub {
     readRateLimit: (options = {}) =>
       requests.rest({ method: 'GET', path: 'rate_limit' }, rateLimitSchema, options),
     ...issueOperations(requests, config),
+    ...pullRequestOperations(requests, config),
+    ...batchedReads(requests, config),
   };
 }

@@ -8,17 +8,22 @@ import {
   parse,
   validate,
 } from 'graphql';
-import type { GraphqlErrorDetail, Issue } from '@wallpaperdb/github-sdk';
+import type { GraphqlErrorDetail, Issue, PullRequest } from '@wallpaperdb/github-sdk';
 import type { Admission, GitHubSimulation, OperationName } from './contract.js';
 import { schema } from './graphql-schema.js';
-import { issueQueryCost, missingIssueMessage } from './issue-reads.js';
+import {
+  matchingPullRequests,
+  missingIssueMessage,
+  missingPullRequestMessage,
+  queryCost,
+} from './reads.js';
 
 export interface SupportedQuery {
   readonly document: DocumentNode;
   readonly operation: OperationName;
   readonly variables: Record<string, unknown> | undefined;
-  /** What GitHub charges for the query, when that depends on what it asks for. */
-  readonly cost: number | undefined;
+  /** What GitHub charges for the query. */
+  readonly cost: number;
 }
 
 export interface GraphqlApi {
@@ -43,6 +48,10 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadIssue', 'readIssue'],
   ['ReadIssues', 'readIssues'],
   ['ListIssues', 'listIssues'],
+  ['ReadPullRequest', 'readPullRequest'],
+  ['ReadPullRequests', 'readPullRequests'],
+  ['ListPullRequests', 'listPullRequests'],
+  ['ReadIssuesAndPullRequests', 'readIssuesAndPullRequests'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -74,15 +83,15 @@ function supportedOperation(operations: readonly OperationDefinitionNode[]) {
 }
 
 /**
- * A query that reads issues costs by how many it asks for. The SDK names each issue of a batched
- * read in a variable of its own, and the size of a page of the list in `first`.
+ * A query costs by how many issues and pull requests it asks for. The SDK names each item of a
+ * batched read in a variable of its own, and the size of a page of a list in `first`.
  */
 function costOf(operation: OperationName, variables: Record<string, unknown> = {}) {
-  if (operation === 'readIssues') {
-    return issueQueryCost(Object.keys(variables).filter((name) => /^issue\d+$/.test(name)).length);
-  }
-  if (operation === 'listIssues') return issueQueryCost(Number(variables.first), 1);
-  return undefined;
+  const named = (name: RegExp) => Object.keys(variables).filter((key) => name.test(key)).length;
+  const first = Number(variables.first);
+  if (operation === 'listIssues') return queryCost({ issues: first, lists: 1 });
+  if (operation === 'listPullRequests') return queryCost({ pullRequests: first, lists: 1 });
+  return queryCost({ issues: named(/^issue\d+$/), pullRequests: named(/^pullRequest\d+$/) });
 }
 
 const describeOperation = (operation: OperationDefinitionNode) =>
@@ -144,6 +153,26 @@ function issueNode(issue: Issue) {
   };
 }
 
+interface PullRequestPage extends Page {
+  readonly after: string | null;
+  readonly states: readonly PullRequest['state'][] | null;
+  readonly headRefName: string | null;
+  readonly baseRefName: string | null;
+}
+
+/** A pull request with each of its lists served as a connection. */
+function pullRequestNode(pullRequest: PullRequest) {
+  return {
+    ...pullRequest,
+    closingIssuesReferences: ({ first }: Page) =>
+      connection(pullRequest.closingIssuesReferences, first),
+    labels: ({ first }: Page) => connection(pullRequest.labels, first),
+    reviewRequests: ({ first }: Page) => connection(pullRequest.reviewRequests, first),
+    reviews: ({ first }: Page) => connection(pullRequest.reviews, first),
+    timelineItems: ({ first }: Page) => connection(pullRequest.timelineItems, first),
+  };
+}
+
 export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
   const { owner, repository } = simulation.target;
   const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
@@ -154,19 +183,39 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     throw notFound(missingIssueMessage(number));
   }
 
-  function issues({ first, after, states }: IssuePage) {
+  function startOf(after: string | null, list: string): number {
     const start = after === null ? 0 : positionOf(after);
-    if (start === null) throw simulation.unsupported(`the issue list cursor ${after}`);
+    if (start === null) throw simulation.unsupported(`the ${list} list cursor ${after}`);
+    return start;
+  }
+
+  function issues({ first, after, states }: IssuePage) {
     const listed = simulation.issues().filter(({ state }) => states?.includes(state) ?? true);
-    const page = connection(listed, first, start);
+    const page = connection(listed, first, startOf(after, 'issue'));
     return { ...page, nodes: page.nodes.map(issueNode) };
+  }
+
+  function pullRequest({ number }: { number: number }) {
+    const found = simulation.pullRequest(number);
+    if (found) return pullRequestNode(found);
+    throw notFound(missingPullRequestMessage(number));
+  }
+
+  function pullRequests({ first, after, states, headRefName, baseRefName }: PullRequestPage) {
+    const listed = matchingPullRequests(simulation.pullRequests(), {
+      states,
+      head: headRefName,
+      base: baseRefName,
+    });
+    const page = connection(listed, first, startOf(after, 'pull request'));
+    return { ...page, nodes: page.nodes.map(pullRequestNode) };
   }
 
   function resolvers(admission: Admission) {
     return {
       repository(target: { owner: string; name: string }) {
         if (same(target.owner, owner) && same(target.name, repository)) {
-          return { ...simulation.repository(), issue, issues };
+          return { ...simulation.repository(), issue, issues, pullRequest, pullRequests };
         }
         throw notFound(
           `Could not resolve to a Repository with the name '${target.owner}/${target.name}'.`

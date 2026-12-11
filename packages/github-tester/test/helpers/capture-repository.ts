@@ -1,4 +1,4 @@
-import { capturedIssues } from '../../src/capture/operations.js';
+import { capturedIssues, capturedPullRequests } from '../../src/capture/operations.js';
 import type { GitHubDsl } from '../../src/index.js';
 
 /**
@@ -29,9 +29,51 @@ export function holdWhatTheCaptureReads(tester: GitHubDsl, owner: string): void 
       labels: ['bug', 'enhancement'],
       assignees: [owner],
     }),
+    closedByMerge: tester.createIssue({
+      title: 'Capture: issue a merged pull request closes',
+      body: 'Mentions #4.',
+    }),
   };
   expect(created).toEqual(capturedIssues);
   tester.setIssueParent(created.issue, created.parent);
   tester.addBlockedBy(created.issue, created.closedBlocker);
   tester.addBlockedBy(created.issue, created.openBlocker);
+  expect(openPullRequests(tester, created)).toEqual(capturedPullRequests);
+}
+
+/** The pull requests of the capture repository, each brought to the state the capture reads. */
+function openPullRequests(tester: GitHubDsl, issues: Record<keyof typeof capturedIssues, number>) {
+  const open = tester.createPullRequest({
+    headRefName: 'capture/open',
+    title: 'Capture: open pull request that closes an issue',
+    body: 'Closes #4',
+    labels: ['enhancement'],
+    closingIssues: [issues.issue],
+  });
+  tester.addReview(open, { body: 'A review the capture reads.' });
+  const draft = tester.createPullRequest({
+    headRefName: 'capture/draft',
+    baseRefName: 'capture/base-a',
+    title: 'Capture: draft pull request whose base changed',
+    body: 'Relates to #4.',
+    isDraft: true,
+    mentionedIssues: [issues.issue],
+  });
+  tester.updatePullRequest(draft, { baseRefName: 'capture/base-b' });
+  tester.forcePushPullRequestBase(draft, '0deb0b34ee553c269bd6b114bf66fe8cf1777a72');
+  const closed = tester.createPullRequest({
+    headRefName: 'capture/closed',
+    baseRefName: 'capture/doomed',
+    title: 'Capture: pull request closed when its base was deleted',
+    body: 'Loses its base.',
+  });
+  tester.deletePullRequestBase(closed);
+  const merged = tester.createPullRequest({
+    headRefName: 'capture/merged',
+    title: 'Capture: merged pull request',
+    body: 'Closes #5',
+    closingIssues: [issues.closedByMerge],
+  });
+  tester.mergePullRequest(merged);
+  return { open, draft, closed, merged };
 }

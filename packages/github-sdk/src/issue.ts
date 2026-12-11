@@ -1,37 +1,25 @@
 import { z } from 'zod';
 import { completeConnection } from './connections.js';
+import {
+  actor,
+  actorFragment,
+  authorAssociation,
+  cannotUpdateReasons,
+  type IssueReference,
+  issueReference,
+  issueReferenceFragment,
+  issueState,
+  label,
+  lockReason,
+  type PullRequestReference,
+  pullRequestReference,
+  pullRequestReferenceFragment,
+  subscriptionState,
+  user,
+} from './related-objects.js';
 import { count } from './scalars.js';
 
 const fieldValueAlias = (index: number) => `projectField${index}`;
-
-const referenceFragments = `fragment ActorFields on Actor {
-  __typename
-  avatarUrl
-  login
-  resourcePath
-  url
-  ... on Node {
-    id
-  }
-}
-
-fragment IssueReferenceFields on Issue {
-  __typename
-  id
-  number
-  state
-  title
-  url
-}
-
-fragment PullRequestReferenceFields on PullRequest {
-  __typename
-  id
-  number
-  state
-  title
-  url
-}`;
 
 const fieldValueCommonFields = `createdAt
     databaseId
@@ -269,10 +257,14 @@ function issueFragment(projectFields: readonly string[]): string {
 }
 
 /** The fragments an operation that selects `...IssueFields` needs after its query. */
-export function issueFragments(projectFields: readonly string[]): string {
-  const fragments = [referenceFragments, issueFragment(projectFields)];
-  if (projectFields.length > 0) fragments.push(fieldValueFragment);
-  return fragments.join('\n\n');
+export function issueFragments(projectFields: readonly string[]): readonly string[] {
+  return [
+    actorFragment,
+    issueReferenceFragment,
+    pullRequestReferenceFragment,
+    issueFragment(projectFields),
+    ...(projectFields.length > 0 ? [fieldValueFragment] : []),
+  ];
 }
 
 /** Declares the variables `issueFragments` uses, to follow an operation's own declarations. */
@@ -283,49 +275,6 @@ export function projectFieldDeclarations(projectFields: readonly string[]): stri
 export function projectFieldVariables(projectFields: readonly string[]): Record<string, string> {
   return Object.fromEntries(projectFields.map((name, index) => [fieldValueAlias(index), name]));
 }
-
-const actor = z.object({
-  __typename: z.string(),
-  avatarUrl: z.string(),
-  id: z.string(),
-  login: z.string(),
-  resourcePath: z.string(),
-  url: z.string(),
-});
-
-const user = actor.extend({ name: z.string().nullable() });
-
-const issueState = z.enum(['OPEN', 'CLOSED']);
-
-const issueReference = z.object({
-  __typename: z.literal('Issue'),
-  id: z.string(),
-  number: count,
-  state: issueState,
-  title: z.string(),
-  url: z.string(),
-});
-
-const pullRequestReference = z.object({
-  __typename: z.literal('PullRequest'),
-  id: z.string(),
-  number: count,
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  title: z.string(),
-  url: z.string(),
-});
-
-const label = z.object({
-  color: z.string(),
-  createdAt: z.string().nullable(),
-  description: z.string().nullable(),
-  id: z.string(),
-  isDefault: z.boolean(),
-  name: z.string(),
-  resourcePath: z.string(),
-  updatedAt: z.string().nullable(),
-  url: z.string(),
-});
 
 /**
  * An issue and a pull request report different kinds of `state`, which one GraphQL selection can
@@ -483,17 +432,8 @@ function projectItemSchema(projectFields: readonly string[]) {
 }
 
 const scalarFields = {
-  activeLockReason: z.enum(['OFF_TOPIC', 'TOO_HEATED', 'RESOLVED', 'SPAM']).nullable(),
-  authorAssociation: z.enum([
-    'MEMBER',
-    'OWNER',
-    'MANNEQUIN',
-    'COLLABORATOR',
-    'CONTRIBUTOR',
-    'FIRST_TIME_CONTRIBUTOR',
-    'FIRST_TIMER',
-    'NONE',
-  ]),
+  activeLockReason: lockReason.nullable(),
+  authorAssociation,
   body: z.string(),
   bodyHTML: z.string(),
   bodyResourcePath: z.string(),
@@ -534,19 +474,9 @@ const scalarFields = {
   viewerCanType: z.boolean().nullable(),
   viewerCanUpdate: z.boolean(),
   viewerCanUpdateMetadata: z.boolean().nullable(),
-  viewerCannotUpdateReasons: z.array(
-    z.enum([
-      'ARCHIVED',
-      'INSUFFICIENT_ACCESS',
-      'LOCKED',
-      'LOGIN_REQUIRED',
-      'MAINTENANCE',
-      'VERIFIED_EMAIL_REQUIRED',
-      'DENIED',
-    ])
-  ),
+  viewerCannotUpdateReasons: cannotUpdateReasons,
   viewerDidAuthor: z.boolean(),
-  viewerSubscription: z.enum(['UNSUBSCRIBED', 'SUBSCRIBED', 'IGNORED']).nullable(),
+  viewerSubscription: subscriptionState.nullable(),
   viewerThreadSubscriptionFormAction: z.enum(['NONE', 'SUBSCRIBE', 'UNSUBSCRIBE']).nullable(),
   viewerThreadSubscriptionStatus: z
     .enum([
@@ -584,9 +514,4 @@ export function issueSchema(projectFields: readonly string[]) {
  * of its nodes, and `timelineItems` holds the issue's cross-reference events.
  */
 export type Issue = z.infer<ReturnType<typeof issueSchema>>;
-export type Actor = z.infer<typeof actor>;
-export type User = z.infer<typeof user>;
-export type Label = z.infer<typeof label>;
-export type IssueReference = z.infer<typeof issueReference>;
-export type PullRequestReference = z.infer<typeof pullRequestReference>;
 export type CrossReferencedEvent = z.infer<typeof crossReferencedEvent>;

@@ -13,6 +13,7 @@ export const schema = buildSchema(`
   enum CommentAuthorAssociation {
     MEMBER OWNER MANNEQUIN COLLABORATOR CONTRIBUTOR FIRST_TIME_CONTRIBUTOR FIRST_TIMER NONE
   }
+  enum CopilotCodeReviewEffort { LITE BALANCED MAX ADAPTIVE }
   enum CommentCannotUpdateReason {
     ARCHIVED INSUFFICIENT_ACCESS LOCKED LOGIN_REQUIRED MAINTENANCE VERIFIED_EMAIL_REQUIRED DENIED
   }
@@ -23,6 +24,8 @@ export const schema = buildSchema(`
   enum IssueTimelineItemsItemType { CROSS_REFERENCED_EVENT }
   enum LockReason { OFF_TOPIC TOO_HEATED RESOLVED SPAM }
   enum MergeCommitMessage { PR_TITLE PR_BODY BLANK }
+  enum MergeStateStatus { DIRTY UNKNOWN BLOCKED BEHIND DRAFT UNSTABLE HAS_HOOKS CLEAN }
+  enum MergeableState { MERGEABLE CONFLICTING UNKNOWN }
   enum OrderDirection { ASC }
   enum MergeCommitTitle { PR_TITLE MERGE_MESSAGE }
   enum PullRequestCreationPolicy { ALL COLLABORATORS_ONLY }
@@ -34,6 +37,12 @@ export const schema = buildSchema(`
   enum ProjectV2ItemType { ISSUE PULL_REQUEST DRAFT_ISSUE REDACTED }
   enum ProjectV2SingleSelectFieldOptionColor { GRAY BLUE GREEN YELLOW ORANGE RED PINK PURPLE }
   enum PullRequestMergeMethod { MERGE SQUASH REBASE }
+  enum PullRequestOrderField { CREATED_AT }
+  enum PullRequestReviewDecision { CHANGES_REQUESTED APPROVED REVIEW_REQUIRED }
+  enum PullRequestReviewState { PENDING COMMENTED APPROVED CHANGES_REQUESTED DISMISSED }
+  enum PullRequestTimelineItemsItemType {
+    BASE_REF_CHANGED_EVENT BASE_REF_DELETED_EVENT BASE_REF_FORCE_PUSHED_EVENT
+  }
   enum PullRequestState { OPEN CLOSED MERGED }
   enum RepositoryLockReason {
     MOVING BILLING RENAME MIGRATING TRADE_RESTRICTION TRANSFERRING_OWNERSHIP
@@ -72,6 +81,11 @@ export const schema = buildSchema(`
   input IssueOrder {
     direction: OrderDirection!
     field: IssueOrderField!
+  }
+
+  input PullRequestOrder {
+    direction: OrderDirection!
+    field: PullRequestOrderField!
   }
 
   interface GitObject {
@@ -122,6 +136,32 @@ export const schema = buildSchema(`
     url: URI!
   }
 
+  type Bot implements Actor & Node {
+    avatarUrl: URI!
+    id: ID!
+    login: String!
+    resourcePath: URI!
+    url: URI!
+  }
+
+  type Mannequin implements Actor & Node {
+    avatarUrl: URI!
+    id: ID!
+    login: String!
+    name: String
+    resourcePath: URI!
+    url: URI!
+  }
+
+  type Team implements Node {
+    combinedSlug: String!
+    id: ID!
+    name: String!
+    resourcePath: URI!
+    slug: String!
+    url: URI!
+  }
+
   type UserConnection {
     nodes: [User]
     pageInfo: PageInfo!
@@ -144,17 +184,183 @@ export const schema = buildSchema(`
     pageInfo: PageInfo!
   }
 
-  type PullRequest implements Node {
+  union RequestedReviewer = Bot | Mannequin | Team | User
+
+  type ReviewRequest implements Node {
+    asCodeOwner: Boolean!
+    databaseId: Int
     id: ID!
-    number: Int!
-    state: PullRequestState!
-    title: String!
+    requestedReviewer: RequestedReviewer
+  }
+
+  type ReviewRequestConnection {
+    nodes: [ReviewRequest]
+    pageInfo: PageInfo!
+  }
+
+  type PullRequestReview implements Node {
+    author: Actor
+    authorAssociation: CommentAuthorAssociation!
+    authorCanPushToRepository: Boolean!
+    body: String!
+    bodyHTML: HTML!
+    bodyText: String!
+    commit: Commit
+    copilotCodeReviewEffort: CopilotCodeReviewEffort
+    createdAt: DateTime!
+    createdViaEmail: Boolean!
+    fullDatabaseId: BigInt
+    id: ID!
+    includesCreatedEdit: Boolean!
+    isCopilotCodeReview: Boolean!
+    isMinimized: Boolean!
+    lastEditedAt: DateTime
+    minimizedReason: String
+    publishedAt: DateTime
+    resourcePath: URI!
+    state: PullRequestReviewState!
+    submittedAt: DateTime
+    updatedAt: DateTime!
     url: URI!
+    viewerCanDelete: Boolean!
+    viewerCanMinimize: Boolean!
+    viewerCanReact: Boolean!
+    viewerCanUnminimize: Boolean!
+    viewerCanUpdate: Boolean!
+    viewerCannotUpdateReasons: [CommentCannotUpdateReason!]!
+    viewerDidAuthor: Boolean!
+  }
+
+  type PullRequestReviewConnection {
+    nodes: [PullRequestReview]
+    pageInfo: PageInfo!
+  }
+
+  type BaseRefChangedEvent implements Node {
+    actor: Actor
+    createdAt: DateTime!
+    currentRefName: String!
+    databaseId: Int
+    id: ID!
+    previousRefName: String!
+  }
+
+  type BaseRefDeletedEvent implements Node {
+    actor: Actor
+    baseRefName: String
+    createdAt: DateTime!
+    id: ID!
+  }
+
+  type BaseRefForcePushedEvent implements Node {
+    actor: Actor
+    afterCommit: Commit
+    beforeCommit: Commit
+    createdAt: DateTime!
+    id: ID!
+    ref: Ref
+  }
+
+  union PullRequestTimelineItems =
+    | BaseRefChangedEvent
+    | BaseRefDeletedEvent
+    | BaseRefForcePushedEvent
+
+  type PullRequestTimelineItemsConnection {
+    nodes: [PullRequestTimelineItems]
+    pageInfo: PageInfo!
+  }
+
+  type PullRequest implements Node {
+    activeLockReason: LockReason
+    additions: Int!
+    author: Actor
+    authorAssociation: CommentAuthorAssociation!
+    baseRef: Ref
+    baseRefName: String!
+    baseRefOid: GitObjectID!
+    body: String!
+    bodyHTML: HTML!
+    bodyText: String!
+    canBeRebased: Boolean!
+    changedFiles: Int!
+    checksResourcePath: URI!
+    checksUrl: URI!
+    closed: Boolean!
+    closedAt: DateTime
+    closingIssuesReferences(first: Int): IssueConnection
+    createdAt: DateTime!
+    createdViaEmail: Boolean!
+    deletions: Int!
+    fullDatabaseId: BigInt
+    headRef: Ref
+    headRefName: String!
+    headRefOid: GitObjectID!
+    id: ID!
+    includesCreatedEdit: Boolean!
+    isArchived: Boolean!
+    isCrossRepository: Boolean!
+    isDraft: Boolean!
+    isInMergeQueue: Boolean!
+    isMergeQueueEnabled: Boolean!
+    isReadByViewer: Boolean
+    labels(first: Int): LabelConnection
+    lastEditedAt: DateTime
+    locked: Boolean!
+    maintainerCanModify: Boolean!
+    mergeCommit: Commit
+    mergeStateStatus: MergeStateStatus!
+    mergeable: MergeableState!
+    merged: Boolean!
+    mergedAt: DateTime
+    mergedBy: Actor
+    number: Int!
+    permalink: URI!
+    publishedAt: DateTime
+    resourcePath: URI!
+    revertResourcePath: URI!
+    revertUrl: URI!
+    reviewDecision: PullRequestReviewDecision
+    reviewRequests(first: Int): ReviewRequestConnection
+    reviews(first: Int): PullRequestReviewConnection
+    state: PullRequestState!
+    timelineItems(
+      first: Int
+      itemTypes: [PullRequestTimelineItemsItemType!]
+    ): PullRequestTimelineItemsConnection!
+    title: String!
+    titleHTML: HTML!
+    totalCommentsCount: Int
+    updatedAt: DateTime!
+    url: URI!
+    viewerCanApplySuggestion: Boolean!
+    viewerCanAssign: Boolean!
+    viewerCanClose: Boolean!
+    viewerCanDeleteHeadRef: Boolean!
+    viewerCanDisableAgentMerge: Boolean
+    viewerCanDisableAutoMerge: Boolean!
+    viewerCanEditFiles: Boolean!
+    viewerCanEnableAgentMerge: Boolean
+    viewerCanEnableAutoMerge: Boolean!
+    viewerCanLabel: Boolean!
+    viewerCanMergeAsAdmin: Boolean!
+    viewerCanReact: Boolean!
+    viewerCanReopen: Boolean!
+    viewerCanSeeAgentMerge: Boolean
+    viewerCanSubscribe: Boolean!
+    viewerCanUpdate: Boolean!
+    viewerCanUpdateBranch: Boolean!
+    viewerCannotUpdateReasons: [CommentCannotUpdateReason!]!
+    viewerDidAuthor: Boolean!
+    viewerMergeBodyText: String!
+    viewerMergeHeadlineText: String!
+    viewerSubscription: SubscriptionState
   }
 
   type PullRequestConnection {
     nodes: [PullRequest]
     pageInfo: PageInfo!
+    totalCount: Int!
   }
 
   union ReferencedSubject = Issue | PullRequest
@@ -419,7 +625,16 @@ export const schema = buildSchema(`
     owner: RepositoryOwner!
     projectsResourcePath: URI!
     projectsUrl: URI!
+    pullRequest(number: Int!): PullRequest
     pullRequestCreationPolicy: PullRequestCreationPolicy
+    pullRequests(
+      after: String
+      baseRefName: String
+      first: Int
+      headRefName: String
+      orderBy: PullRequestOrder
+      states: [PullRequestState!]
+    ): PullRequestConnection!
     pushedAt: DateTime
     rebaseMergeAllowed: Boolean!
     resourcePath: URI!

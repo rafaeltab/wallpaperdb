@@ -78,6 +78,11 @@ function secondaryRateLimit(retryAfterSeconds: number | undefined): ScriptedRefu
   };
 }
 
+/** The SDK reads either sign as a rate limit, which has its own scripts and quota settings. */
+function reportsRateLimit({ type, message }: { type?: string; message: string }): boolean {
+  return type === 'RATE_LIMITED' || /secondary rate limit|abuse detection/i.test(message);
+}
+
 export function createFailureScript(
   apiOf: (operation: OperationName) => Api,
   unsupported: (feature: string) => UnsupportedByGitHubTester
@@ -94,6 +99,7 @@ export function createFailureScript(
     if (operation && apiOf(operation) === 'rest') {
       throw unsupported(`GraphQL errors from the REST operation ${operation}`);
     }
+    if (errors.some(reportsRateLimit)) throw unsupported('a rate limit scripted as GraphQL errors');
     return {
       kind: 'graphql-errors',
       errors: errors.map(({ type, message, path }) => ({

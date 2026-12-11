@@ -143,6 +143,29 @@ it(
   }
 );
 
+it(
+  'reports a scripted 403 on a resource with no quota left as the exhausted quota GitHub signals',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.setQuota('graphql', { limit: 5000, remaining: 0 });
+      tester.failNextRequest({ kind: 'http-status', status: 403 }, { times: 2 });
+      return [await tester.github.readRepository(), await tester.github.readRateLimit()];
+    });
+
+    const message = 'Resource not accessible by personal access token';
+    expect(observed).toEqual([
+      {
+        ok: false,
+        failure: { kind: 'primary-quota-exhausted', status: 403, message },
+        quota: { ...graphqlFacts.quota, remaining: 0, used: 5000 },
+        scopes: ['repo', 'project'],
+      },
+      { ok: false, failure: { kind: 'permission', status: 403, message }, ...coreFacts },
+    ]);
+  }
+);
+
 it('lets a call time out when GitHub does not answer', drivenAdapterIntegrationTests, async () => {
   const observed = await runThroughEveryDriver(async (tester) => {
     tester.failNextRequest({ kind: 'timing-out' }, { times: 2 });

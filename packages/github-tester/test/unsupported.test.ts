@@ -95,6 +95,30 @@ it.each<[string, ScriptedFailure, 'readRateLimit' | undefined, string]>([
     'answering with HTTP 500.5',
   ],
   [
+    'a rate limit as a GraphQL error of that type',
+    { kind: 'graphql-errors', errors: [{ type: 'RATE_LIMITED', message: 'Slow down.' }] },
+    undefined,
+    'a rate limit scripted as GraphQL errors',
+  ],
+  [
+    'a secondary rate limit as a GraphQL error message',
+    {
+      kind: 'graphql-errors',
+      errors: [{ message: 'Timed out.' }, { message: 'You have exceeded a secondary rate limit.' }],
+    },
+    undefined,
+    'a rate limit scripted as GraphQL errors',
+  ],
+  [
+    'abuse detection as a GraphQL error message',
+    {
+      kind: 'graphql-errors',
+      errors: [{ message: 'You have triggered an abuse detection mechanism.' }],
+    },
+    undefined,
+    'a rate limit scripted as GraphQL errors',
+  ],
+  [
     'GraphQL errors from a REST operation',
     { kind: 'graphql-errors', errors: [{ message: 'Timed out.' }] },
     'readRateLimit',

@@ -58,6 +58,18 @@
       "*.json"
     ]
   },
+  "overrides": [
+    {
+      "includes": ["src/http/v2/demo.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ],
   "root": false,
   "extends": "//"
 }

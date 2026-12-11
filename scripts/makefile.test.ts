@@ -293,6 +293,7 @@ test(
 	() => {
 		const task = plannedTask("lint", "root", "lint");
 		for (const input of [
+			"biome.json",
 			"packages/biome-test-rules/test-correctness.json",
 			"packages/biome-test-rules/src/correctness.ts",
 		]) {
@@ -300,6 +301,40 @@ test(
 				Object.hasOwn(task.inputs, input),
 				`${input} must invalidate root lint cache`,
 			).toBeTruthy();
+		}
+	},
+);
+
+test.each([
+	["asset", "apps/asset"],
+	["gateway", "apps/gateway"],
+	["ingestor", "apps/ingestor"],
+	["factory", "apps/factory"],
+	["web-e2e", "apps/web-e2e"],
+	["config", "packages/config"],
+	["connections", "packages/connections"],
+	["factory-adapter-github", "packages/factory-adapter-github"],
+	["factory-platform", "packages/factory-platform"],
+	["factory-test-fixtures", "packages/factory-test-fixtures"],
+	["react-muuri", "packages/react-muuri"],
+	["crap-typescript-core", "packages/crap-typescript-core"],
+])(
+	"%s lint cache inputs include root and workspace Biome configuration",
+	serviceCompositionTests,
+	(workspace, directory) => {
+		const task = plannedTask("lint", workspace, "lint");
+		const inputs = Object.keys(task.inputs);
+		const prefix = directory.startsWith("packages/") ? ".." : "../../packages";
+		for (const expected of [
+			"../../biome.json",
+			`${prefix}/biome-test-rules/test-correctness.json`,
+			`${prefix}/biome-test-rules/src/correctness.ts`,
+			"biome.json",
+		]) {
+			expect(
+				inputs,
+				`${workspace} (${directory}) lint task must track ${expected}`,
+			).toContain(expected);
 		}
 	},
 );

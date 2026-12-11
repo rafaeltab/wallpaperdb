@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
 import {
   acquireCycle,
+  childEnvironment,
   command,
   durabilitySettings,
   initializeNamespace,
@@ -380,16 +381,53 @@ it(
         async () => process.execPath,
         [
           '-e',
-          'let data = ""; process.stdin.on("data", c => data += c); process.stdin.on("end", () => console.log(process.env.TEST_VAR + ":" + data.trim()));',
+          'let data = ""; process.stdin.on("data", c => data += c); process.stdin.on("end", () => console.log(process.env.TEST_VAR + ":" + Boolean(process.env.PATH) + ":" + data.trim()));',
         ],
         dir,
         undefined,
         { TEST_VAR: 'hello' },
         'world'
       );
-      expect(out.trim()).toBe('hello:world');
+      expect(out.trim()).toBe('hello:true:world');
+
+      const inherited = await command(
+        process.execPath,
+        ['-e', 'console.log(Boolean(process.env.PATH))'],
+        dir
+      );
+      expect(inherited.trim()).toBe('true');
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  }
+);
+
+it(
+  'returns undefined when omitted and merges overrides with inherited process.env in childEnvironment',
+  functionalDetailTests,
+  () => {
+    expect(childEnvironment()).toBeUndefined();
+    const previousBase = process.env.FACTORY_CHILD_ENV_BASE;
+    const previousKeep = process.env.FACTORY_CHILD_ENV_KEEP;
+    process.env.FACTORY_CHILD_ENV_BASE = 'inherited';
+    process.env.FACTORY_CHILD_ENV_KEEP = 'kept';
+    try {
+      const merged = childEnvironment({
+        FACTORY_CHILD_ENV_BASE: 'overridden',
+        FACTORY_CHILD_ENV_ADDED: 'added',
+      });
+      expect(merged).toMatchObject({
+        FACTORY_CHILD_ENV_KEEP: 'kept',
+        FACTORY_CHILD_ENV_BASE: 'overridden',
+        FACTORY_CHILD_ENV_ADDED: 'added',
+      });
+      expect(process.env.FACTORY_CHILD_ENV_BASE).toBe('inherited');
+      expect(process.env.FACTORY_CHILD_ENV_ADDED).toBeUndefined();
+    } finally {
+      if (previousBase === undefined) delete process.env.FACTORY_CHILD_ENV_BASE;
+      else process.env.FACTORY_CHILD_ENV_BASE = previousBase;
+      if (previousKeep === undefined) delete process.env.FACTORY_CHILD_ENV_KEEP;
+      else process.env.FACTORY_CHILD_ENV_KEEP = previousKeep;
     }
   }
 );

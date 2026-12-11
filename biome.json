@@ -13,6 +13,70 @@
       "json": {
         "parser": { "allowComments": true, "allowTrailingCommas": true }
       }
+    },
+    {
+      "includes": [
+        "**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
+        "**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off",
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "**/src/config.{js,mjs,cjs,ts,mts,cts}",
+        "**/src/config/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "**/src/composition/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "**/src/bootstrap.{js,mjs,cjs,ts,mts,cts}",
+        "**/src/index.{mts,cts}",
+        "**/src/main.{js,mjs,cjs,ts,mts,cts}",
+        "packages/coverage-tools/src/crap.mts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "**/drizzle.config.{js,mjs,cjs,ts,mts,cts}",
+        "**/esbuild.config.{js,mjs,cjs,ts,mts,cts}",
+        "**/vite.config.{js,mjs,cjs,ts,mts,cts}",
+        "**/playwright.config.{js,mjs,cjs,ts,mts,cts}",
+        "**/vitest*.config*.{js,mjs,cjs,ts,mts,cts}",
+        "packages/vitest-config/src/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "packages/test-logger/src/**/*.{js,mjs,cjs,ts,mts,cts}"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "scripts/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "**/scripts/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "!**/src/**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
     }
   ],
   "vcs": {
@@ -38,6 +102,10 @@
       "preset": "recommended",
       "correctness": {
         "noComponentHookFactories": "off"
+      },
+      "style": {
+        "noNonNullAssertion": "error",
+        "noProcessEnv": "error"
       }
     }
   }

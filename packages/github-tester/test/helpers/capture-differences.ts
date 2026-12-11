@@ -100,10 +100,14 @@ function requestDifferences(
   ];
 }
 
+/** A page a `link` header announces is served by whichever GitHub answered, at its own address. */
+const withoutAddresses = (text: string) => text.replace(/<https?:\/\/[^/>]+/g, '<address');
+const format = (header: string) => withoutNumbers(withoutAddresses(header));
+
 function answeredHeaderDifferences(answered: Headers, captured: Headers): string[] {
   return Object.entries(answered).flatMap(([name, value]) => {
     if (!(name in captured)) return [`: header ${name} is not in the capture`];
-    return withoutNumbers(value) === withoutNumbers(captured[name])
+    return format(value) === format(captured[name])
       ? []
       : [`: header ${name} is ${quoted(value)} instead of the captured ${quoted(captured[name])}`];
   });

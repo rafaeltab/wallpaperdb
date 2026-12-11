@@ -1,8 +1,6 @@
 import { ast, defineRule, registerDiagnostic } from "@biomejs/runtime/plugin";
-import {
-	isBackendCapabilityOrDrivenAdapter,
-	memberTargetAndProperty,
-} from "./backend-effect-scope.ts";
+import { memberTargetAndProperty } from "./ast-helpers.ts";
+import { isBackendCapabilityOrDrivenAdapter } from "./backend-effect-scope.ts";
 
 const RUNTIME_TARGETS = new Set(["Effect", "Runtime"]);
 

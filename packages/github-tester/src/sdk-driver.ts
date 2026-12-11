@@ -1,6 +1,7 @@
 import type {
   CallOptions,
   GitHub,
+  GitHubFailure,
   GitHubResult,
   RateLimit,
   ResourceQuota,
@@ -29,7 +30,10 @@ const noResponseFacts: ResponseFacts = {
 
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-function responseFacts({ quota, scopes, graphqlCost }: Admission): ResponseFacts {
+function responseFacts(
+  { quota, scopes, graphqlCost }: Admission,
+  retryAfterSeconds: number | null = null
+): ResponseFacts {
   return {
     quota: {
       resource: quota.resource,
@@ -37,7 +41,7 @@ function responseFacts({ quota, scopes, graphqlCost }: Admission): ResponseFacts
       remaining: quota.remaining,
       used: quota.used,
       resetAt: instant(quota.resetAtSeconds),
-      retryAfterSeconds: null,
+      retryAfterSeconds,
       graphqlCost,
     },
     scopes: scopes === null ? null : [...scopes],
@@ -57,38 +61,72 @@ function rateLimit({ resources, rate }: ReturnType<GitHubSimulation['rateLimit']
   };
 }
 
+/** What the SDK reports when GitHub closes the connection without answering. */
+const connectionClosed: GitHubFailure = {
+  kind: 'unavailable',
+  message: 'fetch failed: other side closed',
+};
+
+function failed<Value>(
+  failure: GitHubFailure,
+  facts: ResponseFacts = noResponseFacts
+): GitHubResult<Value> {
+  return { ok: false, failure, ...facts };
+}
+
 /** Implements the SDK's interface directly from the model, without any transport. */
 export function sdkDriver(): ProtocolDriver {
   return {
     name: 'sdk',
     async connect(simulation) {
-      function answer<Value>(
+      const closing = new AbortController();
+
+      /** Resolves once the caller gives up on a request GitHub never answers. */
+      function abandoned(caller: AbortSignal | undefined, deadline: AbortSignal | undefined) {
+        const signals = [caller, deadline, closing.signal].filter((signal) => signal !== undefined);
+        return new Promise<GitHubFailure>((resolve) => {
+          AbortSignal.any(signals).addEventListener('abort', () => {
+            if (caller?.aborted) resolve({ kind: 'cancelled' });
+            else resolve(deadline?.aborted ? { kind: 'timeout' } : connectionClosed);
+          });
+        });
+      }
+
+      async function answer<Value>(
         operation: OperationName,
         options: CallOptions,
         read: () => Value
-      ): GitHubResult<Value> {
-        if (options.signal?.aborted) {
-          return { ok: false, failure: { kind: 'cancelled' }, ...noResponseFacts };
-        }
+      ): Promise<GitHubResult<Value>> {
+        const deadline =
+          options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
+        if (options.signal?.aborted) return failed({ kind: 'cancelled' });
         const outcome = simulation.receive(operation);
-        if (outcome.kind === 'refused') {
-          const { failure, status, message, facts } = outcome.refusal;
-          return {
-            ok: false,
-            failure: { kind: failure, status, message },
-            ...(facts ? responseFacts(facts) : noResponseFacts),
-          };
+        switch (outcome.kind) {
+          case 'unavailable':
+            return failed(connectionClosed);
+          case 'timing-out':
+            return failed(await abandoned(options.signal, deadline));
+          case 'refused': {
+            const { failure, status, message, facts, retryAfterSeconds } = outcome.refusal;
+            return failed(
+              { kind: failure, status, message },
+              facts ? responseFacts(facts, retryAfterSeconds) : noResponseFacts
+            );
+          }
+          case 'answered': {
+            const facts = responseFacts(outcome.admission);
+            if (outcome.graphqlErrors.length === 0) return { ok: true, value: read(), ...facts };
+            return failed({ kind: 'graphql-errors', errors: outcome.graphqlErrors }, facts);
+          }
         }
-        return { ok: true, value: read(), ...responseFacts(outcome.admission) };
       }
 
       const github: GitHub = {
-        readRepository: async (options = {}) =>
-          answer('readRepository', options, simulation.repository),
-        readRateLimit: async (options = {}) =>
+        readRepository: (options = {}) => answer('readRepository', options, simulation.repository),
+        readRateLimit: (options = {}) =>
           answer('readRateLimit', options, () => rateLimit(simulation.rateLimit())),
       };
-      return { github, http: null, close: async () => {} };
+      return { github, http: null, close: async () => closing.abort() };
     },
   };
 }

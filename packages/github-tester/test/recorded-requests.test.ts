@@ -21,6 +21,7 @@ it(
         resource: 'graphql',
         cost: 1,
         at: '2026-01-01T00:00:00.000Z',
+        failure: null,
       },
       {
         operation: 'readRateLimit',
@@ -28,6 +29,7 @@ it(
         resource: 'core',
         cost: 0,
         at: '2026-01-01T00:00:05.000Z',
+        failure: null,
       },
       {
         operation: 'readRepository',
@@ -35,6 +37,7 @@ it(
         resource: 'graphql',
         cost: 1,
         at: '2026-01-01T00:00:05.000Z',
+        failure: null,
       },
     ]);
   }

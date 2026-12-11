@@ -19,6 +19,9 @@ interface Reply {
   readonly body: unknown;
 }
 
+/** `drop` closes the connection without a reply and `hang` leaves the request unanswered. */
+type Response = Reply | 'drop' | 'hang';
+
 function quotaHeaders({ quota, scopes }: Admission): Record<string, string> {
   return {
     'x-ratelimit-limit': String(quota.limit),
@@ -38,10 +41,14 @@ function refusalBody(status: number, message: string) {
   return { message, documentation_url: 'https://docs.github.com/rest', status: String(status) };
 }
 
-function refusalReply({ status, message, facts, graphqlErrorType }: Refusal): Reply {
+function refusalReply(refusal: Refusal): Reply {
+  const { status, message, facts, retryAfterSeconds, graphqlErrorType } = refusal;
   return {
     status,
-    headers: facts ? quotaHeaders(facts) : {},
+    headers: {
+      ...(facts ? quotaHeaders(facts) : {}),
+      ...(retryAfterSeconds === null ? {} : { 'retry-after': String(retryAfterSeconds) }),
+    },
     body:
       graphqlErrorType === null
         ? refusalBody(status, message)
@@ -49,12 +56,22 @@ function refusalReply({ status, message, facts, graphqlErrorType }: Refusal): Re
   };
 }
 
-function replyTo(outcome: RequestOutcome, body: (admission: Admission) => unknown): Reply {
-  if (outcome.kind === 'refused') return refusalReply(outcome.refusal);
-  return { status: 200, headers: quotaHeaders(outcome.admission), body: body(outcome.admission) };
+type Answered = Extract<RequestOutcome, { kind: 'answered' }>;
+
+function respondTo(outcome: RequestOutcome, body: (answered: Answered) => unknown): Response {
+  switch (outcome.kind) {
+    case 'unavailable':
+      return 'drop';
+    case 'timing-out':
+      return 'hang';
+    case 'refused':
+      return refusalReply(outcome.refusal);
+    case 'answered':
+      return { status: 200, headers: quotaHeaders(outcome.admission), body: body(outcome) };
+  }
 }
 
-function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest) => Reply {
+function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest) => Response {
   const graphql = createGraphqlApi(simulation);
   const credentials = `Bearer ${simulation.target.token}`;
 
@@ -68,15 +85,15 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
     };
   }
 
-  function route(request: RecordedHttpRequest): Reply {
+  function route(request: RecordedHttpRequest): Response {
     const { pathname } = new URL(request.path, 'http://github.invalid');
     if (request.method === 'GET' && pathname === '/rate_limit') {
-      return replyTo(simulation.receive('readRateLimit'), rateLimitBody);
+      return respondTo(simulation.receive('readRateLimit'), rateLimitBody);
     }
     if (request.method === 'POST' && pathname === '/graphql') {
       const query = graphql.read(request.body);
-      return replyTo(simulation.receive(query.operation), (admission) =>
-        graphql.execute(query, admission)
+      return respondTo(simulation.receive(query.operation), ({ admission, graphqlErrors }) =>
+        graphql.execute(query, admission, graphqlErrors)
       );
     }
     throw simulation.unsupported(`${request.method} ${pathname}`);
@@ -120,6 +137,8 @@ export function httpDriver(): ProtocolDriver {
           };
           received.push(recorded);
           const reply = answer(recorded);
+          if (reply === 'hang') return;
+          if (reply === 'drop') return void request.socket.destroy();
           response.writeHead(reply.status, {
             'content-type': 'application/json; charset=utf-8',
             ...reply.headers,

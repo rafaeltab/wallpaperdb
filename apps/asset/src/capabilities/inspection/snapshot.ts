@@ -65,8 +65,8 @@ function compareRows(a: Row, b: Row) {
   return 0;
 }
 
-/** Original-only rows keep a Source's own facts. A Source with complete static SDR facts
- * instead contributes every jointly qualified conversion output, its own facts included. */
+/** Original-only rows keep a Source's own facts. A Source with complete SDR facts instead
+ * contributes every jointly qualified conversion output, its own facts included. */
 function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts | null): Row[] {
   const outputs = qualifiedOutputs(facts, supplementary);
   if (outputs.length === 0)
@@ -74,7 +74,7 @@ function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts 
   return outputs.map((output) => ({
     kind: 'qualified',
     format: output.format,
-    motion: 'static',
+    motion: output.motion,
     range: 'sdr',
     gamut: output.gamut,
     depth: output.depth,
@@ -82,9 +82,9 @@ function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts 
   }));
 }
 
-/** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for resizing and the qualified
- * format, gamut, depth and transparency conversions under the declared limits;
- * incomplete, pending or animated Sources remain original-only. */
+/** Static SDR JPEG/PNG/WebP and animated SDR WebP Sources with complete facts qualify for
+ * resizing and the qualified motion, format, gamut, depth and transparency conversions under
+ * the declared limits; incomplete or pending Sources remain original-only. */
 export function capabilitySnapshot(
   asset: InspectedAsset,
   limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels'> = initialRenditionLimits

@@ -57,6 +57,9 @@ export function controlledRenditionProcessor(
           depth: job.depth,
           alpha: job.alpha,
           orientation: 1,
+          ...(job.motion === 'animated' && job.sourceFacts.animation
+            ? { animation: job.sourceFacts.animation }
+            : {}),
         },
         bytes: (async function* () {
           yield payload;

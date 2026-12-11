@@ -202,7 +202,10 @@ describe('byte-free capability reads', capabilityTests, () => {
         {
           sourceId: 'source_a',
           facts: animated,
-          inspection: { status: 'inspected', facts: { ...complete, alpha: 'binary' } },
+          inspection: {
+            status: 'inspected',
+            facts: { ...complete, gamut: null, alpha: 'binary' },
+          },
         },
       ])
     ).run((i) => i.capabilities('asset_1'));
@@ -236,7 +239,7 @@ describe('byte-free capability reads', capabilityTests, () => {
         format: 'webp',
         motion: 'animated',
         range: 'sdr',
-        gamut: 'srgb',
+        gamut: null,
         depth: { kind: 'single', bits: 8 },
         alpha: 'binary',
         coverage: [{ nativeIndex: 0, limitsIndex: null }],
@@ -336,6 +339,67 @@ describe('byte-free capability reads', capabilityTests, () => {
       'webp srgb 8 opaque 0',
     ]);
   });
+
+  it.each([
+    ['WebP and GIF for whole-centisecond delays above 10 ms', [100, 40], ['gif', 'webp']],
+    ['only WebP for delays GIF rounds', [15, 100], ['webp']],
+    ['only GIF for delays WebP rewrites', [10, 0], ['gif']],
+  ])(
+    'lists first-frame static rows and timing-preserving animated rows: %s',
+    async (_name, delaysMs, animatedFormats) => {
+      const result = await harness(
+        asset([
+          {
+            sourceId: 'source_1',
+            facts: {
+              ...jpeg(512, 512),
+              model: 'animated-sdr-webp',
+              mimeType: 'image/webp',
+              hasAlpha: true,
+              animation: { frames: 2, loop: 3, delaysMs },
+            },
+            inspection: { status: 'inspected', facts: { ...complete, alpha: 'binary' } },
+          },
+        ])
+      ).run((i) => i.capabilities('asset_1'));
+      if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+      const rows = result.snapshot.capabilities.map((row) => {
+        expect(row).toMatchObject({ kind: 'qualified', range: 'sdr' });
+        const bits = row.depth?.kind === 'single' ? row.depth.bits : null;
+        return `${row.motion} ${row.format} ${row.gamut} ${bits} ${row.alpha}`;
+      });
+      expect(rows.filter((row) => row.startsWith('animated'))).toEqual(
+        animatedFormats
+          .flatMap((format) => [
+            `animated ${format} p3 8 binary`,
+            `animated ${format} p3 8 opaque`,
+            `animated ${format} srgb 8 binary`,
+            `animated ${format} srgb 8 opaque`,
+          ])
+          .filter((row) => !row.startsWith('animated gif p3'))
+      );
+      expect(rows.filter((row) => row.startsWith('static'))).toEqual([
+        'static avif p3 8 binary',
+        'static avif p3 8 opaque',
+        'static avif srgb 8 binary',
+        'static avif srgb 8 opaque',
+        'static gif srgb 8 binary',
+        'static gif srgb 8 opaque',
+        'static jpg p3 8 opaque',
+        'static jpg srgb 8 opaque',
+        'static png p3 8 binary',
+        'static png p3 8 opaque',
+        'static png srgb 16 binary',
+        'static png srgb 16 opaque',
+        'static png srgb 8 binary',
+        'static png srgb 8 opaque',
+        'static webp p3 8 binary',
+        'static webp p3 8 opaque',
+        'static webp srgb 8 binary',
+        'static webp srgb 8 opaque',
+      ]);
+    }
+  );
 
   it('keeps a 16-bit Rec. 2020 PNG in its own primaries', async () => {
     const result = await harness(

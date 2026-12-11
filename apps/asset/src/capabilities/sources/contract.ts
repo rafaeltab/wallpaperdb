@@ -105,6 +105,8 @@ export interface RenditionProcessingFacts {
   readonly depth: SourceDepth | null;
   readonly alpha: RenditionAlpha | null;
   readonly orientation: number;
+  /** Present exactly when the output is animated. */
+  readonly animation?: SourceFacts['animation'];
 }
 /** One deliverable Rendition. For exact Sources and generated GETs, `validator` identifies
  * the delivery revision, selected Source and actual bytes; HEAD omits values requiring generation. */

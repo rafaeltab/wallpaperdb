@@ -253,7 +253,11 @@ function contain8(content: Content, padding: Padding): Content {
   return { ...content, image: image.extend({ ...pad, background }) };
 }
 
-const isGrey = (meta: Metadata) => meta.space === 'b-w' || String(meta.space) === 'grey16';
+/** Grey samples stay grey only without a profile or with a grey one; libvips drops an RGB
+ * profile from a grey save, which would mislabel its primaries. */
+const isGrey = (meta: Metadata) =>
+  (meta.space === 'b-w' || String(meta.space) === 'grey16') &&
+  (!meta.icc || meta.icc.toString('ascii', 16, 20) === 'GRAY');
 
 /** 16-bit Sources reach 8-bit outputs already narrowed by reduceToEightBits. Without an
  * explicit interpretation libvips saves grey samples as RGB. */

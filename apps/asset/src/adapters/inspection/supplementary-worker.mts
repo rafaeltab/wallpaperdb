@@ -3,6 +3,9 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { encodingSignals } from '../native/index.js';
 import { inspectSharpFacts } from '../native/sharp-facts.js';
+class SupplementaryWorkerError extends Error {
+  readonly _tag = 'SupplementaryWorkerError';
+}
 const input = z
   .object({
     format: z.enum(['jpg', 'png', 'webp']),
@@ -31,7 +34,7 @@ try {
   const options = { animated: true, failOn: 'warning', limitInputPixels: input.pixels } as const;
   const metadata = await sharp(bytes, options).metadata();
   if (metadata.format !== sharpFormats[input.format] || !metadata.channels)
-    throw new Error('Source format changed');
+    throw new SupplementaryWorkerError('Source format changed');
   const signals = encodingSignals(input.format, bytes);
   const facts = await inspectSharpFacts(bytes, metadata, signals, options);
   process.stdout.write(JSON.stringify({ facts }));

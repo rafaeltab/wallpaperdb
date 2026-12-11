@@ -6,20 +6,27 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 
 - **Configured target**: The caller supplies the base URL, token, owner, repository and Project. Nothing about a particular repository is built in.
 - **Complete objects**: A supported object is read with every scalar and enum field GitHub offers for it, under GitHub's own field names. `Repository.tempCloneToken` is the exception, because it is a credential.
+- **Complete lists**: A list is returned whole or the read fails as a whole. A list operation reads every page, each with a request of its own, up to a limit the caller may set. A list inside an object, such as an issue's labels, is reported as a plain array, and the read fails when GitHub holds more entries than it returned.
+- **Many issues in one request**: A read of several issues reports each number with its issue, or with nothing when the repository has no such issue, so one missing issue does not hide the others.
+- **Project field values by name**: An issue read reports, for each Project item of the issue, the values of the Project fields the caller names. Naming the fields keeps the query within the cost and size GitHub allows for a batch of issues.
 - **Quota facts and token scopes with every outcome**: Each result, successful or failed, reports the resource, limit, remaining, used and reset time GitHub sent, plus retry-after and GraphQL query cost when present, and the scopes granted to the token. A fact GitHub did not send is `null`.
 - **Validated responses**: Every response is decoded through a schema. A response that does not match is a failure, never a partial value.
-- **Cancellation and timeouts**: Every call accepts an abort signal and a timeout.
+- **Cancellation and timeouts**: Every call accepts an abort signal and a timeout. The timeout applies to each request of a call that makes several.
 - **Classified failures as values**: A call resolves to a result whose `failure` names what went wrong, so a consumer never reads error text. It rejects only for a programming error such as an invalid timeout. The classes are:
   - `unavailable`: GitHub could not be reached or the connection broke.
   - `timeout` and `cancelled`: the call's timeout elapsed, or its caller aborted it.
   - `authentication`, `permission`, `not-found`, `validation-rejected` and `server-error`: GitHub refused the request.
   - `primary-quota-exhausted` and `secondary-rate-limit`: GitHub rate limited the request. The result's quota facts say when to try again.
   - `graphql-errors`: a GraphQL response listed at least one error. The read fails as a whole, whatever data came with it, and the failure exposes each error's type, message and path.
+  - `incomplete-read`: GitHub holds more of a list than it returned, or announced a further page it did not serve.
   - `malformed-response`: the response did not match its schema.
 
 ## Boundaries and constraints
 
-- The SDK makes no pacing, queuing, retry or caching decisions. Each call sends exactly one HTTP request.
+- The SDK makes no pacing, queuing, retry or caching decisions. Each call sends exactly one HTTP request, except a list operation, which sends one for each page. The quota facts of such a call are those of its last answer, with the GraphQL query cost of all its requests added up.
+- A further page of a REST list is requested from the configured base URL, whatever address GitHub announces it at, so the token is sent nowhere else.
+- A single issue the repository does not have is a `graphql-errors` failure whose error has the type `NOT_FOUND`. Only a read of several issues reports it per item.
+- The blocked-by list of the REST endpoint holds issues under the REST API's field names, with their scalar fields, author, labels and assignees, in the order the dependencies were added. The `blockedBy` field of an issue lists the newest dependency first.
 - It depends on no Factory package. Sync, storage, pacing and availability belong to its consumers.
 - Local Git operations against the GitHub remote are outside this package.
 - GitHub marks a secondary rate limit only in its message, so the SDK reads that wording, or a `retry-after` header, on a 403 or 429. Without either sign, no quota left means the primary quota is exhausted, a 429 is a secondary rate limit and a 403 is a permission failure.
@@ -34,8 +41,8 @@ A checked surface is implemented. The unchecked surfaces in the first list are p
 
 - [x] **Rate limit**: read the current quota per resource.
 - [x] **Repository**: read the repository, including visibility, the viewer's permissions and the default branch with its tip.
-- [ ] **Issues**: read one, read many in one request, and list, including labels, assignees, author, parent issue, comment count, Project items with their field values, blocked-by dependencies, closing pull requests and cross-reference timeline events.
-- [ ] **Issue dependencies**: read an issue's blocked-by list through the REST endpoint.
+- [x] **Issues**: read one, read many in one request, and list, including labels, assignees, author, parent issue, comment count, Project items with their field values, blocked-by dependencies, closing pull requests and cross-reference timeline events.
+- [x] **Issue dependencies**: read an issue's blocked-by list through the REST endpoint.
 - [ ] **Pull requests**: read one, read many in one request, and list filtered by head, base and state, including draft state, mergeability, head and base refs and commits, merge state and merge commit, labels, review decision, reviews, requested reviewers, closing issue references and base-ref timeline events.
 - [ ] **Pull request update**: change a pull request's base branch.
 - [ ] **Checks**: read the status check rollup of a commit with its check runs and status contexts, and whether each is required for a given pull request.

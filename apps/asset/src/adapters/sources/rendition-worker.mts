@@ -11,7 +11,6 @@ import {
   convertSrgbPadding,
   pad16BitCanvas,
   type Padding16,
-  iccSignals,
   readEncodingSignalsFile,
   readPngCicpFile,
   replacePngIccTransform,
@@ -364,36 +363,30 @@ const removeStaged = () =>
     [input.inputPath, input.stagePath].map((path) => unlink(path).catch(() => undefined))
   );
 
-/** Full-range RGB cICP declarations with the sRGB transfer whose primaries have a built-in
- * ICC profile. Intake admits only the sRGB declaration. */
-function builtInCicpGamut(cicp: Buffer): 'srgb' | 'p3' | undefined {
-  if (cicp[1] !== 13 || cicp[2] !== 0 || cicp[3] !== 1) return undefined;
-  return cicp[0] === 1 ? 'srgb' : cicp[0] === 12 ? 'p3' : undefined;
-}
+const srgbCicp = Buffer.from([1, 13, 0, 1]);
 
-/** A PNG cICP chunk takes precedence over its ICC profile, but libvips reads only the profile.
- * PNG-to-PNG saves that keep the Source encoding restore the chunk; other paths substitute the
- * built-in profile the declaration names and reject declarations without one. */
 interface SourceCicp {
   readonly preserve?: Buffer;
-  readonly profile?: 'srgb' | 'p3';
+  readonly substitute?: boolean;
   readonly unsupported?: boolean;
 }
 
+/** A PNG cICP chunk takes precedence over its ICC profile, but libvips reads only the profile.
+ * PNG-to-PNG saves that keep the Source encoding restore the chunk. Other paths replace any
+ * profile beside the full-range sRGB declaration, the only one intake admits, with the
+ * built-in sRGB profile, and reject other declarations. */
 async function sourceCicp(sourceMeta: Metadata): Promise<SourceCicp> {
   if (input.sourceFormat !== 'png') return {};
   const cicp = await readPngCicpFile(input.inputPath, input.sourceByteLength);
   if (input.format === 'png' && !convertGamut) return cicp ? { preserve: cicp } : {};
   if (!cicp) return {};
-  const declared = builtInCicpGamut(cicp);
-  if (!declared) return { unsupported: true };
-  const profiled = sourceMeta.icc ? iccSignals(sourceMeta.icc).gamut : 'srgb';
-  return declared === profiled ? {} : { profile: declared };
+  if (!cicp.equals(srgbCicp)) return { unsupported: true };
+  return sourceMeta.icc ? { substitute: true } : {};
 }
 
-async function builtInProfile(gamut: 'srgb' | 'p3') {
+async function builtInSrgbProfile() {
   const tagged = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } })
-    .withIccProfile(gamut)
+    .withIccProfile('srgb')
     .png()
     .toBuffer();
   const { icc } = await sharp(tagged).metadata();
@@ -401,11 +394,11 @@ async function builtInProfile(gamut: 'srgb' | 'p3') {
   return icc;
 }
 
-/** Rewrites the staged Source in place with the profile its cICP primaries declare. */
-async function substituteProfile(gamut: 'srgb' | 'p3') {
+/** Rewrites the staged Source in place with the sRGB profile its cICP declares. */
+async function substituteSrgbProfile() {
   await pipeline(
     createReadStream(input.inputPath),
-    replacePngIccTransform(await builtInProfile(gamut)),
+    replacePngIccTransform(await builtInSrgbProfile()),
     createWriteStream(input.stagePath, { flags: 'wx' })
   );
   await rename(input.stagePath, input.inputPath);
@@ -432,8 +425,8 @@ try {
     await removeStaged();
     process.exit(3);
   }
-  if (cicp.profile) {
-    await substituteProfile(cicp.profile);
+  if (cicp.substitute) {
+    await substituteSrgbProfile();
     sourceMeta = await readMeta();
   }
   const encoded = await encodeBounded(sourceMeta, cicp.preserve);

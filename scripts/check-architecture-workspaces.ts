@@ -3,20 +3,50 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	parseArchitectureConfig,
+	readPackageScripts,
+} from "./lib/architecture-config.ts";
+import {
 	checkSharedPackageImport,
 	files,
 	importPaths,
 	type SharedPackageSpec,
 } from "./lib/architecture-exports.ts";
-import {
-	parseArchitectureConfig,
-	readPackageScripts,
-} from "./lib/architecture-config.ts";
+import { workspacePackages } from "./lib/architecture-packages.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const apps = path.join(repo, "apps");
 const errors: string[] = [];
 let checked = 0;
+
+// An application that delegates its capabilities to a checked package has no
+// src/capabilities of its own, so its dependencies identify it as a backend.
+const capabilityPackageNames = new Set(
+	[...workspacePackages(repo)]
+		.filter(([, pkg]) =>
+			fs.existsSync(path.join(pkg.directory, "quality.config.json")),
+		)
+		.map(([name]) => name),
+);
+
+function dependsOnCapabilityPackage(packageFile: string) {
+	try {
+		const manifest: unknown = JSON.parse(fs.readFileSync(packageFile, "utf8"));
+		const dependencies =
+			typeof manifest === "object" &&
+			manifest !== null &&
+			"dependencies" in manifest
+				? manifest.dependencies
+				: undefined;
+		return (
+			typeof dependencies === "object" &&
+			dependencies !== null &&
+			Object.keys(dependencies).some((name) => capabilityPackageNames.has(name))
+		);
+	} catch {
+		return false;
+	}
+}
 
 if (fs.existsSync(apps)) {
 	for (const entry of fs.readdirSync(apps, { withFileTypes: true })) {
@@ -39,7 +69,8 @@ if (fs.existsSync(apps)) {
 			!hasDockerfile &&
 			!hasCapabilities &&
 			!hasQualityConfig &&
-			!hasLintArchitectureScript
+			!hasLintArchitectureScript &&
+			!(fs.existsSync(packageFile) && dependsOnCapabilityPackage(packageFile))
 		) {
 			continue;
 		}

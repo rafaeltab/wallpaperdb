@@ -3,9 +3,10 @@ import type { ProcessingPlan } from './processing-plan.js';
 import type { ReuseQualityGate } from './policy.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
 
-/** Encoding profiles whose stored outputs this service can reuse. `sdr-hq-1` encodes JPEG at
- * quality 100 with 4:4:4 sampling, PNG losslessly at compression level 9 and WebP losslessly. */
-export const materializationProfiles: ReadonlySet<string> = new Set(['sdr-hq-1']);
+/** The stored encoding profile; see `encodeSdrHq1` in the native adapter. */
+export const sdrHq1Profile = 'sdr-hq-1';
+/** Encoding profiles whose stored outputs this service can reuse. */
+export const materializationProfiles: ReadonlySet<string> = new Set([sdrHq1Profile]);
 
 export type ReuseGeometry = 'same-size' | 'downscale';
 type ReusableFormat = 'jpg' | 'png' | 'webp';
@@ -306,7 +307,7 @@ const measured: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
 ];
 
 export const reuseEvidence: readonly ReuseEvidence[] = measured.map((item) => ({
-  profileRevision: 'sdr-hq-1',
+  profileRevision: sdrHq1Profile,
   ...item,
 }));
 
@@ -396,8 +397,6 @@ export function storedInputPlan(
   return { ...plan, input: stored, gamutOperation: 'keep', alphaOperation: { kind: 'keep' } };
 }
 
-/** An upright full-frame stored input at least as large as a full-frame target, within the
- * measured evidence scope. */
 function reusableInput(stored: MaterializedRendition, plan: ProcessingPlan) {
   const { facts } = stored;
   return (

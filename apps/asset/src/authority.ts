@@ -136,7 +136,6 @@ const schema = z
       .transform(resolveRenditionLimits),
     renditionReuse: z
       .object({
-        // Strict default gate for stored-input processing evidence (scripts/measure-reuse.ts).
         lossyMaxPsnrLossDb: z.number().min(0).max(10).optional(),
         lossyMaxP999IncreaseLevels: z.number().int().min(0).max(255).optional(),
         losslessMinPsnrDb: z.number().min(20).max(100).optional(),

@@ -76,7 +76,7 @@ function decodedInput(job: RenditionProcessingJob) {
   const facts = job.input?.facts ?? job.sourceFacts;
   return {
     sourceFormat: sourceFormats[facts.mimeType],
-    sourceFrames: (job.input?.facts ?? job.sourceFacts).animation?.frames ?? 1,
+    sourceFrames: facts.animation?.frames ?? 1,
     sourceByteLength: facts.byteLength,
     sourceDigest: facts.digest,
     sourcePixels: facts.width * facts.height,

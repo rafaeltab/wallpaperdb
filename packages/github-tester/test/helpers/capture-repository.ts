@@ -60,14 +60,14 @@ function openPullRequests(tester: GitHubDsl, issues: Record<keyof typeof capture
     mentionedIssues: [issues.issue],
   });
   tester.updatePullRequest(draft, { baseRefName: 'capture/base-b' });
-  tester.forcePushPullRequestBase(draft, '0deb0b34ee553c269bd6b114bf66fe8cf1777a72');
+  tester.forceMoveBranch('capture/base-b', '0deb0b34ee553c269bd6b114bf66fe8cf1777a72');
   const closed = tester.createPullRequest({
     headRefName: 'capture/closed',
     baseRefName: 'capture/doomed',
     title: 'Capture: pull request closed when its base was deleted',
     body: 'Loses its base.',
   });
-  tester.deletePullRequestBase(closed);
+  tester.deleteBranch('capture/doomed');
   const merged = tester.createPullRequest({
     headRefName: 'capture/merged',
     title: 'Capture: merged pull request',

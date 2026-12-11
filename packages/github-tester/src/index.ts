@@ -6,6 +6,7 @@ export type {
   HttpEndpoint,
   IssueChanges,
   LabelSettings,
+  NewCommit,
   NewIssue,
   NewPullRequest,
   NewReview,

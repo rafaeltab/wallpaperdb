@@ -4,13 +4,9 @@ import type { RepositoryChanges } from './contract.js';
 
 export interface RepositoryState {
   read(): Repository;
-  defaultBranch(): string;
   update(changes: RepositoryChanges): void;
   setDefaultBranch(branch: { readonly name: string; readonly tip: string }): void;
 }
-
-const initialTip = '0000000000000000000000000000000000000001';
-const initialBranch = 'main';
 
 type Described = Omit<Repository, 'defaultBranchRef'>;
 
@@ -108,11 +104,9 @@ export function createRepositoryState(
   branches: BranchState
 ): RepositoryState {
   let repository = initialRepository(owner, name, createdAt);
-  let defaultBranch = initialBranch;
-  branches.set(initialBranch, initialTip);
   return {
-    read: () => structuredClone({ ...repository, defaultBranchRef: branches.ref(defaultBranch) }),
-    defaultBranch: () => defaultBranch,
+    read: () =>
+      structuredClone({ ...repository, defaultBranchRef: branches.ref(branches.defaultBranch()) }),
     update(changes) {
       const next = { ...repository, ...structuredClone(changes) };
       repository = {
@@ -121,9 +115,6 @@ export function createRepositoryState(
         viewerCanAdminister: next.viewerPermission === 'ADMIN',
       };
     },
-    setDefaultBranch({ name: branch, tip }) {
-      branches.set(branch, tip);
-      defaultBranch = branch;
-    },
+    setDefaultBranch: ({ name: branch, tip }) => branches.setDefault(branch, tip),
   };
 }

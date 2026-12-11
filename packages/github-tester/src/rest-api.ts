@@ -1,5 +1,6 @@
 import type { Repository, RestIssue } from '@wallpaperdb/github-sdk';
 import type { GitHubSimulation, OperationName } from './contract.js';
+import { servedComparison } from './commit-reads.js';
 import { restBlockedBy, restRepositoryUrl, restUser } from './rest-issues.js';
 
 export interface RestAnswer {
@@ -26,6 +27,17 @@ const largestPageSize = 100;
 /** GitHub addresses a repository by name, and by number in the pages it announces. */
 const blockedByPath =
   /^\/(?:repos\/([^/]+)\/([^/]+)|repositories\/(\d+))\/issues\/(\d+)\/dependencies\/blocked_by$/;
+
+/** `null` for text that is not a valid URL encoding. */
+function decoded(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+}
+
+const comparePath = /^\/repos\/([^/]+)\/([^/]+)\/compare\/([^/]+)$/;
 
 /** Where the REST API serves each part of a repository, as the repository object names them. */
 const repositoryLinks = {
@@ -67,16 +79,18 @@ const repositoryLinks = {
   trees_url: '/git/trees{/sha}',
 };
 
-/** What GitHub answers for a repository or an issue it does not have. */
-const notFound: RestAnswer = {
+/** What GitHub answers for something it does not have, documented at `documentation`. */
+const notFoundAt = (documentation: string): RestAnswer => ({
   status: 404,
-  body: {
-    message: 'Not Found',
-    documentation_url:
-      'https://docs.github.com/rest/issues/issue-dependencies#list-dependencies-an-issue-is-blocked-by',
-    status: '404',
-  },
-};
+  body: { message: 'Not Found', documentation_url: documentation, status: '404' },
+});
+
+const notFound = notFoundAt(
+  'https://docs.github.com/rest/issues/issue-dependencies#list-dependencies-an-issue-is-blocked-by'
+);
+const commitNotFound = notFoundAt(
+  'https://docs.github.com/rest/commits/commits#compare-two-commits'
+);
 
 /** Each permission includes the ones before it. */
 const permissions = ['READ', 'TRIAGE', 'WRITE', 'MAINTAIN', 'ADMIN'];
@@ -248,18 +262,40 @@ export function createRestApi(simulation: GitHubSimulation): RestApi {
     };
   }
 
+  function addressed(owner: string, name: string): boolean {
+    return `${owner}/${name}`.toLowerCase() === simulation.repository().nameWithOwner.toLowerCase();
+  }
+
+  function compared(owner: string, name: string, range: string): RestAnswer {
+    const [base, head, ...others] = (decoded(range) ?? '').split('...');
+    const comparison =
+      addressed(owner, name) && head !== undefined && others.length === 0
+        ? simulation.comparison(base, head)
+        : null;
+    return comparison ? { body: servedComparison(comparison) } : commitNotFound;
+  }
+
+  function comparison(method: string, url: URL): RestRequest | null {
+    const [, owner, name, range] = comparePath.exec(url.pathname) ?? [];
+    if (method !== 'GET' || range === undefined) return null;
+    return { operation: 'compareCommits', answer: () => compared(owner, name, range) };
+  }
+
   return {
     read(method, url) {
+      const compare = comparison(method, url);
+      if (compare) return compare;
       const [, owner, name, id, number] = blockedByPath.exec(url.pathname) ?? [];
       if (method !== 'GET' || number === undefined) return null;
-      const { databaseId, nameWithOwner } = simulation.repository();
-      const addressed =
-        id === undefined
-          ? `${owner}/${name}`.toLowerCase() === nameWithOwner.toLowerCase()
-          : Number(id) === databaseId;
       return {
         operation: 'readIssueBlockedBy',
-        answer: () => (addressed ? blockedBy(Number(number), url) : notFound),
+        answer() {
+          const known =
+            id === undefined
+              ? addressed(owner, name)
+              : Number(id) === simulation.repository().databaseId;
+          return known ? blockedBy(Number(number), url) : notFound;
+        },
       };
     },
   };

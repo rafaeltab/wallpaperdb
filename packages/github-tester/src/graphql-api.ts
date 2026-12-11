@@ -8,7 +8,7 @@ import {
   parse,
   validate,
 } from 'graphql';
-import type { GraphqlErrorDetail, Issue, PullRequest } from '@wallpaperdb/github-sdk';
+import type { BranchRef, GraphqlErrorDetail, Issue, PullRequest } from '@wallpaperdb/github-sdk';
 import type { Admission, GitHubSimulation, OperationName } from './contract.js';
 import { schema } from './graphql-schema.js';
 import {
@@ -52,6 +52,7 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadPullRequests', 'readPullRequests'],
   ['ListPullRequests', 'listPullRequests'],
   ['ReadIssuesAndPullRequests', 'readIssuesAndPullRequests'],
+  ['ReadBranchRef', 'readBranchRef'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -172,6 +173,21 @@ function pullRequestNode(pullRequest: PullRequest) {
   };
 }
 
+/** A branch ref with the parents of its commit served as a connection. */
+function refNode(ref: BranchRef) {
+  const { target } = ref;
+  return {
+    ...ref,
+    target: target && {
+      ...target,
+      parents: ({ first }: Page) => connection(target.parents, first),
+    },
+  };
+}
+
+/** GitHub names a branch `refs/heads/` followed by its name. */
+const branchPrefix = 'refs/heads/';
+
 export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
   const { owner, repository } = simulation.target;
   const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
@@ -210,11 +226,19 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     return { ...page, nodes: page.nodes.map(pullRequestNode) };
   }
 
+  function ref({ qualifiedName }: { qualifiedName: string }) {
+    if (!qualifiedName.startsWith(branchPrefix)) {
+      throw simulation.unsupported(`the ref ${qualifiedName}, which is not a branch`);
+    }
+    const found = simulation.branchRef(qualifiedName.slice(branchPrefix.length));
+    return found && refNode(found);
+  }
+
   function resolvers(admission: Admission) {
     return {
       repository(target: { owner: string; name: string }) {
         if (same(target.owner, owner) && same(target.name, repository)) {
-          return { ...simulation.repository(), issue, issues, pullRequest, pullRequests };
+          return { ...simulation.repository(), issue, issues, pullRequest, pullRequests, ref };
         }
         throw notFound(
           `Could not resolve to a Repository with the name '${target.owner}/${target.name}'.`

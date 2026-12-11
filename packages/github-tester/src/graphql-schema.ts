@@ -7,6 +7,7 @@ export const schema = buildSchema(`
   scalar DateTime
   scalar GitObjectID
   scalar GitSSHRemote
+  scalar GitTimestamp
   scalar HTML
   scalar URI
 
@@ -16,6 +17,11 @@ export const schema = buildSchema(`
   enum CopilotCodeReviewEffort { LITE BALANCED MAX ADAPTIVE }
   enum CommentCannotUpdateReason {
     ARCHIVED INSUFFICIENT_ACCESS LOCKED LOGIN_REQUIRED MAINTENANCE VERIFIED_EMAIL_REQUIRED DENIED
+  }
+  enum GitSignatureState {
+    VALID INVALID MALFORMED_SIG UNKNOWN_KEY BAD_EMAIL UNVERIFIED_EMAIL NO_USER UNKNOWN_SIG_TYPE
+    UNSIGNED GPGVERIFY_UNAVAILABLE GPGVERIFY_ERROR NOT_SIGNING_KEY EXPIRED_KEY OCSP_PENDING
+    OCSP_ERROR BAD_CERT OCSP_REVOKED
   }
   enum IssueCreationPolicy { ALL COLLABORATORS_ONLY }
   enum IssueOrderField { CREATED_AT }
@@ -98,10 +104,68 @@ export const schema = buildSchema(`
 
   type Commit implements GitObject {
     abbreviatedOid: String!
+    additions: Int!
+    author: GitActor
+    authoredByCommitter: Boolean!
+    authoredDate: DateTime!
+    changedFilesIfAvailable: Int
     commitResourcePath: URI!
     commitUrl: URI!
+    committedDate: DateTime!
+    committedViaWeb: Boolean!
+    committer: GitActor
+    deletions: Int!
     id: ID!
+    message: String!
+    messageBody: String!
+    messageBodyHTML: HTML!
+    messageHeadline: String!
+    messageHeadlineHTML: HTML!
     oid: GitObjectID!
+    parents(first: Int): CommitConnection!
+    resourcePath: URI!
+    signature: GitSignature
+    treeResourcePath: URI!
+    treeUrl: URI!
+    url: URI!
+    viewerCanSubscribe: Boolean!
+    viewerSubscription: SubscriptionState
+  }
+
+  type CommitConnection {
+    nodes: [Commit]
+    pageInfo: PageInfo!
+    totalCount: Int!
+  }
+
+  type GitActor {
+    avatarUrl: URI!
+    date: GitTimestamp
+    email: String
+    name: String
+    user: User
+  }
+
+  interface GitSignature {
+    email: String!
+    isValid: Boolean!
+    payload: String!
+    signature: String!
+    signer: User
+    state: GitSignatureState!
+    verifiedAt: DateTime
+    wasSignedByGitHub: Boolean!
+  }
+
+  type GpgSignature implements GitSignature {
+    email: String!
+    isValid: Boolean!
+    payload: String!
+    signature: String!
+    signer: User
+    state: GitSignatureState!
+    verifiedAt: DateTime
+    wasSignedByGitHub: Boolean!
   }
 
   type Ref {
@@ -637,6 +701,7 @@ export const schema = buildSchema(`
     ): PullRequestConnection!
     pushedAt: DateTime
     rebaseMergeAllowed: Boolean!
+    ref(qualifiedName: String!): Ref
     resourcePath: URI!
     securityPolicyUrl: URI
     shortDescriptionHTML: HTML!

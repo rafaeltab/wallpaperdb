@@ -5,9 +5,23 @@ export type CapturedCall = (github: GitHub) => Promise<GitHubResult<unknown>>;
 
 /**
  * What the capture repository holds for the capture to read, by issue number. The issue has two
- * labels, an assignee, a parent and two blocked-by dependencies, one closed and one open.
+ * labels, an assignee, a parent and two blocked-by dependencies, one closed and one open. It is
+ * referred to by the issue the merged pull request closed and by two pull requests.
  */
-export const capturedIssues = { parent: 1, closedBlocker: 2, openBlocker: 3, issue: 4 } as const;
+export const capturedIssues = {
+  parent: 1,
+  closedBlocker: 2,
+  openBlocker: 3,
+  issue: 4,
+  closedByMerge: 5,
+} as const;
+
+/**
+ * The pull requests the capture repository holds, by number. The open one closes the issue and has
+ * a label and a review. The draft one refers to the issue, changed its base, and had that base
+ * force-pushed. The closed one lost its base branch. The merged one closed an issue.
+ */
+export const capturedPullRequests = { open: 6, draft: 7, closed: 8, merged: 9 } as const;
 
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
@@ -25,4 +39,19 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
   // Pages smaller than the lists, so that the capture holds how GitHub continues one.
   listIssues: (github) => github.listIssues({ pageSize: 2 }),
   readIssueBlockedBy: (github) => github.readIssueBlockedBy(capturedIssues.issue, { pageSize: 1 }),
+  readPullRequest: (github) => github.readPullRequest(capturedPullRequests.draft),
+  readPullRequests: (github) =>
+    github.readPullRequests([
+      capturedPullRequests.open,
+      capturedPullRequests.closed,
+      capturedPullRequests.merged,
+      missingIssue,
+    ]),
+  listPullRequests: (github) =>
+    github.listPullRequests({ base: 'main', states: ['OPEN', 'MERGED'], pageSize: 1 }),
+  readIssuesAndPullRequests: (github) =>
+    github.readIssuesAndPullRequests({
+      issues: [capturedIssues.issue, capturedPullRequests.open],
+      pullRequests: [capturedPullRequests.open, capturedIssues.issue],
+    }),
 };

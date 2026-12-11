@@ -31,16 +31,16 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4678",
-          "x-ratelimit-reset": "1796993726",
+          "x-ratelimit-remaining": "4892",
+          "x-ratelimit-reset": "1797011865",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "322"
+          "x-ratelimit-used": "108"
         },
         "body": {
           "data": {
             "repository": {
               "issues": {
-                "totalCount": 4,
+                "totalCount": 5,
                 "nodes": [
                   {
                     "activeLockReason": null,
@@ -280,16 +280,16 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4630",
-          "x-ratelimit-reset": "1796994628",
+          "x-ratelimit-remaining": "4965",
+          "x-ratelimit-reset": "1797012727",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "370"
+          "x-ratelimit-used": "35"
         },
         "body": {
           "data": {
             "repository": {
               "issues": {
-                "totalCount": 4,
+                "totalCount": 5,
                 "nodes": [
                   {
                     "activeLockReason": null,
@@ -468,7 +468,16 @@
                     "closed": false,
                     "closedAt": null,
                     "closedByPullRequestsReferences": {
-                      "nodes": [],
+                      "nodes": [
+                        {
+                          "__typename": "PullRequest",
+                          "id": "PR_kwDOWPN16c8AAAABWHcf0A",
+                          "number": 6,
+                          "state": "OPEN",
+                          "title": "Capture: open pull request that closes an issue",
+                          "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6"
+                        }
+                      ],
                       "pageInfo": {
                         "hasNextPage": false
                       }
@@ -535,7 +544,86 @@
                     "state": "OPEN",
                     "stateReason": null,
                     "timelineItems": {
-                      "nodes": [],
+                      "nodes": [
+                        {
+                          "__typename": "CrossReferencedEvent",
+                          "actor": {
+                            "__typename": "User",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                            "login": "zero-two-rafaeltab",
+                            "resourcePath": "/zero-two-rafaeltab",
+                            "url": "https://github.com/zero-two-rafaeltab",
+                            "id": "U_kgDOEUufmA"
+                          },
+                          "createdAt": "2026-12-11T16:49:09Z",
+                          "id": "CRE_kwDOWPN16c8AAAAG2BSizA",
+                          "isCrossRepository": false,
+                          "referencedAt": "2026-12-11T16:49:08Z",
+                          "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4#ref-issue-6949537903",
+                          "source": {
+                            "__typename": "Issue",
+                            "id": "I_kwDOWPN16c8AAAABnjmIbw",
+                            "issueState": "CLOSED",
+                            "number": 5,
+                            "title": "Capture: issue a merged pull request closes",
+                            "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5"
+                          },
+                          "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4#ref-issue-6949537903",
+                          "willCloseTarget": false
+                        },
+                        {
+                          "__typename": "CrossReferencedEvent",
+                          "actor": {
+                            "__typename": "User",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                            "login": "zero-two-rafaeltab",
+                            "resourcePath": "/zero-two-rafaeltab",
+                            "url": "https://github.com/zero-two-rafaeltab",
+                            "id": "U_kgDOEUufmA"
+                          },
+                          "createdAt": "2026-12-11T16:49:11Z",
+                          "id": "CRE_kwDOWPN16c8AAAAG2BS-sg",
+                          "isCrossRepository": false,
+                          "referencedAt": "2026-12-11T16:49:10Z",
+                          "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4#ref-pullrequest-6949538476",
+                          "source": {
+                            "__typename": "PullRequest",
+                            "id": "PR_kwDOWPN16c8AAAABWHcf0A",
+                            "number": 6,
+                            "pullRequestState": "OPEN",
+                            "title": "Capture: open pull request that closes an issue",
+                            "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6"
+                          },
+                          "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4#ref-pullrequest-6949538476",
+                          "willCloseTarget": true
+                        },
+                        {
+                          "__typename": "CrossReferencedEvent",
+                          "actor": {
+                            "__typename": "User",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                            "login": "zero-two-rafaeltab",
+                            "resourcePath": "/zero-two-rafaeltab",
+                            "url": "https://github.com/zero-two-rafaeltab",
+                            "id": "U_kgDOEUufmA"
+                          },
+                          "createdAt": "2026-12-11T16:49:14Z",
+                          "id": "CRE_kwDOWPN16c8AAAAG2BTmjQ",
+                          "isCrossRepository": false,
+                          "referencedAt": "2026-12-11T16:49:13Z",
+                          "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4#ref-pullrequest-6949539276",
+                          "source": {
+                            "__typename": "PullRequest",
+                            "id": "PR_kwDOWPN16c8AAAABWHcidA",
+                            "number": 7,
+                            "pullRequestState": "OPEN",
+                            "title": "Capture: draft pull request whose base changed",
+                            "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/7"
+                          },
+                          "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4#ref-pullrequest-6949539276",
+                          "willCloseTarget": false
+                        }
+                      ],
                       "pageInfo": {
                         "hasNextPage": false
                       }
@@ -543,7 +631,7 @@
                     "title": "Capture: issue with labels, an assignee, a parent and blockers",
                     "titleHTML": "Capture: issue with labels, an assignee, a parent and blockers",
                     "trackedIssuesCount": 0,
-                    "updatedAt": "2026-12-11T12:03:36Z",
+                    "updatedAt": "2026-12-11T16:49:12Z",
                     "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4",
                     "viewerCanAssign": true,
                     "viewerCanClose": true,
@@ -566,8 +654,196 @@
                   }
                 ],
                 "pageInfo": {
-                  "hasNextPage": false,
+                  "hasNextPage": true,
                   "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0xMVQxMjowMzozNVrPAAAAAZ3mEUA="
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ListIssues($owner: String!, $name: String!, $first: Int!, $after: String, $states: [IssueState!]) {\n  repository(owner: $owner, name: $name) {\n    issues(first: $first, after: $after, states: $states, orderBy: { field: CREATED_AT, direction: ASC }) {\n      totalCount\n      nodes {\n        ...IssueFields\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment PullRequestReferenceFields on PullRequest {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment IssueFields on Issue {\n  activeLockReason\n  assignees(first: 100) {\n    nodes {\n      __typename\n      avatarUrl\n      id\n      login\n      name\n      resourcePath\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  blockedBy(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  body\n  bodyHTML\n  bodyResourcePath\n  bodyText\n  bodyUrl\n  closed\n  closedAt\n  closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {\n    nodes {\n      ...PullRequestReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  comments {\n    totalCount\n  }\n  createdAt\n  createdViaEmail\n  databaseId\n  fullDatabaseId\n  id\n  includesCreatedEdit\n  isPinned\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  number\n  parent {\n    ...IssueReferenceFields\n  }\n  projectItems(first: 100) {\n    nodes {\n      createdAt\n      fullDatabaseId\n      id\n      isArchived\n      project {\n        closed\n        id\n        number\n        owner {\n          __typename\n          id\n          ... on Organization {\n            login\n          }\n          ... on User {\n            login\n          }\n        }\n        title\n        url\n      }\n      type\n      updatedAt\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  publishedAt\n  resourcePath\n  state\n  stateReason\n  timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {\n    nodes {\n      __typename\n      ... on CrossReferencedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        id\n        isCrossRepository\n        referencedAt\n        resourcePath\n        source {\n          __typename\n          ... on Issue {\n            id\n            issueState: state\n            number\n            title\n            url\n          }\n          ... on PullRequest {\n            id\n            number\n            pullRequestState: state\n            title\n            url\n          }\n        }\n        url\n        willCloseTarget\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  trackedIssuesCount\n  updatedAt\n  url\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDelete\n  viewerCanLabel\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSetFields\n  viewerCanSetMilestone\n  viewerCanSetStatus\n  viewerCanSubscribe\n  viewerCanType\n  viewerCanUpdate\n  viewerCanUpdateMetadata\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerSubscription\n  viewerThreadSubscriptionFormAction\n  viewerThreadSubscriptionStatus\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "name": "wallpaperdb-github-sdk-captures",
+            "first": 2,
+            "after": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0xMVQxMjowMzozNVrPAAAAAZ3mEUA=",
+            "states": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4891",
+          "x-ratelimit-reset": "1797011865",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "109"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "issues": {
+                "totalCount": 5,
+                "nodes": [
+                  {
+                    "activeLockReason": null,
+                    "assignees": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                      "login": "zero-two-rafaeltab",
+                      "resourcePath": "/zero-two-rafaeltab",
+                      "url": "https://github.com/zero-two-rafaeltab",
+                      "id": "U_kgDOEUufmA"
+                    },
+                    "authorAssociation": "OWNER",
+                    "blockedBy": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "body": "Mentions #4.",
+                    "bodyHTML": "<p dir=\"auto\">Mentions <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"6944067904\" data-permission-text=\"Title is private\" data-url=\"https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4\" data-hovercard-type=\"issue\" data-hovercard-url=\"/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4/hovercard\" href=\"https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4\">#4</a>.</p>",
+                    "bodyResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5#issue-6949537903",
+                    "bodyText": "Mentions #4.",
+                    "bodyUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5#issue-6949537903",
+                    "closed": true,
+                    "closedAt": "2026-12-11T16:49:32Z",
+                    "closedByPullRequestsReferences": {
+                      "nodes": [
+                        {
+                          "__typename": "PullRequest",
+                          "id": "PR_kwDOWPN16c8AAAABWHcmaw",
+                          "number": 9,
+                          "state": "MERGED",
+                          "title": "Capture: merged pull request",
+                          "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9"
+                        }
+                      ],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    },
+                    "createdAt": "2026-12-11T16:49:08Z",
+                    "createdViaEmail": false,
+                    "databaseId": 6949537903,
+                    "fullDatabaseId": "6949537903",
+                    "id": "I_kwDOWPN16c8AAAABnjmIbw",
+                    "includesCreatedEdit": false,
+                    "isPinned": false,
+                    "isReadByViewer": true,
+                    "labels": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "lastEditedAt": null,
+                    "locked": false,
+                    "number": 5,
+                    "parent": null,
+                    "projectItems": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "publishedAt": "2026-12-11T16:49:08Z",
+                    "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5",
+                    "state": "CLOSED",
+                    "stateReason": "COMPLETED",
+                    "timelineItems": {
+                      "nodes": [
+                        {
+                          "__typename": "CrossReferencedEvent",
+                          "actor": {
+                            "__typename": "User",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                            "login": "zero-two-rafaeltab",
+                            "resourcePath": "/zero-two-rafaeltab",
+                            "url": "https://github.com/zero-two-rafaeltab",
+                            "id": "U_kgDOEUufmA"
+                          },
+                          "createdAt": "2026-12-11T16:49:18Z",
+                          "id": "CRE_kwDOWPN16c8AAAAG2BUbXA",
+                          "isCrossRepository": false,
+                          "referencedAt": "2026-12-11T16:49:16Z",
+                          "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5#ref-pullrequest-6949540489",
+                          "source": {
+                            "__typename": "PullRequest",
+                            "id": "PR_kwDOWPN16c8AAAABWHcmaw",
+                            "number": 9,
+                            "pullRequestState": "MERGED",
+                            "title": "Capture: merged pull request",
+                            "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9"
+                          },
+                          "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5#ref-pullrequest-6949540489",
+                          "willCloseTarget": false
+                        }
+                      ],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "title": "Capture: issue a merged pull request closes",
+                    "titleHTML": "Capture: issue a merged pull request closes",
+                    "trackedIssuesCount": 0,
+                    "updatedAt": "2026-12-11T16:49:32Z",
+                    "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5",
+                    "viewerCanAssign": true,
+                    "viewerCanClose": true,
+                    "viewerCanDelete": true,
+                    "viewerCanLabel": true,
+                    "viewerCanReact": true,
+                    "viewerCanReopen": true,
+                    "viewerCanSetFields": true,
+                    "viewerCanSetMilestone": true,
+                    "viewerCanSetStatus": true,
+                    "viewerCanSubscribe": true,
+                    "viewerCanType": true,
+                    "viewerCanUpdate": true,
+                    "viewerCanUpdateMetadata": true,
+                    "viewerCannotUpdateReasons": [],
+                    "viewerDidAuthor": true,
+                    "viewerSubscription": "SUBSCRIBED",
+                    "viewerThreadSubscriptionFormAction": "UNSUBSCRIBE",
+                    "viewerThreadSubscriptionStatus": "SUBSCRIBED_TO_THREAD"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0xMVQxNjo0OTowOFrPAAAAAZ45iG8="
                 }
               }
             },

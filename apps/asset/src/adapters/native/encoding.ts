@@ -661,7 +661,7 @@ export function stripPngMetadataTransform(preserveCicp?: Buffer): Transform {
  * chunk, including orientation metadata. */
 export function replacePngIccTransform(profile: Buffer): Transform {
   return pngFilterTransform({
-    iccp: Buffer.concat([Buffer.from('cicp\0\0', 'latin1'), deflateSync(profile)]),
+    iccp: Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(profile)]),
   });
 }
 

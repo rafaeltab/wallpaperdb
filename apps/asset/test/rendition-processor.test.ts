@@ -1314,14 +1314,7 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         .png()
         .toBuffer();
       const sixteen = await sharp(tagged).keepIccProfile().toColourspace('rgb16').png().toBuffer();
-      const stored = await sharp(sixteen)
-        .keepIccProfile()
-        .toColourspace('rgb16')
-        .raw({ depth: 'ushort' })
-        .toBuffer();
-      const expected = [...new Uint16Array(stored.buffer, stored.byteOffset, 3)].map((value) =>
-        Math.round(value / 257)
-      );
+      const expected = [149, 32, 10];
       for (const format of ['webp', 'jpg', 'avif', 'gif', 'png'] as const) {
         const narrowed = await convert(
           runtime,
@@ -1343,6 +1336,61 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
       expect(padded.facts).toMatchObject({ depth: { kind: 'single', bits: 8 } });
       expectNear((await encodedPixel(padded.bytes, 2, 16)).slice(0, 3), [255, 0, 0], 2);
       expectNear((await encodedPixel(padded.bytes, 32, 16)).slice(0, 3), expected, 3);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('rounds 16-bit samples to 8 bits, keeps grey Sources grey and turns them upright once', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const filled = (values: readonly number[]) =>
+        Uint16Array.from(Array.from({ length: 16 * 8 }, () => values).flat());
+      const rgb16 = await sharp(wrapTiff16(16, 8, 3, filled([1000, 30000, 32896])))
+        .toColourspace('rgb16')
+        .png()
+        .toBuffer();
+      const rounded = await convert(
+        runtime,
+        await makeJob('round-16', rgb16, 'png', 16, 8, conversion('png'))
+      );
+      expect(await encodedPixel(rounded.bytes, 8, 4)).toEqual([4, 117, 128]);
+
+      const grey16 = await sharp(wrapTiff16(16, 8, 1, filled([30000])))
+        .toColourspace('grey16')
+        .png()
+        .toBuffer();
+      const grey = await convert(
+        runtime,
+        await makeJob('grey-16', grey16, 'png', 16, 8, conversion('png'))
+      );
+      expect(await sharp(grey.bytes).metadata()).toMatchObject({ space: 'b-w', channels: 1 });
+      expect((await encodedPixel(grey.bytes, 8, 4))[0]).toBe(117);
+
+      // The left half becomes the top half once orientation 6 turns the image upright.
+      const halves = new Uint16Array(32 * 16 * 3);
+      for (let i = 0; i < 32 * 16; i++)
+        halves.set(i % 32 < 16 ? [38400, 8224, 2570] : [2570, 8224, 38400], i * 3);
+      // withMetadata would color-manage the 16-bit samples, so orientation goes in by hand.
+      const orientation6 = Buffer.from(
+        '4d4d002a000000080001011200030000000100060000000000000000',
+        'hex'
+      );
+      const rotated16 = addPngChunk(
+        await sharp(wrapTiff16(32, 16, 3, halves))
+          .toColourspace('rgb16')
+          .png()
+          .toBuffer(),
+        'eXIf',
+        orientation6
+      );
+      expect(await sharp(rotated16).metadata()).toMatchObject({ depth: 'ushort', orientation: 6 });
+      const upright = await convert(
+        runtime,
+        await makeJob('rotated-16', rotated16, 'png', 8, 16, conversion('png'))
+      );
+      expect(upright.facts).toMatchObject({ width: 8, height: 16, orientation: 1 });
+      expectNear(await encodedPixel(upright.bytes, 6, 2), [149, 32, 10], 3);
     } finally {
       await runtime.dispose();
     }

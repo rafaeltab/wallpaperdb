@@ -1304,8 +1304,9 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
   it('narrows a profiled 16-bit PNG to 8 bits without shifting its samples', async () => {
     const { runtime } = await createRuntime();
     try {
+      const expected = [149, 32, 10];
       const tagged = await sharp(
-        Buffer.from(Array.from({ length: 64 * 32 }, () => [149, 32, 10]).flat()),
+        Buffer.from(Array.from({ length: 64 * 32 }, () => expected).flat()),
         {
           raw: { width: 64, height: 32, channels: 3 },
         }
@@ -1314,7 +1315,6 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         .png()
         .toBuffer();
       const sixteen = await sharp(tagged).keepIccProfile().toColourspace('rgb16').png().toBuffer();
-      const expected = [149, 32, 10];
       for (const format of ['webp', 'jpg', 'avif', 'gif', 'png'] as const) {
         const narrowed = await convert(
           runtime,
@@ -1341,11 +1341,17 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     }
   }, 30000);
 
-  it('rounds 16-bit samples to 8 bits, keeps grey Sources grey and turns them upright once', async () => {
+  const filled = (values: readonly number[], pixels = 16 * 8) =>
+    Uint16Array.from(Array.from({ length: pixels }, () => values).flat());
+  const grey16Png = (values: readonly number[]) =>
+    sharp(wrapTiff16(16, 8, values.length as 1 | 2, filled(values)))
+      .toColourspace('grey16')
+      .png()
+      .toBuffer();
+
+  it('rounds 16-bit samples to the nearest 8-bit value', async () => {
     const { runtime } = await createRuntime();
     try {
-      const filled = (values: readonly number[]) =>
-        Uint16Array.from(Array.from({ length: 16 * 8 }, () => values).flat());
       const rgb16 = await sharp(wrapTiff16(16, 8, 3, filled([1000, 30000, 32896])))
         .toColourspace('rgb16')
         .png()
@@ -1355,18 +1361,88 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         await makeJob('round-16', rgb16, 'png', 16, 8, conversion('png'))
       );
       expect(await encodedPixel(rounded.bytes, 8, 4)).toEqual([4, 117, 128]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
 
-      const grey16 = await sharp(wrapTiff16(16, 8, 1, filled([30000])))
-        .toColourspace('grey16')
+  it('keeps unprofiled grey Sources grey, with alpha, at 8 and 16 bits', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const grey8 = await sharp({
+        create: { width: 16, height: 8, channels: 3, background: '#757575' },
+      })
+        .toColourspace('b-w')
         .png()
         .toBuffer();
+      for (const format of ['jpg', 'png'] as const) {
+        const kept = await convert(
+          runtime,
+          await makeJob(`grey-8-${format}`, grey8, 'png', 8, 4, conversion(format))
+        );
+        expect(await sharp(kept.bytes).metadata()).toMatchObject({ space: 'b-w', channels: 1 });
+      }
       const grey = await convert(
         runtime,
-        await makeJob('grey-16', grey16, 'png', 16, 8, conversion('png'))
+        await makeJob('grey-16', await grey16Png([30000]), 'png', 16, 8, conversion('png'))
       );
       expect(await sharp(grey.bytes).metadata()).toMatchObject({ space: 'b-w', channels: 1 });
       expect((await encodedPixel(grey.bytes, 8, 4))[0]).toBe(117);
+      const translucent = await convert(
+        runtime,
+        await makeJob('grey-alpha-16', await grey16Png([30000, 40000]), 'png', 16, 8, {
+          ...conversion('png'),
+          alpha: 'fractional',
+        })
+      );
+      expect(await sharp(translucent.bytes).metadata()).toMatchObject({
+        space: 'b-w',
+        channels: 2,
+      });
+      const { data } = await sharp(translucent.bytes).raw().toBuffer({ resolveWithObject: true });
+      expect(data[(4 * 16 + 8) * 4 + 3]).toBe(156);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
 
+  it('keeps the primaries of a grey PNG that carries an RGB profile', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const iccp = Buffer.concat([
+        Buffer.from('icc\0\0', 'latin1'),
+        deflateSync(await builtInProfile('p3')),
+      ]);
+      const grey8 = await sharp({
+        create: { width: 16, height: 8, channels: 3, background: '#757575' },
+      })
+        .toColourspace('b-w')
+        .png()
+        .toBuffer();
+      for (const [name, source, format, bits] of [
+        ['8-png', grey8, 'png', 8],
+        ['8-jpg', grey8, 'jpg', 8],
+        ['16-png8', await grey16Png([30000]), 'png', 8],
+        ['16-png16', await grey16Png([30000]), 'png', 16],
+      ] as const) {
+        const profiled = addPngChunk(source, 'iCCP', iccp);
+        const kept = await convert(
+          runtime,
+          await makeJob(`grey-p3-${name}`, profiled, 'png', 16, 8, {
+            ...conversion(format, { gamut: 'p3' }),
+            depth: { kind: 'single', bits },
+          })
+        );
+        expect(kept.facts).toMatchObject({ gamut: 'p3', depth: { kind: 'single', bits } });
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('turns an oriented 16-bit PNG upright exactly once', async () => {
+    const { runtime } = await createRuntime();
+    try {
       // The left half becomes the top half once orientation 6 turns the image upright.
       const halves = new Uint16Array(32 * 16 * 3);
       for (let i = 0; i < 32 * 16; i++)

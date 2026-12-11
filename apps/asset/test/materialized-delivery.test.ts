@@ -303,10 +303,9 @@ async function storeRendition(
 const storedRows = async () =>
   Number((await pool.query('SELECT count(*) FROM materialized_renditions')).rows[0].count);
 
-it('reuses faithful stored renditions, falls back past unsuitable ones and never stores on-request output', {
-  ...serviceCompositionTests,
-  timeout: 120000,
-}, async () => {
+/** Two identical Assets; only the first holds a real sdr-hq-1 output stored from its Source.
+ * Stored identities are global, so each case names its own. */
+async function storedAndDirectAssets(materializedId: string) {
   const source = await grainy(1280, 720);
   const sourceDigest = sha256(source);
   const reused = await createAsset('wallpaper');
@@ -315,8 +314,7 @@ it('reuses faithful stored renditions, falls back past unsuitable ones and never
   await accept(direct, 'add', '0', source);
   await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
   const capabilitiesBefore = (await app.inject({ url: `/assets/${reused}/capabilities` })).json();
-
-  // A real immutable sdr-hq-1 fixture, generated directly from the Source like #457 will.
+  // Generated directly from the Source like #457 will.
   const storedBytes = await encodeSdrHq1(
     sharp(source).resize(640, 360, { fit: 'fill' }),
     'jpg'
@@ -326,10 +324,31 @@ it('reuses faithful stored renditions, falls back past unsuitable ones and never
     reused,
     reusedSource.sourceId,
     sourceDigest,
-    'c'.repeat(64),
+    materializedId,
     storedBytes,
     facts
   );
+  const reference = await sharp(source).resize(640, 360, { fit: 'fill' }).raw().toBuffer();
+  return {
+    source,
+    sourceDigest,
+    reused,
+    direct,
+    reusedSource,
+    storedBytes,
+    facts,
+    good,
+    reference,
+    capabilitiesBefore,
+  };
+}
+
+it('serves a faithful exact stored output after falling back past unsuitable ones', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const assets = await storedAndDirectAssets('c'.repeat(64));
+  const { source, sourceDigest, reused, direct, reusedSource, storedBytes, facts, good } = assets;
   // Lower identities rank first: one has no bytes, the other's bytes differ from its facts.
   await storeRendition(
     reused,
@@ -355,10 +374,9 @@ it('reuses faithful stored renditions, falls back past unsuitable ones and never
 
   // Capability reads stay independent of stored inventory.
   expect((await app.inject({ url: `/assets/${reused}/capabilities` })).json()).toEqual(
-    capabilitiesBefore
+    assets.capabilitiesBefore
   );
 
-  // The exact stored output, after both unsuitable outputs fall back.
   const exact = await app.inject({ url: `/assets/${reused}?w=640` });
   expect(exact.statusCode).toBe(200);
   expect(exact.rawPayload).toEqual(storedBytes);
@@ -382,10 +400,22 @@ it('reuses faithful stored renditions, falls back past unsuitable ones and never
   expect(notModified.statusCode).toBe(304);
 
   // Faithful against direct Source processing of the matched request on an identical Asset.
-  const reference = await sharp(source).resize(640, 360, { fit: 'fill' }).raw().toBuffer();
   const directJpeg = await app.inject({ url: `/assets/${direct}?w=640` });
   expect(String(directJpeg.headers.etag)).not.toContain(good.materializedId);
-  await expectFaithful(exact.rawPayload, directJpeg.rawPayload, reference);
+  await expectFaithful(exact.rawPayload, directJpeg.rawPayload, assets.reference);
+
+  // On-request output stays transient.
+  expect(await storedRows()).toBe(rows);
+  expect(await readdir(stagingDir)).toEqual([]);
+});
+
+it('processes stored inputs only within the gate and retires them with their Source', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const { reused, direct, reusedSource, storedBytes, good, reference } =
+    await storedAndDirectAssets('e'.repeat(64));
+  const rows = await storedRows();
 
   // A qualified same-size re-encode processes the stored input instead of the Source.
   const webp = await app.inject({ url: `/assets/${reused}?w=640&format=webp` });
@@ -416,7 +446,6 @@ it('reuses faithful stored renditions, falls back past unsuitable ones and never
   expect(String(stale.headers.etag)).not.toContain(good.materializedId);
   expect(stale.rawPayload).not.toEqual(storedBytes);
 
-  // On-request output stays transient.
   expect(await storedRows()).toBe(rows);
   expect(await readdir(stagingDir)).toEqual([]);
 });

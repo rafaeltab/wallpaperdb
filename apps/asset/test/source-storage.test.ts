@@ -910,8 +910,10 @@ materializedBytesContract(drivenAdapterIntegrationTests, async () => {
   return {
     port: await runtime.runPromise(MaterializedBytes),
     close: async () => {
+      // Closed reads and rejected bytes leave no staging behind, before or after shutdown.
+      const staged = await readdir(stagingDir);
       await runtime.dispose();
-      // Verified staging leaves nothing behind after reads, failures or shutdown.
+      expect(staged).toEqual([]);
       expect(await readdir(stagingDir)).toEqual([]);
       await rm(stagingDir, { recursive: true, force: true });
     },

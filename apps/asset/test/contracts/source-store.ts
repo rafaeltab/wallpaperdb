@@ -264,6 +264,7 @@ export function sourceStoreContract(
         await accept('src_stored', '1'.repeat(64));
         expect(await record(rendition, 'asset_unknown')).toBe('unavailable');
         expect(await record({ ...rendition, sourceDigest: '2'.repeat(64) })).toBe('unavailable');
+        expect(await record({ ...rendition, materializedId: 'A'.repeat(64) })).toBe('invalid');
         expect(await record(rendition)).toBe('recorded');
         expect(await record(structuredClone(rendition))).toBe('replayed');
         expect(

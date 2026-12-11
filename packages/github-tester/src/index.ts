@@ -4,6 +4,9 @@ export type {
   GitHubTester,
   GitHubTesterOptions,
   HttpEndpoint,
+  IssueChanges,
+  LabelSettings,
+  NewIssue,
   OperationName,
   ProtocolDriver,
   QuotaSetting,
@@ -13,6 +16,7 @@ export type {
   ScriptedFailure,
   ScriptedGraphqlError,
   SimulatedFailure,
+  UserSettings,
 } from './contract.js';
 export { httpDriver } from './http-driver.js';
 export { type DriverParityOptions, DriverParityError, runThroughEveryDriver } from './parity.js';

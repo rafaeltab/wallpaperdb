@@ -1,6 +1,14 @@
 import { z } from 'zod';
-import type { CallOptions, GitHubFailure, GitHubResult, ResponseFacts } from './contract.js';
+import { reportsIncompleteRead } from './connections.js';
+import type {
+  CallOptions,
+  GitHubFailure,
+  GitHubResult,
+  GraphqlErrorDetail,
+  ResponseFacts,
+} from './contract.js';
 import { graphqlError, graphqlFailureOf, refusalOf } from './failures.js';
+import type { Page } from './pagination.js';
 import { noResponseFacts, responseFacts } from './response-facts.js';
 import type { Exchange, Transport, TransportRequest } from './transport.js';
 
@@ -47,13 +55,18 @@ function describeIssues(error: z.ZodError): string {
     .join('; ');
 }
 
+function undecodable(error: z.ZodError): GitHubFailure {
+  const kind = error.issues.every(reportsIncompleteRead) ? 'incomplete-read' : 'malformed-response';
+  return { kind, message: describeIssues(error) };
+}
+
 function decode<Value>(
   schema: Decoder<Value>,
   value: unknown,
   facts: ResponseFacts
 ): GitHubResult<Value> {
   const decoded = schema.safeParse(value);
-  if (!decoded.success) return failed(malformed(describeIssues(decoded.error)), facts);
+  if (!decoded.success) return failed(undecodable(decoded.error), facts);
   return { ok: true, value: decoded.data, ...facts };
 }
 
@@ -72,18 +85,41 @@ function graphqlCost(data: unknown): number | null {
   return costed.success ? costed.data.rateLimit.cost : null;
 }
 
+/** GitHub announces a further page of a REST list in the `link` header of the page before it. */
+function announcesNextPage(headers: Headers): boolean {
+  return /<[^>]*>;\s*rel="next"/.test(headers.get('link') ?? '');
+}
+
+function decodeRest<Value>(answer: Answer, schema: Decoder<Value>): GitHubResult<Value> {
+  const facts = responseFacts(answer.headers);
+  const body = readBody(answer);
+  if ('failure' in body) return failed(body.failure, facts);
+  return decode(schema, body.value, facts);
+}
+
 export interface Requests {
   rest<Value>(
     request: TransportRequest,
     schema: Decoder<Value>,
     options: CallOptions
   ): Promise<GitHubResult<Value>>;
-  /** The document must select `rateLimit { cost }` for the result to report its query cost. */
+  /** Reads one page of the list at `path`, which must carry no query of its own. */
+  restPage<Entry>(
+    path: string,
+    page: { readonly number: number; readonly size: number },
+    schema: Decoder<readonly Entry[]>,
+    options: CallOptions
+  ): Promise<GitHubResult<Page<Entry, number>>>;
+  /**
+   * The document must select `rateLimit { cost }` for the result to report its query cost. An error
+   * the operation `expects` does not fail the read: the schema reads its outcome from the data.
+   */
   graphql<Value>(
     document: string,
     variables: Readonly<Record<string, unknown>>,
     schema: Decoder<Value>,
-    options: CallOptions
+    options: CallOptions,
+    expects?: (error: GraphqlErrorDetail) => boolean
   ): Promise<GitHubResult<Value>>;
 }
 
@@ -91,14 +127,21 @@ export function createRequests(transport: Transport): Requests {
   return {
     async rest(request, schema, options) {
       const exchange = await transport(request, options);
-      if (!exchange.answered) return unanswered(exchange);
-      const facts = responseFacts(exchange.headers);
-      const body = readBody(exchange);
-      if ('failure' in body) return failed(body.failure, facts);
-      return decode(schema, body.value, facts);
+      return exchange.answered ? decodeRest(exchange, schema) : unanswered(exchange);
     },
 
-    async graphql(document, variables, schema, options) {
+    async restPage(path, { number, size }, schema, options) {
+      const request = { method: 'GET', path: `${path}?per_page=${size}&page=${number}` } as const;
+      const exchange = await transport(request, options);
+      if (!exchange.answered) return unanswered(exchange);
+      const next = announcesNextPage(exchange.headers) ? number + 1 : null;
+      return decodeRest(
+        exchange,
+        schema.transform((entries) => ({ entries, next }))
+      );
+    },
+
+    async graphql(document, variables, schema, options, expects = () => false) {
       const exchange = await transport(
         { method: 'POST', path: 'graphql', body: { query: document, variables } },
         options
@@ -112,7 +155,7 @@ export function createRequests(transport: Transport): Requests {
       }
       const facts = responseFacts(exchange.headers, graphqlCost(envelope.data.data));
       const errors = envelope.data.errors ?? [];
-      if (errors.length > 0) {
+      if (errors.some((error) => !expects(error))) {
         return failed(graphqlFailureOf(exchange.status, exchange.headers, errors), facts);
       }
       return decode(schema, envelope.data.data, facts);

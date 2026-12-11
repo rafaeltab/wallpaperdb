@@ -6,9 +6,18 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { type Capture, captureGitHub, runCapture } from '../src/capture/index.js';
 import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
+import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const token = 'capture-test-token-0123456789';
+const storedFiles = [
+  'listIssues.json',
+  'readIssue.json',
+  'readIssueBlockedBy.json',
+  'readIssues.json',
+  'readRateLimit.json',
+  'readRepository.json',
+];
 
 interface Scenario {
   readonly tester: GitHubTester;
@@ -23,7 +32,7 @@ async function withCaptureRepository(run: (scenario: Scenario) => Promise<void>)
   const tester = await startGitHubTester({ driver: httpDriver(), token });
   const directory = await mkdtemp(join(tmpdir(), 'github-captures-'));
   const baseUrl = tester.http?.baseUrl ?? '';
-  tester.updateRepository({ visibility: 'PRIVATE' });
+  holdWhatTheCaptureReads(tester, 'octocat');
   try {
     await run({
       tester,
@@ -45,11 +54,8 @@ it(
     await withCaptureRepository(async ({ capture, directory, stored }) => {
       const written = await capture();
 
-      expect(await readdir(directory)).toEqual(['readRateLimit.json', 'readRepository.json']);
-      expect([...written].sort()).toEqual([
-        join(directory, 'readRateLimit.json'),
-        join(directory, 'readRepository.json'),
-      ]);
+      expect(await readdir(directory)).toEqual(storedFiles);
+      expect([...written].sort()).toEqual(storedFiles.map((name) => join(directory, name)));
       expect(await stored('readRepository.json')).toMatchObject({
         operation: 'readRepository',
         exchanges: [
@@ -103,8 +109,8 @@ it(
     await withCaptureRepository(async ({ capture, stored }) => {
       await capture();
 
-      const captures = [await stored('readRepository.json'), await stored('readRateLimit.json')];
-      expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([1, 1]);
+      const captures = await Promise.all(storedFiles.map(stored));
+      expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([2, 1, 2, 1, 1, 1]);
     });
   }
 );
@@ -273,9 +279,9 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     );
 
     expect(exitCode).toBe(0);
-    expect(await readdir(directory)).toEqual(['readRateLimit.json', 'readRepository.json']);
+    expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 2 captures of octocat/demo in ${directory}: readRateLimit.json, readRepository.json`,
+      `Stored 6 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

@@ -171,6 +171,36 @@ it(
   }
 );
 
+const announcing = (link: string) =>
+  capture(exchange({ response: { headers: { 'content-type': 'application/json', link } } }));
+const announced =
+  '<https://api.github.com/repositories/1492350441/issues/4/dependencies/blocked_by?per_page=1&page=2>; rel="next"';
+
+it(
+  'finds no difference when the next page is announced at the address of another GitHub',
+  functionalDetailTests,
+  () => {
+    const simulated = announcing(
+      '<http://127.0.0.1:40123/repositories/1/issues/9/dependencies/blocked_by?per_page=5&page=3>; rel="next"'
+    );
+
+    expect(captureDifferences(simulated, announcing(announced))).toEqual([]);
+  }
+);
+
+it(
+  'reports a page announced in another way than GitHub announces it',
+  functionalDetailTests,
+  () => {
+    const link =
+      '<http://127.0.0.1:40123/repos/octocat/demo/issues/9/dependencies/blocked_by?page=3>; rel="next"';
+
+    expect(captureDifferences(announcing(link), announcing(announced))).toEqual([
+      `response 1: header link is "${link}" instead of the captured "${announced}"`,
+    ]);
+  }
+);
+
 it.each([
   [
     'another method',

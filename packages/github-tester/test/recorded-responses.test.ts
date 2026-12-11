@@ -10,6 +10,7 @@ import {
   captureGitHub,
   readCaptures,
 } from '../src/capture/index.js';
+import { capturedIssues, missingIssue } from '../src/capture/operations.js';
 import {
   type GitHubTester,
   httpDriver,
@@ -18,11 +19,33 @@ import {
   startGitHubTester,
 } from '../src/index.js';
 import { captureDifferences, shapeDifferences } from './helpers/capture-differences.js';
+import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
 import { withReplayedCapture } from './helpers/replay.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 interface RepositoryAnswer {
   readonly data: { readonly repository: Repository };
+}
+
+interface Connection {
+  readonly nodes: readonly unknown[];
+}
+
+/** An issue as GitHub answers it, with each list in a connection. */
+type IssueAnswer = Record<string, unknown> &
+  Record<
+    | 'assignees'
+    | 'blockedBy'
+    | 'closedByPullRequestsReferences'
+    | 'labels'
+    | 'projectItems'
+    | 'timelineItems',
+    Connection
+  >;
+
+interface IssueListAnswer {
+  readonly nodes: readonly IssueAnswer[];
+  readonly totalCount: number;
 }
 
 interface QuotaAnswer {
@@ -37,9 +60,41 @@ interface RateLimitAnswer {
   readonly rate: QuotaAnswer;
 }
 
+type RestIssueAnswer = Record<string, unknown> & {
+  readonly labels: readonly Record<string, unknown>[];
+};
+
+/** Objects of GitHub's REST issue object that the SDK leaves out, as it does a label's archiver. */
+const unreportedRestFields = [
+  'assignee',
+  'issue_dependencies_summary',
+  'issue_field_values',
+  'milestone',
+  'performed_via_github_app',
+  'pinned_comment',
+  'reactions',
+  'repository',
+  'status',
+  'sub_issues_summary',
+  'type',
+];
+
 const operations = Object.keys(capturedCalls) as CapturedOperation[];
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString();
 const quota = ({ reset, ...counts }: QuotaAnswer) => ({ ...counts, resetAt: instant(reset) });
+
+/** The SDK reports each connection of an issue as the list of its nodes. */
+function reportedIssue(answered: IssueAnswer) {
+  return {
+    ...answered,
+    assignees: answered.assignees.nodes,
+    blockedBy: answered.blockedBy.nodes,
+    closedByPullRequestsReferences: answered.closedByPullRequestsReferences.nodes,
+    labels: answered.labels.nodes,
+    projectItems: answered.projectItems.nodes,
+    timelineItems: answered.timelineItems.nodes,
+  };
+}
 
 /**
  * The value the SDK must report for what GitHub answered, so that a field the SDK's schema drops
@@ -55,6 +110,38 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       ),
       rate: quota(rate),
     };
+  },
+  readIssue: ([answer]) => {
+    const { data } = answer as { data: { repository: { issue: IssueAnswer } } };
+    return reportedIssue(data.repository.issue);
+  },
+  listIssues: (answers) => {
+    const pages = (answers as { data: { repository: { issues: IssueListAnswer } } }[]).map(
+      ({ data }) => data.repository.issues
+    );
+    return {
+      issues: pages.flatMap(({ nodes }) => nodes.map(reportedIssue)),
+      totalCount: pages[pages.length - 1].totalCount,
+    };
+  },
+  readIssueBlockedBy: (answers) =>
+    (answers as RestIssueAnswer[][]).flatMap((page) =>
+      page.map(({ labels, ...issue }) => ({
+        ...Object.fromEntries(
+          Object.entries(issue).filter(([field]) => !unreportedRestFields.includes(field))
+        ),
+        labels: labels.map(({ archived_by: _archivedBy, ...label }) => label),
+      }))
+    ),
+  readIssues: ([answer]) => {
+    const { repository } = (answer as { data: { repository: Record<string, IssueAnswer | null> } })
+      .data;
+    return [capturedIssues.issue, capturedIssues.closedBlocker, missingIssue].map(
+      (number, index) => {
+        const answered = repository[`issue${index}`];
+        return { number, issue: answered && reportedIssue(answered) };
+      }
+    );
   },
 };
 
@@ -73,12 +160,8 @@ async function captureRepository() {
   };
 }
 
-/**
- * Tells the simulated GitHub the story the capture repository tells the real one: whatever a
- * capture holds must exist here too, because an answer is compared with GitHub's field by field.
- */
-function resemble(tester: GitHubTester, scopes: readonly string[]) {
-  tester.updateRepository({ visibility: 'PRIVATE', description: 'Holds what the capture reads' });
+function resemble(tester: GitHubTester, owner: string, scopes: readonly string[]) {
+  holdWhatTheCaptureReads(tester, owner);
   tester.setTokenScopes(scopes);
 }
 
@@ -88,7 +171,7 @@ async function captureSimulatedGitHub(): Promise<readonly Capture[]> {
   const tester = await startGitHubTester({ driver: httpDriver(), ...target });
   const directory = await mkdtemp(join(tmpdir(), 'simulated-github-captures-'));
   try {
-    resemble(tester, scopes);
+    resemble(tester, target.owner, scopes);
     const { baseUrl = '', token = '' } = tester.http ?? {};
     await captureGitHub({ ...target, baseUrl, token, directory });
     return await readCaptures(directory);
@@ -122,7 +205,9 @@ it.each(operations)(
     const { exchanges } = await stored(operation);
     const answers = exchanges.map(({ response }) => response.body);
     const headers = exchanges[exchanges.length - 1].response.headers;
-    const [{ data }] = answers as [{ readonly data?: { rateLimit: { cost: number } } }];
+    const costs = (answers as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
+      ({ data }) => (data ? [data.rateLimit.cost] : [])
+    );
 
     const result = await replayed(operation);
 
@@ -136,7 +221,7 @@ it.each(operations)(
         used: Number(headers['x-ratelimit-used']),
         resetAt: instant(Number(headers['x-ratelimit-reset'])),
         retryAfterSeconds: null,
-        graphqlCost: data?.rateLimit.cost ?? null,
+        graphqlCost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost) : null,
       },
       scopes: headers['x-oauth-scopes'].split(', '),
     });
@@ -151,7 +236,7 @@ it.each(operations)(
     const real = await replayed(operation);
 
     const simulated = await runThroughEveryDriver(async (tester) => {
-      resemble(tester, scopes);
+      resemble(tester, target.owner, scopes);
       return capturedCalls[operation](tester.github);
     }, target);
 

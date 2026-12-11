@@ -12,6 +12,7 @@ import type {
 } from './contract.js';
 import { createGraphqlApi } from './graphql-api.js';
 import { receiveRequest } from './http-request.js';
+import { createRestApi, type RestAnswer } from './rest-api.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 
 interface Reply {
@@ -59,7 +60,7 @@ function refusalReply(refusal: Refusal): Reply {
 
 type Answered = Extract<RequestOutcome, { kind: 'answered' }>;
 
-function respondTo(outcome: RequestOutcome, body: (answered: Answered) => unknown): Response {
+function respondTo(outcome: RequestOutcome, answer: (answered: Answered) => RestAnswer): Response {
   switch (outcome.kind) {
     case 'unavailable':
       return 'drop';
@@ -67,13 +68,16 @@ function respondTo(outcome: RequestOutcome, body: (answered: Answered) => unknow
       return 'hang';
     case 'refused':
       return refusalReply(outcome.refusal);
-    case 'answered':
-      return { status: 200, headers: quotaHeaders(outcome.admission), body: body(outcome) };
+    case 'answered': {
+      const { status = 200, headers, body } = answer(outcome);
+      return { status, headers: { ...quotaHeaders(outcome.admission), ...headers }, body };
+    }
   }
 }
 
 function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest) => Response {
   const graphql = createGraphqlApi(simulation);
+  const rest = createRestApi(simulation);
   const credentials = `Bearer ${simulation.target.token}`;
 
   function rateLimitBody() {
@@ -87,16 +91,22 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
   }
 
   function route(request: RecordedHttpRequest): Response {
-    const { pathname } = new URL(request.path, 'http://github.invalid');
+    const url = new URL(request.path, `http://${request.headers.host}`);
+    const { pathname } = url;
     if (request.method === 'GET' && pathname === '/rate_limit') {
-      return respondTo(simulation.receive('readRateLimit'), rateLimitBody);
+      return respondTo(simulation.receive('readRateLimit'), () => ({ body: rateLimitBody() }));
     }
     if (request.method === 'POST' && pathname === '/graphql') {
       const query = graphql.read(request.body);
-      return respondTo(simulation.receive(query.operation), ({ admission, graphqlErrors }) =>
-        graphql.execute(query, admission, graphqlErrors)
+      return respondTo(
+        simulation.receive(query.operation, query.cost),
+        ({ admission, graphqlErrors }) => ({
+          body: graphql.execute(query, admission, graphqlErrors),
+        })
       );
     }
+    const listed = rest.read(request.method, url);
+    if (listed) return respondTo(simulation.receive(listed.operation), listed.answer);
     throw simulation.unsupported(`${request.method} ${pathname}`);
   }
 

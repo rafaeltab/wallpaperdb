@@ -1,0 +1,26 @@
+import { z } from 'zod';
+
+/** Marks a schema issue that means GitHub held more than the read returned. */
+const incomplete = { incomplete: true };
+
+export function reportsIncompleteRead(issue: z.ZodIssue): boolean {
+  return issue.code === 'custom' && issue.params?.incomplete === true;
+}
+
+export function reportIncomplete(context: z.RefinementCtx, message: string): void {
+  context.addIssue({ code: 'custom', message, params: incomplete });
+}
+
+/**
+ * Decodes a connection that was selected with its nodes and `pageInfo { hasNextPage }` into the
+ * list of its nodes. A connection with a further page is an incomplete read, never a shorter list.
+ */
+export function completeConnection<Node extends z.ZodTypeAny>(node: Node) {
+  return z
+    .object({ nodes: z.array(node), pageInfo: z.object({ hasNextPage: z.boolean() }) })
+    .superRefine(({ pageInfo }, context) => {
+      if (pageInfo.hasNextPage)
+        reportIncomplete(context, 'GitHub holds more entries than it returned');
+    })
+    .transform(({ nodes }) => nodes);
+}

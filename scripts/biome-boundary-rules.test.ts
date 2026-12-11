@@ -115,6 +115,7 @@ const workspaceConfigs = [
 	"apps/ingestor/biome.json",
 	"apps/web/biome.json",
 	"apps/web-e2e/biome.json",
+	"packages/auth/biome.json",
 	"packages/config/biome.json",
 	"packages/connections/biome.json",
 	"packages/crap-typescript-core/biome.json",
@@ -128,7 +129,9 @@ const workspaceConfigs = [
 	"packages/factory-frontend/biome.json",
 	"packages/factory-test-fixtures/biome.json",
 	"packages/istanbul-lib-coverage/biome.json",
+	"packages/openapi/biome.json",
 	"packages/react-muuri/biome.json",
+	"packages/telemetry/biome.json",
 ];
 
 function createFixtureWorkspace() {
@@ -1342,66 +1345,83 @@ describe(
 
 describe(
 	"HTTP about:blank Problem Details boundary rule (noAboutBlankProblemType)",
-	functionalDetailTests,
+	serviceCompositionTests,
 	() => {
+		const aboutBlank = (diagnostics: BiomeDiagnostic[]) =>
+			diagnostics.filter(
+				(diagnostic) =>
+					diagnostic.category === "plugin" &&
+					diagnostic.message.startsWith("noAboutBlankProblemType:"),
+			);
+
 		test.each([
 			[
-				"string literal in HTTP error response",
+				"string literal in backend HTTP error response",
 				"apps/asset",
-				"apps/asset/src/http/problem.ts",
+				"src/http/problem.ts",
 				'export const err = { type: "about:blank", status: 500, title: "Internal Error" };\n',
 				{ line: 1, column: 28 },
 			],
 			[
 				"single-quoted literal in gateway HTTP adapter",
 				"apps/gateway",
-				"apps/gateway/src/http/index.ts",
+				"src/http/index.ts",
 				"export const err = { type: 'about:blank', status: 503 };\n",
 				{ line: 1, column: 28 },
 			],
 			[
-				"static template literal in factory HTTP protocol",
-				"apps/factory",
-				"apps/factory/src/http/v2/protocol.ts",
+				"static template literal in Factory HTTP contract package",
+				"packages/factory-http-contract",
+				"src/problem.ts",
 				"export const err = { type: `about:blank`, status: 400 };\n",
 				{ line: 1, column: 28 },
 			],
 			[
-				"uppercase ABOUT:BLANK in shared core schema",
-				"packages/core",
-				"packages/core/src/openapi/schemas/example.ts",
+				"string literal in Factory platform package",
+				"packages/factory-platform",
+				"src/http/problem.ts",
+				'export const err = { type: "about:blank", status: 409 };\n',
+				{ line: 1, column: 28 },
+			],
+			[
+				"string literal in Factory GitHub driven adapter package",
+				"packages/factory-adapter-github",
+				"src/problem.ts",
+				'export const err = { type: "about:blank", status: 502 };\n',
+				{ line: 1, column: 28 },
+			],
+			[
+				"uppercase ABOUT:BLANK in shared OpenAPI schema package",
+				"packages/openapi",
+				"src/schemas/example.ts",
 				'export const fallbackType = "ABOUT:BLANK";\n',
 				{ line: 1, column: 29 },
 			],
 			[
 				"string literal type in shared auth package",
 				"packages/auth",
-				"packages/auth/src/example.ts",
+				"src/example.ts",
 				'export type FallbackProblemType = "about:blank";\n',
 				{ line: 1, column: 35 },
 			],
 		] as const)(
 			"rejects %s with actionable diagnostic and location",
-			(_, workspaceDir, filePath, source, start) => {
-				const json = lintFixture(workspaceDir, filePath, source, "json");
+			(_, workspaceDir, relativePath, source, start) => {
+				const json = lintFixture({ workspaceDir, relativePath, source });
 				expect(json.status).toBe(1);
 				expect(json.checked).toBe(1);
 				expect(json.skipped).toBe(0);
-				const match = json.diagnostics.find(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("noAboutBlankProblemType:"),
-				);
+				const [match] = aboutBlank(json.diagnostics);
 				expect(match).toBeDefined();
 				expect(match?.location?.path).toBe(json.target);
 				expect(match?.location?.start).toEqual(start);
 
-				const terminal = lintFixture(
+				const terminal = lintFixture({
 					workspaceDir,
-					filePath,
+					relativePath,
 					source,
-					"terminal",
-				);
+					reporter: "terminal",
+				});
 				expect(terminal.status).toBe(1);
 				expect(terminal.output).toContain(
 					`${terminal.target}:${start.line}:${start.column}`,
@@ -1417,19 +1437,13 @@ describe(
 				'export const fallback = "about:blank";',
 				"",
 			].join("\n");
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/src/http/problem.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/http/problem.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(1);
-			expect(
-				result.diagnostics.filter(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("noAboutBlankProblemType:"),
-				),
-			).toHaveLength(1);
+			expect(aboutBlank(result.diagnostics)).toHaveLength(1);
 		});
 
 		test("accepts explicit problem-type URIs, JSDoc comments mentioning about:blank, and documented narrow suppression", () => {
@@ -1448,11 +1462,11 @@ describe(
 				"}",
 				"",
 			].join("\n");
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/src/http/problem.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/http/problem.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(0);
 			expect(result.checked).toBe(1);
 			expect(result.skipped).toBe(0);
@@ -1463,43 +1477,42 @@ describe(
 			[
 				"frontend apps/web browser code",
 				"apps/web",
-				"apps/web/src/components/preview.tsx",
+				"src/components/preview.tsx",
 			],
 			[
 				"frontend apps/web-e2e source",
 				"apps/web-e2e",
-				"apps/web-e2e/src/verify-environment.ts",
+				"src/verify-environment.ts",
 			],
+			["Factory frontend package", "packages/factory-frontend", "src/App.tsx"],
 			[
-				"factory frontend source",
-				"apps/factory",
-				"apps/factory/frontend/src/App.tsx",
+				"Factory test fixtures package",
+				"packages/factory-test-fixtures",
+				"src/protocol.ts",
 			],
-			["unit test file", "apps/asset", "apps/asset/test/http.test.ts"],
+			["unit test file", "apps/asset", "test/http.test.ts"],
 			[
-				"colocated spec file",
-				"apps/asset",
-				"apps/asset/src/http/problem.spec.ts",
+				"Factory driven adapter package test fixture",
+				"packages/factory-adapter-t3",
+				"test/fixtures/example.ts",
 			],
+			["colocated spec file", "apps/asset", "src/http/problem.spec.ts"],
 			[
 				"vendored crap-typescript-core source",
 				"packages/crap-typescript-core",
-				"packages/crap-typescript-core/src/example.ts",
+				"src/example.ts",
 			],
 		] as const)(
 			"does not enforce noAboutBlankProblemType in excluded scope: %s",
-			(_, workspaceDir, filePath) => {
-				const source = 'export const blank = "about:blank";\n';
-				const result = lintFixture(workspaceDir, filePath, source);
+			(_, workspaceDir, relativePath) => {
+				const result = lintFixture({
+					workspaceDir,
+					relativePath,
+					source: 'export const blank = "about:blank";\n',
+				});
 				expect(result.status).toBe(0);
 				expect(result.checked).toBe(1);
-				expect(
-					result.diagnostics.filter(
-						(diagnostic) =>
-							diagnostic.category === "plugin" &&
-							diagnostic.message.startsWith("noAboutBlankProblemType:"),
-					),
-				).toStrictEqual([]);
+				expect(aboutBlank(result.diagnostics)).toStrictEqual([]);
 			},
 		);
 	},
@@ -1507,59 +1520,113 @@ describe(
 
 describe(
 	"test setTimeout sleep boundary rule (noTestSetTimeout)",
-	functionalDetailTests,
+	serviceCompositionTests,
 	() => {
+		const testSleeps = (diagnostics: BiomeDiagnostic[]) =>
+			diagnostics.filter(
+				(diagnostic) =>
+					diagnostic.category === "plugin" &&
+					diagnostic.message.startsWith("noTestSetTimeout:"),
+			);
+		const rawSleep =
+			"export async function pause() { await new Promise((resolve) => setTimeout(resolve, 50)); }\n";
+
 		test.each([
 			[
-				"raw setTimeout sleep in unit test",
+				"raw setTimeout sleep in backend app unit test",
 				"apps/asset",
-				"apps/asset/test/example.test.ts",
-				"export async function pause() { await new Promise((resolve) => setTimeout(resolve, 50)); }\n",
+				"test/example.test.ts",
+				rawSleep,
 				{ line: 1, column: 64 },
 			],
 			[
 				"globalThis.setTimeout in test helper",
 				"apps/asset",
-				"apps/asset/test/helpers/fixture.ts",
+				"test/helpers/fixture.ts",
 				"export function later(fn: () => void) { return globalThis.setTimeout(fn, 20); }\n",
 				{ line: 1, column: 48 },
 			],
 			[
 				"window.setTimeout in colocated frontend spec",
 				"apps/web",
-				"apps/web/src/example.spec.tsx",
+				"src/example.spec.tsx",
 				"export function later(fn: () => void) { return window.setTimeout(fn, 20); }\n",
 				{ line: 1, column: 48 },
 			],
 			[
 				"aliased node:timers/promises setTimeout in E2E spec",
 				"apps/web-e2e",
-				"apps/web-e2e/specs/example.spec.ts",
+				"specs/example.spec.ts",
 				'import { setTimeout as delay } from "node:timers/promises";\nexport async function pause() { await delay(50); }\n',
 				{ line: 2, column: 39 },
 			],
+			[
+				"raw sleep in Factory test fixtures package source",
+				"packages/factory-test-fixtures",
+				"src/protocol.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
+			[
+				"raw sleep in Factory driven adapter package test",
+				"packages/factory-adapter-t3",
+				"test/example.test.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
+			[
+				"raw sleep in Factory platform package test",
+				"packages/factory-platform",
+				"test/example.test.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
+			[
+				"raw sleep in shared config package test",
+				"packages/config",
+				"test/example.test.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
+			[
+				"raw sleep in shared telemetry package test",
+				"packages/telemetry",
+				"test/example.test.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
+			[
+				"raw sleep in shared Vitest config package test",
+				"packages/vitest-config",
+				"test/example.test.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
+			[
+				"raw sleep in repository script test",
+				"scripts",
+				"example.test.ts",
+				rawSleep,
+				{ line: 1, column: 64 },
+			],
 		] as const)(
 			"rejects %s with actionable diagnostic and location",
-			(_, workspaceDir, filePath, source, start) => {
-				const json = lintFixture(workspaceDir, filePath, source, "json");
+			(_, workspaceDir, relativePath, source, start) => {
+				const json = lintFixture({ workspaceDir, relativePath, source });
 				expect(json.status).toBe(1);
 				expect(json.checked).toBe(1);
 				expect(json.skipped).toBe(0);
-				const match = json.diagnostics.find(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("noTestSetTimeout:"),
-				);
+				const [match] = testSleeps(json.diagnostics);
 				expect(match).toBeDefined();
 				expect(match?.location?.path).toBe(json.target);
 				expect(match?.location?.start).toEqual(start);
 
-				const terminal = lintFixture(
+				const terminal = lintFixture({
 					workspaceDir,
-					filePath,
+					relativePath,
 					source,
-					"terminal",
-				);
+					reporter: "terminal",
+				});
 				expect(terminal.status).toBe(1);
 				expect(terminal.output).toContain(
 					`${terminal.target}:${start.line}:${start.column}`,
@@ -1598,19 +1665,13 @@ describe(
 				].join("\n"),
 			],
 		] as const)("rejects %s in test code", (_, source) => {
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/test/example.test.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "test/example.test.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(1);
-			expect(
-				result.diagnostics.filter(
-					(diagnostic) =>
-						diagnostic.category === "plugin" &&
-						diagnostic.message.startsWith("noTestSetTimeout:"),
-				),
-			).toHaveLength(1);
+			expect(testSleeps(result.diagnostics)).toHaveLength(1);
 		});
 
 		test("accepts observable waits, socket/test/fake setTimeout methods, fake-timer config, spyOn, setImmediate, and documented suppression", () => {
@@ -1635,11 +1696,11 @@ describe(
 				"}",
 				"",
 			].join("\n");
-			const result = lintFixture(
-				"apps/asset",
-				"apps/asset/test/example.test.ts",
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "test/example.test.ts",
 				source,
-			);
+			});
 			expect(result.status).toBe(0);
 			expect(result.checked).toBe(1);
 			expect(result.skipped).toBe(0);
@@ -1650,34 +1711,37 @@ describe(
 			[
 				"backend capability source",
 				"apps/asset",
-				"apps/asset/src/capabilities/example/handler.ts",
+				"src/capabilities/example/handler.ts",
 			],
 			[
-				"shared core timer implementation",
-				"packages/core",
-				"packages/core/src/timer/example.ts",
+				"shared connections timer implementation",
+				"packages/connections",
+				"src/timer/example.ts",
 			],
 			[
-				"frontend component debounce",
-				"apps/web",
-				"apps/web/src/components/example.tsx",
+				"Factory platform package source",
+				"packages/factory-platform",
+				"src/example.ts",
 			],
-			["repository script", "scripts", "scripts/example.ts"],
+			[
+				"Factory driven adapter package source",
+				"packages/factory-adapter-t3",
+				"src/example.ts",
+			],
+			["frontend component debounce", "apps/web", "src/components/example.tsx"],
+			["repository script", "scripts", "example.ts"],
 		] as const)(
 			"does not enforce noTestSetTimeout in non-test production code: %s",
-			(_, workspaceDir, filePath) => {
-				const source =
-					"export function schedule(fn: () => void) { return setTimeout(fn, 50); }\n";
-				const result = lintFixture(workspaceDir, filePath, source);
+			(_, workspaceDir, relativePath) => {
+				const result = lintFixture({
+					workspaceDir,
+					relativePath,
+					source:
+						"export function schedule(fn: () => void) { return setTimeout(fn, 50); }\n",
+				});
 				expect(result.status).toBe(0);
 				expect(result.checked).toBe(1);
-				expect(
-					result.diagnostics.filter(
-						(diagnostic) =>
-							diagnostic.category === "plugin" &&
-							diagnostic.message.startsWith("noTestSetTimeout:"),
-					),
-				).toStrictEqual([]);
+				expect(testSleeps(result.diagnostics)).toStrictEqual([]);
 			},
 		);
 	},

@@ -301,6 +301,9 @@ test(
 			"packages/biome-test-rules/src/no-effect-runtime-execution.ts",
 			"packages/biome-test-rules/src/require-effect-log-error-cause.ts",
 			"packages/biome-test-rules/src/no-plain-error.ts",
+			"packages/biome-test-rules/src/ast-helpers.ts",
+			"packages/biome-test-rules/src/no-about-blank-problem-type.ts",
+			"packages/biome-test-rules/src/no-test-set-timeout.ts",
 		]) {
 			expect(
 				Object.hasOwn(task.inputs, input),
@@ -325,6 +328,10 @@ test.each([
 	["factory-capabilities", "packages/factory-capabilities"],
 	["factory-platform", "packages/factory-platform"],
 	["factory-test-fixtures", "packages/factory-test-fixtures"],
+	["factory-http-contract", "packages/factory-http-contract"],
+	["openapi", "packages/openapi"],
+	["auth", "packages/auth"],
+	["telemetry", "packages/telemetry"],
 	["react-muuri", "packages/react-muuri"],
 	["crap-typescript-core", "packages/crap-typescript-core"],
 ])(
@@ -343,11 +350,35 @@ test.each([
 			`${prefix}/biome-test-rules/src/no-effect-runtime-execution.ts`,
 			`${prefix}/biome-test-rules/src/require-effect-log-error-cause.ts`,
 			`${prefix}/biome-test-rules/src/no-plain-error.ts`,
+			`${prefix}/biome-test-rules/src/ast-helpers.ts`,
+			`${prefix}/biome-test-rules/src/no-about-blank-problem-type.ts`,
+			`${prefix}/biome-test-rules/src/no-test-set-timeout.ts`,
 			"biome.json",
 		]) {
 			expect(
 				inputs,
 				`${workspace} (${directory}) lint task must track ${expected}`,
+			).toContain(expected);
+		}
+	},
+);
+
+test(
+	"vitest-config lint cache inputs track root Biome configuration and test-sleep rule without a workspace override",
+	serviceCompositionTests,
+	() => {
+		const inputs = Object.keys(
+			plannedTask("lint", "vitest-config", "lint").inputs,
+		);
+		for (const expected of [
+			"../../biome.json",
+			"../biome-test-rules/test-correctness.json",
+			"../biome-test-rules/src/ast-helpers.ts",
+			"../biome-test-rules/src/no-test-set-timeout.ts",
+		]) {
+			expect(
+				inputs,
+				`vitest-config lint task must track ${expected}`,
 			).toContain(expected);
 		}
 	},

@@ -82,10 +82,8 @@ export function createGraphqlApi(simulation: GitHubSimulation): (text: string) =
     };
   }
 
-  function supported(request: GraphqlRequest | null): {
-    document: DocumentNode;
-    operation: OperationName;
-  } {
+  function supported(text: string) {
+    const request = readRequest(text);
     const document = request && parseDocument(request.query);
     if (!document) throw simulation.unsupported('a GraphQL request without a valid document');
     const operations = operationsOf(document);
@@ -96,18 +94,17 @@ export function createGraphqlApi(simulation: GitHubSimulation): (text: string) =
     }
     const [invalid] = validate(schema, document);
     if (invalid) throw simulation.unsupported(`the GraphQL selection (${invalid.message})`);
-    return { document, operation };
+    return { document, operation, variables: request.variables };
   }
 
   return (text) => {
-    const request = readRequest(text);
-    const { document, operation } = supported(request);
+    const { document, operation, variables } = supported(text);
     const admission = simulation.admit(operation);
     const { data, errors } = executeSync({
       schema,
       document,
       rootValue: resolvers(admission),
-      variableValues: request?.variables,
+      variableValues: variables,
     });
     return { admission, body: errors ? { data, errors: errors.map(formatError) } : { data } };
   };

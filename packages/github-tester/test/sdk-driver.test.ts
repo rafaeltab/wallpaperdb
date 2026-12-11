@@ -3,7 +3,7 @@ import { sdkDriver, startGitHubTester } from '../src/index.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 it('answers a scenario from memory without an HTTP endpoint', drivenAdapterUnitTests, async () => {
-  const tester = await startGitHubTester({ driver: sdkDriver(), owner: 'octo-org' });
+  const tester = await startGitHubTester({ driver: sdkDriver(), owner: 'octocat' });
   tester.updateRepository({ visibility: 'PRIVATE', viewerPermission: 'READ' });
 
   const result = await tester.github.readRepository();
@@ -14,7 +14,7 @@ it('answers a scenario from memory without an HTTP endpoint', drivenAdapterUnitT
   expect(result).toMatchObject({
     ok: true,
     value: {
-      nameWithOwner: 'octo-org/demo',
+      nameWithOwner: 'octocat/demo',
       visibility: 'PRIVATE',
       isPrivate: true,
       viewerPermission: 'READ',

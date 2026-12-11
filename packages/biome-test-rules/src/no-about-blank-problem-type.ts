@@ -7,9 +7,19 @@ import {
 	registerDiagnostic,
 } from "@biomejs/runtime/plugin";
 import { stringValue } from "./syntax.ts";
+import { isTestFixtureSource, workspacePath } from "./workspace-path.ts";
 
-const EXCLUDED_SOURCE_PATTERN =
-	/(?:^|\/)(?:packages\/(?:crap-typescript-core|istanbul-lib-coverage|factory-frontend|[^/]*test-fixtures)\/src\/|apps\/(?:web|web-e2e)\/)/;
+// Browser frontends are excluded as whole workspaces; vendored and shared
+// test-fixture workspaces only for their sources.
+const EXCLUDED_WORKSPACES = new Set([
+	"apps/web",
+	"apps/web-e2e",
+	"packages/factory-frontend",
+]);
+const EXCLUDED_SOURCE_WORKSPACES = new Set([
+	"packages/crap-typescript-core",
+	"packages/istanbul-lib-coverage",
+]);
 
 const PROHIBITED_URI_PATTERN = /^about:blank$/i;
 
@@ -17,7 +27,14 @@ const DIAGNOSTIC_MESSAGE =
 	"noAboutBlankProblemType: RFC 9457 Problem Details type URIs must not use `about:blank`. Use an explicit, stable problem-type URI (such as `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`), or—only for a verified non-Problem-Details exception—add a narrow `// biome-ignore lint/plugin/noAboutBlankProblemType: <reason>` suppression.";
 
 function isExcludedSource(filePath: string) {
-	return EXCLUDED_SOURCE_PATTERN.test(filePath.replaceAll("\\", "/"));
+	const { workspace, relativePath } = workspacePath(filePath);
+	if (workspace === undefined) return false;
+	return (
+		EXCLUDED_WORKSPACES.has(workspace) ||
+		(EXCLUDED_SOURCE_WORKSPACES.has(workspace) &&
+			relativePath.startsWith("src/")) ||
+		isTestFixtureSource(workspace, relativePath)
+	);
 }
 
 function decodeQuotedLiteral(token: string | undefined) {

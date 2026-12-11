@@ -1687,6 +1687,30 @@ test.each([
 		false,
 	],
 	[
+		"checkout below an ancestor apps/web directory is still checked",
+		stringLiteral("about:blank"),
+		"/home/dev/apps/web/wallpaperdb/apps/asset/src/http/problem.ts",
+		true,
+	],
+	[
+		"checkout below an ancestor Factory frontend directory is still checked",
+		stringLiteral("about:blank"),
+		"/srv/packages/factory-frontend/repo/packages/openapi/src/problem.ts",
+		true,
+	],
+	[
+		"root-level repository file outside workspaces",
+		stringLiteral("about:blank"),
+		"/repo/scripts/problem.ts",
+		true,
+	],
+	[
+		"vendored crap-typescript-core non-source file",
+		stringLiteral("about:blank"),
+		"/repo/packages/crap-typescript-core/scripts/example.ts",
+		true,
+	],
+	[
 		"vendored crap-typescript-core source is excluded",
 		stringLiteral("about:blank"),
 		"/repo/packages/crap-typescript-core/src/utils.ts",
@@ -2242,7 +2266,28 @@ test.each([
 		"C:\\repo\\packages\\factory-test-fixtures\\src\\setup.ts",
 		true,
 	],
+	["root-level test helper directory", "/repo/test/helpers/tags.ts", true],
+	[
+		"test file in a checkout below an ancestor tests directory",
+		"/home/dev/tests/wallpaperdb/apps/asset/test/http.test.ts",
+		true,
+	],
 	["backend production source", "apps/asset/src/http/index.ts", false],
+	[
+		"production source in a checkout below an ancestor test directory",
+		"/home/dev/test/wallpaperdb/apps/asset/src/timer.ts",
+		false,
+	],
+	[
+		"Factory adapter source in a checkout below an ancestor specs directory",
+		"C:\\specs\\wallpaperdb\\packages\\factory-adapter-t3\\src\\runtime.ts",
+		false,
+	],
+	[
+		"production source in a checkout below an ancestor test-fixtures package",
+		"/srv/packages/factory-test-fixtures/repo/apps/asset/src/timer.ts",
+		false,
+	],
 	[
 		"Factory driven adapter package source",
 		"/repo/packages/factory-adapter-t3/src/runtime.ts",

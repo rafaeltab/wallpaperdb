@@ -18,12 +18,29 @@ import {
   startGitHubTester,
 } from '../src/index.js';
 import { captureDifferences, shapeDifferences } from './helpers/capture-differences.js';
+import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
 import { withReplayedCapture } from './helpers/replay.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 interface RepositoryAnswer {
   readonly data: { readonly repository: Repository };
 }
+
+interface Connection {
+  readonly nodes: readonly unknown[];
+}
+
+/** An issue as GitHub answers it, with each list in a connection. */
+type IssueAnswer = Record<string, unknown> &
+  Record<
+    | 'assignees'
+    | 'blockedBy'
+    | 'closedByPullRequestsReferences'
+    | 'labels'
+    | 'projectItems'
+    | 'timelineItems',
+    Connection
+  >;
 
 interface QuotaAnswer {
   readonly limit: number;
@@ -41,6 +58,19 @@ const operations = Object.keys(capturedCalls) as CapturedOperation[];
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString();
 const quota = ({ reset, ...counts }: QuotaAnswer) => ({ ...counts, resetAt: instant(reset) });
 
+/** The SDK reports each connection of an issue as the list of its nodes. */
+function reportedIssue(answered: IssueAnswer) {
+  return {
+    ...answered,
+    assignees: answered.assignees.nodes,
+    blockedBy: answered.blockedBy.nodes,
+    closedByPullRequestsReferences: answered.closedByPullRequestsReferences.nodes,
+    labels: answered.labels.nodes,
+    projectItems: answered.projectItems.nodes,
+    timelineItems: answered.timelineItems.nodes,
+  };
+}
+
 /**
  * The value the SDK must report for what GitHub answered, so that a field the SDK's schema drops
  * or misreads fails here. An operation the SDK gains needs an entry before the tests compile.
@@ -55,6 +85,10 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       ),
       rate: quota(rate),
     };
+  },
+  readIssue: ([answer]) => {
+    const { data } = answer as { data: { repository: { issue: IssueAnswer } } };
+    return reportedIssue(data.repository.issue);
   },
 };
 
@@ -73,12 +107,8 @@ async function captureRepository() {
   };
 }
 
-/**
- * Tells the simulated GitHub the story the capture repository tells the real one: whatever a
- * capture holds must exist here too, because an answer is compared with GitHub's field by field.
- */
-function resemble(tester: GitHubTester, scopes: readonly string[]) {
-  tester.updateRepository({ visibility: 'PRIVATE', description: 'Holds what the capture reads' });
+function resemble(tester: GitHubTester, owner: string, scopes: readonly string[]) {
+  holdWhatTheCaptureReads(tester, owner);
   tester.setTokenScopes(scopes);
 }
 
@@ -88,7 +118,7 @@ async function captureSimulatedGitHub(): Promise<readonly Capture[]> {
   const tester = await startGitHubTester({ driver: httpDriver(), ...target });
   const directory = await mkdtemp(join(tmpdir(), 'simulated-github-captures-'));
   try {
-    resemble(tester, scopes);
+    resemble(tester, target.owner, scopes);
     const { baseUrl = '', token = '' } = tester.http ?? {};
     await captureGitHub({ ...target, baseUrl, token, directory });
     return await readCaptures(directory);
@@ -151,7 +181,7 @@ it.each(operations)(
     const real = await replayed(operation);
 
     const simulated = await runThroughEveryDriver(async (tester) => {
-      resemble(tester, scopes);
+      resemble(tester, target.owner, scopes);
       return capturedCalls[operation](tester.github);
     }, target);
 

@@ -5,7 +5,7 @@ import type {
   GraphqlErrorDetail,
 } from '@wallpaperdb/github-sdk';
 import type { OperationName } from './contract.js';
-import type { PageBounds } from './issue-reads.js';
+import type { PageBounds } from './reads.js';
 
 /** What GitHub answers a request with: the value the SDK reports, or the failure it reports. */
 export type Reading<Value> = ({ readonly value: Value } | { readonly failure: GitHubFailure }) & {

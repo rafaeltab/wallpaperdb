@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { count } from './scalars.js';
 
 /** Marks a schema issue that means GitHub held more than the read returned. */
 const incomplete = { incomplete: true };
@@ -23,4 +24,27 @@ export function completeConnection<Node extends z.ZodTypeAny>(node: Node) {
         reportIncomplete(context, 'GitHub holds more entries than it returned');
     })
     .transform(({ nodes }) => nodes);
+}
+
+/**
+ * Decodes one page of a list that was selected with its `totalCount`, its nodes and
+ * `pageInfo { hasNextPage endCursor }`.
+ */
+export function connectionPage<Node extends z.ZodTypeAny>(node: Node) {
+  return z
+    .object({
+      totalCount: count,
+      nodes: z.array(node),
+      pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+    })
+    .superRefine(({ pageInfo }, context) => {
+      if (pageInfo.hasNextPage && pageInfo.endCursor === null) {
+        reportIncomplete(context, 'GitHub announced a further page without its cursor');
+      }
+    })
+    .transform(({ totalCount, nodes, pageInfo }) => ({
+      entries: nodes as z.output<Node>[],
+      next: pageInfo.hasNextPage ? pageInfo.endCursor : null,
+      totalCount,
+    }));
 }

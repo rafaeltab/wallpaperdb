@@ -1,0 +1,573 @@
+{
+  "operation": "readPullRequests",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ReadPullRequests($owner: String!, $name: String!, $pullRequest0: Int!, $pullRequest1: Int!, $pullRequest2: Int!, $pullRequest3: Int!) {\n  repository(owner: $owner, name: $name) {\n    pullRequest0: pullRequest(number: $pullRequest0) {\n      ...PullRequestFields\n    }\n    pullRequest1: pullRequest(number: $pullRequest1) {\n      ...PullRequestFields\n    }\n    pullRequest2: pullRequest(number: $pullRequest2) {\n      ...PullRequestFields\n    }\n    pullRequest3: pullRequest(number: $pullRequest3) {\n      ...PullRequestFields\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment CommitFields on Commit {\n  abbreviatedOid\n  commitResourcePath\n  commitUrl\n  id\n  oid\n}\n\nfragment RefFields on Ref {\n  id\n  name\n  prefix\n  target {\n    __typename\n    abbreviatedOid\n    commitResourcePath\n    commitUrl\n    id\n    oid\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  activeLockReason\n  additions\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  baseRef {\n    ...RefFields\n  }\n  baseRefName\n  baseRefOid\n  body\n  bodyHTML\n  bodyText\n  canBeRebased\n  changedFiles\n  checksResourcePath\n  checksUrl\n  closed\n  closedAt\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  createdAt\n  createdViaEmail\n  deletions\n  fullDatabaseId\n  headRef {\n    ...RefFields\n  }\n  headRefName\n  headRefOid\n  id\n  includesCreatedEdit\n  isArchived\n  isCrossRepository\n  isDraft\n  isInMergeQueue\n  isMergeQueueEnabled\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  maintainerCanModify\n  mergeCommit {\n    ...CommitFields\n  }\n  mergeStateStatus\n  mergeable\n  merged\n  mergedAt\n  mergedBy {\n    ...ActorFields\n  }\n  number\n  permalink\n  publishedAt\n  resourcePath\n  revertResourcePath\n  revertUrl\n  reviewDecision\n  reviewRequests(first: 100) {\n    nodes {\n      asCodeOwner\n      databaseId\n      id\n      requestedReviewer {\n        __typename\n        ... on Bot {\n          avatarUrl\n          id\n          login\n          resourcePath\n          url\n        }\n        ... on Mannequin {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n        ... on Team {\n          combinedSlug\n          id\n          resourcePath\n          slug\n          teamName: name\n          url\n        }\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      authorAssociation\n      authorCanPushToRepository\n      body\n      bodyHTML\n      bodyText\n      commit {\n        ...CommitFields\n      }\n      copilotCodeReviewEffort\n      createdAt\n      createdViaEmail\n      fullDatabaseId\n      id\n      includesCreatedEdit\n      isCopilotCodeReview\n      isMinimized\n      lastEditedAt\n      minimizedReason\n      publishedAt\n      resourcePath\n      state\n      submittedAt\n      updatedAt\n      url\n      viewerCanDelete\n      viewerCanMinimize\n      viewerCanReact\n      viewerCanUnminimize\n      viewerCanUpdate\n      viewerCannotUpdateReasons\n      viewerDidAuthor\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  timelineItems(\n    first: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefChangedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        currentRefName\n        databaseId\n        id\n        previousRefName\n      }\n      ... on BaseRefDeletedEvent {\n        actor {\n          ...ActorFields\n        }\n        baseRefName\n        createdAt\n        id\n      }\n      ... on BaseRefForcePushedEvent {\n        actor {\n          ...ActorFields\n        }\n        afterCommit {\n          ...CommitFields\n        }\n        beforeCommit {\n          ...CommitFields\n        }\n        createdAt\n        id\n        ref {\n          ...RefFields\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  totalCommentsCount\n  updatedAt\n  url\n  viewerCanApplySuggestion\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDeleteHeadRef\n  viewerCanDisableAgentMerge\n  viewerCanDisableAutoMerge\n  viewerCanEditFiles\n  viewerCanEnableAgentMerge\n  viewerCanEnableAutoMerge\n  viewerCanLabel\n  viewerCanMergeAsAdmin\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSeeAgentMerge\n  viewerCanSubscribe\n  viewerCanUpdate\n  viewerCanUpdateBranch\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerMergeBodyText\n  viewerMergeHeadlineText\n  viewerSubscription\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "name": "wallpaperdb-github-sdk-captures",
+            "pullRequest0": 6,
+            "pullRequest1": 8,
+            "pullRequest2": 9,
+            "pullRequest3": 999999
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4963",
+          "x-ratelimit-reset": "1797012727",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "37"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "pullRequest0": {
+                "activeLockReason": null,
+                "additions": 1,
+                "author": {
+                  "__typename": "User",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                  "login": "zero-two-rafaeltab",
+                  "resourcePath": "/zero-two-rafaeltab",
+                  "url": "https://github.com/zero-two-rafaeltab",
+                  "id": "U_kgDOEUufmA"
+                },
+                "authorAssociation": "OWNER",
+                "baseRef": {
+                  "id": "REF_kwDOWPN16a9yZWZzL2hlYWRzL21haW4",
+                  "name": "main",
+                  "prefix": "refs/heads/",
+                  "target": {
+                    "__typename": "Commit",
+                    "abbreviatedOid": "47e671e",
+                    "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                    "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                    "id": "C_kwDOWPN16doAKDQ3ZTY3MWUyMTVkZmVhNGIxNTI2OTZhZTUzZTAyMGJiODUyY2M3M2Y",
+                    "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                  }
+                },
+                "baseRefName": "main",
+                "baseRefOid": "89812335e27af8910ec76127214b1409bf64856a",
+                "body": "Closes #4",
+                "bodyHTML": "<p dir=\"auto\"><span class=\"issue-keyword tooltipped tooltipped-se\" aria-label=\"This pull request closes issue #4.\">Closes</span> <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"6944067904\" data-permission-text=\"Title is private\" data-url=\"https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4\" data-hovercard-type=\"issue\" data-hovercard-url=\"/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4/hovercard\" href=\"https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4\">#4</a></p>",
+                "bodyText": "Closes #4",
+                "canBeRebased": true,
+                "changedFiles": 1,
+                "checksResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6/checks",
+                "checksUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6/checks",
+                "closed": false,
+                "closedAt": null,
+                "closingIssuesReferences": {
+                  "nodes": [
+                    {
+                      "__typename": "Issue",
+                      "id": "I_kwDOWPN16c8AAAABneYRQA",
+                      "number": 4,
+                      "state": "OPEN",
+                      "title": "Capture: issue with labels, an assignee, a parent and blockers",
+                      "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "createdAt": "2026-12-11T16:49:10Z",
+                "createdViaEmail": false,
+                "deletions": 0,
+                "fullDatabaseId": "5779169232",
+                "headRef": {
+                  "id": "REF_kwDOWPN16bdyZWZzL2hlYWRzL2NhcHR1cmUvb3Blbg",
+                  "name": "capture/open",
+                  "prefix": "refs/heads/",
+                  "target": {
+                    "__typename": "Commit",
+                    "abbreviatedOid": "ebb65c3",
+                    "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/ebb65c3925925005b7eac6321953a745b7a2672f",
+                    "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/ebb65c3925925005b7eac6321953a745b7a2672f",
+                    "id": "C_kwDOWPN16doAKGViYjY1YzM5MjU5MjUwMDViN2VhYzYzMjE5NTNhNzQ1YjdhMjY3MmY",
+                    "oid": "ebb65c3925925005b7eac6321953a745b7a2672f"
+                  }
+                },
+                "headRefName": "capture/open",
+                "headRefOid": "ebb65c3925925005b7eac6321953a745b7a2672f",
+                "id": "PR_kwDOWPN16c8AAAABWHcf0A",
+                "includesCreatedEdit": false,
+                "isArchived": false,
+                "isCrossRepository": false,
+                "isDraft": false,
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "isReadByViewer": true,
+                "labels": {
+                  "nodes": [
+                    {
+                      "color": "a2eeef",
+                      "createdAt": "2026-12-11T07:42:16Z",
+                      "description": "New feature or request",
+                      "id": "LA_kwDOWPN16c8AAAADIJY_QQ",
+                      "isDefault": true,
+                      "name": "enhancement",
+                      "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/labels/enhancement",
+                      "updatedAt": "2026-12-11T07:42:16Z",
+                      "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/labels/enhancement"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "lastEditedAt": null,
+                "locked": false,
+                "maintainerCanModify": false,
+                "mergeCommit": null,
+                "mergeStateStatus": "CLEAN",
+                "mergeable": "MERGEABLE",
+                "merged": false,
+                "mergedAt": null,
+                "mergedBy": null,
+                "number": 6,
+                "permalink": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6",
+                "publishedAt": "2026-12-11T16:49:10Z",
+                "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6",
+                "revertResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6/revert",
+                "revertUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6/revert",
+                "reviewDecision": null,
+                "reviewRequests": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "reviews": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                        "login": "zero-two-rafaeltab",
+                        "resourcePath": "/zero-two-rafaeltab",
+                        "url": "https://github.com/zero-two-rafaeltab",
+                        "id": "U_kgDOEUufmA",
+                        "name": "Zero Two"
+                      },
+                      "authorAssociation": "OWNER",
+                      "authorCanPushToRepository": true,
+                      "body": "A review the capture reads.",
+                      "bodyHTML": "<p dir=\"auto\">A review the capture reads.</p>",
+                      "bodyText": "A review the capture reads.",
+                      "commit": {
+                        "abbreviatedOid": "ebb65c3",
+                        "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/ebb65c3925925005b7eac6321953a745b7a2672f",
+                        "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/ebb65c3925925005b7eac6321953a745b7a2672f",
+                        "id": "C_kwDOWPN16doAKGViYjY1YzM5MjU5MjUwMDViN2VhYzYzMjE5NTNhNzQ1YjdhMjY3MmY",
+                        "oid": "ebb65c3925925005b7eac6321953a745b7a2672f"
+                      },
+                      "copilotCodeReviewEffort": null,
+                      "createdAt": "2026-12-11T16:49:24Z",
+                      "createdViaEmail": false,
+                      "fullDatabaseId": "6302699940",
+                      "id": "PRR_kwDOWPN16c8AAAABd6uRpA",
+                      "includesCreatedEdit": false,
+                      "isCopilotCodeReview": false,
+                      "isMinimized": false,
+                      "lastEditedAt": null,
+                      "minimizedReason": null,
+                      "publishedAt": "2026-12-11T16:49:24Z",
+                      "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6#pullrequestreview-6302699940",
+                      "state": "COMMENTED",
+                      "submittedAt": "2026-12-11T16:49:24Z",
+                      "updatedAt": "2026-12-11T16:49:24Z",
+                      "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6#pullrequestreview-6302699940",
+                      "viewerCanDelete": true,
+                      "viewerCanMinimize": true,
+                      "viewerCanReact": true,
+                      "viewerCanUnminimize": true,
+                      "viewerCanUpdate": true,
+                      "viewerCannotUpdateReasons": [],
+                      "viewerDidAuthor": true
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "state": "OPEN",
+                "timelineItems": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "title": "Capture: open pull request that closes an issue",
+                "titleHTML": "Capture: open pull request that closes an issue",
+                "totalCommentsCount": 0,
+                "updatedAt": "2026-12-11T16:49:25Z",
+                "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6",
+                "viewerCanApplySuggestion": true,
+                "viewerCanAssign": true,
+                "viewerCanClose": true,
+                "viewerCanDeleteHeadRef": false,
+                "viewerCanDisableAgentMerge": false,
+                "viewerCanDisableAutoMerge": false,
+                "viewerCanEditFiles": true,
+                "viewerCanEnableAgentMerge": false,
+                "viewerCanEnableAutoMerge": false,
+                "viewerCanLabel": true,
+                "viewerCanMergeAsAdmin": false,
+                "viewerCanReact": true,
+                "viewerCanReopen": false,
+                "viewerCanSeeAgentMerge": true,
+                "viewerCanSubscribe": true,
+                "viewerCanUpdate": true,
+                "viewerCanUpdateBranch": false,
+                "viewerCannotUpdateReasons": [],
+                "viewerDidAuthor": true,
+                "viewerMergeBodyText": "Capture: open pull request that closes an issue",
+                "viewerMergeHeadlineText": "Merge pull request #6 from zero-two-rafaeltab/capture/open",
+                "viewerSubscription": "SUBSCRIBED"
+              },
+              "pullRequest1": {
+                "activeLockReason": null,
+                "additions": 1,
+                "author": {
+                  "__typename": "User",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                  "login": "zero-two-rafaeltab",
+                  "resourcePath": "/zero-two-rafaeltab",
+                  "url": "https://github.com/zero-two-rafaeltab",
+                  "id": "U_kgDOEUufmA"
+                },
+                "authorAssociation": "OWNER",
+                "baseRef": null,
+                "baseRefName": "capture/doomed",
+                "baseRefOid": "a5168f76699a4d7507eac555bfdf0393deb46006",
+                "body": "Loses its base.",
+                "bodyHTML": "<p dir=\"auto\">Loses its base.</p>",
+                "bodyText": "Loses its base.",
+                "canBeRebased": false,
+                "changedFiles": 1,
+                "checksResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8/checks",
+                "checksUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8/checks",
+                "closed": true,
+                "closedAt": "2026-12-11T16:49:29Z",
+                "closingIssuesReferences": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "createdAt": "2026-12-11T16:49:15Z",
+                "createdViaEmail": false,
+                "deletions": 0,
+                "fullDatabaseId": "5779170486",
+                "headRef": {
+                  "id": "REF_kwDOWPN16blyZWZzL2hlYWRzL2NhcHR1cmUvY2xvc2Vk",
+                  "name": "capture/closed",
+                  "prefix": "refs/heads/",
+                  "target": {
+                    "__typename": "Commit",
+                    "abbreviatedOid": "2caccbe",
+                    "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/2caccbea51da25686178c76becaa802927b837ed",
+                    "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/2caccbea51da25686178c76becaa802927b837ed",
+                    "id": "C_kwDOWPN16doAKDJjYWNjYmVhNTFkYTI1Njg2MTc4Yzc2YmVjYWE4MDI5MjdiODM3ZWQ",
+                    "oid": "2caccbea51da25686178c76becaa802927b837ed"
+                  }
+                },
+                "headRefName": "capture/closed",
+                "headRefOid": "2caccbea51da25686178c76becaa802927b837ed",
+                "id": "PR_kwDOWPN16c8AAAABWHcktg",
+                "includesCreatedEdit": false,
+                "isArchived": false,
+                "isCrossRepository": false,
+                "isDraft": false,
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "isReadByViewer": true,
+                "labels": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "lastEditedAt": null,
+                "locked": false,
+                "maintainerCanModify": false,
+                "mergeCommit": null,
+                "mergeStateStatus": "DIRTY",
+                "mergeable": "CONFLICTING",
+                "merged": false,
+                "mergedAt": null,
+                "mergedBy": null,
+                "number": 8,
+                "permalink": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8",
+                "publishedAt": "2026-12-11T16:49:15Z",
+                "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8",
+                "revertResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8/revert",
+                "revertUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8/revert",
+                "reviewDecision": null,
+                "reviewRequests": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "reviews": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "state": "CLOSED",
+                "timelineItems": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefDeletedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                        "login": "zero-two-rafaeltab",
+                        "resourcePath": "/zero-two-rafaeltab",
+                        "url": "https://github.com/zero-two-rafaeltab",
+                        "id": "U_kgDOEUufmA"
+                      },
+                      "baseRefName": "capture/doomed",
+                      "createdAt": "2026-12-11T16:49:29Z",
+                      "id": "BRDE_lADOWPN16c8AAAABnjmQd88AAAAJF01gpA"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "title": "Capture: pull request closed when its base was deleted",
+                "titleHTML": "Capture: pull request closed when its base was deleted",
+                "totalCommentsCount": 0,
+                "updatedAt": "2026-12-11T16:49:29Z",
+                "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/8",
+                "viewerCanApplySuggestion": true,
+                "viewerCanAssign": true,
+                "viewerCanClose": true,
+                "viewerCanDeleteHeadRef": true,
+                "viewerCanDisableAgentMerge": false,
+                "viewerCanDisableAutoMerge": false,
+                "viewerCanEditFiles": true,
+                "viewerCanEnableAgentMerge": false,
+                "viewerCanEnableAutoMerge": false,
+                "viewerCanLabel": true,
+                "viewerCanMergeAsAdmin": false,
+                "viewerCanReact": true,
+                "viewerCanReopen": false,
+                "viewerCanSeeAgentMerge": true,
+                "viewerCanSubscribe": true,
+                "viewerCanUpdate": true,
+                "viewerCanUpdateBranch": false,
+                "viewerCannotUpdateReasons": [],
+                "viewerDidAuthor": true,
+                "viewerMergeBodyText": "Capture: pull request closed when its base was deleted",
+                "viewerMergeHeadlineText": "Merge pull request #8 from zero-two-rafaeltab/capture/closed",
+                "viewerSubscription": "SUBSCRIBED"
+              },
+              "pullRequest2": {
+                "activeLockReason": null,
+                "additions": 1,
+                "author": {
+                  "__typename": "User",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                  "login": "zero-two-rafaeltab",
+                  "resourcePath": "/zero-two-rafaeltab",
+                  "url": "https://github.com/zero-two-rafaeltab",
+                  "id": "U_kgDOEUufmA"
+                },
+                "authorAssociation": "OWNER",
+                "baseRef": {
+                  "id": "REF_kwDOWPN16a9yZWZzL2hlYWRzL21haW4",
+                  "name": "main",
+                  "prefix": "refs/heads/",
+                  "target": {
+                    "__typename": "Commit",
+                    "abbreviatedOid": "47e671e",
+                    "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                    "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                    "id": "C_kwDOWPN16doAKDQ3ZTY3MWUyMTVkZmVhNGIxNTI2OTZhZTUzZTAyMGJiODUyY2M3M2Y",
+                    "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                  }
+                },
+                "baseRefName": "main",
+                "baseRefOid": "89812335e27af8910ec76127214b1409bf64856a",
+                "body": "Closes #5",
+                "bodyHTML": "<p dir=\"auto\"><span class=\"issue-keyword tooltipped tooltipped-se\" aria-label=\"This pull request closes issue #5.\">Closes</span> <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"6949537903\" data-permission-text=\"Title is private\" data-url=\"https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5\" data-hovercard-type=\"issue\" data-hovercard-url=\"/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5/hovercard\" href=\"https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5\">#5</a></p>",
+                "bodyText": "Closes #5",
+                "canBeRebased": false,
+                "changedFiles": 1,
+                "checksResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9/checks",
+                "checksUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9/checks",
+                "closed": true,
+                "closedAt": "2026-12-11T16:49:31Z",
+                "closingIssuesReferences": {
+                  "nodes": [
+                    {
+                      "__typename": "Issue",
+                      "id": "I_kwDOWPN16c8AAAABnjmIbw",
+                      "number": 5,
+                      "state": "CLOSED",
+                      "title": "Capture: issue a merged pull request closes",
+                      "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/5"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "createdAt": "2026-12-11T16:49:16Z",
+                "createdViaEmail": false,
+                "deletions": 0,
+                "fullDatabaseId": "5779170923",
+                "headRef": {
+                  "id": "REF_kwDOWPN16blyZWZzL2hlYWRzL2NhcHR1cmUvbWVyZ2Vk",
+                  "name": "capture/merged",
+                  "prefix": "refs/heads/",
+                  "target": {
+                    "__typename": "Commit",
+                    "abbreviatedOid": "a0948a5",
+                    "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/a0948a5da7fce9b1f27572dd09122f94257f98e6",
+                    "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/a0948a5da7fce9b1f27572dd09122f94257f98e6",
+                    "id": "C_kwDOWPN16doAKGEwOTQ4YTVkYTdmY2U5YjFmMjc1NzJkZDA5MTIyZjk0MjU3Zjk4ZTY",
+                    "oid": "a0948a5da7fce9b1f27572dd09122f94257f98e6"
+                  }
+                },
+                "headRefName": "capture/merged",
+                "headRefOid": "a0948a5da7fce9b1f27572dd09122f94257f98e6",
+                "id": "PR_kwDOWPN16c8AAAABWHcmaw",
+                "includesCreatedEdit": false,
+                "isArchived": false,
+                "isCrossRepository": false,
+                "isDraft": false,
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "isReadByViewer": true,
+                "labels": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "lastEditedAt": null,
+                "locked": false,
+                "maintainerCanModify": false,
+                "mergeCommit": {
+                  "abbreviatedOid": "47e671e",
+                  "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                  "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                  "id": "C_kwDOWPN16doAKDQ3ZTY3MWUyMTVkZmVhNGIxNTI2OTZhZTUzZTAyMGJiODUyY2M3M2Y",
+                  "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                },
+                "mergeStateStatus": "UNKNOWN",
+                "mergeable": "UNKNOWN",
+                "merged": true,
+                "mergedAt": "2026-12-11T16:49:31Z",
+                "mergedBy": {
+                  "__typename": "User",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                  "login": "zero-two-rafaeltab",
+                  "resourcePath": "/zero-two-rafaeltab",
+                  "url": "https://github.com/zero-two-rafaeltab",
+                  "id": "U_kgDOEUufmA"
+                },
+                "number": 9,
+                "permalink": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9",
+                "publishedAt": "2026-12-11T16:49:16Z",
+                "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9",
+                "revertResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9/revert",
+                "revertUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9/revert",
+                "reviewDecision": null,
+                "reviewRequests": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "reviews": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "state": "MERGED",
+                "timelineItems": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "title": "Capture: merged pull request",
+                "titleHTML": "Capture: merged pull request",
+                "totalCommentsCount": 0,
+                "updatedAt": "2026-12-11T16:49:31Z",
+                "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/9",
+                "viewerCanApplySuggestion": true,
+                "viewerCanAssign": true,
+                "viewerCanClose": true,
+                "viewerCanDeleteHeadRef": true,
+                "viewerCanDisableAgentMerge": false,
+                "viewerCanDisableAutoMerge": false,
+                "viewerCanEditFiles": true,
+                "viewerCanEnableAgentMerge": false,
+                "viewerCanEnableAutoMerge": false,
+                "viewerCanLabel": true,
+                "viewerCanMergeAsAdmin": false,
+                "viewerCanReact": true,
+                "viewerCanReopen": false,
+                "viewerCanSeeAgentMerge": true,
+                "viewerCanSubscribe": true,
+                "viewerCanUpdate": true,
+                "viewerCanUpdateBranch": false,
+                "viewerCannotUpdateReasons": [],
+                "viewerDidAuthor": true,
+                "viewerMergeBodyText": "Capture: merged pull request",
+                "viewerMergeHeadlineText": "Merge pull request #9 from zero-two-rafaeltab/capture/merged",
+                "viewerSubscription": "SUBSCRIBED"
+              },
+              "pullRequest3": null
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": ["repository", "pullRequest3"],
+              "locations": [
+                {
+                  "line": 12,
+                  "column": 5
+                }
+              ],
+              "message": "Could not resolve to a PullRequest with the number of 999999."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

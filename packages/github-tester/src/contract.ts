@@ -4,6 +4,8 @@ import type {
   GraphqlErrorDetail,
   Issue,
   ProjectReference,
+  PullRequest,
+  PullRequestReview,
   Repository,
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
@@ -14,7 +16,11 @@ export type OperationName =
   | 'readIssue'
   | 'readIssues'
   | 'listIssues'
-  | 'readIssueBlockedBy';
+  | 'readIssueBlockedBy'
+  | 'readPullRequest'
+  | 'readPullRequests'
+  | 'listPullRequests'
+  | 'readIssuesAndPullRequests';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -129,6 +135,10 @@ export interface GitHubSimulation {
   issue(number: number): Issue | null;
   /** Every issue as `issue` describes it, in the order they were created. */
   issues(): readonly Issue[];
+  /** `null` when the repository has no such pull request. Every list is complete, however long. */
+  pullRequest(number: number): PullRequest | null;
+  /** Every pull request as `pullRequest` describes it, in the order they were created. */
+  pullRequests(): readonly PullRequest[];
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -213,6 +223,87 @@ export interface NewIssue extends IssueChanges {
   readonly author?: string;
 }
 
+type DerivedPullRequestField =
+  | 'baseRefOid'
+  | 'bodyHTML'
+  | 'bodyText'
+  | 'checksResourcePath'
+  | 'checksUrl'
+  | 'closed'
+  | 'closedAt'
+  | 'createdAt'
+  | 'fullDatabaseId'
+  | 'headRefName'
+  | 'id'
+  | 'merged'
+  | 'mergedAt'
+  | 'number'
+  | 'permalink'
+  | 'publishedAt'
+  | 'resourcePath'
+  | 'revertResourcePath'
+  | 'revertUrl'
+  | 'state'
+  | 'titleHTML'
+  | 'updatedAt'
+  | 'url'
+  | 'viewerMergeBodyText'
+  | 'viewerMergeHeadlineText';
+
+type RelatedPullRequestField =
+  | 'author'
+  | 'baseRef'
+  | 'closingIssuesReferences'
+  | 'headRef'
+  | 'labels'
+  | 'mergeCommit'
+  | 'mergedBy'
+  | 'reviewRequests'
+  | 'reviews'
+  | 'timelineItems';
+
+/**
+ * Fields that follow from other settings, and the pull request's relations, are not set directly.
+ * A pull request is closed and merged with statements of their own.
+ */
+export type PullRequestChanges = Partial<
+  Omit<PullRequest, DerivedPullRequestField | RelatedPullRequestField>
+> & {
+  /**
+   * Name of the branch the pull request wants to merge into, which records a base-ref change. A
+   * branch the repository does not have yet is created.
+   */
+  readonly baseRefName?: string;
+  /** The commit the head branch moves to. */
+  readonly headRefOid?: string;
+  /** Follows the reviews of the pull request until it is set. */
+  readonly reviewDecision?: PullRequest['reviewDecision'];
+  /** Label names. A label the repository does not have yet is created. */
+  readonly labels?: readonly string[];
+  /** Numbers of the issues the pull request closes once it is merged into the default branch. */
+  readonly closingIssues?: readonly number[];
+  /** Numbers of the issues the pull request refers to without closing them. */
+  readonly mentionedIssues?: readonly number[];
+};
+
+export interface NewPullRequest extends PullRequestChanges {
+  /**
+   * Name of the branch the pull request is opened from. A branch the repository does not have yet
+   * is created. The base defaults to the default branch.
+   */
+  readonly headRefName: string;
+  /** Login of the author. Defaults to the repository owner. */
+  readonly author?: string;
+}
+
+export interface NewReview {
+  /** Login of the reviewer. Defaults to the repository owner. */
+  readonly author?: string;
+  /** Defaults to a review that only comments. */
+  readonly state?: PullRequestReview['state'];
+  readonly body?: string;
+}
+
 export interface LabelSettings {
   readonly color?: string;
   readonly description?: string | null;
@@ -239,9 +330,29 @@ export interface GitHubDsl {
   /** Makes `blocker` block the issue. */
   addBlockedBy(number: number, blocker: number): void;
   removeBlockedBy(number: number, blocker: number): void;
+  /** Returns the number GitHub gives the new pull request, which no issue has. */
+  createPullRequest(pullRequest: NewPullRequest): number;
+  updatePullRequest(number: number, changes: PullRequestChanges): void;
+  closePullRequest(number: number): void;
+  /**
+   * Merges an open pull request with a merge commit on its base branch. `by` is the login of the
+   * user who merges it and defaults to the repository owner.
+   */
+  mergePullRequest(number: number, merge?: { readonly by?: string }): void;
+  /** Adds a review of the pull request's head commit, which answers that reviewer's request. */
+  addReview(number: number, review?: NewReview): void;
+  /** Asks the user with this login to review the pull request. */
+  requestReview(number: number, reviewer: string): void;
+  /**
+   * Force-pushes the pull request's base branch to the commit, which every open pull request on
+   * that base records.
+   */
+  forcePushPullRequestBase(number: number, tip: string): void;
+  /** Deletes the pull request's base branch, which closes every open pull request on that base. */
+  deletePullRequestBase(number: number): void;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
-  /** Describes a user, as GitHub shows them wherever they author or are assigned. */
+  /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */
   setUser(login: string, user: UserSettings): void;
   setTokenScopes(scopes: readonly string[] | null): void;
   /** Starts a fresh quota window for the resource at the current tester time. */

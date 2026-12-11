@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ref } from './related-objects.js';
 
 /**
  * Selects every scalar and enum field of GitHub's `Repository`, its owner, and its default branch
@@ -106,22 +107,6 @@ export const readRepositoryDocument = `query ReadRepository($owner: String!, $na
 
 const count = z.number().int().nonnegative().safe();
 const creationPolicy = z.enum(['ALL', 'COLLABORATORS_ONLY']);
-
-const gitObject = z.object({
-  __typename: z.string(),
-  id: z.string(),
-  oid: z.string(),
-  abbreviatedOid: z.string(),
-  commitUrl: z.string(),
-  commitResourcePath: z.string(),
-});
-
-const ref = z.object({
-  id: z.string(),
-  name: z.string(),
-  prefix: z.string(),
-  target: gitObject.nullable(),
-});
 
 const repositoryOwner = z.object({
   __typename: z.string(),

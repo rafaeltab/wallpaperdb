@@ -9,7 +9,9 @@ import type {
 } from '@wallpaperdb/github-sdk';
 import type { Admission, GitHubSimulation, ProtocolDriver, QuotaSnapshot } from './contract.js';
 import type { Answer, Reading } from './sdk-answers.js';
+import { batchedReads } from './sdk-batched-reads.js';
 import { issueOperations } from './sdk-issues.js';
+import { pullRequestOperations } from './sdk-pull-requests.js';
 
 const noResponseFacts: ResponseFacts = {
   quota: {
@@ -137,6 +139,8 @@ export function sdkDriver(): ProtocolDriver {
         readRateLimit: (options = {}) =>
           answer('readRateLimit', options, () => ({ value: rateLimit(simulation.rateLimit()) })),
         ...issueOperations(simulation, answer),
+        ...pullRequestOperations(simulation, answer),
+        ...batchedReads(simulation, answer),
       };
       return { github, http: null, close: async () => closing.abort() };
     },

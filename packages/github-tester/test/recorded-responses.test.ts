@@ -10,7 +10,7 @@ import {
   captureGitHub,
   readCaptures,
 } from '../src/capture/index.js';
-import { capturedIssues, missingIssue } from '../src/capture/operations.js';
+import { capturedIssues, capturedPullRequests, missingIssue } from '../src/capture/operations.js';
 import {
   type GitHubTester,
   httpDriver,
@@ -43,10 +43,24 @@ type IssueAnswer = Record<string, unknown> &
     Connection
   >;
 
-interface IssueListAnswer {
-  readonly nodes: readonly IssueAnswer[];
+/** A pull request as GitHub answers it, with each list in a connection. */
+type PullRequestAnswer = Record<string, unknown> &
+  Record<
+    'closingIssuesReferences' | 'labels' | 'reviewRequests' | 'reviews' | 'timelineItems',
+    Connection
+  >;
+
+interface ListAnswer<Node> {
+  readonly nodes: readonly Node[];
   readonly totalCount: number;
 }
+
+/** A cross-reference as GitHub answers it, with the state of its source under a name of its kind. */
+interface CrossReferenceAnswer {
+  readonly source: Record<string, unknown>;
+}
+
+type Found<Node> = { data: { repository: Record<string, Node | null> } };
 
 interface QuotaAnswer {
   readonly limit: number;
@@ -83,6 +97,12 @@ const operations = Object.keys(capturedCalls) as CapturedOperation[];
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString();
 const quota = ({ reset, ...counts }: QuotaAnswer) => ({ ...counts, resetAt: instant(reset) });
 
+/** The SDK reports the state of an issue or a pull request that refers to an issue as `state`. */
+function reportedCrossReference({ source, ...event }: CrossReferenceAnswer) {
+  const { issueState, pullRequestState, ...subject } = source;
+  return { ...event, source: { ...subject, state: issueState ?? pullRequestState } };
+}
+
 /** The SDK reports each connection of an issue as the list of its nodes. */
 function reportedIssue(answered: IssueAnswer) {
   return {
@@ -92,8 +112,37 @@ function reportedIssue(answered: IssueAnswer) {
     closedByPullRequestsReferences: answered.closedByPullRequestsReferences.nodes,
     labels: answered.labels.nodes,
     projectItems: answered.projectItems.nodes,
+    timelineItems: (answered.timelineItems.nodes as CrossReferenceAnswer[]).map(
+      reportedCrossReference
+    ),
+  };
+}
+
+/** The SDK reports each connection of a pull request as the list of its nodes. */
+function reportedPullRequest(answered: PullRequestAnswer) {
+  return {
+    ...answered,
+    closingIssuesReferences: answered.closingIssuesReferences.nodes,
+    labels: answered.labels.nodes,
+    reviewRequests: answered.reviewRequests.nodes,
+    reviews: answered.reviews.nodes,
     timelineItems: answered.timelineItems.nodes,
   };
+}
+
+/** What the SDK reports for the numbered items of a read of many, each answered under its alias. */
+function lookups<Node, Key extends string>(
+  answer: unknown,
+  alias: string,
+  numbers: readonly number[],
+  key: Key,
+  reported: (node: Node) => unknown
+) {
+  const { repository } = (answer as Found<Node>).data;
+  return numbers.map((number, index) => {
+    const answered = repository[`${alias}${index}`];
+    return { number, [key]: answered && reported(answered) };
+  });
 }
 
 /**
@@ -116,7 +165,7 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
     return reportedIssue(data.repository.issue);
   },
   listIssues: (answers) => {
-    const pages = (answers as { data: { repository: { issues: IssueListAnswer } } }[]).map(
+    const pages = (answers as { data: { repository: { issues: ListAnswer<IssueAnswer> } } }[]).map(
       ({ data }) => data.repository.issues
     );
     return {
@@ -133,16 +182,56 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
         labels: labels.map(({ archived_by: _archivedBy, ...label }) => label),
       }))
     ),
-  readIssues: ([answer]) => {
-    const { repository } = (answer as { data: { repository: Record<string, IssueAnswer | null> } })
-      .data;
-    return [capturedIssues.issue, capturedIssues.closedBlocker, missingIssue].map(
-      (number, index) => {
-        const answered = repository[`issue${index}`];
-        return { number, issue: answered && reportedIssue(answered) };
-      }
-    );
+  readIssues: ([answer]) =>
+    lookups(
+      answer,
+      'issue',
+      [capturedIssues.issue, capturedIssues.closedBlocker, missingIssue],
+      'issue',
+      reportedIssue
+    ),
+  readPullRequest: ([answer]) => {
+    const { data } = answer as { data: { repository: { pullRequest: PullRequestAnswer } } };
+    return reportedPullRequest(data.repository.pullRequest);
   },
+  readPullRequests: ([answer]) =>
+    lookups(
+      answer,
+      'pullRequest',
+      [
+        capturedPullRequests.open,
+        capturedPullRequests.closed,
+        capturedPullRequests.merged,
+        missingIssue,
+      ],
+      'pullRequest',
+      reportedPullRequest
+    ),
+  listPullRequests: (answers) => {
+    const pages = (
+      answers as { data: { repository: { pullRequests: ListAnswer<PullRequestAnswer> } } }[]
+    ).map(({ data }) => data.repository.pullRequests);
+    return {
+      pullRequests: pages.flatMap(({ nodes }) => nodes.map(reportedPullRequest)),
+      totalCount: pages[pages.length - 1].totalCount,
+    };
+  },
+  readIssuesAndPullRequests: ([answer]) => ({
+    issues: lookups(
+      answer,
+      'issue',
+      [capturedIssues.issue, capturedPullRequests.open],
+      'issue',
+      reportedIssue
+    ),
+    pullRequests: lookups(
+      answer,
+      'pullRequest',
+      [capturedPullRequests.open, capturedIssues.issue],
+      'pullRequest',
+      reportedPullRequest
+    ),
+  }),
 };
 
 async function stored(operation: CapturedOperation): Promise<Capture> {

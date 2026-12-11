@@ -493,23 +493,25 @@ test(
 );
 
 test(
-	"root lint plans Markdown link checking with maintained doc, lockfile, and checker inputs",
+	"make lint and make check plan Markdown link checking beside lint, with maintained doc, lockfile, and checker inputs",
 	serviceCompositionTests,
 	() => {
-		// Make plans Markdown checking beside lint rather than as its dependency, so
-		// its repository-wide inputs stay out of every workspace lint task hash.
 		expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
 			"//#lint:markdown",
 		);
-		const workspaceLint = plannedTasks("lint", "factory-http-contract");
-		expect(
-			workspaceLint.map((task: { taskId: string }) => task.taskId),
-		).toContain("//#lint:markdown");
-		expect(
-			workspaceLint.flatMap(
-				(task: { dependencies: string[] }) => task.dependencies,
-			),
-		).not.toContain("//#lint:markdown");
+		for (const target of ["lint", "check"]) {
+			const workspaceTasks = plannedTasks(target, "factory-http-contract");
+			expect(
+				workspaceTasks.map((task: { taskId: string }) => task.taskId),
+				`make ${target} must plan //#lint:markdown`,
+			).toContain("//#lint:markdown");
+			expect(
+				workspaceTasks.flatMap(
+					(task: { dependencies: string[] }) => task.dependencies,
+				),
+				`make ${target} must not make any task depend on //#lint:markdown`,
+			).not.toContain("//#lint:markdown");
+		}
 		const markdownTask = plannedTask("lint", "root", "lint:markdown");
 		expect(markdownTask.command).toBe("node scripts/check-markdown-links.ts");
 		for (const input of [

@@ -245,29 +245,40 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     }
   });
 
-  it('answers HEAD and a matching validator for a stored output without reading bytes', async () => {
+  it('omits unverified stored validators from HEAD and answers a matching one after verifying bytes', async () => {
+    const missing = stored('0', d, 1920, 1080);
     const h = harness(asset([d], [fullHd]));
+    const fallback = harness(asset([d], [fullHd, missing]), {
+      objects: new Map([[`asset_1/${fullHd.materializedId}`, storedBytes('a')]]),
+    });
     try {
       const head = await h.deliver({ w: 1920 }, { bytes: false });
-      expect(head).toMatchObject({
+      expect(head).toEqual({
         kind: 'rendition',
-        rendition: { materializedId: fullHd.materializedId, byteLength: fullHd.facts.byteLength },
+        rendition: { sourceId: 'd', mimeType: 'image/jpeg', extension: 'jpg' },
       });
+      expect(h.storedReads).toEqual([]);
       const validator = `7.d.${fullHd.materializedId}.${fullHd.facts.digest}`;
       expect(
         await h.deliver({ w: 1920 }, { bytes: true, knownValidators: [validator] })
       ).toMatchObject({ kind: 'not-modified', rendition: { validator } });
-      expect(h.storedReads).toEqual([]);
+      expect(h.storedReads).toEqual([fullHd.materializedId]);
       expect(h.protections.size).toBe(0);
+      // A validator of stored bytes that no longer verify is not modified-matched.
+      const stale = `7.d.${missing.materializedId}.${missing.facts.digest}`;
+      expect(
+        await fallback.deliver({ w: 1920 }, { bytes: true, knownValidators: [stale] })
+      ).toMatchObject({ kind: 'rendition', rendition: { materializedId: fullHd.materializedId } });
     } finally {
       await h.runtime.dispose();
+      await fallback.runtime.dispose();
     }
   });
 
   it('prefers the exact Source over an equal stored output', async () => {
     const h = harness(asset([d], [stored('b', d, 3840, 2160)]));
     try {
-      const outcome = await h.deliver({}, { bytes: false });
+      const outcome = await h.deliver({}, { bytes: true });
       expect(outcome).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'd' } });
       if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
       expect(outcome.rendition.materializedId).toBeUndefined();
@@ -332,12 +343,12 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     const h = harness(asset([d], unsuitable), { gate: looseGate });
     try {
       for (const query of [{ w: 1920 }, { w: 1920, format: 'webp' }, { w: 1280 }]) {
-        const outcome = await h.deliver(query, { bytes: false });
+        const outcome = await h.deliver(query, { bytes: true });
         if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
         expect(outcome.rendition.materializedId).toBeUndefined();
       }
-      await h.deliver({ w: 1920, format: 'webp' }, { bytes: true });
-      expect(h.jobs.map((job) => job.input)).toEqual([undefined]);
+      expect(h.jobs.map((job) => job.input)).toEqual([undefined, undefined, undefined]);
+      expect(h.storedReads).toEqual([]);
     } finally {
       await h.runtime.dispose();
     }
@@ -347,7 +358,7 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     const other = jpeg('o');
     const h = harness(asset([d], [fullHd, stored('6', other, 1920, 1080)]));
     try {
-      const exact = await h.deliver({ w: 1920 }, { bytes: false });
+      const exact = await h.deliver({ w: 1920 }, { bytes: true });
       expect(exact).toMatchObject({ rendition: { materializedId: fullHd.materializedId } });
       const withdrawn = harness(asset([d], [stored('6', other, 1920, 1080)]));
       try {
@@ -432,7 +443,7 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     const twins = harness(asset([d], [fullHd, lowest]));
     try {
       // Exact stored output precedes processing the equally sized Default Source.
-      expect(await deep.deliver({ w: 1920, format: 'jpg' }, { bytes: false })).toMatchObject({
+      expect(await deep.deliver({ w: 1920, format: 'jpg' }, { bytes: true })).toMatchObject({
         rendition: { sourceId: 'o', materializedId: fromOther.materializedId },
       });
       // Re-encoding stored 8 is one step; the 16-bit PNG needs format and depth changes.
@@ -442,7 +453,7 @@ describe('Materialized rendition reuse', capabilityTests, () => {
       await shallow.deliver({ w: 1920, format: 'webp' }, { bytes: true });
       expect(shallow.jobs.map((job) => [job.sourceId, job.input])).toEqual([['p', undefined]]);
       // Identical stored outputs fall back to the lowest stored identity.
-      expect(await twins.deliver({ w: 1920 }, { bytes: false })).toMatchObject({
+      expect(await twins.deliver({ w: 1920 }, { bytes: true })).toMatchObject({
         rendition: { materializedId: lowest.materializedId },
       });
     } finally {

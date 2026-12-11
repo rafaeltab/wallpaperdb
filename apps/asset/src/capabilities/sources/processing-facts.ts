@@ -1,7 +1,7 @@
 import type { RenditionProcessingFacts } from './contract.js';
 import { alphaPreserved, animated, sameDepth } from './proportional-geometry.js';
 import { timelinePreserved } from './rendition-motion.js';
-import type { ProcessingPlan } from './rendition-planning.js';
+import type { ProcessingPlan } from './processing-plan.js';
 
 function processingGeometryMatches(
   facts: RenditionProcessingFacts,

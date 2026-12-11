@@ -46,5 +46,20 @@ renditionProcessorContract(drivenAdapterUnitTests, async () => ({
     depth: { kind: 'single', bits: 8 },
     alpha: 'opaque',
   },
+  sampleAnimation: {
+    sourceId: 'source_contract_animation',
+    layout: 'asset-layout-1',
+    facts: {
+      model: 'animated-sdr-webp',
+      mimeType: 'image/webp',
+      width: 64,
+      height: 48,
+      byteLength: 1024,
+      digest: 'b'.repeat(64),
+      hasAlpha: false,
+      orientation: 1,
+      animation: { frames: 3, loop: 3, delaysMs: [100, 40, 60] },
+    },
+  },
   close: async () => {},
 }));

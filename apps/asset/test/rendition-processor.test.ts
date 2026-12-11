@@ -2026,6 +2026,12 @@ renditionProcessorContract(drivenAdapterIntegrationTests, async () => {
     .jpeg()
     .toBuffer();
   const sampleJob = await makeJob('contract-jpg', jpg, 'jpg', 160, 90);
+  const animation = await animatedWebp(64, 48, 3, [
+    { fill: { r: 255, g: 0, b: 0, alpha: 1 }, delayMs: 100 },
+    { fill: { r: 0, g: 255, b: 0, alpha: 1 }, delayMs: 40 },
+    { fill: { r: 0, g: 0, b: 255, alpha: 1 }, delayMs: 60 },
+  ]);
+  const animationJob = await makeJob('contract-animation', animation, 'webp', 64, 48);
   const port = await runtime.runPromise(RenditionProcessor);
   return {
     port,
@@ -2039,6 +2045,15 @@ renditionProcessorContract(drivenAdapterIntegrationTests, async () => {
       gamut: 'srgb',
       depth: { kind: 'single', bits: 8 },
       alpha: 'opaque',
+    },
+    sampleAnimation: {
+      sourceId: animationJob.sourceId,
+      layout: 'asset-layout-1',
+      facts: {
+        ...animationJob.sourceFacts,
+        model: 'animated-sdr-webp',
+        animation: { frames: 3, loop: 3, delaysMs: [100, 40, 60] },
+      },
     },
     close: () => runtime.dispose(),
   };

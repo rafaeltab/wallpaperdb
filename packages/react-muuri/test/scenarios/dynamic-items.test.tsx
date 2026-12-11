@@ -434,13 +434,15 @@ describe('Dynamic Items Integration', componentTests, () => {
         { timeout: 1000 }
       );
 
-      // Wait a bit for any async layout operations
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
       // Layout events should have been triggered after removal
       // This ensures remaining items will be repositioned to fill the gap
-      expect(layoutStartCount.current).toBeGreaterThan(initialStartCount);
-      expect(layoutEndCount.current).toBeGreaterThan(initialEndCount);
+      await waitFor(
+        () => {
+          expect(layoutStartCount.current).toBeGreaterThan(initialStartCount);
+          expect(layoutEndCount.current).toBeGreaterThan(initialEndCount);
+        },
+        { timeout: 1000 }
+      );
     });
 
     it('should properly sequence hide and layout on removal', async () => {
@@ -512,20 +514,20 @@ describe('Dynamic Items Integration', componentTests, () => {
         { timeout: 1000 }
       );
 
-      // Wait for all animations
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await waitFor(
+        () => {
+          expect(events.indexOf('hide')).toBeGreaterThanOrEqual(0);
+          expect(events.indexOf('remove')).toBeGreaterThanOrEqual(0);
+        },
+        { timeout: 1000 }
+      );
 
-      // BUG: The 'hide' event should occur before 'remove'
-      // Currently hide is not called at all during removal
       const hideIndex = events.indexOf('hide');
       const removeIndex = events.indexOf('remove');
 
-      // Hide should have been triggered
       expect(hideIndex).toBeGreaterThanOrEqual(0);
-      // Hide should come before remove
-      if (hideIndex >= 0 && removeIndex >= 0) {
-        expect(hideIndex).toBeLessThan(removeIndex);
-      }
+      expect(removeIndex).toBeGreaterThanOrEqual(0);
+      expect(hideIndex).toBeLessThan(removeIndex);
     });
   });
 

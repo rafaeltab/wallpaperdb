@@ -639,7 +639,10 @@ it(
       const pollUntil = performance.now() + 10_000;
       let inventories = await inventoryRequests();
       while (inventories.length < 2 && performance.now() < pollUntil) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        await new Promise<void>((resolve) =>
+          // biome-ignore lint/plugin/noTestSetTimeout: polls real CLI I/O without advancing fake Date/setInterval past inventoryDueAt
+          setTimeout(resolve, 30)
+        );
         inventories = await inventoryRequests();
       }
       expect(inventories).toHaveLength(2);

@@ -553,6 +553,7 @@ it.each([
       const timers = vi
         .spyOn(promiseTimers, 'setTimeout')
         .mockImplementation((ms, value, options) =>
+          // biome-ignore lint/plugin/noTestSetTimeout: delegates spied node:timers/promises setTimeout with shortened reconnect delay
           delay(ms === 1000 && positions.at(-1) !== 25 ? 25 : ms, value, options)
         );
       syncBuiltinESMExports();

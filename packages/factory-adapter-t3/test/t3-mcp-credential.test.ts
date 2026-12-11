@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Effect } from 'effect';
 import {
   T3RuntimeUnavailable,
@@ -320,7 +321,8 @@ it(
       now += 60000;
       failIssue = true;
       await expect(running.rejected('Bearer token-1', AbortSignal.abort())).rejects.toThrow();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.waitFor(() => expect(issued).toHaveLength(2), { timeout: 1000, interval: 5 });
+      await setImmediate();
       expect(unhandled).toEqual([]);
       expect(issued).toHaveLength(2);
     } finally {

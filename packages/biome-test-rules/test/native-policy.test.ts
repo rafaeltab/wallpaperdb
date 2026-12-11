@@ -1555,3 +1555,769 @@ test.each([
 		}
 	},
 );
+
+const templateLiteral = (chunks: readonly string[], tag?: object) => ({
+	kind: "JS_TEMPLATE_EXPRESSION",
+	tag,
+	elements: chunks.map((chunk) => ({
+		kind: "JS_TEMPLATE_CHUNK_ELEMENT",
+		templateChunkToken: chunk,
+	})),
+});
+const stringLiteralType = (value: string | undefined) => ({
+	kind: "TS_STRING_LITERAL_TYPE",
+	literalToken: value === undefined ? undefined : JSON.stringify(value),
+});
+
+test.each([
+	[
+		"double-quoted about:blank in HTTP driving adapter",
+		stringLiteral("about:blank"),
+		"apps/asset/src/http/problem.ts",
+		true,
+	],
+	[
+		"single-quoted about:blank in shared OpenAPI schema package",
+		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: "'about:blank'" },
+		"packages/openapi/src/schemas/problem-details.schema.ts",
+		true,
+	],
+	[
+		"uppercase ABOUT:BLANK with whitespace in auth package",
+		stringLiteral("  ABOUT:BLANK  "),
+		"packages/auth/src/register-auth.ts",
+		true,
+	],
+	[
+		"escaped about:blank string literal",
+		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: '"about\\x3ablank"' },
+		"apps/gateway/src/http/index.ts",
+		true,
+	],
+	[
+		"untagged static template literal about:blank",
+		templateLiteral(["about:blank"]),
+		"apps/user/src/http/problem.ts",
+		true,
+	],
+	[
+		"TypeScript string literal type about:blank",
+		stringLiteralType("about:blank"),
+		"packages/factory-http-contract/src/protocol.ts",
+		true,
+	],
+	[
+		"about:blank in Factory driven adapter package",
+		stringLiteral("about:blank"),
+		"/repo/packages/factory-adapter-github/src/http.ts",
+		true,
+	],
+	[
+		"Windows path in backend HTTP adapter",
+		stringLiteral("about:blank"),
+		"C:\\repo\\apps\\asset\\src\\http\\problem.ts",
+		true,
+	],
+	[
+		"explicit WallpaperDB problem type URI",
+		stringLiteral(
+			"https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/not-found.md",
+		),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"explanatory prose mentioning about:blank",
+		stringLiteral("Do not default Problem Details type to about:blank."),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"tagged template literal with about:blank chunk",
+		templateLiteral(["about:blank"], identifier("raw")),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"interpolated template literal",
+		{
+			kind: "JS_TEMPLATE_EXPRESSION",
+			elements: [
+				{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", templateChunkToken: "about:" },
+				{ kind: "JS_TEMPLATE_ELEMENT", expression: identifier("target") },
+			],
+		},
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"missing string token",
+		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: undefined },
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"missing literal type token",
+		stringLiteralType(undefined),
+		"apps/asset/src/http/problem.ts",
+		false,
+	],
+	[
+		"browser frontend apps/web is excluded",
+		stringLiteral("about:blank"),
+		"apps/web/src/components/preview.tsx",
+		false,
+	],
+	[
+		"browser apps/web-e2e is excluded",
+		stringLiteral("about:blank"),
+		"apps/web-e2e/src/verify-environment.ts",
+		false,
+	],
+	[
+		"browser Factory frontend package is excluded",
+		stringLiteral("about:blank"),
+		"packages/factory-frontend/src/App.tsx",
+		false,
+	],
+	[
+		"Factory test fixtures package source is excluded",
+		stringLiteral("about:blank"),
+		"/repo/packages/factory-test-fixtures/src/protocol.ts",
+		false,
+	],
+	[
+		"checkout below an ancestor apps/web directory is still checked",
+		stringLiteral("about:blank"),
+		"/home/dev/apps/web/wallpaperdb/apps/asset/src/http/problem.ts",
+		true,
+	],
+	[
+		"checkout below an ancestor Factory frontend directory is still checked",
+		stringLiteral("about:blank"),
+		"/srv/packages/factory-frontend/repo/packages/openapi/src/problem.ts",
+		true,
+	],
+	[
+		"root-level repository file outside workspaces",
+		stringLiteral("about:blank"),
+		"/repo/scripts/problem.ts",
+		true,
+	],
+	[
+		"vendored crap-typescript-core non-source file",
+		stringLiteral("about:blank"),
+		"/repo/packages/crap-typescript-core/scripts/example.ts",
+		true,
+	],
+	[
+		"vendored crap-typescript-core source is excluded",
+		stringLiteral("about:blank"),
+		"/repo/packages/crap-typescript-core/src/utils.ts",
+		false,
+	],
+	[
+		"vendored istanbul-lib-coverage source is excluded",
+		stringLiteral("about:blank"),
+		"C:\\repo\\packages\\istanbul-lib-coverage\\src\\coverage.ts",
+		false,
+	],
+] as const)(
+	"checks noAboutBlankProblemType for %s",
+	functionalDetailTests,
+	(_, node, filePath, rejected) => {
+		rules.noAboutBlankProblemType.run(
+			node as unknown as Parameters<
+				typeof rules.noAboutBlankProblemType.run
+			>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(node);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noAboutBlankProblemType:");
+			expect(diagnostics[0].message).toContain("problem-type URI");
+		}
+	},
+);
+
+function semanticContext(
+	filePath: string,
+	bindings: ReadonlyMap<object, object> = new Map(),
+) {
+	return {
+		filePath,
+		model: {
+			binding(reference: object) {
+				const syntax = bindings.get(reference);
+				return syntax ? { syntax: () => syntax } : undefined;
+			},
+		},
+	} as unknown as Parameters<typeof rules.noTestSetTimeout.run>[1];
+}
+
+function namedImportBinding(
+	localName: string,
+	importedName: string | undefined,
+	source: string,
+) {
+	const clause = {
+		kind: "JS_IMPORT_NAMED_CLAUSE",
+		source: { kind: "JS_MODULE_SOURCE", valueToken: JSON.stringify(source) },
+	};
+	const specifiers = { kind: "JS_NAMED_IMPORT_SPECIFIERS", parent: clause };
+	const list = { kind: "JS_NAMED_IMPORT_SPECIFIER_LIST", parent: specifiers };
+	const specifier =
+		importedName === undefined
+			? { kind: "JS_SHORTHAND_NAMED_IMPORT_SPECIFIER", parent: list }
+			: {
+					kind: "JS_NAMED_IMPORT_SPECIFIER",
+					name: { kind: "JS_LITERAL_EXPORT_NAME", value: importedName },
+					parent: list,
+				};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: specifier,
+	};
+}
+
+function defaultOrNamespaceImportBinding(
+	localName: string,
+	specifierKind:
+		| "JS_DEFAULT_IMPORT_SPECIFIER"
+		| "JS_NAMESPACE_IMPORT_SPECIFIER",
+	clauseKind: "JS_IMPORT_DEFAULT_CLAUSE" | "JS_IMPORT_NAMESPACE_CLAUSE",
+	source: string,
+) {
+	const clause = {
+		kind: clauseKind,
+		source: { kind: "JS_MODULE_SOURCE", valueToken: JSON.stringify(source) },
+	};
+	const specifier = { kind: specifierKind, parent: clause };
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: specifier,
+	};
+}
+
+function variableAliasBinding(localName: string, expression: object) {
+	const declarator = {
+		kind: "JS_VARIABLE_DECLARATOR",
+		initializer: { kind: "JS_INITIALIZER_CLAUSE", expression },
+	};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: declarator,
+	};
+}
+
+function destructuredBinding(
+	localName: string,
+	propertyName: string | undefined,
+	expression: object,
+) {
+	const declarator = {
+		kind: "JS_VARIABLE_DECLARATOR",
+		initializer: { kind: "JS_INITIALIZER_CLAUSE", expression },
+	};
+	const pattern = { kind: "JS_OBJECT_BINDING_PATTERN", parent: declarator };
+	const list = {
+		kind: "JS_OBJECT_BINDING_PATTERN_PROPERTY_LIST",
+		parent: pattern,
+	};
+	const member =
+		propertyName === undefined
+			? { kind: "JS_OBJECT_BINDING_PATTERN_SHORTHAND_PROPERTY", parent: list }
+			: {
+					kind: "JS_OBJECT_BINDING_PATTERN_PROPERTY",
+					member: { kind: "JS_LITERAL_MEMBER_NAME", value: propertyName },
+					parent: list,
+				};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: member,
+	};
+}
+
+const awaitedImportExpr = (source: string) => ({
+	kind: "JS_AWAIT_EXPRESSION",
+	argument: {
+		kind: "JS_IMPORT_CALL_EXPRESSION",
+		arguments: {
+			kind: "JS_CALL_ARGUMENTS",
+			args: [stringLiteral(source)],
+		},
+	},
+});
+
+const requireExpr = (source: string) =>
+	callExpr(identifier("require"), [stringLiteral(source)]);
+
+test.each([
+	[
+		"global setTimeout call",
+		() => ({
+			call: callExpr(identifier("setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"parenthesized global setTimeout call",
+		() => ({
+			call: callExpr(parens(identifier("setTimeout")), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"globalThis.setTimeout call",
+		() => ({
+			call: callExpr(staticMember(identifier("globalThis"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"window.setTimeout call",
+		() => ({
+			call: callExpr(staticMember(identifier("window"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"global.setTimeout call",
+		() => ({
+			call: callExpr(staticMember(identifier("global"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"self['setTimeout'] computed call",
+		() => ({
+			call: callExpr(
+				computedMember(identifier("self"), stringLiteral("setTimeout")),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"shorthand import setTimeout from node:timers/promises",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("setTimeout", undefined, "node:timers/promises"),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"aliased import setTimeout as delay from timers/promises",
+		() => {
+			const callee = identifier("delay");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("delay", "setTimeout", "timers/promises"),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"quoted aliased import 'setTimeout' as delay from node:timers",
+		() => {
+			const callee = identifier("delay");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("delay", '"setTimeout"', "node:timers"),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"default import promiseTimers.setTimeout from node:timers/promises",
+		() => {
+			const host = identifier("promiseTimers");
+			return {
+				call: callExpr(staticMember(host, "setTimeout"), []),
+				bindings: new Map([
+					[
+						host.name,
+						defaultOrNamespaceImportBinding(
+							"promiseTimers",
+							"JS_DEFAULT_IMPORT_SPECIFIER",
+							"JS_IMPORT_DEFAULT_CLAUSE",
+							"node:timers/promises",
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"namespace import timers.setTimeout from timers",
+		() => {
+			const host = identifier("timers");
+			return {
+				call: callExpr(staticMember(host, "setTimeout"), []),
+				bindings: new Map([
+					[
+						host.name,
+						defaultOrNamespaceImportBinding(
+							"timers",
+							"JS_NAMESPACE_IMPORT_SPECIFIER",
+							"JS_IMPORT_NAMESPACE_CLAUSE",
+							"timers",
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"direct awaited dynamic import (await import('node:timers/promises')).setTimeout",
+		() => ({
+			call: callExpr(
+				staticMember(awaitedImportExpr("node:timers/promises"), "setTimeout"),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"direct require('timers/promises').setTimeout",
+		() => ({
+			call: callExpr(
+				staticMember(requireExpr("timers/promises"), "setTimeout"),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"destructured shorthand from awaited import('node:timers/promises')",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						destructuredBinding(
+							"setTimeout",
+							undefined,
+							awaitedImportExpr("node:timers/promises"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"destructured alias from awaited import('node:timers/promises')",
+		() => {
+			const callee = identifier("delay");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						destructuredBinding(
+							"delay",
+							"setTimeout",
+							awaitedImportExpr("node:timers/promises"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"variable alias const nativeTimeout = globalThis.setTimeout",
+		() => {
+			const callee = identifier("nativeTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						variableAliasBinding(
+							"nativeTimeout",
+							staticMember(identifier("globalThis"), "setTimeout"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"variable alias const timers = await import('node:timers/promises'); timers.setTimeout()",
+		() => {
+			const host = identifier("timers");
+			return {
+				call: callExpr(staticMember(host, "setTimeout"), []),
+				bindings: new Map([
+					[
+						host.name,
+						variableAliasBinding(
+							"timers",
+							awaitedImportExpr("node:timers/promises"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"self-referential variable alias terminates safely",
+		() => {
+			const callee = identifier("loop");
+			const alias = variableAliasBinding("loop", callee);
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([[callee.name, alias]]),
+			};
+		},
+		false,
+	],
+	[
+		"socket.setTimeout is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("socket"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"test.setTimeout is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("test"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"fake.setTimeout is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("fake"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"import setImmediate from node:timers/promises is permitted",
+		() => {
+			const callee = identifier("setImmediate");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding(
+							"setImmediate",
+							undefined,
+							"node:timers/promises",
+						),
+					],
+				]),
+			};
+		},
+		false,
+	],
+	[
+		"import setTimeout from non-timer module is permitted",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("setTimeout", undefined, "./custom-helper.ts"),
+					],
+				]),
+			};
+		},
+		false,
+	],
+	[
+		"local helper named setTimeout is permitted",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						{ kind: "JS_IDENTIFIER_BINDING", nameToken: "setTimeout" },
+					],
+				]),
+			};
+		},
+		false,
+	],
+	[
+		"vi.waitFor call is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("vi"), "waitFor"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"require with spread argument is ignored",
+		() => ({
+			call: callExpr(
+				staticMember(
+					callExpr(identifier("require"), [{ kind: "JS_SPREAD" }]),
+					"setTimeout",
+				),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"require with dynamic identifier argument is ignored",
+		() => ({
+			call: callExpr(
+				staticMember(
+					callExpr(identifier("require"), [identifier("specifier")]),
+					"setTimeout",
+				),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"missing callee is ignored",
+		() => ({ call: callExpr(undefined, []), bindings: new Map() }),
+		false,
+	],
+] as const)(
+	"checks noTestSetTimeout for %s",
+	functionalDetailTests,
+	(_, setup, rejected) => {
+		const { call, bindings } = setup();
+		rules.noTestSetTimeout.run(
+			call as unknown as Parameters<typeof rules.noTestSetTimeout.run>[0],
+			semanticContext("apps/asset/test/example.test.ts", bindings),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(call);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noTestSetTimeout:");
+			expect(diagnostics[0].message).toContain(
+				"biome-ignore lint/plugin/noTestSetTimeout:",
+			);
+		}
+	},
+);
+
+test.each([
+	["backend app test file", "apps/asset/test/http.test.ts", true],
+	["backend app test helper", "/repo/apps/user/test/helpers/fixture.ts", true],
+	["colocated spec file", "apps/web/src/example.spec.tsx", true],
+	["E2E specs directory", "apps/web-e2e/specs/upload.ts", true],
+	["module test file", "scripts/example.test.mts", true],
+	[
+		"Factory test fixtures package source",
+		"/repo/packages/factory-test-fixtures/src/protocol.ts",
+		true,
+	],
+	[
+		"Windows path in Factory test fixtures package source",
+		"C:\\repo\\packages\\factory-test-fixtures\\src\\setup.ts",
+		true,
+	],
+	["root-level test helper directory", "/repo/test/helpers/tags.ts", true],
+	[
+		"test file in a checkout below an ancestor tests directory",
+		"/home/dev/tests/wallpaperdb/apps/asset/test/http.test.ts",
+		true,
+	],
+	["backend production source", "apps/asset/src/http/index.ts", false],
+	[
+		"production source in a checkout below an ancestor test directory",
+		"/home/dev/test/wallpaperdb/apps/asset/src/timer.ts",
+		false,
+	],
+	[
+		"Factory adapter source in a checkout below an ancestor specs directory",
+		"C:\\specs\\wallpaperdb\\packages\\factory-adapter-t3\\src\\runtime.ts",
+		false,
+	],
+	[
+		"experiment workspace source in a checkout below an ancestor test directory",
+		"/home/dev/test/wallpaperdb/experiments/probe/src/timer.ts",
+		false,
+	],
+	[
+		"experiment workspace test file",
+		"/repo/experiments/probe/test/timer.test.ts",
+		true,
+	],
+	[
+		"production source in a checkout below an ancestor test-fixtures package",
+		"/srv/packages/factory-test-fixtures/repo/apps/asset/src/timer.ts",
+		false,
+	],
+	[
+		"Factory driven adapter package source",
+		"/repo/packages/factory-adapter-t3/src/runtime.ts",
+		false,
+	],
+	[
+		"shared test utilities package source",
+		"packages/test-utils/src/wait.ts",
+		false,
+	],
+	["repository script", "scripts/example.ts", false],
+] as const)(
+	"scopes noTestSetTimeout to test code: %s",
+	functionalDetailTests,
+	(_, filePath, rejected) => {
+		const call = callExpr(identifier("setTimeout"), []);
+		rules.noTestSetTimeout.run(
+			call as unknown as Parameters<typeof rules.noTestSetTimeout.run>[0],
+			semanticContext(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+	},
+);

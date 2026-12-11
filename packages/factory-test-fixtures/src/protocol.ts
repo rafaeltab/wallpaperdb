@@ -393,6 +393,7 @@ export async function runProtocol(
       const deadline = Date.now() + 20000;
       while (!existsSync(join(config.directory, separate ? `release-${boundary}` : 'release'))) {
         if (Date.now() > deadline) throw new Error('Controlled protocol hold expired');
+        // biome-ignore lint/plugin/noTestSetTimeout: standalone child CLI fixture (outside Vitest) polling for release marker with a bounded deadline
         await setTimeout(20, undefined, { signal });
       }
       writeFileSync(join(config.directory, 'released'), boundary);
@@ -692,6 +693,7 @@ export async function runProtocol(
       await hold('planner-settle');
       if (config.planner?.settleDelayMs) {
         const { setTimeout } = await import('node:timers/promises');
+        // biome-ignore lint/plugin/noTestSetTimeout: deliberate settlement latency stimulus in standalone child CLI fixture
         await setTimeout(config.planner.settleDelayMs, undefined, { signal });
       }
       if (!config.planner?.settleUnconfirmed)
@@ -2160,6 +2162,7 @@ export async function runProtocol(
           environment.FACTORY_WS_FIXTURE ? 'held' : String(process.pid)
         );
         const { setTimeout: delay } = await import('node:timers/promises');
+        // biome-ignore lint/plugin/noTestSetTimeout: abortable observation hold stimulus in standalone child CLI fixture
         await delay(30000, undefined, { signal });
       }
       const parallelResources = config.parallel

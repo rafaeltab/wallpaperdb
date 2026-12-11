@@ -99,6 +99,7 @@ export function assetFixture() {
         return;
       }
       const id = ++sequence;
+      // biome-ignore lint/plugin/noTestSetTimeout: bounds subprocess RPC call with a hard deadline
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`Asset fixture ${operation} timed out: ${diagnostics}`));
@@ -112,6 +113,7 @@ export function assetFixture() {
       return await Promise.race([
         completed,
         new Promise<null>((resolve) => {
+          // biome-ignore lint/plugin/noTestSetTimeout: bounds subprocess teardown grace window before escalating signals
           timer = setTimeout(() => resolve(null), ms);
         }),
       ]);

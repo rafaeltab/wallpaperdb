@@ -124,7 +124,10 @@ it(
   async () => {
     const nativeTimeout = globalThis.setTimeout;
     const pause = (milliseconds: number) =>
-      new Promise<void>((resolve) => nativeTimeout(resolve, milliseconds));
+      new Promise<void>((resolve) =>
+        // biome-ignore lint/plugin/noTestSetTimeout: polls real child-process I/O while fake timers freeze global setTimeout
+        nativeTimeout(resolve, milliseconds)
+      );
     // Child I/O must settle without advancing the clock that controls this race.
     const waitForIO = async (check: () => Promise<void>) => {
       let failure: unknown;
@@ -460,7 +463,10 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
     // can finish and the following cycle can see its updated quota window.
     for (let second = 0; second < 120 && (await discoveries()).length === 1; second++) {
       await vi.advanceTimersByTimeAsync(1000);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) =>
+        // biome-ignore lint/plugin/noTestSetTimeout: yields for real child-process I/O between explicit 1s fake-timer advances
+        setTimeout(resolve, 20)
+      );
     }
     expect((await discoveries()).length).toBeGreaterThan(1);
     expect(

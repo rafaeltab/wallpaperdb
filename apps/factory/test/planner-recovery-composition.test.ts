@@ -259,6 +259,7 @@ it(
         while (!(await ready())) {
           expect(previewFinished).not.toHaveBeenCalled();
           if (performance.now() >= timeout) throw new Error(failure);
+          // biome-ignore lint/plugin/noTestSetTimeout: polls real child-process I/O while fake timers keep Date and setInterval frozen
           await delay(20);
         }
       };

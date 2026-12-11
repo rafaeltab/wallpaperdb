@@ -2326,7 +2326,7 @@ test(
 			JSON.stringify({
 				name: "@wallpaperdb/example-adapter-c",
 				type: "module",
-				dependencies: { "@wallpaperdb/example-capabilities": "workspace:*" },
+				peerDependencies: { "@wallpaperdb/example-capabilities": "*" },
 			}),
 		);
 		project.write(
@@ -2340,6 +2340,8 @@ test(
 				type: "module",
 				dependencies: {
 					"@wallpaperdb/example-capabilities": "workspace:*",
+				},
+				optionalDependencies: {
 					"@wallpaperdb/example-adapter-c": "workspace:*",
 				},
 			}),
@@ -2353,13 +2355,33 @@ test(
 );
 
 test(
-	"architecture workspace check discovers an application that only depends on a checked capabilities package",
+	"architecture workspace check discovers a delegating composition root but ignores applications that only consume capability contracts",
 	serviceCompositionTests,
 	(t) => {
 		const project = sharedPackageFixture(t);
 		project.write(
 			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
 			"export type { Item } from './contract.js';\n",
+		);
+		project.write(
+			"packages/example-adapter/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example-adapter",
+				type: "module",
+				peerDependencies: { "@wallpaperdb/example-capabilities": "*" },
+			}),
+		);
+		project.write(
+			"apps/consumer/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/consumer",
+				type: "module",
+				dependencies: { "@wallpaperdb/example-capabilities": "workspace:*" },
+			}),
+		);
+		project.write(
+			"apps/consumer/src/view.ts",
+			"export type { Item } from '@wallpaperdb/example-capabilities/catalogue';\n",
 		);
 		expect(project.runWorkspaces().status).toBe(0);
 		fs.rmSync(path.join(project.root, "apps/example/quality.config.json"));
@@ -2368,7 +2390,10 @@ test(
 			JSON.stringify({
 				name: "@wallpaperdb/example",
 				type: "module",
-				dependencies: { "@wallpaperdb/example-capabilities": "workspace:*" },
+				dependencies: {
+					"@wallpaperdb/example-capabilities": "workspace:*",
+					"@wallpaperdb/example-adapter": "workspace:*",
+				},
 			}),
 		);
 		const result = project.runWorkspaces();
@@ -2376,5 +2401,6 @@ test(
 		expect(result.stderr).toMatch(
 			/example: backend application requires package\.json and quality\.config\.json/,
 		);
+		expect(result.stderr).not.toMatch(/consumer/);
 	},
 );

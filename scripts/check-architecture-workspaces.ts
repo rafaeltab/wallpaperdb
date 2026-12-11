@@ -12,7 +12,11 @@ import {
 	importPaths,
 	type SharedPackageSpec,
 } from "./lib/architecture-exports.ts";
-import { workspacePackages } from "./lib/architecture-packages.ts";
+import {
+	isDelegatingComposition,
+	readManifest,
+	workspacePackages,
+} from "./lib/architecture-packages.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const apps = path.join(repo, "apps");
@@ -21,31 +25,21 @@ let checked = 0;
 
 // An application that delegates its capabilities to a checked package has no
 // src/capabilities of its own, so its dependencies identify it as a backend.
+const packagesByName = workspacePackages(repo);
 const capabilityPackageNames = new Set(
-	[...workspacePackages(repo)]
+	[...packagesByName]
 		.filter(([, pkg]) =>
 			fs.existsSync(path.join(pkg.directory, "quality.config.json")),
 		)
 		.map(([name]) => name),
 );
 
-function dependsOnCapabilityPackage(packageFile: string) {
-	try {
-		const manifest: unknown = JSON.parse(fs.readFileSync(packageFile, "utf8"));
-		const dependencies =
-			typeof manifest === "object" &&
-			manifest !== null &&
-			"dependencies" in manifest
-				? manifest.dependencies
-				: undefined;
-		return (
-			typeof dependencies === "object" &&
-			dependencies !== null &&
-			Object.keys(dependencies).some((name) => capabilityPackageNames.has(name))
-		);
-	} catch {
-		return false;
-	}
+function delegatesCapabilities(packageFile: string) {
+	const manifest = readManifest(packageFile);
+	return (
+		manifest !== undefined &&
+		isDelegatingComposition(manifest, packagesByName, capabilityPackageNames)
+	);
 }
 
 if (fs.existsSync(apps)) {
@@ -70,7 +64,7 @@ if (fs.existsSync(apps)) {
 			!hasCapabilities &&
 			!hasQualityConfig &&
 			!hasLintArchitectureScript &&
-			!(fs.existsSync(packageFile) && dependsOnCapabilityPackage(packageFile))
+			!delegatesCapabilities(packageFile)
 		) {
 			continue;
 		}

@@ -21,15 +21,35 @@ export function issueNumber(number: number): number {
   throw new RangeError(`An issue number is a positive integer, not ${number}.`);
 }
 
+export function issueNumbers(numbers: readonly number[]): readonly number[] {
+  if (numbers.length === 0) throw new RangeError('Reading issues needs at least one issue number.');
+  return numbers.map(issueNumber);
+}
+
+/**
+ * What GitHub charges a query that reads this many issues: a point for every hundred requests its
+ * connections could need, where each issue is read with six connections.
+ */
+export function issueQueryCost(issues: number, otherConnections = 0): number {
+  return Math.max(1, Math.round((issues * connections.length + otherConnections) / 100));
+}
+
 /**
  * What the SDK reports for an issue with a list longer than GitHub serves at once, where `path`
  * leads to the issue in the answer. `null` when every list is served completely.
  */
 export function incompleteRead(issue: Issue, path: string): GitHubFailure | null {
-  const truncated = connections.filter((name) => issue[name].length > connectionSize);
-  if (truncated.length === 0) return null;
-  const message = truncated
-    .map((name) => `${path}.${name}: GitHub holds more entries than it returned`)
-    .join('; ');
-  return { kind: 'incomplete-read', message };
+  return incompleteReads([{ issue, path }]);
+}
+
+/** As `incompleteRead`, for every issue of one answer in the order the answer holds them. */
+export function incompleteReads(
+  answered: readonly { readonly issue: Issue | null; readonly path: string }[]
+): GitHubFailure | null {
+  const truncated = answered.flatMap(({ issue, path }) =>
+    connections
+      .filter((name) => issue !== null && issue[name].length > connectionSize)
+      .map((name) => `${path}.${name}: GitHub holds more entries than it returned`)
+  );
+  return truncated.length > 0 ? { kind: 'incomplete-read', message: truncated.join('; ') } : null;
 }

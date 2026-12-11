@@ -10,6 +10,7 @@ import {
   captureGitHub,
   readCaptures,
 } from '../src/capture/index.js';
+import { capturedIssues, missingIssue } from '../src/capture/operations.js';
 import {
   type GitHubTester,
   httpDriver,
@@ -89,6 +90,16 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
   readIssue: ([answer]) => {
     const { data } = answer as { data: { repository: { issue: IssueAnswer } } };
     return reportedIssue(data.repository.issue);
+  },
+  readIssues: ([answer]) => {
+    const { repository } = (answer as { data: { repository: Record<string, IssueAnswer | null> } })
+      .data;
+    return [capturedIssues.issue, capturedIssues.closedBlocker, missingIssue].map(
+      (number, index) => {
+        const answered = repository[`issue${index}`];
+        return { number, issue: answered && reportedIssue(answered) };
+      }
+    );
   },
 };
 

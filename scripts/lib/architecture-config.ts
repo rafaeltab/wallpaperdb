@@ -2,6 +2,10 @@ import fs from "node:fs";
 
 export interface ArchitectureConfig {
 	readonly capabilitiesPackage?: string;
+	/** Driven adapter packages of an application that delegates its hexagon to packages. */
+	readonly adapterPackages: readonly string[];
+	/** Shared infrastructure packages those adapter packages may import. */
+	readonly sharedAdapterPackages: readonly string[];
 	readonly publicModules: readonly string[];
 	readonly sharedAdapterModules: readonly string[];
 	readonly allowedCapabilityDependencies: Readonly<
@@ -110,6 +114,64 @@ function parseCapabilitiesPackage(
 	return value;
 }
 
+const packageNamePattern = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/;
+
+function parsePackageList(
+	applicationName: string,
+	raw: Record<string, unknown>,
+	key: "adapterPackages" | "sharedAdapterPackages",
+	errors: string[],
+): string[] {
+	const value = raw[key];
+	if (value === undefined) return [];
+	if (
+		!Array.isArray(value) ||
+		!value.every(
+			(item): item is string =>
+				typeof item === "string" && packageNamePattern.test(item),
+		) ||
+		new Set(value).size !== value.length
+	) {
+		errors.push(
+			`${applicationName}: quality.config.json ${key} must be an array of unique package names`,
+		);
+		return [];
+	}
+	return value;
+}
+
+function delegatedPackageErrors(
+	applicationName: string,
+	capabilitiesPackage: string | undefined,
+	adapterPackages: readonly string[],
+	sharedAdapterPackages: readonly string[],
+): string[] {
+	const errors: string[] = [];
+	if (
+		(adapterPackages.length > 0 || sharedAdapterPackages.length > 0) &&
+		capabilitiesPackage === undefined
+	) {
+		errors.push(
+			`${applicationName}: adapterPackages and sharedAdapterPackages require capabilitiesPackage`,
+		);
+	}
+	for (const name of adapterPackages) {
+		if (sharedAdapterPackages.includes(name)) {
+			errors.push(
+				`${applicationName}: ${name} cannot be both an adapter package and a shared adapter package`,
+			);
+		}
+	}
+	for (const name of [...adapterPackages, ...sharedAdapterPackages]) {
+		if (name === capabilitiesPackage) {
+			errors.push(
+				`${applicationName}: capabilitiesPackage ${name} cannot also be an adapter package`,
+			);
+		}
+	}
+	return errors;
+}
+
 export function parseArchitectureConfig(
 	applicationName: string,
 	configFile: string,
@@ -153,9 +215,31 @@ export function parseArchitectureConfig(
 		parsed,
 		errors,
 	);
+	const adapterPackages = parsePackageList(
+		applicationName,
+		parsed,
+		"adapterPackages",
+		errors,
+	);
+	const sharedAdapterPackages = parsePackageList(
+		applicationName,
+		parsed,
+		"sharedAdapterPackages",
+		errors,
+	);
+	errors.push(
+		...delegatedPackageErrors(
+			applicationName,
+			capabilitiesPackage,
+			adapterPackages,
+			sharedAdapterPackages,
+		),
+	);
 	return {
 		config: {
 			capabilitiesPackage,
+			adapterPackages,
+			sharedAdapterPackages,
 			publicModules,
 			sharedAdapterModules,
 			allowedCapabilityDependencies,

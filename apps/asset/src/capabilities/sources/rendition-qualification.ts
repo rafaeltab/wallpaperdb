@@ -34,6 +34,8 @@ import {
 import {
   animationEncodable,
   animationWithinLimits,
+  motionOf,
+  requestedMotion,
   sourceAnimation,
   type Animation,
   type AnimationLimits,
@@ -91,12 +93,12 @@ function conversionSource(
 /** Animated output keeps every frame and its timing, so it needs an animated Source and an
  * encoder that writes its delays unchanged. Static output is the first fully composed frame. */
 function motionEncodable(
-  src: Pick<ConversionSource, 'animation'>,
+  animation: Animation | undefined,
   motion: RenditionMotion,
   format: Format
 ) {
   if (motion === 'static') return true;
-  return src.animation !== undefined && animationEncodable(format, src.animation);
+  return animation !== undefined && animationEncodable(format, animation);
 }
 
 const srgbP3Conversion = (source: RenditionGamut, target: RenditionGamut) =>
@@ -243,7 +245,11 @@ function qualifySdrConversion({
   target,
 }: RenditionQualificationInput): QualifiedRenditionPath | undefined {
   const src = conversionSource(source.facts, supplementary);
-  if (!src || target.range !== 'sdr' || !motionEncodable(src, target.motion, target.format))
+  if (
+    !src ||
+    target.range !== 'sdr' ||
+    !motionEncodable(src.animation, target.motion, target.format)
+  )
     return undefined;
   const bits = outputBits(target.format, src.bits, target.depth);
   if (!bits) return undefined;
@@ -347,18 +353,16 @@ function mayQualifyColors(input: RenditionPotentialInput, gamut: RenditionGamut 
   return alpha === null || alpha === 'opaque' || colorEncodable(request.transparency, gamut);
 }
 
-function potentialMotion({ request, source, reference }: RenditionPotentialInput): RenditionMotion {
-  if (request.motion === 'static' || request.motion === 'animated') return request.motion;
-  const facts = request.motion === 'inherit' ? source.facts : reference.facts;
-  return animated(facts) ? 'animated' : 'static';
-}
-
 function mayQualifySelectors(input: RenditionPotentialInput, output: Format) {
   const { request, refSup, source } = input;
   if (request.range === 'hdr' || (request.range === 'preserve' && refSup?.range === 'hdr'))
     return false;
-  const animation = sourceAnimation(source.facts);
-  return motionEncodable(animation ? { animation } : {}, potentialMotion(input), output);
+  const motion = requestedMotion(
+    request.motion,
+    motionOf(source.facts),
+    motionOf(input.reference.facts)
+  );
+  return motionEncodable(sourceAnimation(source.facts), motion, output);
 }
 
 function mayQualifySdrConversion(input: RenditionPotentialInput): boolean {
@@ -409,7 +413,7 @@ function outputsForFormat(
   motion: RenditionMotion
 ): QualifiedOutput[] {
   const outputs: QualifiedOutput[] = [];
-  if (!motionEncodable(src, motion, format)) return outputs;
+  if (!motionEncodable(src.animation, motion, format)) return outputs;
   for (const gamut of renditionGamuts)
     for (const bits of outputDepths[format]) {
       if (!gamutOperation(src.gamut, gamut, format, { source: src.bits, output: bits })) continue;
@@ -492,8 +496,7 @@ function validJobColor(job: RenditionProcessingJob) {
 function validJobKind(job: RenditionProcessingJob) {
   if (job.path !== 'sdr-resize' && job.path !== 'convert') return false;
   if (job.range !== 'sdr' || !decodableSource(job.sourceFacts)) return false;
-  const animation = sourceAnimation(job.sourceFacts);
-  return motionEncodable(animation ? { animation } : {}, job.motion, job.format);
+  return motionEncodable(sourceAnimation(job.sourceFacts), job.motion, job.format);
 }
 
 /** Single owner of the job-level checks for native SDR conversion; returns the coded

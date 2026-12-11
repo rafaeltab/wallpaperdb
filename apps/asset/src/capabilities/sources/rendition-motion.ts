@@ -1,6 +1,6 @@
-import type { SourceFacts } from './contract.js';
+import type { RenditionMotion, RenditionRequest, SourceFacts } from './contract.js';
 import type { RenditionLimits } from './policy.js';
-import type { Format } from './proportional-geometry.js';
+import { animated, type Format } from './proportional-geometry.js';
 
 export type Animation = NonNullable<SourceFacts['animation']>;
 
@@ -13,6 +13,19 @@ export function sourceAnimation(facts: SourceFacts): Animation | undefined {
     return undefined;
   return animation;
 }
+
+/** The motion a request resolves to: `inherit` follows the Source, `preserve` the reference. */
+export function requestedMotion(
+  motion: RenditionRequest['motion'],
+  source: RenditionMotion,
+  reference: RenditionMotion
+): RenditionMotion {
+  if (motion === 'inherit') return source;
+  return motion === 'preserve' ? reference : motion;
+}
+
+export const motionOf = (facts: SourceFacts): RenditionMotion =>
+  animated(facts) ? 'animated' : 'static';
 
 export type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
 

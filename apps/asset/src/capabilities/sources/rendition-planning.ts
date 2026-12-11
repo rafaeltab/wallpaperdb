@@ -43,7 +43,7 @@ import {
   withinLimits,
   type Format,
 } from './proportional-geometry.js';
-import { animationWithinLimits } from './rendition-motion.js';
+import { animationWithinLimits, motionOf, requestedMotion } from './rendition-motion.js';
 import { defaultRenditionQualification } from './rendition-qualification.js';
 
 const maxRetryAfterSeconds = 30;
@@ -211,7 +211,7 @@ function completeSourceFacts(
   if (!format || !sup?.range || !sup.gamut || !sup.depth || !alpha) return undefined;
   return {
     format,
-    motion: animated(source.facts) ? 'animated' : 'static',
+    motion: motionOf(source.facts),
     range: sup.range,
     gamut: sup.gamut,
     depth: sup.depth,
@@ -225,14 +225,7 @@ function resolveTargetMotion(
   reference: AcceptedSource,
   format: Format
 ): RenditionMotion | undefined {
-  const motion: RenditionMotion =
-    request.motion === 'inherit'
-      ? src.motion
-      : request.motion === 'preserve'
-        ? animated(reference.facts)
-          ? 'animated'
-          : 'static'
-        : request.motion;
+  const motion = requestedMotion(request.motion, src.motion, motionOf(reference.facts));
   if (motion === 'animated' && (src.motion !== 'animated' || !animatedFormats.has(format)))
     return undefined;
   return motion;
@@ -661,12 +654,9 @@ function motionTransformPossible(
   targetFormat: Format,
   ctx: BlockerContext
 ) {
-  const needAnim =
-    ctx.request.motion === 'animated' ||
-    (ctx.request.motion === 'inherit' && animated(source.facts)) ||
-    (ctx.request.motion === 'preserve' && animated(ctx.reference.facts));
   return (
-    !needAnim ||
+    requestedMotion(ctx.request.motion, motionOf(source.facts), motionOf(ctx.reference.facts)) ===
+      'static' ||
     (animated(source.facts) &&
       animatedFormats.has(targetFormat) &&
       animationWithinLimits(source.facts, ctx.limits))

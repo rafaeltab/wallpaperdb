@@ -1,16 +1,20 @@
-// Biome supplies absolute file paths, so workspace files are classified only by
-// the part after the innermost apps/<name>/ or packages/<name>/ root, and
-// directories above the checkout cannot change their scope. Root-level files
-// outside apps/packages reach these rules only through test-file includes.
-const WORKSPACE_ROOT_PATTERN = /^(?:.*\/)?((?:apps|packages)\/[^/]+)\/(.*)$/;
+// Biome supplies absolute file paths and no repository root, so files inside
+// apps/*, packages/*, and experiments/* workspaces are classified only by the
+// part after the innermost workspace root; directories above the checkout cannot
+// change their scope. Files of the root scripts, infra, and test directories have
+// no workspace segment and keep their full path, so a checkout below a directory
+// shaped like a workspace root (for example .../apps/web/) is indistinguishable
+// from a file inside that workspace.
+const WORKSPACE_ROOT_PATTERN =
+	/^(?:.*\/)?((?:apps|packages|experiments)\/[^/]+)\/(.*)$/;
 const TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:test|tests|specs)\//;
 const TEST_FILE_NAME_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const TEST_FIXTURE_WORKSPACE_PATTERN = /^packages\/[^/]*test-fixtures$/;
 
 export interface WorkspacePath {
-	/** Workspace root such as `apps/web`, or undefined outside apps/packages. */
+	/** Workspace root such as `apps/web`, or undefined for root-level files. */
 	readonly workspace: string | undefined;
-	/** Path inside the workspace, or the whole path outside apps/packages. */
+	/** Path inside the workspace, or the whole path for root-level files. */
 	readonly relativePath: string;
 }
 

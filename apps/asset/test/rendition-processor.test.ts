@@ -1499,26 +1499,87 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     }
   }, 30000);
 
-  it('rejects converting a cICP-only Display-P3 PNG that another container would mislabel', async () => {
+  const pixels = (rgb: readonly number[]) =>
+    sharp(Buffer.from(Array.from({ length: 32 * 16 }, () => rgb).flat()), {
+      raw: { width: 32, height: 16, channels: 3 },
+    });
+
+  // Intake admits only the sRGB declaration; the worker honors any built-in declaration.
+  it('honors cICP primaries that override or replace the PNG profile when leaving PNG', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
-      const cicpOnly = addPngChunk(
-        await sharp({ create: { width: 32, height: 16, channels: 3, background: '#808080' } })
-          .png()
-          .toBuffer(),
+      // Display-P3 primaries declared only in cICP; (234,51,35) is sRGB red in Display-P3.
+      const p3Only = addPngChunk(
+        await pixels([234, 51, 35]).png().toBuffer(),
         'cICP',
         Buffer.from([12, 13, 0, 1])
       );
-      const job = await makeJob(
-        'cicp-webp',
-        cicpOnly,
-        'png',
-        16,
-        8,
-        conversion('webp', { gamut: 'p3' })
+      const kept = await convert(
+        runtime,
+        await makeJob('cicp-p3-webp', p3Only, 'png', 16, 8, conversion('webp', { gamut: 'p3' }))
       );
-      const exit = await runtime.runPromiseExit(RenditionProcessor.use((p) => p.process(job)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expect(kept.facts).toMatchObject({ format: 'webp', gamut: 'p3' });
+      expectNear(await encodedPixel(kept.bytes, 8, 4), [234, 51, 35], 3);
+      const narrowed = await convert(
+        runtime,
+        await makeJob(
+          'cicp-p3-srgb',
+          p3Only,
+          'png',
+          16,
+          8,
+          conversion('png', { gamut: 'srgb', gamutOperation: 'convert' })
+        )
+      );
+      expect(narrowed.facts).toMatchObject({ format: 'png', gamut: 'srgb' });
+      expectNear(await encodedPixel(narrowed.bytes, 8, 4), [255, 0, 0], 3);
+
+      // sRGB declared in cICP takes precedence over a Display-P3 profile.
+      const srgbOverride = addPngChunk(
+        await pixels([234, 51, 35]).withIccProfile('p3').png().toBuffer(),
+        'cICP',
+        Buffer.from([1, 13, 0, 1])
+      );
+      const overridden = await convert(
+        runtime,
+        await makeJob('cicp-srgb-webp', srgbOverride, 'png', 16, 8, conversion('webp'))
+      );
+      expect(overridden.facts).toMatchObject({ format: 'webp', gamut: 'srgb' });
+      // The samples stay as stored; only the label changes.
+      expectNear(
+        await encodedPixel(overridden.bytes, 8, 4),
+        await encodedPixel(srgbOverride, 16, 8),
+        3
+      );
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('rejects cICP declarations without a built-in profile when leaving PNG', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      for (const [name, declaration, gamut] of [
+        ['rec2020', [9, 13, 0, 1], 'rec2020'],
+        ['linear', [12, 8, 0, 1], 'p3'],
+      ] as const) {
+        const declared = addPngChunk(
+          await pixels([128, 128, 128]).png().toBuffer(),
+          'cICP',
+          Buffer.from(declaration)
+        );
+        const job = await makeJob(
+          `cicp-${name}-webp`,
+          declared,
+          'png',
+          16,
+          8,
+          conversion('webp', { gamut })
+        );
+        const exit = await runtime.runPromiseExit(RenditionProcessor.use((p) => p.process(job)));
+        expect(Exit.isFailure(exit)).toBe(true);
+      }
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();

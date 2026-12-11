@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { unlink } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { rename, unlink } from 'node:fs/promises';
 import { once } from 'node:events';
-import { finished } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 import sharp, { type Metadata } from 'sharp';
 import { z } from 'zod';
 import {
@@ -11,8 +11,10 @@ import {
   convertSrgbPadding,
   pad16BitCanvas,
   type Padding16,
+  iccSignals,
   readEncodingSignalsFile,
   readPngCicpFile,
+  replacePngIccTransform,
   stripPngMetadataTransform,
   wrapTiff16,
 } from '../native/index.js';
@@ -362,14 +364,51 @@ const removeStaged = () =>
     [input.inputPath, input.stagePath].map((path) => unlink(path).catch(() => undefined))
   );
 
-/** A PNG cICP chunk without an ICC profile only survives PNG-to-PNG saves that keep the
- * Source encoding; other paths would mislabel non-sRGB primaries. */
-async function sourceCicp(sourceMeta: Metadata) {
-  if (input.sourceFormat !== 'png') return { preserve: undefined, unsupported: false };
+/** Full-range RGB cICP declarations with the sRGB transfer whose primaries have a built-in
+ * ICC profile. Intake admits only the sRGB declaration. */
+function builtInCicpGamut(cicp: Buffer): 'srgb' | 'p3' | undefined {
+  if (cicp[1] !== 13 || cicp[2] !== 0 || cicp[3] !== 1) return undefined;
+  return cicp[0] === 1 ? 'srgb' : cicp[0] === 12 ? 'p3' : undefined;
+}
+
+/** A PNG cICP chunk takes precedence over its ICC profile, but libvips reads only the profile.
+ * PNG-to-PNG saves that keep the Source encoding restore the chunk; other paths substitute the
+ * built-in profile the declaration names and reject declarations without one. */
+interface SourceCicp {
+  readonly preserve?: Buffer;
+  readonly profile?: 'srgb' | 'p3';
+  readonly unsupported?: boolean;
+}
+
+async function sourceCicp(sourceMeta: Metadata): Promise<SourceCicp> {
+  if (input.sourceFormat !== 'png') return {};
   const cicp = await readPngCicpFile(input.inputPath, input.sourceByteLength);
-  const keepsCicp = input.format === 'png' && !convertGamut;
-  const unsupported = !!cicp && cicp[0] !== 1 && !sourceMeta.icc && !keepsCicp;
-  return { preserve: keepsCicp ? cicp : undefined, unsupported };
+  if (input.format === 'png' && !convertGamut) return cicp ? { preserve: cicp } : {};
+  if (!cicp) return {};
+  const declared = builtInCicpGamut(cicp);
+  if (!declared) return { unsupported: true };
+  const profiled = sourceMeta.icc ? iccSignals(sourceMeta.icc).gamut : 'srgb';
+  return declared === profiled ? {} : { profile: declared };
+}
+
+async function builtInProfile(gamut: 'srgb' | 'p3') {
+  const tagged = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } })
+    .withIccProfile(gamut)
+    .png()
+    .toBuffer();
+  const { icc } = await sharp(tagged).metadata();
+  if (!icc) throw new Error('Missing built-in profile');
+  return icc;
+}
+
+/** Rewrites the staged Source in place with the profile its cICP primaries declare. */
+async function substituteProfile(gamut: 'srgb' | 'p3') {
+  await pipeline(
+    createReadStream(input.inputPath),
+    replacePngIccTransform(await builtInProfile(gamut)),
+    createWriteStream(input.stagePath, { flags: 'wx' })
+  );
+  await rename(input.stagePath, input.inputPath);
 }
 
 /** The bytes match the qualified Source format and frame count; ICC gamut conversion is only
@@ -385,14 +424,17 @@ try {
     await removeStaged();
     process.exit(2);
   }
-  const sourceMeta = await sharp(input.inputPath, {
-    failOn: 'warning',
-    limitInputPixels: input.sourcePixels,
-  }).metadata();
+  const readMeta = () =>
+    sharp(input.inputPath, { failOn: 'warning', limitInputPixels: input.sourcePixels }).metadata();
+  let sourceMeta = await readMeta();
   const cicp = await sourceCicp(sourceMeta);
   if (!supportedSource(sourceMeta) || cicp.unsupported) {
     await removeStaged();
     process.exit(3);
+  }
+  if (cicp.profile) {
+    await substituteProfile(cicp.profile);
+    sourceMeta = await readMeta();
   }
   const encoded = await encodeBounded(sourceMeta, cicp.preserve);
   await removeStaged();

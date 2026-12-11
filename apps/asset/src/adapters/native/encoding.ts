@@ -1,7 +1,7 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { endianness } from 'node:os';
 import { Transform } from 'node:stream';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 
 type Gamut = 'srgb' | 'p3' | 'rec2020';
 /** D50-adapted ICC colorants (Bradford) of each named set of primaries. */
@@ -596,14 +596,27 @@ interface PngFilterState {
   currentType: string;
   preserveCicp?: Buffer;
   cicpEmitted: boolean;
+  /** iCCP chunk data that replaces any Source color profile chunks. */
+  iccp?: Buffer;
 }
+
+const pngProfileChunks = new Set(['iCCP', 'sRGB']);
 
 function finishPngBody(state: PngFilterState, emit: (chunk: Buffer) => void) {
   state.stage = 'header';
-  if (state.currentType === 'IHDR' && state.preserveCicp && !state.cicpEmitted) {
+  if (state.currentType !== 'IHDR') return;
+  if (state.preserveCicp && !state.cicpEmitted) {
     emit(buildPngChunk('cICP', state.preserveCicp));
     state.cicpEmitted = true;
   }
+  if (state.iccp) emit(buildPngChunk('iCCP', state.iccp));
+}
+
+function dropsPngChunk(state: PngFilterState) {
+  const type = state.currentType;
+  if (pngPrivacyChunks.has(type)) return true;
+  if (state.iccp && pngProfileChunks.has(type)) return true;
+  return type === 'cICP' && state.cicpEmitted;
 }
 
 function stepPngFilter(
@@ -630,8 +643,7 @@ function stepPngFilter(
     return data.subarray(8);
   }
   state.currentType = head.toString('ascii', 4, 8);
-  state.drop =
-    pngPrivacyChunks.has(state.currentType) || (state.currentType === 'cICP' && state.cicpEmitted);
+  state.drop = dropsPngChunk(state);
   if (state.currentType === 'cICP') state.cicpEmitted = true;
   state.remaining = head.readUInt32BE(0) + 4;
   if (!state.drop) emit(head);
@@ -642,13 +654,25 @@ function stepPngFilter(
 /** libvips retains PNG text/comment chunks and strips PNG cICP chunks across PNG->PNG
  * saves; this streaming filter strips privacy chunks and restores source cICP in O(1) memory. */
 export function stripPngMetadataTransform(preserveCicp?: Buffer): Transform {
+  return pngFilterTransform({ ...(preserveCicp ? { preserveCicp } : {}) });
+}
+
+/** Replaces a PNG's color profile chunks with the given ICC profile, so decoders that ignore
+ * cICP read the primaries the cICP chunk declares; also strips privacy chunks. */
+export function replacePngIccTransform(profile: Buffer): Transform {
+  return pngFilterTransform({
+    iccp: Buffer.concat([Buffer.from('cicp\0\0', 'latin1'), deflateSync(profile)]),
+  });
+}
+
+function pngFilterTransform(options: { preserveCicp?: Buffer; iccp?: Buffer }): Transform {
   const state: PngFilterState = {
     stage: 'signature',
     pending: Buffer.alloc(0),
     remaining: 0,
     drop: false,
     currentType: '',
-    ...(preserveCicp ? { preserveCicp } : {}),
+    ...options,
     cicpEmitted: false,
   };
   return new Transform({

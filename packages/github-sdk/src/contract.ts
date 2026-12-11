@@ -34,11 +34,39 @@ export interface QuotaFacts {
 /** `null` when GitHub did not report scopes, as for tokens that carry no OAuth scopes header. */
 export type TokenScopes = readonly string[] | null;
 
+/** One entry of a GraphQL response's `errors`. `type` is GitHub's error class, such as `NOT_FOUND`. */
+export interface GraphqlErrorDetail {
+  readonly type: string | null;
+  readonly message: string;
+  readonly path: readonly (string | number)[] | null;
+  readonly locations: readonly { readonly line: number; readonly column: number }[] | null;
+  readonly extensions: Readonly<Record<string, unknown>> | null;
+}
+
+/**
+ * GitHub answered and refused the request. `status` is the HTTP status of that answer, which is 200
+ * when a GraphQL response reports a rate limit as an error entry.
+ */
+export interface GitHubRefusal {
+  readonly kind:
+    | 'authentication'
+    | 'permission'
+    | 'not-found'
+    | 'validation-rejected'
+    | 'primary-quota-exhausted'
+    | 'secondary-rate-limit'
+    | 'server-error';
+  readonly status: number;
+  readonly message: string;
+}
+
 export type GitHubFailure =
-  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'unavailable'; readonly message: string }
   | { readonly kind: 'timeout' }
-  | { readonly kind: 'malformed-response'; readonly message: string }
-  | { readonly kind: 'unclassified'; readonly status: number | null; readonly message: string };
+  | { readonly kind: 'cancelled' }
+  | GitHubRefusal
+  | { readonly kind: 'graphql-errors'; readonly errors: readonly GraphqlErrorDetail[] }
+  | { readonly kind: 'malformed-response'; readonly message: string };
 
 export interface ResponseFacts {
   readonly quota: QuotaFacts;

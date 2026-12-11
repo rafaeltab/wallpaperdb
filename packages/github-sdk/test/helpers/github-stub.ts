@@ -15,10 +15,15 @@ export interface StubbedResponse {
   readonly body: string;
   /** Sends the headers and body so far, then never completes the response. */
   readonly stalled?: boolean;
+  /** Sends the headers and body so far, then closes the connection. */
+  readonly dropped?: boolean;
 }
 
-/** `hang` keeps the request open without answering until the stub closes. */
-export type StubbedReply = StubbedResponse | 'hang';
+/**
+ * `hang` keeps the request open without answering until the stub closes. `drop` closes the
+ * connection without answering.
+ */
+export type StubbedReply = StubbedResponse | 'hang' | 'drop';
 
 export interface GitHubStub {
   readonly baseUrl: string;
@@ -67,8 +72,10 @@ export async function withGitHubStub(
       requests.push(received);
       const scripted = reply(received);
       if (scripted === 'hang') return;
+      if (scripted === 'drop') return void request.socket.destroy();
       response.writeHead(scripted.status ?? 200, scripted.headers);
-      if (scripted.stalled) response.write(scripted.body);
+      if (scripted.dropped) response.write(scripted.body, () => request.socket.destroy());
+      else if (scripted.stalled) response.write(scripted.body);
       else response.end(scripted.body);
     });
   });

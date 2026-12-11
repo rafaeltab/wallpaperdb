@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
@@ -1503,66 +1503,99 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     sharp(Buffer.from(Array.from({ length: 32 * 16 }, () => rgb).flat()), {
       raw: { width: 32, height: 16, channels: 3 },
     });
+  const sample = [149, 32, 10] as const;
+  const srgbCicp = Buffer.from([1, 13, 0, 1]);
+  /** Stored samples with an embedded ICC profile and an admitted sRGB cICP declaration. */
+  const declaredSrgb = async (profile: Buffer) =>
+    addPngChunk(
+      addPngChunk(
+        await pixels(sample).png().toBuffer(),
+        'iCCP',
+        Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(profile)])
+      ),
+      'cICP',
+      srgbCicp
+    );
+  const builtInProfile = async (gamut: 'srgb' | 'p3') => {
+    const { icc } = await sharp(
+      await pixels(sample).withIccProfile(gamut).png().toBuffer()
+    ).metadata();
+    if (!icc) throw new Error('Missing profile');
+    return icc;
+  };
+  /** The built-in sRGB profile with its tone curves replaced by a linear one. */
+  const linearSrgbProfile = async () => {
+    const profile = Buffer.from(await builtInProfile('srgb'));
+    for (let tag = 0; tag < profile.readUInt32BE(128); tag++) {
+      const entry = 132 + tag * 12;
+      if (!/^[rgb]TRC$/.test(profile.toString('ascii', entry, entry + 4))) continue;
+      const offset = profile.readUInt32BE(entry + 4);
+      profile.write('curv', offset, 'ascii');
+      profile.writeUInt32BE(0, offset + 4);
+      profile.writeUInt32BE(1, offset + 8);
+      profile.writeUInt16BE(0x0100, offset + 12);
+    }
+    return profile;
+  };
+  /** Samples after color management to sRGB, as a viewer shows them. */
+  const shownPixel = async (bytes: Buffer) => {
+    const data = await sharp(bytes).toColourspace('srgb').raw().toBuffer();
+    return [...data.subarray((4 * 16 + 8) * 3, (4 * 16 + 8) * 3 + 3)];
+  };
 
-  // Intake admits only the sRGB declaration; the worker honors any built-in declaration.
-  it('honors cICP primaries that override or replace the PNG profile when leaving PNG', async () => {
+  it('keeps sRGB samples declared by cICP over a Display-P3 or linear profile when leaving PNG', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
-      // Display-P3 primaries declared only in cICP; (234,51,35) is sRGB red in Display-P3.
-      const p3Only = addPngChunk(
-        await pixels([234, 51, 35]).png().toBuffer(),
-        'cICP',
-        Buffer.from([12, 13, 0, 1])
-      );
-      const kept = await convert(
-        runtime,
-        await makeJob('cicp-p3-webp', p3Only, 'png', 16, 8, conversion('webp', { gamut: 'p3' }))
-      );
-      expect(kept.facts).toMatchObject({ format: 'webp', gamut: 'p3' });
-      expectNear(await encodedPixel(kept.bytes, 8, 4), [234, 51, 35], 3);
-      const narrowed = await convert(
-        runtime,
-        await makeJob(
-          'cicp-p3-srgb',
-          p3Only,
-          'png',
-          16,
-          8,
-          conversion('png', { gamut: 'srgb', gamutOperation: 'convert' })
-        )
-      );
-      expect(narrowed.facts).toMatchObject({ format: 'png', gamut: 'srgb' });
-      expectNear(await encodedPixel(narrowed.bytes, 8, 4), [255, 0, 0], 3);
-
-      // sRGB declared in cICP takes precedence over a Display-P3 profile.
-      const srgbOverride = addPngChunk(
-        await pixels([234, 51, 35]).withIccProfile('p3').png().toBuffer(),
-        'cICP',
-        Buffer.from([1, 13, 0, 1])
-      );
-      const overridden = await convert(
-        runtime,
-        await makeJob('cicp-srgb-webp', srgbOverride, 'png', 16, 8, conversion('webp'))
-      );
-      expect(overridden.facts).toMatchObject({ format: 'webp', gamut: 'srgb' });
-      // The samples stay as stored; only the label changes.
-      expectNear(
-        await encodedPixel(overridden.bytes, 8, 4),
-        await encodedPixel(srgbOverride, 16, 8),
-        3
-      );
+      for (const [name, profile] of [
+        ['p3', await builtInProfile('p3')],
+        ['linear', await linearSrgbProfile()],
+      ] as const) {
+        const source = await declaredSrgb(profile);
+        const kept = await convert(
+          runtime,
+          await makeJob(`cicp-${name}-webp`, source, 'png', 16, 8, conversion('webp'))
+        );
+        expect(kept.facts).toMatchObject({ format: 'webp', gamut: 'srgb' });
+        expectNear(await shownPixel(kept.bytes), [...sample], 3);
+      }
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
     }
   }, 30000);
 
-  it('rejects cICP declarations without a built-in profile when leaving PNG', async () => {
+  it('converts sRGB samples declared by cICP over a Display-P3 profile into Display-P3', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const widened = await convert(
+        runtime,
+        await makeJob(
+          'cicp-p3-convert',
+          await declaredSrgb(await builtInProfile('p3')),
+          'png',
+          16,
+          8,
+          conversion('png', { gamut: 'p3', gamutOperation: 'convert' })
+        )
+      );
+      expect(widened.facts).toMatchObject({ format: 'png', gamut: 'p3' });
+      const expected = await encodedPixel(
+        await pixels(sample).withIccProfile('p3').png().toBuffer(),
+        8,
+        4
+      );
+      expectNear(await encodedPixel(widened.bytes, 8, 4), expected, 2);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('rejects cICP declarations other than full-range sRGB when leaving PNG', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
       for (const [name, declaration, gamut] of [
+        ['p3', [12, 13, 0, 1], 'p3'],
         ['rec2020', [9, 13, 0, 1], 'rec2020'],
-        ['linear', [12, 8, 0, 1], 'p3'],
       ] as const) {
         const declared = addPngChunk(
           await pixels([128, 128, 128]).png().toBuffer(),
@@ -1577,8 +1610,10 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
           8,
           conversion('webp', { gamut })
         );
-        const exit = await runtime.runPromiseExit(RenditionProcessor.use((p) => p.process(job)));
-        expect(Exit.isFailure(exit)).toBe(true);
+        const failed = await runtime.runPromise(
+          RenditionProcessor.use((p) => p.process(job)).pipe(Effect.flip)
+        );
+        expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
       }
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {

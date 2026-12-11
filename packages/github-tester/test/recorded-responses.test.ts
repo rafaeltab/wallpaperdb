@@ -60,6 +60,25 @@ interface RateLimitAnswer {
   readonly rate: QuotaAnswer;
 }
 
+type RestIssueAnswer = Record<string, unknown> & {
+  readonly labels: readonly Record<string, unknown>[];
+};
+
+/** Objects of GitHub's REST issue object that the SDK leaves out, as it does a label's archiver. */
+const unreportedRestFields = [
+  'assignee',
+  'issue_dependencies_summary',
+  'issue_field_values',
+  'milestone',
+  'performed_via_github_app',
+  'pinned_comment',
+  'reactions',
+  'repository',
+  'status',
+  'sub_issues_summary',
+  'type',
+];
+
 const operations = Object.keys(capturedCalls) as CapturedOperation[];
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString();
 const quota = ({ reset, ...counts }: QuotaAnswer) => ({ ...counts, resetAt: instant(reset) });
@@ -105,6 +124,15 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       totalCount: pages[pages.length - 1].totalCount,
     };
   },
+  readIssueBlockedBy: (answers) =>
+    (answers as RestIssueAnswer[][]).flatMap((page) =>
+      page.map(({ labels, ...issue }) => ({
+        ...Object.fromEntries(
+          Object.entries(issue).filter(([field]) => !unreportedRestFields.includes(field))
+        ),
+        labels: labels.map(({ archived_by: _archivedBy, ...label }) => label),
+      }))
+    ),
   readIssues: ([answer]) => {
     const { repository } = (answer as { data: { repository: Record<string, IssueAnswer | null> } })
       .data;

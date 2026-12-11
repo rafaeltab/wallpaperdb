@@ -9,9 +9,16 @@ import {
   missingIssueMessage,
   pageBounds,
 } from './issue-reads.js';
+import { restBlockedBy } from './rest-issues.js';
 import { type Answer, answerPages, type Reading } from './sdk-answers.js';
 
-type IssueOperations = Pick<GitHub, 'readIssue' | 'readIssues' | 'listIssues'>;
+type IssueOperations = Pick<
+  GitHub,
+  'readIssue' | 'readIssues' | 'listIssues' | 'readIssueBlockedBy'
+>;
+
+/** What the SDK reports when the REST API has nothing at the address. */
+const notFound: GitHubFailure = { kind: 'not-found', status: 404, message: 'Not Found' };
 
 /** Where the SDK's `ReadIssue` document selects the issue, which GitHub names in its error. */
 const readIssueLocation = { line: 3, column: 5 };
@@ -76,6 +83,25 @@ export function issueOperations(simulation: GitHubSimulation, answer: Answer): I
       );
       if (!listed.ok) return listed;
       return { ...listed, value: { issues: listed.value.entries, totalCount: listed.value.total } };
+    },
+
+    async readIssueBlockedBy(number, { pageSize, ...options } = {}) {
+      const wanted = issueNumber(number);
+      const listed = await answerPages(
+        answer,
+        'readIssueBlockedBy',
+        options,
+        pageBounds(pageSize),
+        (start, size) => {
+          const blockers = restBlockedBy(simulation, wanted);
+          if (!blockers) return { failure: notFound };
+          return {
+            value: { entries: blockers.slice(start, start + size), total: blockers.length },
+          };
+        },
+        () => undefined
+      );
+      return listed.ok ? { ...listed, value: listed.value.entries } : listed;
     },
   };
 }

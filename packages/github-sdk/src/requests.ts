@@ -8,6 +8,7 @@ import type {
   ResponseFacts,
 } from './contract.js';
 import { graphqlError, graphqlFailureOf, refusalOf } from './failures.js';
+import type { Page } from './pagination.js';
 import { noResponseFacts, responseFacts } from './response-facts.js';
 import type { Exchange, Transport, TransportRequest } from './transport.js';
 
@@ -84,12 +85,31 @@ function graphqlCost(data: unknown): number | null {
   return costed.success ? costed.data.rateLimit.cost : null;
 }
 
+/** GitHub announces a further page of a REST list in the `link` header of the page before it. */
+function announcesNextPage(headers: Headers): boolean {
+  return /<[^>]*>;\s*rel="next"/.test(headers.get('link') ?? '');
+}
+
+function decodeRest<Value>(answer: Answer, schema: Decoder<Value>): GitHubResult<Value> {
+  const facts = responseFacts(answer.headers);
+  const body = readBody(answer);
+  if ('failure' in body) return failed(body.failure, facts);
+  return decode(schema, body.value, facts);
+}
+
 export interface Requests {
   rest<Value>(
     request: TransportRequest,
     schema: Decoder<Value>,
     options: CallOptions
   ): Promise<GitHubResult<Value>>;
+  /** Reads one page of the list at `path`, which must carry no query of its own. */
+  restPage<Entry>(
+    path: string,
+    page: { readonly number: number; readonly size: number },
+    schema: Decoder<readonly Entry[]>,
+    options: CallOptions
+  ): Promise<GitHubResult<Page<Entry, number>>>;
   /**
    * The document must select `rateLimit { cost }` for the result to report its query cost. An error
    * the operation `expects` does not fail the read: the schema reads its outcome from the data.
@@ -107,11 +127,18 @@ export function createRequests(transport: Transport): Requests {
   return {
     async rest(request, schema, options) {
       const exchange = await transport(request, options);
+      return exchange.answered ? decodeRest(exchange, schema) : unanswered(exchange);
+    },
+
+    async restPage(path, { number, size }, schema, options) {
+      const request = { method: 'GET', path: `${path}?per_page=${size}&page=${number}` } as const;
+      const exchange = await transport(request, options);
       if (!exchange.answered) return unanswered(exchange);
-      const facts = responseFacts(exchange.headers);
-      const body = readBody(exchange);
-      if ('failure' in body) return failed(body.failure, facts);
-      return decode(schema, body.value, facts);
+      const next = announcesNextPage(exchange.headers) ? number + 1 : null;
+      return decodeRest(
+        exchange,
+        schema.transform((entries) => ({ entries, next }))
+      );
     },
 
     async graphql(document, variables, schema, options, expects = () => false) {

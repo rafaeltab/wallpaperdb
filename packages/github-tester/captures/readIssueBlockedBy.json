@@ -23,10 +23,10 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4985",
-          "x-ratelimit-reset": "1796995328",
+          "x-ratelimit-remaining": "4543",
+          "x-ratelimit-reset": "1797009810",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "15"
+          "x-ratelimit-used": "457"
         },
         "body": [
           {
@@ -160,7 +160,7 @@
               "deployments_url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/deployments",
               "created_at": "2026-12-11T07:42:11Z",
               "updated_at": "2026-12-11T07:42:14Z",
-              "pushed_at": "2026-12-11T07:42:14Z",
+              "pushed_at": "2026-12-11T16:49:44Z",
               "git_url": "git://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures.git",
               "ssh_url": "git@github.com:zero-two-rafaeltab/wallpaperdb-github-sdk-captures.git",
               "clone_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures.git",
@@ -180,7 +180,7 @@
               "mirror_url": null,
               "archived": false,
               "disabled": false,
-              "open_issues_count": 3,
+              "open_issues_count": 5,
               "license": null,
               "allow_forking": true,
               "is_template": false,
@@ -190,7 +190,7 @@
               "topics": [],
               "visibility": "private",
               "forks": 0,
-              "open_issues": 3,
+              "open_issues": 5,
               "watchers": 0,
               "default_branch": "main",
               "permissions": {
@@ -244,10 +244,10 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4984",
-          "x-ratelimit-reset": "1796995328",
+          "x-ratelimit-remaining": "4542",
+          "x-ratelimit-reset": "1797009810",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "16"
+          "x-ratelimit-used": "458"
         },
         "body": [
           {
@@ -435,7 +435,7 @@
               "deployments_url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/deployments",
               "created_at": "2026-12-11T07:42:11Z",
               "updated_at": "2026-12-11T07:42:14Z",
-              "pushed_at": "2026-12-11T07:42:14Z",
+              "pushed_at": "2026-12-11T16:49:44Z",
               "git_url": "git://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures.git",
               "ssh_url": "git@github.com:zero-two-rafaeltab/wallpaperdb-github-sdk-captures.git",
               "clone_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures.git",
@@ -455,7 +455,7 @@
               "mirror_url": null,
               "archived": false,
               "disabled": false,
-              "open_issues_count": 3,
+              "open_issues_count": 5,
               "license": null,
               "allow_forking": true,
               "is_template": false,
@@ -465,7 +465,7 @@
               "topics": [],
               "visibility": "private",
               "forks": 0,
-              "open_issues": 3,
+              "open_issues": 5,
               "watchers": 0,
               "default_branch": "main",
               "permissions": {

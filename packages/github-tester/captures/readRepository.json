@@ -28,10 +28,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4632",
-          "x-ratelimit-reset": "1796994628",
+          "x-ratelimit-remaining": "4967",
+          "x-ratelimit-reset": "1797012727",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "368"
+          "x-ratelimit-used": "33"
         },
         "body": {
           "data": {
@@ -47,11 +47,11 @@
                 "prefix": "refs/heads/",
                 "target": {
                   "__typename": "Commit",
-                  "id": "C_kwDOWPN16doAKDg5ODEyMzM1ZTI3YWY4OTEwZWM3NjEyNzIxNGIxNDA5YmY2NDg1NmE",
-                  "oid": "89812335e27af8910ec76127214b1409bf64856a",
-                  "abbreviatedOid": "8981233",
-                  "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/89812335e27af8910ec76127214b1409bf64856a",
-                  "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/89812335e27af8910ec76127214b1409bf64856a"
+                  "id": "C_kwDOWPN16doAKDQ3ZTY3MWUyMTVkZmVhNGIxNTI2OTZhZTUzZTAyMGJiODUyY2M3M2Y",
+                  "oid": "47e671e215dfea4b152696ae53e020bb852cc73f",
+                  "abbreviatedOid": "47e671e",
+                  "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                  "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f"
                 }
               },
               "deleteBranchOnMerge": false,
@@ -102,7 +102,7 @@
               "projectsResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/projects",
               "projectsUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/projects",
               "pullRequestCreationPolicy": "ALL",
-              "pushedAt": "2026-12-11T07:42:14Z",
+              "pushedAt": "2026-12-11T16:49:44Z",
               "rebaseMergeAllowed": true,
               "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures",
               "securityPolicyUrl": null,

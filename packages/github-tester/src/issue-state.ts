@@ -1,5 +1,6 @@
-import type { Actor, Issue, IssueReference, Label, User } from '@wallpaperdb/github-sdk';
-import type { IssueChanges, LabelSettings, NewIssue, UserSettings } from './contract.js';
+import type { Issue, IssueReference } from '@wallpaperdb/github-sdk';
+import type { IssueChanges, NewIssue } from './contract.js';
+import { rendered, type SharedObjects, type StoredLabel } from './shared-objects.js';
 
 export interface IssueState {
   create(issue: NewIssue): number;
@@ -7,8 +8,8 @@ export interface IssueState {
   setParent(number: number, parent: number | null): void;
   addBlockedBy(number: number, blocker: number): void;
   removeBlockedBy(number: number, blocker: number): void;
-  setLabel(name: string, settings: LabelSettings): void;
-  setUser(login: string, settings: UserSettings): void;
+  /** Throws when the repository has no such issue. */
+  reference(number: number): IssueReference;
   /** `null` when the repository has no such issue. Every list is complete, however long. */
   read(number: number): Issue | null;
   /** In the order the issues were created. */
@@ -30,12 +31,6 @@ interface StoredIssue {
   parent: number | null;
   /** In the order the dependencies were added. */
   blockedBy: number[];
-}
-
-interface StoredLabel extends Required<LabelSettings> {
-  readonly name: string;
-  readonly createdAt: string;
-  updatedAt: string;
 }
 
 /** How GitHub shows a new issue to a viewer who administers the repository and wrote the issue. */
@@ -72,21 +67,26 @@ const newIssueFields: Omit<Fields, 'title'> = {
   viewerThreadSubscriptionStatus: 'SUBSCRIBED_TO_THREAD',
 };
 
-/** Pull requests and Project items are not simulated, so no issue is linked to one. */
-const unlinked = {
-  closedByPullRequestsReferences: [],
-  projectItems: [],
-  timelineItems: [],
-} satisfies Partial<Issue>;
+/** What pull requests add to an issue: the ones that close it and the ones that refer to it. */
+export type IssueLinks = (
+  number: number
+) => Pick<Issue, 'closedByPullRequestsReferences' | 'timelineItems'>;
 
-const escapeHtml = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+export interface IssueSurroundings {
+  readonly shared: SharedObjects;
+  /** The next number GitHub gives an issue or a pull request, which share their numbers. */
+  takeNumber(): number;
+  readonly links: IssueLinks;
+}
 
-export function createIssueState(owner: string, repository: string, now: () => string): IssueState {
+export function createIssueState(
+  owner: string,
+  repository: string,
+  now: () => string,
+  { shared, takeNumber, links }: IssueSurroundings
+): IssueState {
   const repositoryPath = `/${owner}/${repository}`;
   const issues = new Map<number, StoredIssue>();
-  const labels = new Map<string, StoredLabel>();
-  const users = new Map<string, Required<UserSettings>>();
 
   function existing(number: number): StoredIssue {
     const issue = issues.get(number);
@@ -100,21 +100,6 @@ export function createIssueState(owner: string, repository: string, now: () => s
     issue.updatedAt = now();
   }
 
-  function labelNamed(name: string): StoredLabel {
-    const known = labels.get(name);
-    if (known) return known;
-    const created = {
-      name,
-      color: 'ededed',
-      description: null,
-      isDefault: false,
-      createdAt: now(),
-      updatedAt: now(),
-    };
-    labels.set(name, created);
-    return created;
-  }
-
   /** Applies the changes and gives a state change the time and reason GitHub would. */
   function apply(issue: StoredIssue, changes: IssueChanges): void {
     const { labels: named, assignees, commentCount, ...fields } = structuredClone(changes);
@@ -125,33 +110,9 @@ export function createIssueState(owner: string, repository: string, now: () => s
       issue.closedAt = closed ? now() : null;
       issue.fields.stateReason = fields.stateReason ?? (closed ? 'COMPLETED' : 'REOPENED');
     }
-    issue.labels = named?.map(labelNamed) ?? issue.labels;
+    issue.labels = named?.map(shared.labelNamed) ?? issue.labels;
     issue.assignees = assignees ?? issue.assignees;
     issue.commentCount = commentCount ?? issue.commentCount;
-  }
-
-  function actor(login: string): Actor {
-    return {
-      __typename: 'User',
-      avatarUrl: `https://avatars.githubusercontent.com/${login}`,
-      id: `U_${login}`,
-      login,
-      resourcePath: `/${login}`,
-      url: `https://github.com/${login}`,
-    };
-  }
-
-  const user = (login: string): User => ({ ...actor(login), name: users.get(login)?.name ?? null });
-
-  function label({ name, ...described }: StoredLabel): Label {
-    const path = `${repositoryPath}/labels/${encodeURIComponent(name)}`;
-    return {
-      ...described,
-      id: `LA_${name}`,
-      name,
-      resourcePath: path,
-      url: `https://github.com${path}`,
-    };
   }
 
   function reference(number: number): IssueReference {
@@ -172,12 +133,12 @@ export function createIssueState(owner: string, repository: string, now: () => s
     const path = `${repositoryPath}/issues/${number}`;
     return {
       ...structuredClone(fields),
-      ...unlinked,
-      assignees: issue.assignees.map(user),
-      author: actor(issue.author),
+      ...links(number),
+      assignees: issue.assignees.map(shared.user),
+      author: shared.actor(issue.author),
       // GitHub lists the dependency added last first.
       blockedBy: issue.blockedBy.map(reference).reverse(),
-      bodyHTML: fields.body === '' ? '' : `<p dir="auto">${escapeHtml(fields.body)}</p>`,
+      bodyHTML: rendered.body(fields.body),
       bodyResourcePath: `${path}#issue-${databaseId}`,
       bodyText: fields.body,
       bodyUrl: `https://github.com${path}#issue-${databaseId}`,
@@ -188,12 +149,14 @@ export function createIssueState(owner: string, repository: string, now: () => s
       databaseId,
       fullDatabaseId: String(databaseId),
       id: `I_${number}`,
-      labels: issue.labels.map(label),
+      labels: issue.labels.map(shared.label),
       number,
       parent: issue.parent === null ? null : reference(issue.parent),
+      // Projects are not simulated, so no issue is an item of one.
+      projectItems: [],
       publishedAt: issue.createdAt,
       resourcePath: path,
-      titleHTML: escapeHtml(fields.title),
+      titleHTML: rendered.title(fields.title),
       updatedAt: issue.updatedAt,
       url: `https://github.com${path}`,
     };
@@ -201,7 +164,7 @@ export function createIssueState(owner: string, repository: string, now: () => s
 
   return {
     create({ author = owner, ...changes }) {
-      const number = issues.size + 1;
+      const number = takeNumber();
       const issue: StoredIssue = {
         fields: { ...newIssueFields, title: `Issue ${number}` },
         number,
@@ -236,12 +199,7 @@ export function createIssueState(owner: string, repository: string, now: () => s
       change(number, (issue) => {
         issue.blockedBy = issue.blockedBy.filter((kept) => kept !== blocker);
       }),
-    setLabel(name, settings) {
-      Object.assign(labelNamed(name), settings, { updatedAt: now() });
-    },
-    setUser(login, settings) {
-      users.set(login, { name: null, ...users.get(login), ...settings });
-    },
+    reference,
     read(number) {
       const issue = issues.get(number);
       return issue ? view(issue) : null;

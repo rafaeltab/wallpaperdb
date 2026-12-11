@@ -1,5 +1,6 @@
 import type { Issue } from './issue.js';
 import type { RestIssue } from './issue-dependencies.js';
+import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
 import type { Repository } from './repository.js';
 
@@ -53,6 +54,37 @@ export interface IssueLookup {
   readonly number: number;
   /** `null` when the repository has no issue with this number. */
   readonly issue: Issue | null;
+}
+
+export interface PullRequestListOptions extends PagedOptions {
+  /** Lists only pull requests in one of these states. Defaults to every state. */
+  readonly states?: readonly PullRequest['state'][];
+  readonly head?: string;
+  readonly base?: string;
+  /** The most pull requests to read, oldest first. Defaults to all of them. */
+  readonly limit?: number;
+}
+
+export interface PullRequestList {
+  readonly pullRequests: readonly PullRequest[];
+  /** How many pull requests GitHub holds that match, which `limit` can keep the list below. */
+  readonly totalCount: number;
+}
+
+export interface PullRequestLookup {
+  readonly number: number;
+  /** `null` when the repository has no pull request with this number. */
+  readonly pullRequest: PullRequest | null;
+}
+
+export interface IssueAndPullRequestNumbers {
+  readonly issues?: readonly number[];
+  readonly pullRequests?: readonly number[];
+}
+
+export interface IssueAndPullRequestLookups {
+  readonly issues: readonly IssueLookup[];
+  readonly pullRequests: readonly PullRequestLookup[];
 }
 
 /** Each fact is `null` when GitHub did not send it with the response. */
@@ -133,4 +165,14 @@ export interface GitHub {
     number: number,
     options?: PagedOptions
   ): Promise<GitHubResult<readonly RestIssue[]>>;
+  readPullRequest(number: number, options?: CallOptions): Promise<GitHubResult<PullRequest>>;
+  readPullRequests(
+    numbers: readonly number[],
+    options?: CallOptions
+  ): Promise<GitHubResult<readonly PullRequestLookup[]>>;
+  listPullRequests(options?: PullRequestListOptions): Promise<GitHubResult<PullRequestList>>;
+  readIssuesAndPullRequests(
+    numbers: IssueAndPullRequestNumbers,
+    options?: IssueReadOptions
+  ): Promise<GitHubResult<IssueAndPullRequestLookups>>;
 }

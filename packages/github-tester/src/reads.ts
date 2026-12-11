@@ -1,0 +1,148 @@
+import type { GitHubFailure, Issue, PullRequest } from '@wallpaperdb/github-sdk';
+
+/** GitHub serves at most this many entries of a list in one answer. */
+export const connectionSize = 100;
+
+/** The lists the SDK reads with each issue and each pull request, in the order it decodes them. */
+const connections = {
+  issue: [
+    'assignees',
+    'blockedBy',
+    'closedByPullRequestsReferences',
+    'labels',
+    'projectItems',
+    'timelineItems',
+  ],
+  pullRequest: ['closingIssuesReferences', 'labels', 'reviewRequests', 'reviews', 'timelineItems'],
+} as const;
+
+export const missingIssueMessage = (number: number) =>
+  `Could not resolve to an Issue with the number of ${number}.`;
+
+export const missingPullRequestMessage = (number: number) =>
+  `Could not resolve to a PullRequest with the number of ${number}.`;
+
+function positive(number: number, subject: string): number {
+  if (Number.isSafeInteger(number) && number > 0) return number;
+  throw new RangeError(`${subject} number is a positive integer, not ${number}.`);
+}
+
+function atLeastOne(numbers: readonly number[], message: string): readonly number[] {
+  if (numbers.length === 0) throw new RangeError(message);
+  return numbers;
+}
+
+/** Rejects what the SDK rejects before it calls GitHub. */
+export const issueNumber = (number: number) => positive(number, 'An issue');
+
+export const pullRequestNumber = (number: number) => positive(number, 'A pull request');
+
+export function issueNumbers(numbers: readonly number[]): readonly number[] {
+  return atLeastOne(numbers, 'Reading issues needs at least one issue number.').map(issueNumber);
+}
+
+export function pullRequestNumbers(numbers: readonly number[]): readonly number[] {
+  return atLeastOne(numbers, 'Reading pull requests needs at least one pull request number.').map(
+    pullRequestNumber
+  );
+}
+
+export interface Wanted {
+  readonly issues: readonly number[];
+  readonly pullRequests: readonly number[];
+}
+
+export function issueAndPullRequestNumbers({
+  issues = [],
+  pullRequests = [],
+}: Partial<Wanted>): Wanted {
+  atLeastOne(
+    [...issues, ...pullRequests],
+    'Reading issues and pull requests needs at least one number.'
+  );
+  return { issues: issues.map(issueNumber), pullRequests: pullRequests.map(pullRequestNumber) };
+}
+
+export interface PageBounds {
+  readonly pageSize: number;
+  readonly limit: number;
+}
+
+export function pageBounds(
+  pageSize = connectionSize,
+  limit = Number.POSITIVE_INFINITY
+): PageBounds {
+  if (!(Number.isInteger(pageSize) && pageSize >= 1 && pageSize <= connectionSize)) {
+    throw new RangeError(`A page holds between 1 and ${connectionSize} entries, not ${pageSize}.`);
+  }
+  if (!(limit === Number.POSITIVE_INFINITY || (Number.isInteger(limit) && limit >= 1))) {
+    throw new RangeError(`A limit is a positive integer, not ${limit}.`);
+  }
+  return { pageSize, limit };
+}
+
+/**
+ * What GitHub charges a query that reads this many issues and pull requests: a point for every
+ * hundred requests its connections could need. Each issue is read with six connections and each
+ * pull request with five, and `lists` counts the lists the query pages through.
+ */
+export function queryCost({
+  issues = 0,
+  pullRequests = 0,
+  lists = 0,
+}: {
+  readonly issues?: number;
+  readonly pullRequests?: number;
+  readonly lists?: number;
+}): number {
+  const needed =
+    issues * connections.issue.length + pullRequests * connections.pullRequest.length + lists;
+  return Math.max(1, Math.round(needed / 100));
+}
+
+/** An issue or a pull request of an answer, with the path that leads to it there. */
+export type Answered =
+  | { readonly issue: Issue | null; readonly path: string }
+  | { readonly pullRequest: PullRequest | null; readonly path: string };
+
+function truncated<Name extends string>(
+  item: Readonly<Record<Name, readonly unknown[]>> | null,
+  names: readonly Name[],
+  path: string
+): string[] {
+  return names
+    .filter((name) => item !== null && item[name].length > connectionSize)
+    .map((name) => `${path}.${name}: GitHub holds more entries than it returned`);
+}
+
+/**
+ * What the SDK reports when an answer holds an issue or a pull request with a list longer than
+ * GitHub serves at once, for the items in the order the answer holds them. `null` when every list
+ * is served completely.
+ */
+export function incompleteReads(answered: readonly Answered[]): GitHubFailure | null {
+  const messages = answered.flatMap((item) =>
+    'issue' in item
+      ? truncated(item.issue, connections.issue, item.path)
+      : truncated(item.pullRequest, connections.pullRequest, item.path)
+  );
+  return messages.length > 0 ? { kind: 'incomplete-read', message: messages.join('; ') } : null;
+}
+
+export interface PullRequestFilter {
+  readonly states?: readonly PullRequest['state'][] | null;
+  readonly head?: string | null;
+  readonly base?: string | null;
+}
+
+export function matchingPullRequests(
+  pullRequests: readonly PullRequest[],
+  { states, head, base }: PullRequestFilter
+): readonly PullRequest[] {
+  return pullRequests.filter(
+    ({ state, headRefName, baseRefName }) =>
+      (states?.includes(state) ?? true) &&
+      (head == null || headRefName === head) &&
+      (base == null || baseRefName === base)
+  );
+}

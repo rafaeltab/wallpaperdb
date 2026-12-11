@@ -362,6 +362,25 @@ function declaredServiceKeyNames(statement: import("typescript").Statement) {
 	return names;
 }
 
+function locallyExportedNames(statement: import("typescript").Statement) {
+	if (ts.isExportAssignment(statement)) {
+		return ts.isIdentifier(statement.expression)
+			? [statement.expression.text]
+			: [];
+	}
+	if (
+		!ts.isExportDeclaration(statement) ||
+		statement.moduleSpecifier ||
+		!statement.exportClause ||
+		!ts.isNamedExports(statement.exportClause)
+	) {
+		return [];
+	}
+	return statement.exportClause.elements.map(
+		(element) => (element.propertyName ?? element.name).text,
+	);
+}
+
 function resolveLocalModule(specifier: string, fromFile: string) {
 	return ts.resolveModuleName(
 		specifier,
@@ -677,16 +696,7 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 			}
 		}
 		for (const statement of source.statements) {
-			if (
-				!ts.isExportDeclaration(statement) ||
-				statement.moduleSpecifier ||
-				!statement.exportClause ||
-				!ts.isNamedExports(statement.exportClause)
-			) {
-				continue;
-			}
-			for (const element of statement.exportClause.elements) {
-				const originalName = (element.propertyName ?? element.name).text;
+			for (const originalName of locallyExportedNames(statement)) {
 				if (localServiceKeys.has(originalName)) {
 					const line =
 						source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;

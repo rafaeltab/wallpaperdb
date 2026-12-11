@@ -1088,7 +1088,7 @@ test(
 );
 
 test(
-	"architecture rejects standalone exported service keys in implementation files including specifier-less exports",
+	"architecture rejects standalone exported service keys in implementation files including specifier-less and default exports",
 	serviceCompositionTests,
 	(t) => {
 		const standaloneKeyProject = contractPlacementFixture(t);
@@ -1100,6 +1100,8 @@ test(
 				"const DeferredHiddenService = Context.Service<{ readonly ok: boolean }>('wallpaperdb.example.DeferredHidden');",
 				"export { DeferredHiddenService };",
 				"export function normalizeQuery(text: string) { return text.trim(); }",
+				"class DefaultHiddenService extends Context.Service<DefaultHiddenService, { readonly ok: boolean }>()('wallpaperdb.example.DefaultHidden') {}",
+				"export default DefaultHiddenService;",
 			].join("\n"),
 		);
 		standaloneKeyProject.source(
@@ -1110,6 +1112,9 @@ test(
 		expect(standaloneKey.status).toBe(1);
 		expect(standaloneKey.stderr).toMatch(
 			/capabilities\/catalogue\/implementation\.ts:2: capability service key must reside in the contract module \(contract\.ts or contract\/\) rather than implementation\.ts/,
+		);
+		expect(standaloneKey.stderr).toMatch(
+			/capabilities\/catalogue\/implementation\.ts:7: capability service key must reside in the contract module/,
 		);
 		expect(standaloneKey.stderr).toMatch(
 			/capabilities\/catalogue\/implementation\.ts:4: capability service key must reside in the contract module \(contract\.ts or contract\/\) rather than implementation\.ts/,
@@ -2303,6 +2308,73 @@ test(
 		);
 		expect(result.stderr).toMatch(
 			/catalogue\/implementation\.ts:2: remove Symbol\.for service token/,
+		);
+	},
+);
+
+test(
+	"architecture requires transitively reachable capability-based packages to be declared and tolerates malformed sibling manifests",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		project.write("packages/broken/package.json", "{bad");
+		const tolerated = project.run("apps/example");
+		expect(tolerated.status, tolerated.stderr).toBe(0);
+
+		project.write(
+			"packages/example-adapter-c/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example-adapter-c",
+				type: "module",
+				dependencies: { "@wallpaperdb/example-capabilities": "workspace:*" },
+			}),
+		);
+		project.write(
+			"packages/example-adapter-c/src/index.ts",
+			"export const token = Symbol.for('hidden');\n",
+		);
+		project.write(
+			"packages/example-adapter-a/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example-adapter-a",
+				type: "module",
+				dependencies: {
+					"@wallpaperdb/example-capabilities": "workspace:*",
+					"@wallpaperdb/example-adapter-c": "workspace:*",
+				},
+			}),
+		);
+		const result = project.run("apps/example");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/workspace dependency @wallpaperdb\/example-adapter-c depends on @wallpaperdb\/example-capabilities; declare it in adapterPackages or sharedAdapterPackages/,
+		);
+	},
+);
+
+test(
+	"architecture workspace check discovers an application that only depends on a checked capabilities package",
+	serviceCompositionTests,
+	(t) => {
+		const project = sharedPackageFixture(t);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export type { Item } from './contract.js';\n",
+		);
+		expect(project.runWorkspaces().status).toBe(0);
+		fs.rmSync(path.join(project.root, "apps/example/quality.config.json"));
+		project.write(
+			"apps/example/package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/example",
+				type: "module",
+				dependencies: { "@wallpaperdb/example-capabilities": "workspace:*" },
+			}),
+		);
+		const result = project.runWorkspaces();
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/example: backend application requires package\.json and quality\.config\.json/,
 		);
 	},
 );

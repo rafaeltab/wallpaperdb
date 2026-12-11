@@ -23,7 +23,6 @@ function missingPullRequest(number: number): GraphqlErrorDetail {
   };
 }
 
-/** The SDK's pull request operations, answered from the model as the SDK reports GitHub's answers. */
 export function pullRequestOperations(
   simulation: GitHubSimulation,
   answer: Answer

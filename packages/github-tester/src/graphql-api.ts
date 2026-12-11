@@ -160,7 +160,6 @@ interface PullRequestPage extends Page {
   readonly baseRefName: string | null;
 }
 
-/** A pull request with each of its lists served as a connection. */
 function pullRequestNode(pullRequest: PullRequest) {
   return {
     ...pullRequest,

@@ -16,6 +16,7 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 
 - Unsupported use fails loudly. An endpoint, GraphQL request or quota state the tester cannot simulate is answered with an error that names it, and stopping the tester then fails the test even if the code under test swallowed that error.
 - The GraphQL side executes requests against the part of GitHub's schema the model can answer, and only for queries the SDK sends.
+- A rate limit is scripted as a secondary rate limit or by spending a resource's quota; GraphQL errors that report one are unsupported. A scripted 403 on a resource with no quota left reads as an exhausted primary quota, as it does from GitHub.
 - A scripted failure costs no quota, except GraphQL errors, whose query still ran. Answers from GitHub's API (403, 404, 422 and rate limits) carry quota facts and token scopes; 401, 5xx, an unavailable GitHub and an unanswered request carry none.
 - Timeouts run on the real clock in both drivers, because the SDK's do. The tester's clock controls GitHub's time only.
 - It depends on the SDK and on no Factory package.

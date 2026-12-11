@@ -193,7 +193,7 @@ it(
       const second = tester.createPullRequest({ headRefName: 'second' });
       const elsewhere = tester.createPullRequest({ headRefName: 'third', baseRefName: 'first' });
       tester.advanceTime(60_000);
-      tester.forcePushPullRequestBase(first, rewrittenTip);
+      tester.forceMoveBranch('main', rewrittenTip);
       return tester.github.readPullRequests([first, second, closed, elsewhere]);
     });
 
@@ -233,7 +233,7 @@ it(
       const below = tester.createPullRequest({ headRefName: 'below', headRefOid: headTip });
       const above = tester.createPullRequest({ headRefName: 'above', baseRefName: 'below' });
       tester.advanceTime(60_000);
-      tester.deletePullRequestBase(above);
+      tester.deleteBranch('below');
       return tester.github.readPullRequests([above, below]);
     });
 

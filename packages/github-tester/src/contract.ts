@@ -1,4 +1,6 @@
 import type {
+  BranchRef,
+  CommitComparison,
   GitHub,
   GitHubRefusal,
   GraphqlErrorDetail,
@@ -20,7 +22,9 @@ export type OperationName =
   | 'readPullRequest'
   | 'readPullRequests'
   | 'listPullRequests'
-  | 'readIssuesAndPullRequests';
+  | 'readIssuesAndPullRequests'
+  | 'compareCommits'
+  | 'readBranchRef';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -139,6 +143,13 @@ export interface GitHubSimulation {
   pullRequest(number: number): PullRequest | null;
   /** Every pull request as `pullRequest` describes it, in the order they were created. */
   pullRequests(): readonly PullRequest[];
+  /** `null` when the repository has no such branch. */
+  branchRef(name: string): BranchRef | null;
+  /**
+   * Compares two branch names or commit ids with every commit and changed file, however many.
+   * `null` when the repository lacks either of them or a history they share.
+   */
+  comparison(base: string, head: string): CommitComparison | null;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -291,6 +302,15 @@ export interface NewPullRequest extends PullRequestChanges {
   readonly author?: string;
 }
 
+export interface NewCommit {
+  /** Defaults to a message naming the commit. */
+  readonly message?: string;
+  /** Login of the author. Defaults to the repository owner. */
+  readonly author?: string;
+  /** Paths of the files the commit adds, each with one line. Defaults to one file. */
+  readonly files?: readonly string[];
+}
+
 export interface NewReview {
   /** Login of the reviewer. Defaults to the repository owner. */
   readonly author?: string;
@@ -333,8 +353,19 @@ export interface GitHubDsl {
   mergePullRequest(number: number, merge?: { readonly by?: string }): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
-  forcePushPullRequestBase(number: number, tip: string): void;
-  deletePullRequestBase(number: number): void;
+  /**
+   * Adds a commit to the branch and returns its id. A branch the repository does not have yet is
+   * started from the default branch.
+   */
+  pushCommit(branch: string, commit?: NewCommit): string;
+  /**
+   * Points the branch at a commit, creating the branch when the repository has none by that name.
+   * A commit id the repository does not have becomes a rewrite of the branch's tip. A move that
+   * leaves commits behind is a force push to every open pull request based on the branch.
+   */
+  forceMoveBranch(branch: string, commit: string): void;
+  /** Closes the open pull requests based on the branch or opened from it. */
+  deleteBranch(branch: string): void;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

@@ -18,8 +18,13 @@ export interface PullRequestState {
   merge(number: number, by: string | undefined): void;
   addReview(number: number, review: NewReview): void;
   requestReview(number: number, reviewer: string): void;
-  forcePushBase(number: number, tip: string): void;
-  deleteBase(number: number): void;
+  /** Records the force push of a base branch on every open pull request based on it. */
+  forcePushBase(branch: string, before: string, after: string): void;
+  /**
+   * Records the deletion of a base branch on every open pull request based on it, and closes those
+   * and the ones opened from it, before the branch goes.
+   */
+  deleteBase(branch: string): void;
   /** `null` when the repository has no such pull request. Every list is complete, however long. */
   read(number: number): PullRequest | null;
   list(): readonly PullRequest[];
@@ -32,7 +37,6 @@ export interface PullRequestSurroundings {
   readonly issues: IssueState;
   /** The next number GitHub gives an issue or a pull request, which share their numbers. */
   takeNumber(): number;
-  defaultBranch(): string;
 }
 
 type Related =
@@ -147,7 +151,7 @@ export function createPullRequestState(
   owner: string,
   repository: string,
   now: () => string,
-  { shared, branches, issues, takeNumber, defaultBranch }: PullRequestSurroundings
+  { shared, branches, issues, takeNumber }: PullRequestSurroundings
 ): PullRequestState {
   const repositoryPath = `/${owner}/${repository}`;
   const pullRequests = new Map<number, StoredPullRequest>();
@@ -244,7 +248,7 @@ export function createPullRequestState(
       link(pullRequest, closingIssues ?? linked(true), mentionedIssues ?? linked(false));
     }
     if (headRefOid !== undefined) {
-      branches.set(pullRequest.headRefName, headRefOid);
+      branches.advance(pullRequest.headRefName, headRefOid);
       pullRequest.headRefOid = headRefOid;
     }
     if (baseRefName !== undefined) changeBase(pullRequest, baseRefName);
@@ -389,7 +393,7 @@ export function createPullRequestState(
   }
 
   return {
-    create({ author = owner, headRefName, baseRefName = defaultBranch(), ...changes }) {
+    create({ author = owner, headRefName, baseRefName = branches.defaultBranch(), ...changes }) {
       const number = takeNumber();
       const pullRequest: StoredPullRequest = {
         fields: { ...newPullRequestFields, title: `Pull request ${number}` },
@@ -419,11 +423,16 @@ export function createPullRequestState(
     close: (number) => end(open(number), 'CLOSED'),
     merge(number, by = owner) {
       const pullRequest = open(number);
+      const { baseRefName, headRefName, fields } = pullRequest;
       const commit = commitNamed(`merge of pull request ${number}`);
+      branches.merge(baseRefName, headOf(pullRequest), {
+        oid: commit,
+        message: `Merge pull request #${number} from ${owner}/${headRefName}\n\n${fields.title}`,
+        author: by,
+      });
       end(pullRequest, 'MERGED');
       pullRequest.merged = { at: now(), by, commit };
-      branches.set(pullRequest.baseRefName, commit);
-      if (pullRequest.baseRefName !== defaultBranch()) return;
+      if (baseRefName !== branches.defaultBranch()) return;
       for (const { issue, closes } of pullRequest.links) {
         if (closes && issues.reference(issue).state === 'OPEN') {
           issues.update(issue, { state: 'CLOSED' });
@@ -443,41 +452,36 @@ export function createPullRequestState(
         if (pullRequest.reviewRequests.some(({ login }) => login === reviewer)) return;
         pullRequest.reviewRequests.push({ id: takeId(), login: reviewer });
       }),
-    forcePushBase(number, tip) {
-      const { baseRefName } = existing(number);
-      const before = branches.ensure(baseRefName);
-      branches.set(baseRefName, tip);
-      for (const based of openOn(baseRefName)) {
+    forcePushBase(branch, before, after) {
+      for (const based of openOn(branch)) {
         based.events.push({
           __typename: 'BaseRefForcePushedEvent',
           actor: shared.actor(owner),
-          afterCommit: branches.commit(tip),
+          afterCommit: branches.commit(after),
           beforeCommit: branches.commit(before),
           createdAt: now(),
           id: `BRFPE_${takeId()}`,
-          branch: baseRefName,
+          branch,
         });
-        based.baseRefOid = tip;
+        based.baseRefOid = after;
         based.updatedAt = now();
       }
     },
-    deleteBase(number) {
-      const { baseRefName } = existing(number);
-      const based = openOn(baseRefName);
+    deleteBase(branch) {
+      const based = openOn(branch);
       const heading = [...pullRequests.values()].filter(
-        (other) => isOpen(other) && other.headRefName === baseRefName
+        (other) => isOpen(other) && other.headRefName === branch
       );
       for (const other of based) {
         other.events.push({
           __typename: 'BaseRefDeletedEvent',
           actor: shared.actor(owner),
-          baseRefName,
+          baseRefName: branch,
           createdAt: now(),
           id: `BRDE_${takeId()}`,
         });
       }
       for (const other of new Set([...based, ...heading])) end(other, 'CLOSED');
-      branches.delete(baseRefName);
     },
     read(number) {
       const pullRequest = pullRequests.get(number);

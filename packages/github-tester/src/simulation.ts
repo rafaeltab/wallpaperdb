@@ -10,6 +10,7 @@ import type {
   SimulatedTarget,
 } from './contract.js';
 import { createBranchState } from './branch-state.js';
+import { createCommitViews } from './commit-views.js';
 import { createFailureScript, type Disruption } from './failure-script.js';
 import { createIssueState } from './issue-state.js';
 import { createPullRequestState, type PullRequestState } from './pull-request-state.js';
@@ -29,6 +30,8 @@ const operations = {
   readPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   listPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
+  compareCommits: { api: 'rest', resource: 'core', cost: 1 },
+  readBranchRef: { api: 'graphql', resource: 'graphql', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -54,9 +57,10 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   const quota = createQuotaLedger(() => nowMs);
   const { owner, repository: name } = target;
   const now = () => gitHubTime(nowMs);
-  const branches = createBranchState(owner, name);
+  const branches = createBranchState(owner, name, now);
   const repository = createRepositoryState(owner, name, now(), branches);
   const shared = createSharedObjects(owner, name, now);
+  const commits = createCommitViews(owner, name, branches, shared);
   let numbers = 0;
   const takeNumber = () => {
     numbers += 1;
@@ -72,7 +76,6 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     branches,
     issues,
     takeNumber,
-    defaultBranch: repository.defaultBranch,
   });
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
@@ -150,6 +153,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       issues: issues.list,
       pullRequest: pullRequests.read,
       pullRequests: pullRequests.list,
+      branchRef: commits.branchRef,
+      comparison: commits.comparison,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -170,8 +175,12 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       mergePullRequest: (number, { by } = {}) => pullRequests.merge(number, by),
       addReview: (number, review = {}) => pullRequests.addReview(number, review),
       requestReview: pullRequests.requestReview,
-      forcePushPullRequestBase: pullRequests.forcePushBase,
-      deletePullRequestBase: pullRequests.deleteBase,
+      pushCommit: (branch, commit = {}) => branches.push(branch, commit),
+      forceMoveBranch(branch, commit) {
+        const { before, forced } = branches.forceMove(branch, commit);
+        if (before !== null && forced) pullRequests.forcePushBase(branch, before, commit);
+      },
+      deleteBranch: (branch) => branches.delete(branch, () => pullRequests.deleteBase(branch)),
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

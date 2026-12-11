@@ -263,9 +263,13 @@ function outputSpace(content: Content) {
   return content.grey && !convertGamut ? 'b-w' : undefined;
 }
 
+/** libvips color-manages samples it widens to 16 bits and would then re-tag them with the
+ * Source profile, so 16-bit outputs widen in a 16-bit pipeline. */
 function finish(content: Content) {
   const space = outputSpace(content);
-  const transformer = space ? content.image.toColourspace(space) : content.image;
+  const wide =
+    input.depthBits === 16 && space ? content.image.pipelineColourspace(space) : content.image;
+  const transformer = space ? wide.toColourspace(space) : wide;
   return encodeFormat(
     convertGamut ? transformer.withIccProfile(input.gamut) : transformer.keepIccProfile()
   );

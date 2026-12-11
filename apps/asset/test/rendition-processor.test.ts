@@ -1710,10 +1710,10 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         .png()
         .toBuffer();
       const grey16 = await sharp(grey8).toColourspace('grey16').png().toBuffer();
+      const rgb8 = await sharp(grey8).toColourspace('srgb').png().toBuffer();
       const rgb16 = await sharp(grey8).toColourspace('rgb16').png().toBuffer();
       const linear = await linearSrgbProfile();
       const p3 = await builtInProfile('p3');
-      const srgb = await builtInProfile('srgb');
       // Grey beside an RGB profile, which libvips drops from grey saves and color-manages when
       // turning grey into RGB; a linear tone curve makes any color management visible.
       for (const [name, source, profile, gamut, red] of [
@@ -1721,14 +1721,15 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         ['grey-linear-16', grey16, linear, 'srgb', [255, 0, 0]],
         ['grey-p3-8', grey8, p3, 'p3', [234, 51, 35]],
         ['grey-p3-16', grey16, p3, 'p3', [234, 51, 35]],
+        ['rgb-linear-8', rgb8, linear, 'srgb', [255, 0, 0]],
         ['rgb-linear-16', rgb16, linear, 'srgb', [255, 0, 0]],
       ] as const) {
         const tagged = addPngChunk(source, 'iCCP', iccChunk(profile));
-        const depths = name.endsWith('16') ? ([8, 16] as const) : ([8] as const);
         for (const [format, bits] of [
-          ...depths.map((depth) => ['png', depth] as const),
-          ['jpg', 8] as const,
-        ]) {
+          ['png', 8],
+          ['png', 16],
+          ['jpg', 8],
+        ] as const) {
           const padded = await convert(
             runtime,
             await makeJob(`${name}-${format}-${bits}`, tagged, 'png', 64, 32, {
@@ -1748,7 +1749,22 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
           expectNear((await storedAt(padded.bytes, 4, 16)).samples, red, 3);
         }
       }
-      // The admitted sRGB cICP overrides the linear profile outside PNG.
+    } finally {
+      await runtime.dispose();
+    }
+  }, 60000);
+
+  it('replaces the profile beside an sRGB cICP when a padded grey Source leaves PNG', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const grey8 = await sharp({
+        create: { width: 64, height: 32, channels: 3, background: '#757575' },
+      })
+        .toColourspace('b-w')
+        .png()
+        .toBuffer();
+      const linear = await linearSrgbProfile();
+      const srgb = await builtInProfile('srgb');
       const declared = addPngChunk(addPngChunk(grey8, 'iCCP', iccChunk(linear)), 'cICP', srgbCicp);
       const leaving = await convert(
         runtime,

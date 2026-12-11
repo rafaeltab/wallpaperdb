@@ -20,7 +20,6 @@ async function readTrace(path: string, files: TraceFiles) {
     const records = lines.filter(Boolean).map((line) => JSON.parse(line));
     if (!incomplete) return records;
     if (attempt === 50) throw new SyntaxError(`Incomplete trace record in ${path}`);
-    // A concurrent appender may still be writing the last record.
     // biome-ignore lint/plugin/noTestSetTimeout: bounded retry polling for concurrent trace-file writes while fake timers may be active
     await delay(10);
   }

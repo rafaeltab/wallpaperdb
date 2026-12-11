@@ -2284,6 +2284,16 @@ test.each([
 		false,
 	],
 	[
+		"experiment workspace source in a checkout below an ancestor test directory",
+		"/home/dev/test/wallpaperdb/experiments/probe/src/timer.ts",
+		false,
+	],
+	[
+		"experiment workspace test file",
+		"/repo/experiments/probe/test/timer.test.ts",
+		true,
+	],
+	[
 		"production source in a checkout below an ancestor test-fixtures package",
 		"/srv/packages/factory-test-fixtures/repo/apps/asset/src/timer.ts",
 		false,

@@ -7,6 +7,8 @@ import type {
   ProtocolDriver,
   QuotaSnapshot,
   RecordedHttpRequest,
+  Refusal,
+  RequestOutcome,
 } from './contract.js';
 import { createGraphqlApi } from './graphql-api.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
@@ -32,46 +34,57 @@ function restQuota({ limit, used, remaining, resetAtSeconds }: QuotaSnapshot) {
   return { limit, used, remaining, reset: resetAtSeconds };
 }
 
+function refusalBody(status: number, message: string) {
+  return { message, documentation_url: 'https://docs.github.com/rest', status: String(status) };
+}
+
+function refusalReply({ status, message, facts, graphqlErrorType }: Refusal): Reply {
+  return {
+    status,
+    headers: facts ? quotaHeaders(facts) : {},
+    body:
+      graphqlErrorType === null
+        ? refusalBody(status, message)
+        : { errors: [{ type: graphqlErrorType, message }] },
+  };
+}
+
+function replyTo(outcome: RequestOutcome, body: (admission: Admission) => unknown): Reply {
+  if (outcome.kind === 'refused') return refusalReply(outcome.refusal);
+  return { status: 200, headers: quotaHeaders(outcome.admission), body: body(outcome.admission) };
+}
+
 function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest) => Reply {
   const graphql = createGraphqlApi(simulation);
   const credentials = `Bearer ${simulation.target.token}`;
 
-  function rateLimit(): Reply {
-    const admission = simulation.admit('readRateLimit');
+  function rateLimitBody() {
     const { resources, rate } = simulation.rateLimit();
     return {
-      status: 200,
-      headers: quotaHeaders(admission),
-      body: {
-        resources: Object.fromEntries(
-          Object.entries(resources).map(([resource, quota]) => [resource, restQuota(quota)])
-        ),
-        rate: restQuota(rate),
-      },
+      resources: Object.fromEntries(
+        Object.entries(resources).map(([resource, quota]) => [resource, restQuota(quota)])
+      ),
+      rate: restQuota(rate),
     };
   }
 
   function route(request: RecordedHttpRequest): Reply {
     const { pathname } = new URL(request.path, 'http://github.invalid');
-    if (request.method === 'GET' && pathname === '/rate_limit') return rateLimit();
+    if (request.method === 'GET' && pathname === '/rate_limit') {
+      return replyTo(simulation.receive('readRateLimit'), rateLimitBody);
+    }
     if (request.method === 'POST' && pathname === '/graphql') {
-      const { admission, body } = graphql(request.body);
-      return { status: 200, headers: quotaHeaders(admission), body };
+      const query = graphql.read(request.body);
+      return replyTo(simulation.receive(query.operation), (admission) =>
+        graphql.execute(query, admission)
+      );
     }
     throw simulation.unsupported(`${request.method} ${pathname}`);
   }
 
   return (request) => {
     if (request.headers.authorization !== credentials) {
-      return {
-        status: 401,
-        headers: {},
-        body: {
-          message: 'Bad credentials',
-          documentation_url: 'https://docs.github.com/rest',
-          status: '401',
-        },
-      };
+      return { status: 401, headers: {}, body: refusalBody(401, 'Bad credentials') };
     }
     try {
       return route(request);

@@ -1423,6 +1423,15 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         const offset = (y * info.width + x) * info.channels;
         return [...samples.subarray(offset, offset + info.channels)];
       };
+      const greyAt16 = async (bytes: Buffer, x: number, y: number) => {
+        const { data, info } = await sharp(bytes)
+          .toColourspace('grey16')
+          .raw({ depth: 'ushort' })
+          .toBuffer({ resolveWithObject: true });
+        const samples = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
+        const offset = (y * info.width + x) * info.channels;
+        return [...samples.subarray(offset, offset + info.channels)];
+      };
       const widened = await convert(
         runtime,
         await makeJob('widen-plain', opaque, 'png', 64, 32, {
@@ -1431,6 +1440,46 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         })
       );
       expect(await at16(widened.bytes, 32, 16)).toEqual([30069, 30069, 30069]);
+      const translucentGrey = await sharp(
+        Buffer.from(Array.from({ length: 64 * 32 }, () => [117, 153]).flat()),
+        { raw: { width: 64, height: 32, channels: 2 } }
+      )
+        .toColourspace('b-w')
+        .png()
+        .toBuffer();
+      for (const [name, overrides, content, border] of [
+        ['keep', { alpha: 'fractional' }, [30069, 39321], undefined],
+        [
+          'composite',
+          { alpha: 'opaque', alphaOperation: { kind: 'composite', color: '#ffffff' } },
+          [44255],
+          undefined,
+        ],
+        [
+          'transparent',
+          {
+            alpha: 'fractional',
+            framing: 'contain',
+            contentWidth: 32,
+            contentHeight: 16,
+            padding: 'transparent',
+          },
+          [30069, 39321],
+          [0, 0],
+        ],
+      ] as const) {
+        const grey = await convert(
+          runtime,
+          await makeJob(`widen-grey-${name}`, translucentGrey, 'png', 64, 32, {
+            ...conversion('png'),
+            depth: { kind: 'single', bits: 16 },
+            ...overrides,
+          })
+        );
+        // Contain resizes the translucent content, which may round its premultiplied grey.
+        expectNear(await greyAt16(grey.bytes, 32, 16), content, name === 'transparent' ? 257 : 0);
+        if (border) expect(await greyAt16(grey.bytes, 4, 16)).toEqual(border);
+      }
       for (const [padding, alpha, border] of [
         ['#ffffff', 'opaque', [65535, 65535, 65535]],
         ['transparent', 'binary', [0, 0, 0, 0]],

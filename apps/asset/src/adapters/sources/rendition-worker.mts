@@ -196,28 +196,33 @@ function padding16(padding: Padding, grey: boolean): Padding16 {
   return { color: color16(padding, grey), alpha: 65535 };
 }
 
-/** libvips widens 8-bit samples and background colors to 16 bits inexactly, and color-manages
- * profiled samples whose interpretation changes, so samples widen here by 257. */
+async function rawSamples16(image: sharp.Sharp, space: 'grey16' | 'rgb16') {
+  const { data, info } = await image
+    .keepIccProfile()
+    .toColourspace(space)
+    .raw({ depth: 'ushort' })
+    .toBuffer({ resolveWithObject: true });
+  return { info, pixels: new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2) };
+}
+
+/** libvips widens 8-bit RGB samples and background colors to 16 bits inexactly, and
+ * color-manages profiled samples whose interpretation changes, so 8-bit RGB samples widen here
+ * by 257. Grey samples widen exactly. */
 async function samples16(content: Content) {
-  if (content.sixteen) {
-    const raw = await content.image
-      .keepIccProfile()
-      .toColourspace(content.grey ? 'grey16' : 'rgb16')
-      .raw({ depth: 'ushort' })
-      .toBuffer({ resolveWithObject: true });
-    const { data, info } = raw;
-    return { info, pixels: new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2) };
-  }
+  if (content.sixteen || content.grey)
+    return rawSamples16(content.image, content.grey ? 'grey16' : 'rgb16');
   const { data, info } = await content.image
     .keepIccProfile()
-    .toColourspace(content.grey ? 'b-w' : 'srgb')
+    .toColourspace('srgb')
     .raw()
     .toBuffer({ resolveWithObject: true });
-  return { info, pixels: Uint16Array.from(data, (sample) => sample * 257) };
+  const pixels = new Uint16Array(data.length);
+  for (let i = 0; i < data.length; i++) pixels[i] = (data[i] ?? 0) * 257;
+  return { info, pixels };
 }
 
 /** 16-bit outputs composite and pad at full precision on raw samples, never through 8-bit
- * background colors. They never convert gamut, so samples stay in the Source encoding. */
+ * background colors, in the Source encoding. */
 async function buildRaw16(content: Content, sourceMeta: Metadata): Promise<Content> {
   const raw = await samples16(content);
   let channels = raw.info.channels as 1 | 2 | 3 | 4;

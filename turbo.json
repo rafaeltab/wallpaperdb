@@ -383,9 +383,6 @@
             "outputs": []
         },
         "//#lint": {
-            "dependsOn": [
-                "//#lint:markdown"
-            ],
             "inputs": [
                 "test/**",
                 "vitest*.config*",

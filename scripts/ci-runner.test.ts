@@ -143,7 +143,7 @@ it.each([
 		expect(result.calls).toEqual([
 			{
 				stage: "workspace",
-				args: `run build lint check-types format:check --concurrency=4 --output-logs=${mode}`,
+				args: `run build lint check-types format:check //#lint:markdown --concurrency=4 --output-logs=${mode}`,
 				suiteSlots: "",
 				dockerSlots: "",
 			},
@@ -166,7 +166,7 @@ it(
 		expect(result.calls).toEqual([
 			{
 				stage: "workspace",
-				args: "run build lint check-types format:check --concurrency=1 --output-logs=errors-only",
+				args: "run build lint check-types format:check //#lint:markdown --concurrency=1 --output-logs=errors-only",
 				suiteSlots: "",
 				dockerSlots: "",
 			},
@@ -189,7 +189,7 @@ it(
 		expect(result.calls).toEqual([
 			{
 				stage: "workspace",
-				args: "run build lint check-types format:check --concurrency=4 --output-logs=errors-only",
+				args: "run build lint check-types format:check //#lint:markdown --concurrency=4 --output-logs=errors-only",
 				suiteSlots: "",
 				dockerSlots: "",
 			},

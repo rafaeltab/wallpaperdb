@@ -6,11 +6,8 @@ import type {
   QualifiedRenditionTarget,
   Rendition,
   RenditionAlpha,
-  RenditionAlphaOperation,
-  RenditionFormat,
   RenditionFraming,
   RenditionGamut,
-  RenditionGamutOperation,
   RenditionMotion,
   RenditionQualification,
   RenditionRange,
@@ -25,6 +22,7 @@ import type {
 } from './contract.js';
 import { initialReuseQualityGate, type RenditionLimits, type ReuseQualityGate } from './policy.js';
 import { processingFactsMatch } from './processing-facts.js';
+import type { ProcessingPlan } from './processing-plan.js';
 import { materializationProfiles, storedInputPlan } from './rendition-reuse.js';
 import {
   alphaFormats,
@@ -48,6 +46,8 @@ import {
 } from './proportional-geometry.js';
 import { animationWithinLimits, motionOf, requestedMotion } from './rendition-motion.js';
 import { defaultRenditionQualification } from './rendition-qualification.js';
+
+export type { ProcessingPlan } from './processing-plan.js';
 
 const maxRetryAfterSeconds = 30;
 const gamutRank: Readonly<Record<RenditionGamut, number>> = { srgb: 0, p3: 1, rec2020: 2 };
@@ -163,30 +163,6 @@ function exactFaithful(
     isDefault: selected.sourceId === reference.sourceId,
   };
   return exactCharacteristics.every((kept) => kept(request, candidate));
-}
-
-export interface ProcessingPlan {
-  readonly deliveryRevision: string;
-  readonly sourceId: string;
-  readonly sourceFacts: SourceFacts;
-  readonly path: QualifiedPathKind;
-  readonly format: RenditionFormat;
-  readonly mimeType: string;
-  readonly width: number;
-  readonly height: number;
-  readonly framing: RenditionFraming;
-  readonly contentWidth: number;
-  readonly contentHeight: number;
-  readonly padding?: RenditionRequest['padding'];
-  readonly motion: RenditionMotion;
-  readonly range: RenditionRange;
-  readonly gamut: RenditionGamut;
-  readonly depth: SourceDepth;
-  readonly alpha: RenditionAlpha;
-  readonly gamutOperation: RenditionGamutOperation;
-  readonly alphaOperation: RenditionAlphaOperation;
-  /** A stored input processed in place of the Source bytes. */
-  readonly input?: MaterializedRendition;
 }
 
 interface CompleteSourceFacts {
@@ -1087,11 +1063,11 @@ function exactDecision(
   return { kind: known ? 'not-modified' : 'exact', rendition };
 }
 
-/** Stored validators name the immutable stored rendition as well as its bytes. */
+/** Stored validators name the immutable stored rendition as well as its bytes. Like generated
+ * output, the validator holds only once delivery has verified the stored bytes. */
 function storedDecision(
   deliveryRevision: string,
-  chosen: Extract<RankedCandidate, { readonly kind: 'stored' }>,
-  knownValidators: RenditionRead['knownValidators']
+  chosen: Extract<RankedCandidate, { readonly kind: 'stored' }>
 ): RenditionDecision {
   const { materialized } = chosen;
   const validator = [
@@ -1109,8 +1085,7 @@ function storedDecision(
     byteLength: materialized.facts.byteLength,
     facts: materialized.facts,
   };
-  const known = knownValidators === 'any' || knownValidators?.includes(validator);
-  return known ? { kind: 'not-modified', rendition } : { kind: 'stored', rendition, materialized };
+  return { kind: 'stored', rendition, materialized };
 }
 
 function collectCandidates(ctx: PlanningContext) {
@@ -1141,8 +1116,7 @@ export function decideRendition(
   const chosen = selectWinningCandidate(collectCandidates(ctx), request);
   if (chosen?.kind === 'exact')
     return exactDecision(state.deliveryRevision, chosen, knownValidators);
-  if (chosen?.kind === 'stored')
-    return storedDecision(state.deliveryRevision, chosen, knownValidators);
+  if (chosen?.kind === 'stored') return storedDecision(state.deliveryRevision, chosen);
   if (chosen?.kind === 'process') return { kind: 'process', plan: chosen.plan };
   return blockingInspectionOutcome(ctx, now) ?? { kind: 'unsupported' };
 }

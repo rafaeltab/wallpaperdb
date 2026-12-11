@@ -1,5 +1,5 @@
 import type { MaterializedRendition, RenditionFormat, SourceFacts } from './contract.js';
-import type { ProcessingPlan } from './rendition-planning.js';
+import type { ProcessingPlan } from './processing-plan.js';
 import type { ReuseQualityGate } from './policy.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
 

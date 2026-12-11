@@ -506,16 +506,25 @@ export function sourcesLayer(configuration: {
           }
         );
       });
-      /** Serves verified stored bytes under the provenance Source's read protection. */
+      /** Serves verified stored bytes under the provenance Source's read protection. HEAD omits
+       * the validator and length, which hold only once the stored bytes verify. */
       const deliverStored = Effect.fnUntraced(function* (
         readId: string,
         assetId: string,
         decision: Extract<RenditionDecision, { readonly kind: 'stored' }>,
-        bytes: boolean,
+        read: RenditionRead,
         startedAt: number
       ): Effect.fn.Return<RenditionOutcome | UnsuitableStored, SourceFailure> {
         const { rendition, materialized } = decision;
-        if (!bytes) return { kind: 'rendition', rendition };
+        if (!read.bytes)
+          return {
+            kind: 'rendition',
+            rendition: {
+              sourceId: rendition.sourceId,
+              mimeType: rendition.mimeType,
+              extension: rendition.extension,
+            },
+          };
         const release = releaseRead(readId);
         const remainingMs = lifetimeMs - ((yield* Clock.currentTimeMillis) - startedAt);
         if (remainingMs <= 0) {
@@ -528,6 +537,14 @@ export function sourcesLayer(configuration: {
           Effect.catch(unsuitableStored(materialized.materializedId))
         );
         if (!('body' in opened)) return opened;
+        const known =
+          read.knownValidators === 'any' ||
+          (rendition.validator !== undefined &&
+            read.knownValidators?.includes(rendition.validator));
+        if (known) {
+          yield* opened.body.close().pipe(Effect.ensuring(release));
+          return { kind: 'not-modified', rendition };
+        }
         yield* opened.body.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
         return {
           kind: 'rendition',
@@ -574,7 +591,7 @@ export function sourcesLayer(configuration: {
         if (decision.kind === 'exact')
           return yield* deliverExact(readId, assetId, decision.rendition, read.bytes, startedAt);
         if (decision.kind === 'stored')
-          return yield* deliverStored(readId, assetId, decision, read.bytes, startedAt);
+          return yield* deliverStored(readId, assetId, decision, read, startedAt);
         if (decision.kind !== 'process') return decision;
         const processed = deliverProcessed(readId, assetId, decision.plan, read, startedAt);
         const stored: MaterializedRendition | undefined = decision.plan.input;

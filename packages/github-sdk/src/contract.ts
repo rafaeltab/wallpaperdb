@@ -5,6 +5,7 @@ import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
 import type { Repository } from './repository.js';
+import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
 
 export interface ProjectReference {
   readonly owner: string;
@@ -87,6 +88,29 @@ export interface IssueAndPullRequestNumbers {
 export interface IssueAndPullRequestLookups {
   readonly issues: readonly IssueLookup[];
   readonly pullRequests: readonly PullRequestLookup[];
+}
+
+export interface WorkflowRunListOptions extends PagedOptions {
+  /** The most workflow runs to read, newest first. Defaults to all of them. */
+  readonly limit?: number;
+}
+
+export interface WorkflowRunList {
+  /** Newest first. */
+  readonly workflowRuns: readonly WorkflowRun[];
+  /** How many workflow runs GitHub holds, which `limit` can keep the list below. */
+  readonly totalCount: number;
+}
+
+export interface WorkflowJobListOptions extends PagedOptions {
+  /** The most jobs to read. Defaults to all of them. */
+  readonly limit?: number;
+}
+
+export interface WorkflowJobList {
+  readonly jobs: readonly WorkflowJob[];
+  /** How many jobs the run's latest attempt has, which `limit` can keep the list below. */
+  readonly totalCount: number;
 }
 
 export interface CheckReference {
@@ -208,4 +232,17 @@ export interface GitHub {
     checks: readonly CheckReference[],
     options?: CallOptions
   ): Promise<GitHubResult<readonly CheckRequirement[]>>;
+  /**
+   * Lists the workflow runs of the repository. Reads every page, each with a request of its own,
+   * or fails as a whole.
+   */
+  listWorkflowRuns(options?: WorkflowRunListOptions): Promise<GitHubResult<WorkflowRunList>>;
+  /**
+   * Reads the jobs of the latest attempt of a workflow run, each with its steps. Reads every page,
+   * each with a request of its own, or fails as a whole.
+   */
+  readWorkflowRunJobs(
+    run: number,
+    options?: WorkflowJobListOptions
+  ): Promise<GitHubResult<WorkflowJobList>>;
 }

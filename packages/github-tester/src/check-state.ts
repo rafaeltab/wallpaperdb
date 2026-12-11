@@ -1,11 +1,14 @@
 import type { CheckRun, StatusCheckRollup, StatusContext } from '@wallpaperdb/github-sdk';
-import type { BranchState, StoredCommit } from './branch-state.js';
+import type { BranchState } from './branch-state.js';
 import type { CheckCompletion, NewCheck, NewCommitStatus, SimulatedCheck } from './contract.js';
 import type { SharedObjects } from './shared-objects.js';
 
 export interface CheckState {
-  /** Starts the commit's check run of this name anew and returns its id. */
-  start(revision: string, name: string, check: NewCheck): string;
+  /**
+   * Starts the commit's check run of this name anew and returns its id. `run` makes it the job of
+   * a workflow run, which it stays when it is started again.
+   */
+  start(revision: string, name: string, check: NewCheck, run?: number): string;
   complete(revision: string, name: string, completion: CheckCompletion): void;
   /** Replaces the commit's status of this context and returns its id. */
   setStatus(revision: string, context: string, status: NewCommitStatus): string;
@@ -14,11 +17,19 @@ export interface CheckState {
   requiredOn(branch: string): ReadonlySet<string>;
   /** `null` while the commit has no check run and no status. */
   rollup(oid: string): StatusCheckRollup | null;
+  /** The commit's check run of this name. Throws when the commit has none. */
+  checkRun(oid: string, name: string): SimulatedCheckRun;
   /** `null` when no commit has a check run or a status with this id. */
   find(id: string): SimulatedCheck | null;
 }
 
-type Context = CheckRun | StatusContext;
+/** A check run of the simulated GitHub, which numbers every one and starts it when it is added. */
+export type SimulatedCheckRun = CheckRun & {
+  readonly databaseId: number;
+  readonly startedAt: string;
+};
+
+type Context = SimulatedCheckRun | StatusContext;
 
 /**
  * The conclusions that fail a rollup. GitHub's own grouping of check run conclusions could not be
@@ -61,17 +72,13 @@ export function createCheckState(
   /** The check runs and statuses of each commit, by kind and name, in the order they were added. */
   const contexts = new Map<string, Map<string, Context>>();
   const required = new Map<string, Set<string>>();
+  /** The workflow run each job's check run belongs to, by commit and name. */
+  const runs = new Map<string, number>();
   let ids = 0;
   const takeId = () => {
     ids += 1;
     return ids;
   };
-
-  function commitAt(revision: string): StoredCommit {
-    const commit = branches.resolve(revision);
-    if (commit) return commit;
-    throw new RangeError(`The simulated repository has no branch or commit ${revision}.`);
-  }
 
   function contextsOf(oid: string): Map<string, Context> {
     const known = contexts.get(oid);
@@ -83,20 +90,32 @@ export function createCheckState(
 
   const checkRunKey = (name: string) => `check run ${name}`;
 
+  function checkRun(oid: string, name: string): SimulatedCheckRun {
+    const found = contexts.get(oid)?.get(checkRunKey(name));
+    if (found?.__typename === 'CheckRun') return found;
+    throw new RangeError(`Commit ${oid} has no check run named ${name}.`);
+  }
+
   return {
-    start(revision, name, { status = 'IN_PROGRESS', detailsUrl, externalId = null }) {
+    start(revision, name, { status = 'IN_PROGRESS', detailsUrl, externalId = null }, run) {
+      const { oid } = branches.at(revision);
       const id = takeId();
       const url = `https://github.com${path}/runs/${id}`;
-      contextsOf(commitAt(revision).oid).set(checkRunKey(name), {
+      const job = `${oid} ${name}`;
+      if (run !== undefined) runs.set(job, run);
+      const ownedBy = runs.get(job);
+      const page =
+        ownedBy === undefined ? url : `https://github.com${path}/actions/runs/${ownedBy}/job/${id}`;
+      contextsOf(oid).set(checkRunKey(name), {
         __typename: 'CheckRun',
         completedAt: null,
         conclusion: null,
         databaseId: id,
-        detailsUrl: detailsUrl === undefined ? url : detailsUrl,
+        detailsUrl: detailsUrl === undefined ? page : detailsUrl,
         externalId,
         id: `CR_${id}`,
         name,
-        permalink: url,
+        permalink: page,
         resourcePath: `${path}/runs/${id}`,
         startedAt: now(),
         status,
@@ -108,11 +127,8 @@ export function createCheckState(
       return `CR_${id}`;
     },
     complete(revision, name, { conclusion = 'SUCCESS', title, summary, text }) {
-      const { oid } = commitAt(revision);
-      const running = contextsOf(oid).get(checkRunKey(name));
-      if (running?.__typename !== 'CheckRun') {
-        throw new RangeError(`Commit ${oid} has no check run named ${name}.`);
-      }
+      const { oid } = branches.at(revision);
+      const running = checkRun(oid, name);
       contextsOf(oid).set(checkRunKey(name), {
         ...running,
         completedAt: now(),
@@ -125,7 +141,7 @@ export function createCheckState(
     },
     setStatus(revision, context, { state = 'SUCCESS', description = null, targetUrl = null }) {
       const id = `SC_${takeId()}`;
-      contextsOf(commitAt(revision).oid).set(`status ${context}`, {
+      contextsOf(branches.at(revision).oid).set(`status ${context}`, {
         __typename: 'StatusContext',
         avatarUrl: shared.actor(owner).avatarUrl,
         context,
@@ -152,6 +168,7 @@ export function createCheckState(
       }
       return null;
     },
+    checkRun,
     rollup(oid) {
       const held = [...(contexts.get(oid)?.values() ?? [])];
       if (held.length === 0) return null;

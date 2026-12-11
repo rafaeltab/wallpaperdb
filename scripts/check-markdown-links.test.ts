@@ -506,7 +506,7 @@ test(
 
 		const turboBin = join(repositoryRoot, "node_modules", ".bin", "turbo");
 		const runTurboLint = () =>
-			spawnSync(turboBin, ["run", "lint", "--filter=//"], {
+			spawnSync(turboBin, ["run", "lint", "//#lint:markdown", "--filter=//"], {
 				cwd: fixture.root,
 				encoding: "utf8",
 				timeout: 30_000,

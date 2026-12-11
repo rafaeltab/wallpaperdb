@@ -404,6 +404,28 @@ async function substituteSrgbProfile() {
   await rename(input.stagePath, input.inputPath);
 }
 
+/** libvips color-manages 16-bit samples that carry a profile when it narrows them to 8 bits,
+ * which shifts their values, so 8-bit outputs start from an upright 8-bit stage carrying the
+ * Source profile unchanged. */
+async function reduceToEightBits(sourceMeta: Metadata) {
+  const grey = sourceMeta.space === 'b-w' || String(sourceMeta.space) === 'grey16';
+  const { data, info } = await sharp(input.inputPath, openOptions)
+    .rotate()
+    .keepIccProfile()
+    .toColourspace(grey ? 'grey16' : 'rgb16')
+    .raw({ depth: 'ushort' })
+    .toBuffer({ resolveWithObject: true });
+  const samples = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
+  const eight = Buffer.alloc(samples.length);
+  for (let i = 0; i < samples.length; i++) eight[i] = Math.round((samples[i] ?? 0) / 257);
+  const { width, height, channels } = info;
+  const png = sharp(eight, { raw: { width, height, channels } }).png({ compressionLevel: 1 });
+  const target = createWriteStream(input.stagePath, { flags: 'wx' });
+  if (sourceMeta.icc) await pipeline(png, replacePngIccTransform(sourceMeta.icc), target);
+  else await pipeline(png, target);
+  await rename(input.stagePath, input.inputPath);
+}
+
 /** The bytes match the qualified Source format and frame count; ICC gamut conversion is only
  * faithful for 8-bit samples. */
 const supportedSource = (sourceMeta: Metadata) =>
@@ -427,6 +449,10 @@ try {
   }
   if (cicp.substitute) {
     await substituteSrgbProfile();
+    sourceMeta = await readMeta();
+  }
+  if (sourceMeta.depth === 'ushort' && input.depthBits === 8) {
+    await reduceToEightBits(sourceMeta);
     sourceMeta = await readMeta();
   }
   const encoded = await encodeBounded(sourceMeta, cicp.preserve);

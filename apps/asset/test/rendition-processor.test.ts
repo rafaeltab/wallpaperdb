@@ -1301,6 +1301,53 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     }
   }, 30000);
 
+  it('narrows a profiled 16-bit PNG to 8 bits without shifting its samples', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const tagged = await sharp(
+        Buffer.from(Array.from({ length: 64 * 32 }, () => [149, 32, 10]).flat()),
+        {
+          raw: { width: 64, height: 32, channels: 3 },
+        }
+      )
+        .withIccProfile('srgb')
+        .png()
+        .toBuffer();
+      const sixteen = await sharp(tagged).keepIccProfile().toColourspace('rgb16').png().toBuffer();
+      const stored = await sharp(sixteen)
+        .keepIccProfile()
+        .toColourspace('rgb16')
+        .raw({ depth: 'ushort' })
+        .toBuffer();
+      const expected = [...new Uint16Array(stored.buffer, stored.byteOffset, 3)].map((value) =>
+        Math.round(value / 257)
+      );
+      for (const format of ['webp', 'jpg', 'avif', 'gif', 'png'] as const) {
+        const narrowed = await convert(
+          runtime,
+          await makeJob(`profiled-16-${format}`, sixteen, 'png', 32, 16, conversion(format))
+        );
+        expect(narrowed.facts).toMatchObject({ format, depth: { kind: 'single', bits: 8 } });
+        expectNear((await encodedPixel(narrowed.bytes, 16, 8)).slice(0, 3), expected, 3);
+      }
+      const padded = await convert(
+        runtime,
+        await makeJob('profiled-16-contain', sixteen, 'png', 64, 32, {
+          path: 'convert',
+          framing: 'contain',
+          contentWidth: 32,
+          contentHeight: 16,
+          padding: '#ff0000',
+        })
+      );
+      expect(padded.facts).toMatchObject({ depth: { kind: 'single', bits: 8 } });
+      expectNear((await encodedPixel(padded.bytes, 2, 16)).slice(0, 3), [255, 0, 0], 2);
+      expectNear((await encodedPixel(padded.bytes, 32, 16)).slice(0, 3), expected, 3);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
   it('drops alpha for JPEG while keeping the underlying color channels at native size and when resizing', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
@@ -1559,6 +1606,33 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         expectNear(await shownPixel(kept.bytes), [...sample], 3);
       }
       expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
+  it('keeps PNG orientation when replacing the profile beside a cICP declaration', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      // The left half becomes the top half once orientation 6 turns the image upright.
+      const halves = Buffer.alloc(32 * 16 * 3);
+      for (let i = 0; i < 32 * 16; i++) halves.set(i % 32 < 16 ? sample : [10, 32, 149], i * 3);
+      const rotated = addPngChunk(
+        await sharp(halves, { raw: { width: 32, height: 16, channels: 3 } })
+          .withIccProfile('p3')
+          .withMetadata({ orientation: 6 })
+          .png()
+          .toBuffer(),
+        'cICP',
+        srgbCicp
+      );
+      expect((await sharp(rotated).metadata()).orientation).toBe(6);
+      const upright = await convert(
+        runtime,
+        await makeJob('cicp-rotated', rotated, 'png', 8, 16, conversion('webp'))
+      );
+      expect(upright.facts).toMatchObject({ width: 8, height: 16, orientation: 1 });
+      expectNear(await encodedPixel(upright.bytes, 6, 2), await encodedPixel(rotated, 2, 8), 3);
     } finally {
       await runtime.dispose();
     }

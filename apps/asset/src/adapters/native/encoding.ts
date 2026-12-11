@@ -614,8 +614,8 @@ function finishPngBody(state: PngFilterState, emit: (chunk: Buffer) => void) {
 
 function dropsPngChunk(state: PngFilterState) {
   const type = state.currentType;
+  if (state.iccp) return pngProfileChunks.has(type);
   if (pngPrivacyChunks.has(type)) return true;
-  if (state.iccp && pngProfileChunks.has(type)) return true;
   return type === 'cICP' && state.cicpEmitted;
 }
 
@@ -657,8 +657,8 @@ export function stripPngMetadataTransform(preserveCicp?: Buffer): Transform {
   return pngFilterTransform({ ...(preserveCicp ? { preserveCicp } : {}) });
 }
 
-/** Replaces a PNG's color profile chunks with the given ICC profile, so decoders that ignore
- * cICP read the primaries the cICP chunk declares; also strips privacy chunks. */
+/** Replaces a PNG's color profile chunks with the given ICC profile and keeps every other
+ * chunk, including orientation metadata. */
 export function replacePngIccTransform(profile: Buffer): Transform {
   return pngFilterTransform({
     iccp: Buffer.concat([Buffer.from('cicp\0\0', 'latin1'), deflateSync(profile)]),

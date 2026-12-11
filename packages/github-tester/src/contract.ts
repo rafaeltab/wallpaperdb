@@ -269,12 +269,7 @@ type RelatedPullRequestField =
 export type PullRequestChanges = Partial<
   Omit<PullRequest, DerivedPullRequestField | RelatedPullRequestField>
 > & {
-  /**
-   * Name of the branch the pull request wants to merge into, which records a base-ref change. A
-   * branch the repository does not have yet is created.
-   */
   readonly baseRefName?: string;
-  /** The commit the head branch moves to. */
   readonly headRefOid?: string;
   /** Follows the reviews of the pull request until it is set. */
   readonly reviewDecision?: PullRequest['reviewDecision'];

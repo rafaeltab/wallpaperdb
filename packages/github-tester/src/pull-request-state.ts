@@ -22,7 +22,6 @@ export interface PullRequestState {
   deleteBase(number: number): void;
   /** `null` when the repository has no such pull request. Every list is complete, however long. */
   read(number: number): PullRequest | null;
-  /** In the order the pull requests were created. */
   list(): readonly PullRequest[];
   linksOf: IssueLinks;
 }

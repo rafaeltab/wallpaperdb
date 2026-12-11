@@ -130,7 +130,6 @@ describe("HealthAggregator", functionalDetailTests, () => {
       const pending = aggregator.checkHealth();
       await bothStarted;
 
-      // Both checks start before either resolves
       expect(started).toEqual(["check1", "check2"]);
 
       releaseChecks();
@@ -167,7 +166,6 @@ describe("HealthAggregator", functionalDetailTests, () => {
       await firstStarted;
       await Promise.resolve();
 
-      // Second check must not start until first completes
       expect(events).toEqual(["start1"]);
 
       releaseFirst();

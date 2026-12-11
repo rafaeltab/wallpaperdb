@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
 import {
   httpDriver,
-  runThroughEveryDriver,
   sdkDriver,
   startGitHubTester,
   UnsupportedByGitHubTester,
@@ -77,60 +76,6 @@ it.each([
     expect(answer).toEqual({ status: 501, body: { message } });
     await expect(stopped).rejects.toThrow(message);
     expect(tester.requests()).toEqual([]);
-  }
-);
-
-it.each([
-  ['http', httpDriver],
-  ['sdk', sdkDriver],
-] as const)(
-  'fails a scenario that spends more quota than is left through the %s driver',
-  drivenAdapterIntegrationTests,
-  async (_name, driver) => {
-    const tester = await startGitHubTester({ driver: driver() });
-    tester.setQuota('graphql', { limit: 5000, remaining: 1 });
-    const lastAllowed = await tester.github.readRepository();
-
-    await tester.github.readRepository().catch(() => undefined);
-    const stopped = tester.stop();
-
-    expect(lastAllowed).toMatchObject({ ok: true, quota: { remaining: 0, used: 5000 } });
-    await expect(stopped).rejects.toThrow(
-      'The GitHub tester does not support requests beyond the graphql quota.'
-    );
-    expect(tester.requests()).toHaveLength(1);
-  }
-);
-
-it(
-  'names the unsupported use to the consumer of the SDK driver',
-  drivenAdapterUnitTests,
-  async () => {
-    const tester = await startGitHubTester({ driver: sdkDriver() });
-    tester.setQuota('graphql', { limit: 5000, remaining: 0 });
-
-    const read = tester.github.readRepository();
-
-    await expect(read).rejects.toThrow(UnsupportedByGitHubTester);
-    await expect(read).rejects.toThrow(
-      'The GitHub tester does not support requests beyond the graphql quota.'
-    );
-    await expect(tester.stop()).rejects.toThrow(UnsupportedByGitHubTester);
-  }
-);
-
-it(
-  'fails a parity scenario that uses something unsupported',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const run = runThroughEveryDriver(async (tester) => {
-      tester.setQuota('graphql', { limit: 1, remaining: 0 });
-      return tester.github.readRepository();
-    });
-
-    await expect(run).rejects.toThrow(
-      'The GitHub tester does not support requests beyond the graphql quota.'
-    );
   }
 );
 

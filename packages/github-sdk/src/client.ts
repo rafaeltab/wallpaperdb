@@ -1,0 +1,20 @@
+import type { GitHub, GitHubConfig } from './contract.js';
+import { rateLimitSchema } from './rate-limit.js';
+import { readRepositoryData, readRepositoryDocument } from './repository.js';
+import { createRequests } from './requests.js';
+import { createTransport } from './transport.js';
+
+export function createGitHub(config: GitHubConfig): GitHub {
+  const requests = createRequests(createTransport(config));
+  return {
+    readRepository: (options = {}) =>
+      requests.graphql(
+        readRepositoryDocument,
+        { owner: config.owner, name: config.repository },
+        readRepositoryData,
+        options
+      ),
+    readRateLimit: (options = {}) =>
+      requests.rest({ method: 'GET', path: 'rate_limit' }, rateLimitSchema, options),
+  };
+}

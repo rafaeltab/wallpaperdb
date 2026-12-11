@@ -231,12 +231,15 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         'opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output ' +
         'gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent ' +
         'introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); ' +
-        'cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-' +
-        'specific ETags (HEAD omits values requiring generation).',
+        'cover center-crops; fill stretches. A stored Materialized rendition of an active Source answers the ' +
+        'request when its verified actual facts match direct Source processing, or serves as a qualified ' +
+        'processing input; missing or unsuitable stored bytes fall back to another input and then the Source. ' +
+        'Responses use Cache-Control: no-cache and strong representation-specific ETags naming any stored ' +
+        'rendition used (HEAD omits values requiring generation or stored-byte verification).',
       querystring: selectorSchema,
       response: {
         200: {
-          description: 'Exact Source or generated SDR Rendition bytes',
+          description: 'Exact Source, stored Materialized or generated SDR Rendition bytes',
           content: { 'image/*': { schema: {} } },
         },
         304: { description: 'The current Rendition matches If-None-Match' },

@@ -14,6 +14,7 @@ import { checkOperations } from './sdk-checks.js';
 import { commitOperations } from './sdk-commits.js';
 import { issueOperations } from './sdk-issues.js';
 import { pullRequestOperations } from './sdk-pull-requests.js';
+import { workflowOperations } from './sdk-workflows.js';
 
 const noResponseFacts: ResponseFacts = {
   quota: {
@@ -145,6 +146,7 @@ export function sdkDriver(): ProtocolDriver {
         ...batchedReads(simulation, answer),
         ...commitOperations(simulation, answer),
         ...checkOperations(simulation, answer),
+        ...workflowOperations(simulation, answer),
       };
       return { github, http: null, close: async () => closing.abort() };
     },

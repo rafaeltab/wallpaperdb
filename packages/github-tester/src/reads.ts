@@ -45,7 +45,7 @@ export const missingCheckedPullRequestMessage = (number: number) =>
 
 function positive(number: number, subject: string): number {
   if (Number.isSafeInteger(number) && number > 0) return number;
-  throw new RangeError(`${subject} number is a positive integer, not ${number}.`);
+  throw new RangeError(`${subject} is a positive integer, not ${number}.`);
 }
 
 function atLeastOne(numbers: readonly number[], message: string): readonly number[] {
@@ -54,9 +54,11 @@ function atLeastOne(numbers: readonly number[], message: string): readonly numbe
 }
 
 /** Rejects what the SDK rejects before it calls GitHub. */
-export const issueNumber = (number: number) => positive(number, 'An issue');
+export const issueNumber = (number: number) => positive(number, 'An issue number');
 
-export const pullRequestNumber = (number: number) => positive(number, 'A pull request');
+export const pullRequestNumber = (number: number) => positive(number, 'A pull request number');
+
+export const workflowRunId = (id: number) => positive(id, 'A workflow run id');
 
 export function issueNumbers(numbers: readonly number[]): readonly number[] {
   return atLeastOne(numbers, 'Reading issues needs at least one issue number.').map(issueNumber);

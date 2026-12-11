@@ -49,7 +49,7 @@ const restIssue = z.object({
   user: restUser.nullable(),
 });
 
-export const restIssuesSchema = z.array(restIssue);
+export const restIssuePage = z.array(restIssue).transform((entries) => ({ entries }));
 
 /**
  * Field names and values follow the issue object of GitHub's REST API: its scalar fields, author,

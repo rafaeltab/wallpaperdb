@@ -1,0 +1,53 @@
+import type { RestAnswer } from './rest-api.js';
+
+/** GitHub serves this many entries of a list when the request does not say how many. */
+const defaultPageSize = 30;
+const largestPageSize = 100;
+
+/** What GitHub answers for something it does not have, documented at `documentation`. */
+export const notFoundAt = (documentation: string): RestAnswer => ({
+  status: 404,
+  body: { message: 'Not Found', documentation_url: documentation, status: '404' },
+});
+
+function positive(text: string | null, otherwise: number): number {
+  const number = Number(text ?? otherwise);
+  return Number.isInteger(number) && number > 0 ? number : otherwise;
+}
+
+/** The pages GitHub announces beside one page of a list, or nothing when one page holds it all. */
+function pageLinks(
+  list: string,
+  query: string,
+  { page, size, total }: { readonly page: number; readonly size: number; readonly total: number }
+): string | undefined {
+  const last = Math.max(1, Math.ceil(total / size));
+  const announced = [
+    ...(page > 1 ? [['prev', page - 1] as const] : []),
+    ...(page < last ? [['next', page + 1] as const] : []),
+    ...(page === last ? [] : [['last', last] as const]),
+    ...(page > 1 ? [['first', 1] as const] : []),
+  ];
+  if (announced.length === 0) return undefined;
+  return announced
+    .map(
+      ([relation, number]) => `<${list}?per_page=${size}${query}&page=${number}>; rel="${relation}"`
+    )
+    .join(', ');
+}
+
+/**
+ * The page of a list of `total` entries that the request at `url` asks for. `list` is the address
+ * GitHub announces the other pages at and `query` what those addresses carry beside the page.
+ */
+export function pageOf(url: URL, list: string, total: number, query = '') {
+  const size = Math.min(
+    largestPageSize,
+    positive(url.searchParams.get('per_page'), defaultPageSize)
+  );
+  const page = positive(url.searchParams.get('page'), 1);
+  return {
+    slice: <Entry>(entries: readonly Entry[]) => entries.slice((page - 1) * size, page * size),
+    link: pageLinks(list, query, { page, size, total }),
+  };
+}

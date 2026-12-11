@@ -1,0 +1,38 @@
+{
+  "operation": "readWorkflowRunJobs",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/actions/runs/999999/jobs?filter=latest&per_page=1&page=1",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-media-type": "github.v3; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4903",
+          "x-ratelimit-reset": "1797029691",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "97"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run",
+          "status": "404"
+        }
+      }
+    }
+  ]
+}

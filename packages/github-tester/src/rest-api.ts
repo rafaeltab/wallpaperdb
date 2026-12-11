@@ -1,7 +1,9 @@
 import type { Repository, RestIssue } from '@wallpaperdb/github-sdk';
 import type { GitHubSimulation, OperationName } from './contract.js';
 import { servedComparison } from './commit-reads.js';
+import { createActionsApi } from './rest-actions.js';
 import { restBlockedBy, restRepositoryUrl, restUser } from './rest-issues.js';
+import { notFoundAt, pageOf } from './rest-pages.js';
 
 export interface RestAnswer {
   readonly status?: number;
@@ -19,10 +21,6 @@ export interface RestApi {
   /** `null` for a request the tester does not serve. `url` is the address the request reached. */
   read(method: string, url: URL): RestRequest | null;
 }
-
-/** GitHub serves this many entries of a list when the request does not say how many. */
-const defaultPageSize = 30;
-const largestPageSize = 100;
 
 /** GitHub addresses a repository by name, and by number in the pages it announces. */
 const blockedByPath =
@@ -79,12 +77,6 @@ const repositoryLinks = {
   trees_url: '/git/trees{/sha}',
 };
 
-/** What GitHub answers for something it does not have, documented at `documentation`. */
-const notFoundAt = (documentation: string): RestAnswer => ({
-  status: 404,
-  body: { message: 'Not Found', documentation_url: documentation, status: '404' },
-});
-
 const notFound = notFoundAt(
   'https://docs.github.com/rest/issues/issue-dependencies#list-dependencies-an-issue-is-blocked-by'
 );
@@ -94,26 +86,6 @@ const commitNotFound = notFoundAt(
 
 /** Each permission includes the ones before it. */
 const permissions = ['READ', 'TRIAGE', 'WRITE', 'MAINTAIN', 'ADMIN'];
-
-function positive(text: string | null, otherwise: number): number {
-  const number = Number(text ?? otherwise);
-  return Number.isInteger(number) && number > 0 ? number : otherwise;
-}
-
-/** The pages GitHub announces beside one page of a list, or nothing when one page holds it all. */
-function pageLinks(list: string, page: number, size: number, total: number): string | undefined {
-  const last = Math.max(1, Math.ceil(total / size));
-  const announced = [
-    ...(page > 1 ? [['prev', page - 1] as const] : []),
-    ...(page < last ? [['next', page + 1] as const] : []),
-    ...(page === last ? [] : [['last', last] as const]),
-    ...(page > 1 ? [['first', 1] as const] : []),
-  ];
-  if (announced.length === 0) return undefined;
-  return announced
-    .map(([relation, number]) => `<${list}?per_page=${size}&page=${number}>; rel="${relation}"`)
-    .join(', ');
-}
 
 /** The planning status GitHub derives for an issue that is closed, assigned or neither. */
 function planningStatus({ state, assignees }: RestIssue) {
@@ -246,19 +218,12 @@ export function createRestApi(simulation: GitHubSimulation): RestApi {
   function blockedBy(number: number, url: URL): RestAnswer {
     const blockers = restBlockedBy(simulation, number);
     if (!blockers) return notFound;
-    const size = Math.min(
-      largestPageSize,
-      positive(url.searchParams.get('per_page'), defaultPageSize)
-    );
-    const page = positive(url.searchParams.get('page'), 1);
     const repository = simulation.repository();
     const list = `${url.origin}/repositories/${repository.databaseId}/issues/${number}/dependencies/blocked_by`;
-    const link = pageLinks(list, page, size, blockers.length);
+    const { slice, link } = pageOf(url, list, blockers.length);
     return {
       headers: link === undefined ? {} : { link },
-      body: blockers
-        .slice((page - 1) * size, page * size)
-        .map((blocker) => issueAnswer(blocker, repository)),
+      body: slice(blockers).map((blocker) => issueAnswer(blocker, repository)),
     };
   }
 
@@ -281,10 +246,14 @@ export function createRestApi(simulation: GitHubSimulation): RestApi {
     return { operation: 'compareCommits', answer: () => compared(owner, name, range) };
   }
 
+  const actions = createActionsApi(simulation, () =>
+    repositoryAnswer(simulation, simulation.repository())
+  );
+
   return {
     read(method, url) {
-      const compare = comparison(method, url);
-      if (compare) return compare;
+      const served = comparison(method, url) ?? actions(method, url);
+      if (served) return served;
       const [, owner, name, id, number] = blockedByPath.exec(url.pathname) ?? [];
       if (method !== 'GET' || number === undefined) return null;
       return {

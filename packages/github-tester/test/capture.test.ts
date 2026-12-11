@@ -14,6 +14,7 @@ const storedFiles = [
   'compareCommits.json',
   'listIssues.json',
   'listPullRequests.json',
+  'listWorkflowRuns.json',
   'readBranchRef.json',
   'readCheckRequirements.json',
   'readIssue.json',
@@ -24,6 +25,7 @@ const storedFiles = [
   'readPullRequests.json',
   'readRateLimit.json',
   'readRepository.json',
+  'readWorkflowRunJobs.json',
 ];
 
 interface Scenario {
@@ -118,7 +120,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        1, 3, 3, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1,
+        1, 3, 3, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }
@@ -230,6 +232,46 @@ it('stores nothing when GitHub refuses an operation', drivenAdapterIntegrationTe
 });
 
 it(
+  'stores the refusal of an operation whose capture is of GitHub refusing it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ capture, stored }) => {
+      await capture();
+
+      expect(await stored('readWorkflowRunJobs.json')).toMatchObject({
+        operation: 'readWorkflowRunJobs',
+        exchanges: [
+          {
+            request: {
+              method: 'GET',
+              path: '/repos/octocat/demo/actions/runs/999999/jobs?filter=latest&per_page=1&page=1',
+            },
+            response: { status: 404, body: { message: 'Not Found' } },
+          },
+        ],
+      });
+    });
+  }
+);
+
+it(
+  'stores nothing when GitHub refuses an operation in another way than its capture is of',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.failNextRequest(
+        { kind: 'http-status', status: 503 },
+        { operation: 'readWorkflowRunJobs' }
+      );
+
+      await expect(capture()).rejects.toThrow('readWorkflowRunJobs failed: server-error');
+
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
+it(
   'stores nothing when GitHub drops the connection of an operation',
   drivenAdapterIntegrationTests,
   async () => {
@@ -290,7 +332,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 13 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 15 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

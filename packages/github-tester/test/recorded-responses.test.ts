@@ -48,7 +48,11 @@ type PullRequestAnswer = Record<string, unknown> &
   Record<
     'closingIssuesReferences' | 'labels' | 'reviewRequests' | 'reviews' | 'timelineItems',
     Connection
-  >;
+  > & {
+    readonly statusCheckRollup:
+      | (Record<string, unknown> & { readonly contexts: Connection })
+      | null;
+  };
 
 interface ListAnswer<Node> {
   readonly nodes: readonly Node[];
@@ -131,12 +135,14 @@ function reportedIssue(answered: IssueAnswer) {
 
 /** The SDK reports each connection of a pull request as the list of its nodes. */
 function reportedPullRequest(answered: PullRequestAnswer) {
+  const rollup = answered.statusCheckRollup;
   return {
     ...answered,
     closingIssuesReferences: answered.closingIssuesReferences.nodes,
     labels: answered.labels.nodes,
     reviewRequests: answered.reviewRequests.nodes,
     reviews: answered.reviews.nodes,
+    statusCheckRollup: rollup && { ...rollup, contexts: rollup.contexts.nodes },
     timelineItems: answered.timelineItems.nodes,
   };
 }

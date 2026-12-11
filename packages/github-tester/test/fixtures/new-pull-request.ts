@@ -90,6 +90,7 @@ export const newPullRequest: PullRequest = {
   reviewRequests: [],
   reviews: [],
   state: 'OPEN',
+  statusCheckRollup: null,
   timelineItems: [],
   title: 'Use the SDK',
   titleHTML: 'Use the SDK',

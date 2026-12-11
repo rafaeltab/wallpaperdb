@@ -75,5 +75,15 @@ function openPullRequests(tester: GitHubDsl, issues: Record<keyof typeof capture
     closingIssues: [issues.closedByMerge],
   });
   tester.mergePullRequest(merged);
-  return { open, draft, closed, merged };
+  const checked = tester.createPullRequest({
+    headRefName: 'capture/checks',
+    title: 'Capture: pull request with check runs and commit statuses',
+    body: 'Holds the checks the capture reads.',
+  });
+  tester.setCommitStatus('capture/checks', 'capture/pending', { state: 'PENDING' });
+  tester.setCommitStatus('capture/checks', 'capture/status', {
+    description: 'A status the capture reads.',
+    targetUrl: 'https://example.com/capture/status',
+  });
+  return { open, draft, closed, merged, checked };
 }

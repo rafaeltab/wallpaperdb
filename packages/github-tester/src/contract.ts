@@ -1,5 +1,6 @@
 import type {
   BranchRef,
+  CheckRun,
   CommitComparison,
   GitHub,
   GitHubRefusal,
@@ -9,6 +10,7 @@ import type {
   PullRequest,
   PullRequestReview,
   Repository,
+  StatusContext,
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
@@ -271,6 +273,7 @@ type RelatedPullRequestField =
   | 'mergedBy'
   | 'reviewRequests'
   | 'reviews'
+  | 'statusCheckRollup'
   | 'timelineItems';
 
 /**
@@ -317,6 +320,29 @@ export interface NewReview {
   /** Defaults to a review that only comments. */
   readonly state?: PullRequestReview['state'];
   readonly body?: string;
+}
+
+export interface NewCheck {
+  /** Defaults to a check that is running. */
+  readonly status?: Exclude<CheckRun['status'], 'COMPLETED'>;
+  /** Defaults to the page GitHub shows the check run on. */
+  readonly detailsUrl?: string | null;
+  readonly externalId?: string | null;
+}
+
+export interface CheckCompletion {
+  /** Defaults to success. */
+  readonly conclusion?: NonNullable<CheckRun['conclusion']>;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly text?: string;
+}
+
+export interface NewCommitStatus {
+  /** Defaults to success. */
+  readonly state?: StatusContext['state'];
+  readonly description?: string | null;
+  readonly targetUrl?: string | null;
 }
 
 export interface LabelSettings {
@@ -366,6 +392,17 @@ export interface GitHubDsl {
   forceMoveBranch(branch: string, commit: string): void;
   /** Closes the open pull requests based on the branch or opened from it. */
   deleteBranch(branch: string): void;
+  /**
+   * Starts a check run of this name on a commit, named by its id or by a branch that points at it,
+   * and returns the check run's id. A check run of that name the commit already has is run anew.
+   */
+  startCheck(commit: string, name: string, check?: NewCheck): string;
+  completeCheck(commit: string, name: string, completion?: CheckCompletion): void;
+  /**
+   * Sets the status of this context on a commit, named as for `startCheck`, and returns the
+   * status's id. It replaces a status of that context the commit already has.
+   */
+  setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

@@ -10,7 +10,12 @@ import {
   captureGitHub,
   readCaptures,
 } from '../src/capture/index.js';
-import { capturedIssues, capturedPullRequests, missingIssue } from '../src/capture/operations.js';
+import {
+  capturedIssues,
+  capturedPullRequests,
+  missingCheck,
+  missingIssue,
+} from '../src/capture/operations.js';
 import {
   type GitHubTester,
   httpDriver,
@@ -254,7 +259,32 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
     const { ref } = (answer as BranchRefAnswer).data.repository;
     return { ...ref, target: { ...ref.target, parents: ref.target.parents.nodes } };
   },
+  readCheckRequirements: ([pullRequest, requirements]) => {
+    const { checked } = capturedPullRequests;
+    const read = pullRequest as { data: { repository: { pullRequest: PullRequestAnswer } } };
+    const statuses = (read.data.repository.pullRequest.statusCheckRollup?.contexts.nodes ?? []) as {
+      readonly id: string;
+    }[];
+    const asked = [
+      ...statuses.map(({ id }) => ({ id, pullRequest: checked })),
+      { id: missingCheck, pullRequest: checked },
+      { id: statuses[0].id, pullRequest: missingIssue },
+    ];
+    const { data } = requirements as {
+      data: Record<string, { readonly isRequired: boolean } | null>;
+    };
+    return asked.map((check, index) => ({
+      ...check,
+      isRequired: data[`check${index}`]?.isRequired ?? null,
+    }));
+  },
 };
+
+/**
+ * How many answers of a capture come before the call the capture is of, because that call asks
+ * about something GitHub names anew each time and so has to be read first.
+ */
+const preparingAnswers: Partial<Record<CapturedOperation, number>> = { readCheckRequirements: 1 };
 
 async function stored(operation: CapturedOperation): Promise<Capture> {
   const capture = (await readCaptures()).find((candidate) => candidate.operation === operation);
@@ -316,7 +346,8 @@ it.each(operations)(
     const { exchanges } = await stored(operation);
     const answers = exchanges.map(({ response }) => response.body);
     const headers = exchanges[exchanges.length - 1].response.headers;
-    const costs = (answers as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
+    const reported = answers.slice(preparingAnswers[operation] ?? 0);
+    const costs = (reported as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
       ({ data }) => (data ? [data.rateLimit.cost] : [])
     );
 

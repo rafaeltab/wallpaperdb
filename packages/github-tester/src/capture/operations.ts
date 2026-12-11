@@ -33,6 +33,26 @@ export const capturedPullRequests = {
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
 
+/** An id no check run or status context has. */
+export const missingCheck = 'SC_missing';
+
+/**
+ * Asks whether each status of the checked pull request is required of it, and the same of a check
+ * GitHub does not have and of a pull request GitHub does not have. GitHub gives a status a new id
+ * whenever it is set, so the ids are read first.
+ */
+async function readCapturedCheckRequirements(github: GitHub) {
+  const { checked } = capturedPullRequests;
+  const read = await github.readPullRequest(checked);
+  if (!read.ok) return read;
+  const statuses = read.value.statusCheckRollup?.contexts ?? [];
+  return github.readCheckRequirements([
+    ...statuses.map(({ id }) => ({ id, pullRequest: checked })),
+    { id: missingCheck, pullRequest: checked },
+    ...statuses.slice(0, 1).map(({ id }) => ({ id, pullRequest: missingIssue })),
+  ]);
+}
+
 /**
  * The call the capture makes for each SDK operation, in the order they run. An operation the SDK
  * gains must be added here before the package compiles.
@@ -63,4 +83,5 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
     }),
   compareCommits: (github) => github.compareCommits('main', 'capture/open'),
   readBranchRef: (github) => github.readBranchRef('main'),
+  readCheckRequirements: readCapturedCheckRequirements,
 };

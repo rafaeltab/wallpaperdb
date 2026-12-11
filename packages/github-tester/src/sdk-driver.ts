@@ -10,6 +10,7 @@ import type {
 import type { Admission, GitHubSimulation, ProtocolDriver, QuotaSnapshot } from './contract.js';
 import type { Answer, Reading } from './sdk-answers.js';
 import { batchedReads } from './sdk-batched-reads.js';
+import { checkOperations } from './sdk-checks.js';
 import { commitOperations } from './sdk-commits.js';
 import { issueOperations } from './sdk-issues.js';
 import { pullRequestOperations } from './sdk-pull-requests.js';
@@ -143,6 +144,7 @@ export function sdkDriver(): ProtocolDriver {
         ...pullRequestOperations(simulation, answer),
         ...batchedReads(simulation, answer),
         ...commitOperations(simulation, answer),
+        ...checkOperations(simulation, answer),
       };
       return { github, http: null, close: async () => closing.abort() };
     },

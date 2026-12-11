@@ -52,7 +52,6 @@ export const refFragment = `fragment RefFields on Ref {
   }
 }`;
 
-/** The fragment definitions that follow a document's query, each of them once. */
 export function fragmentDefinitions(...fragments: readonly (readonly string[])[]): string {
   return [...new Set(fragments.flat())].join('\n\n');
 }

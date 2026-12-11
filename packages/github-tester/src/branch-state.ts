@@ -5,7 +5,6 @@ export interface BranchState {
   /** `null` when the repository has no such branch. */
   tip(name: string): string | null;
   set(name: string, tip: string): void;
-  /** The tip of the branch, which is created at a commit of its own when the repository has none. */
   ensure(name: string): string;
   delete(name: string): void;
   /** `null` when the repository has no such branch. */

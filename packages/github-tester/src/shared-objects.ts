@@ -11,7 +11,6 @@ export interface StoredLabel extends Required<LabelSettings> {
 export interface SharedObjects {
   setLabel(name: string, settings: LabelSettings): void;
   setUser(login: string, settings: UserSettings): void;
-  /** The label by that name, which is created when the repository has none. */
   labelNamed(name: string): StoredLabel;
   label(stored: StoredLabel): Label;
   actor(login: string): Actor;

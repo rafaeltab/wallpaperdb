@@ -329,7 +329,6 @@ const requestedTeam = z
 
 const readReviewerKinds = ['Bot', 'Mannequin', 'Team', 'User'];
 
-/** A reviewer of a kind whose fields the SDK does not read is reported by its kind alone. */
 const otherReviewer = z
   .object({ __typename: z.string() })
   .refine(({ __typename }) => !readReviewerKinds.includes(__typename));

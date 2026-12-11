@@ -35,7 +35,6 @@ const selection = (alias: string, field: string, fragment: string) => `
       ...${fragment}
     }`;
 
-/** Selects each wanted item under a name of its own, the issues before the pull requests. */
 function batchDocument(name: string, wanted: Wanted, projectFields: readonly string[]): string {
   const issues = wanted.issues.map((_, index) => issueAlias(index));
   const pullRequests = wanted.pullRequests.map((_, index) => pullRequestAlias(index));

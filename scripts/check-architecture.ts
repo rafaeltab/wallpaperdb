@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import path from "node:path";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArchitectureConfig } from "./lib/architecture-config.ts";
 import {
 	checkSharedPackageImport,
 	files,
@@ -11,7 +12,12 @@ import {
 	type SharedPackageSpec,
 	validateCapabilityPackageExports,
 } from "./lib/architecture-exports.ts";
-import { parseArchitectureConfig } from "./lib/architecture-config.ts";
+import {
+	checkDelegatedLayout,
+	findWorkspacePackage,
+	symbolForMessage,
+	symbolForNodes,
+} from "./lib/architecture-packages.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 if (process.argv.length !== 3) {
@@ -40,6 +46,8 @@ const parsedConfig = parseArchitectureConfig(
 const config = parsedConfig.config ?? {
 	publicModules: [],
 	sharedAdapterModules: [],
+	adapterPackages: [],
+	sharedAdapterPackages: [],
 	allowedCapabilityDependencies: {},
 };
 const sharedAdapterModules = new Set(config.sharedAdapterModules);
@@ -66,27 +74,9 @@ if (config.capabilitiesPackage !== undefined) {
 				`${applicationName}: capabilitiesPackage ${targetName} must be declared in dependencies`,
 			);
 		}
-		const packagesDir = path.join(repo, "packages");
-		let matchedDir: string | undefined;
-		let matchedPkg: Record<string, unknown> | undefined;
-		if (fs.existsSync(packagesDir)) {
-			for (const entry of fs.readdirSync(packagesDir, {
-				withFileTypes: true,
-			})) {
-				if (!entry.isDirectory()) continue;
-				const candidateDir = path.join(packagesDir, entry.name);
-				const candidatePkgPath = path.join(candidateDir, "package.json");
-				if (!fs.existsSync(candidatePkgPath)) continue;
-				const candidatePkg = JSON.parse(
-					fs.readFileSync(candidatePkgPath, "utf8"),
-				);
-				if (candidatePkg.name === targetName) {
-					matchedDir = candidateDir;
-					matchedPkg = candidatePkg;
-					break;
-				}
-			}
-		}
+		const matched = findWorkspacePackage(repo, targetName);
+		const matchedDir = matched?.directory;
+		const matchedPkg = matched?.manifest;
 		if (!matchedDir || !matchedPkg) {
 			errors.push(
 				`${applicationName}: capabilitiesPackage ${targetName} was not found under packages/`,
@@ -117,6 +107,19 @@ if (config.capabilitiesPackage !== undefined) {
 			};
 		}
 	}
+}
+
+if (!isSharedPackage && config.capabilitiesPackage !== undefined) {
+	errors.push(
+		...checkDelegatedLayout(ts, {
+			repo,
+			applicationName,
+			applicationManifest: packageJson,
+			capabilitiesPackage: config.capabilitiesPackage,
+			adapterPackages: config.adapterPackages,
+			sharedAdapterPackages: config.sharedAdapterPackages,
+		}),
+	);
 }
 
 if (!fs.existsSync(capabilitiesRoot)) {
@@ -192,42 +195,6 @@ function publicModule(filename: string) {
 			relative.startsWith(`${module}/`),
 		)
 	);
-}
-
-function isSymbolGlobalExpression(node: import("typescript").Expression) {
-	if (ts.isIdentifier(node)) return node.text === "Symbol";
-	if (
-		ts.isPropertyAccessExpression(node) &&
-		ts.isIdentifier(node.expression) &&
-		node.expression.text === "globalThis" &&
-		node.name.text === "Symbol"
-	) {
-		return true;
-	}
-	return false;
-}
-
-function symbolForNodes(source: import("typescript").SourceFile) {
-	const matches: import("typescript").Node[] = [];
-	function visit(node: import("typescript").Node) {
-		if (
-			ts.isPropertyAccessExpression(node) &&
-			isSymbolGlobalExpression(node.expression) &&
-			node.name.text === "for"
-		) {
-			matches.push(node);
-		} else if (
-			ts.isElementAccessExpression(node) &&
-			isSymbolGlobalExpression(node.expression) &&
-			ts.isStringLiteralLike(node.argumentExpression) &&
-			node.argumentExpression.text === "for"
-		) {
-			matches.push(node);
-		}
-		ts.forEachChild(node, visit);
-	}
-	visit(source);
-	return matches;
 }
 
 const parsedSources = new Map<string, import("typescript").SourceFile>();
@@ -545,12 +512,14 @@ const graph: Map<string, string[]> = new Map(
 for (const filename of [...sourceFiles, ...testFiles]) {
 	const source = parseSourceFile(filename);
 	if (filename.startsWith(`${src}${path.sep}`)) {
-		for (const node of symbolForNodes(source)) {
+		for (const node of symbolForNodes(ts, source)) {
 			const line =
 				source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-			const location = `${path.relative(repo, filename)}:${line}`;
 			errors.push(
-				`${location}: remove Symbol.for service token; ${applicationName} uses colocated Effect Context.Service keys`,
+				symbolForMessage(
+					`${path.relative(repo, filename)}:${line}`,
+					applicationName,
+				),
 			);
 		}
 	}

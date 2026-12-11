@@ -37,6 +37,10 @@ function fixture(
 		path.join(repository, "scripts/lib/architecture-config.ts"),
 		path.join(root, "scripts/lib/architecture-config.ts"),
 	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/lib/architecture-packages.ts"),
+		path.join(root, "scripts/lib/architecture-packages.ts"),
+	);
 	fs.writeFileSync(
 		path.join(example, "package.json"),
 		JSON.stringify({ name: "@wallpaperdb/example", type: "module" }),
@@ -1416,6 +1420,10 @@ function sharedPackageFixture(
 		path.join(repository, "scripts/lib/architecture-config.ts"),
 		path.join(root, "scripts/lib/architecture-config.ts"),
 	);
+	fs.copyFileSync(
+		path.join(repository, "scripts/lib/architecture-packages.ts"),
+		path.join(root, "scripts/lib/architecture-packages.ts"),
+	);
 	fs.writeFileSync(
 		path.join(pkg, "package.json"),
 		JSON.stringify({
@@ -1900,6 +1908,401 @@ test(
 		expect(workspaces.status).toBe(1);
 		expect(workspaces.stderr).toMatch(
 			/example-capabilities.*lint:architecture/,
+		);
+	},
+);
+
+function delegatedLayoutFixture(
+	t: TestContext & object,
+	config: Record<string, unknown> = {},
+) {
+	const project = sharedPackageFixture(t);
+	project.write(
+		"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+		"export type { Item } from './contract.js';\n",
+	);
+	const hexagonPackage = (name: string) =>
+		project.write(
+			`packages/${name}/package.json`,
+			JSON.stringify({
+				name: `@wallpaperdb/${name}`,
+				type: "module",
+				dependencies: { "@wallpaperdb/example-capabilities": "workspace:*" },
+			}),
+		);
+	for (const name of ["example-adapter-a", "example-adapter-b"]) {
+		hexagonPackage(name);
+		project.write(
+			`packages/${name}/src/index.ts`,
+			"import type { Item } from '@wallpaperdb/example-capabilities/catalogue';\nimport { platform } from '@wallpaperdb/example-platform';\nexport const adapter = (item: Item) => platform(item.id);\n",
+		);
+	}
+	hexagonPackage("example-platform");
+	project.write(
+		"packages/example-platform/src/index.ts",
+		"export const platform = (value: string) => value;\n",
+	);
+	project.write(
+		"packages/example-library/package.json",
+		JSON.stringify({ name: "@wallpaperdb/example-library", type: "module" }),
+	);
+	const dependencies = Object.fromEntries(
+		[
+			"example-capabilities",
+			"example-adapter-a",
+			"example-adapter-b",
+			"example-platform",
+			"example-library",
+		].map((name) => [`@wallpaperdb/${name}`, "workspace:*"]),
+	);
+	project.write(
+		"apps/example/package.json",
+		JSON.stringify({
+			name: "@wallpaperdb/example",
+			type: "module",
+			dependencies,
+			scripts: {
+				"lint:architecture": "wallpaperdb-check-architecture apps/example",
+			},
+		}),
+	);
+	project.write(
+		"apps/example/quality.config.json",
+		JSON.stringify({
+			capabilitiesPackage: "@wallpaperdb/example-capabilities",
+			adapterPackages: [
+				"@wallpaperdb/example-adapter-a",
+				"@wallpaperdb/example-adapter-b",
+			],
+			sharedAdapterPackages: ["@wallpaperdb/example-platform"],
+			publicModules: [],
+			...config,
+		}),
+	);
+	return project;
+}
+
+test(
+	"architecture accepts delegated adapter packages that use capability ports, shared adapter packages and other libraries",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		project.write(
+			"packages/example-adapter-a/src/private.ts",
+			"import { adapter } from './index.js';\nexport const local = adapter;\nexport const token = Symbol('local');\n",
+		);
+		const result = project.run("apps/example");
+		expect(result.status, result.stderr).toBe(0);
+	},
+);
+
+test(
+	"architecture rejects static, dynamic, type and relative imports between delegated adapter packages",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		project.write(
+			"packages/example-adapter-a/src/cross.ts",
+			[
+				"import { adapter } from '@wallpaperdb/example-adapter-b';",
+				"export const lazy = () => import('@wallpaperdb/example-adapter-b/private');",
+				"export type Other = import('@wallpaperdb/example-adapter-b').Other;",
+				"export { adapter as relative } from '../../example-adapter-b/src/index.js';",
+				"export const used = adapter;",
+				"",
+			].join("\n"),
+		);
+		const result = project.run("apps/example");
+		expect(result.status).toBe(1);
+		const crossings = result.stderr.match(
+			/packages\/example-adapter-a\/src\/cross\.ts:\d+: driven adapter package @wallpaperdb\/example-adapter-a must not import adapter package @wallpaperdb\/example-adapter-b directly/g,
+		);
+		expect(crossings, result.stderr).toHaveLength(4);
+	},
+);
+
+test(
+	"architecture rejects shared adapter packages importing driven adapter packages",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		project.write(
+			"packages/example-platform/src/reverse.ts",
+			"export { adapter } from '@wallpaperdb/example-adapter-a';\n",
+		);
+		const result = project.run("apps/example");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/example-platform\/src\/reverse\.ts:1: shared adapter package @wallpaperdb\/example-platform must not import adapter package @wallpaperdb\/example-adapter-a/,
+		);
+	},
+);
+
+test(
+	"architecture rejects Symbol.for in delegated adapter and shared adapter packages",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		project.write(
+			"packages/example-adapter-b/src/token.ts",
+			"export const token = Symbol.for('example');\n",
+		);
+		project.write(
+			"packages/example-platform/src/token.ts",
+			"export const token = globalThis.Symbol['for']('example');\n",
+		);
+		const result = project.run("apps/example");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/example-adapter-b\/src\/token\.ts:1: remove Symbol\.for service token; @wallpaperdb\/example-adapter-b uses colocated Effect Context\.Service keys/,
+		);
+		expect(result.stderr).toMatch(
+			/example-platform\/src\/token\.ts:1: remove Symbol\.for service token/,
+		);
+	},
+);
+
+test(
+	"architecture requires every capability-based workspace dependency to be declared and every declared package to be a dependency",
+	serviceCompositionTests,
+	(t) => {
+		const undeclared = delegatedLayoutFixture(t, {
+			adapterPackages: ["@wallpaperdb/example-adapter-a"],
+		});
+		const missing = undeclared.run("apps/example");
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toMatch(
+			/workspace dependency @wallpaperdb\/example-adapter-b depends on @wallpaperdb\/example-capabilities; declare it in adapterPackages or sharedAdapterPackages/,
+		);
+		expect(missing.stderr).not.toMatch(/example-library/);
+
+		const unknown = delegatedLayoutFixture(t, {
+			adapterPackages: [
+				"@wallpaperdb/example-adapter-a",
+				"@wallpaperdb/example-adapter-b",
+				"@wallpaperdb/example-adapter-missing",
+			],
+		});
+		const result = unknown.run("apps/example");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/adapterPackages entry @wallpaperdb\/example-adapter-missing must be declared in dependencies/,
+		);
+		expect(result.stderr).toMatch(
+			/adapterPackages entry @wallpaperdb\/example-adapter-missing was not found under packages\//,
+		);
+	},
+);
+
+test.for<[string, Record<string, unknown>, RegExp]>([
+	[
+		"overlapping roles",
+		{ sharedAdapterPackages: ["@wallpaperdb/example-adapter-a"] },
+		/@wallpaperdb\/example-adapter-a cannot be both an adapter package and a shared adapter package/,
+	],
+	[
+		"the capabilities package as an adapter",
+		{
+			adapterPackages: [
+				"@wallpaperdb/example-adapter-a",
+				"@wallpaperdb/example-adapter-b",
+				"@wallpaperdb/example-capabilities",
+			],
+		},
+		/capabilitiesPackage @wallpaperdb\/example-capabilities cannot also be an adapter package/,
+	],
+	[
+		"duplicate entries",
+		{
+			adapterPackages: [
+				"@wallpaperdb/example-adapter-a",
+				"@wallpaperdb/example-adapter-a",
+			],
+		},
+		/adapterPackages must be an array of unique package names/,
+	],
+	[
+		"non-package entries",
+		{ sharedAdapterPackages: ["../example-platform"] },
+		/sharedAdapterPackages must be an array of unique package names/,
+	],
+	[
+		"adapter packages without a capabilities package",
+		{ capabilitiesPackage: undefined },
+		/adapterPackages and sharedAdapterPackages require capabilitiesPackage/,
+	],
+])(
+	"architecture rejects delegated package configuration with %s",
+	serviceCompositionTests,
+	([, config, expected], t) => {
+		const project = delegatedLayoutFixture(t, config);
+		const result = project.run("apps/example");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(expected);
+	},
+);
+
+test(
+	"Turbo reruns the delegating application's architecture check when a delegated adapter package changes",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		project.write(
+			"package.json",
+			JSON.stringify({
+				name: "@wallpaperdb/root",
+				private: true,
+				packageManager: "pnpm@10.18.3",
+				scripts: { "architecture:workspaces": 'node -e ""' },
+			}),
+		);
+		project.write(
+			"pnpm-workspace.yaml",
+			"packages:\n  - apps/*\n  - packages/*\n",
+		);
+		project.write(
+			"pnpm-lock.yaml",
+			`lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  apps/example: {}\n${[
+				"example-capabilities",
+				"example-adapter-a",
+				"example-adapter-b",
+				"example-platform",
+				"example-library",
+			]
+				.map((name) => `  packages/${name}: {}\n`)
+				.join("")}`,
+		);
+		project.write(".gitignore", "node_modules/\n.turbo/\n");
+		const productionConfiguration = JSON.parse(
+			fs.readFileSync(path.join(repository, "turbo.json"), "utf8"),
+		);
+		project.write(
+			"turbo.json",
+			JSON.stringify({
+				futureFlags: productionConfiguration.futureFlags,
+				tasks: {
+					"//#architecture:workspaces":
+						productionConfiguration.tasks["//#architecture:workspaces"],
+					"lint:architecture":
+						productionConfiguration.tasks["lint:architecture"],
+				},
+			}),
+		);
+		const manifest = JSON.parse(
+			fs.readFileSync(
+				path.join(project.root, "apps/example/package.json"),
+				"utf8",
+			),
+		);
+		project.write(
+			"apps/example/package.json",
+			JSON.stringify({
+				...manifest,
+				scripts: {
+					"lint:architecture":
+						"node ../../scripts/check-architecture.ts apps/example",
+				},
+			}),
+		);
+		expect(spawnSync("git", ["init", "-q"], { cwd: project.root }).status).toBe(
+			0,
+		);
+		expect(spawnSync("git", ["add", "."], { cwd: project.root }).status).toBe(
+			0,
+		);
+		const turbo = path.join(repository, "node_modules/.bin/turbo");
+		const run = () =>
+			spawnSync(
+				turbo,
+				["run", "lint:architecture", "--filter=@wallpaperdb/example"],
+				{
+					cwd: project.root,
+					encoding: "utf8",
+					timeout: 30_000,
+					env: isolatedTurboEnvironment(process.env),
+				},
+			);
+		const first = run();
+		expect(first.status, first.stdout + first.stderr).toBe(0);
+		const cached = run();
+		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
+		expect(cached.stdout.match(/cache hit/g) ?? []).toHaveLength(2);
+
+		project.write(
+			"packages/example-adapter-a/src/cross.ts",
+			"export { adapter } from '@wallpaperdb/example-adapter-b';\n",
+		);
+		const changed = run();
+		expect(changed.status, changed.stdout + changed.stderr).toBe(1);
+		expect(changed.stdout + changed.stderr).toMatch(
+			/driven adapter package @wallpaperdb\/example-adapter-a must not import adapter package @wallpaperdb\/example-adapter-b/,
+		);
+	},
+);
+
+test(
+	"every architecture task configuration lists each architecture helper module as a Turbo input",
+	serviceCompositionTests,
+	() => {
+		const helpers = fs
+			.readdirSync(path.join(repository, "scripts/lib"))
+			.filter((name) => /^architecture-.*(?<!\.test)\.ts$/.test(name))
+			.map((name) => `$TURBO_ROOT$/scripts/lib/${name}`);
+		expect(helpers.length).toBeGreaterThan(0);
+		const configurations = ["turbo.json"];
+		for (const group of ["apps", "packages"]) {
+			for (const entry of fs.readdirSync(path.join(repository, group))) {
+				const candidate = path.join(group, entry, "turbo.json");
+				if (fs.existsSync(path.join(repository, candidate))) {
+					configurations.push(candidate);
+				}
+			}
+		}
+		const checked: string[] = [];
+		for (const configuration of configurations) {
+			const tasks = JSON.parse(
+				fs.readFileSync(path.join(repository, configuration), "utf8"),
+			).tasks;
+			for (const name of ["lint:architecture", "//#architecture:workspaces"]) {
+				const inputs = tasks?.[name]?.inputs;
+				if (!inputs) continue;
+				checked.push(`${configuration} ${name}`);
+				expect(inputs, `${configuration} ${name}`).toEqual(
+					expect.arrayContaining(helpers),
+				);
+			}
+		}
+		expect(checked).toEqual(
+			expect.arrayContaining([
+				"turbo.json lint:architecture",
+				"turbo.json //#architecture:workspaces",
+				"packages/factory-capabilities/turbo.json lint:architecture",
+			]),
+		);
+	},
+);
+
+test(
+	"architecture applies contract placement and Symbol.for rules to a delegated capabilities package",
+	serviceCompositionTests,
+	(t) => {
+		const project = delegatedLayoutFixture(t);
+		expect(project.run("packages/example-capabilities").status).toBe(0);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/implementation.ts",
+			"export interface Listing { readonly id: string }\nexport const key = Symbol.for('catalogue');\n",
+		);
+		project.write(
+			"packages/example-capabilities/src/capabilities/catalogue/index.ts",
+			"export type { Item } from './contract.js';\nexport type { Listing } from './implementation.js';\n",
+		);
+		const result = project.run("packages/example-capabilities");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/capability public contract declaration Listing must reside in contract\.ts rather than implementation\.ts/,
+		);
+		expect(result.stderr).toMatch(
+			/catalogue\/implementation\.ts:2: remove Symbol\.for service token/,
 		);
 	},
 );

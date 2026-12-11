@@ -176,7 +176,8 @@
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/scripts/check-architecture.ts",
                 "$TURBO_ROOT$/scripts/lib/architecture-exports.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-config.ts"
+                "$TURBO_ROOT$/scripts/lib/architecture-config.ts",
+                "$TURBO_ROOT$/scripts/lib/architecture-packages.ts"
             ]
         },
         "//#architecture:workspaces": {
@@ -185,6 +186,7 @@
                 "$TURBO_ROOT$/scripts/check-architecture.ts",
                 "$TURBO_ROOT$/scripts/lib/architecture-exports.ts",
                 "$TURBO_ROOT$/scripts/lib/architecture-config.ts",
+                "$TURBO_ROOT$/scripts/lib/architecture-packages.ts",
                 "$TURBO_ROOT$/apps/*/package.json",
                 "$TURBO_ROOT$/apps/*/Dockerfile",
                 "$TURBO_ROOT$/apps/*/quality.config.json",

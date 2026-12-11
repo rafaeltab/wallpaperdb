@@ -477,6 +477,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         _tag: 'SourceFailure',
         operation: 'resize-rendition',
         cause: 'timeout',
+        bound: 'deadline',
       });
       for (const pid of seenChildren) expect(alive(pid)).toBe(false);
       expect(workerChildren()).toEqual([]);
@@ -527,6 +528,32 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     }
   }, 30000);
 
+  it('attributes a native child killed by shutdown to the shutdown rather than its input', async () => {
+    const stalled = makeStalledBytes();
+    const job = await makeSmallJob('shutdown-attributed');
+    const env = await createRuntime(60000, stalled.storage);
+    try {
+      // A caller fiber outside the runtime is not interrupted by its disposal.
+      const processor = await env.runtime.runPromise(RenditionProcessor);
+      const pending = Effect.runPromiseExit(processor.process(job));
+      let running: number[] = [];
+      for (let attempt = 0; attempt < 500 && running.length === 0; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        running = workerChildren();
+      }
+      expect(running).toHaveLength(1);
+      await env.runtime.dispose();
+      // The killed child no longer consumes its held input; ending it lets the job settle.
+      stalled.release();
+      const exit = await pending;
+      if (!Exit.isFailure(exit)) throw new Error('Expected shutdown failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: 'SourceFailure', bound: 'shutdown' });
+      expect(workerChildren()).toEqual([]);
+    } finally {
+      stalled.release();
+    }
+  }, 30000);
+
   it('rechecks shutdown after storage.read resolves so no native child spawns post-dispose', async () => {
     const job = await makeSmallJob('shutdown-read');
     let readStarted!: () => void;
@@ -572,6 +599,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         _tag: 'SourceFailure',
         operation: 'resize-rendition',
         cause: 'shutting-down',
+        bound: 'shutdown',
       });
       expect(closedRead).toBe(true);
       expect(workerChildren()).toEqual([]);
@@ -629,6 +657,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
             _tag: 'SourceFailure',
             operation: 'deliver',
             cause: 'read-expired',
+            bound: 'deadline',
           });
         })
       );
@@ -2498,7 +2527,7 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
         RenditionProcessor.use((p) => p.process(job)).pipe(Effect.exit)
       );
       if (!Exit.isFailure(exit)) throw new Error('Expected deadline failure');
-      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'timeout' });
+      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'timeout', bound: 'deadline' });
       expect(workerChildren()).toEqual([]);
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {

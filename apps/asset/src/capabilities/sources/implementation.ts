@@ -260,6 +260,8 @@ interface UnsuitableStored {
   readonly kind: 'unsuitable-stored';
   readonly materializedId: string;
 }
+const readExpired = () =>
+  new SourceFailure({ operation: 'deliver', cause: 'read-expired', bound: 'deadline' });
 /** Falls back from a stored input unless the request's deadline or shutdown ended the work. */
 const unsuitableStored = (materializedId: string) => (error: SourceFailure) =>
   error.bound
@@ -337,12 +339,7 @@ export function sourcesLayer(configuration: {
       ): Effect.fn.Return<RenditionOutcome, SourceFailure> {
         if (!bytes) return { kind: 'rendition', rendition };
         const body = yield* openProtected(readId, assetId, rendition.sourceId, startedAt);
-        if (!body)
-          return yield* new SourceFailure({
-            operation: 'deliver',
-            cause: 'read-expired',
-            bound: 'deadline',
-          });
+        if (!body) return yield* readExpired();
         return { kind: 'rendition', rendition, body };
       });
       const deliverProcessed = Effect.fnUntraced(function* (
@@ -367,11 +364,7 @@ export function sourcesLayer(configuration: {
             const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
             if (elapsed >= lifetimeMs) {
               yield* release;
-              return yield* new SourceFailure({
-                operation: 'deliver',
-                cause: 'read-expired',
-                bound: 'deadline',
-              });
+              return yield* readExpired();
             }
             const processed = yield* restore(
               processor.process({
@@ -539,11 +532,7 @@ export function sourcesLayer(configuration: {
         const remainingMs = lifetimeMs - ((yield* Clock.currentTimeMillis) - startedAt);
         if (remainingMs <= 0) {
           yield* release;
-          return yield* new SourceFailure({
-            operation: 'deliver',
-            cause: 'read-expired',
-            bound: 'deadline',
-          });
+          return yield* readExpired();
         }
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {

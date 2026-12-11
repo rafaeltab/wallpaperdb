@@ -11,6 +11,7 @@ import type {
   RequestOutcome,
 } from './contract.js';
 import { createGraphqlApi } from './graphql-api.js';
+import { receiveRequest } from './http-request.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 
 interface Reply {
@@ -112,12 +113,6 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
   };
 }
 
-function headerValues(headers: NodeJS.Dict<string | string[]>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(headers).map(([name, value]) => [name, [value].flat().join(', ')])
-  );
-}
-
 /** Serves the model as GitHub's REST and GraphQL API and reaches it through the real SDK. */
 export function httpDriver(): ProtocolDriver {
   return {
@@ -126,15 +121,7 @@ export function httpDriver(): ProtocolDriver {
       const received: RecordedHttpRequest[] = [];
       const answer = createApi(simulation);
       const server = createServer((request, response) => {
-        const chunks: Buffer[] = [];
-        request.on('data', (chunk: Buffer) => chunks.push(chunk));
-        request.on('end', () => {
-          const recorded = {
-            method: request.method ?? '',
-            path: request.url ?? '',
-            headers: headerValues(request.headers),
-            body: Buffer.concat(chunks).toString('utf8'),
-          };
+        void receiveRequest(request).then((recorded) => {
           received.push(recorded);
           const reply = answer(recorded);
           if (reply === 'hang') return;

@@ -1406,6 +1406,57 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     }
   }, 30000);
 
+  it('widens 8-bit samples, padding and alpha to 16-bit PNG exactly', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const opaque = await sharp({
+        create: { width: 64, height: 32, channels: 3, background: '#757575' },
+      })
+        .png()
+        .toBuffer();
+      const at16 = async (bytes: Buffer, x: number, y: number) => {
+        const { data, info } = await sharp(bytes)
+          .toColourspace('rgb16')
+          .raw({ depth: 'ushort' })
+          .toBuffer({ resolveWithObject: true });
+        const samples = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
+        const offset = (y * info.width + x) * info.channels;
+        return [...samples.subarray(offset, offset + info.channels)];
+      };
+      const widened = await convert(
+        runtime,
+        await makeJob('widen-plain', opaque, 'png', 64, 32, {
+          ...conversion('png'),
+          depth: { kind: 'single', bits: 16 },
+        })
+      );
+      expect(await at16(widened.bytes, 32, 16)).toEqual([30069, 30069, 30069]);
+      for (const [padding, alpha, border] of [
+        ['#ffffff', 'opaque', [65535, 65535, 65535]],
+        ['transparent', 'binary', [0, 0, 0, 0]],
+      ] as const) {
+        const padded = await convert(
+          runtime,
+          await makeJob(`widen-${padding}`, opaque, 'png', 64, 32, {
+            ...conversion('png'),
+            depth: { kind: 'single', bits: 16 },
+            alpha,
+            framing: 'contain',
+            contentWidth: 32,
+            contentHeight: 16,
+            padding,
+          })
+        );
+        expect(padded.facts).toMatchObject({ alpha, depth: { kind: 'single', bits: 16 } });
+        const content = [30069, 30069, 30069, ...(alpha === 'binary' ? [65535] : [])];
+        expect(await at16(padded.bytes, 32, 16)).toEqual(content);
+        expect(await at16(padded.bytes, 4, 16)).toEqual(border);
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
+
   it('turns an oriented 16-bit PNG upright exactly once', async () => {
     const { runtime } = await createRuntime();
     try {

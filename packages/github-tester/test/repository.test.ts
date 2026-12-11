@@ -127,7 +127,7 @@ it(
         nameWithOwner: 'hubot/wallpapers',
         url: 'https://github.com/hubot/wallpapers',
         owner: { login: 'hubot' },
-        createdAt: '2030-06-15T12:00:00.000Z',
+        createdAt: '2030-06-15T12:00:00Z',
       },
       quota: { resetAt: '2030-06-15T13:00:00.000Z' },
     });

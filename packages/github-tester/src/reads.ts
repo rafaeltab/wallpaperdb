@@ -3,7 +3,9 @@ import type { GitHubFailure, Issue, PullRequest } from '@wallpaperdb/github-sdk'
 /** GitHub serves at most this many entries of a list in one answer. */
 export const connectionSize = 100;
 
-/** The lists the SDK reads with each issue and each pull request, in the order it decodes them. */
+/**
+ * Where the SDK reads a list with each issue and each pull request, in the order it decodes them.
+ */
 const connections = {
   issue: [
     'assignees',
@@ -13,7 +15,14 @@ const connections = {
     'projectItems',
     'timelineItems',
   ],
-  pullRequest: ['closingIssuesReferences', 'labels', 'reviewRequests', 'reviews', 'timelineItems'],
+  pullRequest: [
+    'closingIssuesReferences',
+    'labels',
+    'reviewRequests',
+    'reviews',
+    'statusCheckRollup.contexts',
+    'timelineItems',
+  ],
 } as const;
 
 export const missingIssueMessage = (number: number) =>
@@ -83,8 +92,8 @@ export function pageBounds(
 
 /**
  * What GitHub charges a query that reads this many issues and pull requests: a point for every
- * hundred requests its connections could need. Each issue is read with six connections and each
- * pull request with five, and `lists` counts the lists the query pages through.
+ * hundred requests its connections could need. Each issue and each pull request is read with six
+ * connections, and `lists` counts the lists the query pages through.
  */
 export function queryCost({
   issues = 0,
@@ -105,13 +114,17 @@ export type Answered =
   | { readonly issue: Issue | null; readonly path: string }
   | { readonly pullRequest: PullRequest | null; readonly path: string };
 
-function truncated<Name extends string>(
-  item: Readonly<Record<Name, readonly unknown[]>> | null,
-  names: readonly Name[],
-  path: string
-): string[] {
-  return names
-    .filter((name) => item !== null && item[name].length > connectionSize)
+/** The list an item holds at a dotted path, or none when an object on the way there is `null`. */
+function listAt(item: unknown, path: string): readonly unknown[] {
+  const found = path
+    .split('.')
+    .reduce<unknown>((held, name) => (held as Record<string, unknown> | null)?.[name], item);
+  return Array.isArray(found) ? found : [];
+}
+
+function truncated(item: Issue | PullRequest | null, paths: readonly string[], path: string) {
+  return paths
+    .filter((name) => listAt(item, name).length > connectionSize)
     .map((name) => `${path}.${name}: GitHub holds more entries than it returned`);
 }
 

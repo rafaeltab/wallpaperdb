@@ -45,3 +45,4 @@ export type {
 } from './related-objects.js';
 export type { Repository } from './repository.js';
 export type { RestUser } from './rest-objects.js';
+export type { CheckRun, StatusCheckRollup, StatusContext } from './status-checks.js';

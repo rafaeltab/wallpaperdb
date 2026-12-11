@@ -13,7 +13,7 @@
           "x-github-api-version": "2022-11-28"
         },
         "body": {
-          "query": "query ListPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!], $head: String, $base: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(first: $first, after: $after, states: $states, headRefName: $head, baseRefName: $base, orderBy: { field: CREATED_AT, direction: ASC }) {\n      totalCount\n      nodes {\n        ...PullRequestFields\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment CommitFields on Commit {\n  abbreviatedOid\n  commitResourcePath\n  commitUrl\n  id\n  oid\n}\n\nfragment RefFields on Ref {\n  id\n  name\n  prefix\n  target {\n    __typename\n    abbreviatedOid\n    commitResourcePath\n    commitUrl\n    id\n    oid\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  activeLockReason\n  additions\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  baseRef {\n    ...RefFields\n  }\n  baseRefName\n  baseRefOid\n  body\n  bodyHTML\n  bodyText\n  canBeRebased\n  changedFiles\n  checksResourcePath\n  checksUrl\n  closed\n  closedAt\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  createdAt\n  createdViaEmail\n  deletions\n  fullDatabaseId\n  headRef {\n    ...RefFields\n  }\n  headRefName\n  headRefOid\n  id\n  includesCreatedEdit\n  isArchived\n  isCrossRepository\n  isDraft\n  isInMergeQueue\n  isMergeQueueEnabled\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  maintainerCanModify\n  mergeCommit {\n    ...CommitFields\n  }\n  mergeStateStatus\n  mergeable\n  merged\n  mergedAt\n  mergedBy {\n    ...ActorFields\n  }\n  number\n  permalink\n  publishedAt\n  resourcePath\n  revertResourcePath\n  revertUrl\n  reviewDecision\n  reviewRequests(first: 100) {\n    nodes {\n      asCodeOwner\n      databaseId\n      id\n      requestedReviewer {\n        __typename\n        ... on Bot {\n          avatarUrl\n          id\n          login\n          resourcePath\n          url\n        }\n        ... on Mannequin {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n        ... on Team {\n          combinedSlug\n          id\n          resourcePath\n          slug\n          teamName: name\n          url\n        }\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      authorAssociation\n      authorCanPushToRepository\n      body\n      bodyHTML\n      bodyText\n      commit {\n        ...CommitFields\n      }\n      copilotCodeReviewEffort\n      createdAt\n      createdViaEmail\n      fullDatabaseId\n      id\n      includesCreatedEdit\n      isCopilotCodeReview\n      isMinimized\n      lastEditedAt\n      minimizedReason\n      publishedAt\n      resourcePath\n      state\n      submittedAt\n      updatedAt\n      url\n      viewerCanDelete\n      viewerCanMinimize\n      viewerCanReact\n      viewerCanUnminimize\n      viewerCanUpdate\n      viewerCannotUpdateReasons\n      viewerDidAuthor\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  timelineItems(\n    first: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefChangedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        currentRefName\n        databaseId\n        id\n        previousRefName\n      }\n      ... on BaseRefDeletedEvent {\n        actor {\n          ...ActorFields\n        }\n        baseRefName\n        createdAt\n        id\n      }\n      ... on BaseRefForcePushedEvent {\n        actor {\n          ...ActorFields\n        }\n        afterCommit {\n          ...CommitFields\n        }\n        beforeCommit {\n          ...CommitFields\n        }\n        createdAt\n        id\n        ref {\n          ...RefFields\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  totalCommentsCount\n  updatedAt\n  url\n  viewerCanApplySuggestion\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDeleteHeadRef\n  viewerCanDisableAgentMerge\n  viewerCanDisableAutoMerge\n  viewerCanEditFiles\n  viewerCanEnableAgentMerge\n  viewerCanEnableAutoMerge\n  viewerCanLabel\n  viewerCanMergeAsAdmin\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSeeAgentMerge\n  viewerCanSubscribe\n  viewerCanUpdate\n  viewerCanUpdateBranch\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerMergeBodyText\n  viewerMergeHeadlineText\n  viewerSubscription\n}",
+          "query": "query ListPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!], $head: String, $base: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(first: $first, after: $after, states: $states, headRefName: $head, baseRefName: $base, orderBy: { field: CREATED_AT, direction: ASC }) {\n      totalCount\n      nodes {\n        ...PullRequestFields\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment CommitFields on Commit {\n  abbreviatedOid\n  commitResourcePath\n  commitUrl\n  id\n  oid\n}\n\nfragment RefFields on Ref {\n  id\n  name\n  prefix\n  target {\n    __typename\n    abbreviatedOid\n    commitResourcePath\n    commitUrl\n    id\n    oid\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  activeLockReason\n  additions\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  baseRef {\n    ...RefFields\n  }\n  baseRefName\n  baseRefOid\n  body\n  bodyHTML\n  bodyText\n  canBeRebased\n  changedFiles\n  checksResourcePath\n  checksUrl\n  closed\n  closedAt\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  createdAt\n  createdViaEmail\n  deletions\n  fullDatabaseId\n  headRef {\n    ...RefFields\n  }\n  headRefName\n  headRefOid\n  id\n  includesCreatedEdit\n  isArchived\n  isCrossRepository\n  isDraft\n  isInMergeQueue\n  isMergeQueueEnabled\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  maintainerCanModify\n  mergeCommit {\n    ...CommitFields\n  }\n  mergeStateStatus\n  mergeable\n  merged\n  mergedAt\n  mergedBy {\n    ...ActorFields\n  }\n  number\n  permalink\n  publishedAt\n  resourcePath\n  revertResourcePath\n  revertUrl\n  reviewDecision\n  reviewRequests(first: 100) {\n    nodes {\n      asCodeOwner\n      databaseId\n      id\n      requestedReviewer {\n        __typename\n        ... on Bot {\n          avatarUrl\n          id\n          login\n          resourcePath\n          url\n        }\n        ... on Mannequin {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n        ... on Team {\n          combinedSlug\n          id\n          resourcePath\n          slug\n          teamName: name\n          url\n        }\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      authorAssociation\n      authorCanPushToRepository\n      body\n      bodyHTML\n      bodyText\n      commit {\n        ...CommitFields\n      }\n      copilotCodeReviewEffort\n      createdAt\n      createdViaEmail\n      fullDatabaseId\n      id\n      includesCreatedEdit\n      isCopilotCodeReview\n      isMinimized\n      lastEditedAt\n      minimizedReason\n      publishedAt\n      resourcePath\n      state\n      submittedAt\n      updatedAt\n      url\n      viewerCanDelete\n      viewerCanMinimize\n      viewerCanReact\n      viewerCanUnminimize\n      viewerCanUpdate\n      viewerCannotUpdateReasons\n      viewerDidAuthor\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  statusCheckRollup {\n    commit {\n      ...CommitFields\n    }\n    contexts(first: 100) {\n      nodes {\n        __typename\n        ... on CheckRun {\n          completedAt\n          conclusion\n          databaseId\n          detailsUrl\n          externalId\n          id\n          name\n          permalink\n          resourcePath\n          startedAt\n          status\n          summary\n          text\n          title\n          url\n        }\n        ... on StatusContext {\n          avatarUrl\n          context\n          createdAt\n          description\n          id\n          state\n          targetUrl\n          updatedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n      }\n    }\n    id\n    state\n  }\n  timelineItems(\n    first: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefChangedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        currentRefName\n        databaseId\n        id\n        previousRefName\n      }\n      ... on BaseRefDeletedEvent {\n        actor {\n          ...ActorFields\n        }\n        baseRefName\n        createdAt\n        id\n      }\n      ... on BaseRefForcePushedEvent {\n        actor {\n          ...ActorFields\n        }\n        afterCommit {\n          ...CommitFields\n        }\n        beforeCommit {\n          ...CommitFields\n        }\n        createdAt\n        id\n        ref {\n          ...RefFields\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  totalCommentsCount\n  updatedAt\n  url\n  viewerCanApplySuggestion\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDeleteHeadRef\n  viewerCanDisableAgentMerge\n  viewerCanDisableAutoMerge\n  viewerCanEditFiles\n  viewerCanEnableAgentMerge\n  viewerCanEnableAutoMerge\n  viewerCanLabel\n  viewerCanMergeAsAdmin\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSeeAgentMerge\n  viewerCanSubscribe\n  viewerCanUpdate\n  viewerCanUpdateBranch\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerMergeBodyText\n  viewerMergeHeadlineText\n  viewerSubscription\n}",
           "variables": {
             "owner": "zero-two-rafaeltab",
             "name": "wallpaperdb-github-sdk-captures",
@@ -33,16 +33,16 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4868",
-          "x-ratelimit-reset": "1797015471",
+          "x-ratelimit-remaining": "3706",
+          "x-ratelimit-reset": "1797027188",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "132"
+          "x-ratelimit-used": "1294"
         },
         "body": {
           "data": {
             "repository": {
               "pullRequests": {
-                "totalCount": 2,
+                "totalCount": 3,
                 "nodes": [
                   {
                     "activeLockReason": null,
@@ -216,6 +216,7 @@
                       }
                     },
                     "state": "OPEN",
+                    "statusCheckRollup": null,
                     "timelineItems": {
                       "nodes": [],
                       "pageInfo": {
@@ -276,7 +277,7 @@
           "x-github-api-version": "2022-11-28"
         },
         "body": {
-          "query": "query ListPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!], $head: String, $base: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(first: $first, after: $after, states: $states, headRefName: $head, baseRefName: $base, orderBy: { field: CREATED_AT, direction: ASC }) {\n      totalCount\n      nodes {\n        ...PullRequestFields\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment CommitFields on Commit {\n  abbreviatedOid\n  commitResourcePath\n  commitUrl\n  id\n  oid\n}\n\nfragment RefFields on Ref {\n  id\n  name\n  prefix\n  target {\n    __typename\n    abbreviatedOid\n    commitResourcePath\n    commitUrl\n    id\n    oid\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  activeLockReason\n  additions\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  baseRef {\n    ...RefFields\n  }\n  baseRefName\n  baseRefOid\n  body\n  bodyHTML\n  bodyText\n  canBeRebased\n  changedFiles\n  checksResourcePath\n  checksUrl\n  closed\n  closedAt\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  createdAt\n  createdViaEmail\n  deletions\n  fullDatabaseId\n  headRef {\n    ...RefFields\n  }\n  headRefName\n  headRefOid\n  id\n  includesCreatedEdit\n  isArchived\n  isCrossRepository\n  isDraft\n  isInMergeQueue\n  isMergeQueueEnabled\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  maintainerCanModify\n  mergeCommit {\n    ...CommitFields\n  }\n  mergeStateStatus\n  mergeable\n  merged\n  mergedAt\n  mergedBy {\n    ...ActorFields\n  }\n  number\n  permalink\n  publishedAt\n  resourcePath\n  revertResourcePath\n  revertUrl\n  reviewDecision\n  reviewRequests(first: 100) {\n    nodes {\n      asCodeOwner\n      databaseId\n      id\n      requestedReviewer {\n        __typename\n        ... on Bot {\n          avatarUrl\n          id\n          login\n          resourcePath\n          url\n        }\n        ... on Mannequin {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n        ... on Team {\n          combinedSlug\n          id\n          resourcePath\n          slug\n          teamName: name\n          url\n        }\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      authorAssociation\n      authorCanPushToRepository\n      body\n      bodyHTML\n      bodyText\n      commit {\n        ...CommitFields\n      }\n      copilotCodeReviewEffort\n      createdAt\n      createdViaEmail\n      fullDatabaseId\n      id\n      includesCreatedEdit\n      isCopilotCodeReview\n      isMinimized\n      lastEditedAt\n      minimizedReason\n      publishedAt\n      resourcePath\n      state\n      submittedAt\n      updatedAt\n      url\n      viewerCanDelete\n      viewerCanMinimize\n      viewerCanReact\n      viewerCanUnminimize\n      viewerCanUpdate\n      viewerCannotUpdateReasons\n      viewerDidAuthor\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  timelineItems(\n    first: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefChangedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        currentRefName\n        databaseId\n        id\n        previousRefName\n      }\n      ... on BaseRefDeletedEvent {\n        actor {\n          ...ActorFields\n        }\n        baseRefName\n        createdAt\n        id\n      }\n      ... on BaseRefForcePushedEvent {\n        actor {\n          ...ActorFields\n        }\n        afterCommit {\n          ...CommitFields\n        }\n        beforeCommit {\n          ...CommitFields\n        }\n        createdAt\n        id\n        ref {\n          ...RefFields\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  totalCommentsCount\n  updatedAt\n  url\n  viewerCanApplySuggestion\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDeleteHeadRef\n  viewerCanDisableAgentMerge\n  viewerCanDisableAutoMerge\n  viewerCanEditFiles\n  viewerCanEnableAgentMerge\n  viewerCanEnableAutoMerge\n  viewerCanLabel\n  viewerCanMergeAsAdmin\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSeeAgentMerge\n  viewerCanSubscribe\n  viewerCanUpdate\n  viewerCanUpdateBranch\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerMergeBodyText\n  viewerMergeHeadlineText\n  viewerSubscription\n}",
+          "query": "query ListPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!], $head: String, $base: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(first: $first, after: $after, states: $states, headRefName: $head, baseRefName: $base, orderBy: { field: CREATED_AT, direction: ASC }) {\n      totalCount\n      nodes {\n        ...PullRequestFields\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment CommitFields on Commit {\n  abbreviatedOid\n  commitResourcePath\n  commitUrl\n  id\n  oid\n}\n\nfragment RefFields on Ref {\n  id\n  name\n  prefix\n  target {\n    __typename\n    abbreviatedOid\n    commitResourcePath\n    commitUrl\n    id\n    oid\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  activeLockReason\n  additions\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  baseRef {\n    ...RefFields\n  }\n  baseRefName\n  baseRefOid\n  body\n  bodyHTML\n  bodyText\n  canBeRebased\n  changedFiles\n  checksResourcePath\n  checksUrl\n  closed\n  closedAt\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  createdAt\n  createdViaEmail\n  deletions\n  fullDatabaseId\n  headRef {\n    ...RefFields\n  }\n  headRefName\n  headRefOid\n  id\n  includesCreatedEdit\n  isArchived\n  isCrossRepository\n  isDraft\n  isInMergeQueue\n  isMergeQueueEnabled\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  maintainerCanModify\n  mergeCommit {\n    ...CommitFields\n  }\n  mergeStateStatus\n  mergeable\n  merged\n  mergedAt\n  mergedBy {\n    ...ActorFields\n  }\n  number\n  permalink\n  publishedAt\n  resourcePath\n  revertResourcePath\n  revertUrl\n  reviewDecision\n  reviewRequests(first: 100) {\n    nodes {\n      asCodeOwner\n      databaseId\n      id\n      requestedReviewer {\n        __typename\n        ... on Bot {\n          avatarUrl\n          id\n          login\n          resourcePath\n          url\n        }\n        ... on Mannequin {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n        ... on Team {\n          combinedSlug\n          id\n          resourcePath\n          slug\n          teamName: name\n          url\n        }\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      authorAssociation\n      authorCanPushToRepository\n      body\n      bodyHTML\n      bodyText\n      commit {\n        ...CommitFields\n      }\n      copilotCodeReviewEffort\n      createdAt\n      createdViaEmail\n      fullDatabaseId\n      id\n      includesCreatedEdit\n      isCopilotCodeReview\n      isMinimized\n      lastEditedAt\n      minimizedReason\n      publishedAt\n      resourcePath\n      state\n      submittedAt\n      updatedAt\n      url\n      viewerCanDelete\n      viewerCanMinimize\n      viewerCanReact\n      viewerCanUnminimize\n      viewerCanUpdate\n      viewerCannotUpdateReasons\n      viewerDidAuthor\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  statusCheckRollup {\n    commit {\n      ...CommitFields\n    }\n    contexts(first: 100) {\n      nodes {\n        __typename\n        ... on CheckRun {\n          completedAt\n          conclusion\n          databaseId\n          detailsUrl\n          externalId\n          id\n          name\n          permalink\n          resourcePath\n          startedAt\n          status\n          summary\n          text\n          title\n          url\n        }\n        ... on StatusContext {\n          avatarUrl\n          context\n          createdAt\n          description\n          id\n          state\n          targetUrl\n          updatedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n      }\n    }\n    id\n    state\n  }\n  timelineItems(\n    first: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefChangedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        currentRefName\n        databaseId\n        id\n        previousRefName\n      }\n      ... on BaseRefDeletedEvent {\n        actor {\n          ...ActorFields\n        }\n        baseRefName\n        createdAt\n        id\n      }\n      ... on BaseRefForcePushedEvent {\n        actor {\n          ...ActorFields\n        }\n        afterCommit {\n          ...CommitFields\n        }\n        beforeCommit {\n          ...CommitFields\n        }\n        createdAt\n        id\n        ref {\n          ...RefFields\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  totalCommentsCount\n  updatedAt\n  url\n  viewerCanApplySuggestion\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDeleteHeadRef\n  viewerCanDisableAgentMerge\n  viewerCanDisableAutoMerge\n  viewerCanEditFiles\n  viewerCanEnableAgentMerge\n  viewerCanEnableAutoMerge\n  viewerCanLabel\n  viewerCanMergeAsAdmin\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSeeAgentMerge\n  viewerCanSubscribe\n  viewerCanUpdate\n  viewerCanUpdateBranch\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerMergeBodyText\n  viewerMergeHeadlineText\n  viewerSubscription\n}",
           "variables": {
             "owner": "zero-two-rafaeltab",
             "name": "wallpaperdb-github-sdk-captures",
@@ -296,16 +297,16 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4899",
-          "x-ratelimit-reset": "1797016332",
+          "x-ratelimit-remaining": "3703",
+          "x-ratelimit-reset": "1797027188",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "101"
+          "x-ratelimit-used": "1297"
         },
         "body": {
           "data": {
             "repository": {
               "pullRequests": {
-                "totalCount": 2,
+                "totalCount": 3,
                 "nodes": [
                   {
                     "activeLockReason": null,
@@ -433,6 +434,7 @@
                       }
                     },
                     "state": "MERGED",
+                    "statusCheckRollup": null,
                     "timelineItems": {
                       "nodes": [],
                       "pageInfo": {
@@ -469,8 +471,243 @@
                   }
                 ],
                 "pageInfo": {
-                  "hasNextPage": false,
+                  "hasNextPage": true,
                   "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0xMVQxNjo0OToxNlrPAAAAAVh3Jms="
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ListPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!], $head: String, $base: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(first: $first, after: $after, states: $states, headRefName: $head, baseRefName: $base, orderBy: { field: CREATED_AT, direction: ASC }) {\n      totalCount\n      nodes {\n        ...PullRequestFields\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment CommitFields on Commit {\n  abbreviatedOid\n  commitResourcePath\n  commitUrl\n  id\n  oid\n}\n\nfragment RefFields on Ref {\n  id\n  name\n  prefix\n  target {\n    __typename\n    abbreviatedOid\n    commitResourcePath\n    commitUrl\n    id\n    oid\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  activeLockReason\n  additions\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  baseRef {\n    ...RefFields\n  }\n  baseRefName\n  baseRefOid\n  body\n  bodyHTML\n  bodyText\n  canBeRebased\n  changedFiles\n  checksResourcePath\n  checksUrl\n  closed\n  closedAt\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  createdAt\n  createdViaEmail\n  deletions\n  fullDatabaseId\n  headRef {\n    ...RefFields\n  }\n  headRefName\n  headRefOid\n  id\n  includesCreatedEdit\n  isArchived\n  isCrossRepository\n  isDraft\n  isInMergeQueue\n  isMergeQueueEnabled\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  maintainerCanModify\n  mergeCommit {\n    ...CommitFields\n  }\n  mergeStateStatus\n  mergeable\n  merged\n  mergedAt\n  mergedBy {\n    ...ActorFields\n  }\n  number\n  permalink\n  publishedAt\n  resourcePath\n  revertResourcePath\n  revertUrl\n  reviewDecision\n  reviewRequests(first: 100) {\n    nodes {\n      asCodeOwner\n      databaseId\n      id\n      requestedReviewer {\n        __typename\n        ... on Bot {\n          avatarUrl\n          id\n          login\n          resourcePath\n          url\n        }\n        ... on Mannequin {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n        ... on Team {\n          combinedSlug\n          id\n          resourcePath\n          slug\n          teamName: name\n          url\n        }\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      authorAssociation\n      authorCanPushToRepository\n      body\n      bodyHTML\n      bodyText\n      commit {\n        ...CommitFields\n      }\n      copilotCodeReviewEffort\n      createdAt\n      createdViaEmail\n      fullDatabaseId\n      id\n      includesCreatedEdit\n      isCopilotCodeReview\n      isMinimized\n      lastEditedAt\n      minimizedReason\n      publishedAt\n      resourcePath\n      state\n      submittedAt\n      updatedAt\n      url\n      viewerCanDelete\n      viewerCanMinimize\n      viewerCanReact\n      viewerCanUnminimize\n      viewerCanUpdate\n      viewerCannotUpdateReasons\n      viewerDidAuthor\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  statusCheckRollup {\n    commit {\n      ...CommitFields\n    }\n    contexts(first: 100) {\n      nodes {\n        __typename\n        ... on CheckRun {\n          completedAt\n          conclusion\n          databaseId\n          detailsUrl\n          externalId\n          id\n          name\n          permalink\n          resourcePath\n          startedAt\n          status\n          summary\n          text\n          title\n          url\n        }\n        ... on StatusContext {\n          avatarUrl\n          context\n          createdAt\n          description\n          id\n          state\n          targetUrl\n          updatedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n      }\n    }\n    id\n    state\n  }\n  timelineItems(\n    first: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefChangedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        currentRefName\n        databaseId\n        id\n        previousRefName\n      }\n      ... on BaseRefDeletedEvent {\n        actor {\n          ...ActorFields\n        }\n        baseRefName\n        createdAt\n        id\n      }\n      ... on BaseRefForcePushedEvent {\n        actor {\n          ...ActorFields\n        }\n        afterCommit {\n          ...CommitFields\n        }\n        beforeCommit {\n          ...CommitFields\n        }\n        createdAt\n        id\n        ref {\n          ...RefFields\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  totalCommentsCount\n  updatedAt\n  url\n  viewerCanApplySuggestion\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDeleteHeadRef\n  viewerCanDisableAgentMerge\n  viewerCanDisableAutoMerge\n  viewerCanEditFiles\n  viewerCanEnableAgentMerge\n  viewerCanEnableAutoMerge\n  viewerCanLabel\n  viewerCanMergeAsAdmin\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSeeAgentMerge\n  viewerCanSubscribe\n  viewerCanUpdate\n  viewerCanUpdateBranch\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerMergeBodyText\n  viewerMergeHeadlineText\n  viewerSubscription\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "name": "wallpaperdb-github-sdk-captures",
+            "first": 1,
+            "after": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0xMVQxNjo0OToxNlrPAAAAAVh3Jms=",
+            "states": ["OPEN", "MERGED"],
+            "head": null,
+            "base": "main"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3700",
+          "x-ratelimit-reset": "1797027188",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1300"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "totalCount": 3,
+                "nodes": [
+                  {
+                    "activeLockReason": null,
+                    "additions": 16,
+                    "author": {
+                      "__typename": "User",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                      "login": "zero-two-rafaeltab",
+                      "resourcePath": "/zero-two-rafaeltab",
+                      "url": "https://github.com/zero-two-rafaeltab",
+                      "id": "U_kgDOEUufmA"
+                    },
+                    "authorAssociation": "OWNER",
+                    "baseRef": {
+                      "id": "REF_kwDOWPN16a9yZWZzL2hlYWRzL21haW4",
+                      "name": "main",
+                      "prefix": "refs/heads/",
+                      "target": {
+                        "__typename": "Commit",
+                        "abbreviatedOid": "47e671e",
+                        "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                        "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+                        "id": "C_kwDOWPN16doAKDQ3ZTY3MWUyMTVkZmVhNGIxNTI2OTZhZTUzZTAyMGJiODUyY2M3M2Y",
+                        "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                      }
+                    },
+                    "baseRefName": "main",
+                    "baseRefOid": "47e671e215dfea4b152696ae53e020bb852cc73f",
+                    "body": "Holds the checks the capture reads.",
+                    "bodyHTML": "<p dir=\"auto\">Holds the checks the capture reads.</p>",
+                    "bodyText": "Holds the checks the capture reads.",
+                    "canBeRebased": true,
+                    "changedFiles": 1,
+                    "checksResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10/checks",
+                    "checksUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10/checks",
+                    "closed": false,
+                    "closedAt": null,
+                    "closingIssuesReferences": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "createdAt": "2026-12-11T21:56:15Z",
+                    "createdViaEmail": false,
+                    "deletions": 0,
+                    "fullDatabaseId": "5783739607",
+                    "headRef": {
+                      "id": "REF_kwDOWPN16blyZWZzL2hlYWRzL2NhcHR1cmUvY2hlY2tz",
+                      "name": "capture/checks",
+                      "prefix": "refs/heads/",
+                      "target": {
+                        "__typename": "Commit",
+                        "abbreviatedOid": "8968a4a",
+                        "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da",
+                        "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da",
+                        "id": "C_kwDOWPN16doAKDg5NjhhNGEyNmY3Y2NhMmQ4ZGJiNjJkNmViNWUzZjE4N2FiOTYyZGE",
+                        "oid": "8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da"
+                      }
+                    },
+                    "headRefName": "capture/checks",
+                    "headRefOid": "8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da",
+                    "id": "PR_kwDOWPN16c8AAAABWLzc1w",
+                    "includesCreatedEdit": false,
+                    "isArchived": false,
+                    "isCrossRepository": false,
+                    "isDraft": false,
+                    "isInMergeQueue": false,
+                    "isMergeQueueEnabled": false,
+                    "isReadByViewer": true,
+                    "labels": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "lastEditedAt": null,
+                    "locked": false,
+                    "maintainerCanModify": false,
+                    "mergeCommit": null,
+                    "mergeStateStatus": "UNSTABLE",
+                    "mergeable": "MERGEABLE",
+                    "merged": false,
+                    "mergedAt": null,
+                    "mergedBy": null,
+                    "number": 10,
+                    "permalink": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10",
+                    "publishedAt": "2026-12-11T21:56:15Z",
+                    "resourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10",
+                    "revertResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10/revert",
+                    "revertUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10/revert",
+                    "reviewDecision": null,
+                    "reviewRequests": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "reviews": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "state": "OPEN",
+                    "statusCheckRollup": {
+                      "commit": {
+                        "abbreviatedOid": "8968a4a",
+                        "commitResourcePath": "/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da",
+                        "commitUrl": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da",
+                        "id": "C_kwDOWPN16doAKDg5NjhhNGEyNmY3Y2NhMmQ4ZGJiNjJkNmViNWUzZjE4N2FiOTYyZGE",
+                        "oid": "8968a4a26f7cca2d8dbb62d6eb5e3f187ab962da"
+                      },
+                      "contexts": {
+                        "nodes": [
+                          {
+                            "__typename": "StatusContext",
+                            "avatarUrl": "https://avatars.githubusercontent.com/oa/1157143?s=40&u=72a881d39773fc868db2d571006a267931f1bc37&v=4",
+                            "context": "capture/pending",
+                            "createdAt": "2026-12-11T22:01:46Z",
+                            "description": null,
+                            "id": "SC_kwDOWPN16c8AAAAOSehf2g",
+                            "state": "PENDING",
+                            "targetUrl": null,
+                            "updatedAt": "2026-12-11T22:01:46Z"
+                          },
+                          {
+                            "__typename": "StatusContext",
+                            "avatarUrl": "https://avatars.githubusercontent.com/oa/1157143?s=40&u=72a881d39773fc868db2d571006a267931f1bc37&v=4",
+                            "context": "capture/status",
+                            "createdAt": "2026-12-11T22:01:46Z",
+                            "description": "A status the capture reads.",
+                            "id": "SC_kwDOWPN16c8AAAAOSehc3Q",
+                            "state": "SUCCESS",
+                            "targetUrl": "https://example.com/capture/status",
+                            "updatedAt": "2026-12-11T22:01:46Z"
+                          }
+                        ],
+                        "pageInfo": {
+                          "hasNextPage": false
+                        }
+                      },
+                      "id": "SCR_kwDOWPN16doAKDg5NjhhNGEyNmY3Y2NhMmQ4ZGJiNjJkNmViNWUzZjE4N2FiOTYyZGE",
+                      "state": "PENDING"
+                    },
+                    "timelineItems": {
+                      "nodes": [],
+                      "pageInfo": {
+                        "hasNextPage": false
+                      }
+                    },
+                    "title": "Capture: pull request with check runs and commit statuses",
+                    "titleHTML": "Capture: pull request with check runs and commit statuses",
+                    "totalCommentsCount": 0,
+                    "updatedAt": "2026-12-11T22:00:13Z",
+                    "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/10",
+                    "viewerCanApplySuggestion": true,
+                    "viewerCanAssign": true,
+                    "viewerCanClose": true,
+                    "viewerCanDeleteHeadRef": false,
+                    "viewerCanDisableAgentMerge": false,
+                    "viewerCanDisableAutoMerge": false,
+                    "viewerCanEditFiles": true,
+                    "viewerCanEnableAgentMerge": false,
+                    "viewerCanEnableAutoMerge": false,
+                    "viewerCanLabel": true,
+                    "viewerCanMergeAsAdmin": false,
+                    "viewerCanReact": true,
+                    "viewerCanReopen": false,
+                    "viewerCanSeeAgentMerge": true,
+                    "viewerCanSubscribe": true,
+                    "viewerCanUpdate": true,
+                    "viewerCanUpdateBranch": false,
+                    "viewerCannotUpdateReasons": [],
+                    "viewerDidAuthor": true,
+                    "viewerMergeBodyText": "Capture: pull request with check runs and commit statuses",
+                    "viewerMergeHeadlineText": "Merge pull request #10 from zero-two-rafaeltab/capture/checks",
+                    "viewerSubscription": "SUBSCRIBED"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0xMVQyMTo1NjoxNVrPAAAAAVi83Nc="
                 }
               }
             },

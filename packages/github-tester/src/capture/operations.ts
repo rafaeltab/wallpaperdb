@@ -19,9 +19,16 @@ export const capturedIssues = {
 /**
  * The pull requests the capture repository holds, by number. The open one closes the issue and has
  * a label and a review. The draft one refers to the issue, changed its base, and had that base
- * force-pushed. The closed one lost its base branch. The merged one closed an issue.
+ * force-pushed. The closed one lost its base branch. The merged one closed an issue. The checked
+ * one has two commit statuses on its head commit, one pending and one successful.
  */
-export const capturedPullRequests = { open: 6, draft: 7, closed: 8, merged: 9 } as const;
+export const capturedPullRequests = {
+  open: 6,
+  draft: 7,
+  closed: 8,
+  merged: 9,
+  checked: 10,
+} as const;
 
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;

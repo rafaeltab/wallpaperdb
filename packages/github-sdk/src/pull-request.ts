@@ -18,6 +18,7 @@ import {
   user,
 } from './related-objects.js';
 import { count } from './scalars.js';
+import { statusCheckRollup, statusCheckRollupSelection } from './status-checks.js';
 
 /**
  * Selects every scalar and enum field of GitHub's `PullRequest` and the related objects a pull
@@ -196,6 +197,7 @@ const pullRequestFragment = `fragment PullRequestFields on PullRequest {
     }
   }
   state
+  statusCheckRollup ${statusCheckRollupSelection}
   timelineItems(
     first: 100
     itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]
@@ -438,6 +440,7 @@ export const pullRequestSchema = z.object({
   reviewRequests: completeConnection(reviewRequest),
   reviews: completeConnection(review),
   state: pullRequestState,
+  statusCheckRollup: statusCheckRollup.nullable(),
   timelineItems: completeConnection(baseRefEvent),
   title: z.string(),
   titleHTML: z.string(),
@@ -471,7 +474,7 @@ export const pullRequestSchema = z.object({
 /**
  * Field names and values follow GitHub's GraphQL `PullRequest` object. A connection is the complete
  * list of its nodes, and `timelineItems` holds the events that changed, deleted or force-pushed the
- * base branch.
+ * base branch. `statusCheckRollup` is `null` while the head commit has no check.
  */
 export type PullRequest = z.infer<typeof pullRequestSchema>;
 export type PullRequestReview = z.infer<typeof review>;

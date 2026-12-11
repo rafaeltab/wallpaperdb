@@ -117,7 +117,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        1, 3, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1,
+        1, 3, 3, 1, 1, 2, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }

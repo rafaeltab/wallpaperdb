@@ -162,6 +162,7 @@ interface PullRequestPage extends Page {
 }
 
 function pullRequestNode(pullRequest: PullRequest) {
+  const rollup = pullRequest.statusCheckRollup;
   return {
     ...pullRequest,
     closingIssuesReferences: ({ first }: Page) =>
@@ -169,6 +170,10 @@ function pullRequestNode(pullRequest: PullRequest) {
     labels: ({ first }: Page) => connection(pullRequest.labels, first),
     reviewRequests: ({ first }: Page) => connection(pullRequest.reviewRequests, first),
     reviews: ({ first }: Page) => connection(pullRequest.reviews, first),
+    statusCheckRollup: rollup && {
+      ...rollup,
+      contexts: ({ first }: Page) => connection(rollup.contexts, first),
+    },
     timelineItems: ({ first }: Page) => connection(pullRequest.timelineItems, first),
   };
 }

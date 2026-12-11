@@ -514,7 +514,6 @@ describe('Dynamic Items Integration', componentTests, () => {
         { timeout: 1000 }
       );
 
-      // Wait for both hide and remove events to be recorded during removal
       await waitFor(
         () => {
           expect(events.indexOf('hide')).toBeGreaterThanOrEqual(0);
@@ -523,12 +522,9 @@ describe('Dynamic Items Integration', componentTests, () => {
         { timeout: 1000 }
       );
 
-      // BUG: The 'hide' event should occur before 'remove'
-      // Currently hide is not called at all during removal
       const hideIndex = events.indexOf('hide');
       const removeIndex = events.indexOf('remove');
 
-      // Hide should have been triggered before remove
       expect(hideIndex).toBeGreaterThanOrEqual(0);
       expect(removeIndex).toBeGreaterThanOrEqual(0);
       expect(hideIndex).toBeLessThan(removeIndex);

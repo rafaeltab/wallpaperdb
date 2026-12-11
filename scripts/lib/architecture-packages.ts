@@ -17,23 +17,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function findWorkspacePackage(
-	repo: string,
-	name: string,
-): WorkspacePackage | undefined {
+function readManifest(
+	manifestFile: string,
+): Record<string, unknown> | undefined {
+	try {
+		const manifest: unknown = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+		return isRecord(manifest) ? manifest : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function workspacePackages(repo: string): Map<string, WorkspacePackage> {
+	const packages = new Map<string, WorkspacePackage>();
 	const packagesDir = path.join(repo, "packages");
-	if (!fs.existsSync(packagesDir)) return undefined;
+	if (!fs.existsSync(packagesDir)) return packages;
 	for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
 		const directory = path.join(packagesDir, entry.name);
 		const manifestFile = path.join(directory, "package.json");
 		if (!fs.existsSync(manifestFile)) continue;
-		const manifest: unknown = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
-		if (isRecord(manifest) && manifest.name === name) {
-			return { directory, manifest };
+		const manifest = readManifest(manifestFile);
+		if (typeof manifest?.name === "string" && !packages.has(manifest.name)) {
+			packages.set(manifest.name, { directory, manifest });
 		}
 	}
-	return undefined;
+	return packages;
+}
+
+export function findWorkspacePackage(
+	repo: string,
+	name: string,
+): WorkspacePackage | undefined {
+	return workspacePackages(repo).get(name);
 }
 
 function dependencyNames(manifest: Record<string, unknown>): string[] {
@@ -138,26 +154,33 @@ function resolveDelegatedPackages(
 	return resolved;
 }
 
-/** A workspace dependency built on the capabilities package belongs to the delegated hexagon. */
+// Any workspace package reachable through dependencies that builds on the
+// capabilities package belongs to the delegated hexagon and must be classified.
 function undeclaredHexagonPackages(layout: DelegatedLayout): string[] {
+	const packages = workspacePackages(layout.repo);
 	const declared = new Set([
 		layout.capabilitiesPackage,
 		...layout.adapterPackages,
 		...layout.sharedAdapterPackages,
 	]);
-	return dependencyNames(layout.applicationManifest)
-		.filter((name) => !declared.has(name))
-		.filter((name) => {
-			const found = findWorkspacePackage(layout.repo, name);
-			return (
-				found !== undefined &&
-				dependencyNames(found.manifest).includes(layout.capabilitiesPackage)
-			);
-		})
-		.map(
-			(name) =>
+	const errors: string[] = [];
+	const visited = new Set<string>();
+	const pending = dependencyNames(layout.applicationManifest);
+	for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+		const found = packages.get(name);
+		if (visited.has(name) || !found) continue;
+		visited.add(name);
+		pending.push(...dependencyNames(found.manifest));
+		if (
+			!declared.has(name) &&
+			dependencyNames(found.manifest).includes(layout.capabilitiesPackage)
+		) {
+			errors.push(
 				`${layout.applicationName}: workspace dependency ${name} depends on ${layout.capabilitiesPackage}; declare it in adapterPackages or sharedAdapterPackages`,
-		);
+			);
+		}
+	}
+	return errors;
 }
 
 function importedPackage(

@@ -33,9 +33,9 @@ APPS_COMPOSE  = docker compose -p $(COMPOSE_PROJECT_NAME) -f infra/docker-compos
 TURBO := "$(CURDIR)/node_modules/.bin/turbo"
 CI_CONCURRENCY ?= 4
 CI_OUTPUT_LOGS ?= errors-only
-# The repository-wide Markdown check runs beside lint, not as its dependency, so
-# its whole-checkout inputs never invalidate workspace lint caches.
-MARKDOWN_LINT_TASK := //\#lint:markdown
+# Repository-wide Markdown and dead-code checks run beside lint, not as its
+# dependencies, so their whole-checkout inputs never invalidate workspace lint caches.
+REPOSITORY_LINT_TASKS := //\#lint:markdown //\#lint:dead-code
 
 # PACKAGE is a workspace basename or root; SERVICE selects a Compose app; DB selects a database.
 PACKAGE ?=
@@ -131,7 +131,7 @@ format: ## Format workspace code (optional PACKAGE)
 	@$(TURBO) run format $(TURBO_FLAGS) --log-order grouped
 
 lint: ## Lint workspace code (optional PACKAGE)
-	@$(TURBO) run lint $(MARKDOWN_LINT_TASK) $(TURBO_FLAGS) --log-order grouped
+	@$(TURBO) run lint $(REPOSITORY_LINT_TASKS) $(TURBO_FLAGS) --log-order grouped
 
 lint-fix: ## Fix workspace lint issues (optional PACKAGE)
 	@$(TURBO) run lint:fix $(TURBO_FLAGS) --log-order grouped
@@ -140,7 +140,7 @@ check-types: ## Type-check workspaces and root tooling (optional PACKAGE)
 	@$(TURBO) run check-types $(TURBO_FLAGS)
 
 check: ## Build, lint, and type-check (optional PACKAGE)
-	@$(TURBO) run build lint check-types $(MARKDOWN_LINT_TASK) $(TURBO_FLAGS) --log-order grouped
+	@$(TURBO) run build lint check-types $(REPOSITORY_LINT_TASKS) $(TURBO_FLAGS) --log-order grouped
 
 run: ## Run a package.json script (requires PACKAGE and SCRIPT; optional ARGS)
 	$(if $(PACKAGE),,$(error run requires PACKAGE, e.g. make run PACKAGE=web SCRIPT=preview))
@@ -260,7 +260,7 @@ ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packag
 	@echo "E2E excluded (browser and container). GitHub Actions enforces E2E; opt in locally with make test-e2e."
 	@set -e; \
 	start_time=$$(date +%s); \
-	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check $(MARKDOWN_LINT_TASK) --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
+	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check $(REPOSITORY_LINT_TASKS) --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
 	WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY) node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=$(COVERAGE_TURBO_CONCURRENCY) --output-logs="$(CI_OUTPUT_LOGS)"; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \

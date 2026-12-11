@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
+import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
 import {
 	createTemporaryFixture,
 	TURBO_ROOT_GITIGNORE,
@@ -363,7 +364,6 @@ test(
 				packageManager: "pnpm@10.18.3",
 				scripts: {
 					lint: 'node -e ""',
-					"lint:markdown": 'node -e ""',
 					"lint:dead-code": `${JSON.stringify(knipBin)} --no-progress --treat-config-hints-as-errors`,
 				},
 			}),
@@ -385,7 +385,6 @@ test(
 				tasks: {
 					build: productionTasks.build,
 					"//#lint": productionTasks["//#lint"],
-					"//#lint:markdown": { outputs: [] },
 					"//#lint:dead-code": productionTasks["//#lint:dead-code"],
 				},
 			}),
@@ -440,13 +439,25 @@ test(
 			0,
 		);
 
+		// Make plans //#lint:dead-code beside lint. Hosted runners switch Turbo to
+		// GitHub log groups, which drop the "task: cache hit" prefixes read here.
 		const runTurboLint = () =>
-			spawnSync(turboBin, ["run", "lint", "--filter=//"], {
-				cwd: fixture.root,
-				encoding: "utf8",
-				timeout: 30_000,
-				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
-			});
+			spawnSync(
+				turboBin,
+				[
+					"run",
+					"lint",
+					"//#lint:dead-code",
+					"--filter=//",
+					"--log-order=stream",
+				],
+				{
+					cwd: fixture.root,
+					encoding: "utf8",
+					timeout: 30_000,
+					env: isolatedTurboEnvironment(process.env),
+				},
+			);
 
 		const first = runTurboLint();
 		expect(first.status, first.stdout + first.stderr).toBe(0);

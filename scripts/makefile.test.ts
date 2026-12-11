@@ -559,12 +559,25 @@ test(
 );
 
 test(
-	"root lint plans dead-code checking with Vitest config build, Knip config, lockfile, and source inputs",
+	"make lint and make check plan dead-code checking beside lint, with Vitest config build, Knip config, lockfile, and source inputs",
 	serviceCompositionTests,
 	() => {
-		expect(plannedTask("lint", "root", "lint").dependencies).toContain(
+		expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
 			"//#lint:dead-code",
 		);
+		for (const target of ["lint", "check"]) {
+			const workspaceTasks = plannedTasks(target, "factory-http-contract");
+			expect(
+				workspaceTasks.map((task: { taskId: string }) => task.taskId),
+				`make ${target} must plan //#lint:dead-code`,
+			).toContain("//#lint:dead-code");
+			expect(
+				workspaceTasks.flatMap(
+					(task: { dependencies: string[] }) => task.dependencies,
+				),
+				`make ${target} must not make any task depend on //#lint:dead-code`,
+			).not.toContain("//#lint:dead-code");
+		}
 		const deadCodeTask = plannedTask("lint", "root", "lint:dead-code");
 		expect(deadCodeTask.command).toBe(
 			"knip --no-progress --treat-config-hints-as-errors",
@@ -579,7 +592,9 @@ test(
 			"pnpm-workspace.yaml",
 			"apps/asset/src/index.mts",
 			"apps/web/src/routes/index.tsx",
-			"packages/core/src/index.ts",
+			"packages/connections/src/index.ts",
+			"packages/factory-capabilities/package.json",
+			"packages/factory-frontend/src/main.tsx",
 			"scripts/check-markdown-links.ts",
 		]) {
 			expect(

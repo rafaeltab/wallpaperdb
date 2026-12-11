@@ -8,7 +8,7 @@ import {
   WorkflowHealth,
 } from '../../capabilities/creation/index.js';
 import type { WorkflowConfig } from '../../workflow-config.js';
-import { decodeConfirmation, type Confirmation } from './translation.js';
+import { decodeConfirmation, type Confirmation } from '../confirmations/index.js';
 import { observeWorkflow } from './observation.js';
 class OperatorNotificationRejectedError extends Data.TaggedError(
   'OperatorNotificationRejectedError'
@@ -287,5 +287,4 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
   );
 }
 
-export { decodeConfirmation } from './translation.js';
 export { recoverConfirmation } from './recovery.js';

@@ -9,7 +9,9 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/check-architecture.ts",
-        "$TURBO_ROOT$/scripts/lib/architecture-exports.ts"
+        "$TURBO_ROOT$/scripts/lib/architecture-exports.ts",
+        "$TURBO_ROOT$/scripts/lib/architecture-config.ts",
+        "$TURBO_ROOT$/scripts/lib/architecture-packages.ts"
       ]
     },
     "test:unit": {

@@ -22,7 +22,7 @@ import {
   workflowQuarantine,
   sourceIntents,
 } from '../../db/schema.js';
-import { decodeConfirmation } from '../asset-workflow/index.js';
+import { decodeConfirmation } from '../confirmations/index.js';
 interface Options {
   readonly databaseUrl: string;
   readonly maxAttempts: number;

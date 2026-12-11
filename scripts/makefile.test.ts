@@ -10,8 +10,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, type TestContext } from "vitest";
-import { serviceCompositionTests, functionalDetailTests } from "./test-tags.ts";
+import { expect, type TestContext, test } from "vitest";
+import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
+import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
 
 // Do not inherit selectors or dry-run flags from the parent make invocation.
 const env: NodeJS.ProcessEnv = {
@@ -454,6 +455,7 @@ test(
 		for (const app of [
 			"ingestor",
 			"asset",
+			"factory",
 			"tags",
 			"wallpaper",
 			"user",
@@ -1310,19 +1312,12 @@ function formatCheckFixture(t: TestContext & object) {
 
 function runFixtureTurbo(directory: string, ...args: string[]) {
 	const binDir = join(process.cwd(), "node_modules/.bin");
-	const fixtureEnv: NodeJS.ProcessEnv = {
-		...env,
-		PATH: `${binDir}:${env.PATH ?? ""}`,
-	};
-	for (const key of Object.keys(fixtureEnv)) {
-		if (key.startsWith("TURBO_")) {
-			delete fixtureEnv[key];
-		}
-	}
 	return spawnSync(join(binDir, "turbo"), args, {
 		cwd: directory,
 		encoding: "utf8",
-		env: fixtureEnv,
+		env: isolatedTurboEnvironment(env, {
+			PATH: `${binDir}:${env.PATH ?? ""}`,
+		}),
 	});
 }
 

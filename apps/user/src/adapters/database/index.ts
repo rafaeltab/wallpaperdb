@@ -1,10 +1,9 @@
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { Pool, type PoolClient } from 'pg';
 import { z } from 'zod';
 import * as schema from '../../db/schema.js';
-
-type Client = NodePgDatabase<typeof schema>;
+import type { DatabaseClient as Client } from './types.js';
 export interface Database {
   /** A leased connection belongs to this operation until completion. Aborting
    * destroys it, rolling back an open transaction. COMMIT may be ambiguous. */
@@ -134,3 +133,18 @@ export const databaseLayer = (config: { readonly databaseUrl: string }) =>
       return Database.of({ run, check });
     })
   );
+
+export {
+  fencePendingAttachment,
+  isPendingAttachment,
+  persistAttachment,
+  reconcileAttention,
+  selectedAttachment,
+} from './attachment-transactions.js';
+export {
+  activeProfileAliases,
+  appendProfileEvent,
+  type ProfileEventTraceMetadata,
+  ProfileInvariant,
+} from './profile-events.js';
+export type { DatabaseTransaction } from './types.js';

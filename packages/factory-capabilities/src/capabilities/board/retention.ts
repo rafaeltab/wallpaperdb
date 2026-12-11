@@ -1,4 +1,4 @@
-import type { BoardSnapshot, Fact, Readiness, Relationship } from './model.js';
+import type { BoardSnapshot, Fact, Readiness, Relationship } from './contract/model.js';
 import { entity, version } from './values.js';
 export function retainFact<T>(before: Fact<T> | undefined, after: Fact<T>): Fact<T> {
   return before?.state === 'known' &&

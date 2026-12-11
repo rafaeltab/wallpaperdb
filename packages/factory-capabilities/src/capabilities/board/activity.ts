@@ -3,7 +3,7 @@ import { capacityOccupied } from '../plan/index.js';
 import { managedRepairs } from './repairs.js';
 import { managedReviews } from './reviews.js';
 import { managedCIWaits } from './ci-waits.js';
-import type { ActivityCategory, FactoryActivity, Reason } from './model.js';
+import type { ActivityCategory, FactoryActivity, Reason } from './contract/model.js';
 import { timestamp } from './values.js';
 import { recoveryActivities } from './recovery.js';
 import { managedCoverage } from './activity-coverage.js';

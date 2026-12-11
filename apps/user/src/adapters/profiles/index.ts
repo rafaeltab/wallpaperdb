@@ -1,54 +1,48 @@
 import { context, trace } from '@opentelemetry/api';
-import {
-  PROFILE_CREATED_SUBJECT,
-  ProfileCreatedEventSchema,
-  type ProfileCreatedEvent,
-  PROFILE_UPDATED_SUBJECT,
-  ProfileUpdatedEventSchema,
-  type ProfileUpdatedEvent,
-} from '@wallpaperdb/events';
+import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
-import { ulid } from 'ulid';
+import {
+  describeOwnerProfile,
+  type OwnerProfile,
+  type Profile,
+  type ProfileDecision,
+  type ProfileMutation,
+  type ProfileOutcome,
+  type ProfilePolicy,
+  type ProfileQuery,
+  type ProfileSnapshot,
+  ProfileStore,
+  ProfileUnavailable,
+  reject,
+  versionConflict,
+} from '../../capabilities/profile/index.js';
 import {
   handleClaims,
-  outboxEvents,
-  profiles,
   profilePictureAssets,
   profilePictureImports,
+  profiles,
   wallpaperOwnership,
 } from '../../db/schema.js';
 import {
-  ProfileStore,
-  ProfileUnavailable,
-  describeOwnerProfile,
-  reject,
-  versionConflict,
-  type Profile,
-  type OwnerProfile,
-  type ProfilePolicy,
-  type ProfileOutcome,
-  type ProfileMutation,
-  type ProfileDecision,
-  type ProfileQuery,
-  type ProfileSnapshot,
-} from '../../capabilities/profile/index.js';
-import { Database, databaseDiagnostic } from '../database/index.js';
-import {
+  activeProfileAliases,
+  appendProfileEvent,
+  Database,
+  type DatabaseTransaction,
+  databaseDiagnostic,
   fencePendingAttachment,
   isPendingAttachment,
+  type ProfileEventTraceMetadata,
+  ProfileInvariant,
   selectedAttachment,
-} from '../picture-attachments/transaction.js';
-import { recentHistoricalHandles, type ProfileReader } from './history.js';
+} from '../database/index.js';
+import { type ProfileReader, recentHistoricalHandles } from './history.js';
 
 type Db = Parameters<Parameters<Database['run']>[0]>[0];
 class DecisionDefect {
   constructor(readonly cause: unknown) {}
 }
-class ProfileInvariant extends Error {}
 
-type TraceMetadata = { traceParent: string | null; traceState: string | null };
-type Transaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 const retentionMs = (policy: ProfilePolicy) => policy.profileEvidenceRetentionDays * 86400000;
 const profileClaimConstraints = new Set([
   'profiles_pkey',
@@ -72,18 +66,6 @@ function uniqueViolation(error: unknown): boolean {
   }
   return false;
 }
-async function aliases(reader: ProfileReader, profileId: string): Promise<OwnerProfile['aliases']> {
-  const claims = await reader.query.handleClaims.findMany({
-    where: and(eq(handleClaims.profileId, profileId), eq(handleClaims.kind, 'alias')),
-    columns: { handle: true, claimGeneration: true, createdAt: true, expiresAt: true },
-    orderBy: [handleClaims.createdAt, handleClaims.handle],
-  });
-  return claims.map((claim) => ({
-    ...claim,
-    createdAt: claim.createdAt.toISOString(),
-    expiresAt: claim.expiresAt?.toISOString() ?? null,
-  }));
-}
 async function ownerProfile(
   reader: ProfileReader,
   profile: Profile,
@@ -94,7 +76,7 @@ async function ownerProfile(
     where: eq(profilePictureImports.profileId, profile.id),
     columns: { status: true },
   });
-  const activeAliases = await aliases(reader, profile.id);
+  const activeAliases = await activeProfileAliases(reader, profile.id);
   const history = await recentHistoricalHandles(reader, profile.id, now, retentionMs(policy));
   const claims = history.length
     ? await reader.query.handleClaims.findMany({
@@ -114,67 +96,21 @@ async function ownerProfile(
     policy
   );
 }
-export async function appendProfileEvent(
-  tx: Transaction,
-  profile: Profile,
-  change: ProfileUpdatedEvent['change'] | { type: 'created' },
-  now: Date,
-  metadata: TraceMetadata
-) {
-  const claim = await tx.query.handleClaims.findFirst({
-    where: and(
-      eq(handleClaims.handle, profile.handle),
-      eq(handleClaims.profileId, profile.id),
-      eq(handleClaims.kind, 'profile')
-    ),
-  });
-  if (!claim) throw new ProfileInvariant('Current Profile Handle claim is missing');
-  const snapshot = {
-    id: profile.id,
-    displayName: profile.displayName,
-    handle: profile.handle,
-    claimGeneration: claim.claimGeneration,
-    aliases: await aliases(tx, profile.id),
-    biographyMarkdown: profile.biographyMarkdown,
-    pictureAssetId: profile.pictureAssetId,
-    version: profile.version,
-    createdAt: profile.createdAt.toISOString(),
-    updatedAt: profile.updatedAt.toISOString(),
-  };
-  const occurrence = { eventId: `evt_${ulid()}`, timestamp: now.toISOString(), profile: snapshot };
-  const event: ProfileCreatedEvent | ProfileUpdatedEvent =
-    change.type === 'created'
-      ? ProfileCreatedEventSchema.parse({
-          ...occurrence,
-          eventType: PROFILE_CREATED_SUBJECT,
-          change,
-        })
-      : ProfileUpdatedEventSchema.parse({
-          ...occurrence,
-          eventType: PROFILE_UPDATED_SUBJECT,
-          change,
-        });
-  await tx.insert(outboxEvents).values({
-    id: event.eventId,
-    subject: event.eventType,
-    aggregateId: profile.id,
-    payload: event,
-    createdAt: now,
-    ...metadata,
-  });
-}
 
 export const profileStoreLayer = (policy: ProfilePolicy) =>
   Layer.effect(
     ProfileStore,
     Effect.gen(function* () {
       const database = yield* Database;
-      const operation = <A>(name: string, use: (db: Db, metadata: TraceMetadata) => Promise<A>) =>
+      const operation = <A>(
+        name: string,
+        use: (db: Db, metadata: ProfileEventTraceMetadata) => Promise<A>
+      ) =>
         Effect.gen(function* () {
           const metadata = yield* Effect.currentSpan.pipe(
             Effect.match({
-              onFailure: (): TraceMetadata => ({ traceParent: null, traceState: null }),
-              onSuccess: (span): TraceMetadata => ({
+              onFailure: (): ProfileEventTraceMetadata => ({ traceParent: null, traceState: null }),
+              onSuccess: (span): ProfileEventTraceMetadata => ({
                 traceParent: `00-${span.traceId}-${span.spanId}-${span.sampled ? '01' : '00'}`,
                 traceState: trace.getSpanContext(context.active())?.traceState?.serialize() ?? null,
               }),
@@ -330,7 +266,7 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
   );
 
 async function loadMutationSnapshot(
-  tx: Transaction,
+  tx: DatabaseTransaction,
   current: Profile,
   query: ProfileQuery,
   policy: ProfilePolicy
@@ -415,7 +351,7 @@ function detailsChange(
 }
 
 async function applyPictureMutation(
-  tx: Transaction,
+  tx: DatabaseTransaction,
   current: Profile,
   mutation: Extract<ProfileMutation, { type: 'picture' }>,
   now: Date,
@@ -474,7 +410,7 @@ async function applyPictureMutation(
 }
 
 async function applyMutation(
-  tx: Transaction,
+  tx: DatabaseTransaction,
   current: Profile,
   mutation: ProfileMutation,
   now: Date,

@@ -1,4 +1,11 @@
 {
   "capabilitiesPackage": "@wallpaperdb/factory-capabilities",
+  "adapterPackages": [
+    "@wallpaperdb/factory-adapter-git",
+    "@wallpaperdb/factory-adapter-github",
+    "@wallpaperdb/factory-adapter-store",
+    "@wallpaperdb/factory-adapter-t3"
+  ],
+  "sharedAdapterPackages": ["@wallpaperdb/factory-platform"],
   "publicModules": ["http", "composition"]
 }

@@ -6,7 +6,7 @@ import type {
   PullRequest,
   Readiness,
   ReviewSummary,
-} from './model.js';
+} from './contract/model.js';
 import { entity, pullId, unknown } from './values.js';
 import * as messages from './messages.js';
 type ItemFact = ReturnType<ProjectionContext['itemFact']>;

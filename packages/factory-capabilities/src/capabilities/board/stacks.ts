@@ -1,4 +1,4 @@
-import type { SourceId, Tables } from './model.js';
+import type { SourceId, Tables } from './contract/model.js';
 import { entity, known, pullId } from './values.js';
 import * as messages from './messages.js';
 export function stacks(
@@ -8,7 +8,7 @@ export function stacks(
 ) {
   const relationships = { ...tables.relationships },
     result: Tables['stacks'] = {};
-  const diagnostics: import('./model.js').Reason[] = [];
+  const diagnostics: import('./contract/model.js').Reason[] = [];
   if (!observedAt) return { relationships, stacks: result, diagnostics };
   const next = new Map<number, number[]>(),
     previous = new Map<number, number[]>();

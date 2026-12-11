@@ -7,7 +7,7 @@ import type {
   PublishedActionResult,
   PullInput,
   RebaseAction,
-} from './action-contract.js';
+} from './contract/actions.js';
 import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';

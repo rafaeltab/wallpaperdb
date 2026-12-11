@@ -395,9 +395,6 @@
             "cache": false
         },
         "//#lint": {
-            "dependsOn": [
-                "//#lint:markdown"
-            ],
             "inputs": [
                 "test/**",
                 "vitest*.config*",

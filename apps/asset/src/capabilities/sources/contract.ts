@@ -112,6 +112,8 @@ export interface RenditionProcessingFacts {
  * the delivery revision, selected Source and actual bytes; HEAD omits values requiring generation. */
 export interface Rendition {
   readonly sourceId: string;
+  /** The stored Materialized rendition delivered or processed, absent for Source bytes. */
+  readonly materializedId?: string;
   readonly validator?: string;
   readonly mimeType: string;
   readonly extension: string;
@@ -194,6 +196,8 @@ export interface RenditionProcessingJob {
   readonly assetId: string;
   readonly sourceId: string;
   readonly sourceFacts: SourceFacts;
+  /** A stored Materialized input of the Source, decoded instead of the Source bytes. */
+  readonly input?: MaterializedRendition;
   readonly path: QualifiedPathKind;
   readonly format: RenditionFormat;
   readonly mimeType: string;
@@ -260,6 +264,18 @@ export interface Candidate extends CandidateIntent {
   reason?: string;
   sourceSetRevision?: string;
 }
+/** A stored Generated rendition of one Source. It is recorded only after its bytes are durable,
+ * with the actual facts of those bytes and the encoding profile that produced them. */
+export interface MaterializedRendition {
+  /** Immutable identity: 64 lowercase hexadecimal characters. */
+  readonly materializedId: string;
+  readonly sourceId: string;
+  /** Digest of the Source bytes it was generated from. */
+  readonly sourceDigest: string;
+  readonly profileRevision: string;
+  readonly facts: RenditionProcessingFacts;
+}
+export type MaterializedRecordOutcome = 'recorded' | 'replayed' | 'conflict' | 'unavailable';
 export interface AcceptedSource {
   readonly sourceId: string;
   readonly facts: SourceFacts;
@@ -281,6 +297,8 @@ export interface SourceState {
   nonterminalCandidateCount: number;
   /** Read-only supplementary inspection snapshot hydrated when `includeInspections` is set. */
   inspections?: Readonly<Record<string, SourceInspection>>;
+  /** Read-only stored inputs of active Sources, hydrated when `includeMaterialized` is set. */
+  materialized?: readonly MaterializedRendition[];
 }
 export interface SourceConfirmation {
   readonly context: CommandContext;
@@ -345,6 +363,7 @@ export interface SourceStorePort {
       readonly pendingLimit?: number;
       readonly cursor?: string;
       readonly includeInspections?: boolean;
+      readonly includeMaterialized?: boolean;
     }
   ) => Effect.Effect<A, SourceFailure>;
   readonly releaseRead: (readId: string) => Effect.Effect<void, SourceFailure>;
@@ -382,6 +401,45 @@ export interface SourceBytesPort {
 }
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
   'asset/sources/Bytes'
+) {}
+/** Records Materialized renditions whose bytes are already durable. Insertion happens only if
+ * the identity is absent and its Source is a current active member with the same digest; an
+ * identical record replays and a different record under the same identity conflicts without
+ * overwriting it. */
+export interface MaterializedRecordsPort {
+  readonly record: (
+    assetId: string,
+    rendition: MaterializedRendition
+  ) => Effect.Effect<MaterializedRecordOutcome, SourceFailure>;
+}
+export class MaterializedRecords extends Context.Service<
+  MaterializedRecords,
+  MaterializedRecordsPort
+>()('asset/sources/MaterializedRecords') {}
+/** Conditional immutable Materialized bytes. Read stages the object in bounded transient
+ * storage and fails unless its length and digest equal the expected facts. */
+export interface MaterializedBytesPort {
+  readonly put: (
+    assetId: string,
+    materializedId: string,
+    bytes: Uint8Array,
+    digest: string
+  ) => Effect.Effect<void, SourceFailure>;
+  readonly read: (
+    assetId: string,
+    materialized: MaterializedRendition,
+    lifetimeMs?: number
+  ) => Effect.Effect<
+    {
+      readonly bytes: AsyncIterable<Uint8Array>;
+      readonly close: () => Effect.Effect<void>;
+      readonly closed: Effect.Effect<void>;
+    },
+    SourceFailure
+  >;
+}
+export class MaterializedBytes extends Context.Service<MaterializedBytes, MaterializedBytesPort>()(
+  'asset/sources/MaterializedBytes'
 ) {}
 export interface MandatoryInspectionPort {
   readonly inspect: (

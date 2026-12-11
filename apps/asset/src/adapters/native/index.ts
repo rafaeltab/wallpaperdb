@@ -33,3 +33,4 @@ export {
   type Padding16,
 } from './padding.js';
 export { createWebpAnimationWriter, type WebpAnimationWriter } from './webp-animation.js';
+export { encodeSdrHq1 } from './materialization-profile.js';

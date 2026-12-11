@@ -1,5 +1,9 @@
 import { sourceBytesContract } from './contracts/source-bytes.js';
+import { materializedBytesContract } from './contracts/materialized-bytes.js';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import {
   createDefaultTesterBuilder,
@@ -14,7 +18,11 @@ import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { sourceStorageLayer } from '../src/adapters/sources/index.js';
 import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
-import { SourceBytes, MandatoryInspection } from '../src/capabilities/sources/index.js';
+import {
+  MaterializedBytes,
+  SourceBytes,
+  MandatoryInspection,
+} from '../src/capabilities/sources/index.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
 import { pictureAnimation } from './fixtures/animation.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -885,6 +893,29 @@ sourceBytesContract(drivenAdapterIntegrationTests, async () => {
     })
   );
   return { port: await runtime.runPromise(SourceBytes), close: () => runtime.dispose() };
+});
+materializedBytesContract(drivenAdapterIntegrationTests, async () => {
+  const s3 = tester.getS3();
+  const stagingDir = await mkdtemp(join(tmpdir(), 'materialized-staging-'));
+  const runtime = ManagedRuntime.make(
+    limitedSourceStorage({
+      endpoint: s3.endpoints.fromHost,
+      region: 'us-east-1',
+      accessKeyId: s3.options.accessKey,
+      secretAccessKey: s3.options.secretKey,
+      bucket: 'source-private',
+      stagingDir,
+    })
+  );
+  return {
+    port: await runtime.runPromise(MaterializedBytes),
+    close: async () => {
+      await runtime.dispose();
+      // Verified staging leaves nothing behind after reads, failures or shutdown.
+      expect(await readdir(stagingDir)).toEqual([]);
+      await rm(stagingDir, { recursive: true, force: true });
+    },
+  };
 });
 
 it(

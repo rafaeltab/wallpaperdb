@@ -8,10 +8,13 @@ import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../commands/index.js';
 import { sourceInspectionOfRow } from '../inspection/index.js';
 import {
+  MaterializedRecords,
   SourceStore,
   SourceAcceptanceOutbox,
   SourceFailure,
   sourceCandidatePageSize,
+  type MaterializedRecordsPort,
+  type MaterializedRendition,
   type SourceState,
   type SourceStorePort,
   type SourcePublication,
@@ -27,6 +30,7 @@ import {
   sourceCleanup,
   sourceReads,
   sourceInspections,
+  materializedRenditions,
 } from '../../db/schema.js';
 interface Options {
   readonly databaseUrl: string;
@@ -169,6 +173,42 @@ async function loadInspections(tx: SourceTransaction, initial: SourceState) {
   );
 }
 
+const materializedOfRow = (
+  row: typeof materializedRenditions.$inferSelect
+): MaterializedRendition => ({
+  materializedId: row.id,
+  sourceId: row.sourceId,
+  sourceDigest: row.sourceDigest,
+  profileRevision: row.profileRevision,
+  facts: row.facts,
+});
+
+const activeSource = (state: SourceState, sourceId: string, digest: string) =>
+  state.sources.some((source) => source.sourceId === sourceId && source.facts.digest === digest);
+
+/** Only stored renditions of current active Sources with their recorded digest are usable. */
+async function loadMaterialized(tx: SourceTransaction, initial: SourceState) {
+  const rows =
+    initial.sources.length === 0
+      ? []
+      : await tx
+          .select()
+          .from(materializedRenditions)
+          .where(
+            and(
+              eq(materializedRenditions.assetId, initial.asset.id),
+              inArray(
+                materializedRenditions.sourceId,
+                initial.sources.map((source) => source.sourceId)
+              )
+            )
+          )
+          .orderBy(asc(materializedRenditions.id));
+  initial.materialized = rows
+    .map(materializedOfRow)
+    .filter((item) => activeSource(initial, item.sourceId, item.sourceDigest));
+}
+
 async function loadLockedSourceState(
   tx: SourceTransaction,
   assetId: string,
@@ -213,6 +253,7 @@ async function loadLockedSourceState(
   if (initial) {
     await loadCandidateWindow(tx, initial, assetId, selection);
     if (selection?.includeInspections) await loadInspections(tx, initial);
+    if (selection?.includeMaterialized) await loadMaterialized(tx, initial);
   }
   return { asset, initial };
 }
@@ -550,6 +591,7 @@ export function sourcePostgresLayer(options: Options) {
                 const {
                   candidatePage: _page,
                   inspections: _inspections,
+                  materialized: _materialized,
                   ...aggregate
                 } = changed.state;
                 const state = { ...aggregate, candidates: [] };
@@ -718,7 +760,41 @@ export function sourcePostgresLayer(options: Options) {
             return recovered === 'recovered';
           }),
       };
-      return Context.make(SourceStore, store).pipe(Context.add(SourceAcceptanceOutbox, outbox));
+      const records: MaterializedRecordsPort = {
+        record: (assetId, rendition) =>
+          run('record-materialized', (db) =>
+            db.transaction(async (tx) => {
+              const { initial } = await loadLockedSourceState(tx, assetId, null, undefined);
+              if (!initial || !activeSource(initial, rendition.sourceId, rendition.sourceDigest))
+                return 'unavailable' as const;
+              const inserted = await tx
+                .insert(materializedRenditions)
+                .values({
+                  id: rendition.materializedId,
+                  assetId,
+                  sourceId: rendition.sourceId,
+                  sourceDigest: rendition.sourceDigest,
+                  profileRevision: rendition.profileRevision,
+                  facts: rendition.facts,
+                })
+                .onConflictDoNothing()
+                .returning({ id: materializedRenditions.id });
+              if (inserted.length === 1) return 'recorded' as const;
+              const [prior] = await tx
+                .select()
+                .from(materializedRenditions)
+                .where(eq(materializedRenditions.id, rendition.materializedId));
+              return prior?.assetId === assetId &&
+                isDeepStrictEqual(materializedOfRow(prior), rendition)
+                ? ('replayed' as const)
+                : ('conflict' as const);
+            })
+          ),
+      };
+      return Context.make(SourceStore, store).pipe(
+        Context.add(SourceAcceptanceOutbox, outbox),
+        Context.add(MaterializedRecords, records)
+      );
     })
   );
 }

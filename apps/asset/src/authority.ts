@@ -4,7 +4,9 @@ import { AssetIdentifierSchema, OwnerValueSchema } from '@wallpaperdb/events/sch
 import { z } from 'zod';
 import {
   initialRenditionLimits,
+  initialReuseQualityGate,
   resolveRenditionLimits,
+  resolveReuseQualityGate,
   resolveSourceOperations,
 } from './capabilities/sources/index.js';
 import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
@@ -132,6 +134,17 @@ const schema = z
       .strict()
       .default(initialRenditionLimits)
       .transform(resolveRenditionLimits),
+    renditionReuse: z
+      .object({
+        // Strict default gate for stored-input processing evidence (scripts/measure-reuse.ts).
+        lossyMaxPsnrLossDb: z.number().min(0).max(10).optional(),
+        lossyMaxP999IncreaseLevels: z.number().int().min(0).max(255).optional(),
+        losslessMinPsnrDb: z.number().min(20).max(100).optional(),
+        losslessMaxP999Levels: z.number().int().min(0).max(255).optional(),
+      })
+      .strict()
+      .default(initialReuseQualityGate)
+      .transform(resolveReuseQualityGate),
     delivery: z
       .object({
         maxAttempts: z.number().int().min(1).max(100),

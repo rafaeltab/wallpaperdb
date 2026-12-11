@@ -4,6 +4,7 @@ import {
   Sources,
   SourceStore,
   SourceBytes,
+  MaterializedBytes,
   MandatoryInspection,
   RenditionProcessor,
   SourceFailure,
@@ -12,22 +13,25 @@ import {
   type CandidateIntent,
   type Rendition,
   type RenditionOutcome,
-  type RenditionProcessingFacts,
   type SourceOutcome,
   type SourceChangeOutcome,
   type SourceState,
   type SourceFacts,
   type SourcesPort,
   type SourceStorePort,
+  type MaterializedRendition,
+  type RenditionRead,
+  type RenditionRequest,
 } from './contract.js';
 import {
   resolveRenditionLimits,
+  resolveReuseQualityGate,
   resolveSourceOperations,
+  type ReuseQualityGate,
   type RenditionLimits,
   type SourcePolicy,
 } from './policy.js';
-import { alphaPreserved, animated, sameDepth } from './proportional-geometry.js';
-import { timelinePreserved } from './rendition-motion.js';
+import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {
   decideRendition,
   type ProcessingPlan,
@@ -247,83 +251,38 @@ function candidateAdmissionRejection(
 }
 
 function protectedSourceFor(decision: RenditionDecision): string | undefined {
-  if (decision.kind === 'exact') return decision.rendition.sourceId;
+  if (decision.kind === 'exact' || decision.kind === 'stored') return decision.rendition.sourceId;
   return decision.kind === 'process' ? decision.plan.sourceId : undefined;
 }
-function processingGeometryMatches(
-  facts: RenditionProcessingFacts,
-  plan: ProcessingPlan,
-  maxOutputBytes: number
-) {
-  return (
-    facts.width === plan.width &&
-    facts.height === plan.height &&
-    facts.format === plan.format &&
-    facts.mimeType === plan.mimeType &&
-    facts.orientation === 1 &&
-    facts.byteLength <= maxOutputBytes
-  );
+/** A stored rendition whose bytes or processing failed; delivery continues without it. */
+interface UnsuitableStored {
+  readonly kind: 'unsuitable-stored';
+  readonly materializedId: string;
 }
-/** Cropping or taking the first frame of an animation keeps only part of the Source pixels. */
-const partialPixels = (plan: ProcessingPlan) =>
-  plan.framing === 'cover' || (plan.motion === 'static' && animated(plan.sourceFacts));
-function processingAlphaMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
-  if (facts.alpha === null) return false;
-  // Thresholding or partial pixels may leave no transparent pixel, never fractional GIF alpha.
-  if (plan.alphaOperation.kind === 'threshold' && facts.alpha === 'fractional') return false;
-  if (plan.alphaOperation.kind === 'threshold' || partialPixels(plan))
-    return plan.alpha !== 'opaque' || facts.alpha === 'opaque';
-  return alphaPreserved(facts.alpha, plan.alpha);
-}
-function processingMotionMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
-  if (facts.motion !== plan.motion) return false;
-  if (plan.motion === 'static') return facts.animation === undefined;
-  const source = plan.sourceFacts.animation;
-  return !!source && !!facts.animation && timelinePreserved(source, facts.animation);
-}
-function processingColorMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
-  return (
-    processingMotionMatches(facts, plan) &&
-    facts.range === plan.range &&
-    facts.gamut === plan.gamut &&
-    facts.depth !== null &&
-    sameDepth(facts.depth, plan.depth) &&
-    processingAlphaMatches(facts, plan)
-  );
-}
-function processingFactsMatch(
-  facts: RenditionProcessingFacts,
-  plan: ProcessingPlan,
-  maxOutputBytes: number
-) {
-  return (
-    processingGeometryMatches(facts, plan, maxOutputBytes) && processingColorMatches(facts, plan)
-  );
-}
-/** Encoders merge identical consecutive frames, so frames that are or become identical encode
- * as one still and leave no animation timeline to deliver. */
-const animationCollapsed = (
-  facts: RenditionProcessingFacts,
-  plan: ProcessingPlan,
-  maxOutputBytes: number
-) =>
-  plan.motion === 'animated' &&
-  facts.motion === 'static' &&
-  processingFactsMatch(facts, { ...plan, motion: 'static' }, maxOutputBytes);
-
+const unsuitableStored = (materializedId: string) =>
+  Effect.fnUntraced(function* (error: SourceFailure) {
+    yield* Effect.logWarning('Stored rendition unsuitable; trying another input', {
+      materializedId,
+      operation: error.operation,
+    });
+    return { kind: 'unsuitable-stored', materializedId } satisfies UnsuitableStored;
+  });
 export function sourcesLayer(configuration: {
   readonly revision: string;
   readonly types: Readonly<Record<string, SourcePolicy>>;
   readonly readLifetimeMs?: number;
   readonly renditionLimits?: Partial<RenditionLimits>;
+  readonly reuseQualityGate?: Partial<ReuseQualityGate>;
 }) {
   const operations = resolveSourceOperations(configuration);
   const renditionLimits = resolveRenditionLimits(configuration.renditionLimits);
+  const reuseGate = resolveReuseQualityGate(configuration.reuseQualityGate);
   return Layer.effect(
     Sources,
     Effect.gen(function* () {
       const store = yield* SourceStore;
       const storage = yield* SourceBytes;
+      const materializedBytes = yield* MaterializedBytes;
       const inspection = yield* MandatoryInspection;
       const processor = yield* RenditionProcessor;
       const scope = yield* Effect.scope;
@@ -409,6 +368,7 @@ export function sourcesLayer(configuration: {
                 assetId,
                 sourceId: plan.sourceId,
                 sourceFacts: plan.sourceFacts,
+                ...(plan.input ? { input: plan.input } : {}),
                 path: plan.path,
                 format: plan.format,
                 mimeType: plan.mimeType,
@@ -445,11 +405,13 @@ export function sourcesLayer(configuration: {
             const validator = [
               plan.deliveryRevision,
               plan.sourceId,
+              ...(plan.input ? [plan.input.materializedId] : []),
               `${processed.facts.width}x${processed.facts.height}`,
               processed.facts.digest,
             ].join('.');
             const rendition: Rendition = {
               sourceId: plan.sourceId,
+              ...(plan.input ? { materializedId: plan.input.materializedId } : {}),
               validator,
               mimeType: processed.facts.mimeType,
               extension: processed.facts.format,
@@ -543,6 +505,82 @@ export function sourcesLayer(configuration: {
             );
           }
         );
+      });
+      /** Serves verified stored bytes under the provenance Source's read protection. */
+      const deliverStored = Effect.fnUntraced(function* (
+        readId: string,
+        assetId: string,
+        decision: Extract<RenditionDecision, { readonly kind: 'stored' }>,
+        bytes: boolean,
+        startedAt: number
+      ): Effect.fn.Return<RenditionOutcome | UnsuitableStored, SourceFailure> {
+        const { rendition, materialized } = decision;
+        if (!bytes) return { kind: 'rendition', rendition };
+        const release = releaseRead(readId);
+        const remainingMs = lifetimeMs - ((yield* Clock.currentTimeMillis) - startedAt);
+        if (remainingMs <= 0) {
+          yield* release;
+          return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+        }
+        const opened = yield* materializedBytes.read(assetId, materialized, remainingMs).pipe(
+          Effect.onError(() => release),
+          Effect.map((body) => ({ body })),
+          Effect.catch(unsuitableStored(materialized.materializedId))
+        );
+        if (!('body' in opened)) return opened;
+        yield* opened.body.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
+        return {
+          kind: 'rendition',
+          rendition,
+          body: {
+            bytes: opened.body.bytes,
+            close: () => opened.body.close().pipe(Effect.ensuring(release)),
+          },
+        };
+      });
+      const deliverOnce = Effect.fnUntraced(function* (
+        assetId: string,
+        request: RenditionRequest,
+        read: RenditionRead,
+        excluded: ReadonlySet<string>
+      ): Effect.fn.Return<RenditionOutcome | UnsuitableStored, SourceFailure> {
+        const readId = crypto.randomUUID();
+        const startedAt = yield* Clock.currentTimeMillis;
+        const decision = yield* store.transact(
+          assetId,
+          null,
+          (state) => {
+            const decision = decideRendition(
+              state,
+              request,
+              read.knownValidators,
+              renditionLimits,
+              startedAt,
+              processor.qualification,
+              { gate: reuseGate, excluded }
+            );
+            const protectedSourceId = read.bytes ? protectedSourceFor(decision) : undefined;
+            // Public delivery only reads; a null state keeps it off the persistence path.
+            return {
+              state: null,
+              result: decision,
+              ...(protectedSourceId
+                ? { readProtection: protection(readId, protectedSourceId, startedAt) }
+                : {}),
+            };
+          },
+          { includeInspections: true, includeMaterialized: true }
+        );
+        if (decision.kind === 'exact')
+          return yield* deliverExact(readId, assetId, decision.rendition, read.bytes, startedAt);
+        if (decision.kind === 'stored')
+          return yield* deliverStored(readId, assetId, decision, read.bytes, startedAt);
+        if (decision.kind !== 'process') return decision;
+        const processed = deliverProcessed(readId, assetId, decision.plan, read, startedAt);
+        const stored: MaterializedRendition | undefined = decision.plan.input;
+        return yield* stored
+          ? processed.pipe(Effect.catch(unsuitableStored(stored.materializedId)))
+          : processed;
       });
       return Sources.of({
         selectDefault: (owner, assetId, sourceId, revision) =>
@@ -875,37 +913,12 @@ export function sourcesLayer(configuration: {
           return body ? { kind: 'original' as const, facts, ...body } : unavailable;
         }),
         deliver: Effect.fn('asset.sources.deliver')(function* (assetId, request, read) {
-          const readId = crypto.randomUUID();
-          const startedAt = yield* Clock.currentTimeMillis;
-          const decision = yield* store.transact(
-            assetId,
-            null,
-            (state) => {
-              const decision = decideRendition(
-                state,
-                request,
-                read.knownValidators,
-                renditionLimits,
-                startedAt,
-                processor.qualification
-              );
-              const protectedSourceId = read.bytes ? protectedSourceFor(decision) : undefined;
-              // Public delivery only reads; a null state keeps it off the persistence path.
-              return {
-                state: null,
-                result: decision,
-                ...(protectedSourceId
-                  ? { readProtection: protection(readId, protectedSourceId, startedAt) }
-                  : {}),
-              };
-            },
-            { includeInspections: true }
-          );
-          if (decision.kind === 'exact')
-            return yield* deliverExact(readId, assetId, decision.rendition, read.bytes, startedAt);
-          if (decision.kind === 'process')
-            return yield* deliverProcessed(readId, assetId, decision.plan, read, startedAt);
-          return decision;
+          const excluded = new Set<string>();
+          for (;;) {
+            const outcome = yield* deliverOnce(assetId, request, read, excluded);
+            if (outcome.kind !== 'unsuitable-stored') return outcome;
+            excluded.add(outcome.materializedId);
+          }
         }),
       });
     })

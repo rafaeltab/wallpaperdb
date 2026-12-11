@@ -349,6 +349,13 @@ const withinEvidenceScope = (facts: {
   facts.depth !== null &&
   sameDepth(facts.depth, eightBit);
 
+/** Stored facts describe only their output pixels, not the alpha operation or frame that made
+ * them, so only a plan whose output facts determine its pixels can be reused: one that keeps
+ * Source alpha and does not take a still from an animation. */
+export const reusablePlan = (plan: ProcessingPlan) =>
+  plan.alphaOperation.kind === 'keep' &&
+  !(plan.motion === 'static' && plan.sourceFacts.animation !== undefined);
+
 /** A stored input is the complete upright frame of its Source, scaled proportionally. */
 function fullSourceFrame(stored: MaterializedRendition, source: SourceFacts) {
   const geometry = resolveMaterializationGeometry(

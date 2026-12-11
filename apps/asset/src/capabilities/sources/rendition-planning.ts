@@ -20,10 +20,10 @@ import type {
   SourceState,
   SupplementaryFacts,
 } from './contract.js';
-import { initialReuseQualityGate, type RenditionLimits, type ReuseQualityGate } from './policy.js';
+import type { RenditionLimits, ReuseQualityGate } from './policy.js';
 import { processingFactsMatch } from './processing-facts.js';
 import type { ProcessingPlan } from './processing-plan.js';
-import { materializationProfiles, storedInputPlan } from './rendition-reuse.js';
+import { materializationProfiles, reusablePlan, storedInputPlan } from './rendition-reuse.js';
 import {
   alphaFormats,
   alphaPreserved,
@@ -45,7 +45,6 @@ import {
   type Format,
 } from './proportional-geometry.js';
 import { animationWithinLimits, motionOf, requestedMotion } from './rendition-motion.js';
-import { defaultRenditionQualification } from './rendition-qualification.js';
 
 export type { ProcessingPlan } from './processing-plan.js';
 
@@ -462,7 +461,8 @@ interface RankedBase {
   readonly area: number;
   readonly processingCost: number;
   readonly isDefault: boolean;
-  readonly materializedId: string;
+  /** The stored rendition delivered or processed, absent for the Source bytes themselves. */
+  readonly materializedId?: string;
 }
 
 type RankedCandidate =
@@ -549,7 +549,6 @@ function buildProcessCandidate(
     exactRank: 2,
     processingCost: countTransformSteps(src, target, qualified),
     isDefault: source.sourceId === ctx.reference.sourceId,
-    materializedId: '',
   };
 }
 
@@ -570,6 +569,7 @@ function storedCandidates(
   direct: Extract<RankedCandidate, { readonly kind: 'process' }>,
   ctx: PlanningContext
 ): RankedCandidate[] {
+  if (!reusablePlan(direct.plan)) return [];
   return (ctx.state.materialized ?? []).flatMap((stored): RankedCandidate[] => {
     if (!usableStored(stored, direct.source, ctx)) return [];
     const base = {
@@ -617,7 +617,6 @@ function evaluateCandidate(
       exactRank: 0,
       processingCost: 0,
       isDefault: source.sourceId === ctx.reference.sourceId,
-      materializedId: '',
     };
   }
   return buildProcessCandidate(source, geometry, ctx);
@@ -630,7 +629,7 @@ function compareTie(a: RankedCandidate, b: RankedCandidate) {
   if (defaultDiff !== 0) return defaultDiff;
   return (
     compareIdentity(a.source.sourceId, b.source.sourceId) ||
-    compareIdentity(a.materializedId, b.materializedId)
+    compareIdentity(a.materializedId ?? '', b.materializedId ?? '')
   );
 }
 
@@ -1059,9 +1058,13 @@ function exactDecision(
     extension,
     byteLength: source.facts.byteLength,
   };
-  const known = knownValidators === 'any' || knownValidators?.includes(validator);
-  return { kind: known ? 'not-modified' : 'exact', rendition };
+  return { kind: validatorKnown(knownValidators, validator) ? 'not-modified' : 'exact', rendition };
 }
+
+export const validatorKnown = (
+  known: RenditionRead['knownValidators'],
+  validator: string | undefined
+) => known === 'any' || (validator !== undefined && known?.includes(validator) === true);
 
 /** Stored validators name the immutable stored rendition as well as its bytes. Like generated
  * output, the validator holds only once delivery has verified the stored bytes. */
@@ -1099,8 +1102,8 @@ export function decideRendition(
   knownValidators: RenditionRead['knownValidators'],
   limits: RenditionLimits,
   now: number,
-  qualification: RenditionQualification = defaultRenditionQualification,
-  reuse: RenditionReuse = { gate: initialReuseQualityGate, excluded: new Set() }
+  qualification: RenditionQualification,
+  reuse: RenditionReuse
 ): RenditionDecision {
   const reference = state?.sources.find((source) => source.sourceId === state.defaultSourceId);
   if (!state || !reference) return { kind: 'unavailable' };

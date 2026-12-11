@@ -34,6 +34,7 @@ import {
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {
   decideRendition,
+  validatorKnown,
   type ProcessingPlan,
   type RenditionDecision,
 } from './rendition-planning.js';
@@ -259,14 +260,15 @@ interface UnsuitableStored {
   readonly kind: 'unsuitable-stored';
   readonly materializedId: string;
 }
-const unsuitableStored = (materializedId: string) =>
-  Effect.fnUntraced(function* (error: SourceFailure) {
-    yield* Effect.logWarning('Stored rendition unsuitable; trying another input', {
-      materializedId,
-      operation: error.operation,
-    });
-    return { kind: 'unsuitable-stored', materializedId } satisfies UnsuitableStored;
-  });
+/** The request's own deadline, read expiry and shutdown are not faults of a stored input. */
+const deliveryBounds: ReadonlySet<unknown> = new Set(['timeout', 'shutting-down', 'read-expired']);
+const unsuitableStored = (materializedId: string) => (error: SourceFailure) =>
+  deliveryBounds.has(error.cause)
+    ? Effect.fail(error)
+    : Effect.logWarning('Stored rendition unsuitable; trying another input', {
+        materializedId,
+        operation: error.operation,
+      }).pipe(Effect.as({ kind: 'unsuitable-stored', materializedId } satisfies UnsuitableStored));
 export function sourcesLayer(configuration: {
   readonly revision: string;
   readonly types: Readonly<Record<string, SourcePolicy>>;
@@ -418,7 +420,7 @@ export function sourcesLayer(configuration: {
               byteLength: processed.facts.byteLength,
               facts: processed.facts,
             };
-            if (read.knownValidators === 'any' || read.knownValidators?.includes(validator)) {
+            if (validatorKnown(read.knownValidators, validator)) {
               yield* processed.close();
               return { kind: 'not-modified', rendition } as const;
             }
@@ -531,38 +533,38 @@ export function sourcesLayer(configuration: {
           yield* release;
           return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
         }
-        const opened = yield* materializedBytes.read(assetId, materialized, remainingMs).pipe(
-          Effect.onError(() => release),
-          Effect.map((body) => ({ body })),
-          Effect.catch(unsuitableStored(materialized.materializedId))
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const opened = yield* restore(
+              materializedBytes.read(assetId, materialized, remainingMs)
+            ).pipe(
+              Effect.onError(() => release),
+              Effect.map((body) => ({ body })),
+              Effect.catch(unsuitableStored(materialized.materializedId))
+            );
+            if (!('body' in opened)) return opened;
+            const close = () => opened.body.close().pipe(Effect.ensuring(release));
+            if (validatorKnown(read.knownValidators, rendition.validator)) {
+              yield* close();
+              return { kind: 'not-modified', rendition } as const;
+            }
+            yield* opened.body.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
+            return {
+              kind: 'rendition',
+              rendition,
+              body: { bytes: opened.body.bytes, close },
+            } as const;
+          })
         );
-        if (!('body' in opened)) return opened;
-        const known =
-          read.knownValidators === 'any' ||
-          (rendition.validator !== undefined &&
-            read.knownValidators?.includes(rendition.validator));
-        if (known) {
-          yield* opened.body.close().pipe(Effect.ensuring(release));
-          return { kind: 'not-modified', rendition };
-        }
-        yield* opened.body.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
-        return {
-          kind: 'rendition',
-          rendition,
-          body: {
-            bytes: opened.body.bytes,
-            close: () => opened.body.close().pipe(Effect.ensuring(release)),
-          },
-        };
       });
       const deliverOnce = Effect.fnUntraced(function* (
         assetId: string,
         request: RenditionRequest,
         read: RenditionRead,
-        excluded: ReadonlySet<string>
+        excluded: ReadonlySet<string>,
+        startedAt: number
       ): Effect.fn.Return<RenditionOutcome | UnsuitableStored, SourceFailure> {
         const readId = crypto.randomUUID();
-        const startedAt = yield* Clock.currentTimeMillis;
         const decision = yield* store.transact(
           assetId,
           null,
@@ -931,8 +933,10 @@ export function sourcesLayer(configuration: {
         }),
         deliver: Effect.fn('asset.sources.deliver')(function* (assetId, request, read) {
           const excluded = new Set<string>();
+          // Fallback attempts share the request's read lifetime.
+          const startedAt = yield* Clock.currentTimeMillis;
           for (;;) {
-            const outcome = yield* deliverOnce(assetId, request, read, excluded);
+            const outcome = yield* deliverOnce(assetId, request, read, excluded, startedAt);
             if (outcome.kind !== 'unsuitable-stored') return outcome;
             excluded.add(outcome.materializedId);
           }

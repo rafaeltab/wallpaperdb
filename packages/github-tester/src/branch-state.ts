@@ -65,6 +65,8 @@ export interface BranchState {
   commit(oid: string): Commit;
   /** A branch name or the id of a commit the repository has; `null` for anything else. */
   resolve(revision: string): StoredCommit | null;
+  /** The commit `resolve` finds. Throws when it finds none. */
+  at(revision: string): StoredCommit;
   stored(oid: string): StoredCommit;
   /** `null` when the two commits share no history. */
   compare(base: StoredCommit, head: StoredCommit): Comparison | null;
@@ -180,6 +182,10 @@ export function createBranchState(
   });
   tips.set(initialBranch, initialTip);
 
+  function resolve(revision: string): StoredCommit | null {
+    return commits.get(tips.get(revision) ?? revision) ?? null;
+  }
+
   const advance = (name: string, oid: string) => {
     tips.set(name, commits.has(oid) ? oid : make(oid, [startOf(name)]));
   };
@@ -246,9 +252,11 @@ export function createBranchState(
       };
     },
     commit,
-    resolve(revision) {
-      const oid = tips.get(revision) ?? revision;
-      return commits.get(oid) ?? null;
+    resolve,
+    at(revision) {
+      const commit = resolve(revision);
+      if (commit) return commit;
+      throw new RangeError(`The simulated repository has no branch or commit ${revision}.`);
     },
     stored,
     compare,

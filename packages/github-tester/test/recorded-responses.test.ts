@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GitHubResult, Repository } from '@wallpaperdb/github-sdk';
+import type { GitHubFailure, GitHubResult, Repository } from '@wallpaperdb/github-sdk';
 import { expect, it } from 'vitest';
 import {
   type Capture,
@@ -11,6 +11,7 @@ import {
   readCaptures,
 } from '../src/capture/index.js';
 import {
+  capturedFailures,
   capturedIssues,
   capturedPullRequests,
   missingCheck,
@@ -167,9 +168,23 @@ function lookups<Node, Key extends string>(
   });
 }
 
+/** Objects of GitHub's REST workflow run object that the SDK leaves out. */
+const unreportedRunFields = [
+  'head_repository',
+  'pull_requests',
+  'referenced_workflows',
+  'repository',
+];
+
+interface WorkflowRunsAnswer {
+  readonly total_count: number;
+  readonly workflow_runs: readonly Record<string, unknown>[];
+}
+
 /**
  * The value the SDK must report for what GitHub answered, so that a field the SDK's schema drops
- * or misreads fails here. An operation the SDK gains needs an entry before the tests compile.
+ * or misreads fails here. For an operation whose capture is of a failure it is that failure. An
+ * operation the SDK gains needs an entry before the tests compile.
  */
 const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) => unknown> = {
   readRepository: ([answer]) => (answer as RepositoryAnswer).data.repository,
@@ -278,6 +293,24 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       isRequired: data[`check${index}`]?.isRequired ?? null,
     }));
   },
+  listWorkflowRuns: (answers) => {
+    const pages = answers as WorkflowRunsAnswer[];
+    return {
+      workflowRuns: pages.flatMap(({ workflow_runs }) =>
+        workflow_runs.map((run) =>
+          Object.fromEntries(
+            Object.entries(run).filter(([field]) => !unreportedRunFields.includes(field))
+          )
+        )
+      ),
+      totalCount: pages[pages.length - 1].total_count,
+    };
+  },
+  readWorkflowRunJobs: ([answer]): GitHubFailure => ({
+    kind: 'not-found',
+    status: 404,
+    message: (answer as { readonly message: string }).message,
+  }),
 };
 
 /**
@@ -351,11 +384,14 @@ it.each(operations)(
       ({ data }) => (data ? [data.rateLimit.cost] : [])
     );
 
+    const reportedValue = reportedValues[operation](answers);
+
     const result = await replayed(operation);
 
     expect(result).toEqual({
-      ok: true,
-      value: reportedValues[operation](answers),
+      ...(operation in capturedFailures
+        ? { ok: false, failure: reportedValue }
+        : { ok: true, value: reportedValue }),
       quota: {
         resource: headers['x-ratelimit-resource'],
         limit: Number(headers['x-ratelimit-limit']),

@@ -103,13 +103,16 @@ export interface Requests {
     schema: Decoder<Value>,
     options: CallOptions
   ): Promise<GitHubResult<Value>>;
-  /** Reads one page of the list at `path`, which must carry no query of its own. */
-  restPage<Entry>(
+  /**
+   * Reads one page of the list at `path`, which may carry a query of its own. The schema decodes
+   * the answer into the entries of the page and whatever else the answer tells about the list.
+   */
+  restPage<Read extends { readonly entries: readonly unknown[] }>(
     path: string,
     page: { readonly number: number; readonly size: number },
-    schema: Decoder<readonly Entry[]>,
+    schema: Decoder<Read>,
     options: CallOptions
-  ): Promise<GitHubResult<Page<Entry, number>>>;
+  ): Promise<GitHubResult<Read & Page<Read['entries'][number], number>>>;
   /**
    * The document must select `rateLimit { cost }` for the result to report its query cost. An error
    * the operation `expects` does not fail the read: the schema reads its outcome from the data.
@@ -131,13 +134,13 @@ export function createRequests(transport: Transport): Requests {
     },
 
     async restPage(path, { number, size }, schema, options) {
-      const request = { method: 'GET', path: `${path}?per_page=${size}&page=${number}` } as const;
-      const exchange = await transport(request, options);
+      const paged = `${path}${path.includes('?') ? '&' : '?'}per_page=${size}&page=${number}`;
+      const exchange = await transport({ method: 'GET', path: paged }, options);
       if (!exchange.answered) return unanswered(exchange);
       const next = announcesNextPage(exchange.headers) ? number + 1 : null;
       return decodeRest(
         exchange,
-        schema.transform((entries) => ({ entries, next }))
+        schema.transform((read) => ({ ...read, next }))
       );
     },
 

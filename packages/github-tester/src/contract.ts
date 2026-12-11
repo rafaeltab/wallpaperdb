@@ -11,6 +11,9 @@ import type {
   PullRequestReview,
   Repository,
   StatusContext,
+  WorkflowJob,
+  WorkflowRun,
+  WorkflowStep,
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
@@ -27,7 +30,9 @@ export type OperationName =
   | 'readIssuesAndPullRequests'
   | 'compareCommits'
   | 'readBranchRef'
-  | 'readCheckRequirements';
+  | 'readCheckRequirements'
+  | 'listWorkflowRuns'
+  | 'readWorkflowRunJobs';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -166,6 +171,10 @@ export interface GitHubSimulation {
    * `null` when the repository has no such pull request.
    */
   requiredChecks(pullRequest: number): ReadonlySet<string> | null;
+  /** Every workflow run, newest first. */
+  workflowRuns(): readonly WorkflowRun[];
+  /** The jobs of a workflow run, in the order the run names them. `null` for a run it lacks. */
+  workflowRunJobs(run: number): readonly WorkflowJob[] | null;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -359,6 +368,31 @@ export interface NewCommitStatus {
   readonly targetUrl?: string | null;
 }
 
+export interface NewWorkflowStep {
+  readonly name: string;
+  /** Defaults to a step that completed. */
+  readonly status?: 'queued' | 'in_progress' | 'completed';
+  /** Defaults to success for a step that completed and to none for any other. */
+  readonly conclusion?: WorkflowStep['conclusion'];
+}
+
+export interface NewWorkflowJob {
+  readonly name: string;
+  /** Defaults to a job that is running. */
+  readonly status?: NewCheck['status'];
+  readonly steps?: readonly NewWorkflowStep[];
+}
+
+export interface NewWorkflowRun {
+  /** The commit the workflow runs for, named by its id or by a branch that points at it. */
+  readonly commit: string;
+  /** Name of the workflow. Defaults to `CI`. */
+  readonly name?: string;
+  /** What started the run. Defaults to a push. */
+  readonly event?: string;
+  readonly jobs?: readonly NewWorkflowJob[];
+}
+
 export interface LabelSettings {
   readonly color?: string;
   readonly description?: string | null;
@@ -422,6 +456,11 @@ export interface GitHubDsl {
    * branch.
    */
   requireCheck(branch: string, name: string): void;
+  /**
+   * Runs a workflow for a commit and returns the run's id. Each job is a check run of its name on
+   * that commit, so `completeCheck` completes the job, and the run is as far as its jobs are.
+   */
+  createWorkflowRun(run: NewWorkflowRun): number;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

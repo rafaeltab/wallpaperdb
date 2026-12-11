@@ -7,7 +7,7 @@ import {
   projectFieldDeclarations,
   projectFieldVariables,
 } from './issue.js';
-import { restIssuesSchema } from './issue-dependencies.js';
+import { restIssuePage } from './issue-dependencies.js';
 import { issueNumber } from './numbers.js';
 import { pageBounds, readPages } from './pagination.js';
 import { fragmentDefinitions } from './related-objects.js';
@@ -91,7 +91,7 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
     async readIssueBlockedBy(number, { pageSize, ...options } = {}) {
       const path = `${repositoryPath}/issues/${issueNumber(number)}/dependencies/blocked_by`;
       const read = await readPages(1, pageBounds(pageSize), (page, size) =>
-        requests.restPage(path, { number: page, size }, restIssuesSchema, options)
+        requests.restPage(path, { number: page, size }, restIssuePage, options)
       );
       return read.ok ? { ...read, value: read.value.entries } : read;
     },

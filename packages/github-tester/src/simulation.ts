@@ -19,6 +19,7 @@ import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
 import { createSharedObjects } from './shared-objects.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
+import { createWorkflowState } from './workflow-state.js';
 
 const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
@@ -34,6 +35,8 @@ const operations = {
   compareCommits: { api: 'rest', resource: 'core', cost: 1 },
   readBranchRef: { api: 'graphql', resource: 'graphql', cost: 1 },
   readCheckRequirements: { api: 'graphql', resource: 'graphql', cost: 1 },
+  listWorkflowRuns: { api: 'rest', resource: 'core', cost: 1 },
+  readWorkflowRunJobs: { api: 'rest', resource: 'core', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -64,6 +67,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   const shared = createSharedObjects(owner, name, now);
   const commits = createCommitViews(owner, name, branches, shared);
   const checks = createCheckState(owner, name, now, { branches, shared });
+  const workflows = createWorkflowState(owner, name, now, { branches, commits, checks });
   let numbers = 0;
   const takeNumber = () => {
     numbers += 1;
@@ -164,6 +168,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
         const pullRequest = pullRequests.read(number);
         return pullRequest && checks.requiredOn(pullRequest.baseRefName);
       },
+      workflowRuns: workflows.list,
+      workflowRunJobs: workflows.jobs,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -194,6 +200,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       completeCheck: (commit, name, completion = {}) => checks.complete(commit, name, completion),
       setCommitStatus: (commit, context, status = {}) => checks.setStatus(commit, context, status),
       requireCheck: checks.require,
+      createWorkflowRun: workflows.create,
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

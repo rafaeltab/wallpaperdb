@@ -8,6 +8,7 @@ import { rateLimitSchema } from './rate-limit.js';
 import { readRepositoryData, readRepositoryDocument } from './repository.js';
 import { createRequests } from './requests.js';
 import { createTransport } from './transport.js';
+import { workflowOperations } from './workflow-operations.js';
 
 export function createGitHub(config: GitHubConfig): GitHub {
   const requests = createRequests(createTransport(config));
@@ -26,5 +27,6 @@ export function createGitHub(config: GitHubConfig): GitHub {
     ...batchedReads(requests, config),
     ...commitOperations(requests, config),
     ...checkRequirementReads(requests),
+    ...workflowOperations(requests, config),
   };
 }

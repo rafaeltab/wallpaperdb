@@ -1,4 +1,4 @@
-import type { GitHub, GitHubResult } from '@wallpaperdb/github-sdk';
+import type { GitHub, GitHubFailure, GitHubResult } from '@wallpaperdb/github-sdk';
 import type { CapturedOperation } from './contract.js';
 
 export type CapturedCall = (github: GitHub) => Promise<GitHubResult<unknown>>;
@@ -35,6 +35,18 @@ export const missingIssue = 999_999;
 
 /** An id no check run or status context has. */
 export const missingCheck = 'SC_missing';
+
+/** An id no workflow run of the capture repository has. */
+export const missingWorkflowRun = 999_999;
+
+/**
+ * The failure the capture is of, for each operation whose captured call GitHub does not answer
+ * with a value. GitHub Actions starts no workflow run in the capture repository, so the jobs are
+ * asked of a run GitHub does not have.
+ */
+export const capturedFailures: Partial<Record<CapturedOperation, GitHubFailure['kind']>> = {
+  readWorkflowRunJobs: 'not-found',
+};
 
 /**
  * Asks whether each status of the checked pull request is required of it, and the same of a check
@@ -84,4 +96,6 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
   compareCommits: (github) => github.compareCommits('main', 'capture/open'),
   readBranchRef: (github) => github.readBranchRef('main'),
   readCheckRequirements: readCapturedCheckRequirements,
+  listWorkflowRuns: (github) => github.listWorkflowRuns({ pageSize: 1 }),
+  readWorkflowRunJobs: (github) => github.readWorkflowRunJobs(missingWorkflowRun, { pageSize: 1 }),
 };

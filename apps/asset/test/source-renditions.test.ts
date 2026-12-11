@@ -4677,7 +4677,10 @@ describe('Sources.deliver', capabilityTests, () => {
       ['a lost frame', { animation: { frames: 2, loop: 2, delaysMs: [100, 40] } }],
       ['a frame count without delays', { animation: { frames: 3, loop: 2, delaysMs: [200] } }],
       ['no timing', { animation: undefined }],
-      ['a static output', { motion: 'static' as const, animation: undefined }],
+      [
+        'a static output of another size',
+        { motion: 'static' as const, animation: undefined, width: 255 },
+      ],
     ])('fails rather than delivering an output timeline with %s', async (_name, facts) => {
       const { exit } = await outcome(
         [animation('a')],
@@ -4690,6 +4693,23 @@ describe('Sources.deliver', capabilityTests, () => {
         _tag: 'SourceFailure',
         cause: 'invalid-processing-facts',
       });
+    });
+
+    it('rejects as unsupported an animation the encoder merged into one still', async () => {
+      let closed = false;
+      const { exit } = await outcome([animation('a')], { a: sdr() }, { w: '256' }, (job) =>
+        processed({ motion: 'static', animation: undefined })(job).pipe(
+          Effect.map((result) => ({
+            ...result,
+            close: () =>
+              Effect.sync(() => {
+                closed = true;
+              }),
+          }))
+        )
+      );
+      expect(exit).toMatchObject({ _tag: 'Success', value: { kind: 'unsupported' } });
+      expect(closed).toBe(true);
     });
 
     it('fails rather than delivering timing on an extracted static frame', async () => {

@@ -3,6 +3,8 @@ export { createGitHub } from './client.js';
 export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
 export type {
   CallOptions,
+  CheckReference,
+  CheckRequirement,
   GitHub,
   GitHubConfig,
   GitHubFailure,

@@ -1,6 +1,6 @@
 import type { CheckRun, StatusCheckRollup, StatusContext } from '@wallpaperdb/github-sdk';
 import type { BranchState, StoredCommit } from './branch-state.js';
-import type { CheckCompletion, NewCheck, NewCommitStatus } from './contract.js';
+import type { CheckCompletion, NewCheck, NewCommitStatus, SimulatedCheck } from './contract.js';
 import type { SharedObjects } from './shared-objects.js';
 
 export interface CheckState {
@@ -9,8 +9,13 @@ export interface CheckState {
   complete(revision: string, name: string, completion: CheckCompletion): void;
   /** Replaces the commit's status of this context and returns its id. */
   setStatus(revision: string, context: string, status: NewCommitStatus): string;
+  require(branch: string, name: string): void;
+  /** Names of the check runs and status contexts the branch requires. */
+  requiredOn(branch: string): ReadonlySet<string>;
   /** `null` while the commit has no check run and no status. */
   rollup(oid: string): StatusCheckRollup | null;
+  /** `null` when no commit has a check run or a status with this id. */
+  find(id: string): SimulatedCheck | null;
 }
 
 type Context = CheckRun | StatusContext;
@@ -55,6 +60,7 @@ export function createCheckState(
   const path = `/${owner}/${repository}`;
   /** The check runs and statuses of each commit, by kind and name, in the order they were added. */
   const contexts = new Map<string, Map<string, Context>>();
+  const required = new Map<string, Set<string>>();
   let ids = 0;
   const takeId = () => {
     ids += 1;
@@ -131,6 +137,20 @@ export function createCheckState(
         updatedAt: now(),
       });
       return id;
+    },
+    require(branch, name) {
+      required.set(branch, new Set([...(required.get(branch) ?? []), name]));
+    },
+    requiredOn: (branch) => required.get(branch) ?? new Set(),
+    find(id) {
+      for (const held of contexts.values()) {
+        for (const context of held.values()) {
+          if (context.id !== id) continue;
+          const name = context.__typename === 'CheckRun' ? context.name : context.context;
+          return { __typename: context.__typename, name };
+        }
+      }
+      return null;
     },
     rollup(oid) {
       const held = [...(contexts.get(oid)?.values() ?? [])];

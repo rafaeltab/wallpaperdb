@@ -13,6 +13,8 @@ import type { Admission, GitHubSimulation, OperationName } from './contract.js';
 import { schema } from './graphql-schema.js';
 import {
   matchingPullRequests,
+  missingCheckedPullRequestMessage,
+  missingCheckMessage,
   missingIssueMessage,
   missingPullRequestMessage,
   queryCost,
@@ -53,6 +55,7 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ListPullRequests', 'listPullRequests'],
   ['ReadIssuesAndPullRequests', 'readIssuesAndPullRequests'],
   ['ReadBranchRef', 'readBranchRef'],
+  ['ReadCheckRequirements', 'readCheckRequirements'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -239,8 +242,22 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     return found && refNode(found);
   }
 
+  function node({ id }: { id: string }) {
+    const check = simulation.check(id);
+    if (!check) throw notFound(missingCheckMessage(id));
+    return {
+      __typename: check.__typename,
+      isRequired({ pullRequestNumber }: { pullRequestNumber: number }) {
+        const required = simulation.requiredChecks(pullRequestNumber);
+        if (required) return required.has(check.name);
+        throw notFound(missingCheckedPullRequestMessage(pullRequestNumber));
+      },
+    };
+  }
+
   function resolvers(admission: Admission) {
     return {
+      node,
       repository(target: { owner: string; name: string }) {
         if (same(target.owner, owner) && same(target.name, repository)) {
           return { ...simulation.repository(), issue, issues, pullRequest, pullRequests, ref };

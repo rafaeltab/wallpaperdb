@@ -1,4 +1,10 @@
-import type { GitHubFailure, Issue, PullRequest } from '@wallpaperdb/github-sdk';
+import type {
+  CheckReference,
+  GitHubFailure,
+  GraphqlErrorDetail,
+  Issue,
+  PullRequest,
+} from '@wallpaperdb/github-sdk';
 
 /** GitHub serves at most this many entries of a list in one answer. */
 export const connectionSize = 100;
@@ -31,6 +37,12 @@ export const missingIssueMessage = (number: number) =>
 export const missingPullRequestMessage = (number: number) =>
   `Could not resolve to a PullRequest with the number of ${number}.`;
 
+export const missingCheckMessage = (id: string) =>
+  `Could not resolve to a node with the global id of '${id}'`;
+
+export const missingCheckedPullRequestMessage = (number: number) =>
+  `Could not resolve to a pull request with the number of '${number}'`;
+
 function positive(number: number, subject: string): number {
   if (Number.isSafeInteger(number) && number > 0) return number;
   throw new RangeError(`${subject} number is a positive integer, not ${number}.`);
@@ -54,6 +66,22 @@ export function pullRequestNumbers(numbers: readonly number[]): readonly number[
   return atLeastOne(numbers, 'Reading pull requests needs at least one pull request number.').map(
     pullRequestNumber
   );
+}
+
+export function checkReferences(checks: readonly CheckReference[]): readonly CheckReference[] {
+  if (checks.length === 0) {
+    throw new RangeError('Reading check requirements needs at least one check.');
+  }
+  return checks.map(({ id, pullRequest }) => {
+    if (id === '') throw new RangeError('A check id is not empty.');
+    return { id, pullRequest: pullRequestNumber(pullRequest) };
+  });
+}
+
+/** The SDK reads a check it finds no requirement for from the data, not from its error. */
+export function reportsMissingCheck({ type, path }: GraphqlErrorDetail): boolean {
+  if (type !== 'NOT_FOUND' || !path || !/^check\d+$/.test(String(path[0]))) return false;
+  return path.length === 1 || (path.length === 2 && path[1] === 'isRequired');
 }
 
 export interface Wanted {

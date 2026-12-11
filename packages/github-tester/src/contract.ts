@@ -26,7 +26,8 @@ export type OperationName =
   | 'listPullRequests'
   | 'readIssuesAndPullRequests'
   | 'compareCommits'
-  | 'readBranchRef';
+  | 'readBranchRef'
+  | 'readCheckRequirements';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -118,6 +119,12 @@ export type RequestOutcome =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'timing-out' };
 
+export interface SimulatedCheck {
+  readonly __typename: 'CheckRun' | 'StatusContext';
+  /** The name of a check run or the context of a status. */
+  readonly name: string;
+}
+
 export interface SimulatedTarget {
   readonly owner: string;
   readonly repository: string;
@@ -152,6 +159,13 @@ export interface GitHubSimulation {
    * `null` when the repository lacks either of them or a history they share.
    */
   comparison(base: string, head: string): CommitComparison | null;
+  /** `null` when the repository has no check run or status context with this id. */
+  check(id: string): SimulatedCheck | null;
+  /**
+   * Names of the check runs and status contexts the base branch of a pull request requires.
+   * `null` when the repository has no such pull request.
+   */
+  requiredChecks(pullRequest: number): ReadonlySet<string> | null;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -403,6 +417,11 @@ export interface GitHubDsl {
    * status's id. It replaces a status of that context the commit already has.
    */
   setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
+  /**
+   * Requires the check run or status context of this name of every pull request based on the
+   * branch.
+   */
+  requireCheck(branch: string, name: string): void;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

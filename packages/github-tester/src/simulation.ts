@@ -33,6 +33,7 @@ const operations = {
   readIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   compareCommits: { api: 'rest', resource: 'core', cost: 1 },
   readBranchRef: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readCheckRequirements: { api: 'graphql', resource: 'graphql', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -158,6 +159,11 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       pullRequests: pullRequests.list,
       branchRef: commits.branchRef,
       comparison: commits.comparison,
+      check: checks.find,
+      requiredChecks(number) {
+        const pullRequest = pullRequests.read(number);
+        return pullRequest && checks.requiredOn(pullRequest.baseRefName);
+      },
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -187,6 +193,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       startCheck: (commit, name, check = {}) => checks.start(commit, name, check),
       completeCheck: (commit, name, completion = {}) => checks.complete(commit, name, completion),
       setCommitStatus: (commit, context, status = {}) => checks.setStatus(commit, context, status),
+      requireCheck: checks.require,
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

@@ -89,6 +89,18 @@ export interface IssueAndPullRequestLookups {
   readonly pullRequests: readonly PullRequestLookup[];
 }
 
+export interface CheckReference {
+  /** The `id` of a check run or a status context. */
+  readonly id: string;
+  /** Number of the pull request the check may be required of. */
+  readonly pullRequest: number;
+}
+
+export interface CheckRequirement extends CheckReference {
+  /** `null` when GitHub has no check run or status context with this id, or no such pull request. */
+  readonly isRequired: boolean | null;
+}
+
 /** Each fact is `null` when GitHub did not send it with the response. */
 export interface QuotaFacts {
   readonly resource: string | null;
@@ -188,4 +200,12 @@ export interface GitHub {
   ): Promise<GitHubResult<CommitComparison>>;
   /** A repository without the branch is a `not-found` failure. */
   readBranchRef(name: string, options?: CallOptions): Promise<GitHubResult<BranchRef>>;
+  /**
+   * Reads, in one request, whether each check run or status context is required of its pull
+   * request, and reports each in the order it was given.
+   */
+  readCheckRequirements(
+    checks: readonly CheckReference[],
+    options?: CallOptions
+  ): Promise<GitHubResult<readonly CheckRequirement[]>>;
 }

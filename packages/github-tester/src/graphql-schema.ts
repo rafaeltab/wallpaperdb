@@ -347,6 +347,7 @@ export const schema = buildSchema(`
     detailsUrl: URI
     externalId: String
     id: ID!
+    isRequired(pullRequestNumber: Int): Boolean!
     name: String!
     permalink: URI!
     resourcePath: URI!
@@ -364,6 +365,7 @@ export const schema = buildSchema(`
     createdAt: DateTime!
     description: String
     id: ID!
+    isRequired(pullRequestNumber: Int): Boolean!
     state: StatusState!
     targetUrl: URI
     updatedAt: DateTime!
@@ -782,6 +784,7 @@ export const schema = buildSchema(`
   }
 
   type Query {
+    node(id: ID!): Node
     rateLimit: RateLimit
     repository(owner: String!, name: String!): Repository
   }

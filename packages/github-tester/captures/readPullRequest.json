@@ -29,10 +29,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "3713",
-          "x-ratelimit-reset": "1797027188",
+          "x-ratelimit-remaining": "4950",
+          "x-ratelimit-reset": "1797030788",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "1287"
+          "x-ratelimit-used": "50"
         },
         "body": {
           "data": {

@@ -194,3 +194,94 @@ it(
     });
   }
 );
+
+it(
+  'answers a scripted partial failure with the data and the errors together',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (tester, baseUrl) => {
+      tester.failNextRequest({
+        kind: 'graphql-errors',
+        errors: [{ type: 'FORBIDDEN', path: ['repository', 'name'], message: 'Not allowed.' }],
+      });
+
+      const response = await fetch(`${baseUrl}/graphql`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer github-tester-token' },
+        body: JSON.stringify({
+          query:
+            'query ReadRepository($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } rateLimit { cost } }',
+          variables: { owner: 'octocat', name: 'demo' },
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { repository: { name: 'demo' }, rateLimit: { cost: 1 } },
+        errors: [{ type: 'FORBIDDEN', path: ['repository', 'name'], message: 'Not allowed.' }],
+      });
+    });
+  }
+);
+
+it(
+  "answers scripted refusals and an exhausted quota in GitHub's wire format",
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (tester, baseUrl) => {
+      const send = async (path: string, method: string, body?: string) => {
+        const response = await fetch(`${baseUrl}${path}`, {
+          method,
+          headers: { authorization: 'Bearer github-tester-token' },
+          body,
+        });
+        return {
+          status: response.status,
+          retryAfter: response.headers.get('retry-after'),
+          remaining: response.headers.get('x-ratelimit-remaining'),
+          body: await response.json(),
+        };
+      };
+      tester.failNextRequest({ kind: 'secondary-rate-limit', retryAfterSeconds: 60 });
+      tester.failNextRequest({ kind: 'http-status', status: 503 });
+      const secondary = await send('/rate_limit', 'GET');
+      const serverError = await send('/rate_limit', 'GET');
+      tester.setQuota('graphql', { limit: 5000, remaining: 0 });
+      const exhausted = await send(
+        '/graphql',
+        'POST',
+        JSON.stringify({ query: 'query ReadRepository { rateLimit { cost } }' })
+      );
+
+      expect(secondary).toEqual({
+        status: 403,
+        retryAfter: '60',
+        remaining: '5000',
+        body: {
+          message:
+            'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+          documentation_url: 'https://docs.github.com/rest',
+          status: '403',
+        },
+      });
+      expect(serverError).toEqual({
+        status: 503,
+        retryAfter: null,
+        remaining: null,
+        body: {
+          message: 'Server Error',
+          documentation_url: 'https://docs.github.com/rest',
+          status: '503',
+        },
+      });
+      expect(exhausted).toEqual({
+        status: 200,
+        retryAfter: null,
+        remaining: '0',
+        body: {
+          errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }],
+        },
+      });
+    });
+  }
+);

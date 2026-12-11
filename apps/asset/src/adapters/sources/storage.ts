@@ -65,6 +65,15 @@ function materializedKey(asset: string, materializedId: string) {
 }
 
 class Oversized extends Error {}
+/** A failure caused by the read's deadline or the adapter's shutdown, not by the stored bytes. */
+class Bounded extends Error {
+  constructor(
+    readonly bound: 'deadline' | 'shutdown',
+    override readonly cause: unknown
+  ) {
+    super(bound);
+  }
+}
 /** Copies at most the expected bytes to `path` and reports whether length and digest match. */
 async function stageVerified(body: Readable, path: string, expected: MaterializedRendition) {
   const hash = createHash('sha256');
@@ -106,16 +115,21 @@ export function sourceStorageLayer(options: Options) {
       );
       const native = yield* NativeWork;
       const streams = new Set<Readable>();
+      let closing = false;
       // Inspection children are scoped to their interrupted requests during shutdown.
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
+          closing = true;
           for (const stream of streams) stream.destroy();
         })
       );
       const run = <A>(operation: string, work: (signal: AbortSignal) => Promise<A>) =>
         Effect.tryPromise({
           try: work,
-          catch: (cause) => new SourceFailure({ operation, cause }),
+          catch: (cause) =>
+            cause instanceof Bounded
+              ? new SourceFailure({ operation, cause: cause.cause, bound: cause.bound })
+              : new SourceFailure({ operation, cause }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Source storage operation failed', { operation, cause: error.cause })
@@ -274,15 +288,15 @@ export function sourceStorageLayer(options: Options) {
               join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
             );
             stagedDirs.add(dir);
+            const deadline = AbortSignal.timeout(lifetimeMs);
             try {
-              const body = await get(
-                key,
-                AbortSignal.any([signal, AbortSignal.timeout(lifetimeMs)])
-              );
+              const body = await get(key, AbortSignal.any([signal, deadline]));
               if (!(await stageVerified(body, join(dir, 'output'), rendition)))
                 throw new Error('Stored rendition bytes differ from their facts');
             } catch (cause) {
               await removeStaged(dir);
+              if (closing) throw new Bounded('shutdown', cause);
+              if (deadline.aborted) throw new Bounded('deadline', cause);
               throw cause;
             }
             return stagedBody(dir);

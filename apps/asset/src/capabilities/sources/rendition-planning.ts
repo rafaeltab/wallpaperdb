@@ -582,7 +582,12 @@ function storedCandidates(
       processingFactsMatch(stored.facts, direct.plan, ctx.limits.maxOutputBytes)
     )
       return [{ ...base, kind: 'stored', materialized: stored, exactRank: 1, processingCost: 0 }];
-    const plan = storedInputPlan(stored, direct.plan, ctx.reuse.gate);
+    const plan = storedInputPlan(
+      stored,
+      direct.plan,
+      supplementaryFor(ctx.state, direct.source.sourceId),
+      ctx.reuse.gate
+    );
     if (!plan) return [];
     const resized = stored.facts.width !== plan.width || stored.facts.height !== plan.height;
     const reencoded = stored.facts.format !== plan.format;

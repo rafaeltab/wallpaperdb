@@ -196,10 +196,15 @@ export function renditionProcessorLayer(options: Options) {
               return yield* new SourceFailure({
                 operation: 'resize-rendition',
                 cause: 'shutting-down',
+                bound: 'shutdown',
               });
             const remainingReadMs = job.readExpiresAt - (yield* Clock.currentTimeMillis);
             if (remainingReadMs <= 0)
-              return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+              return yield* new SourceFailure({
+                operation: 'deliver',
+                cause: 'read-expired',
+                bound: 'deadline',
+              });
             const opened = yield* Effect.acquireRelease(
               openInput(job, Math.min(options.timeoutMs, remainingReadMs)),
               (stream) => stream.close()
@@ -208,6 +213,7 @@ export function renditionProcessorLayer(options: Options) {
               return yield* new SourceFailure({
                 operation: 'resize-rendition',
                 cause: 'shutting-down',
+                bound: 'shutdown',
               });
             return yield* runNativeChild({
               path: workerPath,
@@ -226,7 +232,13 @@ export function renditionProcessorLayer(options: Options) {
           Effect.timeoutOrElse({
             duration: options.timeoutMs,
             orElse: () =>
-              Effect.fail(new SourceFailure({ operation: 'resize-rendition', cause: 'timeout' })),
+              Effect.fail(
+                new SourceFailure({
+                  operation: 'resize-rendition',
+                  cause: 'timeout',
+                  bound: 'deadline',
+                })
+              ),
           })
         );
 
@@ -245,6 +257,7 @@ export function renditionProcessorLayer(options: Options) {
                 return yield* new SourceFailure({
                   operation: 'resize-rendition',
                   cause: 'shutting-down',
+                  bound: 'shutdown',
                 });
               const dir = yield* Effect.tryPromise({
                 try: () => mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
@@ -257,6 +270,7 @@ export function renditionProcessorLayer(options: Options) {
                 return yield* new SourceFailure({
                   operation: 'resize-rendition',
                   cause: 'shutting-down',
+                  bound: 'shutdown',
                 });
               }
               const outcome = yield* restore(executeBounded(job, depthBits, dir)).pipe(
@@ -273,6 +287,7 @@ export function renditionProcessorLayer(options: Options) {
                 return yield* new SourceFailure({
                   operation: 'resize-rendition',
                   cause: 'shutting-down',
+                  bound: 'shutdown',
                 });
               }
               return openStagedRendition(

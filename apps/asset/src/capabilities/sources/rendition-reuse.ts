@@ -1,4 +1,9 @@
-import type { MaterializedRendition, RenditionFormat, SourceFacts } from './contract.js';
+import type {
+  MaterializedRendition,
+  RenditionFormat,
+  SourceFacts,
+  SupplementaryFacts,
+} from './contract.js';
 import type { ProcessingPlan } from './processing-plan.js';
 import type { ReuseQualityGate } from './policy.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
@@ -381,9 +386,10 @@ function fullSourceFrame(stored: MaterializedRendition, source: SourceFacts) {
 export function storedInputPlan(
   stored: MaterializedRendition,
   plan: ProcessingPlan,
+  sourceSup: SupplementaryFacts | null,
   gate: ReuseQualityGate
 ): ProcessingPlan | undefined {
-  if (!reusableInput(stored, plan)) return undefined;
+  if (!reusableInput(stored, plan, sourceSup)) return undefined;
   const { facts } = stored;
   const geometry: ReuseGeometry =
     facts.width === plan.width && facts.height === plan.height ? 'same-size' : 'downscale';
@@ -397,10 +403,16 @@ export function storedInputPlan(
   return { ...plan, input: stored, gamutOperation: 'keep', alphaOperation: { kind: 'keep' } };
 }
 
-function reusableInput(stored: MaterializedRendition, plan: ProcessingPlan) {
+function reusableInput(
+  stored: MaterializedRendition,
+  plan: ProcessingPlan,
+  sourceSup: SupplementaryFacts | null
+) {
   const { facts } = stored;
   return (
     plan.framing === 'proportional' &&
+    sourceSup !== null &&
+    withinEvidenceScope({ ...sourceSup, motion: 'static' }) &&
     reusableFormats.has(facts.format) &&
     facts.orientation === 1 &&
     withinEvidenceScope(facts) &&

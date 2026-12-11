@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, type TestContext } from "vitest";
+import { describe, expect, it, type TestContext, vi } from "vitest";
 import {
 	defineBrowserConfig,
 	defineNativeConfig,
@@ -72,16 +72,16 @@ async function waitForAnyFile(
 	paths: readonly string[],
 	timeoutMs = 5000,
 ): Promise<string> {
-	const deadline = Date.now() + timeoutMs;
-	while (true) {
-		for (const path of paths) {
-			if (existsSync(path)) return path;
-		}
-		if (Date.now() >= deadline) {
-			throw new Error(`Timed out waiting for any of ${paths.join(", ")}`);
-		}
-		await delay(20);
-	}
+	return vi.waitFor(
+		() => {
+			const found = paths.find((path) => existsSync(path));
+			if (found === undefined) {
+				throw new Error(`Timed out waiting for any of ${paths.join(", ")}`);
+			}
+			return found;
+		},
+		{ timeout: timeoutMs, interval: 20 },
+	);
 }
 
 async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
@@ -153,6 +153,7 @@ function spawnNodeModule(
 		try {
 			child.kill("SIGTERM");
 		} catch {}
+		// biome-ignore lint/plugin/noTestSetTimeout: SIGTERM-to-SIGKILL escalation grace deadline for a child that ignores termination
 		await Promise.race([done.catch(() => {}), delay(500)]);
 		if (!exited) {
 			try {
@@ -243,13 +244,14 @@ function isLocked(lockPath: string): boolean {
 }
 
 async function waitForLock(lockPath: string, timeoutMs = 5000): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (!isLocked(lockPath)) {
-		if (Date.now() >= deadline) {
-			throw new Error(`Timed out waiting for lock ${lockPath}`);
-		}
-		await delay(20);
-	}
+	await vi.waitFor(
+		() => {
+			if (!isLocked(lockPath)) {
+				throw new Error(`Timed out waiting for lock ${lockPath}`);
+			}
+		},
+		{ timeout: timeoutMs, interval: 20 },
+	);
 }
 
 describe("coverage slot configuration wiring", detail, () => {

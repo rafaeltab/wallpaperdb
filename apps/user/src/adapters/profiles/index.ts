@@ -3,47 +3,46 @@ import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
+  describeOwnerProfile,
+  type OwnerProfile,
+  type Profile,
+  type ProfileDecision,
+  type ProfileMutation,
+  type ProfileOutcome,
+  type ProfilePolicy,
+  type ProfileQuery,
+  type ProfileSnapshot,
+  ProfileStore,
+  ProfileUnavailable,
+  reject,
+  versionConflict,
+} from '../../capabilities/profile/index.js';
+import {
   handleClaims,
-  profiles,
   profilePictureAssets,
   profilePictureImports,
+  profiles,
   wallpaperOwnership,
 } from '../../db/schema.js';
 import {
-  ProfileStore,
-  ProfileUnavailable,
-  describeOwnerProfile,
-  reject,
-  versionConflict,
-  type Profile,
-  type OwnerProfile,
-  type ProfilePolicy,
-  type ProfileOutcome,
-  type ProfileMutation,
-  type ProfileDecision,
-  type ProfileQuery,
-  type ProfileSnapshot,
-} from '../../capabilities/profile/index.js';
-import {
-  Database,
-  ProfileInvariant,
   activeProfileAliases,
   appendProfileEvent,
+  Database,
+  type DatabaseTransaction,
   databaseDiagnostic,
   fencePendingAttachment,
   isPendingAttachment,
-  selectedAttachment,
   type ProfileEventTraceMetadata,
+  ProfileInvariant,
+  selectedAttachment,
 } from '../database/index.js';
-import { recentHistoricalHandles, type ProfileReader } from './history.js';
+import { type ProfileReader, recentHistoricalHandles } from './history.js';
 
 type Db = Parameters<Parameters<Database['run']>[0]>[0];
 class DecisionDefect {
   constructor(readonly cause: unknown) {}
 }
 
-type TraceMetadata = ProfileEventTraceMetadata;
-type Transaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 const retentionMs = (policy: ProfilePolicy) => policy.profileEvidenceRetentionDays * 86400000;
 const profileClaimConstraints = new Set([
   'profiles_pkey',
@@ -103,12 +102,15 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
     ProfileStore,
     Effect.gen(function* () {
       const database = yield* Database;
-      const operation = <A>(name: string, use: (db: Db, metadata: TraceMetadata) => Promise<A>) =>
+      const operation = <A>(
+        name: string,
+        use: (db: Db, metadata: ProfileEventTraceMetadata) => Promise<A>
+      ) =>
         Effect.gen(function* () {
           const metadata = yield* Effect.currentSpan.pipe(
             Effect.match({
-              onFailure: (): TraceMetadata => ({ traceParent: null, traceState: null }),
-              onSuccess: (span): TraceMetadata => ({
+              onFailure: (): ProfileEventTraceMetadata => ({ traceParent: null, traceState: null }),
+              onSuccess: (span): ProfileEventTraceMetadata => ({
                 traceParent: `00-${span.traceId}-${span.spanId}-${span.sampled ? '01' : '00'}`,
                 traceState: trace.getSpanContext(context.active())?.traceState?.serialize() ?? null,
               }),
@@ -264,7 +266,7 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
   );
 
 async function loadMutationSnapshot(
-  tx: Transaction,
+  tx: DatabaseTransaction,
   current: Profile,
   query: ProfileQuery,
   policy: ProfilePolicy
@@ -349,7 +351,7 @@ function detailsChange(
 }
 
 async function applyPictureMutation(
-  tx: Transaction,
+  tx: DatabaseTransaction,
   current: Profile,
   mutation: Extract<ProfileMutation, { type: 'picture' }>,
   now: Date,
@@ -408,7 +410,7 @@ async function applyPictureMutation(
 }
 
 async function applyMutation(
-  tx: Transaction,
+  tx: DatabaseTransaction,
   current: Profile,
   mutation: ProfileMutation,
   now: Date,

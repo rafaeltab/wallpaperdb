@@ -614,7 +614,7 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 						isExportedContractSymbol(resolved, originalName, owner)
 					) {
 						errors.push(
-							`${location}: capability public contract declaration ${exportedName} must reside in contract.ts rather than ${relFromCap}`,
+							`${location}: capability public contract declaration ${exportedName} must reside in the contract module (contract.ts or contract/) rather than ${relFromCap}`,
 						);
 					}
 				}
@@ -650,7 +650,7 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 			}
 			if (isContractStatement(statement)) {
 				errors.push(
-					`${path.relative(repo, filename)}:${line}: capability entry point must re-export public contract declarations from contract.ts rather than declaring them inline`,
+					`${path.relative(repo, filename)}:${line}: capability entry point must re-export public contract declarations from the contract module rather than declaring them inline`,
 				);
 			} else {
 				errors.push(
@@ -667,7 +667,7 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 					const line =
 						source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
 					errors.push(
-						`${path.relative(repo, filename)}:${line}: capability service key must reside in contract.ts rather than ${relFromCap}`,
+						`${path.relative(repo, filename)}:${line}: capability service key must reside in the contract module (contract.ts or contract/) rather than ${relFromCap}`,
 					);
 				}
 			} else {
@@ -691,7 +691,7 @@ for (const filename of [...sourceFiles, ...testFiles]) {
 					const line =
 						source.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
 					errors.push(
-						`${path.relative(repo, filename)}:${line}: capability service key must reside in contract.ts rather than ${relFromCap}`,
+						`${path.relative(repo, filename)}:${line}: capability service key must reside in the contract module (contract.ts or contract/) rather than ${relFromCap}`,
 					);
 				}
 			}

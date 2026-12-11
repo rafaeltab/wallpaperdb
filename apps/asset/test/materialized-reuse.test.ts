@@ -127,7 +127,8 @@ function harness(
   options: {
     readonly gate?: ReuseQualityGate;
     readonly objects?: ReadonlyMap<string, Uint8Array>;
-    readonly failStoredProcessing?: boolean;
+    /** Fails stored-input processing with this cause. */
+    readonly failStoredProcessing?: string;
   } = {}
 ) {
   const objects = new Map(
@@ -189,7 +190,12 @@ function harness(
                 ? {
                     onProcess: (job: RenditionProcessingJob) =>
                       job.input
-                        ? Effect.fail(new SourceFailure({ operation: 'resize', cause: 'exit 2' }))
+                        ? Effect.fail(
+                            new SourceFailure({
+                              operation: 'resize-rendition',
+                              cause: options.failStoredProcessing,
+                            })
+                          )
                         : controlledRenditionProcessor().process(job),
                   }
                 : {}),
@@ -199,14 +205,16 @@ function harness(
       )
     )
   );
-  const deliver = async (query: Record<string, unknown>, read: RenditionRead) => {
+  const deliverEffect = (query: Record<string, unknown>, read: RenditionRead) => {
     const parsed = normalizeRenditionRequest(query);
     if (parsed.kind !== 'valid') throw new Error(parsed.reason);
-    return runtime.runPromise(
-      Sources.use((sources) => sources.deliver('asset_1', parsed.request, read))
-    );
+    return Sources.use((sources) => sources.deliver('asset_1', parsed.request, read));
   };
-  return { deliver, runtime, storedReads, sourceReads, jobs, protections, objects };
+  const deliver = (query: Record<string, unknown>, read: RenditionRead) =>
+    runtime.runPromise(deliverEffect(query, read));
+  const failure = (query: Record<string, unknown>, read: RenditionRead) =>
+    runtime.runPromise(deliverEffect(query, read).pipe(Effect.flip));
+  return { deliver, failure, runtime, storedReads, sourceReads, jobs, protections, objects };
 }
 
 async function drain(bytes: AsyncIterable<Uint8Array>) {
@@ -354,6 +362,62 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     }
   });
 
+  it('never reuses stored pixels whose alpha handling or frame the facts cannot prove', async () => {
+    const transparent: AcceptedSource = {
+      ...jpeg('t'),
+      facts: { ...jpeg('t').facts, model: 'sdr-png', mimeType: 'image/png', hasAlpha: true },
+    };
+    const fractional: SourceInspection = {
+      status: 'inspected',
+      facts: {
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'fractional',
+      },
+    };
+    const moving: AcceptedSource = {
+      ...jpeg('m', 512, 512),
+      facts: {
+        ...jpeg('m', 512, 512).facts,
+        model: 'animated-sdr-webp',
+        mimeType: 'image/webp',
+        animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
+      },
+    };
+    const flattened = stored('a', transparent, 1920, 1080);
+    const firstFrame = stored('b', moving, 256, 256, { format: 'webp' });
+    const alpha = harness(asset([transparent], [flattened], 't', { t: fractional }), {
+      gate: looseGate,
+    });
+    const animation = harness(asset([moving], [firstFrame]), { gate: looseGate });
+    try {
+      for (const query of [
+        { w: 1920, format: 'jpg', transparency: '#ff0000' },
+        { w: 1920, format: 'jpg', transparency: 'coerce' },
+        { w: 1920, format: 'webp', transparency: '#00ff00' },
+        { w: 1280, format: 'jpg', transparency: '#ff0000' },
+      ]) {
+        const outcome = await alpha.deliver(query, { bytes: true });
+        if (outcome.kind !== 'rendition') throw new Error(`Expected rendition for ${query.w}`);
+        expect(outcome.rendition.materializedId).toBeUndefined();
+      }
+      expect(alpha.jobs.map((job) => job.input)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      const still = await animation.deliver({ w: 256, motion: 'static' }, { bytes: true });
+      if (still.kind !== 'rendition') throw new Error('Expected rendition');
+      expect(still.rendition.materializedId).toBeUndefined();
+      expect(animation.storedReads).toEqual([]);
+    } finally {
+      await alpha.runtime.dispose();
+      await animation.runtime.dispose();
+    }
+  });
+
   it('ignores stored outputs of withdrawn Sources', async () => {
     const other = jpeg('o');
     const h = harness(asset([d], [fullHd, stored('6', other, 1920, 1080)]));
@@ -411,7 +475,7 @@ describe('Materialized rendition reuse', capabilityTests, () => {
   });
 
   it('falls back to Source processing when processing a stored input fails', async () => {
-    const h = harness(asset([d], [fullHd]), { failStoredProcessing: true });
+    const h = harness(asset([d], [fullHd]), { failStoredProcessing: 'exit 2' });
     try {
       const outcome = await h.deliver({ w: 1920, format: 'webp' }, { bytes: true });
       if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
@@ -423,6 +487,21 @@ describe('Materialized rendition reuse', capabilityTests, () => {
       expect(h.protections.size).toBe(0);
     } finally {
       await h.runtime.dispose();
+    }
+  });
+
+  it('keeps deadline, expiry and shutdown failures of stored-input processing instead of retrying', async () => {
+    for (const cause of ['timeout', 'shutting-down', 'read-expired']) {
+      const h = harness(asset([d], [fullHd]), { failStoredProcessing: cause });
+      try {
+        expect(await h.failure({ w: 1920, format: 'webp' }, { bytes: true })).toMatchObject({
+          cause,
+        });
+        expect(h.jobs.map((job) => job.input?.materializedId)).toEqual([fullHd.materializedId]);
+        expect(h.protections.size).toBe(0);
+      } finally {
+        await h.runtime.dispose();
+      }
     }
   });
 

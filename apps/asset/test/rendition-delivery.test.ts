@@ -3,6 +3,7 @@ import { get } from 'node:http';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import {
   createDefaultTesterBuilder,
@@ -1112,6 +1113,64 @@ it('delivers qualified format, gamut, depth and transparency conversions over HT
     coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
   });
 
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});
+
+it('converts an admitted PNG whose sRGB cICP overrides a Display-P3 profile over HTTP', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  // The samples carry a Display-P3 profile, but cICP declares them sRGB, so they stay unchanged.
+  const tagged = await sharp(
+    Buffer.from(Array.from({ length: 64 * 48 }, () => [234, 51, 35]).flat()),
+    {
+      raw: { width: 64, height: 48, channels: 3 },
+    }
+  )
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const stored = await sharp(tagged).keepIccProfile().raw().toBuffer();
+  const body = Buffer.from([1, 13, 0, 1]);
+  const chunk = Buffer.alloc(16);
+  chunk.writeUInt32BE(4, 0);
+  chunk.write('cICP', 4, 'ascii');
+  body.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 12)) >>> 0, 12);
+  const assetId = await createAsset('wallpaper');
+  await accept(
+    assetId,
+    'add',
+    '0',
+    Buffer.concat([tagged.subarray(0, 33), chunk, tagged.subarray(33)])
+  );
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+  const url = `/assets/${assetId}`;
+
+  const caps = (await app.inject({ url: `${url}/capabilities` })).json();
+  expect(caps.capabilities).toContainEqual({
+    kind: 'qualified',
+    format: 'webp',
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'opaque',
+    coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+  });
+  for (const format of ['webp', 'jpg', 'avif']) {
+    const res = await app.inject({ url: `${url}?format=${format}` });
+    expect(res.statusCode).toBe(200);
+    const { data } = await sharp(res.rawPayload)
+      .keepIccProfile()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (const [index, value] of [...stored.subarray(0, 3)].entries())
+      expect(
+        Math.abs((data[(24 * 64 + 32) * 3 + index] ?? Number.NaN) - value)
+      ).toBeLessThanOrEqual(4);
+  }
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });

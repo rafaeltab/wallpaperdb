@@ -20,6 +20,7 @@ export {
   iccSignals,
   readEncodingSignalsFile,
   readPngCicpFile,
+  replacePngIccTransform,
   stripPngMetadataTransform,
   type EncodingSignals,
 } from './encoding.js';

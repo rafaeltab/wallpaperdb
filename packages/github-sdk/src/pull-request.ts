@@ -377,7 +377,6 @@ const baseRefEvent = z.discriminatedUnion('__typename', [
   }),
 ]);
 
-/** Decodes what `...PullRequestFields` selects. */
 export const pullRequestSchema = z.object({
   activeLockReason: lockReason.nullable(),
   additions: count,

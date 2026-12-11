@@ -45,7 +45,6 @@ function reportsMissingItem({ type, path }: GraphqlErrorDetail): boolean {
   );
 }
 
-/** The SDK's reads of many items in one request, answered from the model. */
 export function batchedReads(simulation: GitHubSimulation, answer: Answer): BatchedReads {
   function found(wanted: Wanted): Reading<IssueAndPullRequestLookups> {
     const issues = wanted.issues.map((number) => ({ number, issue: simulation.issue(number) }));

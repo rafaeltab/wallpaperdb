@@ -3,7 +3,7 @@ import { createGitHub, type GitHub, type GitHubFailure } from '@wallpaperdb/gith
 import type { Capture, CapturedOperation } from './contract.js';
 import { type CapturedCall, capturedCalls } from './operations.js';
 import { type RecordingRelay, startRecordingRelay } from './relay.js';
-import { scrubExchange, secretsIn } from './scrub.js';
+import { redacted, scrubExchange, secretsIn } from './scrub.js';
 import { storedCapturesDirectory, writeCaptures } from './store.js';
 
 export interface CaptureOptions {
@@ -85,6 +85,12 @@ export interface RunOptions {
 const usage =
   'Set GITHUB_CAPTURE_TOKEN to a GitHub token and GITHUB_CAPTURE_REPOSITORY to the private capture repository as owner/name.';
 
+/**
+ * A token is one word of visible ASCII. Any other value is refused before it reaches a header,
+ * because the HTTP client repeats a header value it rejects in its error.
+ */
+const tokenShape = /^[\x21-\x7e]+$/;
+
 /** The capture script: reads its two inputs from the environment and resolves to an exit code. */
 export async function runCapture(
   environment: Readonly<Record<string, string | undefined>>,
@@ -93,18 +99,21 @@ export async function runCapture(
 ): Promise<number> {
   const token = environment.GITHUB_CAPTURE_TOKEN ?? '';
   const target = /^([^/\s]+)\/([^/\s]+)$/.exec(environment.GITHUB_CAPTURE_REPOSITORY ?? '');
-  if (token.length === 0 || !target) {
+  if (!tokenShape.test(token) || !target) {
     report(usage);
     return 1;
   }
   const [name, owner, repository] = target;
+  const reportWithoutToken = (line: string) => report(line.replaceAll(token, redacted));
   try {
     const files = await captureGitHub({ baseUrl, token, owner, repository, directory });
     const names = files.map((file) => basename(file)).sort();
-    report(`Stored ${files.length} captures of ${name} in ${directory}: ${names.join(', ')}`);
+    reportWithoutToken(
+      `Stored ${files.length} captures of ${name} in ${directory}: ${names.join(', ')}`
+    );
     return 0;
   } catch (error) {
-    report(error instanceof Error ? error.message : String(error));
+    reportWithoutToken(error instanceof Error ? error.message : String(error));
     return 1;
   }
 }

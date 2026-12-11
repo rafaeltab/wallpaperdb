@@ -48,6 +48,10 @@ export function sourceCharacteristics(
 export const completelyKnown = (row: Omit<Row, 'kind'>) =>
   [row.motion, row.range, row.gamut, row.depth, row.alpha].every((value) => value !== null);
 
+type SnapshotLimits = Pick<
+  RenditionLimits,
+  'maxWidth' | 'maxHeight' | 'maxPixels' | 'maxAnimationFrames' | 'maxAnimationPixels'
+>;
 const compare = (a: number, b: number) => a - b;
 // Null sorts first; values compare by their canonical JSON text.
 const rowKey = (row: Row) =>
@@ -67,8 +71,12 @@ function compareRows(a: Row, b: Row) {
 
 /** Original-only rows keep a Source's own facts. A Source with complete SDR facts instead
  * contributes every jointly qualified conversion output, its own facts included. */
-function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts | null): Row[] {
-  const outputs = qualifiedOutputs(facts, supplementary);
+function sourceRows(
+  facts: SourceFacts,
+  supplementary: SourceSupplementaryFacts | null,
+  limits: SnapshotLimits
+): Row[] {
+  const outputs = qualifiedOutputs(facts, supplementary, limits);
   if (outputs.length === 0)
     return [{ kind: 'original-only', ...sourceCharacteristics(facts, supplementary) }];
   return outputs.map((output) => ({
@@ -87,7 +95,7 @@ function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts 
  * the declared limits; incomplete or pending Sources remain original-only. */
 export function capabilitySnapshot(
   asset: InspectedAsset,
-  limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels'> = initialRenditionLimits
+  limits: SnapshotLimits = initialRenditionLimits
 ): CapabilitySnapshot {
   const sizes = new Map<string, { width: number; height: number }>();
   for (const { facts } of asset.sources)
@@ -99,7 +107,7 @@ export function capabilitySnapshot(
     nativeCoverage.findIndex((size) => size.width === facts.width && size.height === facts.height);
   const rows = new Map<string, { row: Row; natives: Set<number> }>();
   for (const source of asset.sources)
-    for (const row of sourceRows(source.facts, source.inspection.facts)) {
+    for (const row of sourceRows(source.facts, source.inspection.facts, limits)) {
       const key = JSON.stringify(rowKey(row));
       const entry = rows.get(key) ?? { row, natives: new Set<number>() };
       entry.natives.add(nativeIndex(source.facts));

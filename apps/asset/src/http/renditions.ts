@@ -83,7 +83,7 @@ const selectorSchema = {
       type: 'string',
       enum: [...renditionSelectors.format],
       description:
-        'Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit.',
+        'Output format. Static SDR JPEG, PNG and WebP Sources and the first frame of animated SDR WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit. Animations stay animated only in webp and gif.',
     },
     fit: {
       type: 'string',
@@ -96,7 +96,12 @@ const selectorSchema = {
       description:
         'Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored.',
     },
-    motion: { type: 'string', enum: [...renditionSelectors.motion] },
+    motion: {
+      type: 'string',
+      enum: [...renditionSelectors.motion],
+      description:
+        'preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), or beyond the configured animation frame and frame-pixel limits.',
+    },
     range: { type: 'string', enum: [...renditionSelectors.range] },
     gamut: {
       type: 'string',
@@ -213,8 +218,10 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         'area (or eligible Default / largest eligible Source within the required class when both axes inherit) ' +
         'with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes ' +
         '(including their metadata) when recorded facts prove the complete request (including unused contain ' +
-        'padding), or a qualified static SDR rendition (JPEG, PNG or WebP Sources converted to JPEG, PNG, WebP, ' +
-        'AVIF or GIF with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, ' +
+        'padding), or a qualified SDR rendition (static JPEG, PNG or WebP Sources and first frames of animated ' +
+        'WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF, and animated WebP Sources kept animated in WebP or ' +
+        'GIF with their composed frames, delays and loop count, with qualified gamut, depth and transparency ' +
+        'changes) with omitted fit or explicit inside, contain, ' +
         'cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and ' +
         'enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from ' +
         'one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; ' +

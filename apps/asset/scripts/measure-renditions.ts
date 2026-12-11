@@ -1,18 +1,20 @@
 /**
- * Repeatable measurement of the implemented proportional SDR rendition resize and qualified
- * static SDR format conversion paths.
+ * Repeatable measurement of the implemented proportional SDR rendition resize, qualified
+ * static SDR format conversion and animation paths.
  *
  * Generates maximum-profile admitted Sources, runs each through the production
  * rendition processor (isolated child, foreground native lane, bounded transient staging)
  * and reports wall time, child peak resident memory, and encoded output size.
- * Run with `make run PACKAGE=asset SCRIPT=measure:renditions`.
+ * Run with `make run PACKAGE=asset SCRIPT=measure:renditions`; `ARGS=animation` measures only
+ * the animation profiles.
  */
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
-import { availableParallelism, cpus, totalmem } from 'node:os';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { availableParallelism, cpus, tmpdir, totalmem } from 'node:os';
+import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
-import { nativeWorkLayer } from '../src/adapters/native/index.js';
+import { createWebpAnimationWriter, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   RenditionProcessor,
@@ -82,9 +84,14 @@ async function measure(
   overrides: Partial<RenditionProcessingJob> = {}
 ) {
   const metadata = await sharp(body, { limitInputPixels: false }).metadata();
+  const timing = await sharp(body, { limitInputPixels: false, animated: true }).metadata();
+  const frames = timing.pages ?? 1;
   fixtures.set(name, body);
   const sourceFacts: SourceFacts = {
-    model: `sdr-${format === 'jpg' ? 'jpeg' : format}`,
+    model: `${frames > 1 ? 'animated-' : ''}sdr-${format === 'jpg' ? 'jpeg' : format}`,
+    ...(frames > 1
+      ? { animation: { frames, loop: timing.loop ?? 0, delaysMs: timing.delay ?? [] } }
+      : {}),
     mimeType: mimeByFormat[format],
     width: metadata.width ?? 1,
     height: metadata.height ?? 1,
@@ -139,7 +146,7 @@ async function measure(
   await sampler;
   return {
     name,
-    input: `${sourceFacts.width}x${sourceFacts.height}`,
+    input: `${sourceFacts.width}x${sourceFacts.height}${frames > 1 ? `x${frames}` : ''}`,
     output: `${targetWidth}x${targetHeight}`,
     inputBytes: body.length,
     outputBytes: outcome.kind === 'processed' ? outcome.facts.byteLength : null,
@@ -155,10 +162,52 @@ function noisyRgb(width: number, height: number) {
   return sharp(raw, { raw: { width, height, channels: 3 } });
 }
 
+/** An animated WebP of full-canvas lossless frames, each 100 ms. */
+async function animation(
+  width: number,
+  height: number,
+  frames: (index: number) => sharp.Sharp,
+  count: number
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'measure-animation-'));
+  try {
+    const path = join(dir, 'animation.webp');
+    const writer = await createWebpAnimationWriter(path, { width, height, loop: 0 });
+    try {
+      for (let index = 0; index < count; index++)
+        await writer.add(await frames(index).webp({ lossless: true, effort: 0 }).toBuffer(), 100);
+    } finally {
+      await writer.close();
+    }
+    return await readFile(path);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const solid = (size: number) => (index: number) =>
+  sharp({
+    create: {
+      width: size,
+      height: size,
+      channels: 4,
+      background: index % 2 ? '#123456' : '#fedcba',
+    },
+  });
+
 const opaqueAlpha = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 4, background: { r: 30, g: 60, b: 90, alpha: 1 } } });
 
+const animationOnly = process.argv[2] === 'animation';
+
 async function main() {
+  const results = [];
+  if (!animationOnly) results.push(...(await stills()));
+  results.push(...(await animations()));
+  report(results);
+}
+
+async function stills() {
   const results = [];
   const jpeg100mp = await sharp({
     create: { width: 20000, height: 5000, channels: 3, background: '#405060' },
@@ -323,6 +372,46 @@ async function main() {
     )
   );
 
+  return results;
+}
+
+async function animations() {
+  const results = [];
+  // Animated pictures at the animation limits (190 512-square frames, 10,000 frames): noisy
+  // frames cost the most per frame; solid frames encode to a few dozen bytes, so the 5 MiB
+  // picture admission allows far more of them than the limits, as the 2,000-frame profile shows.
+  const animated = { motion: 'animated', path: 'convert', alpha: 'opaque' } as const;
+  const resized = { ...animated, path: 'sdr-resize' } as const;
+  const p3 = { ...animated, gamut: 'p3', gamutOperation: 'convert' } as const;
+  for (const count of [40, 190]) {
+    const noisy = await animation(
+      512,
+      512,
+      (index) =>
+        noisyRgb(512, 512)
+          .modulate({ hue: index * 9 })
+          .ensureAlpha(),
+      count
+    );
+    const name = `webp-noisy-512x512x${count}`;
+    results.push(await measure(`${name}-to-webp-256`, noisy, 'webp', 256, 256, 8, 'webp', resized));
+    results.push(await measure(`${name}-to-gif-512`, noisy, 'webp', 512, 512, 8, 'gif', animated));
+    results.push(await measure(`${name}-to-p3-webp-512`, noisy, 'webp', 512, 512, 8, 'webp', p3));
+  }
+  for (const count of [190, 2000]) {
+    const many = await animation(512, 512, solid(512), count);
+    const name = `webp-solid-512x512x${count}`;
+    results.push(await measure(`${name}-to-webp-256`, many, 'webp', 256, 256, 8, 'webp', resized));
+    results.push(await measure(`${name}-to-gif-512`, many, 'webp', 512, 512, 8, 'gif', animated));
+  }
+  const tiny = await animation(16, 16, solid(16), 10000);
+  const name = 'webp-solid-16x16x10000';
+  results.push(await measure(`${name}-to-gif-16`, tiny, 'webp', 16, 16, 8, 'gif', animated));
+  results.push(await measure(`${name}-to-webp-16`, tiny, 'webp', 16, 16, 8, 'webp', animated));
+  return results;
+}
+
+function report(results: readonly unknown[]) {
   console.log(
     JSON.stringify(
       {

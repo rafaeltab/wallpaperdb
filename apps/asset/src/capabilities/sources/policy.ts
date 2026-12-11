@@ -4,6 +4,10 @@ export interface RenditionLimits {
   readonly maxPixels: number;
   readonly maxOutputBytes: number;
   readonly timeoutMs: number;
+  /** Animated output decodes, shapes and encodes every frame of its Source. */
+  readonly maxAnimationFrames: number;
+  /** Frames times displayed Source pixels per frame. */
+  readonly maxAnimationPixels: number;
 }
 
 /** Author policy values are admission limits, never measured native processing budgets. */
@@ -27,13 +31,17 @@ export interface SourceOperations {
   readonly reclamationTimeoutMs: number;
 }
 /** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize limits
- * (scripts/measure-renditions.ts: 100 MP inputs to 8K/33.18 MP stayed under 3.8 s and 450 MiB RSS). */
+ * (scripts/measure-renditions.ts: 100 MP inputs to 8K/33.18 MP stayed under 3.8 s and 450 MiB RSS).
+ * Animation limits keep the measured worst frame work, noisy GIF at 0.24 us per decoded pixel and
+ * 0.65 ms per frame, near 12 s. */
 export const initialRenditionLimits: RenditionLimits = {
   maxWidth: 7680,
   maxHeight: 7680,
   maxPixels: 33177600,
   maxOutputBytes: 67108864,
   timeoutMs: 30000,
+  maxAnimationFrames: 10000,
+  maxAnimationPixels: 50000000,
 };
 export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): RenditionLimits {
   return {
@@ -42,6 +50,8 @@ export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): Re
     maxPixels: input.maxPixels ?? initialRenditionLimits.maxPixels,
     maxOutputBytes: input.maxOutputBytes ?? initialRenditionLimits.maxOutputBytes,
     timeoutMs: input.timeoutMs ?? initialRenditionLimits.timeoutMs,
+    maxAnimationFrames: input.maxAnimationFrames ?? initialRenditionLimits.maxAnimationFrames,
+    maxAnimationPixels: input.maxAnimationPixels ?? initialRenditionLimits.maxAnimationPixels,
   };
 }
 /** One owner for operational normalization, shared by trusted configuration and

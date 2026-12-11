@@ -18,12 +18,29 @@ export interface GitHubConfig {
 
 export interface CallOptions {
   readonly signal?: AbortSignal;
+  /** Applies to each request of a call that makes several. */
   readonly timeoutMs?: number;
 }
 
 export interface IssueReadOptions extends CallOptions {
   /** Names of the Project fields to read on each Project item of an issue. Defaults to none. */
   readonly projectFields?: readonly string[];
+}
+
+export interface IssueListOptions extends IssueReadOptions {
+  /** Lists only issues in one of these states. Defaults to every state. */
+  readonly states?: readonly Issue['state'][];
+  /** The most issues to read, oldest first. Defaults to all of them. */
+  readonly limit?: number;
+  /** How many issues each request asks for: 100 at most, which is the default. */
+  readonly pageSize?: number;
+}
+
+export interface IssueList {
+  /** In the order the issues were created. */
+  readonly issues: readonly Issue[];
+  /** How many issues GitHub holds in the listed states, which `limit` can keep the list below. */
+  readonly totalCount: number;
 }
 
 export interface IssueLookup {
@@ -100,4 +117,6 @@ export interface GitHub {
     numbers: readonly number[],
     options?: IssueReadOptions
   ): Promise<GitHubResult<readonly IssueLookup[]>>;
+  /** Reads every page, each with a request of its own, or fails as a whole. */
+  listIssues(options?: IssueListOptions): Promise<GitHubResult<IssueList>>;
 }

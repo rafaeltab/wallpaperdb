@@ -20,6 +20,7 @@ const operations = {
   readRateLimit: { api: 'rest', resource: 'core', cost: 0 },
   readIssue: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
+  listIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -118,6 +119,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       },
       repository: repository.read,
       issue: issues.read,
+      issues: issues.list,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };

@@ -1,0 +1,53 @@
+import type { CallOptions, GitHubFailure, GitHubResult } from '@wallpaperdb/github-sdk';
+import type { OperationName } from './contract.js';
+import type { PageBounds } from './issue-reads.js';
+
+/** What GitHub answers a request with: the value the SDK reports, or the failure it reports. */
+export type Reading<Value> = { readonly value: Value } | { readonly failure: GitHubFailure };
+
+/**
+ * Makes one request of the simulated GitHub and reports it as the SDK would. `read` is what GitHub
+ * answers when it answers, and `cost` replaces the operation's usual cost.
+ */
+export type Answer = <Value>(
+  operation: OperationName,
+  options: CallOptions,
+  read: () => Reading<Value>,
+  cost?: number
+) => Promise<GitHubResult<Value>>;
+
+export interface Listed<Entry> {
+  readonly entries: readonly Entry[];
+  /** How many entries the whole list holds. */
+  readonly total: number;
+}
+
+/**
+ * Reads a list as the SDK does: page after page, each with a request of its own, until the list or
+ * the limit is reached. Reports the facts of the last answer and the query cost of them all.
+ * `page` is the part of the list GitHub answers one request with.
+ */
+export async function answerPages<Entry>(
+  answer: Answer,
+  operation: OperationName,
+  options: CallOptions,
+  { pageSize, limit }: PageBounds,
+  page: (start: number, size: number) => Reading<Listed<Entry>>,
+  cost: (size: number) => number | undefined
+): Promise<GitHubResult<Listed<Entry>>> {
+  const entries: Entry[] = [];
+  let spent: number | null = null;
+  for (;;) {
+    const size = Math.min(pageSize, limit - entries.length);
+    const read = await answer(operation, options, () => page(entries.length, size), cost(size));
+    const charged = read.quota.graphqlCost;
+    spent = charged === null ? spent : (spent ?? 0) + charged;
+    const facts = { quota: { ...read.quota, graphqlCost: spent }, scopes: read.scopes };
+    if (!read.ok) return { ok: false, failure: read.failure, ...facts };
+    entries.push(...read.value.entries);
+    const { total } = read.value;
+    if (entries.length >= Math.min(total, limit)) {
+      return { ok: true, value: { entries, total }, ...facts };
+    }
+  }
+}

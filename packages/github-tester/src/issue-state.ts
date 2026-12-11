@@ -11,6 +11,8 @@ export interface IssueState {
   setUser(login: string, settings: UserSettings): void;
   /** `null` when the repository has no such issue. Every list is complete, however long. */
   read(number: number): Issue | null;
+  /** In the order the issues were created. */
+  list(): readonly Issue[];
 }
 
 type Fields = Required<Omit<IssueChanges, 'labels' | 'assignees' | 'commentCount'>>;
@@ -244,5 +246,6 @@ export function createIssueState(owner: string, repository: string, now: () => s
       const issue = issues.get(number);
       return issue ? view(issue) : null;
     },
+    list: () => [...issues.values()].map(view),
   };
 }

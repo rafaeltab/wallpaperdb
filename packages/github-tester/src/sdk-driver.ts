@@ -5,6 +5,7 @@ import type {
   GitHubResult,
   GraphqlErrorDetail,
   Issue,
+  IssueLookup,
   RateLimit,
   ResourceQuota,
   ResponseFacts,
@@ -16,7 +17,14 @@ import type {
   ProtocolDriver,
   QuotaSnapshot,
 } from './contract.js';
-import { incompleteRead, issueNumber, missingIssueMessage } from './issue-reads.js';
+import {
+  incompleteRead,
+  incompleteReads,
+  issueNumber,
+  issueNumbers,
+  issueQueryCost,
+  missingIssueMessage,
+} from './issue-reads.js';
 
 /** What GitHub answers a request with: the value the SDK reports, or the failure it reports. */
 type Reading<Value> = { readonly value: Value } | { readonly failure: GitHubFailure };
@@ -134,12 +142,13 @@ export function sdkDriver(): ProtocolDriver {
       async function answer<Value>(
         operation: OperationName,
         options: CallOptions,
-        read: () => Reading<Value>
+        read: () => Reading<Value>,
+        cost?: number
       ): Promise<GitHubResult<Value>> {
         const deadline =
           options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
         if (options.signal?.aborted) return failed({ kind: 'cancelled' });
-        const outcome = simulation.receive(operation);
+        const outcome = simulation.receive(operation, cost);
         switch (outcome.kind) {
           case 'unavailable':
             return failed(connectionClosed);
@@ -170,6 +179,17 @@ export function sdkDriver(): ProtocolDriver {
             const failure = incompleteRead(issue, 'repository.issue');
             return failure ? { failure } : { value: issue };
           });
+        },
+        async readIssues(numbers, options = {}) {
+          const wanted = issueNumbers(numbers);
+          const read = (): Reading<readonly IssueLookup[]> => {
+            const found = wanted.map((number) => ({ number, issue: simulation.issue(number) }));
+            const failure = incompleteReads(
+              found.map(({ issue }, index) => ({ issue, path: `repository.issue${index}` }))
+            );
+            return failure ? { failure } : { value: found };
+          };
+          return answer('readIssues', options, read, issueQueryCost(wanted.length));
         },
       };
       return { github, http: null, close: async () => closing.abort() };

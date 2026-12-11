@@ -8,7 +8,7 @@ import type {
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
-export type OperationName = 'readRepository' | 'readRateLimit' | 'readIssue';
+export type OperationName = 'readRepository' | 'readRateLimit' | 'readIssue' | 'readIssues';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */

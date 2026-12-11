@@ -1,4 +1,4 @@
-import { captureRepository } from '../../src/capture/operations.js';
+import { capturedIssues } from '../../src/capture/operations.js';
 import type { GitHubDsl } from '../../src/index.js';
 
 /**
@@ -30,7 +30,7 @@ export function holdWhatTheCaptureReads(tester: GitHubDsl, owner: string): void 
       assignees: [owner],
     }),
   };
-  expect(created).toEqual(captureRepository);
+  expect(created).toEqual(capturedIssues);
   tester.setIssueParent(created.issue, created.parent);
   tester.addBlockedBy(created.issue, created.closedBlocker);
   tester.addBlockedBy(created.issue, created.openBlocker);

@@ -11,12 +11,14 @@ import {
 import type { GraphqlErrorDetail, Issue } from '@wallpaperdb/github-sdk';
 import type { Admission, GitHubSimulation, OperationName } from './contract.js';
 import { schema } from './graphql-schema.js';
-import { missingIssueMessage } from './issue-reads.js';
+import { issueQueryCost, missingIssueMessage } from './issue-reads.js';
 
 export interface SupportedQuery {
   readonly document: DocumentNode;
   readonly operation: OperationName;
   readonly variables: Record<string, unknown> | undefined;
+  /** What GitHub charges for the query, when that depends on what it asks for. */
+  readonly cost: number | undefined;
 }
 
 export interface GraphqlApi {
@@ -39,6 +41,7 @@ interface GraphqlRequest {
 const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadRepository', 'readRepository'],
   ['ReadIssue', 'readIssue'],
+  ['ReadIssues', 'readIssues'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -67,6 +70,12 @@ function supportedOperation(operations: readonly OperationDefinitionNode[]) {
   const [operation, ...others] = operations;
   if (!operation || others.length > 0 || operation.operation !== 'query') return undefined;
   return supportedQueries.get(operation.name?.value ?? '');
+}
+
+/** The SDK names each issue of a batched read in a variable of its own. */
+function costOf(operation: OperationName, variables: Record<string, unknown> = {}) {
+  if (operation !== 'readIssues') return undefined;
+  return issueQueryCost(Object.keys(variables).filter((name) => /^issue\d+$/.test(name)).length);
 }
 
 const describeOperation = (operation: OperationDefinitionNode) =>
@@ -142,7 +151,8 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     }
     const [invalid] = validate(schema, document);
     if (invalid) throw simulation.unsupported(`the GraphQL selection (${invalid.message})`);
-    return { document, operation, variables: request.variables };
+    const { variables } = request;
+    return { document, operation, variables, cost: costOf(operation, variables) };
   }
 
   return {

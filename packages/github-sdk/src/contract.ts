@@ -26,6 +26,12 @@ export interface IssueReadOptions extends CallOptions {
   readonly projectFields?: readonly string[];
 }
 
+export interface IssueLookup {
+  readonly number: number;
+  /** `null` when the repository has no issue with this number. */
+  readonly issue: Issue | null;
+}
+
 /** Each fact is `null` when GitHub did not send it with the response. */
 export interface QuotaFacts {
   readonly resource: string | null;
@@ -89,4 +95,9 @@ export interface GitHub {
   readRepository(options?: CallOptions): Promise<GitHubResult<Repository>>;
   readRateLimit(options?: CallOptions): Promise<GitHubResult<RateLimit>>;
   readIssue(number: number, options?: IssueReadOptions): Promise<GitHubResult<Issue>>;
+  /** Reads the issues in one request and reports each in the order its number was given. */
+  readIssues(
+    numbers: readonly number[],
+    options?: IssueReadOptions
+  ): Promise<GitHubResult<readonly IssueLookup[]>>;
 }

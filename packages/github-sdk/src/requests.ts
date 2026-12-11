@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { reportsIncompleteRead } from './connections.js';
-import type { CallOptions, GitHubFailure, GitHubResult, ResponseFacts } from './contract.js';
+import type {
+  CallOptions,
+  GitHubFailure,
+  GitHubResult,
+  GraphqlErrorDetail,
+  ResponseFacts,
+} from './contract.js';
 import { graphqlError, graphqlFailureOf, refusalOf } from './failures.js';
 import { noResponseFacts, responseFacts } from './response-facts.js';
 import type { Exchange, Transport, TransportRequest } from './transport.js';
@@ -84,12 +90,16 @@ export interface Requests {
     schema: Decoder<Value>,
     options: CallOptions
   ): Promise<GitHubResult<Value>>;
-  /** The document must select `rateLimit { cost }` for the result to report its query cost. */
+  /**
+   * The document must select `rateLimit { cost }` for the result to report its query cost. An error
+   * the operation `expects` does not fail the read: the schema reads its outcome from the data.
+   */
   graphql<Value>(
     document: string,
     variables: Readonly<Record<string, unknown>>,
     schema: Decoder<Value>,
-    options: CallOptions
+    options: CallOptions,
+    expects?: (error: GraphqlErrorDetail) => boolean
   ): Promise<GitHubResult<Value>>;
 }
 
@@ -104,7 +114,7 @@ export function createRequests(transport: Transport): Requests {
       return decode(schema, body.value, facts);
     },
 
-    async graphql(document, variables, schema, options) {
+    async graphql(document, variables, schema, options, expects = () => false) {
       const exchange = await transport(
         { method: 'POST', path: 'graphql', body: { query: document, variables } },
         options
@@ -118,7 +128,7 @@ export function createRequests(transport: Transport): Requests {
       }
       const facts = responseFacts(exchange.headers, graphqlCost(envelope.data.data));
       const errors = envelope.data.errors ?? [];
-      if (errors.length > 0) {
+      if (errors.some((error) => !expects(error))) {
         return failed(graphqlFailureOf(exchange.status, exchange.headers, errors), facts);
       }
       return decode(schema, envelope.data.data, facts);

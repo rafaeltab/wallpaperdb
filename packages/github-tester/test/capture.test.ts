@@ -10,7 +10,12 @@ import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const token = 'capture-test-token-0123456789';
-const storedFiles = ['readIssue.json', 'readRateLimit.json', 'readRepository.json'];
+const storedFiles = [
+  'readIssue.json',
+  'readIssues.json',
+  'readRateLimit.json',
+  'readRepository.json',
+];
 
 interface Scenario {
   readonly tester: GitHubTester;
@@ -103,7 +108,7 @@ it(
       await capture();
 
       const captures = await Promise.all(storedFiles.map(stored));
-      expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([1, 1, 1]);
+      expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([1, 1, 1, 1]);
     });
   }
 );
@@ -274,7 +279,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 3 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 4 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

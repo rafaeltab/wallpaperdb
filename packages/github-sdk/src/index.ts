@@ -7,6 +7,7 @@ export type {
   GitHubRefusal,
   GitHubResult,
   GraphqlErrorDetail,
+  IssueLookup,
   IssueReadOptions,
   ProjectReference,
   QuotaFacts,

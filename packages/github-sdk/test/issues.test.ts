@@ -308,3 +308,194 @@ it.each([0, -3, 1.5, Number.NaN])(
     );
   }
 );
+
+const otherIssue = { ...issue, number: 43, title: 'Simulate GitHub', id: 'I_kwDOA4' };
+const missingIssue = (alias: string, number: number) => ({
+  type: 'NOT_FOUND',
+  path: ['repository', alias],
+  locations: [{ line: 6, column: 5 }],
+  message: `Could not resolve to an Issue with the number of ${number}.`,
+});
+
+function issuesResponse(issues: Readonly<Record<string, unknown>>, errors?: readonly unknown[]) {
+  return { data: { repository: issues, rateLimit: { cost: 1 } }, ...(errors ? { errors } : {}) };
+}
+
+it(
+  'reads many issues in one request and reports them in the order asked',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () =>
+        json(
+          issuesResponse({ issue0: issueNode(otherIssue), issue1: issueNode(issue) }),
+          graphqlHeaders
+        ),
+      async ({ github, requests }) => {
+        const result = await github.readIssues([43, 42], { projectFields: ['Status'] });
+
+        expect(result).toEqual({
+          ok: true,
+          value: [
+            { number: 43, issue: otherIssue },
+            { number: 42, issue },
+          ],
+          ...graphqlFacts,
+        });
+        expect(requests).toHaveLength(1);
+        expect(JSON.parse(requests[0].body)).toEqual({
+          query: expect.stringMatching(/^query ReadIssues\(/),
+          variables: {
+            owner: 'octo-org',
+            name: 'demo',
+            issue0: 43,
+            issue1: 42,
+            projectField0: 'Status',
+          },
+        });
+      }
+    );
+  }
+);
+
+it(
+  'reports an issue GitHub does not have for its number without hiding the others',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () =>
+        json(
+          issuesResponse(
+            { issue0: issueNode(issue), issue1: null, issue2: issueNode(otherIssue) },
+            [missingIssue('issue1', 999)]
+          ),
+          graphqlHeaders
+        ),
+      async ({ github }) => {
+        const result = await github.readIssues([42, 999, 43]);
+
+        expect(result).toEqual({
+          ok: true,
+          value: [
+            { number: 42, issue },
+            { number: 999, issue: null },
+            { number: 43, issue: otherIssue },
+          ],
+          ...graphqlFacts,
+        });
+      }
+    );
+  }
+);
+
+it.each([
+  [
+    'an issue could not be read for another reason',
+    { type: 'FORBIDDEN', path: ['repository', 'issue1'], message: 'Resource not accessible' },
+  ],
+  [
+    'the repository is missing',
+    { type: 'NOT_FOUND', path: ['repository'], message: 'Could not resolve to a Repository.' },
+  ],
+  [
+    'something inside an issue is missing',
+    { type: 'NOT_FOUND', path: ['repository', 'issue1', 'parent'], message: 'Could not resolve.' },
+  ],
+  ['an error names no path', { type: 'NOT_FOUND', message: 'Could not resolve.' }],
+])(
+  'fails a read of many issues as a whole when %s',
+  drivenAdapterIntegrationTests,
+  async (_reason, error) => {
+    await withGitHubStub(
+      () =>
+        json(
+          issuesResponse({ issue0: issueNode(issue), issue1: null }, [
+            missingIssue('issue1', 999),
+            error,
+          ]),
+          graphqlHeaders
+        ),
+      async ({ github }) => {
+        const result = await github.readIssues([42, 999]);
+
+        expect(result).toMatchObject({
+          ok: false,
+          failure: {
+            kind: 'graphql-errors',
+            errors: [
+              { type: 'NOT_FOUND', path: ['repository', 'issue1'] },
+              { type: error.type, message: error.message },
+            ],
+          },
+        });
+      }
+    );
+  }
+);
+
+it(
+  'fails a read of many issues as a whole when one of them was not returned completely',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () =>
+        json(
+          issuesResponse({
+            issue0: issueNode(issue),
+            issue1: issueNode(otherIssue, { truncated: 'blockedBy' }),
+          }),
+          graphqlHeaders
+        ),
+      async ({ github }) => {
+        const result = await github.readIssues([42, 43]);
+
+        expect(result).toMatchObject({
+          ok: false,
+          failure: {
+            kind: 'incomplete-read',
+            message: 'repository.issue1.blockedBy: GitHub holds more entries than it returned',
+          },
+        });
+      }
+    );
+  }
+);
+
+it(
+  'fails as malformed when GitHub leaves an asked issue out of its answer',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () => json(issuesResponse({ issue0: issueNode(issue) }), graphqlHeaders),
+      async ({ github }) => {
+        const result = await github.readIssues([42, 43]);
+
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { kind: 'malformed-response', message: 'repository.issue1: Required' },
+        });
+      }
+    );
+  }
+);
+
+it.each([
+  ['no issue number', [], 'Reading issues needs at least one issue number.'],
+  [
+    'a number that is not an issue number',
+    [42, 0],
+    'An issue number is a positive integer, not 0.',
+  ],
+])(
+  'rejects a read of many issues given %s, without calling GitHub',
+  drivenAdapterIntegrationTests,
+  async (_case, numbers, message) => {
+    await withGitHubStub(
+      () => json(issuesResponse({}), graphqlHeaders),
+      async ({ github, requests }) => {
+        await expect(github.readIssues(numbers)).rejects.toThrow(new RangeError(message));
+        expect(requests).toHaveLength(0);
+      }
+    );
+  }
+);

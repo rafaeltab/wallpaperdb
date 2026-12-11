@@ -43,6 +43,7 @@ export {
   type Candidate,
   type AcceptedSource,
   type MaterializedRendition,
+  isMaterializedId,
   type MaterializedRecordOutcome,
   type MaterializedBytesPort,
   type MaterializedRecordsPort,

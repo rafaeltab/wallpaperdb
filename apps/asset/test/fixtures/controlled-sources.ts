@@ -10,6 +10,7 @@ import {
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
+  isMaterializedId,
   type MaterializedBytesPort,
   type MaterializedRecordsPort,
   type MaterializedRendition,
@@ -45,7 +46,7 @@ export function controlledMaterializedBytes(
     objects,
     put: (assetId, materializedId, bytes, digest) =>
       Effect.suspend(() => {
-        if (!/^[a-f0-9]{64}$/.test(materializedId) || sha256(bytes) !== digest)
+        if (!isMaterializedId(materializedId) || sha256(bytes) !== digest)
           return fail('put-materialized', 'invalid');
         const prior = objects.get(key(assetId, materializedId));
         if (prior && sha256(prior) !== digest) return fail('put-materialized', 'conflict');
@@ -186,6 +187,7 @@ export function controlledSources(
   const records: MaterializedRecordsPort = {
     record: (id, rendition) =>
       Effect.sync(() => {
+        if (!isMaterializedId(rendition.materializedId)) return 'invalid';
         if (id !== state.asset.id || !activeSource(rendition.sourceId, rendition.sourceDigest))
           return 'unavailable';
         const prior = materialized.get(rendition.materializedId);

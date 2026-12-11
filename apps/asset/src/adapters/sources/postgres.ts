@@ -8,6 +8,7 @@ import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../commands/index.js';
 import { sourceInspectionOfRow } from '../inspection/index.js';
 import {
+  isMaterializedId,
   MaterializedRecords,
   SourceStore,
   SourceAcceptanceOutbox,
@@ -770,32 +771,37 @@ export function sourcePostgresLayer(options: Options) {
       const records: MaterializedRecordsPort = {
         record: (assetId, rendition) =>
           run('record-materialized', (db) =>
-            db.transaction(async (tx) => {
-              const { initial } = await loadLockedSourceState(tx, assetId, null, undefined);
-              if (!initial || !activeSource(initial, rendition.sourceId, rendition.sourceDigest))
-                return 'unavailable' as const;
-              const inserted = await tx
-                .insert(materializedRenditions)
-                .values({
-                  id: rendition.materializedId,
-                  assetId,
-                  sourceId: rendition.sourceId,
-                  sourceDigest: rendition.sourceDigest,
-                  profileRevision: rendition.profileRevision,
-                  facts: rendition.facts,
+            !isMaterializedId(rendition.materializedId)
+              ? Promise.resolve('invalid' as const)
+              : db.transaction(async (tx) => {
+                  const { initial } = await loadLockedSourceState(tx, assetId, null, undefined);
+                  if (
+                    !initial ||
+                    !activeSource(initial, rendition.sourceId, rendition.sourceDigest)
+                  )
+                    return 'unavailable' as const;
+                  const inserted = await tx
+                    .insert(materializedRenditions)
+                    .values({
+                      id: rendition.materializedId,
+                      assetId,
+                      sourceId: rendition.sourceId,
+                      sourceDigest: rendition.sourceDigest,
+                      profileRevision: rendition.profileRevision,
+                      facts: rendition.facts,
+                    })
+                    .onConflictDoNothing()
+                    .returning({ id: materializedRenditions.id });
+                  if (inserted.length === 1) return 'recorded' as const;
+                  const [prior] = await tx
+                    .select()
+                    .from(materializedRenditions)
+                    .where(eq(materializedRenditions.id, rendition.materializedId));
+                  return prior?.assetId === assetId &&
+                    isDeepStrictEqual(materializedOfRow(prior), rendition)
+                    ? ('replayed' as const)
+                    : ('conflict' as const);
                 })
-                .onConflictDoNothing()
-                .returning({ id: materializedRenditions.id });
-              if (inserted.length === 1) return 'recorded' as const;
-              const [prior] = await tx
-                .select()
-                .from(materializedRenditions)
-                .where(eq(materializedRenditions.id, rendition.materializedId));
-              return prior?.assetId === assetId &&
-                isDeepStrictEqual(materializedOfRow(prior), rendition)
-                ? ('replayed' as const)
-                : ('conflict' as const);
-            })
           ),
       };
       return Context.make(SourceStore, store).pipe(

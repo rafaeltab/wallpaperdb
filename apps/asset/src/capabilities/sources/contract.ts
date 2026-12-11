@@ -275,7 +275,13 @@ export interface MaterializedRendition {
   readonly profileRevision: string;
   readonly facts: RenditionProcessingFacts;
 }
-export type MaterializedRecordOutcome = 'recorded' | 'replayed' | 'conflict' | 'unavailable';
+export const isMaterializedId = (value: string) => /^[a-f0-9]{64}$/.test(value);
+export type MaterializedRecordOutcome =
+  | 'recorded'
+  | 'replayed'
+  | 'conflict'
+  | 'unavailable'
+  | 'invalid';
 export interface AcceptedSource {
   readonly sourceId: string;
   readonly facts: SourceFacts;
@@ -402,7 +408,8 @@ export interface SourceBytesPort {
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
   'asset/sources/Bytes'
 ) {}
-/** Records Materialized renditions whose bytes are already durable. Insertion happens only if
+/** Records Materialized renditions whose bytes are already durable. A malformed identity is
+ * invalid. Insertion happens only if
  * the identity is absent and its Source is a current active member with the same digest; an
  * identical record replays and a different record under the same identity conflicts without
  * overwriting it. */

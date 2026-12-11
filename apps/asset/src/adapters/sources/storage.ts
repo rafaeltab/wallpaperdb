@@ -3,9 +3,8 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import { once } from 'node:events';
-import { finished, pipeline } from 'node:stream/promises';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   S3Client,
   GetObjectCommand,
@@ -21,6 +20,7 @@ import {
   SourceBytes,
   MaterializedBytes,
   MandatoryInspection,
+  isMaterializedId,
   SourceFailure,
   type MaterializedBytesPort,
   type MaterializedRendition,
@@ -59,32 +59,31 @@ interface Options {
 const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
 const sourceKey = (asset: string, source: string) =>
   `asset-layout-1/assets/${asset}/sources/${source}/original`;
-const materializedIdPattern = /^[a-f0-9]{64}$/;
 function materializedKey(asset: string, materializedId: string) {
-  if (!materializedIdPattern.test(materializedId)) throw new Error('Invalid Materialized identity');
+  if (!isMaterializedId(materializedId)) throw new Error('Invalid Materialized identity');
   return `asset-layout-1/assets/${asset}/materialized/${materializedId}/output`;
 }
 
+class Oversized extends Error {}
 /** Copies at most the expected bytes to `path` and reports whether length and digest match. */
 async function stageVerified(body: Readable, path: string, expected: MaterializedRendition) {
   const hash = createHash('sha256');
-  const writer = createWriteStream(path, { flags: 'wx' });
   let length = 0;
+  const verify = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      length += chunk.length;
+      if (length > expected.facts.byteLength) return done(new Oversized());
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
   try {
-    for await (const chunk of body) {
-      const buf = chunk as Buffer;
-      length += buf.length;
-      if (length > expected.facts.byteLength) return false;
-      hash.update(buf);
-      if (!writer.write(buf)) await once(writer, 'drain');
-    }
-    writer.end();
-    await finished(writer);
-    return length === expected.facts.byteLength && hash.digest('hex') === expected.facts.digest;
-  } finally {
-    writer.destroy();
-    body.destroy();
+    await pipeline(body, verify, createWriteStream(path, { flags: 'wx' }));
+  } catch (cause) {
+    if (cause instanceof Oversized) return false;
+    throw cause;
   }
+  return length === expected.facts.byteLength && hash.digest('hex') === expected.facts.digest;
 }
 export function sourceStorageLayer(options: Options) {
   const operations = resolveSourceOperations(options);

@@ -27,7 +27,7 @@ const workerOutcomeSchema = z.union([
           mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']),
           byteLength: z.number().int().positive(),
           digest: z.string().regex(/^[a-f0-9]{64}$/),
-          motion: z.literal('static'),
+          motion: z.enum(['static', 'animated']),
           range: z.enum(['sdr', 'hdr']).nullable(),
           gamut: z.enum(['srgb', 'p3', 'rec2020']).nullable(),
           depth: z
@@ -36,6 +36,14 @@ const workerOutcomeSchema = z.union([
             .nullable(),
           alpha: z.enum(['opaque', 'binary', 'fractional']).nullable(),
           orientation: z.number().int().min(1).max(8),
+          animation: z
+            .object({
+              frames: z.number().int().min(2),
+              loop: z.number().int().min(0).max(65535),
+              delaysMs: z.array(z.number().int().min(0).max(16777215)),
+            })
+            .strict()
+            .optional(),
         })
         .strict(),
     })
@@ -43,7 +51,10 @@ const workerOutcomeSchema = z.union([
 ]);
 
 type ProcessedFacts = Extract<z.infer<typeof workerOutcomeSchema>, { facts: unknown }>['facts'];
-const maxStdoutBytes = 4096;
+/** Output facts take at most 4 KiB plus nine bytes per frame delay: eight digits of a 24-bit
+ * millisecond value and a separator. An output never has more frames than its Source. */
+const maxStdoutBytes = (job: RenditionProcessingJob) =>
+  4096 + 9 * (job.sourceFacts.animation?.frames ?? 1);
 const failure = (operation: string) => (cause: unknown) => new SourceFailure({ operation, cause });
 
 interface Options {
@@ -73,6 +84,8 @@ function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: str
     gamutOperation: job.gamutOperation,
     alphaOperation: job.alphaOperation,
     depthBits,
+    motion: job.motion,
+    sourceFrames: job.sourceFacts.animation?.frames ?? 1,
     sourceByteLength: job.sourceFacts.byteLength,
     sourceDigest: job.sourceFacts.digest,
     sourcePixels: job.sourceFacts.width * job.sourceFacts.height,
@@ -129,7 +142,7 @@ function openStagedRendition(
   };
 }
 
-/** Runs one static SDR resize or conversion per isolated native child in the shared foreground lane.
+/** Runs one SDR resize or conversion per isolated native child in the shared foreground lane.
  * Bounded transient files live inside a per-request directory removed on close, limit rejection,
  * cancellation, deadline expiry, or service shutdown. */
 export function renditionProcessorLayer(options: Options) {
@@ -184,7 +197,7 @@ export function renditionProcessorLayer(options: Options) {
               path: workerPath,
               argument: workerArgument(job, depthBits, dir),
               input: opened.bytes,
-              maxStdoutBytes,
+              maxStdoutBytes: maxStdoutBytes(job),
               parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
               onError: failure('resize-rendition'),
               active: activeChildren,

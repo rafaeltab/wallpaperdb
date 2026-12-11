@@ -23,6 +23,7 @@ import {
   type SourceBytesPort,
 } from '../src/capabilities/sources/index.js';
 import { renditionProcessorContract } from './contracts/rendition-processor.js';
+import { animatedWebp, pictureAnimation } from './fixtures/animation.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const stored = new Map<string, Buffer>();
@@ -2041,4 +2042,341 @@ renditionProcessorContract(drivenAdapterIntegrationTests, async () => {
     },
     close: () => runtime.dispose(),
   };
+});
+
+describe('native animation and static extraction', drivenAdapterIntegrationTests, () => {
+  const red = { r: 255, g: 0, b: 0, alpha: 1 };
+  const halfGreen = { r: 0, g: 255, b: 0, alpha: 0.5 };
+  const clear = { r: 0, g: 0, b: 255, alpha: 0 };
+  const timing = { frames: 3, loop: 3, delaysMs: [100, 40, 60] };
+  /** An opaque red canvas, a half-transparent green square blended over it, then a replaced
+   * fully transparent corner: composition decides every displayed frame. */
+  const composed = () =>
+    animatedWebp(64, 48, 3, [
+      { fill: red, delayMs: 100 },
+      { fill: halfGreen, delayMs: 40, rect: { x: 16, y: 16, width: 16, height: 16 } },
+      { fill: clear, delayMs: 60, rect: { x: 0, y: 0, width: 8, height: 8 }, replace: true },
+    ]);
+
+  async function animatedJob(
+    sourceId: string,
+    body: Buffer,
+    width: number,
+    height: number,
+    overrides: Partial<RenditionProcessingJob> = {}
+  ) {
+    const meta = await sharp(body, { animated: true }).metadata();
+    const job = await makeJob(sourceId, body, 'webp', width, height, {
+      motion: 'animated',
+      alpha: 'binary',
+      ...overrides,
+    });
+    return {
+      ...job,
+      sourceFacts: {
+        ...job.sourceFacts,
+        model: 'animated-sdr-webp',
+        animation: { frames: meta.pages ?? 1, loop: meta.loop ?? 0, delaysMs: meta.delay ?? [] },
+      },
+    };
+  }
+
+  async function processed(
+    runtime: Awaited<ReturnType<typeof createRuntime>>['runtime'],
+    job: RenditionProcessingJob
+  ) {
+    const result = await runtime.runPromise(RenditionProcessor.use((p) => p.process(job)));
+    if (result.kind !== 'processed') throw new Error('Expected processed animation');
+    const bytes = await drain(result.bytes);
+    await runtime.runPromise(result.closed);
+    expect(result.facts).toMatchObject({
+      byteLength: bytes.length,
+      digest: createHash('sha256').update(bytes).digest('hex'),
+      width: job.width,
+      height: job.height,
+      format: job.format,
+      motion: job.motion,
+      range: 'sdr',
+      orientation: 1,
+    });
+    return { facts: result.facts, bytes };
+  }
+
+  /** Displayed RGBA samples of every frame, without color management. */
+  async function frames(bytes: Buffer) {
+    const { data, info } = await sharp(bytes, { animated: true })
+      .keepIccProfile()
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const meta = await sharp(bytes, { animated: true }).metadata();
+    const pageHeight = meta.pageHeight ?? info.height;
+    return (frame: number, x: number, y: number) => {
+      const offset = ((frame * pageHeight + y) * info.width + x) * 4;
+      return [...data.subarray(offset, offset + 4)];
+    };
+  }
+
+  it('resizes an animation in WebP keeping composed frames, timing, loop count and alpha', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const { facts, bytes } = await processed(
+        runtime,
+        await animatedJob('resize-animation', await composed(), 32, 24)
+      );
+      expect(facts).toMatchObject({ animation: timing, gamut: 'srgb' });
+      expect(facts.alpha).not.toBe('opaque');
+      const meta = await sharp(bytes, { animated: true }).metadata();
+      expect(meta).toMatchObject({ format: 'webp', pages: 3, pageHeight: 24, loop: 3 });
+      expect(meta.delay).toEqual([100, 40, 60]);
+      const pixel = await frames(bytes);
+      expectNear(pixel(0, 12, 12), [255, 0, 0, 255], 12);
+      expectNear(pixel(1, 12, 12), [127, 128, 0, 255], 12);
+      expectNear(pixel(1, 2, 2), [255, 0, 0, 255], 12);
+      expect(pixel(2, 0, 0)[3]).toBe(0);
+      expectNear(pixel(2, 12, 12), [127, 128, 0, 255], 12);
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('converts an animation to GIF with the same delays, play count and thresholded alpha', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const job = await animatedJob('gif-animation', await composed(), 64, 48, {
+        ...conversion('gif'),
+        alphaOperation: { kind: 'threshold' },
+      });
+      const { facts, bytes } = await processed(runtime, job);
+      expect(facts).toMatchObject({ animation: timing, alpha: 'binary', gamut: 'srgb' });
+      const meta = await sharp(bytes, { animated: true }).metadata();
+      expect(meta).toMatchObject({ format: 'gif', pages: 3, loop: 3 });
+      expect(meta.delay).toEqual([100, 40, 60]);
+      // Three plays are the first and two repetitions.
+      const netscape = bytes.indexOf('NETSCAPE2.0');
+      expect(bytes.readUInt16LE(netscape + 13)).toBe(2);
+      const pixel = await frames(bytes);
+      expectNear(pixel(0, 40, 40), [255, 0, 0, 255], 8);
+      expectNear(pixel(1, 20, 20), [127, 128, 0, 255], 8);
+      expect(pixel(2, 2, 2)[3]).toBe(0);
+      expectNear(pixel(2, 20, 20), [127, 128, 0, 255], 8);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('pads and crops every frame of an animation', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const contained = await processed(
+        runtime,
+        await animatedJob('contain-animation', await composed(), 32, 32, {
+          framing: 'contain',
+          contentWidth: 32,
+          contentHeight: 24,
+          padding: 'transparent',
+        })
+      );
+      expect(contained.facts.animation).toEqual(timing);
+      const padded = await frames(contained.bytes);
+      for (const frame of [0, 1, 2]) {
+        expect(padded(frame, 16, 1)[3]).toBe(0);
+        expect(padded(frame, 16, 30)[3]).toBe(0);
+      }
+      expectNear(padded(1, 12, 16), [127, 128, 0, 255], 12);
+      expect(padded(2, 0, 4)[3]).toBe(0);
+
+      const covered = await processed(
+        runtime,
+        await animatedJob('cover-animation', await composed(), 24, 24, { framing: 'cover' })
+      );
+      expect(covered.facts.animation).toEqual(timing);
+      const cropped = await frames(covered.bytes);
+      expectNear(cropped(0, 8, 12), [255, 0, 0, 255], 12);
+      expectNear(cropped(1, 8, 12), [127, 128, 0, 255], 12);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('converts every frame of an sRGB animation into the Display-P3 output profile', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const { facts, bytes } = await processed(
+        runtime,
+        await animatedJob('p3-animation', await composed(), 64, 48, {
+          ...conversion('webp'),
+          gamut: 'p3',
+          gamutOperation: 'convert',
+        })
+      );
+      expect(facts).toMatchObject({ gamut: 'p3', animation: timing });
+      expect((await sharp(bytes).metadata()).icc).toBeDefined();
+      const pixel = await frames(bytes);
+      expectNear(pixel(0, 40, 40), [234, 51, 35, 255], 6);
+      expectNear(pixel(2, 40, 40), [234, 51, 35, 255], 6);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('extracts the first fully composed frame of an animation as a still', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const partialFirst = await animatedWebp(64, 48, 0, [
+        {
+          fill: { r: 0, g: 0, b: 255, alpha: 1 },
+          delayMs: 100,
+          rect: { x: 0, y: 0, width: 16, height: 16 },
+        },
+        { fill: red, delayMs: 100 },
+      ]);
+      const still = await processed(
+        runtime,
+        await animatedJob('still-animation', partialFirst, 64, 48, {
+          ...conversion('png'),
+          motion: 'static',
+        })
+      );
+      expect(still.facts.animation).toBeUndefined();
+      const meta = await sharp(still.bytes).metadata();
+      expect(meta).toMatchObject({ format: 'png', width: 64, height: 48 });
+      expect(meta.pages ?? 1).toBe(1);
+      expectNear(await encodedPixel(still.bytes, 4, 4), [0, 0, 255, 255], 0);
+      expect((await encodedPixel(still.bytes, 40, 40))[3]).toBe(0);
+
+      const jpeg = await processed(
+        runtime,
+        await animatedJob('jpeg-animation', await composed(), 32, 24, {
+          ...conversion('jpg'),
+          motion: 'static',
+          alpha: 'opaque',
+          alphaOperation: { kind: 'drop' },
+        })
+      );
+      expect(jpeg.facts).toMatchObject({ alpha: 'opaque' });
+      expectNear(await encodedPixel(jpeg.bytes, 12, 12), [255, 0, 0], 12);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('reports the timing of the recorded 1,850-frame picture within its facts budget', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const recorded = await pictureAnimation(1850, 10000000, 0);
+      const { facts } = await processed(
+        runtime,
+        await animatedJob('recorded-553', recorded, 1, 1, {
+          ...conversion('webp'),
+          alpha: 'opaque',
+          gamut: 'p3',
+          gamutOperation: 'convert',
+        })
+      );
+      expect(facts.animation).toEqual({
+        frames: 1850,
+        loop: 0,
+        delaysMs: Array(1850).fill(10000000),
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  }, 60000);
+
+  it.each([
+    [
+      'GIF of delays GIF rounds',
+      { ...conversion('gif'), alphaOperation: { kind: 'threshold' } },
+      [100, 15, 60],
+    ],
+    ['animated AVIF', conversion('avif'), [100, 40, 60]],
+    ['WebP of delays WebP rewrites', {}, [100, 10, 60]],
+  ] as const)('rejects %s before staging', async (_name, overrides, delaysMs) => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const job = await animatedJob('unsupported-animation', await composed(), 64, 48, overrides);
+      const exit = await runtime.runPromise(
+        RenditionProcessor.use((p) =>
+          p.process({
+            ...job,
+            sourceFacts: { ...job.sourceFacts, animation: { ...timing, delaysMs } },
+          })
+        ).pipe(Effect.exit)
+      );
+      if (!Exit.isFailure(exit)) throw new Error('Expected unsupported animation');
+      expect(Cause.squash(exit.cause)).toMatchObject({ operation: 'unsupported-path' });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  /** Noisy full-canvas frames keep the native child encoding long enough to interrupt. */
+  async function heavyAnimation() {
+    const size = 512;
+    const noise = (seed: number) => {
+      const raw = Buffer.alloc(size * size * 4);
+      for (let i = 0; i < raw.length; i++)
+        raw[i] = i % 4 === 3 ? 255 : ((i + seed) * 2654435761) >>> 24;
+      return raw;
+    };
+    return animatedWebp(
+      size,
+      size,
+      0,
+      Array.from({ length: 40 }, (_, i) => ({ fill: noise(i), delayMs: 100 }))
+    );
+  }
+
+  it('kills and reaps the child, and removes staging, when an animation is cancelled mid-encode', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const job = await animatedJob('cancel-animation', await heavyAnimation(), 512, 512, {
+        ...conversion('gif'),
+        alpha: 'opaque',
+      });
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const fiber = yield* RenditionProcessor.use((p) => p.process(job)).pipe(
+            Effect.forkDetach
+          );
+          let children: number[] = [];
+          for (let attempt = 0; attempt < 500 && children.length === 0; attempt++) {
+            yield* Effect.sleep('10 millis');
+            children = workerChildren();
+          }
+          expect(children).toHaveLength(1);
+          yield* Effect.sleep('300 millis');
+          expect(fiber.pollUnsafe()).toBeUndefined();
+          yield* Fiber.interrupt(fiber);
+          for (const pid of children) expect(alive(pid)).toBe(false);
+        })
+      );
+      expect(await readdir(stagingDir)).toEqual([]);
+      expect(workerChildren()).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 60000);
+
+  it('bounds animation processing by the deadline, reaping the child and staging', async () => {
+    const { runtime, stagingDir } = await createRuntime(500);
+    try {
+      const job = await animatedJob('deadline-animation', await heavyAnimation(), 512, 512, {
+        ...conversion('gif'),
+        alpha: 'opaque',
+      });
+      const exit = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(job)).pipe(Effect.exit)
+      );
+      if (!Exit.isFailure(exit)) throw new Error('Expected deadline failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'timeout' });
+      expect(workerChildren()).toEqual([]);
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 60000);
 });

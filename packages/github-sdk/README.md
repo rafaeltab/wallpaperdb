@@ -7,7 +7,8 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - **Configured target**: The caller supplies the base URL, token, owner, repository and Project. Nothing about a particular repository is built in.
 - **Complete objects**: A supported object is read with every scalar and enum field GitHub offers for it, under GitHub's own field names. `Repository.tempCloneToken` is the exception, because it is a credential.
 - **Complete lists**: A list is returned whole or the read fails as a whole. A list operation reads every page, each with a request of its own, up to a limit the caller may set. A list inside an object, such as an issue's labels, is reported as a plain array, and the read fails when GitHub holds more entries than it returned.
-- **Many issues in one request**: A read of several issues reports each number with its issue, or with nothing when the repository has no such issue, so one missing issue does not hide the others.
+- **Many issues and pull requests in one request**: A read of several issues, several pull requests, or both together reports each number with what it found, or with nothing when the repository has no such issue or pull request, so one missing item does not hide the others.
+- **Pull requests by head, base and state**: A list of pull requests can be limited to a head branch, a base branch and a set of states.
 - **Project field values by name**: An issue read reports, for each Project item of the issue, the values of the Project fields the caller names. Naming the fields keeps the query within the cost and size GitHub allows for a batch of issues.
 - **Quota facts and token scopes with every outcome**: Each result, successful or failed, reports the resource, limit, remaining, used and reset time GitHub sent, plus retry-after and GraphQL query cost when present, and the scopes granted to the token. A fact GitHub did not send is `null`.
 - **Validated responses**: Every response is decoded through a schema. A response that does not match is a failure, never a partial value.
@@ -25,7 +26,11 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 
 - The SDK makes no pacing, queuing, retry or caching decisions. Each call sends exactly one HTTP request, except a list operation, which sends one for each page. The quota facts of such a call are those of its last answer, with the GraphQL query cost of all its requests added up.
 - A further page of a REST list is requested from the configured base URL, whatever address GitHub announces it at, so the token is sent nowhere else.
-- A single issue the repository does not have is a `graphql-errors` failure whose error has the type `NOT_FOUND`. Only a read of several issues reports it per item.
+- A single issue or pull request the repository does not have is a `graphql-errors` failure whose error has the type `NOT_FOUND`. Only a read of several items reports it per item.
+- Issues and pull requests share their numbers, but an issue is found only as an issue and a pull request only as a pull request.
+- A pull request's `timelineItems` holds only the events that changed, deleted or force-pushed its base branch.
+- A requested reviewer is read as a user, a bot, a mannequin or a team. Any other kind is reported by its kind alone.
+- A pull request's `baseRefOid` is the base commit GitHub last compared it with, which can be older than the tip of `baseRef`.
 - The blocked-by list of the REST endpoint holds issues under the REST API's field names, with their scalar fields, author, labels and assignees, in the order the dependencies were added. The `blockedBy` field of an issue lists the newest dependency first.
 - It depends on no Factory package. Sync, storage, pacing and availability belong to its consumers.
 - Local Git operations against the GitHub remote are outside this package.
@@ -43,7 +48,7 @@ A checked surface is implemented. The unchecked surfaces in the first list are p
 - [x] **Repository**: read the repository, including visibility, the viewer's permissions and the default branch with its tip.
 - [x] **Issues**: read one, read many in one request, and list, including labels, assignees, author, parent issue, comment count, Project items with their field values, blocked-by dependencies, closing pull requests and cross-reference timeline events.
 - [x] **Issue dependencies**: read an issue's blocked-by list through the REST endpoint.
-- [ ] **Pull requests**: read one, read many in one request, and list filtered by head, base and state, including draft state, mergeability, head and base refs and commits, merge state and merge commit, labels, review decision, reviews, requested reviewers, closing issue references and base-ref timeline events.
+- [x] **Pull requests**: read one, read many in one request, alone or together with issues, and list filtered by head, base and state, including draft state, mergeability, head and base refs and commits, merge state and merge commit, labels, review decision, reviews, requested reviewers, closing issue references and base-ref timeline events.
 - [ ] **Pull request update**: change a pull request's base branch.
 - [ ] **Checks**: read the status check rollup of a commit with its check runs and status contexts, and whether each is required for a given pull request.
 - [ ] **Actions**: list workflow runs, and read a run's jobs with their steps.

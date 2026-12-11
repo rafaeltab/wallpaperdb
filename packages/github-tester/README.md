@@ -10,6 +10,7 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 - **Realistic quota**: Each answered request is charged to its resource, so quota goes down as requests are made and returns at the reset time. A request to a resource with no quota left is refused as GitHub refuses it.
 - **Scripted failures**: A test makes the simulated GitHub unavailable, leaves a request unanswered so that it times out, or has it answer with a secondary rate limit with or without a retry-after, with 401, 403, 404, 422 or a 5xx status, or with GraphQL errors beside the data. A script fails the next request, a number of requests or every request until it is cleared, and can be limited to one operation. Both drivers report each failure identically.
 - **Controlled time**: The tester's clock starts at a fixed instant and moves only when the test advances it.
+- **Checked against the real GitHub**: Stored captures of the real GitHub's answers are the reference for the fake server and for the SDK's schemas. See [fidelity](#fidelity-to-the-real-github).
 - **Recorded requests**: The tester lists the requests it received with their quota cost and the failure each met, in the same form for both drivers. The HTTP driver also lists the raw HTTP requests it received.
 
 ## Boundaries and constraints
@@ -21,3 +22,48 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 - Timeouts run on the real clock in both drivers, because the SDK's do. The tester's clock controls GitHub's time only.
 - It depends on the SDK and on no Factory package.
 - Tests that need both packages live here, because the SDK cannot depend on its own tester.
+
+## Fidelity to the real GitHub
+
+[`captures/`](captures) holds, for every SDK operation, the requests the SDK sent to the real GitHub and the answers GitHub gave. The [recorded-response tests](test/recorded-responses.test.ts) read those files and fail when:
+
+- the SDK no longer builds a captured request the same way,
+- the SDK drops or misreads a field or quota fact GitHub answered, or
+- the fake server answers with another status, another header format or another shape than GitHub did. Shape means the fields, their types, whether a field is null, whether a list is empty and how a time is written. Values are free to differ.
+
+No test calls GitHub. The tests read only the stored captures, and a test that tries to reach anything beyond the loopback interface fails.
+
+### The capture repository
+
+The captures are taken from the private repository `zero-two-rafaeltab/wallpaperdb-github-sdk-captures`. It exists only to be read by the capture, so whatever a captured operation reads must be created there and left in place. The capture refuses a repository that is not private.
+
+### Running the capture
+
+The capture is run by hand, when an operation is added or when GitHub changes. It needs only a token that can read the capture repository and that repository's name:
+
+```sh
+make build PACKAGE=github-tester
+GITHUB_CAPTURE_TOKEN="$(gh auth token)" \
+  GITHUB_CAPTURE_REPOSITORY=zero-two-rafaeltab/wallpaperdb-github-sdk-captures \
+  make run PACKAGE=github-tester SCRIPT=capture
+```
+
+It makes every call in [the capture's table](src/capture/operations.ts) through the real SDK and replaces the files in `captures/`. It stores nothing unless every call succeeds. Commit the changed files.
+
+### What a stored capture holds
+
+A capture is committed to a public history, so [the scrubbing](src/capture/scrub.ts) decides what is stored:
+
+- **Kept as GitHub sent it**: the names, ids, URLs, commit SHAs and times of the capture repository and of the account that owns it, the token's scopes, and the quota numbers.
+- **Removed**: the token wherever it appears in a header, a path or a body value, cookies, and every value the scrubbing recognises as an email address or an IPv4 address. Each is replaced by a placeholder or left out. The patterns are narrow: an IPv6 address is not recognised, and an email address is recognised only as far as it is written with ASCII letters, digits and `.`, `_`, `%`, `+` or `-`. The `git@github.com` of an SSH remote is kept, because it identifies nobody.
+- **Left out**: request headers the HTTP client adds by itself, and every response header that is not part of GitHub's API contract. Request ids are among the headers left out.
+
+The capture stores nothing when a credential-shaped value is left after scrubbing, and [a test](test/stored-captures.test.ts) checks the stored files for the same.
+
+### Adding an operation
+
+1. Add the call to [the capture's table](src/capture/operations.ts). The package does not compile while an SDK operation is missing from it.
+2. Create whatever the call reads in the capture repository.
+3. Run the capture and commit the new file.
+4. In the [recorded-response tests](test/recorded-responses.test.ts), add the value the SDK must report for the captured answer to `reportedValues`, and extend `resemble` so the simulated repository holds what the capture repository holds. The tests name every difference that is left.
+5. When the operation depends on a response header that is not stored yet, add it to the list in [the scrubbing](src/capture/scrub.ts) and run the capture again.

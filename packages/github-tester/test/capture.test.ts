@@ -1,0 +1,365 @@
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { type Capture, captureGitHub, runCapture } from '../src/capture/index.js';
+import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+
+const token = 'capture-test-token-0123456789';
+
+interface Scenario {
+  readonly tester: GitHubTester;
+  readonly directory: string;
+  /** Captures the simulated GitHub the way the script captures the real one. */
+  capture(): Promise<readonly string[]>;
+  stored(name: string): Promise<Capture>;
+}
+
+/** Stands a private simulated repository in for the capture repository on the real GitHub. */
+async function withCaptureRepository(run: (scenario: Scenario) => Promise<void>) {
+  const tester = await startGitHubTester({ driver: httpDriver(), token });
+  const directory = await mkdtemp(join(tmpdir(), 'github-captures-'));
+  const baseUrl = tester.http?.baseUrl ?? '';
+  tester.updateRepository({ visibility: 'PRIVATE' });
+  try {
+    await run({
+      tester,
+      directory,
+      capture: () =>
+        captureGitHub({ baseUrl, token, owner: 'octocat', repository: 'demo', directory }),
+      stored: async (name) => JSON.parse(await readFile(join(directory, name), 'utf8')),
+    });
+  } finally {
+    await rm(directory, { recursive: true });
+    await tester.stop();
+  }
+}
+
+it(
+  'stores what the SDK sent and GitHub answered for every operation',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ capture, directory, stored }) => {
+      const written = await capture();
+
+      expect(await readdir(directory)).toEqual(['readRateLimit.json', 'readRepository.json']);
+      expect([...written].sort()).toEqual([
+        join(directory, 'readRateLimit.json'),
+        join(directory, 'readRepository.json'),
+      ]);
+      expect(await stored('readRepository.json')).toMatchObject({
+        operation: 'readRepository',
+        exchanges: [
+          {
+            request: {
+              method: 'POST',
+              path: '/graphql',
+              headers: {
+                accept: 'application/vnd.github+json',
+                'content-type': 'application/json',
+                'x-github-api-version': '2022-11-28',
+              },
+              body: {
+                query: expect.stringMatching(/^query ReadRepository\(/),
+                variables: { owner: 'octocat', name: 'demo' },
+              },
+            },
+            response: {
+              status: 200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'x-ratelimit-resource': 'graphql',
+              },
+              body: {
+                data: {
+                  repository: { nameWithOwner: 'octocat/demo', visibility: 'PRIVATE' },
+                  rateLimit: { cost: 1 },
+                },
+              },
+            },
+          },
+        ],
+      });
+      expect(await stored('readRateLimit.json')).toMatchObject({
+        operation: 'readRateLimit',
+        exchanges: [
+          {
+            request: { method: 'GET', path: '/rate_limit', body: null },
+            response: { status: 200, body: { resources: { core: { limit: 5000 } } } },
+          },
+        ],
+      });
+    });
+  }
+);
+
+it(
+  'stores no exchange besides the ones each operation made',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ capture, stored }) => {
+      await capture();
+
+      const captures = [await stored('readRepository.json'), await stored('readRateLimit.json')];
+      expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([1, 1]);
+    });
+  }
+);
+
+it('never stores the token', drivenAdapterIntegrationTests, async () => {
+  await withCaptureRepository(async ({ capture, directory, stored }) => {
+    await capture();
+
+    for (const name of await readdir(directory)) {
+      expect(await readFile(join(directory, name), 'utf8')).not.toContain(token);
+    }
+    const [{ request }] = (await stored('readRepository.json')).exchanges;
+    expect(request.headers.authorization).toBe('Bearer <redacted>');
+  });
+});
+
+it(
+  'stores answers without the email addresses of people',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, stored }) => {
+      tester.updateRepository({
+        viewerDefaultCommitEmail: 'octocat@example.org',
+        viewerPossibleCommitEmails: ['octocat@example.org'],
+      });
+
+      await capture();
+
+      expect(await stored('readRepository.json')).toMatchObject({
+        exchanges: [
+          {
+            response: {
+              body: {
+                data: {
+                  repository: {
+                    viewerDefaultCommitEmail: 'redacted@example.com',
+                    viewerPossibleCommitEmails: ['redacted@example.com'],
+                    sshUrl: 'git@github.com:octocat/demo.git',
+                  },
+                },
+              },
+            },
+          },
+        ],
+      });
+    });
+  }
+);
+
+it('replaces the stored responses when it runs again', drivenAdapterIntegrationTests, async () => {
+  await withCaptureRepository(async ({ tester, capture, stored }) => {
+    await capture();
+    tester.updateRepository({ description: 'Changed since the last capture' });
+
+    await capture();
+
+    expect(await stored('readRepository.json')).toMatchObject({
+      exchanges: [
+        {
+          response: {
+            body: { data: { repository: { description: 'Changed since the last capture' } } },
+          },
+        },
+      ],
+    });
+  });
+});
+
+it.each(['PUBLIC', 'INTERNAL'] as const)(
+  'refuses to capture a %s repository',
+  drivenAdapterIntegrationTests,
+  async (visibility) => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.updateRepository({ visibility });
+
+      await expect(capture()).rejects.toThrow(
+        `octocat/demo is ${visibility}. Captures are taken only from a private repository.`
+      );
+
+      expect(await readdir(directory)).toEqual([]);
+      expect(tester.requests().map(({ operation }) => operation)).toEqual(['readRepository']);
+    });
+  }
+);
+
+it(
+  'stores nothing when the capture repository cannot be read',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.failNextRequest({ kind: 'http-status', status: 404 });
+
+      await expect(capture()).rejects.toThrow('octocat/demo could not be read: not-found');
+
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
+it('stores nothing when GitHub refuses an operation', drivenAdapterIntegrationTests, async () => {
+  await withCaptureRepository(async ({ tester, capture, directory }) => {
+    tester.failNextRequest({ kind: 'http-status', status: 503 }, { operation: 'readRateLimit' });
+
+    await expect(capture()).rejects.toThrow('readRateLimit failed: server-error');
+
+    expect(await readdir(directory)).toEqual([]);
+  });
+});
+
+it(
+  'stores nothing when GitHub drops the connection of an operation',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.failNextRequest({ kind: 'unavailable' }, { operation: 'readRateLimit' });
+
+      await expect(capture()).rejects.toThrow('readRateLimit failed: unavailable');
+
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
+it(
+  'stores nothing when an answer holds a credential-shaped value',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      const leaked = `ghp_${'a1B2'.repeat(9)}`;
+      tester.updateRepository({ description: `Deploy with ${leaked}` });
+
+      const refusal = await capture().catch((error: Error) => error.message);
+
+      expect(refusal).toBe(
+        'readRepository holds exchanges.0.response.body.data.repository.description: a GitHub token. Nothing was stored.'
+      );
+      expect(refusal).not.toContain(leaked);
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
+it(
+  'stores nothing when the token is left where the scrubbing does not look',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.setQuota(token, { limit: 1 });
+
+      const refusal = await capture().catch((error: Error) => error.message);
+
+      expect(refusal).toBe('readRateLimit holds the token. Nothing was stored.');
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
+it('runs from a token and a repository name alone', drivenAdapterIntegrationTests, async () => {
+  await withCaptureRepository(async ({ tester, directory }) => {
+    const reported: string[] = [];
+
+    const exitCode = await runCapture(
+      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+      (line) => reported.push(line),
+      { baseUrl: tester.http?.baseUrl, directory }
+    );
+
+    expect(exitCode).toBe(0);
+    expect(await readdir(directory)).toEqual(['readRateLimit.json', 'readRepository.json']);
+    expect(reported).toEqual([
+      `Stored 2 captures of octocat/demo in ${directory}: readRateLimit.json, readRepository.json`,
+    ]);
+  });
+});
+
+it.each([
+  ['no token', { GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
+  ['an empty token', { GITHUB_CAPTURE_TOKEN: '', GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
+  [
+    'a token with a line break',
+    { GITHUB_CAPTURE_TOKEN: `${token}\nsecond-line`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+  ],
+  [
+    'a token with a space',
+    { GITHUB_CAPTURE_TOKEN: `Bearer ${token}`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+  ],
+  ['no repository', { GITHUB_CAPTURE_TOKEN: token }],
+  [
+    'a repository without an owner',
+    { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'demo' },
+  ],
+  ['a repository path', { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'a/b/c' }],
+] as const)(
+  'explains what it needs when given %s, without calling GitHub',
+  drivenAdapterIntegrationTests,
+  async (_missing, environment) => {
+    await withCaptureRepository(async ({ tester, directory }) => {
+      const reported: string[] = [];
+
+      const exitCode = await runCapture(environment, (line) => reported.push(line), {
+        baseUrl: tester.http?.baseUrl,
+        directory,
+      });
+
+      expect(exitCode).toBe(1);
+      expect(reported).toEqual([
+        'Set GITHUB_CAPTURE_TOKEN to a GitHub token and GITHUB_CAPTURE_REPOSITORY to the private capture repository as owner/name.',
+      ]);
+      expect(tester.http?.requests()).toEqual([]);
+    });
+  }
+);
+
+it(
+  'never reports the token, even when a refusal repeats it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const refusing = createServer((request, response) => {
+      request.resume();
+      response.writeHead(404, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: `Nothing is visible to ${token}` }));
+    });
+    await new Promise<void>((resolve) => refusing.listen(0, '127.0.0.1', resolve));
+    const { port } = refusing.address() as AddressInfo;
+    const reported: string[] = [];
+
+    const exitCode = await runCapture(
+      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+      (line) => reported.push(line),
+      { baseUrl: `http://127.0.0.1:${port}`, directory: tmpdir() }
+    );
+    refusing.closeAllConnections();
+    await new Promise<void>((resolve) => refusing.close(() => resolve()));
+
+    expect(exitCode).toBe(1);
+    expect(reported).toEqual([
+      'octocat/demo could not be read: not-found (Nothing is visible to <redacted>)',
+    ]);
+  }
+);
+
+it('reports why a capture stopped and fails', drivenAdapterIntegrationTests, async () => {
+  await withCaptureRepository(async ({ tester, directory }) => {
+    tester.updateRepository({ visibility: 'PUBLIC' });
+    const reported: string[] = [];
+
+    const exitCode = await runCapture(
+      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+      (line) => reported.push(line),
+      { baseUrl: tester.http?.baseUrl, directory }
+    );
+
+    expect(exitCode).toBe(1);
+    expect(reported).toEqual([
+      'octocat/demo is PUBLIC. Captures are taken only from a private repository.',
+    ]);
+  });
+});

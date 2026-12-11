@@ -29,7 +29,8 @@
     "test": "vitest run",
     "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
     "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
-    "check-types": "tsc --noEmit"
+    "check-types": "tsc --noEmit",
+    "capture": "node dist/src/capture/main.js"
   },
   "dependencies": {
     "@wallpaperdb/github-sdk": "workspace:*",

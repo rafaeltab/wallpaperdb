@@ -8,21 +8,35 @@ it(
   async () => {
     const result = await runThroughEveryDriver((tester) => tester.github.readRateLimit());
 
-    const core = { limit: 5000, used: 0, remaining: 5000, resetAt: '2026-01-01T01:00:00.000Z' };
+    const unused = (limit: number, resetAt: string) => ({
+      limit,
+      used: 0,
+      remaining: limit,
+      resetAt,
+    });
+    const hourly = (limit: number) => unused(limit, '2026-01-01T01:00:00.000Z');
+    const everyMinute = (limit: number) => unused(limit, '2026-01-01T00:01:00.000Z');
     expect(result).toEqual({
       ok: true,
       value: {
         resources: {
-          core,
-          search: { limit: 30, used: 0, remaining: 30, resetAt: '2026-01-01T00:01:00.000Z' },
-          graphql: {
-            limit: 5000,
-            used: 0,
-            remaining: 5000,
-            resetAt: '2026-01-01T01:00:00.000Z',
-          },
+          core: hourly(5000),
+          search: everyMinute(30),
+          graphql: hourly(5000),
+          integration_manifest: hourly(5000),
+          source_import: everyMinute(100),
+          code_scanning_autofix: everyMinute(10),
+          actions_runner_registration: hourly(10000),
+          scim: hourly(15000),
+          dependency_snapshots: everyMinute(100),
+          dependency_sbom: everyMinute(100),
+          audit_log: hourly(1750),
+          audit_log_streaming: hourly(15),
+          code_search: everyMinute(10),
+          copilot_usage_records: hourly(1750),
+          enterprise_token_inventory: hourly(1750),
         },
-        rate: core,
+        rate: hourly(5000),
       },
       quota: {
         resource: 'core',
@@ -87,7 +101,7 @@ it('reports the quota the test sets for a resource', drivenAdapterIntegrationTes
   const observed = await runThroughEveryDriver(async (tester) => {
     tester.advanceTime(30_000);
     tester.setQuota('graphql', { limit: 10, remaining: 2, windowSeconds: 60 });
-    tester.setQuota('code_search', { limit: 10 });
+    tester.setQuota('not_reported_until_set', { limit: 10 });
     const read = await tester.github.readRepository();
     const rateLimit = await tester.github.readRateLimit();
     return { read: read.quota, rateLimit: rateLimit.ok ? rateLimit.value.resources : null };
@@ -102,7 +116,12 @@ it('reports the quota the test sets for a resource', drivenAdapterIntegrationTes
   });
   expect(observed.rateLimit).toMatchObject({
     graphql: { limit: 10, used: 9, remaining: 1, resetAt: '2026-01-01T00:01:30.000Z' },
-    code_search: { limit: 10, used: 0, remaining: 10, resetAt: '2026-01-01T01:00:30.000Z' },
+    not_reported_until_set: {
+      limit: 10,
+      used: 0,
+      remaining: 10,
+      resetAt: '2026-01-01T01:00:30.000Z',
+    },
   });
 });
 

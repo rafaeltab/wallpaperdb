@@ -25,6 +25,10 @@ const quotaRefusals = {
   rest: { status: 403, graphqlErrorType: null },
 } as const satisfies Record<RecordedRequest['api'], Pick<Refusal, 'status' | 'graphqlErrorType'>>;
 
+/** GitHub writes times to the second, as in `2026-01-01T00:00:00Z`. */
+const gitHubTime = (milliseconds: number) =>
+  new Date(milliseconds).toISOString().replace(/\.\d+Z$/, 'Z');
+
 export interface Simulation {
   readonly protocol: GitHubSimulation;
   readonly dsl: GitHubDsl;
@@ -36,11 +40,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   let nowMs = Date.parse(startedAt);
   if (Number.isNaN(nowMs)) throw new TypeError(`The tester start time is not a date: ${startedAt}`);
   const quota = createQuotaLedger(() => nowMs);
-  const repository = createRepositoryState(
-    target.owner,
-    target.repository,
-    new Date(nowMs).toISOString()
-  );
+  const repository = createRepositoryState(target.owner, target.repository, gitHubTime(nowMs));
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
   let scopes: readonly string[] | null = ['repo', 'project'];

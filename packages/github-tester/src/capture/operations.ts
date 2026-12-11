@@ -54,4 +54,6 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
       issues: [capturedIssues.issue, capturedPullRequests.open],
       pullRequests: [capturedPullRequests.open, capturedIssues.issue],
     }),
+  compareCommits: (github) => github.compareCommits('main', 'capture/open'),
+  readBranchRef: (github) => github.readBranchRef('main'),
 };

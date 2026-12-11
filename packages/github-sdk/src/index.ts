@@ -1,4 +1,6 @@
+export type { BranchRef, CommitDetails, GitActor, GitSignature } from './branch-ref.js';
 export { createGitHub } from './client.js';
+export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
 export type {
   CallOptions,
   GitHub,
@@ -23,7 +25,7 @@ export type {
   TokenScopes,
 } from './contract.js';
 export type { CrossReferencedEvent, Issue, ProjectItem, ProjectItemFieldValue } from './issue.js';
-export type { RestIssue, RestLabel, RestUser } from './issue-dependencies.js';
+export type { RestIssue, RestLabel } from './issue-dependencies.js';
 export type {
   BaseRefEvent,
   PullRequest,
@@ -42,3 +44,4 @@ export type {
   User,
 } from './related-objects.js';
 export type { Repository } from './repository.js';
+export type { RestUser } from './rest-objects.js';

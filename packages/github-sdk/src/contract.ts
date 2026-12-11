@@ -1,3 +1,5 @@
+import type { BranchRef } from './branch-ref.js';
+import type { CommitComparison } from './comparison.js';
 import type { Issue } from './issue.js';
 import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
@@ -175,4 +177,15 @@ export interface GitHub {
     numbers: IssueAndPullRequestNumbers,
     options?: IssueReadOptions
   ): Promise<GitHubResult<IssueAndPullRequestLookups>>;
+  /**
+   * Compares the head with the base, each a branch name or a commit SHA, in one request. Fails as
+   * an incomplete read when GitHub leaves out commits or may leave out changed files.
+   */
+  compareCommits(
+    base: string,
+    head: string,
+    options?: CallOptions
+  ): Promise<GitHubResult<CommitComparison>>;
+  /** A repository without the branch is a `not-found` failure. */
+  readBranchRef(name: string, options?: CallOptions): Promise<GitHubResult<BranchRef>>;
 }

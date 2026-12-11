@@ -1437,6 +1437,32 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
       );
       expect(p3Red.facts).toMatchObject({ gamut: 'p3', alpha: 'opaque' });
       expectNear(await encodedPixel(p3Red.bytes, 16, 8), [234, 51, 34], 2);
+
+      // A composite color under gamut conversion lands in the output gamut, not the Source's.
+      const narrowed = await convert(
+        runtime,
+        await makeJob('composite-p3-srgb', p3, 'png', 32, 16, {
+          path: 'convert',
+          gamut: 'srgb',
+          gamutOperation: 'convert',
+          alpha: 'opaque',
+          alphaOperation: { kind: 'composite', color: '#ff8800' },
+        })
+      );
+      expect(narrowed.facts).toMatchObject({ gamut: 'srgb', alpha: 'opaque' });
+      expectNear(await encodedPixel(narrowed.bytes, 16, 8), [255, 136, 0], 2);
+      const widened = await convert(
+        runtime,
+        await makeJob('composite-srgb-p3', eight, 'png', 64, 32, {
+          path: 'convert',
+          gamut: 'p3',
+          gamutOperation: 'convert',
+          alpha: 'opaque',
+          alphaOperation: { kind: 'composite', color: '#ff0000' },
+        })
+      );
+      expect(widened.facts).toMatchObject({ gamut: 'p3', alpha: 'opaque' });
+      expectNear(await encodedPixel(widened.bytes, 10, 16), [234, 51, 34], 2);
     } finally {
       await runtime.dispose();
     }

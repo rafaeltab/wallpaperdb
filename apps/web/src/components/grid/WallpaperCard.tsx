@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-import type { Wallpaper } from '@/lib/graphql/types';
 import type { GridItemRendererProps } from './types';
 
 /**
@@ -32,7 +31,7 @@ export function WallpaperCard({
   const [isLoaded, setIsLoaded] = useState(false);
 
   // Extract wallpaper from metadata
-  const wallpaper = item.metadata?.wallpaper as Wallpaper | undefined;
+  const wallpaper = item.metadata?.wallpaper;
   const { share, download } = useWallpaperActions(wallpaper?.wallpaperId);
 
   // Render skeleton placeholder for loading items

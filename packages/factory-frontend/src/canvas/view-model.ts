@@ -6,6 +6,7 @@ import {
   title,
   type Board,
   type Issue,
+  type IssueId,
   type PullRequest,
 } from './model.js';
 import type { Edge } from './routing.js';
@@ -280,7 +281,7 @@ function workCard(
   id: number,
   parent: number | undefined,
   pr: PullRequest | undefined,
-  associated: readonly string[]
+  associated: readonly IssueId[]
 ): CanvasItem {
   const prMetadata = pr?.metadata.state === 'known' ? pr.metadata.value : undefined;
   return {
@@ -295,7 +296,7 @@ function workCard(
     prUrl: prMetadata?.url,
     draft: prMetadata?.draft,
     issueNumbers: associated.flatMap((key) => {
-      const issue = board.entities.issues[key as keyof Board['entities']['issues']];
+      const issue = board.entities.issues[key];
       return issue
         ? [
             {
@@ -315,14 +316,14 @@ function projectParentContexts(
   meta: (entity: ReturnType<typeof subject>, issue?: Issue) => CanvasMetadata,
   metadata: CanvasData['metadata']
 ) {
-  const parentIssues = new Map<string, string>();
+  const parentIssues = new Map<IssueId, IssueId>();
   for (const relation of Object.values(board.entities.relationships))
     if (relation.kind === 'parent' && !parentIssues.has(relation.childIssueId))
       parentIssues.set(relation.childIssueId, relation.parentIssueId);
 
   const parentIds = [...new Set(parentIssues.values())].map((key) => {
     const id = identity(key);
-    const issue = board.entities.issues[key as keyof Board['entities']['issues']];
+    const issue = board.entities.issues[key];
     metadata[id] = meta(issue, issue);
     return id;
   });

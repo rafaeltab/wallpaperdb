@@ -7,6 +7,7 @@ import {
 	defaultDockerLock,
 	inspectDockerQueue,
 } from "./lib/docker-queue.ts";
+import { errorCode, errorMessage, errorStatus } from "./lib/errors.ts";
 
 const args = process.argv.slice(2);
 const file =
@@ -18,9 +19,10 @@ let child: import("node:child_process").ChildProcess;
 let interrupted: number | undefined;
 let killer: string | number | NodeJS.Timeout | undefined;
 let stopping: Promise<void> | undefined;
+
 for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
 	process.on(signal, () => {
-		interrupted = 128 + constants.signals[signal as NodeJS.Signals];
+		interrupted = 128 + constants.signals[signal];
 		abort.abort();
 		const pid = child?.pid;
 		if (pid === undefined) return;
@@ -38,8 +40,7 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
 				try {
 					process.kill(-pid, 0);
 				} catch (caught) {
-					const error = caught as NodeJS.ErrnoException & { status?: number };
-					if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+					if (errorCode(caught) === "ESRCH") {
 						clearTimeout(killer);
 						resolve();
 					}
@@ -110,7 +111,7 @@ try {
 				resolve(
 					interrupted ??
 						status ??
-						128 + constants.signals[signal as NodeJS.Signals],
+						(signal ? 128 + constants.signals[signal] : 1),
 				),
 			);
 		});
@@ -121,10 +122,8 @@ try {
 		process.exitCode = result;
 	}
 } catch (caught) {
-	const error = caught as NodeJS.ErrnoException & { status?: number };
-	console.error(error.message);
-	process.exitCode =
-		interrupted ?? (error as Error & { status?: number }).status ?? 1;
+	console.error(errorMessage(caught));
+	process.exitCode = interrupted ?? errorStatus(caught) ?? 1;
 } finally {
 	await stopping;
 	clearTimeout(killer);

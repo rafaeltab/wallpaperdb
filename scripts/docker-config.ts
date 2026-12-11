@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorCode } from "./lib/errors.ts";
 
 // Docker and Compose discover plugins from configuration, not the executable
 // PATH. Keep a private derived config, retaining the source credentials/context.
@@ -38,8 +39,7 @@ function link(target: string, path: string) {
 	try {
 		symlinkSync(target, path);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		if (errorCode(caught) !== "EEXIST") throw caught;
 	}
 }
 for (const [name, path] of plugins) link(path, join(pluginDirectory, name));
@@ -59,7 +59,6 @@ try {
 		mode: 0o600,
 	});
 } catch (caught) {
-	const error = caught as NodeJS.ErrnoException & { status?: number };
-	if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	if (errorCode(caught) !== "EEXIST") throw caught;
 }
 console.log(directory);

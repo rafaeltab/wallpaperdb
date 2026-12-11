@@ -73,18 +73,20 @@ export function t3McpSessionIssuer(config: {
   const now = config.now ?? Date.now;
   const origin = new URL(config.endpoint).origin;
   const location = config.authBaseDir ? ['--base-dir', config.authBaseDir] : [];
-  const post = async (path: string, body: object, form = false) => {
+  const send = async (path: string, contentType: string, payload: string) => {
     const response = await fetch(new URL(path, origin), {
       method: 'POST',
-      headers: { 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json' },
-      body: form
-        ? new URLSearchParams(body as Record<string, string>).toString()
-        : JSON.stringify(body),
+      headers: { 'content-type': contentType },
+      body: payload,
       signal: AbortSignal.timeout(15000),
     });
     const text = await response.text();
     return { status: response.status, body: text ? (JSON.parse(text) as unknown) : null };
   };
+  const postJson = (path: string, body: object) =>
+    send(path, 'application/json', JSON.stringify(body));
+  const postForm = (path: string, body: Record<string, string>) =>
+    send(path, 'application/x-www-form-urlencoded', new URLSearchParams(body).toString());
   const step = async <T>(name: string, run: () => Promise<T>) => {
     try {
       return await run();
@@ -104,7 +106,7 @@ export function t3McpSessionIssuer(config: {
   };
   const register = () =>
     step('register', async () => {
-      const result = await post('/oauth/mcp/register', {
+      const result = await postJson('/oauth/mcp/register', {
         client_name: 'WallpaperDB factory',
         redirect_uris: [callback],
         token_endpoint_auth_method: 'none',
@@ -156,7 +158,7 @@ export function t3McpSessionIssuer(config: {
     let consumed = false;
     try {
       const approved = await step('approval', async () => {
-        const result = await post('/oauth/mcp/decision', {
+        const result = await postJson('/oauth/mcp/decision', {
           authorization,
           decision: { _tag: 'pairing-code', access, code: code.credential },
         });
@@ -179,18 +181,14 @@ export function t3McpSessionIssuer(config: {
         return approvedCode;
       });
       return await step('token', async () => {
-        const result = await post(
-          '/oauth/mcp/token',
-          {
-            grant_type: 'authorization_code',
-            code: approved,
-            redirect_uri: callback,
-            client_id: clientId,
-            code_verifier: verifier,
-            resource: config.endpoint,
-          },
-          true
-        );
+        const result = await postForm('/oauth/mcp/token', {
+          grant_type: 'authorization_code',
+          code: approved,
+          redirect_uri: callback,
+          client_id: clientId,
+          code_verifier: verifier,
+          resource: config.endpoint,
+        });
         expectStatus('token', result.status, 200);
         const issued = token.parse(result.body);
         const granted = issued.scope.split(' ');
@@ -204,7 +202,7 @@ export function t3McpSessionIssuer(config: {
   };
   const revoke = (value: string) =>
     step('revoke', async () => {
-      expectStatus('revoke', (await post('/oauth/mcp/revoke', { token: value }, true)).status, 200);
+      expectStatus('revoke', (await postForm('/oauth/mcp/revoke', { token: value })).status, 200);
     });
   const verifyCeiling = (value: string) =>
     step('verify', async () => {

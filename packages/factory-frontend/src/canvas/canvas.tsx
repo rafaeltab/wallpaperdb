@@ -456,19 +456,16 @@ export function Canvas({
       onFocus: () => setHovered({ id, instance }),
       onBlur: () => setHovered((current) => (current?.instance === instance ? undefined : current)),
       onClick: (e: React.MouseEvent) => {
-        if (!(e.target as Element).closest('a,button')) {
-          const key = (e.target as Element)
-            .closest('[data-expand-title]')
-            ?.getAttribute('data-expand-title');
-          if (key && titleMode === 'expand')
-            setExpandedNames((current) => {
-              const next = new Set(current);
-              if (next.has(key)) next.delete(key);
-              else next.add(key);
-              return next;
-            });
-          lock(id, instance);
-        }
+        if (!(e.target instanceof Element) || e.target.closest('a,button')) return;
+        const key = e.target.closest('[data-expand-title]')?.getAttribute('data-expand-title');
+        if (key && titleMode === 'expand')
+          setExpandedNames((current) => {
+            const next = new Set(current);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          });
+        lock(id, instance);
       },
       onKeyDown: (e: React.KeyboardEvent) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -495,6 +492,7 @@ export function Canvas({
         {...attributes(item.id)}
         className={`cc-item ${item.pr ? `cc-pr-row ${box.stacked ? '' : 'cc-solo-pr'}` : 'cc-issue-card'} ${item.active ? 'cc-active-job' : ''} ${emphasis === 'selected' ? 'cc-selected' : ''} ${emphasis === 'related' ? 'cc-related' : ''} ${emphasis === 'dimmed' ? 'cc-dimmed' : ''} `}
         style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
           {
             left: box.x,
             top: box.y,
@@ -584,6 +582,7 @@ export function Canvas({
         key={group.key}
         data-group={group.key}
         style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
           {
             left: group.x,
             top: group.y,
@@ -610,8 +609,13 @@ export function Canvas({
         role="presentation"
         ref={motionRoot}
         className={`cc-app cc-titles-${titleMode} cc-highlight-${highlightStyle}`}
-        style={{ '--cc-label-column': `${data.labelColumn}px` } as React.CSSProperties}
-        onPointerMove={(event) => tooltip.current?.show(event.target as Element)}
+        style={
+          // biome-ignore lint/plugin/noTypeAssertion: React.CSSProperties omits CSS custom properties (--*)
+          { '--cc-label-column': `${data.labelColumn}px` } as React.CSSProperties
+        }
+        onPointerMove={(event) => {
+          if (event.target instanceof Element) tooltip.current?.show(event.target);
+        }}
         onPointerLeave={() => {
           hideTooltip();
           setHoverName(undefined);
@@ -619,8 +623,11 @@ export function Canvas({
         onClick={(e) => {
           if (
             !suppressCanvasClick.current &&
-            !(e.target as Element).closest(
-              '.cc-item,.cc-parent-head,.cc-selection,button,a,input,select,textarea,.cc-minimap'
+            !(
+              e.target instanceof Element &&
+              e.target.closest(
+                '.cc-item,.cc-parent-head,.cc-selection,button,a,input,select,textarea,.cc-minimap'
+              )
             )
           ) {
             setAttentionOnly(false);
@@ -799,14 +806,12 @@ export function Canvas({
               key={panel.key}
               className={`cc-pr-panel ${panel.stacked ? 'cc-stacked' : 'cc-independent'} ${panel.collapsed ? 'cc-collapsed' : ''}`}
               data-stack={panel.key}
-              style={
-                {
-                  left: panel.x,
-                  top: panel.y,
-                  width: panel.width,
-                  height: panel.height,
-                } as CSSProperties
-              }
+              style={{
+                left: panel.x,
+                top: panel.y,
+                width: panel.width,
+                height: panel.height,
+              }}
             >
               <div className="cc-panel-title">
                 <button

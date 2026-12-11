@@ -32,11 +32,11 @@ export class MockAuthService implements IAuthService {
       typeof parsed !== "object" ||
       parsed === null ||
       !("id" in parsed) ||
-      typeof (parsed as Record<string, unknown>).id !== "string"
+      typeof parsed.id !== "string"
     ) {
       throw new Error("Invalid user object in authorization header");
     }
 
-    return parsed as User;
+    return { id: parsed.id };
   }
 }

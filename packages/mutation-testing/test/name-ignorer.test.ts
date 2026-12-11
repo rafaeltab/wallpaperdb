@@ -220,3 +220,11 @@ test(
 		);
 	},
 );
+
+test(
+	"passes over a visited value that is not a Babel path",
+	functionalDetailTests,
+	() => {
+		expect(nameIgnorer.shouldIgnore({})).toBeUndefined();
+	},
+);

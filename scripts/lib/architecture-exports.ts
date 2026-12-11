@@ -95,7 +95,7 @@ export function isDeclaredPackageExport(
 		}
 		if (!Object.hasOwn(exportsField, subpath)) return false;
 		return hasAllowedExportTarget(
-			(exportsField as Record<string, unknown>)[subpath],
+			entries.find(([key]) => key === subpath)?.[1],
 		);
 	}
 	return false;

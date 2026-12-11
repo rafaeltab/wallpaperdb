@@ -17,6 +17,16 @@ function decodeCodePoint(value: string) {
 	return code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
 }
 
+const escapeReplacements: Record<string, string> = {
+	n: "\n",
+	r: "\r",
+	t: "\t",
+	b: "\b",
+	f: "\f",
+	v: "\v",
+	0: "\0",
+};
+
 export function decodeEscapes(text: string) {
 	return text.replace(
 		/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
@@ -26,19 +36,7 @@ export function decodeEscapes(text: string) {
 				return decodeCodePoint(value) ?? sequence;
 			}
 			if (["\n", "\r", "\r\n"].includes(value)) return "";
-			return (
-				(
-					{
-						n: "\n",
-						r: "\r",
-						t: "\t",
-						b: "\b",
-						f: "\f",
-						v: "\v",
-						0: "\0",
-					} as Record<string, string>
-				)[value] ?? value
-			);
+			return escapeReplacements[value] ?? value;
 		},
 	);
 }
@@ -71,6 +69,7 @@ export function syntaxTree(root: NativeNode): SyntaxNode {
 	): SyntaxNode | null {
 		if (!native) return null;
 		const text = sourceText ?? native.text;
+		// biome-ignore lint/plugin/noTypeAssertion: SyntaxNode is populated incrementally by kind-specific ESTree projections
 		const node = {
 			native,
 			type: native.kind,
@@ -80,6 +79,7 @@ export function syntaxTree(root: NativeNode): SyntaxNode {
 		node.loc = { start: location(start), end: location(node.range[1]) };
 		let cursor = 0;
 		function child(value: NativeNode | undefined): SyntaxNode {
+			// biome-ignore lint/plugin/noTypeAssertion: ESTree adapters represent absent child slots with null on SyntaxNode fields
 			if (!value) return null as unknown as SyntaxNode;
 			const childText = value.text;
 			let index = text.indexOf(childText, cursor);
@@ -90,6 +90,7 @@ export function syntaxTree(root: NativeNode): SyntaxNode {
 				result.parent = node;
 				node.children.push(result);
 			}
+			// biome-ignore lint/plugin/noTypeAssertion: project() returns null only for skipped syntax kinds; callers read child slots as SyntaxNode
 			return result as SyntaxNode;
 		}
 		const list = (values: readonly NativeNode[] | undefined) =>
@@ -100,6 +101,7 @@ export function syntaxTree(root: NativeNode): SyntaxNode {
 		): SyntaxNode {
 			if (!initializer) return left;
 			const right = child(initializer.expression);
+			// biome-ignore lint/plugin/noTypeAssertion: AssignmentPattern populates only pattern-relevant fields of the unified SyntaxNode shape
 			const pattern = {
 				native,
 				type: "AssignmentPattern",
@@ -337,6 +339,7 @@ function projectMethod(
 	node.decorators = list(native.modifiers);
 	node.computed = native.name?.kind === "JS_COMPUTED_MEMBER_NAME";
 	node.key = child(native.name);
+	// biome-ignore lint/plugin/noTypeAssertion: synthetic ESTree FunctionExpression populates only function fields of SyntaxNode
 	const fn = {
 		native,
 		type: "FunctionExpression",
@@ -498,7 +501,9 @@ const projections: Projections = {
 	},
 	JS_CONDITIONAL_EXPRESSION(native, { node, child }) {
 		node.type = "ConditionalExpression";
+		// biome-ignore lint/plugin/noTypeAssertion: View<AnyJsExpression | undefined> from NativeByKind widens to NativeNode | undefined for child()
 		node.test = child(native.test as NativeNode | undefined);
+		// biome-ignore lint/plugin/noTypeAssertion: View<AnyJsExpression | undefined> from NativeByKind widens to NativeNode | undefined for child()
 		node.consequent = child(native.consequent as NativeNode | undefined);
 		node.alternate = child(native.alternate);
 		return node;

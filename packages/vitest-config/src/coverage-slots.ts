@@ -23,16 +23,23 @@ interface ProcessSlotState {
 const SLOT_POLL_MS = 50;
 const STATE_KEY = Symbol.for("wallpaperdb.coverageSlots");
 
+function isProcessSlotState(value: unknown): value is ProcessSlotState {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"activeRefs" in value &&
+		typeof value.activeRefs === "number"
+	);
+}
+
 function getProcessState(): ProcessSlotState {
-	const store = globalThis as Record<symbol, ProcessSlotState | undefined>;
-	let state = store[STATE_KEY];
-	if (!state) {
-		state = {
-			activeRefs: 0,
-			activeLeasePromise: undefined,
-		};
-		store[STATE_KEY] = state;
-	}
+	const existing: unknown = Reflect.get(globalThis, STATE_KEY);
+	if (isProcessSlotState(existing)) return existing;
+	const state: ProcessSlotState = {
+		activeRefs: 0,
+		activeLeasePromise: undefined,
+	};
+	Reflect.set(globalThis, STATE_KEY, state);
 	return state;
 }
 

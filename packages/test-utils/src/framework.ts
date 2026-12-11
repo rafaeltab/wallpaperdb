@@ -107,7 +107,8 @@ class TesterBuilder<TTesters extends TupleOfTesters = []> {
     for (const tester of this._testers) {
       ctor = tester.addMethods(ctor);
     }
-    return ctor as any as AddMethodsType<[...TTesters]>;
+    // biome-ignore lint/plugin/noTypeAssertion: TypeScript cannot track dynamic class mixin composition across a heterogeneous tuple loop
+    return ctor as unknown as AddMethodsType<[...TTesters]>;
   }
 }
 

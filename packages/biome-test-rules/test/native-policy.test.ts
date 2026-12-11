@@ -307,3 +307,156 @@ test.each([
 		}
 	},
 );
+
+const constType = {
+	kind: "TS_REFERENCE_TYPE",
+	name: { kind: "JS_REFERENCE_IDENTIFIER", valueToken: "const" },
+};
+const genericConstType = {
+	kind: "TS_REFERENCE_TYPE",
+	name: { kind: "JS_REFERENCE_IDENTIFIER", valueToken: "const" },
+	typeArguments: { kind: "TS_TYPE_ARGUMENTS" },
+};
+const unknownType = { kind: "TS_UNKNOWN_TYPE" };
+const parenthesizedUnknownType = {
+	kind: "TS_PARENTHESIZED_TYPE",
+	ty: unknownType,
+};
+const referenceType = (name: string) => ({
+	kind: "TS_REFERENCE_TYPE",
+	name: { kind: "JS_REFERENCE_IDENTIFIER", valueToken: name },
+});
+
+test.each([
+	[
+		"unchecked as Type expression",
+		"TS_AS_EXPRESSION",
+		referenceType("User"),
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"as any expression",
+		"TS_AS_EXPRESSION",
+		{ kind: "TS_ANY_TYPE" },
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"as const expression",
+		"TS_AS_EXPRESSION",
+		constType,
+		"apps/asset/src/handler.ts",
+		false,
+	],
+	[
+		"generic const type reference",
+		"TS_AS_EXPRESSION",
+		genericConstType,
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"as unknown widening expression",
+		"TS_AS_EXPRESSION",
+		unknownType,
+		"apps/asset/src/handler.ts",
+		false,
+	],
+	[
+		"as (unknown) parenthesized widening",
+		"TS_AS_EXPRESSION",
+		parenthesizedUnknownType,
+		"apps/asset/src/handler.ts",
+		false,
+	],
+	[
+		"angle-bracket assertion to type",
+		"TS_TYPE_ASSERTION_EXPRESSION",
+		referenceType("User"),
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"angle-bracket const assertion",
+		"TS_TYPE_ASSERTION_EXPRESSION",
+		constType,
+		"apps/asset/src/handler.ts",
+		false,
+	],
+	[
+		"angle-bracket unknown assertion",
+		"TS_TYPE_ASSERTION_EXPRESSION",
+		unknownType,
+		"apps/asset/src/handler.ts",
+		false,
+	],
+	[
+		"as assignment to type",
+		"TS_AS_ASSIGNMENT",
+		referenceType("User"),
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"as assignment to unknown",
+		"TS_AS_ASSIGNMENT",
+		unknownType,
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"angle-bracket assignment to unknown",
+		"TS_TYPE_ASSERTION_ASSIGNMENT",
+		unknownType,
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"missing target type node",
+		"TS_AS_EXPRESSION",
+		undefined,
+		"apps/asset/src/handler.ts",
+		true,
+	],
+	[
+		"vendored crap-typescript-core source (POSIX)",
+		"TS_AS_EXPRESSION",
+		referenceType("User"),
+		"/repo/packages/crap-typescript-core/src/utils.ts",
+		false,
+	],
+	[
+		"vendored istanbul-lib-coverage source (Windows)",
+		"TS_AS_EXPRESSION",
+		referenceType("User"),
+		"C:\\repo\\packages\\istanbul-lib-coverage\\src\\coverage.ts",
+		false,
+	],
+	[
+		"non-vendored config in crap-typescript-core",
+		"TS_AS_EXPRESSION",
+		referenceType("User"),
+		"packages/crap-typescript-core/vitest.config.ts",
+		true,
+	],
+] as const)(
+	"checks noTypeAssertion for %s",
+	functionalDetailTests,
+	(_, kind, ty, filePath, rejected) => {
+		const assertion = { kind, ty };
+		rules.noTypeAssertion.run(
+			assertion as unknown as Parameters<typeof rules.noTypeAssertion.run>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(assertion);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noTypeAssertion:");
+			expect(diagnostics[0].message).toContain(
+				"biome-ignore lint/plugin/noTypeAssertion:",
+			);
+		}
+	},
+);

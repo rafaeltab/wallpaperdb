@@ -40,6 +40,7 @@ export function port(
 							(_: string, key: string) => String(data[key] ?? ""),
 						);
 						registerDiagnostic(
+							// biome-ignore lint/plugin/noTypeAssertion: node.native is an original Biome AnyJsAstNode wrapped via nativeView()
 							node.native as unknown as AnyJsAstNode,
 							"error",
 							`${rule.name}: ${message}`,

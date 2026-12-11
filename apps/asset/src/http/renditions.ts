@@ -96,7 +96,7 @@ const problemResponse = (description: string) => ({
 /** Public delivery of exact Source bytes at the stable Asset URL. Lifecycle and the
  * selected Rendition are decided before validators, and only then are bytes opened. */
 export function registerRenditionRoutes(app: FastifyInstance, execution: SourceExecution) {
-  app.route<{ Params: { assetId: string } }>({
+  app.route<{ Params: { assetId: string }; Querystring: Readonly<Record<string, unknown>> }>({
     method: ['GET', 'HEAD'],
     url: '/assets/:assetId',
     schema: {
@@ -121,7 +121,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
     // The shared normalizer owns selector parsing; AJV must not coerce or strip values.
     validatorCompiler: () => (value: unknown) => ({ value }),
     handler: async (request, reply) => {
-      const parsed = normalizeRenditionRequest(request.query as Readonly<Record<string, unknown>>);
+      const parsed = normalizeRenditionRequest(request.query);
       if (parsed.kind === 'invalid') return problem(reply, 400, parsed.reason);
       const id = request.params.assetId;
       if (!assetId.test(id)) return problem(reply, 404, 'This Asset is not available.');

@@ -1,6 +1,7 @@
 import { endianness } from 'node:os';
 
-type Gamut = 'srgb' | 'p3' | 'rec2020';
+const gamuts = ['srgb', 'p3', 'rec2020'] as const;
+type Gamut = (typeof gamuts)[number];
 /** D50-adapted ICC colorants (Bradford) of each named set of primaries. */
 const colorants: Readonly<Record<Gamut, readonly (readonly [number, number, number])[]>> = {
   srgb: [
@@ -54,7 +55,7 @@ export function iccSignals(profile: Buffer): { gamut: Gamut | null; hdr: boolean
     return { gamut: null, hdr };
   const measured = ['rXYZ', 'gXYZ', 'bXYZ'].map((signature) => colorant(tags.get(signature)));
   const gamut =
-    (Object.keys(colorants) as Gamut[]).find((name) =>
+    gamuts.find((name) =>
       colorants[name].every((expected, channel) =>
         expected.every(
           (value, component) =>

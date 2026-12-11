@@ -163,7 +163,9 @@ const providerOptions = {
     reportsUltracode: boolean;
   }
 >;
-const executionProviders = Object.keys(providerOptions) as ExecutionProvider[];
+const isExecutionProvider = (key: string): key is ExecutionProvider =>
+  Object.hasOwn(providerOptions, key);
+const executionProviders = Object.keys(providerOptions).filter(isExecutionProvider);
 type CapabilityProvider = z.infer<typeof capabilities>['providers'][number];
 type CapabilityModel = CapabilityProvider['models'][number];
 

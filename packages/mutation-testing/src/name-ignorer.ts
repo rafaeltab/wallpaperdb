@@ -2,7 +2,7 @@
 // not behaviour for a capability test to assert, so mutating it only produces
 // surviving mutants. Only the literal is skipped; the call's other arguments
 // stay mutated.
-import type { Ignorer } from "@stryker-mutator/api/ignore";
+import type { Ignorer, NodePath } from "@stryker-mutator/api/ignore";
 import { declareValuePlugin, PluginKind } from "@stryker-mutator/api/plugin";
 
 /** The Babel nodes this ignorer reads. It passes over every other type. */
@@ -90,10 +90,19 @@ function isLiteral(node: Node) {
 	);
 }
 
+/** Stryker types the visited path opaquely; it is Babel's path at runtime. */
+function isPath(path: NodePath): path is Path {
+	return (
+		typeof path === "object" &&
+		path !== null &&
+		"node" in path &&
+		"parentPath" in path
+	);
+}
+
 export const nameIgnorer: Ignorer = {
-	shouldIgnore(path) {
-		const literal = path as Path;
-		if (!isLiteral(literal.node)) return undefined;
+	shouldIgnore(literal) {
+		if (!isPath(literal) || !isLiteral(literal.node)) return undefined;
 		const literalPlace = place(literal);
 		return namePlaces.find((entry) => entry.place.test(literalPlace))?.reason;
 	},

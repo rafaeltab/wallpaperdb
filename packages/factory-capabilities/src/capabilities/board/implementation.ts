@@ -9,12 +9,21 @@ import { actions } from './actions.js';
 import { retainFacts, retainFact } from './retention.js';
 import { entityChanges } from './changes.js';
 import { BoardCommands, BoardStore, type BoardRecord, type CommandRecord } from './contract.js';
-import type { Action, BoardChanges, BoardCommand, BoardDelta, BoardFailure } from './model.js';
+import type {
+  Action,
+  BoardChanges,
+  BoardCommand,
+  BoardDelta,
+  BoardFailure,
+  EntityId,
+} from './model.js';
 import { includePlan, planDetails } from './plans.js';
 import { project } from './projection.js';
 import { issueSearch } from './search.js';
 import { failure, version } from './values.js';
 import * as messages from './messages.js';
+
+const isPlanId = (id: string): id is EntityId<'plan'> => id.startsWith('plan:');
 
 const maxOutstandingCommands = 64;
 
@@ -405,11 +414,9 @@ export function makeBoard(config: {
       details: (id: string) => current.details[id],
       plan: (id: string) =>
         Effect.gen(function* () {
-          const attempt =
-            current.snapshot.entities.plans[id as import('./model.js').PlanAttempt['id']];
+          const attempt = isPlanId(id) ? current.snapshot.entities.plans[id] : undefined;
           if (!attempt) {
-            const old =
-              id.startsWith('plan:') && attempts ? yield* attempts.get(id.slice(5)) : undefined;
+            const old = isPlanId(id) && attempts ? yield* attempts.get(id.slice(5)) : undefined;
             const ownership = old && planner ? yield* planner.ownership(false, old.id) : undefined;
             const basis = old ? yield* store.planBasis(id) : undefined;
             return old

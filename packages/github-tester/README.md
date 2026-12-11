@@ -4,10 +4,11 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 
 ## Capabilities
 
-- **Scenario DSL**: A test changes the simulated repository, the token's scopes and each resource's quota, before or during a scenario.
+- **Scenario DSL**: A test changes the simulated repository, the token's scopes and each resource's quota, before or during a scenario. It creates issues and changes their state, body, labels, assignees, parent and blocked-by dependencies, and describes the labels and users they refer to.
 - **Two protocol drivers over one model**: The HTTP driver is a fake server that answers as GitHub's REST and GraphQL API and is reached through the real SDK. The SDK driver implements the SDK's interface directly from the model, with no transport. A scenario selects a driver when it starts the tester and is otherwise unchanged.
 - **Driver parity**: The parity harness runs one scenario through every driver against a fresh model and fails unless they observe the same outcome.
-- **Realistic quota**: Each answered request is charged to its resource, so quota goes down as requests are made and returns at the reset time. A request to a resource with no quota left is refused as GitHub refuses it.
+- **Realistic quota**: Each answered request is charged to its resource, so quota goes down as requests are made and returns at the reset time. A query that reads issues costs what GitHub was measured to charge for the number of issues it asks for. A request to a resource with no quota left is refused as GitHub refuses it.
+- **Lists as GitHub serves them**: A list longer than a page is served page by page, with GraphQL cursors or the REST `link` header. An issue with more labels, assignees or blockers than GitHub serves in one answer fails a GraphQL read as incomplete, through both drivers.
 - **Scripted failures**: A test makes the simulated GitHub unavailable, leaves a request unanswered so that it times out, or has it answer with a secondary rate limit with or without a retry-after, with 401, 403, 404, 422 or a 5xx status, or with GraphQL errors beside the data. A script fails the next request, a number of requests or every request until it is cleared, and can be limited to one operation. Both drivers report each failure identically.
 - **Controlled time**: The tester's clock starts at a fixed instant and moves only when the test advances it.
 - **Checked against the real GitHub**: Stored captures of the real GitHub's answers are the reference for the fake server and for the SDK's schemas. See [fidelity](#fidelity-to-the-real-github).
@@ -17,6 +18,8 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 
 - Unsupported use fails loudly. An endpoint, GraphQL request or quota state the tester cannot simulate is answered with an error that names it, and stopping the tester then fails the test even if the code under test swallowed that error.
 - The GraphQL side executes requests against the part of GitHub's schema the model can answer, and only for queries the SDK sends.
+- Pull requests and Projects are not simulated yet. An issue therefore has no closing pull request, no cross-reference event and no Project item, although the schema describes all three.
+- The REST side serves an issue object with every field GitHub answers. The fields the model does not hold, such as reactions and the milestone, are empty.
 - A rate limit is scripted as a secondary rate limit or by spending a resource's quota; GraphQL errors that report one are unsupported. A scripted 403 on a resource with no quota left reads as an exhausted primary quota, as it does from GitHub.
 - A scripted failure costs no quota, except GraphQL errors, whose query still ran. Answers from GitHub's API (403, 404, 422 and rate limits) carry quota facts and token scopes; 401, 5xx, an unavailable GitHub and an unanswered request carry none.
 - Timeouts run on the real clock in both drivers, because the SDK's do. The tester's clock controls GitHub's time only.
@@ -29,7 +32,7 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 
 - the SDK no longer builds a captured request the same way,
 - the SDK drops or misreads a field or quota fact GitHub answered, or
-- the fake server answers with another status, another header format or another shape than GitHub did. Shape means the fields, their types, whether a field is null, whether a list is empty and how a time is written. Values are free to differ.
+- the fake server answers with another status, another header format or another shape than GitHub did. Shape means the fields, their types, whether a field is null, whether a list is empty and how a time is written. Values are free to differ, and so is the address at which a `link` header announces a page.
 
 No test calls GitHub. The tests read only the stored captures, and a test that tries to reach anything beyond the loopback interface fails.
 

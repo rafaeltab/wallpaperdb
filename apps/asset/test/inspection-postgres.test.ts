@@ -515,8 +515,9 @@ it(
       await cp('./drizzle', directory, { recursive: true });
       const journalPath = join(directory, 'meta/_journal.json');
       const journal = JSON.parse(await readFile(journalPath, 'utf8'));
+      // The pre-upgrade database stops before 0021; later migrations follow it in the upgrade.
       journal.entries = journal.entries.filter(
-        (entry: { tag: string }) => entry.tag !== '0021_inspect-existing-sources'
+        (entry: { tag: string }) => entry.tag < '0021_inspect-existing-sources'
       );
       await writeFile(journalPath, JSON.stringify(journal));
       await migrate(drizzle(upgrade), { migrationsFolder: directory });

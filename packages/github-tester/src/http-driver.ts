@@ -93,8 +93,9 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
     }
     if (request.method === 'POST' && pathname === '/graphql') {
       const query = graphql.read(request.body);
-      return respondTo(simulation.receive(query.operation), ({ admission, graphqlErrors }) =>
-        graphql.execute(query, admission, graphqlErrors)
+      return respondTo(
+        simulation.receive(query.operation, query.cost),
+        ({ admission, graphqlErrors }) => graphql.execute(query, admission, graphqlErrors)
       );
     }
     throw simulation.unsupported(`${request.method} ${pathname}`);

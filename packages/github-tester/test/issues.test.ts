@@ -484,3 +484,104 @@ it(
     ]);
   }
 );
+
+it(
+  'reads many issues in one request and reports a missing one without hiding the others',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue({ title: 'Use the SDK' });
+      tester.createIssue({ title: 'Simulate GitHub', state: 'CLOSED' });
+      const result = await tester.github.readIssues([2, 9, 1]);
+      return { result, requests: tester.requests().map(({ operation }) => operation) };
+    });
+
+    expect(observed.requests).toEqual(['readIssues']);
+    expect(observed.result).toEqual({
+      ok: true,
+      value: [
+        { number: 2, issue: expect.objectContaining({ title: 'Simulate GitHub', closed: true }) },
+        { number: 9, issue: null },
+        { number: 1, issue: newIssue },
+      ],
+      ...graphqlFacts(1),
+    });
+  }
+);
+
+it(
+  'fails a read of many issues as a whole when one has more labels than GitHub serves at once',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue();
+      tester.createIssue({ labels: Array.from({ length: 101 }, (_, index) => `label-${index}`) });
+      return tester.github.readIssues([1, 3, 2]);
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      failure: {
+        kind: 'incomplete-read',
+        message: 'repository.issue2.labels: GitHub holds more entries than it returned',
+      },
+      ...graphqlFacts(1),
+    });
+  }
+);
+
+it.each([
+  [20, 1],
+  [25, 2],
+  [42, 3],
+])(
+  'charges a read of %i issues %i points, as GitHub does',
+  drivenAdapterIntegrationTests,
+  async (issues, cost) => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const numbers = Array.from({ length: issues }, () => tester.createIssue());
+      const result = await tester.github.readIssues(numbers);
+      return { quota: result.quota, requests: tester.requests() };
+    });
+
+    expect(observed.quota).toMatchObject({ used: cost, remaining: 5000 - cost, graphqlCost: cost });
+    expect(observed.requests).toMatchObject([{ operation: 'readIssues', cost }]);
+  }
+);
+
+it(
+  'fails a read of many issues as a whole when GitHub is scripted to refuse it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue();
+      tester.failNextRequest({ kind: 'http-status', status: 404 }, { operation: 'readIssues' });
+      return tester.github.readIssues([1]);
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { kind: 'not-found', status: 404, message: 'Not Found' },
+    });
+  }
+);
+
+it.each([
+  ['no issue number', [], 'Reading issues needs at least one issue number.'],
+  [
+    'a number that is not an issue number',
+    [1, -2],
+    'An issue number is a positive integer, not -2.',
+  ],
+])(
+  'rejects a read of many issues given %s without a request, through both drivers',
+  drivenAdapterIntegrationTests,
+  async (_case, numbers, message) => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const rejection = await tester.github.readIssues(numbers).catch(describeRejection);
+      return { rejection, requests: tester.requests() };
+    });
+
+    expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: [] });
+  }
+);

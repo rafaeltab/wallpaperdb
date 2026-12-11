@@ -11,11 +11,11 @@ import {
 } from "@biomejs/runtime/plugin";
 import {
 	identifierExpressionName,
-	isBackendApplicationSource,
 	memberTargetAndProperty,
 	unquoteStringToken,
 	unwrapExpression,
-} from "./backend-effect-scope.ts";
+} from "./ast-helpers.ts";
+import { isBackendApplicationSource } from "./backend-effect-scope.ts";
 
 const CAUSE_CONTEXT_KEYS = new Set([
 	"cause",

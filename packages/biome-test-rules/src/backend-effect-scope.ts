@@ -1,11 +1,3 @@
-export {
-	identifierExpressionName,
-	memberTargetAndProperty,
-	staticMemberPropertyName,
-	unquoteStringToken,
-	unwrapExpression,
-} from "./ast-helpers.ts";
-
 // Backend code is each backend application's sources plus the Factory hexagon
 // packages split out of apps/factory. Every Factory adapter package is a driven
 // adapter as a whole; frontend, contract, fixture, and shared library packages

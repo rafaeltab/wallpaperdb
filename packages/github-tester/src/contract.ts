@@ -2,12 +2,13 @@ import type {
   GitHub,
   GitHubRefusal,
   GraphqlErrorDetail,
+  Issue,
   ProjectReference,
   Repository,
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
-export type OperationName = 'readRepository' | 'readRateLimit';
+export type OperationName = 'readRepository' | 'readRateLimit' | 'readIssue';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -109,9 +110,17 @@ export interface SimulatedTarget {
 /** What a protocol driver needs from the model to answer its consumers. */
 export interface GitHubSimulation {
   readonly target: SimulatedTarget;
-  /** Records the request and decides how GitHub treats it, charging quota when it is answered. */
-  receive(operation: OperationName): RequestOutcome;
+  /**
+   * Records the request and decides how GitHub treats it, charging quota when it is answered.
+   * `cost` replaces the operation's usual cost for a request whose cost depends on what it asks.
+   */
+  receive(operation: OperationName, cost?: number): RequestOutcome;
   repository(): Repository;
+  /**
+   * `null` when the repository has no such issue. Every list is complete, however long, and no
+   * Project field value is selected.
+   */
+  issue(number: number): Issue | null;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -153,6 +162,59 @@ export type RepositoryChanges = Partial<
   >
 >;
 
+type DerivedIssueField =
+  | 'bodyHTML'
+  | 'bodyResourcePath'
+  | 'bodyText'
+  | 'bodyUrl'
+  | 'closed'
+  | 'closedAt'
+  | 'createdAt'
+  | 'databaseId'
+  | 'fullDatabaseId'
+  | 'id'
+  | 'number'
+  | 'publishedAt'
+  | 'resourcePath'
+  | 'titleHTML'
+  | 'updatedAt'
+  | 'url';
+
+type RelatedIssueField =
+  | 'assignees'
+  | 'author'
+  | 'blockedBy'
+  | 'closedByPullRequestsReferences'
+  | 'comments'
+  | 'labels'
+  | 'parent'
+  | 'projectItems'
+  | 'timelineItems';
+
+/** Fields that follow from other settings, and the issue's relations, are not set directly. */
+export type IssueChanges = Partial<Omit<Issue, DerivedIssueField | RelatedIssueField>> & {
+  /** Label names. A label the repository does not have yet is created. */
+  readonly labels?: readonly string[];
+  /** Logins of the assigned users. */
+  readonly assignees?: readonly string[];
+  readonly commentCount?: number;
+};
+
+export interface NewIssue extends IssueChanges {
+  /** Login of the author. Defaults to the repository owner. */
+  readonly author?: string;
+}
+
+export interface LabelSettings {
+  readonly color?: string;
+  readonly description?: string | null;
+  readonly isDefault?: boolean;
+}
+
+export interface UserSettings {
+  readonly name?: string | null;
+}
+
 export interface QuotaSetting {
   readonly limit: number;
   readonly remaining?: number;
@@ -162,6 +224,17 @@ export interface QuotaSetting {
 export interface GitHubDsl {
   updateRepository(changes: RepositoryChanges): void;
   setDefaultBranch(branch: { readonly name: string; readonly tip: string }): void;
+  /** Returns the number GitHub gives the new issue. */
+  createIssue(issue?: NewIssue): number;
+  updateIssue(number: number, changes: IssueChanges): void;
+  setIssueParent(number: number, parent: number | null): void;
+  /** Makes `blocker` block the issue. */
+  addBlockedBy(number: number, blocker: number): void;
+  removeBlockedBy(number: number, blocker: number): void;
+  /** Describes a label of the repository, creating it when the repository has none by that name. */
+  setLabel(name: string, label: LabelSettings): void;
+  /** Describes a user, as GitHub shows them wherever they author or are assigned. */
+  setUser(login: string, user: UserSettings): void;
   setTokenScopes(scopes: readonly string[] | null): void;
   /** Starts a fresh quota window for the resource at the current tester time. */
   setQuota(resource: string, quota: QuotaSetting): void;

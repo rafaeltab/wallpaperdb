@@ -17,7 +17,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Finds the workspace package under packages/ whose package.json declares `name`. */
 export function findWorkspacePackage(
 	repo: string,
 	name: string,
@@ -70,7 +69,6 @@ function isSymbolForAccess(ts: TypeScript, node: import("typescript").Node) {
 	);
 }
 
-/** Every `Symbol.for`, `Symbol["for"]` or `globalThis.Symbol.for` access in a source file. */
 export function symbolForNodes(
 	ts: TypeScript,
 	source: import("typescript").SourceFile,
@@ -220,10 +218,6 @@ function checkPackageSource(
 	}
 }
 
-/**
- * Applies driven-adapter isolation and the Symbol.for rule to the adapter and
- * shared adapter packages of an application whose hexagon lives in packages.
- */
 export function checkDelegatedLayout(
 	ts: TypeScript,
 	layout: DelegatedLayout,

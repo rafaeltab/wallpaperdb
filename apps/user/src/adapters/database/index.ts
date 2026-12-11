@@ -135,15 +135,16 @@ export const databaseLayer = (config: { readonly databaseUrl: string }) =>
   );
 
 export {
-  activeProfileAliases,
-  appendProfileEvent,
-  ProfileInvariant,
-  type ProfileEventTraceMetadata,
-} from './profile-events.js';
-export {
   fencePendingAttachment,
   isPendingAttachment,
   persistAttachment,
   reconcileAttention,
   selectedAttachment,
 } from './attachment-transactions.js';
+export {
+  activeProfileAliases,
+  appendProfileEvent,
+  type ProfileEventTraceMetadata,
+  ProfileInvariant,
+} from './profile-events.js';
+export type { DatabaseTransaction } from './types.js';

@@ -17,7 +17,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readManifest(
+export function readManifest(
 	manifestFile: string,
 ): Record<string, unknown> | undefined {
 	try {
@@ -52,10 +52,44 @@ export function findWorkspacePackage(
 	return workspacePackages(repo).get(name);
 }
 
-function dependencyNames(manifest: Record<string, unknown>): string[] {
-	return isRecord(manifest.dependencies)
-		? Object.keys(manifest.dependencies)
-		: [];
+function dependencyNames(
+	manifest: Record<string, unknown>,
+	fields: readonly string[] = ["dependencies"],
+): string[] {
+	return fields.flatMap((field) => {
+		const value = manifest[field];
+		return isRecord(value) ? Object.keys(value) : [];
+	});
+}
+
+function runtimeDependencyNames(manifest: Record<string, unknown>): string[] {
+	return dependencyNames(manifest, [
+		"dependencies",
+		"peerDependencies",
+		"optionalDependencies",
+	]);
+}
+
+// A delegating composition root depends on a checked capabilities package and
+// on a workspace package built on it; a mere consumer of public contracts does not.
+export function isDelegatingComposition(
+	manifest: Record<string, unknown>,
+	packages: ReadonlyMap<string, WorkspacePackage>,
+	capabilityPackageNames: ReadonlySet<string>,
+): boolean {
+	const dependencies = runtimeDependencyNames(manifest);
+	return dependencies
+		.filter((name) => capabilityPackageNames.has(name))
+		.some((capabilities) =>
+			dependencies.some((name) => {
+				const found = packages.get(name);
+				return (
+					name !== capabilities &&
+					found !== undefined &&
+					runtimeDependencyNames(found.manifest).includes(capabilities)
+				);
+			}),
+		);
 }
 
 function isSymbolGlobalExpression(
@@ -165,15 +199,17 @@ function undeclaredHexagonPackages(layout: DelegatedLayout): string[] {
 	]);
 	const errors: string[] = [];
 	const visited = new Set<string>();
-	const pending = dependencyNames(layout.applicationManifest);
+	const pending = runtimeDependencyNames(layout.applicationManifest);
 	for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
 		const found = packages.get(name);
 		if (visited.has(name) || !found) continue;
 		visited.add(name);
-		pending.push(...dependencyNames(found.manifest));
+		pending.push(...runtimeDependencyNames(found.manifest));
 		if (
 			!declared.has(name) &&
-			dependencyNames(found.manifest).includes(layout.capabilitiesPackage)
+			runtimeDependencyNames(found.manifest).includes(
+				layout.capabilitiesPackage,
+			)
 		) {
 			errors.push(
 				`${layout.applicationName}: workspace dependency ${name} depends on ${layout.capabilitiesPackage}; declare it in adapterPackages or sharedAdapterPackages`,

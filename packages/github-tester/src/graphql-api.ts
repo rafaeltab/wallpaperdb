@@ -1,0 +1,114 @@
+import {
+  type DocumentNode,
+  executeSync,
+  GraphQLError,
+  type GraphQLFormattedError,
+  Kind,
+  type OperationDefinitionNode,
+  parse,
+  validate,
+} from 'graphql';
+import type { Admission, GitHubSimulation, OperationName } from './contract.js';
+import { schema } from './graphql-schema.js';
+
+export interface GraphqlAnswer {
+  readonly admission: Admission;
+  readonly body: unknown;
+}
+
+interface GraphqlRequest {
+  readonly query: string;
+  readonly variables?: Record<string, unknown>;
+}
+
+/** Query names the SDK sends, mapped to the SDK operation they serve. */
+const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
+  ['ReadRepository', 'readRepository'],
+]);
+
+function readRequest(text: string): GraphqlRequest | null {
+  try {
+    const body: unknown = JSON.parse(text);
+    if (typeof body !== 'object' || body === null) return null;
+    return typeof (body as GraphqlRequest).query === 'string' ? (body as GraphqlRequest) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseDocument(query: string): DocumentNode | null {
+  try {
+    return parse(query);
+  } catch {
+    return null;
+  }
+}
+
+function operationsOf(document: DocumentNode): OperationDefinitionNode[] {
+  return document.definitions.filter((definition) => definition.kind === Kind.OPERATION_DEFINITION);
+}
+
+function supportedOperation(operations: readonly OperationDefinitionNode[]) {
+  const [operation, ...others] = operations;
+  if (!operation || others.length > 0 || operation.operation !== 'query') return undefined;
+  return supportedQueries.get(operation.name?.value ?? '');
+}
+
+const describeOperation = (operation: OperationDefinitionNode) =>
+  `${operation.operation} ${operation.name?.value ?? '<anonymous>'}`;
+
+/** GitHub reports the error class beside the message instead of under `extensions`. */
+function formatError(error: GraphQLError): GraphQLFormattedError & { type?: unknown } {
+  const { extensions, ...formatted } = error.toJSON();
+  return extensions?.type === undefined ? formatted : { type: extensions.type, ...formatted };
+}
+
+export function createGraphqlApi(simulation: GitHubSimulation): (text: string) => GraphqlAnswer {
+  const { owner, repository } = simulation.target;
+  const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+
+  function resolvers(admission: Admission) {
+    return {
+      repository(target: { owner: string; name: string }) {
+        if (same(target.owner, owner) && same(target.name, repository)) {
+          return simulation.repository();
+        }
+        throw new GraphQLError(
+          `Could not resolve to a Repository with the name '${target.owner}/${target.name}'.`,
+          { extensions: { type: 'NOT_FOUND' } }
+        );
+      },
+      rateLimit: () => ({ cost: admission.graphqlCost }),
+    };
+  }
+
+  function supported(request: GraphqlRequest | null): {
+    document: DocumentNode;
+    operation: OperationName;
+  } {
+    const document = request && parseDocument(request.query);
+    if (!document) throw simulation.unsupported('a GraphQL request without a valid document');
+    const operations = operationsOf(document);
+    const operation = supportedOperation(operations);
+    if (!operation) {
+      const described = operations.map(describeOperation).join(', ');
+      throw simulation.unsupported(`the GraphQL request (${described})`);
+    }
+    const [invalid] = validate(schema, document);
+    if (invalid) throw simulation.unsupported(`the GraphQL selection (${invalid.message})`);
+    return { document, operation };
+  }
+
+  return (text) => {
+    const request = readRequest(text);
+    const { document, operation } = supported(request);
+    const admission = simulation.admit(operation);
+    const { data, errors } = executeSync({
+      schema,
+      document,
+      rootValue: resolvers(admission),
+      variableValues: request?.variables,
+    });
+    return { admission, body: errors ? { data, errors: errors.map(formatError) } : { data } };
+  };
+}

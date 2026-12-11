@@ -1,0 +1,191 @@
+import { createGitHub } from '@wallpaperdb/github-sdk';
+import { expect, it } from 'vitest';
+import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+
+async function withHttpTester(run: (tester: GitHubTester, baseUrl: string) => Promise<void>) {
+  const tester = await startGitHubTester({ driver: httpDriver() });
+  try {
+    if (!tester.http) throw new Error('The HTTP driver has no endpoint');
+    await run(tester, tester.http.baseUrl);
+  } finally {
+    await tester.stop();
+  }
+}
+
+const target = { owner: 'octo-org', repository: 'demo', project: { owner: 'octo-org', number: 1 } };
+
+it(
+  'serves the model to any SDK instance configured with its base URL and token',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (tester, baseUrl) => {
+      const github = createGitHub({ ...target, baseUrl, token: 'github-tester-token' });
+
+      const [repository, rateLimit] = [await github.readRepository(), await github.readRateLimit()];
+
+      expect(tester.driver).toBe('http');
+      expect(tester.http?.token).toBe('github-tester-token');
+      expect(repository).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
+      expect(rateLimit).toMatchObject({
+        ok: true,
+        value: { resources: { graphql: { used: 1 } } },
+      });
+    });
+  }
+);
+
+it(
+  'records the HTTP requests the SDK sent for each operation',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (tester) => {
+      await tester.github.readRateLimit();
+      await tester.github.readRepository();
+
+      const [rateLimit, repository] = tester.http?.requests() ?? [];
+      const headers = {
+        authorization: 'Bearer github-tester-token',
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+      };
+      expect(rateLimit).toMatchObject({ method: 'GET', path: '/rate_limit', headers, body: '' });
+      expect(repository).toMatchObject({
+        method: 'POST',
+        path: '/graphql',
+        headers: { ...headers, 'content-type': 'application/json' },
+      });
+      expect(JSON.parse(repository.body)).toMatchObject({
+        query: expect.stringMatching(/^query ReadRepository\(/),
+        variables: { owner: 'octo-org', name: 'demo' },
+      });
+    });
+  }
+);
+
+it(
+  'refuses a token the simulated GitHub did not issue',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (tester, baseUrl) => {
+      const github = createGitHub({ ...target, baseUrl, token: 'someone-elses-token' });
+
+      const result = await github.readRepository();
+
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { kind: 'unclassified', status: 401, message: 'Bad credentials' },
+        scopes: null,
+      });
+      expect(tester.requests()).toEqual([]);
+      expect(tester.http?.requests()).toHaveLength(1);
+    });
+  }
+);
+
+it(
+  'answers a query for another repository the way GitHub does',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (_tester, baseUrl) => {
+      const response = await fetch(`${baseUrl}/graphql`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer github-tester-token' },
+        body: JSON.stringify({
+          query:
+            'query ReadRepository($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } rateLimit { cost } }',
+          variables: { owner: 'octo-org', name: 'missing' },
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('x-ratelimit-resource')).toBe('graphql');
+      expect(await response.json()).toEqual({
+        data: { repository: null, rateLimit: { cost: 1 } },
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            path: ['repository'],
+            locations: [{ line: 1, column: 57 }],
+            message: "Could not resolve to a Repository with the name 'octo-org/missing'.",
+          },
+        ],
+      });
+    });
+  }
+);
+
+it(
+  'finds the repository whatever the letter case of its name',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (_tester, baseUrl) => {
+      const github = createGitHub({
+        ...target,
+        owner: 'Octo-Org',
+        repository: 'DEMO',
+        baseUrl,
+        token: 'github-tester-token',
+      });
+
+      const result = await github.readRepository();
+
+      expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
+    });
+  }
+);
+
+it(
+  'reports a failed read of another repository through the SDK',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (_tester, baseUrl) => {
+      const github = createGitHub({
+        ...target,
+        repository: 'missing',
+        baseUrl,
+        token: 'github-tester-token',
+      });
+
+      const result = await github.readRepository();
+
+      expect(result).toMatchObject({
+        ok: false,
+        failure: {
+          kind: 'unclassified',
+          status: 200,
+          message: "Could not resolve to a Repository with the name 'octo-org/missing'.",
+        },
+        quota: { resource: 'graphql', remaining: 4999, graphqlCost: 1 },
+      });
+    });
+  }
+);
+
+it(
+  'answers a query that misses a variable with a GraphQL error',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withHttpTester(async (_tester, baseUrl) => {
+      const response = await fetch(`${baseUrl}/graphql`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer github-tester-token' },
+        body: JSON.stringify({
+          query:
+            'query ReadRepository($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } }',
+          variables: { owner: 'octo-org' },
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        errors: [
+          {
+            locations: [{ line: 1, column: 39 }],
+            message: 'Variable "$name" of required type "String!" was not provided.',
+          },
+        ],
+      });
+    });
+  }
+);

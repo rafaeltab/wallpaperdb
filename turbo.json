@@ -88,6 +88,7 @@
                 "@wallpaperdb/factory-http-contract#coverage",
                 "@wallpaperdb/factory-platform#coverage",
                 "@wallpaperdb/github-sdk#coverage",
+                "@wallpaperdb/github-tester#coverage",
                 "@wallpaperdb/istanbul-lib-coverage#test:unit",
                 "@wallpaperdb/mutation-testing#coverage",
                 "@wallpaperdb/openapi#coverage",

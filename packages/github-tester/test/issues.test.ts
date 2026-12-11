@@ -566,6 +566,93 @@ it(
   }
 );
 
+it(
+  'lists the error for each missing issue of a read of many before the errors GitHub was scripted to report',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue();
+      tester.failNextRequest({
+        kind: 'graphql-errors',
+        errors: [{ type: 'INTERNAL', message: 'Something went wrong' }],
+      });
+      return tester.github.readIssues([8, 1, 9]);
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: {
+        kind: 'graphql-errors',
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            message: 'Could not resolve to an Issue with the number of 8.',
+            path: ['repository', 'issue0'],
+            locations: [{ line: 3, column: 5 }],
+          },
+          {
+            type: 'NOT_FOUND',
+            message: 'Could not resolve to an Issue with the number of 9.',
+            path: ['repository', 'issue2'],
+            locations: [{ line: 9, column: 5 }],
+          },
+          { type: 'INTERNAL', message: 'Something went wrong' },
+        ],
+      },
+    });
+    expect(result).not.toHaveProperty('value');
+  }
+);
+
+it(
+  'reads many issues when the only error GitHub was scripted to report calls one of them missing',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue({ title: 'Use the SDK' });
+      tester.failNextRequest({
+        kind: 'graphql-errors',
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            message: 'Could not resolve to an Issue with the number of 1.',
+            path: ['repository', 'issue0'],
+          },
+        ],
+      });
+      return tester.github.readIssues([1, 9]);
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      value: [
+        { number: 1, issue: newIssue },
+        { number: 9, issue: null },
+      ],
+      ...graphqlFacts(1),
+    });
+  }
+);
+
+it(
+  'fails a read of many issues as incomplete when one is missing and another has more labels than GitHub serves at once',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue({ labels: Array.from({ length: 101 }, (_, index) => `label-${index}`) });
+      return tester.github.readIssues([9, 1]);
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: {
+        kind: 'incomplete-read',
+        message: 'repository.issue1.labels: GitHub holds more entries than it returned',
+      },
+    });
+  }
+);
+
 it.each([
   ['no issue number', [], 'Reading issues needs at least one issue number.'],
   [

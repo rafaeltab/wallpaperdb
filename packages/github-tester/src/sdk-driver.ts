@@ -70,16 +70,22 @@ function failed<Value>(
   return { ok: false, failure, ...facts };
 }
 
-/** GitHub lists the errors a query caused before any it was scripted to report. */
+/**
+ * GitHub lists the errors a query caused before any it was scripted to report, and the SDK fails
+ * the read with them all unless it expects every one.
+ */
 function answered<Value>(
   reading: Reading<Value>,
   scripted: readonly GraphqlErrorDetail[],
   facts: ResponseFacts
 ): GitHubResult<Value> {
   const caused =
-    'failure' in reading && reading.failure.kind === 'graphql-errors' ? reading.failure.errors : [];
+    'failure' in reading && reading.failure.kind === 'graphql-errors'
+      ? reading.failure.errors
+      : (reading.errors ?? []);
   const errors = [...caused, ...scripted];
-  if (errors.length > 0) return failed({ kind: 'graphql-errors', errors }, facts);
+  const expected = reading.expects ?? (() => false);
+  if (!errors.every(expected)) return failed({ kind: 'graphql-errors', errors }, facts);
   return 'failure' in reading
     ? failed(reading.failure, facts)
     : { ok: true, value: reading.value, ...facts };

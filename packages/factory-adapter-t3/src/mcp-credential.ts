@@ -6,7 +6,6 @@ import {
   mcpAuthenticationHealthTracker,
   McpCredentialUnavailable,
   MissingMcpAuthorization,
-  type McpAuthenticationHealth,
   type McpAuthorization,
 } from '@wallpaperdb/factory-platform';
 import { T3AdapterError } from './errors.js';
@@ -14,13 +13,7 @@ import { z } from 'zod';
 import type { McpSessionIssuer } from './mcp-session.js';
 import { T3RuntimeUnavailable } from './runtime.js';
 
-export {
-  fileMcpAuthorization,
-  McpCredentialUnavailable,
-  MissingMcpAuthorization,
-  type McpAuthenticationHealth,
-  type McpAuthorization,
-};
+export { fileMcpAuthorization, MissingMcpAuthorization, type McpAuthorization };
 
 const stored = z.object({
   clientId: z.string().min(1),

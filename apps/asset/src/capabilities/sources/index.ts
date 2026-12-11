@@ -17,7 +17,6 @@ export {
   type RenditionRequestNormalization,
   type RenditionProcessingFacts,
   type Rendition,
-  type RenditionColor,
   renditionSelectors,
   type RenditionRead,
   type RenditionOutcome,

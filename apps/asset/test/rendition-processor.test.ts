@@ -1524,6 +1524,32 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
       await runtime.dispose();
     }
   }, 30000);
+
+  it('rejects gamut conversion of 16-bit Source samples the 8-bit working space would distort', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const sixteen = await sharp({
+        create: { width: 32, height: 16, channels: 3, background: '#c08040' },
+      })
+        .withIccProfile('p3')
+        .toColourspace('rgb16')
+        .png()
+        .toBuffer();
+      const job = await makeJob(
+        'convert-16',
+        sixteen,
+        'png',
+        16,
+        8,
+        conversion('png', { gamut: 'srgb', gamutOperation: 'convert' })
+      );
+      const exit = await runtime.runPromiseExit(RenditionProcessor.use((p) => p.process(job)));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 30000);
 });
 
 renditionProcessorContract(drivenAdapterIntegrationTests, async () => {

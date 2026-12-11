@@ -71,12 +71,12 @@ function conversionSource(
   return { format, gamut: supplementary.gamut, bits, alpha };
 }
 
-/** Same primaries keep the Source encoding. Conversion goes through an 8-bit sRGB working
- * space and is verified natively only between 8-bit sRGB and Display-P3. GIF carries no
- * profile. */
 const srgbP3Conversion = (source: RenditionGamut, target: RenditionGamut) =>
   (source === 'srgb' && target === 'p3') || (source === 'p3' && target === 'srgb');
 
+/** Same primaries keep the Source encoding. Conversion goes through an 8-bit sRGB working
+ * space and is verified natively only between 8-bit sRGB and Display-P3. GIF carries no
+ * profile. */
 function gamutOperation(
   source: RenditionGamut,
   target: RenditionGamut,
@@ -440,8 +440,9 @@ function validJobKind(job: RenditionProcessingJob) {
   return !!sourceFormat && resizeFormats.has(sourceFormat) && !animated(job.sourceFacts);
 }
 
-/** Single owner of native static SDR conversion job qualification; returns the coded output
- * depth the encoder writes. */
+/** Single owner of the job-level checks for native static SDR conversion; returns the coded
+ * output depth the encoder writes. Source gamut is not part of the job, so the worker checks
+ * Source samples it cannot convert. */
 export function qualifiedJobDepthBits(job: RenditionProcessingJob): OutputBits | undefined {
   if (!validJobKind(job)) return undefined;
   if (!validJobFraming(job) || !validJobColor(job) || !validJobAlphaOperation(job))

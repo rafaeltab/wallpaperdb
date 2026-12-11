@@ -34,46 +34,45 @@
 		"apps/asset": {
 			"entry": [
 				"test/**/*.test.ts",
+				"vitest.mutation.config.ts",
 				"test/fixtures/attachment-server.ts",
 				"test/fixtures/broker-selection.ts"
 			]
 		},
 		"apps/color-extractor": {
-			"entry": ["test/**/*.test.ts"]
+			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
 		},
 		"apps/factory": {
-			"entry": [
-				"frontend/src/main.tsx",
-				"test/**/*.test.ts",
-				"frontend/test/**/*.test.{ts,tsx}",
-				"frontend/test/dependency-link-worker.setup.ts",
-				"test/fixtures/persistent-protocol-server.ts",
-				"test/fixtures/sqlite-process.ts",
-				"test/fixtures/startup-lifetime.ts"
-			]
+			"entry": ["test/**/*.test.ts", "test/fixtures/startup-lifetime.ts"]
 		},
 		"apps/gateway": {
 			"entry": [
 				"test/**/*.test.ts",
+				"vitest.mutation.config.ts",
 				"src/**/*.test.ts",
 				"test/search-global-setup.ts"
 			]
 		},
 		"apps/ingestor": {
-			"entry": ["test/**/*.test.ts", "test/fixtures/telemetry-outage.ts"]
+			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
 		},
 		"apps/tags": {
-			"entry": ["test/**/*.test.ts"]
+			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
 		},
 		"apps/user": {
-			"entry": ["test/**/*.test.ts", "test/fixtures/telemetry-privacy.ts"]
+			"entry": [
+				"test/**/*.test.ts",
+				"vitest.mutation.config.ts",
+				"test/fixtures/telemetry-privacy.ts"
+			]
 		},
 		"apps/variant-generator": {
-			"entry": ["test/**/*.test.ts"]
+			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
 		},
 		"apps/wallpaper": {
 			"entry": [
 				"test/**/*.test.ts",
+				"vitest.mutation.config.ts",
 				"test/fixtures/ownership-publication-server.ts"
 			]
 		},
@@ -82,6 +81,9 @@
 		},
 		"apps/web-e2e": {
 			"entry": ["specs/base-user.setup.ts"]
+		},
+		"packages/asset-core": {
+			"entry": ["test/**/*.test.ts"]
 		},
 		"packages/auth": {
 			"entry": ["test/**/*.test.ts"]
@@ -100,7 +102,10 @@
 				"test/biome-boundary.ts"
 			]
 		},
-		"packages/core": {
+		"packages/config": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/connections": {
 			"entry": ["test/**/*.test.ts"]
 		},
 		"packages/coverage-tools": {
@@ -109,11 +114,47 @@
 		"packages/events": {
 			"entry": ["test/**/*.test.ts"]
 		},
+		"packages/factory-adapter-git": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-adapter-github": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-adapter-store": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-adapter-t3": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-capabilities": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-frontend": {
+			"entry": [
+				"test/**/*.test.{ts,tsx}",
+				"test/dependency-link-worker.setup.ts"
+			]
+		},
+		"packages/factory-http-contract": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-platform": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/factory-test-fixtures": {
+			"entry": ["src/persistent-protocol-server.ts", "src/sqlite-process.ts"]
+		},
+		"packages/openapi": {
+			"entry": ["test/**/*.test.ts"]
+		},
 		"packages/profile-markdown": {
 			"entry": ["test/**/*.test.ts"]
 		},
 		"packages/react-muuri": {
 			"entry": ["test/**/*.test.{ts,tsx}"]
+		},
+		"packages/telemetry": {
+			"entry": ["test/**/*.test.ts"]
 		},
 		"packages/test-utils": {
 			"entry": ["tests/**/*.test.ts"]

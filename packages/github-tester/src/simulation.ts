@@ -66,10 +66,13 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     if (disruption.kind === 'graphql-errors') return null;
     if (disruption.kind !== 'refused') return disruption;
     const { reportsQuota, ...refusal } = disruption.refusal;
-    return {
-      kind: 'refused',
-      refusal: { ...refusal, facts: reportsQuota ? currentFacts(operation) : null },
-    };
+    const facts = reportsQuota ? currentFacts(operation) : null;
+    // A 403 that reports no quota left is how GitHub signals an exhausted primary quota.
+    const failure =
+      refusal.failure === 'permission' && facts?.quota.remaining === 0
+        ? 'primary-quota-exhausted'
+        : refusal.failure;
+    return { kind: 'refused', refusal: { ...refusal, failure, facts } };
   }
 
   function quotaExhausted(operation: OperationName): RequestOutcome {

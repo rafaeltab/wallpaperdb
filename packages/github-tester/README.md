@@ -55,7 +55,7 @@ It makes every call in [the capture's table](src/capture/operations.ts) through 
 A capture is committed to a public history, so [the scrubbing](src/capture/scrub.ts) decides what is stored:
 
 - **Kept as GitHub sent it**: the names, ids, URLs, commit SHAs and times of the capture repository and of the account that owns it, the token's scopes, and the quota numbers.
-- **Removed**: the token wherever it appears, cookies, every email address and every IPv4 address. Each is replaced by a placeholder or left out.
+- **Removed**: the token wherever it appears in a header, a path or a body value, cookies, and every value the scrubbing recognises as an email address or an IPv4 address. Each is replaced by a placeholder or left out. The patterns are narrow: an IPv6 address is not recognised, and an email address is recognised only as far as it is written with ASCII letters, digits and `.`, `_`, `%`, `+` or `-`. The `git@github.com` of an SSH remote is kept, because it identifies nobody.
 - **Left out**: request headers the HTTP client adds by itself, and every response header that is not part of GitHub's API contract. Request ids are among the headers left out.
 
 The capture stores nothing when a credential-shaped value is left after scrubbing, and [a test](test/stored-captures.test.ts) checks the stored files for the same.

@@ -401,6 +401,53 @@ describe('byte-free capability reads', capabilityTests, () => {
     }
   );
 
+  it('lists only first-frame rows for an animation beyond the configured animation limits', async () => {
+    const runtime = ManagedRuntime.make(
+      makeInspectionLayer({ maxAnimationFrames: 1 }).pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(InspectionStore, {
+              describe: () =>
+                Effect.succeed(
+                  asset([
+                    {
+                      sourceId: 'source_1',
+                      facts: {
+                        ...jpeg(512, 512),
+                        model: 'animated-sdr-webp',
+                        mimeType: 'image/webp',
+                        animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
+                      },
+                      inspection: { status: 'inspected', facts: complete },
+                    },
+                  ])
+                ),
+              claim: () => Effect.succeed([]),
+              completed: () => Effect.void,
+              failed: () => Effect.void,
+              pendingAlerts: () => Effect.succeed({ alerts: [], unroutable: 0 }),
+              alerted: () => Effect.void,
+              recover: () => Effect.succeed(false),
+            }),
+            Layer.succeed(SupplementaryInspector, {
+              reserve: (work) => work,
+              inspect: () => Effect.die('unused'),
+            })
+          )
+        )
+      )
+    );
+    try {
+      const result = await runtime.runPromise(Inspection.use((i) => i.capabilities('asset_1')));
+      if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+      expect(result.snapshot.capabilities.length).toBeGreaterThan(0);
+      for (const row of result.snapshot.capabilities)
+        expect(row).toMatchObject({ kind: 'qualified', motion: 'static' });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('keeps a 16-bit Rec. 2020 PNG in its own primaries', async () => {
     const result = await harness(
       asset([

@@ -43,6 +43,7 @@ import {
   withinLimits,
   type Format,
 } from './proportional-geometry.js';
+import { animationWithinLimits } from './rendition-motion.js';
 import { defaultRenditionQualification } from './rendition-qualification.js';
 
 const maxRetryAfterSeconds = 30;
@@ -553,6 +554,8 @@ function buildProcessCandidate(
     geometry
   );
   if (!target) return undefined;
+  if (target.motion === 'animated' && !animationWithinLimits(source.facts, ctx.limits))
+    return undefined;
   const qualified = qualifyVerifiedSource(source, sourceSup, target, ctx.qualification);
   if (!qualified) return undefined;
   return {
@@ -662,7 +665,12 @@ function motionTransformPossible(
     ctx.request.motion === 'animated' ||
     (ctx.request.motion === 'inherit' && animated(source.facts)) ||
     (ctx.request.motion === 'preserve' && animated(ctx.reference.facts));
-  return !needAnim || (animated(source.facts) && animatedFormats.has(targetFormat));
+  return (
+    !needAnim ||
+    (animated(source.facts) &&
+      animatedFormats.has(targetFormat) &&
+      animationWithinLimits(source.facts, ctx.limits))
+  );
 }
 
 function rangeTransformPossible(source: AcceptedSource, targetFormat: Format, ctx: BlockerContext) {

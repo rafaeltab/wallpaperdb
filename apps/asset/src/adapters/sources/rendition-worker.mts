@@ -48,6 +48,7 @@ const input = z
     maxOutputBytes: z.number().int().positive(),
     inputPath: z.string().min(1),
     stagePath: z.string().min(1),
+    framesPath: z.string().min(1),
     outputPath: z.string().min(1),
   })
   .strict()
@@ -336,42 +337,55 @@ function shapeFrame(frame: Buffer, sourceMeta: Metadata, padding: Padding | unde
   return shaped.image.webp({ lossless: true, effort: 0 }).toBuffer();
 }
 
-/** Decodes the Source frames in order, shapes each one, and stages them losslessly with the
- * Source delays and loop count for the output encoder. */
-async function stageAnimation(sourceMeta: Metadata): Promise<Content> {
-  const options = animationOptions(input.sourcePixels * input.sourceFrames);
-  const timing = await sharp(input.inputPath, options).metadata();
+/** Decodes every fully composed Source frame once into an uncompressed staged file that libvips
+ * writes and reads without holding the whole animation in memory. */
+async function decodeFrames() {
+  const total = input.sourcePixels * input.sourceFrames;
+  const timing = await sharp(input.inputPath, animationOptions(total)).metadata();
   const delays = timing.delay ?? [];
   if (timing.loop === undefined || delays.length !== input.sourceFrames)
     throw new Error('Source timing missing');
+  await sharp(input.inputPath, animationOptions(total)).ensureAlpha().toFile(input.framesPath);
+  return { loop: timing.loop, delays };
+}
+
+async function readFrame(index: number, width: number, height: number) {
+  const options = {
+    failOn: 'warning',
+    limitInputPixels: input.sourcePixels * input.sourceFrames,
+  } as const;
+  const { data, info } = await sharp(input.framesPath, options)
+    .extract({ left: 0, top: index * height, width, height })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  if (info.channels !== 4) throw new Error('Unexpected frame channels');
+  return data;
+}
+
+/** Shapes every Source frame on its own and stages the results losslessly with the Source delays
+ * and loop count for the output encoder. */
+async function stageAnimation(sourceMeta: Metadata): Promise<Content> {
+  const { loop, delays } = await decodeFrames();
+  const { width, height } = displayedSize(sourceMeta);
+  const padding = framePadding();
   const writer = await createWebpAnimationWriter(input.stagePath, {
     width: input.width,
     height: input.height,
-    loop: timing.loop,
+    loop,
   });
-  const { width, height } = displayedSize(sourceMeta);
-  const frame = Buffer.alloc(width * height * 4);
-  const padding = framePadding();
-  let filled = 0;
-  let index = 0;
   try {
-    const decoded = sharp(input.inputPath, options).ensureAlpha().raw();
-    for await (const chunk of decoded) {
-      for (let offset = 0; offset < chunk.length; ) {
-        const copied = (chunk as Buffer).copy(frame, filled, offset);
-        offset += copied;
-        filled += copied;
-        if (filled < frame.length) continue;
-        await writer.add(await shapeFrame(frame, sourceMeta, padding), delays[index] ?? 0);
-        filled = 0;
-        index++;
-      }
+    for (const [index, delay] of delays.entries()) {
+      const frame = await readFrame(index, width, height);
+      await writer.add(await shapeFrame(frame, sourceMeta, padding), delay);
     }
   } finally {
     await writer.close();
   }
-  if (filled !== 0 || index !== input.sourceFrames) throw new Error('Source frames incomplete');
-  const stage = sharp(input.stagePath, animationOptions(input.width * input.height * index));
+  await unlink(input.framesPath);
+  const stage = sharp(
+    input.stagePath,
+    animationOptions(input.width * input.height * delays.length)
+  );
   return { image: stage, grey: false, sixteen: false };
 }
 
@@ -476,7 +490,9 @@ async function inspectOutput(byteLength: number, digest: string) {
 
 const removeStaged = () =>
   Promise.all(
-    [input.inputPath, input.stagePath].map((path) => unlink(path).catch(() => undefined))
+    [input.inputPath, input.stagePath, input.framesPath].map((path) =>
+      unlink(path).catch(() => undefined)
+    )
   );
 
 const srgbCicp = Buffer.from([1, 13, 0, 1]);

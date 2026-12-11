@@ -4714,6 +4714,41 @@ describe('Sources.deliver', capabilityTests, () => {
       expect(exit).toMatchObject({ _tag: 'Success', value: { kind: 'rendition' } });
     });
 
+    it.each([
+      ['frames', { maxAnimationFrames: 2 }],
+      ['decoded frame pixels', { maxAnimationPixels: 3 * 512 * 512 - 1 }],
+    ])(
+      'rejects animated output beyond the %s limit while still extracting the first frame',
+      async (_name, renditionLimits) => {
+        const limited = async (query: Record<string, string>, status: 'inspected' | 'pending') => {
+          const inspection =
+            status === 'pending'
+              ? ({ status, retryAt: Date.now() + 2000, facts: null } as const)
+              : sdr();
+          const h = harness(asset([animation('a')], 'a', { a: inspection }), { renditionLimits });
+          try {
+            return (await h.deliver(query, { bytes: false })).kind;
+          } finally {
+            await h.runtime.dispose();
+          }
+        };
+        expect(await limited({ w: '256' }, 'inspected')).toBe('unsupported');
+        expect(await limited({ format: 'gif' }, 'pending')).toBe('unsupported');
+        expect(await limited({ w: '256', motion: 'static' }, 'inspected')).toBe('rendition');
+      }
+    );
+
+    it('processes an animation exactly at the limits', async () => {
+      const h = harness(asset([animation('a')], 'a', { a: sdr() }), {
+        renditionLimits: { maxAnimationFrames: 3, maxAnimationPixels: 3 * 512 * 512 },
+      });
+      try {
+        expect((await h.deliver({ w: '256' }, { bytes: false })).kind).toBe('rendition');
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
     it('waits for a pending animation that could keep its timing in the requested format', async () => {
       const pending = { status: 'pending', retryAt: Date.now() + 2000, facts: null } as const;
       expect(await job([animation('a')], { a: pending }, { format: 'gif' })).toBe(

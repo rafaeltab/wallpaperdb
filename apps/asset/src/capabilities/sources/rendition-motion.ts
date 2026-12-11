@@ -1,4 +1,5 @@
 import type { SourceFacts } from './contract.js';
+import type { RenditionLimits } from './policy.js';
 import type { Format } from './proportional-geometry.js';
 
 export type Animation = NonNullable<SourceFacts['animation']>;
@@ -11,6 +12,17 @@ export function sourceAnimation(facts: SourceFacts): Animation | undefined {
   if ((facts.orientation ?? 1) !== 1 || animation.delaysMs.length !== animation.frames)
     return undefined;
   return animation;
+}
+
+export type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
+
+/** Whether animated output of the Source stays within the measured frame work. */
+export function animationWithinLimits(facts: SourceFacts, limits: AnimationLimits) {
+  const frames = facts.animation?.frames ?? 1;
+  return (
+    frames <= limits.maxAnimationFrames &&
+    frames * facts.width * facts.height <= limits.maxAnimationPixels
+  );
 }
 
 /** The largest frame delay, in milliseconds, each animation encoder writes unchanged: GIF

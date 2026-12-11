@@ -92,6 +92,8 @@ function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: str
     maxOutputBytes: job.maxOutputBytes,
     inputPath: join(dir, 'input'),
     stagePath: join(dir, 'stage'),
+    // libvips chooses its uncompressed native format from the extension.
+    framesPath: join(dir, 'frames.v'),
     outputPath: join(dir, 'output'),
   });
 }

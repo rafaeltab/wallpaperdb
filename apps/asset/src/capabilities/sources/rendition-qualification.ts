@@ -31,7 +31,13 @@ import {
   resizeFormats,
   type Format,
 } from './proportional-geometry.js';
-import { animationEncodable, sourceAnimation, type Animation } from './rendition-motion.js';
+import {
+  animationEncodable,
+  animationWithinLimits,
+  sourceAnimation,
+  type Animation,
+  type AnimationLimits,
+} from './rendition-motion.js';
 
 type OutputBits = 8 | 16;
 
@@ -424,15 +430,18 @@ function outputsForFormat(
 }
 
 /** Every distinct output combination the native path qualifies for this Source at its full
- * frame; unknown or unsupported Sources have none. */
+ * frame; unknown or unsupported Sources have none. Animated output also needs the Source within
+ * the animation limits. */
 export function qualifiedOutputs(
   facts: SourceFacts,
-  supplementary: SupplementaryFacts | null
+  supplementary: SupplementaryFacts | null,
+  limits: AnimationLimits
 ): readonly QualifiedOutput[] {
   const src = conversionSource(facts, supplementary);
   if (!src) return [];
   const unique = new Map<string, QualifiedOutput>();
-  const motions: readonly RenditionMotion[] = src.animation ? ['static', 'animated'] : ['static'];
+  const motions: readonly RenditionMotion[] =
+    src.animation && animationWithinLimits(facts, limits) ? ['static', 'animated'] : ['static'];
   for (const motion of motions)
     for (const format of renditionFormats)
       for (const output of outputsForFormat(src, format, motion))

@@ -36,6 +36,7 @@ import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { sourcesLayer } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { animatedWebp } from './fixtures/animation.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const authority = parseAuthority(authorityFixture());
@@ -1172,6 +1173,94 @@ it('converts an admitted PNG whose sRGB cICP overrides a Display-P3 profile over
         Math.abs((data[(24 * 64 + 32) * 3 + index] ?? Number.NaN) - value)
       ).toBeLessThanOrEqual(4);
   }
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});
+
+it('delivers animations and their first frames over HTTP with real native verification', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const animation = await animatedWebp(512, 512, 3, [
+    { fill: { r: 255, g: 0, b: 0, alpha: 1 }, delayMs: 100 },
+    {
+      fill: { r: 0, g: 255, b: 0, alpha: 0.5 },
+      delayMs: 40,
+      rect: { x: 128, y: 128, width: 256, height: 256 },
+    },
+    {
+      fill: { r: 0, g: 0, b: 0, alpha: 0 },
+      delayMs: 60,
+      rect: { x: 0, y: 0, width: 64, height: 64 },
+      replace: true,
+    },
+  ]);
+  const assetId = await createAsset('picture');
+  await accept(assetId, 'add', '0', animation);
+  const stillId = await createAsset('picture');
+  await accept(stillId, 'add', '0', await picture('#336699'));
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+  const url = `/assets/${assetId}`;
+
+  const deliver = async (path: string, extension: string) => {
+    const res = await app.inject({ url: path });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers).toMatchObject({
+      'content-type': `image/${extension}`,
+      'content-disposition': `inline; filename="${path.split('?')[0]?.split('/')[2]}.${extension}"`,
+    });
+    const meta = await sharp(res.rawPayload, { animated: true }).metadata();
+    const raw = await sharp(res.rawPayload, { animated: true })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const pageHeight = meta.pageHeight ?? raw.info.height;
+    const pixel = (frame: number, x: number, y: number) => {
+      const offset = ((frame * pageHeight + y) * raw.info.width + x) * 4;
+      return [...raw.data.subarray(offset, offset + 4)];
+    };
+    return { meta, pixel };
+  };
+  const near = (actual: number[], expected: number[], tolerance: number) => {
+    for (const [index, value] of expected.entries())
+      expect(Math.abs((actual[index] ?? Number.NaN) - value)).toBeLessThanOrEqual(tolerance);
+  };
+
+  // Resized WebP and converted GIF keep every composed frame, delay and the play count.
+  const resized = await deliver(`${url}?w=256`, 'webp');
+  expect(resized.meta).toMatchObject({ pages: 3, pageHeight: 256, loop: 3, delay: [100, 40, 60] });
+  near(resized.pixel(1, 128, 128), [127, 128, 0, 255], 12);
+  expect(resized.pixel(2, 0, 0)[3]).toBe(0);
+  near(resized.pixel(2, 128, 128), [127, 128, 0, 255], 12);
+  const gif = await deliver(`${url}?format=gif`, 'gif');
+  expect(gif.meta).toMatchObject({ pages: 3, pageHeight: 512, loop: 3, delay: [100, 40, 60] });
+  near(gif.pixel(1, 256, 256), [127, 128, 0, 255], 8);
+  expect(gif.pixel(2, 10, 10)[3]).toBe(0);
+
+  // Static output is the first fully composed frame.
+  const first = await deliver(`${url}?motion=static&format=avif&w=128`, 'avif');
+  expect(first.meta.pages ?? 1).toBe(1);
+  near(first.pixel(0, 64, 64), [255, 0, 0, 255], 12);
+
+  // A static Source encodes as a single-frame GIF; animation needs an animated Source and an
+  // animation-capable encoder.
+  const single = await deliver(`/assets/${stillId}?format=gif`, 'gif');
+  expect(single.meta.pages ?? 1).toBe(1);
+  for (const path of [`${url}?format=avif`, `${url}?format=png&motion=animated`]) {
+    const rejected = await app.inject({ url: path });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json().type).toContain('/docs/problems/unsupported-rendition.md');
+  }
+  expect(
+    (await app.inject({ url: `/assets/${stillId}?format=gif&motion=animated` })).statusCode
+  ).toBe(422);
+
+  const caps = (await app.inject({ url: `${url}/capabilities` })).json();
+  for (const format of ['webp', 'gif'])
+    expect(caps.capabilities).toContainEqual(
+      expect.objectContaining({ kind: 'qualified', format, motion: 'animated', gamut: 'srgb' })
+    );
+
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });

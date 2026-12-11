@@ -43,6 +43,11 @@ type IssueAnswer = Record<string, unknown> &
     Connection
   >;
 
+interface IssueListAnswer {
+  readonly nodes: readonly IssueAnswer[];
+  readonly totalCount: number;
+}
+
 interface QuotaAnswer {
   readonly limit: number;
   readonly used: number;
@@ -90,6 +95,15 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
   readIssue: ([answer]) => {
     const { data } = answer as { data: { repository: { issue: IssueAnswer } } };
     return reportedIssue(data.repository.issue);
+  },
+  listIssues: (answers) => {
+    const pages = (answers as { data: { repository: { issues: IssueListAnswer } } }[]).map(
+      ({ data }) => data.repository.issues
+    );
+    return {
+      issues: pages.flatMap(({ nodes }) => nodes.map(reportedIssue)),
+      totalCount: pages[pages.length - 1].totalCount,
+    };
   },
   readIssues: ([answer]) => {
     const { repository } = (answer as { data: { repository: Record<string, IssueAnswer | null> } })
@@ -163,7 +177,9 @@ it.each(operations)(
     const { exchanges } = await stored(operation);
     const answers = exchanges.map(({ response }) => response.body);
     const headers = exchanges[exchanges.length - 1].response.headers;
-    const [{ data }] = answers as [{ readonly data?: { rateLimit: { cost: number } } }];
+    const costs = (answers as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
+      ({ data }) => (data ? [data.rateLimit.cost] : [])
+    );
 
     const result = await replayed(operation);
 
@@ -177,7 +193,7 @@ it.each(operations)(
         used: Number(headers['x-ratelimit-used']),
         resetAt: instant(Number(headers['x-ratelimit-reset'])),
         retryAfterSeconds: null,
-        graphqlCost: data?.rateLimit.cost ?? null,
+        graphqlCost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost) : null,
       },
       scopes: headers['x-oauth-scopes'].split(', '),
     });

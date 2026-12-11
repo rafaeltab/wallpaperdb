@@ -8,7 +8,12 @@ import type {
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
-export type OperationName = 'readRepository' | 'readRateLimit' | 'readIssue' | 'readIssues';
+export type OperationName =
+  | 'readRepository'
+  | 'readRateLimit'
+  | 'readIssue'
+  | 'readIssues'
+  | 'listIssues';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -121,6 +126,8 @@ export interface GitHubSimulation {
    * Project field value is selected.
    */
   issue(number: number): Issue | null;
+  /** Every issue as `issue` describes it, in the order they were created. */
+  issues(): readonly Issue[];
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;

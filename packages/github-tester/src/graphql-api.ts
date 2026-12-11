@@ -42,6 +42,7 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadRepository', 'readRepository'],
   ['ReadIssue', 'readIssue'],
   ['ReadIssues', 'readIssues'],
+  ['ListIssues', 'listIssues'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -72,10 +73,16 @@ function supportedOperation(operations: readonly OperationDefinitionNode[]) {
   return supportedQueries.get(operation.name?.value ?? '');
 }
 
-/** The SDK names each issue of a batched read in a variable of its own. */
+/**
+ * A query that reads issues costs by how many it asks for. The SDK names each issue of a batched
+ * read in a variable of its own, and the size of a page of the list in `first`.
+ */
 function costOf(operation: OperationName, variables: Record<string, unknown> = {}) {
-  if (operation !== 'readIssues') return undefined;
-  return issueQueryCost(Object.keys(variables).filter((name) => /^issue\d+$/.test(name)).length);
+  if (operation === 'readIssues') {
+    return issueQueryCost(Object.keys(variables).filter((name) => /^issue\d+$/.test(name)).length);
+  }
+  if (operation === 'listIssues') return issueQueryCost(Number(variables.first), 1);
+  return undefined;
 }
 
 const describeOperation = (operation: OperationDefinitionNode) =>
@@ -94,12 +101,34 @@ function scriptedError({ type, message, path }: GraphqlErrorDetail) {
 const notFound = (message: string) =>
   new GraphQLError(message, { extensions: { type: 'NOT_FOUND' } });
 
-/** The first entries of a list, as the connection GitHub serves them in. */
-function connection<Node>(entries: readonly Node[], first: number) {
-  return { nodes: entries.slice(0, first), pageInfo: { hasNextPage: entries.length > first } };
+const cursorOf = (position: number) => Buffer.from(`cursor:${position}`).toString('base64');
+
+/** `null` for a cursor GitHub did not hand out. */
+function positionOf(cursor: string): number | null {
+  const [, position] = /^cursor:(\d+)$/.exec(Buffer.from(cursor, 'base64').toString()) ?? [];
+  return position === undefined ? null : Number(position);
+}
+
+/** The `first` entries of a list from `start`, as the connection GitHub serves them in. */
+function connection<Node>(entries: readonly Node[], first: number, start = 0) {
+  const nodes = entries.slice(start, start + first);
+  const end = start + nodes.length;
+  return {
+    nodes,
+    pageInfo: {
+      hasNextPage: end < entries.length,
+      endCursor: nodes.length > 0 ? cursorOf(end) : null,
+    },
+    totalCount: entries.length,
+  };
 }
 
 type Page = { readonly first: number };
+
+interface IssuePage extends Page {
+  readonly after: string | null;
+  readonly states: readonly Issue['state'][] | null;
+}
 
 /** An issue with each of its lists served as a connection. */
 function issueNode(issue: Issue) {
@@ -125,11 +154,19 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     throw notFound(missingIssueMessage(number));
   }
 
+  function issues({ first, after, states }: IssuePage) {
+    const start = after === null ? 0 : positionOf(after);
+    if (start === null) throw simulation.unsupported(`the issue list cursor ${after}`);
+    const listed = simulation.issues().filter(({ state }) => states?.includes(state) ?? true);
+    const page = connection(listed, first, start);
+    return { ...page, nodes: page.nodes.map(issueNode) };
+  }
+
   function resolvers(admission: Admission) {
     return {
       repository(target: { owner: string; name: string }) {
         if (same(target.owner, owner) && same(target.name, repository)) {
-          return { ...simulation.repository(), issue };
+          return { ...simulation.repository(), issue, issues };
         }
         throw notFound(
           `Could not resolve to a Repository with the name '${target.owner}/${target.name}'.`

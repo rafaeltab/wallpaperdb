@@ -17,11 +17,13 @@ export const schema = buildSchema(`
     ARCHIVED INSUFFICIENT_ACCESS LOCKED LOGIN_REQUIRED MAINTENANCE VERIFIED_EMAIL_REQUIRED DENIED
   }
   enum IssueCreationPolicy { ALL COLLABORATORS_ONLY }
+  enum IssueOrderField { CREATED_AT }
   enum IssueState { OPEN CLOSED }
   enum IssueStateReason { REOPENED NOT_PLANNED COMPLETED DUPLICATE }
   enum IssueTimelineItemsItemType { CROSS_REFERENCED_EVENT }
   enum LockReason { OFF_TOPIC TOO_HEATED RESOLVED SPAM }
   enum MergeCommitMessage { PR_TITLE PR_BODY BLANK }
+  enum OrderDirection { ASC }
   enum MergeCommitTitle { PR_TITLE MERGE_MESSAGE }
   enum PullRequestCreationPolicy { ALL COLLABORATORS_ONLY }
   enum ProjectV2FieldType {
@@ -63,7 +65,13 @@ export const schema = buildSchema(`
   }
 
   type PageInfo {
+    endCursor: String
     hasNextPage: Boolean!
+  }
+
+  input IssueOrder {
+    direction: OrderDirection!
+    field: IssueOrderField!
   }
 
   interface GitObject {
@@ -292,6 +300,7 @@ export const schema = buildSchema(`
   type IssueConnection {
     nodes: [Issue]
     pageInfo: PageInfo!
+    totalCount: Int!
   }
 
   type Issue implements Node {
@@ -393,6 +402,12 @@ export const schema = buildSchema(`
     isUserConfigurationRepository: Boolean!
     issue(number: Int!): Issue
     issueCreationPolicy: IssueCreationPolicy
+    issues(
+      after: String
+      first: Int
+      orderBy: IssueOrder
+      states: [IssueState!]
+    ): IssueConnection!
     lockReason: RepositoryLockReason
     mergeCommitAllowed: Boolean!
     mergeCommitMessage: MergeCommitMessage!

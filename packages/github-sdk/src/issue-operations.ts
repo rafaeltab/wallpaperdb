@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reportIncomplete } from './connections.js';
 import type { GitHub, GitHubConfig, GraphqlErrorDetail } from './contract.js';
 import {
   issueFragments,
@@ -6,9 +7,11 @@ import {
   projectFieldDeclarations,
   projectFieldVariables,
 } from './issue.js';
+import { pageBounds, readPages } from './pagination.js';
 import type { Requests } from './requests.js';
+import { count } from './scalars.js';
 
-type IssueOperations = Pick<GitHub, 'readIssue' | 'readIssues'>;
+type IssueOperations = Pick<GitHub, 'readIssue' | 'readIssues' | 'listIssues'>;
 
 function issueNumber(number: number): number {
   if (Number.isSafeInteger(number) && number > 0) return number;
@@ -59,6 +62,52 @@ function readIssuesDocument(count: number, projectFields: readonly string[]): st
 ${issueFragments(projectFields)}`;
 }
 
+function listIssuesDocument(projectFields: readonly string[]): string {
+  return `query ListIssues($owner: String!, $name: String!, $first: Int!, $after: String, $states: [IssueState!]${projectFieldDeclarations(projectFields)}) {
+  repository(owner: $owner, name: $name) {
+    issues(first: $first, after: $after, states: $states, orderBy: { field: CREATED_AT, direction: ASC }) {
+      totalCount
+      nodes {
+        ...IssueFields
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+  rateLimit {
+    cost
+  }
+}
+
+${issueFragments(projectFields)}`;
+}
+
+function issuePageSchema(projectFields: readonly string[]) {
+  return z
+    .object({
+      repository: z.object({
+        issues: z
+          .object({
+            totalCount: count,
+            nodes: z.array(issueSchema(projectFields)),
+            pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+          })
+          .superRefine(({ pageInfo }, context) => {
+            if (pageInfo.hasNextPage && pageInfo.endCursor === null) {
+              reportIncomplete(context, 'GitHub announced a further page without its cursor');
+            }
+          }),
+      }),
+    })
+    .transform(({ repository: { issues } }) => ({
+      entries: issues.nodes,
+      next: issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : null,
+      totalCount: issues.totalCount,
+    }));
+}
+
 /** GitHub answers `null` for an issue it does not have and names it in a `NOT_FOUND` error. */
 function reportsMissingIssue({ type, path }: GraphqlErrorDetail): boolean {
   return (
@@ -100,6 +149,21 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
         options,
         reportsMissingIssue
       );
+    },
+
+    async listIssues({ projectFields = [], states, limit, pageSize, ...options } = {}) {
+      const document = listIssuesDocument(projectFields);
+      const page = issuePageSchema(projectFields);
+      const filter = { states: states ?? null, ...projectFieldVariables(projectFields) };
+      const read = await readPages(
+        null as string | null,
+        pageBounds(pageSize, limit),
+        (after, first) =>
+          requests.graphql(document, { ...repository, first, after, ...filter }, page, options)
+      );
+      if (!read.ok) return read;
+      const { entries, last } = read.value;
+      return { ...read, value: { issues: entries, totalCount: last.totalCount } };
     },
   };
 }

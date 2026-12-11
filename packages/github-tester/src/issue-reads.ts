@@ -1,6 +1,6 @@
 import type { GitHubFailure, Issue } from '@wallpaperdb/github-sdk';
 
-/** GitHub serves at most this many entries of a list an issue is read with. */
+/** GitHub serves at most this many entries of a list in one answer. */
 export const connectionSize = 100;
 
 const connections = [
@@ -24,6 +24,24 @@ export function issueNumber(number: number): number {
 export function issueNumbers(numbers: readonly number[]): readonly number[] {
   if (numbers.length === 0) throw new RangeError('Reading issues needs at least one issue number.');
   return numbers.map(issueNumber);
+}
+
+export interface PageBounds {
+  readonly pageSize: number;
+  readonly limit: number;
+}
+
+export function pageBounds(
+  pageSize = connectionSize,
+  limit = Number.POSITIVE_INFINITY
+): PageBounds {
+  if (!(Number.isInteger(pageSize) && pageSize >= 1 && pageSize <= connectionSize)) {
+    throw new RangeError(`A page holds between 1 and ${connectionSize} entries, not ${pageSize}.`);
+  }
+  if (!(limit === Number.POSITIVE_INFINITY || (Number.isInteger(limit) && limit >= 1))) {
+    throw new RangeError(`A limit is a positive integer, not ${limit}.`);
+  }
+  return { pageSize, limit };
 }
 
 /**

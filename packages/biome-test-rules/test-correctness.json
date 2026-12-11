@@ -75,7 +75,7 @@
 			"path": "./src/no-plain-error.ts",
 			"resolutionKind": "config",
 			"includes": [
-				"**/src/{capabilities,adapters}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"**/src/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
 				"!**/node_modules/**",
 				"!**/{dist,build,coverage,.next,.output}/**",
 				"!**/test/fixtures/crap/**",

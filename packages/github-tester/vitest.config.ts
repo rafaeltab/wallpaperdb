@@ -7,6 +7,7 @@ export default defineNativeConfig({
     globals: true,
     environment: 'node',
     include: ['dist/test/**/*.test.js'],
+    setupFiles: ['dist/test/helpers/loopback-only.js'],
     testTimeout: 10000,
     hookTimeout: 10000,
     coverage: {

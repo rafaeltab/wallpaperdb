@@ -26,6 +26,7 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - A GraphQL error of type `RATE_LIMITED` is a rate-limit failure, not `graphql-errors`.
 - Every other 4xx status is `validation-rejected`.
 - Tests that need a simulated GitHub live in the [GitHub tester](../github-tester/README.md), which depends on this package. The tests here feed the SDK responses shaped like GitHub's own.
+- The schemas are checked against answers captured from the real GitHub. Those captures and their tests also live in the tester, under [fidelity](../github-tester/README.md#fidelity-to-the-real-github).
 
 ## Supported surfaces
 

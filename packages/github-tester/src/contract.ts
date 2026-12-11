@@ -334,21 +334,11 @@ export interface GitHubDsl {
   createPullRequest(pullRequest: NewPullRequest): number;
   updatePullRequest(number: number, changes: PullRequestChanges): void;
   closePullRequest(number: number): void;
-  /**
-   * Merges an open pull request with a merge commit on its base branch. `by` is the login of the
-   * user who merges it and defaults to the repository owner.
-   */
+  /** `by` is the login of the user who merges it and defaults to the repository owner. */
   mergePullRequest(number: number, merge?: { readonly by?: string }): void;
-  /** Adds a review of the pull request's head commit, which answers that reviewer's request. */
   addReview(number: number, review?: NewReview): void;
-  /** Asks the user with this login to review the pull request. */
   requestReview(number: number, reviewer: string): void;
-  /**
-   * Force-pushes the pull request's base branch to the commit, which every open pull request on
-   * that base records.
-   */
   forcePushPullRequestBase(number: number, tip: string): void;
-  /** Deletes the pull request's base branch, which closes every open pull request on that base. */
   deletePullRequestBase(number: number): void;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;

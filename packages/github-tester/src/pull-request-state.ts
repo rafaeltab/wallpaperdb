@@ -183,7 +183,6 @@ export function createPullRequestState(
   const openOn = (base: string) =>
     [...pullRequests.values()].filter((other) => isOpen(other) && other.baseRefName === base);
 
-  /** An open pull request follows its head branch for as long as the branch exists. */
   function headOf(pullRequest: StoredPullRequest): string {
     const tip = isOpen(pullRequest) ? branches.tip(pullRequest.headRefName) : null;
     return tip ?? pullRequest.headRefOid;
@@ -371,7 +370,6 @@ export function createPullRequestState(
     };
   }
 
-  /** An issue shows a cross-reference from the moment a pull request first referred to it. */
   function crossReference(
     pullRequest: StoredPullRequest,
     { issue, closes, at }: IssueLink

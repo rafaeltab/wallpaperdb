@@ -4,7 +4,6 @@ import type { RepositoryChanges } from './contract.js';
 
 export interface RepositoryState {
   read(): Repository;
-  /** The name of the default branch. */
   defaultBranch(): string;
   update(changes: RepositoryChanges): void;
   setDefaultBranch(branch: { readonly name: string; readonly tip: string }): void;

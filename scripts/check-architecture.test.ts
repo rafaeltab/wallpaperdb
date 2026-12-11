@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { expect, test, type TestContext } from "vitest";
 import { fileURLToPath } from "node:url";
+import { expect, type TestContext, test, vi } from "vitest";
+import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
 import { serviceCompositionTests } from "./test-tags.ts";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
@@ -239,9 +240,39 @@ function setupTurboWorkspace(
 			cwd: project.root,
 			encoding: "utf8",
 			timeout: 30_000,
-			env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+			env: isolatedTurboEnvironment(process.env),
 		});
 }
+
+test(
+	"Turbo fixture runs ignore inherited TURBO_* settings such as CI force and remote cache configuration",
+	serviceCompositionTests,
+	(t) => {
+		t.onTestFinished(() => {
+			vi.unstubAllEnvs();
+		});
+		vi.stubEnv("TURBO_FORCE", "true");
+		vi.stubEnv("TURBO_CACHE", "remote:rw");
+		vi.stubEnv("TURBO_REMOTE_ONLY", "true");
+		vi.stubEnv("TURBO_API", "http://127.0.0.1:9");
+		vi.stubEnv("TURBO_TEAM", "fixture-team");
+		vi.stubEnv("TURBO_TOKEN", "fixture-token");
+		const project = fixture(t);
+		const runTurbo = setupTurboWorkspace(project, {
+			workspaceScript: 'node -e ""',
+			exampleArchitectureScript:
+				"node ../../scripts/check-architecture.ts apps/example",
+		});
+		const run = () =>
+			runTurbo("lint:architecture", "--filter=@wallpaperdb/example");
+		const first = run();
+		expect(first.status, first.stdout + first.stderr).toBe(0);
+		const cached = run();
+		expect(cached.status, cached.stdout + cached.stderr).toBe(0);
+		expect(cached.stdout.match(/cache hit/g) ?? []).toHaveLength(2);
+		expect(cached.stdout).toMatch(/Remote caching disabled/);
+	},
+);
 
 test(
 	"Turbo reuses architecture results for skill metadata and invalidates them for cross-workspace imports",
@@ -1640,7 +1671,7 @@ test(
 				cwd: project.root,
 				encoding: "utf8",
 				timeout: 30_000,
-				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+				env: isolatedTurboEnvironment(process.env),
 			});
 		const firstPkg = runTurbo([
 			"run",

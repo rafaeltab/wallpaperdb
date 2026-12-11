@@ -101,6 +101,7 @@
 			"includes": [
 				"**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
 				"**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"**/src/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
 				"!**/node_modules/**",
 				"!**/{dist,build,coverage,.next,.output}/**",
 				"!**/test/fixtures/crap/**"

@@ -118,6 +118,7 @@ const workspaceConfigs = [
 	"packages/config/biome.json",
 	"packages/connections/biome.json",
 	"packages/crap-typescript-core/biome.json",
+	"packages/factory-adapter-git/biome.json",
 	"packages/factory-adapter-github/biome.json",
 	"packages/factory-adapter-store/biome.json",
 	"packages/factory-adapter-t3/biome.json",
@@ -1145,6 +1146,13 @@ describe(
 				{ line: 1, column: 32 },
 			],
 			[
+				"throw new Error in Factory git driven adapter package",
+				"packages/factory-adapter-git",
+				"src/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+			[
 				"throw new Error in Factory T3 driven adapter package",
 				"packages/factory-adapter-t3",
 				"src/example.ts",
@@ -1208,20 +1216,39 @@ describe(
 			expect(plainErrors(result.diagnostics)).toHaveLength(1);
 		});
 
-		test("accepts application-owned tagged errors, Effect.fail, instanceof Error, and documented narrow suppression", () => {
-			const source = [
-				"class DomainFailure extends Error { readonly _tag = 'DomainFailure'; }",
-				"export function handle(Effect: { fail: (e: unknown) => unknown }, cause: unknown) {",
-				"  const isErr = cause instanceof Error;",
-				"  const failure = new DomainFailure(isErr ? cause.message : 'failed');",
-				"  return Effect.fail(failure);",
-				"}",
-				"export function workerInterop() {",
-				"  // biome-ignore lint/plugin/noPlainError: Node stream or worker IPC contract requires a plain Error",
-				"  return new Error('interop');",
-				"}",
-				"",
-			].join("\n");
+		test.each([
+			[
+				"Data.TaggedError failure",
+				[
+					"import { Data } from 'effect';",
+					"class DomainFailure extends Data.TaggedError('DomainFailure')<{ readonly message: string }> {}",
+					"export function fail() { throw new DomainFailure({ message: 'failed' }); }",
+					"",
+				].join("\n"),
+			],
+			[
+				"Effect.fail with a tagged error",
+				[
+					"class DomainFailure extends Error { readonly _tag = 'DomainFailure'; }",
+					"export function fail(Effect: { fail: (e: unknown) => unknown }) { return Effect.fail(new DomainFailure('failed')); }",
+					"",
+				].join("\n"),
+			],
+			[
+				"instanceof Error classification",
+				"export function isError(cause: unknown) { return cause instanceof Error; }\n",
+			],
+			[
+				"documented narrow suppression",
+				[
+					"export function workerInterop() {",
+					"  // biome-ignore lint/plugin/noPlainError: Node stream or worker IPC contract requires a plain Error",
+					"  return new Error('interop');",
+					"}",
+					"",
+				].join("\n"),
+			],
+		] as const)("accepts %s in backend capability code", (_, source) => {
 			const result = lintFixture({
 				workspaceDir: "apps/asset",
 				relativePath: "src/capabilities/example/handler.ts",

@@ -1380,7 +1380,25 @@ test.each([
 	[
 		"new Error in backend adapter",
 		newExpr(identifier("Error")),
-		"/repo/apps/factory/src/adapters/github/implementation.ts",
+		"/repo/apps/factory/src/adapters/example.ts",
+		true,
+	],
+	[
+		"new Error in Factory capabilities package",
+		newExpr(identifier("Error")),
+		"packages/factory-capabilities/src/capabilities/job/implementation.ts",
+		true,
+	],
+	[
+		"new Error in Factory GitHub driven adapter package",
+		newExpr(identifier("Error")),
+		"/repo/packages/factory-adapter-github/src/implementation.ts",
+		true,
+	],
+	[
+		"new Error in Factory git driven adapter package",
+		newExpr(identifier("Error")),
+		"packages/factory-adapter-git/src/managed-rebase.ts",
 		true,
 	],
 	[
@@ -1461,9 +1479,9 @@ test.each([
 		false,
 	],
 	[
-		"new Error in platform module",
+		"new Error in Factory platform package",
 		newExpr(identifier("Error")),
-		"apps/factory/src/platform/durable.ts",
+		"packages/factory-platform/src/durable.ts",
 		false,
 	],
 	[
@@ -1479,15 +1497,21 @@ test.each([
 		false,
 	],
 	[
-		"new Error in apps/factory/frontend",
+		"new Error in Factory frontend package",
 		newExpr(identifier("Error")),
-		"apps/factory/frontend/src/adapters/example.ts",
+		"packages/factory-frontend/src/adapters/example.ts",
 		false,
 	],
 	[
 		"new Error in shared package",
 		newExpr(identifier("Error")),
-		"packages/core/src/adapters/example.ts",
+		"packages/connections/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in Factory driven adapter package test fixture",
+		newExpr(identifier("Error")),
+		"packages/factory-adapter-t3/test/fixtures/example.ts",
 		false,
 	],
 	[

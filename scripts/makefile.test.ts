@@ -318,6 +318,7 @@ test.each([
 	["web-e2e", "apps/web-e2e"],
 	["config", "packages/config"],
 	["connections", "packages/connections"],
+	["factory-adapter-git", "packages/factory-adapter-git"],
 	["factory-adapter-github", "packages/factory-adapter-github"],
 	["factory-adapter-store", "packages/factory-adapter-store"],
 	["factory-adapter-t3", "packages/factory-adapter-t3"],

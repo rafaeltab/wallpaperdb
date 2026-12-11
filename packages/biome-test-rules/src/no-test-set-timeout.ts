@@ -14,6 +14,7 @@ import {
 	unquoteStringToken,
 	unwrapExpression,
 } from "./ast-helpers.ts";
+import { isTestCode } from "./workspace-path.ts";
 
 const GLOBAL_TIMER_OBJECTS = new Set([
 	"globalThis",
@@ -30,16 +31,6 @@ const TIMER_MODULES = new Set([
 ]);
 
 const MAX_ALIAS_DEPTH = 8;
-
-// Test code is every test/spec file plus the sources of shared test-fixture
-// workspaces (such as packages/factory-test-fixtures), which hold suite support
-// code that previously lived under a test directory.
-const TEST_CODE_PATTERN =
-	/(?:^|\/)(?:test|tests|specs)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)packages\/[^/]*test-fixtures\/src\//;
-
-function isTestCode(filePath: string) {
-	return TEST_CODE_PATTERN.test(filePath.replaceAll("\\", "/"));
-}
 
 const DIAGNOSTIC_MESSAGE =
 	"noTestSetTimeout: Avoid raw `setTimeout` sleeps in tests. Await an observable condition with a bounded deadline (such as `vi.waitFor`, `expect.poll`, `waitFor`, or event/promise gates) or use fake timers, or—strictly where a test directly exercises timer, retry, or deadline mechanics—add a narrow `// biome-ignore lint/plugin/noTestSetTimeout: <reason>` suppression.";

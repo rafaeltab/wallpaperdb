@@ -477,7 +477,8 @@ function validContainJob(job: RenditionProcessingJob) {
 }
 
 function validJobFraming(job: RenditionProcessingJob) {
-  if (job.width > job.sourceFacts.width || job.height > job.sourceFacts.height) return false;
+  const input = job.input?.facts ?? job.sourceFacts;
+  if (job.width > input.width || job.height > input.height) return false;
   if (job.framing === 'contain') return validContainJob(job);
   return (
     job.padding === undefined && job.contentWidth === job.width && job.contentHeight === job.height

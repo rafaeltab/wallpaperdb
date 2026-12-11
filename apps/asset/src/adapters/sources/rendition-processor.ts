@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   defaultRenditionQualification,
   qualifiedJobDepthBits,
+  MaterializedBytes,
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
@@ -70,9 +71,21 @@ const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp'>> = {
   'image/webp': 'webp',
 };
 
+/** The bytes the worker decodes: a stored input in place of its Source when the job names one. */
+function decodedInput(job: RenditionProcessingJob) {
+  const facts = job.input?.facts ?? job.sourceFacts;
+  return {
+    sourceFormat: sourceFormats[facts.mimeType],
+    sourceFrames: (job.input?.facts ?? job.sourceFacts).animation?.frames ?? 1,
+    sourceByteLength: facts.byteLength,
+    sourceDigest: facts.digest,
+    sourcePixels: facts.width * facts.height,
+  };
+}
+
 function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) {
   return JSON.stringify({
-    sourceFormat: sourceFormats[job.sourceFacts.mimeType],
+    ...decodedInput(job),
     format: job.format,
     width: job.width,
     height: job.height,
@@ -85,10 +98,6 @@ function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: str
     alphaOperation: job.alphaOperation,
     depthBits,
     motion: job.motion,
-    sourceFrames: job.sourceFacts.animation?.frames ?? 1,
-    sourceByteLength: job.sourceFacts.byteLength,
-    sourceDigest: job.sourceFacts.digest,
-    sourcePixels: job.sourceFacts.width * job.sourceFacts.height,
     maxOutputBytes: job.maxOutputBytes,
     inputPath: join(dir, 'input'),
     stagePath: join(dir, 'stage'),
@@ -153,6 +162,11 @@ export function renditionProcessorLayer(options: Options) {
     Effect.gen(function* () {
       const native = yield* NativeWork;
       const storage = yield* SourceBytes;
+      const materialized = yield* MaterializedBytes;
+      const openInput = (job: RenditionProcessingJob, lifetimeMs: number) =>
+        job.input
+          ? materialized.read(job.assetId, job.input, lifetimeMs)
+          : storage.read(job.sourceId, job.assetId, lifetimeMs);
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
       const activeChildren = new Set<NativeChild>();
       const activeStaged = new Set<{ close: () => Promise<void> }>();
@@ -187,7 +201,7 @@ export function renditionProcessorLayer(options: Options) {
             if (remainingReadMs <= 0)
               return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
             const opened = yield* Effect.acquireRelease(
-              storage.read(job.sourceId, job.assetId, Math.min(options.timeoutMs, remainingReadMs)),
+              openInput(job, Math.min(options.timeoutMs, remainingReadMs)),
               (stream) => stream.close()
             );
             if (disposed)

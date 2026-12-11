@@ -10,6 +10,25 @@ export interface RenditionLimits {
   readonly maxAnimationPixels: number;
 }
 
+/** Fidelity a stored-input processing path must show against direct Source processing of the
+ * same request before it qualifies. Lossy outputs compare both results with the unencoded direct
+ * resize; lossless outputs, which direct processing reproduces exactly, compare the reused
+ * result with it. Errors are 8-bit levels at the 99.9th percentile of channel differences. */
+export interface ReuseQualityGate {
+  readonly lossyMaxPsnrLossDb: number;
+  readonly lossyMaxP999IncreaseLevels: number;
+  readonly losslessMinPsnrDb: number;
+  readonly losslessMaxP999Levels: number;
+}
+export const initialReuseQualityGate: ReuseQualityGate = {
+  lossyMaxPsnrLossDb: 0.5,
+  lossyMaxP999IncreaseLevels: 4,
+  losslessMinPsnrDb: 48,
+  losslessMaxP999Levels: 4,
+};
+export function resolveReuseQualityGate(input: Partial<ReuseQualityGate> = {}): ReuseQualityGate {
+  return { ...initialReuseQualityGate, ...input };
+}
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
   readonly maxActiveSources: number;

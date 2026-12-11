@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { once } from 'node:events';
+import { finished, pipeline } from 'node:stream/promises';
 import {
   S3Client,
   GetObjectCommand,
@@ -14,8 +19,11 @@ import { observeCleanup } from '../cleanup/index.js';
 import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
 import {
   SourceBytes,
+  MaterializedBytes,
   MandatoryInspection,
   SourceFailure,
+  type MaterializedBytesPort,
+  type MaterializedRendition,
   type SourceBytesPort,
   type SourceFacts,
   type MandatoryInspectionPort,
@@ -45,10 +53,39 @@ interface Options {
   readonly secretAccessKey: string;
   readonly bucket: string;
   readonly reclamationTimeoutMs?: number;
+  /** Parent directory for verified Materialized byte staging (defaults to os.tmpdir()). */
+  readonly stagingDir?: string;
 }
 const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
 const sourceKey = (asset: string, source: string) =>
   `asset-layout-1/assets/${asset}/sources/${source}/original`;
+const materializedIdPattern = /^[a-f0-9]{64}$/;
+function materializedKey(asset: string, materializedId: string) {
+  if (!materializedIdPattern.test(materializedId)) throw new Error('Invalid Materialized identity');
+  return `asset-layout-1/assets/${asset}/materialized/${materializedId}/output`;
+}
+
+/** Copies at most the expected bytes to `path` and reports whether length and digest match. */
+async function stageVerified(body: Readable, path: string, expected: MaterializedRendition) {
+  const hash = createHash('sha256');
+  const writer = createWriteStream(path, { flags: 'wx' });
+  let length = 0;
+  try {
+    for await (const chunk of body) {
+      const buf = chunk as Buffer;
+      length += buf.length;
+      if (length > expected.facts.byteLength) return false;
+      hash.update(buf);
+      if (!writer.write(buf)) await once(writer, 'drain');
+    }
+    writer.end();
+    await finished(writer);
+    return length === expected.facts.byteLength && hash.digest('hex') === expected.facts.digest;
+  } finally {
+    writer.destroy();
+    body.destroy();
+  }
+}
 export function sourceStorageLayer(options: Options) {
   const operations = resolveSourceOperations(options);
   return Layer.effectContext(
@@ -183,6 +220,75 @@ export function sourceStorageLayer(options: Options) {
             };
           }),
       };
+      const stagedDirs = new Set<string>();
+      const removeStaged = async (dir: string) => {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        stagedDirs.delete(dir);
+      };
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => Promise.allSettled([...stagedDirs].map(removeStaged)))
+      );
+      /** Serves a verified staged file once and removes its directory on close or completion. */
+      function stagedBody(dir: string) {
+        let stream: ReturnType<typeof createReadStream> | undefined;
+        let done = false;
+        let removed: Promise<void> | undefined;
+        let finish!: () => void;
+        const closed = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        const close = () => {
+          removed ??= (async () => {
+            done = true;
+            stream?.destroy();
+            await removeStaged(dir);
+            finish();
+          })();
+          return removed;
+        };
+        const bytes: AsyncIterable<Uint8Array> = {
+          async *[Symbol.asyncIterator]() {
+            if (done) return;
+            stream = createReadStream(join(dir, 'output'));
+            try {
+              for await (const chunk of stream) yield chunk as Buffer;
+            } finally {
+              await close();
+            }
+          },
+        };
+        return {
+          bytes,
+          close: () => Effect.promise(close),
+          closed: Effect.promise(() => closed),
+        };
+      }
+      const materialized: MaterializedBytesPort = {
+        put: (assetId, materializedId, bytes, digest) =>
+          run('put-materialized', (signal) =>
+            immutablePut(materializedKey(assetId, materializedId), bytes, digest, signal)
+          ),
+        read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
+          run('read-materialized', async (signal) => {
+            const key = materializedKey(assetId, rendition.materializedId);
+            const dir = await mkdtemp(
+              join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
+            );
+            stagedDirs.add(dir);
+            try {
+              const body = await get(
+                key,
+                AbortSignal.any([signal, AbortSignal.timeout(lifetimeMs)])
+              );
+              if (!(await stageVerified(body, join(dir, 'output'), rendition)))
+                throw new Error('Stored rendition bytes differ from their facts');
+            } catch (cause) {
+              await removeStaged(dir);
+              throw cause;
+            }
+            return stagedBody(dir);
+          }),
+      };
       const inspectionWorker = nativeWorkerPath('inspect-worker', import.meta.url);
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
@@ -249,6 +355,7 @@ export function sourceStorageLayer(options: Options) {
           ),
       };
       return Context.make(SourceBytes, storage).pipe(
+        Context.add(MaterializedBytes, materialized),
         Context.add(MandatoryInspection, inspection),
         Context.add(CleanupBytes, {
           reclaim: (target, work) => {

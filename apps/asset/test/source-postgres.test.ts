@@ -12,6 +12,7 @@ import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifec
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import {
+  MaterializedRecords,
   SourceStore,
   SourceAcceptanceOutbox,
   type SourceConfirmation,
@@ -1298,6 +1299,7 @@ it(
 
 /** Each contract case starts from a fresh Asset with no persisted Source state. */
 const removeContractAsset = async () => {
+  await pool.query(`DELETE FROM materialized_renditions WHERE asset_id = 'asset_contract'`);
   await pool.query(`DELETE FROM asset_source_state WHERE asset_id = 'asset_contract'`);
   await pool.query(`DELETE FROM owned_assets WHERE id = 'asset_contract'`);
 };
@@ -1413,6 +1415,7 @@ sourceStoreContract(drivenAdapterIntegrationTests, async () => {
   );
   return {
     port: await runtime.runPromise(SourceStore),
+    records: await runtime.runPromise(MaterializedRecords),
     activate: (revision) =>
       Effect.runPromise(activateLifecycle(container.getConnectionUri(), revision)),
     close: async () => {

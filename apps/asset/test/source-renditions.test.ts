@@ -25,7 +25,11 @@ import {
   type SourceState,
   type SupplementaryFacts,
 } from '../src/capabilities/sources/index.js';
-import { controlledRenditionProcessor, controlledSources } from './fixtures/controlled-sources.js';
+import {
+  controlledRenditionProcessor,
+  controlledSources,
+  unusedMaterializedBytesLayer,
+} from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const owner = { namespace: 'clerk', subject: 'owner' };
@@ -132,6 +136,7 @@ function harness(
                   }),
           }),
           Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+          unusedMaterializedBytesLayer,
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
@@ -1447,6 +1452,7 @@ describe('Sources.deliver', capabilityTests, () => {
                 read: () => Effect.die('unused'),
               }),
               Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+              unusedMaterializedBytesLayer,
               Layer.succeed(RenditionProcessor, {
                 qualification: defaultRenditionQualification,
                 process: (job) =>

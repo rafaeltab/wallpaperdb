@@ -1,0 +1,394 @@
+import type { MaterializedRendition, RenditionFormat, SourceFacts } from './contract.js';
+import type { ProcessingPlan } from './rendition-planning.js';
+import type { ReuseQualityGate } from './policy.js';
+import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
+
+/** Encoding profiles whose stored outputs this service can reuse. `sdr-hq-1` encodes JPEG at
+ * quality 100 with 4:4:4 sampling, PNG losslessly at compression level 9 and WebP losslessly. */
+export const materializationProfiles: ReadonlySet<string> = new Set(['sdr-hq-1']);
+
+export type ReuseGeometry = 'same-size' | 'downscale';
+type ReusableFormat = 'jpg' | 'png' | 'webp';
+
+/** Worst fidelity measured by scripts/measure-reuse.ts across its fixtures for one stored-input
+ * processing combination, against direct Source processing of the same request. */
+export interface ReuseEvidence {
+  readonly profileRevision: string;
+  readonly input: ReusableFormat;
+  readonly output: RenditionFormat;
+  readonly geometry: ReuseGeometry;
+  /** Lossy outputs: direct PSNR minus reused PSNR against the unencoded direct resize. */
+  readonly psnrLossDb: number;
+  /** Lossy outputs: reused minus direct 99.9th-percentile error, in 8-bit levels. */
+  readonly p999IncreaseLevels: number;
+  /** Lossless outputs: reused PSNR against the unencoded direct resize. */
+  readonly minPsnrDb: number;
+  /** Lossless outputs: reused 99.9th-percentile error, in 8-bit levels. */
+  readonly maxP999Levels: number;
+}
+
+const losslessOutputs: ReadonlySet<RenditionFormat> = new Set(['png']);
+
+/** `sdr-hq-1` evidence from scripts/measure-reuse.ts (sharp 0.33.5 / libvips 8.15.3): 5120x2880
+ * grainy and smooth Sources stored at 3840x2160, 2560x1440 and 1920x1080, targets down to
+ * 1280x720. Repeat the measurement when the profile, encoder settings or native build change. */
+const measured: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
+  {
+    input: 'jpg',
+    output: 'jpg',
+    geometry: 'same-size',
+    psnrLossDb: 0.04,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 29.06,
+    maxP999Levels: 53,
+  },
+  {
+    input: 'jpg',
+    output: 'png',
+    geometry: 'same-size',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 3,
+    minPsnrDb: 50.42,
+    maxP999Levels: 3,
+  },
+  {
+    input: 'jpg',
+    output: 'webp',
+    geometry: 'same-size',
+    psnrLossDb: 0.08,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 29.73,
+    maxP999Levels: 51,
+  },
+  {
+    input: 'jpg',
+    output: 'avif',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 32.86,
+    maxP999Levels: 26,
+  },
+  {
+    input: 'jpg',
+    output: 'gif',
+    geometry: 'same-size',
+    psnrLossDb: 0.08,
+    p999IncreaseLevels: 2,
+    minPsnrDb: 26.48,
+    maxP999Levels: 41,
+  },
+  {
+    input: 'jpg',
+    output: 'jpg',
+    geometry: 'downscale',
+    psnrLossDb: 0.69,
+    p999IncreaseLevels: 4,
+    minPsnrDb: 29.04,
+    maxP999Levels: 53,
+  },
+  {
+    input: 'jpg',
+    output: 'png',
+    geometry: 'downscale',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 27,
+    minPsnrDb: 36.64,
+    maxP999Levels: 27,
+  },
+  {
+    input: 'jpg',
+    output: 'webp',
+    geometry: 'downscale',
+    psnrLossDb: 0.77,
+    p999IncreaseLevels: 5,
+    minPsnrDb: 29.65,
+    maxP999Levels: 51,
+  },
+  {
+    input: 'jpg',
+    output: 'avif',
+    geometry: 'downscale',
+    psnrLossDb: 1.77,
+    p999IncreaseLevels: 10,
+    minPsnrDb: 31.64,
+    maxP999Levels: 39,
+  },
+  {
+    input: 'jpg',
+    output: 'gif',
+    geometry: 'downscale',
+    psnrLossDb: 0.46,
+    p999IncreaseLevels: 4,
+    minPsnrDb: 26.74,
+    maxP999Levels: 40,
+  },
+  {
+    input: 'png',
+    output: 'jpg',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 22.67,
+    maxP999Levels: 112,
+  },
+  {
+    input: 'png',
+    output: 'png',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: Infinity,
+    maxP999Levels: 0,
+  },
+  {
+    input: 'png',
+    output: 'webp',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 22.8,
+    maxP999Levels: 113,
+  },
+  {
+    input: 'png',
+    output: 'avif',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 32.19,
+    maxP999Levels: 26,
+  },
+  {
+    input: 'png',
+    output: 'gif',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 26.33,
+    maxP999Levels: 48,
+  },
+  {
+    input: 'png',
+    output: 'jpg',
+    geometry: 'downscale',
+    psnrLossDb: 0.27,
+    p999IncreaseLevels: 1,
+    minPsnrDb: 25.59,
+    maxP999Levels: 84,
+  },
+  {
+    input: 'png',
+    output: 'png',
+    geometry: 'downscale',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 20,
+    minPsnrDb: 39.43,
+    maxP999Levels: 20,
+  },
+  {
+    input: 'png',
+    output: 'webp',
+    geometry: 'downscale',
+    psnrLossDb: 0.25,
+    p999IncreaseLevels: 1,
+    minPsnrDb: 25.85,
+    maxP999Levels: 83,
+  },
+  {
+    input: 'png',
+    output: 'avif',
+    geometry: 'downscale',
+    psnrLossDb: 0.78,
+    p999IncreaseLevels: 6,
+    minPsnrDb: 31.83,
+    maxP999Levels: 32,
+  },
+  {
+    input: 'png',
+    output: 'gif',
+    geometry: 'downscale',
+    psnrLossDb: 0.23,
+    p999IncreaseLevels: 4,
+    minPsnrDb: 26.51,
+    maxP999Levels: 43,
+  },
+  {
+    input: 'webp',
+    output: 'jpg',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 24.19,
+    maxP999Levels: 100,
+  },
+  {
+    input: 'webp',
+    output: 'png',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: Infinity,
+    maxP999Levels: 0,
+  },
+  {
+    input: 'webp',
+    output: 'webp',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 24.41,
+    maxP999Levels: 100,
+  },
+  {
+    input: 'webp',
+    output: 'avif',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 32.22,
+    maxP999Levels: 26,
+  },
+  {
+    input: 'webp',
+    output: 'gif',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 26.42,
+    maxP999Levels: 44,
+  },
+  {
+    input: 'webp',
+    output: 'jpg',
+    geometry: 'downscale',
+    psnrLossDb: 0.71,
+    p999IncreaseLevels: 6,
+    minPsnrDb: 23.78,
+    maxP999Levels: 106,
+  },
+  {
+    input: 'webp',
+    output: 'png',
+    geometry: 'downscale',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 67,
+    minPsnrDb: 27.98,
+    maxP999Levels: 67,
+  },
+  {
+    input: 'webp',
+    output: 'webp',
+    geometry: 'downscale',
+    psnrLossDb: 0.85,
+    p999IncreaseLevels: 6,
+    minPsnrDb: 23.97,
+    maxP999Levels: 106,
+  },
+  {
+    input: 'webp',
+    output: 'avif',
+    geometry: 'downscale',
+    psnrLossDb: 6.18,
+    p999IncreaseLevels: 55,
+    minPsnrDb: 26.04,
+    maxP999Levels: 80,
+  },
+  {
+    input: 'webp',
+    output: 'gif',
+    geometry: 'downscale',
+    psnrLossDb: 2.51,
+    p999IncreaseLevels: 38,
+    minPsnrDb: 24.63,
+    maxP999Levels: 73,
+  },
+];
+
+export const reuseEvidence: readonly ReuseEvidence[] = measured.map((item) => ({
+  profileRevision: 'sdr-hq-1',
+  ...item,
+}));
+
+const passes = (evidence: ReuseEvidence, gate: ReuseQualityGate) =>
+  losslessOutputs.has(evidence.output)
+    ? evidence.minPsnrDb >= gate.losslessMinPsnrDb &&
+      evidence.maxP999Levels <= gate.losslessMaxP999Levels
+    : evidence.psnrLossDb <= gate.lossyMaxPsnrLossDb &&
+      evidence.p999IncreaseLevels <= gate.lossyMaxP999IncreaseLevels;
+
+export function reuseQualified(
+  gate: ReuseQualityGate,
+  combination: Pick<ReuseEvidence, 'profileRevision' | 'input' | 'output' | 'geometry'>
+) {
+  const measured = reuseEvidence.find(
+    (item) =>
+      item.profileRevision === combination.profileRevision &&
+      item.input === combination.input &&
+      item.output === combination.output &&
+      item.geometry === combination.geometry
+  );
+  return measured !== undefined && passes(measured, gate);
+}
+
+const reusableFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
+const eightBit = { kind: 'single', bits: 8 } as const;
+
+/** The measured evidence covers static, opaque, 8-bit sRGB SDR inputs and outputs. */
+const withinEvidenceScope = (facts: {
+  readonly motion: string;
+  readonly range: string | null;
+  readonly gamut: string | null;
+  readonly alpha: string | null;
+  readonly depth: MaterializedRendition['facts']['depth'];
+}) =>
+  facts.motion === 'static' &&
+  facts.range === 'sdr' &&
+  facts.gamut === 'srgb' &&
+  facts.alpha === 'opaque' &&
+  facts.depth !== null &&
+  sameDepth(facts.depth, eightBit);
+
+/** A stored input is the complete upright frame of its Source, scaled proportionally. */
+function fullSourceFrame(stored: MaterializedRendition, source: SourceFacts) {
+  const geometry = resolveMaterializationGeometry(
+    {
+      width: stored.facts.width,
+      height: stored.facts.height,
+      format: 'inherit',
+      motion: 'inherit',
+      range: 'inherit',
+      gamut: 'inherit',
+      depth: 'auto',
+      transparency: 'inherit',
+    },
+    source,
+    source
+  );
+  return geometry?.width === stored.facts.width && geometry.height === stored.facts.height;
+}
+
+/** Plans processing of a full-frame target from a stored input in place of its Source, when
+ * the configured gate qualifies that combination; the stored input is never enlarged. */
+export function storedInputPlan(
+  stored: MaterializedRendition,
+  plan: ProcessingPlan,
+  gate: ReuseQualityGate
+): ProcessingPlan | undefined {
+  const { facts } = stored;
+  if (plan.framing !== 'proportional' || !reusableFormats.has(facts.format)) return undefined;
+  if (facts.orientation !== 1) return undefined;
+  if (!withinEvidenceScope(facts) || !withinEvidenceScope(plan)) return undefined;
+  if (facts.width < plan.width || facts.height < plan.height) return undefined;
+  if (!fullSourceFrame(stored, plan.sourceFacts)) return undefined;
+  const geometry: ReuseGeometry =
+    facts.width === plan.width && facts.height === plan.height ? 'same-size' : 'downscale';
+  const combination = {
+    profileRevision: stored.profileRevision,
+    input: facts.format as ReusableFormat,
+    output: plan.format,
+    geometry,
+  };
+  if (!reuseQualified(gate, combination)) return undefined;
+  return { ...plan, input: stored, gamutOperation: 'keep', alphaOperation: { kind: 'keep' } };
+}

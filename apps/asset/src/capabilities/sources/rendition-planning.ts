@@ -1,5 +1,6 @@
 import type {
   AcceptedSource,
+  MaterializedRendition,
   QualifiedPathKind,
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
@@ -22,7 +23,9 @@ import type {
   SourceState,
   SupplementaryFacts,
 } from './contract.js';
-import type { RenditionLimits } from './policy.js';
+import { initialReuseQualityGate, type RenditionLimits, type ReuseQualityGate } from './policy.js';
+import { processingFactsMatch } from './processing-facts.js';
+import { materializationProfiles, storedInputPlan } from './rendition-reuse.js';
 import {
   alphaFormats,
   alphaPreserved,
@@ -182,6 +185,8 @@ export interface ProcessingPlan {
   readonly alpha: RenditionAlpha;
   readonly gamutOperation: RenditionGamutOperation;
   readonly alphaOperation: RenditionAlphaOperation;
+  /** A stored input processed in place of the Source bytes. */
+  readonly input?: MaterializedRendition;
 }
 
 interface CompleteSourceFacts {
@@ -200,6 +205,13 @@ interface PlanningContext {
   readonly limits: RenditionLimits;
   readonly qualification: RenditionQualification;
   readonly sdrRequired: boolean;
+  readonly reuse: RenditionReuse;
+}
+
+/** Stored-input reuse settings and the stored inputs a delivery already found unsuitable. */
+export interface RenditionReuse {
+  readonly gate: ReuseQualityGate;
+  readonly excluded: ReadonlySet<string>;
 }
 
 function completeSourceFacts(
@@ -467,27 +479,28 @@ function sdrPrecedenceRank(
   return 2;
 }
 
+interface RankedBase {
+  readonly source: AcceptedSource;
+  readonly sdrRank: 0 | 1 | 2;
+  /** Actual displayed area of the input: the Source or the stored rendition. */
+  readonly area: number;
+  readonly processingCost: number;
+  readonly isDefault: boolean;
+  readonly materializedId: string;
+}
+
 type RankedCandidate =
-  | {
-      readonly kind: 'exact';
-      readonly source: AcceptedSource;
-      readonly format: Format;
-      readonly sdrRank: 0 | 1 | 2;
-      readonly area: number;
-      readonly exactRank: 0;
-      readonly processingCost: 0;
-      readonly isDefault: boolean;
-    }
-  | {
-      readonly kind: 'process';
-      readonly source: AcceptedSource;
-      readonly plan: ProcessingPlan;
-      readonly sdrRank: 0 | 1 | 2;
-      readonly area: number;
+  | (RankedBase & { readonly kind: 'exact'; readonly format: Format; readonly exactRank: 0 })
+  | (RankedBase & {
+      readonly kind: 'stored';
+      readonly materialized: MaterializedRendition;
       readonly exactRank: 1;
-      readonly processingCost: number;
-      readonly isDefault: boolean;
-    };
+    })
+  | (RankedBase & {
+      readonly kind: 'process';
+      readonly plan: ProcessingPlan;
+      readonly exactRank: 2;
+    });
 
 function toProcessingPlan(
   deliveryRevision: string,
@@ -557,10 +570,54 @@ function buildProcessCandidate(
     plan: toProcessingPlan(ctx.state.deliveryRevision, source, target, qualified),
     sdrRank: sdrPrecedenceRank(ctx.sdrRequired, src, qualified.path),
     area: source.facts.width * source.facts.height,
-    exactRank: 1,
+    exactRank: 2,
     processingCost: countTransformSteps(src, target, qualified),
     isDefault: source.sourceId === ctx.reference.sourceId,
+    materializedId: '',
   };
+}
+
+const storedArea = (stored: MaterializedRendition) => stored.facts.width * stored.facts.height;
+
+function usableStored(stored: MaterializedRendition, source: AcceptedSource, ctx: PlanningContext) {
+  return (
+    stored.sourceId === source.sourceId &&
+    stored.sourceDigest === source.facts.digest &&
+    materializationProfiles.has(stored.profileRevision) &&
+    !ctx.reuse.excluded.has(stored.materializedId)
+  );
+}
+
+/** Stored renditions of the Source that deliver its direct processing plan unchanged, or
+ * replace its bytes as a qualified processing input. */
+function storedCandidates(
+  direct: Extract<RankedCandidate, { readonly kind: 'process' }>,
+  ctx: PlanningContext
+): RankedCandidate[] {
+  return (ctx.state.materialized ?? []).flatMap((stored): RankedCandidate[] => {
+    if (!usableStored(stored, direct.source, ctx)) return [];
+    const base = {
+      ...direct,
+      area: storedArea(stored),
+      materializedId: stored.materializedId,
+    };
+    if (
+      direct.plan.framing === 'proportional' &&
+      processingFactsMatch(stored.facts, direct.plan, ctx.limits.maxOutputBytes)
+    )
+      return [{ ...base, kind: 'stored', materialized: stored, exactRank: 1, processingCost: 0 }];
+    const plan = storedInputPlan(stored, direct.plan, ctx.reuse.gate);
+    if (!plan) return [];
+    const resized = stored.facts.width !== plan.width || stored.facts.height !== plan.height;
+    const reencoded = stored.facts.format !== plan.format;
+    return [{ ...base, plan, processingCost: Number(resized) + Number(reencoded) }];
+  });
+}
+
+function evaluateCandidates(source: AcceptedSource, ctx: PlanningContext): RankedCandidate[] {
+  const evaluated = evaluateCandidate(source, ctx);
+  if (evaluated?.kind !== 'process') return evaluated ? [evaluated] : [];
+  return [evaluated, ...storedCandidates(evaluated, ctx)];
 }
 
 function evaluateCandidate(
@@ -584,6 +641,7 @@ function evaluateCandidate(
       exactRank: 0,
       processingCost: 0,
       isDefault: source.sourceId === ctx.reference.sourceId,
+      materializedId: '',
     };
   }
   return buildProcessCandidate(source, geometry, ctx);
@@ -594,8 +652,13 @@ function compareTie(a: RankedCandidate, b: RankedCandidate) {
   if (a.processingCost !== b.processingCost) return a.processingCost - b.processingCost;
   const defaultDiff = Number(b.isDefault) - Number(a.isDefault);
   if (defaultDiff !== 0) return defaultDiff;
-  return a.source.sourceId < b.source.sourceId ? -1 : a.source.sourceId > b.source.sourceId ? 1 : 0;
+  return (
+    compareIdentity(a.source.sourceId, b.source.sourceId) ||
+    compareIdentity(a.materializedId, b.materializedId)
+  );
 }
+
+const compareIdentity = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function selectWinningCandidate(
   candidates: readonly RankedCandidate[],
@@ -605,10 +668,12 @@ function selectWinningCandidate(
   const bestRank = Math.min(...candidates.map((item) => item.sdrRank));
   const inClass = candidates.filter((item) => item.sdrRank === bestRank);
   if (request.width === 'inherit' && request.height === 'inherit') {
-    const eligibleDefault = inClass.find((item) => item.isDefault);
-    if (eligibleDefault) return eligibleDefault;
-    const maxArea = Math.max(...inClass.map((item) => item.area));
-    return inClass.filter((item) => item.area === maxArea).sort(compareTie)[0];
+    const defaults = inClass.filter((item) => item.isDefault);
+    if (defaults.length > 0) return [...defaults].sort(compareTie)[0];
+    const sourceArea = (item: RankedCandidate) =>
+      item.source.facts.width * item.source.facts.height;
+    const maxArea = Math.max(...inClass.map(sourceArea));
+    return inClass.filter((item) => sourceArea(item) === maxArea).sort(compareTie)[0];
   }
   return [...inClass].sort((a, b) => a.area - b.area || compareTie(a, b))[0];
 }
@@ -997,6 +1062,11 @@ export type RenditionDecision =
   | { readonly kind: 'inspection-failed' }
   | { readonly kind: 'not-modified'; readonly rendition: Rendition }
   | { readonly kind: 'exact'; readonly rendition: Rendition }
+  | {
+      readonly kind: 'stored';
+      readonly rendition: Rendition;
+      readonly materialized: MaterializedRendition;
+    }
   | { readonly kind: 'process'; readonly plan: ProcessingPlan };
 
 function exactDecision(
@@ -1017,11 +1087,34 @@ function exactDecision(
   return { kind: known ? 'not-modified' : 'exact', rendition };
 }
 
+/** Stored validators name the immutable stored rendition as well as its bytes. */
+function storedDecision(
+  deliveryRevision: string,
+  chosen: Extract<RankedCandidate, { readonly kind: 'stored' }>,
+  knownValidators: RenditionRead['knownValidators']
+): RenditionDecision {
+  const { materialized } = chosen;
+  const validator = [
+    deliveryRevision,
+    materialized.sourceId,
+    materialized.materializedId,
+    materialized.facts.digest,
+  ].join('.');
+  const rendition: Rendition = {
+    sourceId: materialized.sourceId,
+    materializedId: materialized.materializedId,
+    validator,
+    mimeType: materialized.facts.mimeType,
+    extension: materialized.facts.format,
+    byteLength: materialized.facts.byteLength,
+    facts: materialized.facts,
+  };
+  const known = knownValidators === 'any' || knownValidators?.includes(validator);
+  return known ? { kind: 'not-modified', rendition } : { kind: 'stored', rendition, materialized };
+}
+
 function collectCandidates(ctx: PlanningContext) {
-  return ctx.state.sources.flatMap((source) => {
-    const evaluated = evaluateCandidate(source, ctx);
-    return evaluated ? [evaluated] : [];
-  });
+  return ctx.state.sources.flatMap((source) => evaluateCandidates(source, ctx));
 }
 
 /** Lifecycle and membership come from the supplied current state before any validator. */
@@ -1031,7 +1124,8 @@ export function decideRendition(
   knownValidators: RenditionRead['knownValidators'],
   limits: RenditionLimits,
   now: number,
-  qualification: RenditionQualification = defaultRenditionQualification
+  qualification: RenditionQualification = defaultRenditionQualification,
+  reuse: RenditionReuse = { gate: initialReuseQualityGate, excluded: new Set() }
 ): RenditionDecision {
   const reference = state?.sources.find((source) => source.sourceId === state.defaultSourceId);
   if (!state || !reference) return { kind: 'unavailable' };
@@ -1042,10 +1136,13 @@ export function decideRendition(
     limits,
     qualification,
     sdrRequired: sdrRequiredFor(request, reference, supplementaryFor(state, reference.sourceId)),
+    reuse,
   };
   const chosen = selectWinningCandidate(collectCandidates(ctx), request);
   if (chosen?.kind === 'exact')
     return exactDecision(state.deliveryRevision, chosen, knownValidators);
+  if (chosen?.kind === 'stored')
+    return storedDecision(state.deliveryRevision, chosen, knownValidators);
   if (chosen?.kind === 'process') return { kind: 'process', plan: chosen.plan };
   return blockingInspectionOutcome(ctx, now) ?? { kind: 'unsupported' };
 }

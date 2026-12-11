@@ -8,12 +8,25 @@ import {
   parse,
   validate,
 } from 'graphql';
+import type { GraphqlErrorDetail } from '@wallpaperdb/github-sdk';
 import type { Admission, GitHubSimulation, OperationName } from './contract.js';
 import { schema } from './graphql-schema.js';
 
-export interface GraphqlAnswer {
-  readonly admission: Admission;
-  readonly body: unknown;
+export interface SupportedQuery {
+  readonly document: DocumentNode;
+  readonly operation: OperationName;
+  readonly variables: Record<string, unknown> | undefined;
+}
+
+export interface GraphqlApi {
+  /** Throws for a request the tester does not support. */
+  read(text: string): SupportedQuery;
+  /** `scripted` errors are reported beside the data, after any the query itself caused. */
+  execute(
+    query: SupportedQuery,
+    admission: Admission,
+    scripted: readonly GraphqlErrorDetail[]
+  ): unknown;
 }
 
 interface GraphqlRequest {
@@ -63,7 +76,11 @@ function formatError(error: GraphQLError): GraphQLFormattedError & { type?: unkn
   return extensions?.type === undefined ? formatted : { type: extensions.type, ...formatted };
 }
 
-export function createGraphqlApi(simulation: GitHubSimulation): (text: string) => GraphqlAnswer {
+function scriptedError({ type, message, path }: GraphqlErrorDetail) {
+  return { ...(type === null ? {} : { type }), ...(path === null ? {} : { path }), message };
+}
+
+export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
   const { owner, repository } = simulation.target;
   const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
@@ -82,7 +99,7 @@ export function createGraphqlApi(simulation: GitHubSimulation): (text: string) =
     };
   }
 
-  function supported(text: string) {
+  function read(text: string): SupportedQuery {
     const request = readRequest(text);
     const document = request && parseDocument(request.query);
     if (!document) throw simulation.unsupported('a GraphQL request without a valid document');
@@ -97,15 +114,17 @@ export function createGraphqlApi(simulation: GitHubSimulation): (text: string) =
     return { document, operation, variables: request.variables };
   }
 
-  return (text) => {
-    const { document, operation, variables } = supported(text);
-    const admission = simulation.admit(operation);
-    const { data, errors } = executeSync({
-      schema,
-      document,
-      rootValue: resolvers(admission),
-      variableValues: variables,
-    });
-    return { admission, body: errors ? { data, errors: errors.map(formatError) } : { data } };
+  return {
+    read,
+    execute({ document, variables }, admission, scripted) {
+      const { data, errors = [] } = executeSync({
+        schema,
+        document,
+        rootValue: resolvers(admission),
+        variableValues: variables,
+      });
+      const reported = [...errors.map(formatError), ...scripted.map(scriptedError)];
+      return reported.length > 0 ? { data, errors: reported } : { data };
+    },
   };
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { CallOptions, GitHubFailure, GitHubResult, ResponseFacts } from './contract.js';
+import { graphqlError, graphqlFailureOf, refusalOf } from './failures.js';
 import { noResponseFacts, responseFacts } from './response-facts.js';
 import type { Exchange, Transport, TransportRequest } from './transport.js';
 
@@ -9,10 +10,9 @@ export type Decoder<Value> = z.ZodType<Value, z.ZodTypeDef, unknown>;
 type Answer = Extract<Exchange, { answered: true }>;
 type Body = { readonly value: unknown } | { readonly failure: GitHubFailure };
 
-const errorBody = z.object({ message: z.string() });
 const graphqlEnvelope = z.object({
   data: z.unknown().optional(),
-  errors: z.array(z.object({ message: z.string() })).optional(),
+  errors: z.array(graphqlError).optional(),
 });
 const costedData = z.object({
   rateLimit: z.object({ cost: z.number().int().nonnegative() }),
@@ -64,14 +64,7 @@ function readBody(answer: Answer): Body {
       ? { failure: malformed('The response body is not JSON') }
       : { value };
   }
-  const described = errorBody.safeParse(value);
-  return {
-    failure: {
-      kind: 'unclassified',
-      status: answer.status,
-      message: described.success ? described.data.message : `GitHub answered HTTP ${answer.status}`,
-    },
-  };
+  return { failure: refusalOf(answer.status, answer.headers, value) };
 }
 
 function graphqlCost(data: unknown): number | null {
@@ -118,12 +111,9 @@ export function createRequests(transport: Transport): Requests {
         return failed(malformed(describeIssues(envelope.error)), responseFacts(exchange.headers));
       }
       const facts = responseFacts(exchange.headers, graphqlCost(envelope.data.data));
-      const [error] = envelope.data.errors ?? [];
-      if (error) {
-        return failed(
-          { kind: 'unclassified', status: exchange.status, message: error.message },
-          facts
-        );
+      const errors = envelope.data.errors ?? [];
+      if (errors.length > 0) {
+        return failed(graphqlFailureOf(exchange.status, exchange.headers, errors), facts);
       }
       return decode(schema, envelope.data.data, facts);
     },

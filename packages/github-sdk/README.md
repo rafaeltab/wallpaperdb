@@ -9,14 +9,22 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - **Quota facts and token scopes with every outcome**: Each result, successful or failed, reports the resource, limit, remaining, used and reset time GitHub sent, plus retry-after and GraphQL query cost when present, and the scopes granted to the token. A fact GitHub did not send is `null`.
 - **Validated responses**: Every response is decoded through a schema. A response that does not match is a failure, never a partial value.
 - **Cancellation and timeouts**: Every call accepts an abort signal and a timeout.
-- **Failures as values**: A call resolves to a result whose `failure` names what went wrong. It rejects only for a programming error such as an invalid timeout.
+- **Classified failures as values**: A call resolves to a result whose `failure` names what went wrong, so a consumer never reads error text. It rejects only for a programming error such as an invalid timeout. The classes are:
+  - `unavailable`: GitHub could not be reached or the connection broke.
+  - `timeout` and `cancelled`: the call's timeout elapsed, or its caller aborted it.
+  - `authentication`, `permission`, `not-found`, `validation-rejected` and `server-error`: GitHub refused the request.
+  - `primary-quota-exhausted` and `secondary-rate-limit`: GitHub rate limited the request. The result's quota facts say when to try again.
+  - `graphql-errors`: a GraphQL response listed at least one error. The read fails as a whole, whatever data came with it, and the failure exposes each error's type, message and path.
+  - `malformed-response`: the response did not match its schema.
 
 ## Boundaries and constraints
 
 - The SDK makes no pacing, queuing, retry or caching decisions. Each call sends exactly one HTTP request.
 - It depends on no Factory package. Sync, storage, pacing and availability belong to its consumers.
 - Local Git operations against the GitHub remote are outside this package.
-- Failures other than cancellation, timeout and a malformed response are reported as `unclassified` until [failure classification](https://github.com/rafaeltab/wallpaperdb/issues/1186) lands.
+- GitHub marks a secondary rate limit only in its message, so the SDK reads that wording, or a `retry-after` header, on a 403 or 429. Without either sign, no quota left means the primary quota is exhausted, a 429 is a secondary rate limit and a 403 is a permission failure.
+- A GraphQL error of type `RATE_LIMITED` is a rate-limit failure, not `graphql-errors`.
+- Every other 4xx status is `validation-rejected`.
 - Tests that need a simulated GitHub live in the [GitHub tester](../github-tester/README.md), which depends on this package. The tests here feed the SDK responses shaped like GitHub's own.
 
 ## Supported surfaces

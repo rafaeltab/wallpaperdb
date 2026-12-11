@@ -40,7 +40,7 @@ function failureOf(
 ): GitHubFailure {
   if (caller?.aborted) return { kind: 'cancelled' };
   if (deadline?.aborted) return { kind: 'timeout' };
-  return { kind: 'unclassified', status: null, message: describe(error) };
+  return { kind: 'unavailable', message: describe(error) };
 }
 
 function encode(request: TransportRequest, headers: Readonly<Record<string, string>>) {

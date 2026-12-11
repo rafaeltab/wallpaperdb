@@ -1,0 +1,20 @@
+# GitHub tester
+
+A simulated GitHub for tests. It holds one in-memory model of a repository and lets a test read as a story about that repository, while the code under test talks to it through the [GitHub SDK](../github-sdk/README.md) or over HTTP.
+
+## Capabilities
+
+- **Scenario DSL**: A test changes the simulated repository, the token's scopes and each resource's quota, before or during a scenario.
+- **Two protocol drivers over one model**: The HTTP driver is a fake server that answers as GitHub's REST and GraphQL API and is reached through the real SDK. The SDK driver implements the SDK's interface directly from the model, with no transport. A scenario selects a driver when it starts the tester and is otherwise unchanged.
+- **Driver parity**: The parity harness runs one scenario through every driver against a fresh model and fails unless they observe the same outcome.
+- **Realistic quota**: Each answered request is charged to its resource, so quota goes down as requests are made and returns at the reset time.
+- **Controlled time**: The tester's clock starts at a fixed instant and moves only when the test advances it.
+- **Recorded requests**: The tester lists the requests it answered with their quota cost, in the same form for both drivers. The HTTP driver also lists the raw HTTP requests it received.
+
+## Boundaries and constraints
+
+- Unsupported use fails loudly. An endpoint, GraphQL request or quota state the tester cannot simulate is answered with an error that names it, and stopping the tester then fails the test even if the code under test swallowed that error.
+- The GraphQL side executes requests against the part of GitHub's schema the model can answer, and only for queries the SDK sends.
+- A request that would exceed a resource's quota is unsupported until [failure scripting](https://github.com/rafaeltab/wallpaperdb/issues/1186) lands.
+- It depends on the SDK and on no Factory package.
+- Tests that need both packages live here, because the SDK cannot depend on its own tester.

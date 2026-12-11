@@ -6,10 +6,10 @@ import {
 } from "@biomejs/runtime/plugin";
 import {
 	identifierExpressionName,
-	isBackendCapabilityOrDrivenAdapter,
 	memberTargetAndProperty,
 	unwrapExpression,
-} from "./backend-effect-scope.ts";
+} from "./ast-helpers.ts";
+import { isBackendCapabilityOrDrivenAdapter } from "./backend-effect-scope.ts";
 
 const DIAGNOSTIC_MESSAGE =
 	"noPlainError: Plain `Error` construction is forbidden in backend capabilities and adapters. Represent technical failures with application-owned tagged errors (`Data.TaggedError` or `Schema.TaggedError`) in Effect's typed error channel, or—only when an external library or Node stream contract strictly requires a plain `Error`—add a narrow `// biome-ignore lint/plugin/noPlainError: <reason>` suppression.";

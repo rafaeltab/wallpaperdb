@@ -4,6 +4,9 @@ import type { SourcePolicy } from './policy.js';
 export class SourceFailure extends Data.TaggedError('SourceFailure')<{
   readonly operation: string;
   readonly cause: unknown;
+  /** Set when the request's own deadline or the service's shutdown ended the work, rather
+   * than a fault of its input. */
+  readonly bound?: 'deadline' | 'shutdown';
 }> {}
 export interface SourceFacts {
   readonly model: string;
@@ -408,8 +411,7 @@ export interface SourceBytesPort {
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
   'asset/sources/Bytes'
 ) {}
-/** Records Materialized renditions whose bytes are already durable. A malformed identity is
- * invalid. Insertion happens only if
+/** Records Materialized renditions whose bytes are already durable. Insertion happens only if
  * the identity is absent and its Source is a current active member with the same digest; an
  * identical record replays and a different record under the same identity conflicts without
  * overwriting it. */

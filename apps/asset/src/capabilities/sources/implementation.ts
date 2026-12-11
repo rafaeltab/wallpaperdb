@@ -260,10 +260,9 @@ interface UnsuitableStored {
   readonly kind: 'unsuitable-stored';
   readonly materializedId: string;
 }
-/** The request's own deadline, read expiry and shutdown are not faults of a stored input. */
-const deliveryBounds: ReadonlySet<unknown> = new Set(['timeout', 'shutting-down', 'read-expired']);
+/** Falls back from a stored input unless the request's deadline or shutdown ended the work. */
 const unsuitableStored = (materializedId: string) => (error: SourceFailure) =>
-  deliveryBounds.has(error.cause)
+  error.bound
     ? Effect.fail(error)
     : Effect.logWarning('Stored rendition unsuitable; trying another input', {
         materializedId,
@@ -338,7 +337,12 @@ export function sourcesLayer(configuration: {
       ): Effect.fn.Return<RenditionOutcome, SourceFailure> {
         if (!bytes) return { kind: 'rendition', rendition };
         const body = yield* openProtected(readId, assetId, rendition.sourceId, startedAt);
-        if (!body) return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+        if (!body)
+          return yield* new SourceFailure({
+            operation: 'deliver',
+            cause: 'read-expired',
+            bound: 'deadline',
+          });
         return { kind: 'rendition', rendition, body };
       });
       const deliverProcessed = Effect.fnUntraced(function* (
@@ -363,7 +367,11 @@ export function sourcesLayer(configuration: {
             const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
             if (elapsed >= lifetimeMs) {
               yield* release;
-              return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+              return yield* new SourceFailure({
+                operation: 'deliver',
+                cause: 'read-expired',
+                bound: 'deadline',
+              });
             }
             const processed = yield* restore(
               processor.process({
@@ -531,7 +539,11 @@ export function sourcesLayer(configuration: {
         const remainingMs = lifetimeMs - ((yield* Clock.currentTimeMillis) - startedAt);
         if (remainingMs <= 0) {
           yield* release;
-          return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+          return yield* new SourceFailure({
+            operation: 'deliver',
+            cause: 'read-expired',
+            bound: 'deadline',
+          });
         }
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {

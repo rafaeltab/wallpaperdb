@@ -1,0 +1,305 @@
+{
+  "operation": "compareCommits",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/main...capture%2Fopen",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-media-type": "github.v3; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4474",
+          "x-ratelimit-reset": "1797013446",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "526"
+        },
+        "body": {
+          "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/main...capture/open",
+          "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/main...capture/open",
+          "permalink_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/zero-two-rafaeltab:47e671e...zero-two-rafaeltab:ebb65c3",
+          "diff_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/main...capture/open.diff",
+          "patch_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/main...capture/open.patch",
+          "base_commit": {
+            "sha": "47e671e215dfea4b152696ae53e020bb852cc73f",
+            "node_id": "C_kwDOWPN16doAKDQ3ZTY3MWUyMTVkZmVhNGIxNTI2OTZhZTUzZTAyMGJiODUyY2M3M2Y",
+            "commit": {
+              "author": {
+                "name": "Zero Two",
+                "email": "redacted@example.com",
+                "date": "2026-12-11T16:49:30Z"
+              },
+              "committer": {
+                "name": "GitHub",
+                "email": "redacted@example.com",
+                "date": "2026-12-11T16:49:30Z"
+              },
+              "message": "Merge pull request #9 from zero-two-rafaeltab/capture/merged\n\nCapture: merged pull request",
+              "tree": {
+                "sha": "e42c4722547eb5a1a88067b8f922a63bf78fd794",
+                "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/git/trees/e42c4722547eb5a1a88067b8f922a63bf78fd794"
+              },
+              "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/git/commits/47e671e215dfea4b152696ae53e020bb852cc73f",
+              "comment_count": 0,
+              "verification": {
+                "verified": true,
+                "reason": "valid",
+                "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrHCmaCRC1aQ7uu5UhlAAAC14QABsWY4hZcNvlqZm9rpceBn1l\nd+x2uLLO2IY320+LnIr0bebW4N41HX1WPMWrXPoGFCUOpieGnWNmDXr/OAcj/oMk\nXjs8K+CQvo5OWy+1zFqkYLkKNwu7uTzdfjGlTIG32SGaFruI9z/jKMgaM0K890P/\nPOwtCzK6uukiw0tPWQctcM4y6AXttS/b+4Irf9K+iv4j3TjJIKh+JghTbuDCZPpg\nbTTf9mRyp7tB1mkKP23iBKIjw5u+vln2pf6QlePM8d0xjtAryOE6JA0tqnNlJVsH\nJZGGU4ZoOqiecxblbW5kRWNamxMn3KCsB4Tnc+7YqaPGGrgsdP4twwU+kDRuFkyD\nWXta2Lj+WSdAuzMmQgw4pZ7hYa70oNn9lVekxvjhuaYgpDbMvB7xeTXrr8824sOr\nSI6cODS/0cjbnrK1DbjbQQW/4hDZs1fVmm5Ixoyz+9tiLgYDdR0wHkyfc32dxmSw\nCJrI78VosQc/NXSP1/ASXtXrtOJrgc0LcOzLBSBYxkNlCvyPA3R44Ml7gCmdjXa2\n71mippVvDT+YtGSmFgTo5iJsUPUdlWN2MVQFGCnzArz6bxD27dIoOENahBDOco2g\n9gs7aDrRIExwyoS9LJIPRnwWrN0z6YOxQfFXcuhRt4fwcHzKE1DBQDq86Fpzg+0r\nMvDgHi3mAM/psF62feDU\n=R23m\n-----END PGP SIGNATURE-----\n",
+                "payload": "tree e42c4722547eb5a1a88067b8f922a63bf78fd794\nparent 89812335e27af8910ec76127214b1409bf64856a\nparent a0948a5da7fce9b1f27572dd09122f94257f98e6\nauthor Zero Two <redacted@example.com> 1797007770 +0100\ncommitter GitHub <redacted@example.com> 1797007770 +0100\n\nMerge pull request #9 from zero-two-rafaeltab/capture/merged\n\nCapture: merged pull request",
+                "verified_at": "2026-12-11T16:49:31Z"
+              }
+            },
+            "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/47e671e215dfea4b152696ae53e020bb852cc73f",
+            "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/47e671e215dfea4b152696ae53e020bb852cc73f",
+            "comments_url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/47e671e215dfea4b152696ae53e020bb852cc73f/comments",
+            "author": {
+              "login": "zero-two-rafaeltab",
+              "id": 290168728,
+              "node_id": "U_kgDOEUufmA",
+              "avatar_url": "https://avatars.githubusercontent.com/u/290168728?v=4",
+              "gravatar_id": "",
+              "url": "https://api.github.com/users/zero-two-rafaeltab",
+              "html_url": "https://github.com/zero-two-rafaeltab",
+              "followers_url": "https://api.github.com/users/zero-two-rafaeltab/followers",
+              "following_url": "https://api.github.com/users/zero-two-rafaeltab/following{/other_user}",
+              "gists_url": "https://api.github.com/users/zero-two-rafaeltab/gists{/gist_id}",
+              "starred_url": "https://api.github.com/users/zero-two-rafaeltab/starred{/owner}{/repo}",
+              "subscriptions_url": "https://api.github.com/users/zero-two-rafaeltab/subscriptions",
+              "organizations_url": "https://api.github.com/users/zero-two-rafaeltab/orgs",
+              "repos_url": "https://api.github.com/users/zero-two-rafaeltab/repos",
+              "events_url": "https://api.github.com/users/zero-two-rafaeltab/events{/privacy}",
+              "received_events_url": "https://api.github.com/users/zero-two-rafaeltab/received_events",
+              "type": "User",
+              "user_view_type": "public",
+              "site_admin": false
+            },
+            "committer": {
+              "login": "web-flow",
+              "id": 19864447,
+              "node_id": "MDQ6VXNlcjE5ODY0NDQ3",
+              "avatar_url": "https://avatars.githubusercontent.com/u/19864447?v=4",
+              "gravatar_id": "",
+              "url": "https://api.github.com/users/web-flow",
+              "html_url": "https://github.com/web-flow",
+              "followers_url": "https://api.github.com/users/web-flow/followers",
+              "following_url": "https://api.github.com/users/web-flow/following{/other_user}",
+              "gists_url": "https://api.github.com/users/web-flow/gists{/gist_id}",
+              "starred_url": "https://api.github.com/users/web-flow/starred{/owner}{/repo}",
+              "subscriptions_url": "https://api.github.com/users/web-flow/subscriptions",
+              "organizations_url": "https://api.github.com/users/web-flow/orgs",
+              "repos_url": "https://api.github.com/users/web-flow/repos",
+              "events_url": "https://api.github.com/users/web-flow/events{/privacy}",
+              "received_events_url": "https://api.github.com/users/web-flow/received_events",
+              "type": "User",
+              "user_view_type": "public",
+              "site_admin": false
+            },
+            "parents": [
+              {
+                "sha": "89812335e27af8910ec76127214b1409bf64856a",
+                "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/89812335e27af8910ec76127214b1409bf64856a",
+                "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/89812335e27af8910ec76127214b1409bf64856a"
+              },
+              {
+                "sha": "a0948a5da7fce9b1f27572dd09122f94257f98e6",
+                "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/a0948a5da7fce9b1f27572dd09122f94257f98e6",
+                "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/a0948a5da7fce9b1f27572dd09122f94257f98e6"
+              }
+            ]
+          },
+          "merge_base_commit": {
+            "sha": "89812335e27af8910ec76127214b1409bf64856a",
+            "node_id": "C_kwDOWPN16doAKDg5ODEyMzM1ZTI3YWY4OTEwZWM3NjEyNzIxNGIxNDA5YmY2NDg1NmE",
+            "commit": {
+              "author": {
+                "name": "Zero Two",
+                "email": "redacted@example.com",
+                "date": "2026-12-11T07:42:13Z"
+              },
+              "committer": {
+                "name": "GitHub",
+                "email": "redacted@example.com",
+                "date": "2026-12-11T07:42:13Z"
+              },
+              "message": "Initial commit",
+              "tree": {
+                "sha": "17e946524deecde47ec388b4f5347748804c60c2",
+                "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/git/trees/17e946524deecde47ec388b4f5347748804c60c2"
+              },
+              "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/git/commits/89812335e27af8910ec76127214b1409bf64856a",
+              "comment_count": 0,
+              "verification": {
+                "verified": true,
+                "reason": "valid",
+                "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrG6lVCRC1aQ7uu5UhlAAA3WEQAGlk8PSH4DmilwgSeY3SmMfa\nC9UCdf6YlVKk4tnW6Fi3uJoMpG9OeID7qkor3X4tsI80xPB2xAuZmbDPTiYD7SAk\nmDL2VqpkPx7EnsmZW7ANaehH3UVlDgbpPi+0N4TaQYRWqbrh0y9apd9QA7dPVKKr\nuIZ10WirpqA+gWCfJ6FwM221zxYzK7VoZr2otYnPvTc2glZmG+o1nUgEDuXMFJzP\noBBbSMp5SCIlZRNyjfZFRbcisXPjyfbgMimvAjz3y1m3sAmqQgpv/mAPFwVJvqTP\nDtTJyCoaIeM1vXjSMoiSCr8bdmlMr86VulaDhss6cNg8rXU/4lo+H7ddjMs2zYpl\nDpT45ajTZp5VYtAtd5WbZZOXs2XKPAzB4PSAXFoXizeBh4B12WpfvOiEM7Z8RcxD\n9eFNCp9GDPj0m0akzhuqfNC9ZsKv5do46XihtWdrSOFcG0cRtKaDGqwWggyEeAJd\nCwcNrzbyeNfImndUqC3HicoedzSBoY30X4GhMClfn1JyZwwNEU/7Lmwy53u0gyti\nyWmpe65z+TYcmByirE/6W9c2cbPggHNFBDh4Q+3hYLi4zRaNHji61oJ0Rl8ztmnp\nesoKW0sHMSvXLXgf7RaK0CyUULr3iSh9bwyKMRqPdeEU+z7KMrEKWQfZDXwuGPLO\n+3QvH5pdPqMNAs7b26/y\n=eHLV\n-----END PGP SIGNATURE-----\n",
+                "payload": "tree 17e946524deecde47ec388b4f5347748804c60c2\nauthor Zero Two <redacted@example.com> 1796974933 +0000\ncommitter GitHub <redacted@example.com> 1796974933 +0000\n\nInitial commit",
+                "verified_at": "2026-12-11T07:42:14Z"
+              }
+            },
+            "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/89812335e27af8910ec76127214b1409bf64856a",
+            "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/89812335e27af8910ec76127214b1409bf64856a",
+            "comments_url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/89812335e27af8910ec76127214b1409bf64856a/comments",
+            "author": {
+              "login": "zero-two-rafaeltab",
+              "id": 290168728,
+              "node_id": "U_kgDOEUufmA",
+              "avatar_url": "https://avatars.githubusercontent.com/u/290168728?v=4",
+              "gravatar_id": "",
+              "url": "https://api.github.com/users/zero-two-rafaeltab",
+              "html_url": "https://github.com/zero-two-rafaeltab",
+              "followers_url": "https://api.github.com/users/zero-two-rafaeltab/followers",
+              "following_url": "https://api.github.com/users/zero-two-rafaeltab/following{/other_user}",
+              "gists_url": "https://api.github.com/users/zero-two-rafaeltab/gists{/gist_id}",
+              "starred_url": "https://api.github.com/users/zero-two-rafaeltab/starred{/owner}{/repo}",
+              "subscriptions_url": "https://api.github.com/users/zero-two-rafaeltab/subscriptions",
+              "organizations_url": "https://api.github.com/users/zero-two-rafaeltab/orgs",
+              "repos_url": "https://api.github.com/users/zero-two-rafaeltab/repos",
+              "events_url": "https://api.github.com/users/zero-two-rafaeltab/events{/privacy}",
+              "received_events_url": "https://api.github.com/users/zero-two-rafaeltab/received_events",
+              "type": "User",
+              "user_view_type": "public",
+              "site_admin": false
+            },
+            "committer": {
+              "login": "web-flow",
+              "id": 19864447,
+              "node_id": "MDQ6VXNlcjE5ODY0NDQ3",
+              "avatar_url": "https://avatars.githubusercontent.com/u/19864447?v=4",
+              "gravatar_id": "",
+              "url": "https://api.github.com/users/web-flow",
+              "html_url": "https://github.com/web-flow",
+              "followers_url": "https://api.github.com/users/web-flow/followers",
+              "following_url": "https://api.github.com/users/web-flow/following{/other_user}",
+              "gists_url": "https://api.github.com/users/web-flow/gists{/gist_id}",
+              "starred_url": "https://api.github.com/users/web-flow/starred{/owner}{/repo}",
+              "subscriptions_url": "https://api.github.com/users/web-flow/subscriptions",
+              "organizations_url": "https://api.github.com/users/web-flow/orgs",
+              "repos_url": "https://api.github.com/users/web-flow/repos",
+              "events_url": "https://api.github.com/users/web-flow/events{/privacy}",
+              "received_events_url": "https://api.github.com/users/web-flow/received_events",
+              "type": "User",
+              "user_view_type": "public",
+              "site_admin": false
+            },
+            "parents": []
+          },
+          "status": "diverged",
+          "ahead_by": 1,
+          "behind_by": 2,
+          "total_commits": 1,
+          "commits": [
+            {
+              "sha": "ebb65c3925925005b7eac6321953a745b7a2672f",
+              "node_id": "C_kwDOWPN16doAKGViYjY1YzM5MjU5MjUwMDViN2VhYzYzMjE5NTNhNzQ1YjdhMjY3MmY",
+              "commit": {
+                "author": {
+                  "name": "Zero Two",
+                  "email": "redacted@example.com",
+                  "date": "2026-12-11T16:49:01Z"
+                },
+                "committer": {
+                  "name": "Zero Two",
+                  "email": "redacted@example.com",
+                  "date": "2026-12-11T16:49:01Z"
+                },
+                "message": "Capture: commit on capture/open",
+                "tree": {
+                  "sha": "6089cf43e80fb78b438abaa0682e9799eba06c54",
+                  "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/git/trees/6089cf43e80fb78b438abaa0682e9799eba06c54"
+                },
+                "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/git/commits/ebb65c3925925005b7eac6321953a745b7a2672f",
+                "comment_count": 0,
+                "verification": {
+                  "verified": false,
+                  "reason": "unsigned",
+                  "signature": null,
+                  "payload": null,
+                  "verified_at": null
+                }
+              },
+              "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/ebb65c3925925005b7eac6321953a745b7a2672f",
+              "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/ebb65c3925925005b7eac6321953a745b7a2672f",
+              "comments_url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/ebb65c3925925005b7eac6321953a745b7a2672f/comments",
+              "author": {
+                "login": "zero-two-rafaeltab",
+                "id": 290168728,
+                "node_id": "U_kgDOEUufmA",
+                "avatar_url": "https://avatars.githubusercontent.com/u/290168728?v=4",
+                "gravatar_id": "",
+                "url": "https://api.github.com/users/zero-two-rafaeltab",
+                "html_url": "https://github.com/zero-two-rafaeltab",
+                "followers_url": "https://api.github.com/users/zero-two-rafaeltab/followers",
+                "following_url": "https://api.github.com/users/zero-two-rafaeltab/following{/other_user}",
+                "gists_url": "https://api.github.com/users/zero-two-rafaeltab/gists{/gist_id}",
+                "starred_url": "https://api.github.com/users/zero-two-rafaeltab/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/zero-two-rafaeltab/subscriptions",
+                "organizations_url": "https://api.github.com/users/zero-two-rafaeltab/orgs",
+                "repos_url": "https://api.github.com/users/zero-two-rafaeltab/repos",
+                "events_url": "https://api.github.com/users/zero-two-rafaeltab/events{/privacy}",
+                "received_events_url": "https://api.github.com/users/zero-two-rafaeltab/received_events",
+                "type": "User",
+                "user_view_type": "public",
+                "site_admin": false
+              },
+              "committer": {
+                "login": "zero-two-rafaeltab",
+                "id": 290168728,
+                "node_id": "U_kgDOEUufmA",
+                "avatar_url": "https://avatars.githubusercontent.com/u/290168728?v=4",
+                "gravatar_id": "",
+                "url": "https://api.github.com/users/zero-two-rafaeltab",
+                "html_url": "https://github.com/zero-two-rafaeltab",
+                "followers_url": "https://api.github.com/users/zero-two-rafaeltab/followers",
+                "following_url": "https://api.github.com/users/zero-two-rafaeltab/following{/other_user}",
+                "gists_url": "https://api.github.com/users/zero-two-rafaeltab/gists{/gist_id}",
+                "starred_url": "https://api.github.com/users/zero-two-rafaeltab/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/zero-two-rafaeltab/subscriptions",
+                "organizations_url": "https://api.github.com/users/zero-two-rafaeltab/orgs",
+                "repos_url": "https://api.github.com/users/zero-two-rafaeltab/repos",
+                "events_url": "https://api.github.com/users/zero-two-rafaeltab/events{/privacy}",
+                "received_events_url": "https://api.github.com/users/zero-two-rafaeltab/received_events",
+                "type": "User",
+                "user_view_type": "public",
+                "site_admin": false
+              },
+              "parents": [
+                {
+                  "sha": "89812335e27af8910ec76127214b1409bf64856a",
+                  "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commits/89812335e27af8910ec76127214b1409bf64856a",
+                  "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/commit/89812335e27af8910ec76127214b1409bf64856a"
+                }
+              ]
+            }
+          ],
+          "files": [
+            {
+              "sha": "2438a777b9149c6993c2419907ea58ba71ac4e96",
+              "filename": "capture/capture-open.md",
+              "status": "added",
+              "additions": 1,
+              "deletions": 0,
+              "changes": 1,
+              "blob_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/blob/ebb65c3925925005b7eac6321953a745b7a2672f/capture%2Fcapture-open.md",
+              "raw_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/raw/ebb65c3925925005b7eac6321953a745b7a2672f/capture%2Fcapture-open.md",
+              "contents_url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/contents/capture%2Fcapture-open.md?ref=ebb65c3925925005b7eac6321953a745b7a2672f",
+              "patch": "@@ -0,0 +1 @@\n+capture/open"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

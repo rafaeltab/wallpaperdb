@@ -217,7 +217,7 @@ it(
       const second = tester.createPullRequest({ headRefName: 'second' });
       const elsewhere = tester.createPullRequest({ headRefName: 'third', baseRefName: 'first' });
       tester.advanceTime(60_000);
-      tester.forcePushPullRequestBase(first, rewrittenTip);
+      tester.forceMoveBranch('main', rewrittenTip);
       return tester.github.readPullRequests([first, second, closed, elsewhere]);
     });
 
@@ -257,7 +257,7 @@ it(
       const below = tester.createPullRequest({ headRefName: 'below', headRefOid: headTip });
       const above = tester.createPullRequest({ headRefName: 'above', baseRefName: 'below' });
       tester.advanceTime(60_000);
-      tester.deletePullRequestBase(above);
+      tester.deleteBranch('below');
       return tester.github.readPullRequests([above, below]);
     });
 
@@ -745,16 +745,6 @@ it.each<[string, (tester: GitHubTester) => void, string]>([
   [
     'request a review of',
     (tester) => tester.requestReview(3, 'hubot'),
-    'The simulated repository has no pull request #3.',
-  ],
-  [
-    'force-push the base of',
-    (tester) => tester.forcePushPullRequestBase(3, rewrittenTip),
-    'The simulated repository has no pull request #3.',
-  ],
-  [
-    'delete the base of',
-    (tester) => tester.deletePullRequestBase(3),
     'The simulated repository has no pull request #3.',
   ],
 ])(

@@ -8,8 +8,12 @@ export function reportsIncompleteRead(issue: z.ZodIssue): boolean {
   return issue.code === 'custom' && issue.params?.incomplete === true;
 }
 
-export function reportIncomplete(context: z.RefinementCtx, message: string): void {
-  context.addIssue({ code: 'custom', message, params: incomplete });
+export function reportIncomplete(
+  context: z.RefinementCtx,
+  message: string,
+  path: readonly (string | number)[] = []
+): void {
+  context.addIssue({ code: 'custom', message, path: [...path], params: incomplete });
 }
 
 /**

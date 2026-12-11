@@ -74,6 +74,17 @@ interface RateLimitAnswer {
   readonly rate: QuotaAnswer;
 }
 
+/** A branch ref as GitHub answers it, with the parents of its commit in a connection. */
+interface BranchRefAnswer {
+  readonly data: {
+    readonly repository: {
+      readonly ref: Record<string, unknown> & {
+        readonly target: Record<string, unknown> & { readonly parents: Connection };
+      };
+    };
+  };
+}
+
 type RestIssueAnswer = Record<string, unknown> & {
   readonly labels: readonly Record<string, unknown>[];
 };
@@ -232,6 +243,11 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       reportedPullRequest
     ),
   }),
+  compareCommits: ([answer]) => answer,
+  readBranchRef: ([answer]) => {
+    const { ref } = (answer as BranchRefAnswer).data.repository;
+    return { ...ref, target: { ...ref.target, parents: ref.target.parents.nodes } };
+  },
 };
 
 async function stored(operation: CapturedOperation): Promise<Capture> {

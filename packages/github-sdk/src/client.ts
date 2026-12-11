@@ -1,4 +1,5 @@
 import { batchedReads } from './batched-reads.js';
+import { commitOperations } from './commit-operations.js';
 import type { GitHub, GitHubConfig } from './contract.js';
 import { issueOperations } from './issue-operations.js';
 import { pullRequestOperations } from './pull-request-operations.js';
@@ -22,5 +23,6 @@ export function createGitHub(config: GitHubConfig): GitHub {
     ...issueOperations(requests, config),
     ...pullRequestOperations(requests, config),
     ...batchedReads(requests, config),
+    ...commitOperations(requests, config),
   };
 }

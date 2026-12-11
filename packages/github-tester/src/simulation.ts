@@ -10,6 +10,7 @@ import type {
   SimulatedTarget,
 } from './contract.js';
 import { createBranchState } from './branch-state.js';
+import { createCheckState } from './check-state.js';
 import { createCommitViews } from './commit-views.js';
 import { createFailureScript, type Disruption } from './failure-script.js';
 import { createIssueState } from './issue-state.js';
@@ -61,6 +62,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   const repository = createRepositoryState(owner, name, now(), branches);
   const shared = createSharedObjects(owner, name, now);
   const commits = createCommitViews(owner, name, branches, shared);
+  const checks = createCheckState(owner, name, now, { branches, shared });
   let numbers = 0;
   const takeNumber = () => {
     numbers += 1;
@@ -75,6 +77,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     shared,
     branches,
     issues,
+    rollupOf: checks.rollup,
     takeNumber,
   });
   const recorded: RecordedRequest[] = [];
@@ -181,6 +184,9 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
         if (before !== null && forced) pullRequests.forcePushBase(branch, before, commit);
       },
       deleteBranch: (branch) => branches.delete(branch, () => pullRequests.deleteBase(branch)),
+      startCheck: (commit, name, check = {}) => checks.start(commit, name, check),
+      completeCheck: (commit, name, completion = {}) => checks.complete(commit, name, completion),
+      setCommitStatus: (commit, context, status = {}) => checks.setStatus(commit, context, status),
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

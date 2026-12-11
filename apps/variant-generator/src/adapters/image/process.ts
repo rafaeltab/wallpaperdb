@@ -1,7 +1,12 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Effect } from 'effect';
+import { Data, Effect } from 'effect';
 import { GenerationUnavailable } from '../../capabilities/generation/index.js';
+
+class ImageProcessError extends Data.TaggedError('ImageProcessError')<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface EncodingOptions {
   readonly width: number;
@@ -81,15 +86,18 @@ function runImage(
         if (failure !== undefined || code !== 0) {
           const cause =
             failure ??
-            new Error(
-              Buffer.concat(diagnostics).toString() ||
-                `${inspection ? 'Inspection' : 'Encoder'} exited ${code ?? signal}`
-            );
+            new ImageProcessError({
+              message:
+                Buffer.concat(diagnostics).toString() ||
+                `${inspection ? 'Inspection' : 'Encoder'} exited ${code ?? signal}`,
+            });
           resume(
             Effect.fail(
               new GenerationUnavailable({
                 operation,
-                cause: inspection ? new Error('Image inspection failed', { cause }) : cause,
+                cause: inspection
+                  ? new ImageProcessError({ message: 'Image inspection failed', cause })
+                  : cause,
               })
             )
           );
@@ -100,7 +108,9 @@ function runImage(
               Effect.fail(
                 new GenerationUnavailable({
                   operation,
-                  cause: new Error(`${stage} returned invalid dimensions`),
+                  cause: new ImageProcessError({
+                    message: `${stage} returned invalid dimensions`,
+                  }),
                 })
               )
             );
@@ -116,18 +126,18 @@ function runImage(
       size += chunk.byteLength;
       if (size > (inspection ? dimensionFrameBytes : maxPixelBytes + dimensionFrameBytes))
         stop(
-          new Error(
-            inspection
+          new ImageProcessError({
+            message: inspection
               ? 'Image inspection output exceeds its frame limit'
-              : 'Image encoder output exceeds the pixel limit'
-          )
+              : 'Image encoder output exceeds the pixel limit',
+          })
         );
       else chunks.push(chunk);
     });
     child.stderr.on('data', (chunk: Buffer) => {
       diagnosticSize += chunk.byteLength;
       if (diagnosticSize > maxDiagnosticBytes)
-        stop(new Error(`${stage} diagnostics exceed their limit`));
+        stop(new ImageProcessError({ message: `${stage} diagnostics exceed their limit` }));
       else diagnostics.push(chunk);
     });
     child.stdin.end(bytes);
@@ -142,7 +152,7 @@ function runImage(
         Effect.fail(
           new GenerationUnavailable({
             operation,
-            cause: new Error(`${stage} exceeded 60 seconds`),
+            cause: new ImageProcessError({ message: `${stage} exceeded 60 seconds` }),
           })
         ),
     }),

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Clock, Effect, Layer } from 'effect';
+import { Clock, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { observeCleanup } from './telemetry.js';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
@@ -19,6 +19,10 @@ import {
   assetDeletions,
   sourceReads,
 } from '../../db/schema.js';
+
+class CleanupOperationCancelledError extends Data.TaggedError('CleanupOperationCancelledError')<{
+  readonly message: string;
+}> {}
 
 interface Options {
   readonly databaseUrl: string;
@@ -170,7 +174,7 @@ export function cleanupPostgresLayer(options: Options) {
             try {
               if (deadline.aborted) {
                 abort();
-                throw new Error('Cleanup cancelled');
+                throw new CleanupOperationCancelledError({ message: 'Cleanup cancelled' });
               }
               return await work(drizzle(client));
             } finally {

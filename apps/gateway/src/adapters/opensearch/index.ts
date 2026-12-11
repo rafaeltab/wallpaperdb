@@ -1,6 +1,6 @@
 import { Client } from '@opensearch-project/opensearch';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { Clock, Context, DateTime, Effect, Exit, Layer, Schema } from 'effect';
+import { Clock, Context, Data, DateTime, Effect, Exit, Layer, Schema } from 'effect';
 import {
   colorUtilityFields,
   CatalogueRead,
@@ -74,6 +74,9 @@ export class OpenSearchStartupError extends Schema.TaggedError<OpenSearchStartup
 class SearchRequestError extends Schema.TaggedError<SearchRequestError>()('SearchRequestError', {
   cause: Schema.Defect(),
 }) {}
+class SearchProtocolError extends Data.TaggedError('SearchProtocolError')<{
+  readonly message: string;
+}> {}
 
 const startupErrorCode = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -241,7 +244,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
         const { docs } = yield* profileBatchResponse(result.body);
         if (docs.length !== ids.length)
           return yield* new SearchRequestError({
-            cause: new Error('Invalid profile batch response'),
+            cause: new SearchProtocolError({ message: 'Invalid profile batch response' }),
           });
         return docs.map((document) => (document.found ? document._source : null));
       })
@@ -267,7 +270,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
           const anchor = fullPage ? hits.hits.at(-1) : undefined;
           if (fullPage && !anchor)
             return yield* new SearchRequestError({
-              cause: new Error('Empty full search page'),
+              cause: new SearchProtocolError({ message: 'Empty full search page' }),
             });
           const inverse = yield* this.searchPage({
             ...selection,
@@ -280,7 +283,9 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
           const observed = fullPage ? hits.hits.slice(0, -1) : hits.hits;
           if (!samePageCursors(expected, observed))
             return yield* new SearchRequestError({
-              cause: new Error('Incomplete or concurrently changed search page'),
+              cause: new SearchProtocolError({
+                message: 'Incomplete or concurrently changed search page',
+              }),
             });
         }
         yield* recordTelemetry(() =>
@@ -344,7 +349,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
     const stored = yield* storedWallpaperResponse(existing);
     if (stored._id !== id || stored._index !== this.wallpapers || stored._source.wallpaperId !== id)
       return yield* new SearchRequestError({
-        cause: new Error('Wallpaper source identity differs'),
+        cause: new SearchProtocolError({ message: 'Wallpaper source identity differs' }),
       });
     return stored;
   });
@@ -360,7 +365,9 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       const body = completeWallpaper(next);
       if (Buffer.byteLength(JSON.stringify(body)) > 5 * 1024 * 1024)
         return yield* new SearchRequestError({
-          cause: new Error('Wallpaper indexing payload exceeds byte limit'),
+          cause: new SearchProtocolError({
+            message: 'Wallpaper indexing payload exceeds byte limit',
+          }),
         });
       const written = yield* this.request(() =>
         this.client.index({
@@ -387,12 +394,16 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       const acknowledged = yield* indexResponse(written.body);
       if (acknowledged._id !== change.wallpaperId || acknowledged._index !== this.wallpapers)
         return yield* new SearchRequestError({
-          cause: new Error('Wallpaper indexing acknowledgement differs'),
+          cause: new SearchProtocolError({
+            message: 'Wallpaper indexing acknowledgement differs',
+          }),
         });
       return { _tag: 'Applied' };
     }
     return yield* new SearchRequestError({
-      cause: new Error('Concurrent wallpaper projection retry limit reached'),
+      cause: new SearchProtocolError({
+        message: 'Concurrent wallpaper projection retry limit reached',
+      }),
     });
   });
   private readonly get = Effect.fnUntraced(function* (
@@ -609,7 +620,9 @@ const verifyWallpaperMapping = Effect.fnUntraced(function* (
         remediation:
           'Use a fresh OPENSEARCH_INDEX with the current wallpaper mapping. Preserve the old index and review the service upgrade guide before rebuilding catalogue data.',
       },
-      cause: new Error('Catalogue wallpaper mapping differs from the required fresh index'),
+      cause: new SearchProtocolError({
+        message: 'Catalogue wallpaper mapping differs from the required fresh index',
+      }),
     });
 });
 const ensureIndex = Effect.fn('catalogue.storage.ensure-index')(function* (

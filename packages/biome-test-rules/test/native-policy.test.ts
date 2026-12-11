@@ -1364,3 +1364,194 @@ test.each([
 		}
 	},
 );
+
+const newExpr = (callee: object | undefined) => ({
+	kind: "JS_NEW_EXPRESSION",
+	callee,
+});
+
+test.each([
+	[
+		"new Error in backend capability",
+		newExpr(identifier("Error")),
+		"/repo/apps/asset/src/capabilities/sources/implementation.ts",
+		true,
+	],
+	[
+		"new Error in backend adapter",
+		newExpr(identifier("Error")),
+		"/repo/apps/factory/src/adapters/example.ts",
+		true,
+	],
+	[
+		"new Error in Factory capabilities package",
+		newExpr(identifier("Error")),
+		"packages/factory-capabilities/src/capabilities/job/implementation.ts",
+		true,
+	],
+	[
+		"new Error in Factory GitHub driven adapter package",
+		newExpr(identifier("Error")),
+		"/repo/packages/factory-adapter-github/src/implementation.ts",
+		true,
+	],
+	[
+		"new Error in Factory git driven adapter package",
+		newExpr(identifier("Error")),
+		"packages/factory-adapter-git/src/managed-rebase.ts",
+		true,
+	],
+	[
+		"Error() call without new in backend capability",
+		callExpr(identifier("Error"), [stringLiteral("boom")]),
+		"apps/user/src/capabilities/profile/implementation.ts",
+		true,
+	],
+	[
+		"parenthesized new (Error) in backend adapter",
+		newExpr({
+			kind: "JS_PARENTHESIZED_EXPRESSION",
+			expression: identifier("Error"),
+		}),
+		"apps/gateway/src/adapters/redis/index.ts",
+		true,
+	],
+	[
+		"new globalThis.Error in backend adapter",
+		newExpr(staticMember(identifier("globalThis"), "Error")),
+		"apps/wallpaper/src/adapters/workflow/index.ts",
+		true,
+	],
+	[
+		"globalThis['Error']() call in backend capability",
+		callExpr(computedMember(identifier("globalThis"), stringLiteral("Error")), [
+			stringLiteral("boom"),
+		]),
+		"apps/ingestor/src/capabilities/ingestion/implementation.ts",
+		true,
+	],
+	[
+		"new Error in backend adapter under ancestor test directory",
+		newExpr(identifier("Error")),
+		"/home/ci/test/wallpaperdb/apps/asset/src/adapters/assets/index.ts",
+		true,
+	],
+	[
+		"new Error in backend capability (Windows path)",
+		newExpr(identifier("Error")),
+		"C:\\repo\\apps\\asset\\src\\capabilities\\sources\\implementation.ts",
+		true,
+	],
+	[
+		"application-owned tagged error in capability",
+		newExpr(identifier("SourceFailure")),
+		"apps/asset/src/capabilities/sources/implementation.ts",
+		false,
+	],
+	[
+		"Error.captureStackTrace static method call",
+		callExpr(staticMember(identifier("Error"), "captureStackTrace"), []),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"other namespace Error property",
+		newExpr(staticMember(identifier("custom"), "Error")),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"missing callee on new expression",
+		newExpr(undefined),
+		"apps/asset/src/adapters/assets/index.ts",
+		false,
+	],
+	[
+		"new Error in HTTP driving adapter",
+		newExpr(identifier("Error")),
+		"apps/asset/src/http/sources.ts",
+		false,
+	],
+	[
+		"new Error in composition root",
+		newExpr(identifier("Error")),
+		"apps/factory/src/composition/implementation.ts",
+		false,
+	],
+	[
+		"new Error in Factory platform package",
+		newExpr(identifier("Error")),
+		"packages/factory-platform/src/durable.ts",
+		false,
+	],
+	[
+		"new Error in frontend apps/web",
+		newExpr(identifier("Error")),
+		"apps/web/src/capabilities/example/handler.ts",
+		false,
+	],
+	[
+		"new Error in apps/web-e2e",
+		newExpr(identifier("Error")),
+		"apps/web-e2e/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in Factory frontend package",
+		newExpr(identifier("Error")),
+		"packages/factory-frontend/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in shared package",
+		newExpr(identifier("Error")),
+		"packages/connections/src/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in Factory driven adapter package test fixture",
+		newExpr(identifier("Error")),
+		"packages/factory-adapter-t3/test/fixtures/example.ts",
+		false,
+	],
+	[
+		"new Error in repository scripts",
+		newExpr(identifier("Error")),
+		"scripts/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in app scripts",
+		newExpr(identifier("Error")),
+		"apps/asset/scripts/adapters/example.ts",
+		false,
+	],
+	[
+		"new Error in colocated test inside adapters",
+		newExpr(identifier("Error")),
+		"apps/gateway/src/adapters/opensearch/documents.test.ts",
+		false,
+	],
+	[
+		"new Error in test directory",
+		newExpr(identifier("Error")),
+		"apps/asset/test/capabilities/sources.ts",
+		false,
+	],
+] as const)(
+	"checks noPlainError for %s",
+	functionalDetailTests,
+	(_, expression, filePath, rejected) => {
+		rules.noPlainError.run(
+			expression as unknown as Parameters<typeof rules.noPlainError.run>[0],
+			context(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(expression);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noPlainError:");
+			expect(diagnostics[0].message).toContain("tagged errors");
+		}
+	},
+);

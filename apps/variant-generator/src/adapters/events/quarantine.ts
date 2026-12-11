@@ -1,6 +1,6 @@
 import { quarantineRecordMatches, planQuarantine } from '@wallpaperdb/asset-core/quarantine';
 import { createHash, randomUUID } from 'node:crypto';
-import { Effect, Schema } from 'effect';
+import { Data, Effect, Schema } from 'effect';
 import {
   DiscardPolicy,
   RetentionPolicy,
@@ -11,6 +11,10 @@ import {
 } from 'nats';
 import { GenerationUnavailable } from '../../capabilities/generation/index.js';
 import { broker, type NatsBroker } from './broker.js';
+
+class QuarantineProtocolError extends Data.TaggedError('QuarantineProtocolError')<{
+  readonly message: string;
+}> {}
 
 const stream = 'VARIANT_GENERATOR_QUARANTINE';
 const subject = 'variant-generator.quarantine';
@@ -56,9 +60,10 @@ export const ensureQuarantine = Effect.fn('variants.quarantine.initialize')(func
     return yield* Effect.fail(
       new GenerationUnavailable({
         operation: 'configure-quarantine',
-        cause: new Error(
-          'Quarantine requires file storage, limits retention, discard-new, at most 1 GiB, and exactly 30 days, and no per-subject eviction; migrate existing streams explicitly'
-        ),
+        cause: new QuarantineProtocolError({
+          message:
+            'Quarantine requires file storage, limits retention, discard-new, at most 1 GiB, and exactly 30 days, and no per-subject eviction; migrate existing streams explicitly',
+        }),
       })
     ).pipe(
       Effect.tapError((error) =>
@@ -100,7 +105,9 @@ const publish = Effect.fn('variants.quarantine.store')(function* (
   return yield* Effect.fail(
     new GenerationUnavailable({
       operation: 'quarantine-recovery',
-      cause: new Error('Quarantine references could not be repaired within three publications'),
+      cause: new QuarantineProtocolError({
+        message: 'Quarantine references could not be repaired within three publications',
+      }),
     })
   ).pipe(
     Effect.tapError((error) =>

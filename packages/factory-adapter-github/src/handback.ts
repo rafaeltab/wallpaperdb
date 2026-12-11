@@ -6,6 +6,7 @@ import {
   type Issues,
 } from '@wallpaperdb/factory-capabilities/job';
 import { readProjectStatus } from './project-status.js';
+import { GitHubAdapterError } from './errors.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 const repo = 'rafaeltab/wallpaperdb';
@@ -27,7 +28,7 @@ export function dependencyHandback(
       )
     );
     if (issue.number !== number || issue.url !== `https://github.com/${repo}/issues/${number}`)
-      throw new Error('Mismatched dependency issue');
+      throw new GitHubAdapterError({ message: 'Mismatched dependency issue' });
     return issue;
   };
   const edges = async (issue: z.infer<typeof issueSchema>, signal: AbortSignal) => {
@@ -48,7 +49,9 @@ export function dependencyHandback(
           if (number === intent.issue || visiting.has(number)) return false;
           if (visited.has(number)) return true;
           if (visited.size + visiting.size >= 1000)
-            throw new Error('Dependency graph exceeds verification bound');
+            throw new GitHubAdapterError({
+              message: 'Dependency graph exceeds verification bound',
+            });
           const issue = await read(number, signal);
           visiting.add(number);
           for (const blocker of await edges(issue, signal))

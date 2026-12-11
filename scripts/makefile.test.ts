@@ -300,6 +300,7 @@ test(
 			"packages/biome-test-rules/src/backend-effect-scope.ts",
 			"packages/biome-test-rules/src/no-effect-runtime-execution.ts",
 			"packages/biome-test-rules/src/require-effect-log-error-cause.ts",
+			"packages/biome-test-rules/src/no-plain-error.ts",
 		]) {
 			expect(
 				Object.hasOwn(task.inputs, input),
@@ -317,6 +318,7 @@ test.each([
 	["web-e2e", "apps/web-e2e"],
 	["config", "packages/config"],
 	["connections", "packages/connections"],
+	["factory-adapter-git", "packages/factory-adapter-git"],
 	["factory-adapter-github", "packages/factory-adapter-github"],
 	["factory-adapter-store", "packages/factory-adapter-store"],
 	["factory-adapter-t3", "packages/factory-adapter-t3"],
@@ -340,6 +342,7 @@ test.each([
 			`${prefix}/biome-test-rules/src/backend-effect-scope.ts`,
 			`${prefix}/biome-test-rules/src/no-effect-runtime-execution.ts`,
 			`${prefix}/biome-test-rules/src/require-effect-log-error-cause.ts`,
+			`${prefix}/biome-test-rules/src/no-plain-error.ts`,
 			"biome.json",
 		]) {
 			expect(

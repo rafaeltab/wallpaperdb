@@ -2,6 +2,7 @@ import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { inactiveLineage } from './inactivity.js';
 import { settledLineage } from './usage-limit.js';
+import { T3AdapterError } from './errors.js';
 import { mcpCall, pendingQuestion } from './questions.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
@@ -373,7 +374,9 @@ async function questionObservation(
   if (structuredObservation(config))
     return pendingQuestion(config, thread.threadId, thread.latestRunId, signal, jobId);
   if (thread.pendingRequestCount > 0)
-    throw new Error('Structured T3 MCP observation requires endpoint and authorization file');
+    throw new T3AdapterError({
+      message: 'Structured T3 MCP observation requires endpoint and authorization file',
+    });
   return { question: undefined, runStartedAt: undefined };
 }
 

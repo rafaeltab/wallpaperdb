@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { checkEncodedPolicy } from './encoded-policy.js';
+class SourceInspectionError extends Error {
+  readonly _tag = 'SourceInspectionError';
+}
 const options = z
   .object({
     maxBytes: z.number().int().positive(),
@@ -15,7 +18,7 @@ try {
   let length = 0;
   for await (const chunk of process.stdin) {
     length += chunk.length;
-    if (length > options.maxBytes) throw new Error('encoded-size-limit');
+    if (length > options.maxBytes) throw new SourceInspectionError('encoded-size-limit');
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);
@@ -26,17 +29,17 @@ try {
     animated: true,
     failOn: 'warning',
   }).metadata();
-  if (!metadata.width || !metadata.height) throw new Error('invalid-image');
+  if (!metadata.width || !metadata.height) throw new SourceInspectionError('invalid-image');
   if (!['jpeg', 'png', 'webp'].includes(metadata.format ?? ''))
-    throw new Error('unsupported-source-model');
+    throw new SourceInspectionError('unsupported-source-model');
   const frames = metadata.pages ?? 1;
   const animated = frames > 1;
   if (animated && (!options.squareSize || metadata.format !== 'webp'))
-    throw new Error('unsupported-source-model');
+    throw new SourceInspectionError('unsupported-source-model');
   const width = metadata.width;
   const height = metadata.pageHeight ?? metadata.height;
   if (width > options.maxAxis || height > options.maxAxis || width * height > options.maxPixels)
-    throw new Error('geometry-limit');
+    throw new SourceInspectionError('geometry-limit');
   if (
     options.squareSize &&
     (width !== options.squareSize ||
@@ -48,9 +51,9 @@ try {
       metadata.icc ||
       metadata.space !== 'srgb')
   )
-    throw new Error('noncanonical-picture');
+    throw new SourceInspectionError('noncanonical-picture');
   if (animated && (metadata.loop === undefined || metadata.delay?.length !== frames))
-    throw new Error('invalid-image');
+    throw new SourceInspectionError('invalid-image');
   // Decode the animation once when it fits within the existing pixel budget.
   // Seeking each frame separately can repeatedly decode its predecessors.
   const pages = frames <= Math.floor(options.maxPixels / (width * height)) ? frames : 1;

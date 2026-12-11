@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Cause, Context, Effect, Layer } from 'effect';
+import { Cause, Context, Data, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import {
   InspectionFailure,
@@ -34,6 +34,10 @@ const formats: Readonly<Record<string, 'jpg' | 'png' | 'webp'>> = {
   'image/webp': 'webp',
 };
 const maxOutputBytes = 4096;
+class SupplementaryInspectionError extends Data.TaggedError('SupplementaryInspectionError')<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 interface Options {
   /** Complete per-file deadline, including reading the immutable bytes. */
   readonly timeoutMs: number;
@@ -79,7 +83,8 @@ export function supplementaryInspectorLayer(options: Options) {
                     child.exited,
                   ]);
                   if (code !== 0 || signal.aborted || size > maxOutputBytes)
-                    throw new Error('Supplementary inspection did not finish', {
+                    throw new SupplementaryInspectionError({
+                      message: 'Supplementary inspection did not finish',
                       cause: { code, aborted: signal.aborted, oversize: size > maxOutputBytes },
                     });
                   return outcomeSchema.parse(JSON.parse(Buffer.concat(output).toString('utf8')));
@@ -123,7 +128,11 @@ export function supplementaryInspectorLayer(options: Options) {
               Effect.timeoutOrElse({
                 duration: options.timeoutMs,
                 orElse: () =>
-                  Effect.fail(failure('inspect-supplementary')(new Error('Deadline elapsed'))),
+                  Effect.fail(
+                    failure('inspect-supplementary')(
+                      new SupplementaryInspectionError({ message: 'Deadline elapsed' })
+                    )
+                  ),
               }),
               // Source storage reports its own read failures. The failure is logged as a Cause
               // so structured loggers keep the error chain rather than an empty object.

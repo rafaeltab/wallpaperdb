@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { alphaCoverage, encodingSignals, iccSignals } from './encoding.js';
+class SupplementaryWorkerError extends Error {
+  readonly _tag = 'SupplementaryWorkerError';
+}
 const input = z
   .object({
     format: z.enum(['jpg', 'png', 'webp']),
@@ -30,7 +33,7 @@ try {
   const options = { animated: true, failOn: 'warning', limitInputPixels: input.pixels } as const;
   const metadata = await sharp(bytes, options).metadata();
   if (metadata.format !== sharpFormats[input.format] || !metadata.channels)
-    throw new Error('Source format changed');
+    throw new SupplementaryWorkerError('Source format changed');
   const signals = encodingSignals(input.format, bytes);
   const profile = metadata.icc ? iccSignals(metadata.icc) : undefined;
   // PNG cICP primaries take precedence over iCCP; untagged web images default to sRGB.

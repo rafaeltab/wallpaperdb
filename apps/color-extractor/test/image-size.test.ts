@@ -67,7 +67,10 @@ describe('Stored image byte limit', drivenAdapterIntegrationTests, () => {
           if (Result.isFailure(result)) {
             expect(result.failure._tag).toBe('ExtractionUnavailable');
             expect(result.failure.operation).toBe('read-image');
-            expect(result.failure.cause).toEqual(new Error('Stored image exceeds 50 MiB'));
+            expect(result.failure.cause).toMatchObject({
+              _tag: 'ImageReadError',
+              message: 'Stored image exceeds 50 MiB',
+            });
           }
         }
         await closed;

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Cause, Effect, Layer } from 'effect';
+import { Cause, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import {
   type InspectedAsset,
@@ -60,6 +60,9 @@ const activeSource = sql`EXISTS (
     )
 )`;
 const staleCleanupLimit = 100;
+class InspectionPersistenceError extends Data.TaggedError('InspectionPersistenceError')<{
+  readonly message: string;
+}> {}
 /** Retires inspection work that no longer concerns an active Source. */
 async function retire(tx: Transaction, where: SQL) {
   await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
@@ -68,7 +71,8 @@ async function advanceDeliveryRevision(
   tx: Transaction,
   record: typeof assetSourceState.$inferSelect | undefined
 ) {
-  if (!record) throw new Error('Active Source requires Asset state');
+  if (!record)
+    throw new InspectionPersistenceError({ message: 'Active Source requires Asset state' });
   const state = {
     ...record.state,
     deliveryRevision: (BigInt(record.state.deliveryRevision) + 1n).toString(),
@@ -135,7 +139,9 @@ export function inspectionPostgresLayer(options: Options) {
             try {
               if (deadline.aborted) {
                 abort();
-                throw new Error('Inspection persistence cancelled');
+                throw new InspectionPersistenceError({
+                  message: 'Inspection persistence cancelled',
+                });
               }
               return await work(drizzle(client));
             } finally {

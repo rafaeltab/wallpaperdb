@@ -118,6 +118,7 @@ const workspaceConfigs = [
 	"packages/config/biome.json",
 	"packages/connections/biome.json",
 	"packages/crap-typescript-core/biome.json",
+	"packages/factory-adapter-git/biome.json",
 	"packages/factory-adapter-github/biome.json",
 	"packages/factory-adapter-store/biome.json",
 	"packages/factory-adapter-t3/biome.json",
@@ -1077,6 +1078,263 @@ describe(
 				expect(result.status).toBe(0);
 				expect(result.checked).toBe(1);
 				expect(causeErrors(result.diagnostics)).toStrictEqual([]);
+			},
+		);
+	},
+);
+
+describe(
+	"backend tagged-error boundary rule (noPlainError)",
+	serviceCompositionTests,
+	() => {
+		const plainErrors = (diagnostics: BiomeDiagnostic[]) =>
+			diagnostics.filter(
+				(diagnostic) =>
+					diagnostic.category === "plugin" &&
+					diagnostic.message.startsWith("noPlainError:"),
+			);
+		const throwPlain = "export function fail() { throw new Error('boom'); }\n";
+
+		test.each([
+			[
+				"throw new Error in backend capability",
+				"apps/asset",
+				"src/capabilities/sources/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+			[
+				"new Error as cause in backend adapter",
+				"apps/gateway",
+				"src/adapters/opensearch/example.ts",
+				"export function wrap() { return { cause: new Error('bad response') }; }\n",
+				{ line: 1, column: 42 },
+			],
+			[
+				"Error() call without new in backend capability",
+				"apps/asset",
+				"src/capabilities/profile/example.ts",
+				"export function fail() { return Error('boom'); }\n",
+				{ line: 1, column: 33 },
+			],
+			[
+				"new globalThis.Error in backend adapter",
+				"apps/factory",
+				"src/adapters/example.ts",
+				"export function fail() { throw new globalThis.Error('boom'); }\n",
+				{ line: 1, column: 32 },
+			],
+			[
+				"throw new Error in Factory capabilities package",
+				"packages/factory-capabilities",
+				"src/capabilities/job/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+			[
+				"throw new Error in Factory GitHub driven adapter package",
+				"packages/factory-adapter-github",
+				"src/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+			[
+				"throw new Error in Factory store driven adapter package",
+				"packages/factory-adapter-store",
+				"src/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+			[
+				"throw new Error in Factory git driven adapter package",
+				"packages/factory-adapter-git",
+				"src/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+			[
+				"throw new Error in Factory T3 driven adapter package",
+				"packages/factory-adapter-t3",
+				"src/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
+		] as const)(
+			"rejects %s with actionable diagnostic and location",
+			(_, workspaceDir, relativePath, source, start) => {
+				const json = lintFixture({ workspaceDir, relativePath, source });
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const [match] = plainErrors(json.diagnostics);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual(start);
+
+				const terminal = lintFixture({
+					workspaceDir,
+					relativePath,
+					source,
+					reporter: "terminal",
+				});
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(
+					`${terminal.target}:${start.line}:${start.column}`,
+				);
+				expect(terminal.output).toMatch(/noPlainError:/);
+				expect(terminal.output).toMatch(/application-owned tagged errors/);
+				expect(terminal.output).toMatch(
+					/biome-ignore lint\/plugin\/noPlainError:/,
+				);
+			},
+		);
+
+		test.each([
+			[
+				"globalThis['Error']() call",
+				"export function fail() { return globalThis['Error']('boom'); }\n",
+			],
+			[
+				"parenthesized new (Error)",
+				"export function fail() { return new (Error)('boom'); }\n",
+			],
+			[
+				"suppression without rationale",
+				[
+					"// biome-ignore lint/plugin/noPlainError",
+					"export function fail() { throw new Error('boom'); }",
+					"",
+				].join("\n"),
+			],
+		] as const)("rejects %s in backend adapter code", (_, source) => {
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/adapters/example/store.ts",
+				source,
+			});
+			expect(result.status).toBe(1);
+			expect(plainErrors(result.diagnostics)).toHaveLength(1);
+		});
+
+		test.each([
+			[
+				"Data.TaggedError failure",
+				[
+					"import { Data } from 'effect';",
+					"class DomainFailure extends Data.TaggedError('DomainFailure')<{ readonly message: string }> {}",
+					"export function fail() { throw new DomainFailure({ message: 'failed' }); }",
+					"",
+				].join("\n"),
+			],
+			[
+				"Effect.fail with a tagged error",
+				[
+					"class DomainFailure extends Error { readonly _tag = 'DomainFailure'; }",
+					"export function fail(Effect: { fail: (e: unknown) => unknown }) { return Effect.fail(new DomainFailure('failed')); }",
+					"",
+				].join("\n"),
+			],
+			[
+				"instanceof Error classification",
+				"export function isError(cause: unknown) { return cause instanceof Error; }\n",
+			],
+			[
+				"documented narrow suppression",
+				[
+					"export function workerInterop() {",
+					"  // biome-ignore lint/plugin/noPlainError: Node stream or worker IPC contract requires a plain Error",
+					"  return new Error('interop');",
+					"}",
+					"",
+				].join("\n"),
+			],
+		] as const)("accepts %s in backend capability code", (_, source) => {
+			const result = lintFixture({
+				workspaceDir: "apps/asset",
+				relativePath: "src/capabilities/example/handler.ts",
+				source,
+			});
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.skipped).toBe(0);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			["HTTP driving adapter", "apps/asset", "src/http/example.ts"],
+			["GraphQL driving adapter", "apps/gateway", "src/graphql/example.ts"],
+			[
+				"composition root directory",
+				"apps/factory",
+				"src/composition/example.ts",
+			],
+			["factory executable entry point", "apps/factory", "src/main.ts"],
+			["config loader", "apps/gateway", "src/config.ts"],
+			[
+				"Factory platform package outside capabilities and adapters",
+				"packages/factory-platform",
+				"src/example.ts",
+			],
+			[
+				"Factory HTTP contract package",
+				"packages/factory-http-contract",
+				"src/example.ts",
+			],
+			[
+				"Factory test fixtures package",
+				"packages/factory-test-fixtures",
+				"src/example.ts",
+			],
+			[
+				"shared library package",
+				"packages/connections",
+				"src/adapters/example.ts",
+			],
+			[
+				"frontend apps/web workspace",
+				"apps/web",
+				"src/capabilities/example.ts",
+			],
+			[
+				"frontend apps/web-e2e workspace",
+				"apps/web-e2e",
+				"src/adapters/example.ts",
+			],
+			[
+				"Factory frontend package",
+				"packages/factory-frontend",
+				"src/adapters/example.ts",
+			],
+			["repository script", "scripts", "adapters/example.ts"],
+			["app script", "apps/asset", "scripts/adapters/example.ts"],
+			["unit test file", "apps/asset", "test/example.test.ts"],
+			[
+				"Factory driven adapter package test fixture",
+				"packages/factory-adapter-t3",
+				"test/fixtures/example.ts",
+			],
+			[
+				"colocated adapter test file",
+				"apps/gateway",
+				"src/adapters/opensearch/example.test.ts",
+			],
+			[
+				"colocated capability spec file",
+				"apps/asset",
+				"src/capabilities/example/handler.spec.ts",
+			],
+		] as const)(
+			"does not enforce noPlainError outside backend capability/adapter scope: %s",
+			(_, workspaceDir, relativePath) => {
+				const result = lintFixture({
+					workspaceDir,
+					relativePath,
+					source:
+						"export function fail() { throw new Error('allowed outside scope'); }\n",
+				});
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(plainErrors(result.diagnostics)).toStrictEqual([]);
 			},
 		);
 	},

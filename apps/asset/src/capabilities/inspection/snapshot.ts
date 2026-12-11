@@ -1,3 +1,4 @@
+import { Data } from 'effect';
 import type { SourceFacts } from '../sources/index.js';
 import type {
   CapabilityFormat,
@@ -6,6 +7,9 @@ import type {
   SupplementaryFacts,
 } from './contract.js';
 
+class InspectionInvariantError extends Data.TaggedError('InspectionInvariantError')<{
+  readonly message: string;
+}> {}
 type Row = Omit<CapabilitySnapshot['capabilities'][number], 'coverage'>;
 const formats: Readonly<Record<string, CapabilityFormat>> = {
   'image/jpeg': 'jpg',
@@ -27,7 +31,8 @@ export function sourceCharacteristics(
   supplementary: SupplementaryFacts | null
 ): Omit<Row, 'kind'> {
   const format = formats[facts.mimeType];
-  if (!format) throw new Error('Accepted Source has an unregistered format');
+  if (!format)
+    throw new InspectionInvariantError({ message: 'Accepted Source has an unregistered format' });
   const resolved = supplementary ?? unknownSupplementary;
   return {
     format,

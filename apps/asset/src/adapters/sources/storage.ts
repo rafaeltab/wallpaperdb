@@ -7,7 +7,7 @@ import {
   HeadObjectCommand,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { CleanupBytes, CleanupFailure } from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../cleanup/index.js';
@@ -21,6 +21,10 @@ import {
   type MandatoryInspectionPort,
   resolveSourceOperations,
 } from '../../capabilities/sources/index.js';
+
+class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
+  readonly message: string;
+}> {}
 const factsSchema = z.object({
   model: z.string(),
   mimeType: z.string(),
@@ -93,7 +97,7 @@ export function sourceStorageLayer(options: Options) {
         signal: AbortSignal
       ) {
         if (createHash('sha256').update(bytes).digest('hex') !== digest)
-          throw new Error('Digest mismatch');
+          throw new SourceStorageError({ message: 'Digest mismatch' });
         try {
           await client.send(
             new PutObjectCommand({
@@ -122,11 +126,12 @@ export function sourceStorageLayer(options: Options) {
           new GetObjectCommand({ Bucket: options.bucket, Key: key }),
           { abortSignal: signal }
         );
-        if (!(object.Body instanceof Readable)) throw new Error('Unavailable Source body');
+        if (!(object.Body instanceof Readable))
+          throw new SourceStorageError({ message: 'Unavailable Source body' });
         const body = object.Body;
         if (object.Metadata?.reclaimed === 'true') {
           body.destroy();
-          throw new Error('Reclaimed Source bytes');
+          throw new SourceStorageError({ message: 'Reclaimed Source bytes' });
         }
         streams.add(body);
         body.once('close', () => streams.delete(body));
@@ -143,11 +148,13 @@ export function sourceStorageLayer(options: Options) {
             try {
               for await (const chunk of body) {
                 size += chunk.length;
-                if (size > facts.byteLength) throw new Error('Candidate size changed');
+                if (size > facts.byteLength)
+                  throw new SourceStorageError({ message: 'Candidate size changed' });
                 chunks.push(Buffer.from(chunk));
               }
               const bytes = Buffer.concat(chunks);
-              if (size !== facts.byteLength) throw new Error('Candidate size changed');
+              if (size !== facts.byteLength)
+                throw new SourceStorageError({ message: 'Candidate size changed' });
               await immutablePut(sourceKey(assetId, sourceId), bytes, facts.digest, signal);
             } finally {
               body.destroy();
@@ -161,7 +168,8 @@ export function sourceStorageLayer(options: Options) {
               AbortSignal.any([signal, AbortSignal.timeout(lifetimeMs)])
             );
             const timer = setTimeout(
-              () => body.destroy(new Error('Source read lifetime elapsed')),
+              () =>
+                body.destroy(new SourceStorageError({ message: 'Source read lifetime elapsed' })),
               Math.max(1, deadline - Date.now())
             );
             timer.unref();
@@ -222,8 +230,11 @@ export function sourceStorageLayer(options: Options) {
                       child.exited,
                     ]);
                     if (size > maxFactsBytes)
-                      throw new Error('Inspection facts exceeded output budget');
-                    if (code !== 0 || signal.aborted) throw new Error('Inspection interrupted');
+                      throw new SourceStorageError({
+                        message: 'Inspection facts exceeded output budget',
+                      });
+                    if (code !== 0 || signal.aborted)
+                      throw new SourceStorageError({ message: 'Inspection interrupted' });
                     const parsed: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
                     const rejected = z
                       .object({

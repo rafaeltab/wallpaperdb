@@ -1,4 +1,4 @@
-import { Clock, Effect, Layer } from 'effect';
+import { Clock, Data, Effect, Layer } from 'effect';
 import type { Owner, CommandContext } from '../lifecycle/index.js';
 import {
   Sources,
@@ -18,6 +18,12 @@ import {
 } from './contract.js';
 import { resolveSourceOperations, type SourcePolicy } from './policy.js';
 import { decideRendition } from './exact-rendition.js';
+class SourceInvariantError extends Data.TaggedError('SourceInvariantError')<{
+  readonly message: string;
+}> {}
+class UploadCancelledError extends Data.TaggedError('UploadCancelledError')<{
+  readonly message: string;
+}> {}
 const unavailable = { kind: 'unavailable' } as const;
 const nonterminal = (candidate: Candidate) =>
   !['accepted', 'rejected', 'cancelled'].includes(candidate.status);
@@ -150,7 +156,8 @@ function changeActiveSourceSet(
   } else state.defaultSourceId = sourceId;
   state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
   state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
-  if (!state.defaultSourceId) throw new Error('Active Source set requires a Default');
+  if (!state.defaultSourceId)
+    throw new SourceInvariantError({ message: 'Active Source set requires a Default' });
   return {
     state,
     result: {
@@ -487,7 +494,7 @@ export function sourcesLayer(configuration: {
               const chunks: Uint8Array[] = [];
               let size = 0;
               for await (const chunk of bytes) {
-                if (signal.aborted) throw new Error('Upload cancelled');
+                if (signal.aborted) throw new UploadCancelledError({ message: 'Upload cancelled' });
                 size += chunk.byteLength;
                 if (size > selected.admission.maxBytes) return null;
                 chunks.push(chunk);

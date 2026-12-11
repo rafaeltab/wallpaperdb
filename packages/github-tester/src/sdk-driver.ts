@@ -3,6 +3,8 @@ import type {
   GitHub,
   GitHubFailure,
   GitHubResult,
+  GraphqlErrorDetail,
+  Issue,
   RateLimit,
   ResourceQuota,
   ResponseFacts,
@@ -14,6 +16,10 @@ import type {
   ProtocolDriver,
   QuotaSnapshot,
 } from './contract.js';
+import { incompleteRead, issueNumber, missingIssueMessage } from './issue-reads.js';
+
+/** What GitHub answers a request with: the value the SDK reports, or the failure it reports. */
+type Reading<Value> = { readonly value: Value } | { readonly failure: GitHubFailure };
 
 const noResponseFacts: ResponseFacts = {
   quota: {
@@ -74,6 +80,39 @@ function failed<Value>(
   return { ok: false, failure, ...facts };
 }
 
+/** GitHub lists the errors a query caused before any it was scripted to report. */
+function answered<Value>(
+  reading: Reading<Value>,
+  scripted: readonly GraphqlErrorDetail[],
+  facts: ResponseFacts
+): GitHubResult<Value> {
+  const caused =
+    'failure' in reading && reading.failure.kind === 'graphql-errors' ? reading.failure.errors : [];
+  const errors = [...caused, ...scripted];
+  if (errors.length > 0) return failed({ kind: 'graphql-errors', errors }, facts);
+  return 'failure' in reading
+    ? failed(reading.failure, facts)
+    : { ok: true, value: reading.value, ...facts };
+}
+
+/** Where the SDK's `ReadIssue` document selects the issue, which GitHub names in its error. */
+const readIssueLocation = { line: 3, column: 5 };
+
+function missingIssue(number: number): GitHubFailure {
+  return {
+    kind: 'graphql-errors',
+    errors: [
+      {
+        type: 'NOT_FOUND',
+        message: missingIssueMessage(number),
+        path: ['repository', 'issue'],
+        locations: [readIssueLocation],
+        extensions: null,
+      },
+    ],
+  };
+}
+
 /** Implements the SDK's interface directly from the model, without any transport. */
 export function sdkDriver(): ProtocolDriver {
   return {
@@ -95,7 +134,7 @@ export function sdkDriver(): ProtocolDriver {
       async function answer<Value>(
         operation: OperationName,
         options: CallOptions,
-        read: () => Value
+        read: () => Reading<Value>
       ): Promise<GitHubResult<Value>> {
         const deadline =
           options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
@@ -113,18 +152,25 @@ export function sdkDriver(): ProtocolDriver {
               facts ? responseFacts(facts, retryAfterSeconds) : noResponseFacts
             );
           }
-          case 'answered': {
-            const facts = responseFacts(outcome.admission);
-            if (outcome.graphqlErrors.length === 0) return { ok: true, value: read(), ...facts };
-            return failed({ kind: 'graphql-errors', errors: outcome.graphqlErrors }, facts);
-          }
+          case 'answered':
+            return answered(read(), outcome.graphqlErrors, responseFacts(outcome.admission));
         }
       }
 
       const github: GitHub = {
-        readRepository: (options = {}) => answer('readRepository', options, simulation.repository),
+        readRepository: (options = {}) =>
+          answer('readRepository', options, () => ({ value: simulation.repository() })),
         readRateLimit: (options = {}) =>
-          answer('readRateLimit', options, () => rateLimit(simulation.rateLimit())),
+          answer('readRateLimit', options, () => ({ value: rateLimit(simulation.rateLimit()) })),
+        async readIssue(number, options = {}) {
+          const wanted = issueNumber(number);
+          return answer('readIssue', options, (): Reading<Issue> => {
+            const issue = simulation.issue(wanted);
+            if (!issue) return { failure: missingIssue(wanted) };
+            const failure = incompleteRead(issue, 'repository.issue');
+            return failure ? { failure } : { value: issue };
+          });
+        },
       };
       return { github, http: null, close: async () => closing.abort() };
     },

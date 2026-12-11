@@ -57,9 +57,9 @@ it.each([
     'a field outside the simulated schema',
     JSON.stringify({
       query:
-        'query ReadRepository { repository(owner: "octocat", name: "demo") { issues { totalCount } } }',
+        'query ReadRepository { repository(owner: "octocat", name: "demo") { watchers { totalCount } } }',
     }),
-    'the GraphQL selection (Cannot query field "issues" on type "Repository".)',
+    'the GraphQL selection (Cannot query field "watchers" on type "Repository".)',
   ],
   ['a document that is not GraphQL', JSON.stringify({ query: 'query {' }), undefined],
   ['a body without a query', JSON.stringify({ variables: {} }), undefined],

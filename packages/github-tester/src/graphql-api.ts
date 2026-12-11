@@ -8,9 +8,10 @@ import {
   parse,
   validate,
 } from 'graphql';
-import type { GraphqlErrorDetail } from '@wallpaperdb/github-sdk';
+import type { GraphqlErrorDetail, Issue } from '@wallpaperdb/github-sdk';
 import type { Admission, GitHubSimulation, OperationName } from './contract.js';
 import { schema } from './graphql-schema.js';
+import { missingIssueMessage } from './issue-reads.js';
 
 export interface SupportedQuery {
   readonly document: DocumentNode;
@@ -37,6 +38,7 @@ interface GraphqlRequest {
 /** Query names the SDK sends, mapped to the SDK operation they serve. */
 const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadRepository', 'readRepository'],
+  ['ReadIssue', 'readIssue'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -80,19 +82,48 @@ function scriptedError({ type, message, path }: GraphqlErrorDetail) {
   return { ...(type === null ? {} : { type }), ...(path === null ? {} : { path }), message };
 }
 
+const notFound = (message: string) =>
+  new GraphQLError(message, { extensions: { type: 'NOT_FOUND' } });
+
+/** The first entries of a list, as the connection GitHub serves them in. */
+function connection<Node>(entries: readonly Node[], first: number) {
+  return { nodes: entries.slice(0, first), pageInfo: { hasNextPage: entries.length > first } };
+}
+
+type Page = { readonly first: number };
+
+/** An issue with each of its lists served as a connection. */
+function issueNode(issue: Issue) {
+  return {
+    ...issue,
+    assignees: ({ first }: Page) => connection(issue.assignees, first),
+    blockedBy: ({ first }: Page) => connection(issue.blockedBy, first),
+    closedByPullRequestsReferences: ({ first }: Page) =>
+      connection(issue.closedByPullRequestsReferences, first),
+    labels: ({ first }: Page) => connection(issue.labels, first),
+    projectItems: ({ first }: Page) => connection(issue.projectItems, first),
+    timelineItems: ({ first }: Page) => connection(issue.timelineItems, first),
+  };
+}
+
 export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
   const { owner, repository } = simulation.target;
   const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+
+  function issue({ number }: { number: number }) {
+    const found = simulation.issue(number);
+    if (found) return issueNode(found);
+    throw notFound(missingIssueMessage(number));
+  }
 
   function resolvers(admission: Admission) {
     return {
       repository(target: { owner: string; name: string }) {
         if (same(target.owner, owner) && same(target.name, repository)) {
-          return simulation.repository();
+          return { ...simulation.repository(), issue };
         }
-        throw new GraphQLError(
-          `Could not resolve to a Repository with the name '${target.owner}/${target.name}'.`,
-          { extensions: { type: 'NOT_FOUND' } }
+        throw notFound(
+          `Could not resolve to a Repository with the name '${target.owner}/${target.name}'.`
         );
       },
       rateLimit: () => ({ cost: admission.graphqlCost }),

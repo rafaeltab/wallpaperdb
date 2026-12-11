@@ -1,3 +1,4 @@
+import type { Issue } from './issue.js';
 import type { RateLimit } from './rate-limit.js';
 import type { Repository } from './repository.js';
 
@@ -18,6 +19,11 @@ export interface GitHubConfig {
 export interface CallOptions {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+}
+
+export interface IssueReadOptions extends CallOptions {
+  /** Names of the Project fields to read on each Project item of an issue. Defaults to none. */
+  readonly projectFields?: readonly string[];
 }
 
 /** Each fact is `null` when GitHub did not send it with the response. */
@@ -66,6 +72,8 @@ export type GitHubFailure =
   | { readonly kind: 'cancelled' }
   | GitHubRefusal
   | { readonly kind: 'graphql-errors'; readonly errors: readonly GraphqlErrorDetail[] }
+  /** GitHub holds more of a list or connection than the read could return. */
+  | { readonly kind: 'incomplete-read'; readonly message: string }
   | { readonly kind: 'malformed-response'; readonly message: string };
 
 export interface ResponseFacts {
@@ -80,4 +88,5 @@ export type GitHubResult<Value> =
 export interface GitHub {
   readRepository(options?: CallOptions): Promise<GitHubResult<Repository>>;
   readRateLimit(options?: CallOptions): Promise<GitHubResult<RateLimit>>;
+  readIssue(number: number, options?: IssueReadOptions): Promise<GitHubResult<Issue>>;
 }

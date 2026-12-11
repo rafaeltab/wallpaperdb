@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reportsIncompleteRead } from './connections.js';
 import type { CallOptions, GitHubFailure, GitHubResult, ResponseFacts } from './contract.js';
 import { graphqlError, graphqlFailureOf, refusalOf } from './failures.js';
 import { noResponseFacts, responseFacts } from './response-facts.js';
@@ -47,13 +48,18 @@ function describeIssues(error: z.ZodError): string {
     .join('; ');
 }
 
+function undecodable(error: z.ZodError): GitHubFailure {
+  const kind = error.issues.every(reportsIncompleteRead) ? 'incomplete-read' : 'malformed-response';
+  return { kind, message: describeIssues(error) };
+}
+
 function decode<Value>(
   schema: Decoder<Value>,
   value: unknown,
   facts: ResponseFacts
 ): GitHubResult<Value> {
   const decoded = schema.safeParse(value);
-  if (!decoded.success) return failed(malformed(describeIssues(decoded.error)), facts);
+  if (!decoded.success) return failed(undecodable(decoded.error), facts);
   return { ok: true, value: decoded.data, ...facts };
 }
 

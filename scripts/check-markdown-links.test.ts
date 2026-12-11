@@ -15,6 +15,7 @@ import {
 	markdownLinkErrors,
 	repositoryMarkdownLinkErrors,
 } from "./check-markdown-links.ts";
+import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
 import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
@@ -489,7 +490,7 @@ test(
 				cwd: fixture.root,
 				encoding: "utf8",
 				timeout: 30_000,
-				env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+				env: isolatedTurboEnvironment(process.env),
 			});
 
 		const first = runTurboLint();

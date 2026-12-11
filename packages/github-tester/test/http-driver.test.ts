@@ -13,7 +13,7 @@ async function withHttpTester(run: (tester: GitHubTester, baseUrl: string) => Pr
   }
 }
 
-const target = { owner: 'octo-org', repository: 'demo', project: { owner: 'octo-org', number: 1 } };
+const target = { owner: 'octocat', repository: 'demo', project: { owner: 'octocat', number: 1 } };
 
 it(
   'serves the model to any SDK instance configured with its base URL and token',
@@ -26,7 +26,7 @@ it(
 
       expect(tester.driver).toBe('http');
       expect(tester.http?.token).toBe('github-tester-token');
-      expect(repository).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
+      expect(repository).toMatchObject({ ok: true, value: { nameWithOwner: 'octocat/demo' } });
       expect(rateLimit).toMatchObject({
         ok: true,
         value: { resources: { graphql: { used: 1 } } },
@@ -57,7 +57,7 @@ it(
       });
       expect(JSON.parse(repository.body)).toMatchObject({
         query: expect.stringMatching(/^query ReadRepository\(/),
-        variables: { owner: 'octo-org', name: 'demo' },
+        variables: { owner: 'octocat', name: 'demo' },
       });
     });
   }
@@ -94,7 +94,7 @@ it(
         body: JSON.stringify({
           query:
             'query ReadRepository($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } rateLimit { cost } }',
-          variables: { owner: 'octo-org', name: 'missing' },
+          variables: { owner: 'octocat', name: 'missing' },
         }),
       });
 
@@ -107,7 +107,7 @@ it(
             type: 'NOT_FOUND',
             path: ['repository'],
             locations: [{ line: 1, column: 57 }],
-            message: "Could not resolve to a Repository with the name 'octo-org/missing'.",
+            message: "Could not resolve to a Repository with the name 'octocat/missing'.",
           },
         ],
       });
@@ -122,7 +122,7 @@ it(
     await withHttpTester(async (_tester, baseUrl) => {
       const github = createGitHub({
         ...target,
-        owner: 'Octo-Org',
+        owner: 'OctoCat',
         repository: 'DEMO',
         baseUrl,
         token: 'github-tester-token',
@@ -130,7 +130,7 @@ it(
 
       const result = await github.readRepository();
 
-      expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
+      expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octocat/demo' } });
     });
   }
 );
@@ -154,7 +154,7 @@ it(
         failure: {
           kind: 'unclassified',
           status: 200,
-          message: "Could not resolve to a Repository with the name 'octo-org/missing'.",
+          message: "Could not resolve to a Repository with the name 'octocat/missing'.",
         },
         quota: { resource: 'graphql', remaining: 4999, graphqlCost: 1 },
       });
@@ -173,7 +173,7 @@ it(
         body: JSON.stringify({
           query:
             'query ReadRepository($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } }',
-          variables: { owner: 'octo-org' },
+          variables: { owner: 'octocat' },
         }),
       });
 

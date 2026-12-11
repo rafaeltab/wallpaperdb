@@ -23,10 +23,10 @@ it(
   async () => {
     const tester = await startGitHubTester({ driver: httpDriver() });
 
-    const answer = await send(tester.http?.baseUrl ?? '', 'GET', '/repos/octo-org/demo/issues?x=1');
+    const answer = await send(tester.http?.baseUrl ?? '', 'GET', '/repos/octocat/demo/issues?x=1');
     const stopped = tester.stop();
 
-    const message = 'The GitHub tester does not support GET /repos/octo-org/demo/issues.';
+    const message = 'The GitHub tester does not support GET /repos/octocat/demo/issues.';
     expect(answer).toEqual({ status: 501, body: { message } });
     await expect(stopped).rejects.toThrow(UnsupportedByGitHubTester);
     await expect(stopped).rejects.toThrow(message);
@@ -56,7 +56,7 @@ it.each([
     'a field outside the simulated schema',
     JSON.stringify({
       query:
-        'query ReadRepository { repository(owner: "octo-org", name: "demo") { issues { totalCount } } }',
+        'query ReadRepository { repository(owner: "octocat", name: "demo") { issues { totalCount } } }',
     }),
     'the GraphQL selection (Cannot query field "issues" on type "Repository".)',
   ],
@@ -140,13 +140,13 @@ it(
   async () => {
     const tester = await startGitHubTester({ driver: httpDriver() });
 
-    await send(tester.http?.baseUrl ?? '', 'DELETE', '/repos/octo-org/demo');
+    await send(tester.http?.baseUrl ?? '', 'DELETE', '/repos/octocat/demo');
     await send(tester.http?.baseUrl ?? '', 'GET', '/user');
 
     await expect(tester.stop()).rejects.toMatchObject({
       name: 'UnsupportedByGitHubTester',
-      features: ['DELETE /repos/octo-org/demo', 'GET /user'],
-      message: 'The GitHub tester does not support DELETE /repos/octo-org/demo; GET /user.',
+      features: ['DELETE /repos/octocat/demo', 'GET /user'],
+      message: 'The GitHub tester does not support DELETE /repos/octocat/demo; GET /user.',
     });
   }
 );

@@ -135,6 +135,26 @@ test(
 );
 
 test(
+	"skips gitignored mutation sandboxes and auth state that Turbo excludes from //#lint:markdown inputs",
+	functionalDetailTests,
+	(t) => {
+		const fixture = createFixture(t);
+		fixture.write("docs/existing.md", "# Existing\n");
+		fixture.write(
+			"apps/example/README.md",
+			"[Guide](../../docs/existing.md)\n",
+		);
+		fixture.write(
+			"apps/example/.stryker-tmp/sandbox-1/README.md",
+			"[Guide](../../docs/existing.md)\n",
+		);
+		fixture.write("apps/example/.auth/notes.md", "[Broken](missing.md)\n");
+
+		expect(repositoryMarkdownLinkErrors(fixture.root)).toEqual([]);
+	},
+);
+
+test(
 	"rejects Markdown links targeting repository skills while allowing $<skillname> syntax, category links, and intra-skill links",
 	functionalDetailTests,
 	(t) => {

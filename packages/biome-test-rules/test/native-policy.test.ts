@@ -1577,9 +1577,9 @@ test.each([
 		true,
 	],
 	[
-		"single-quoted about:blank in shared core schema",
+		"single-quoted about:blank in shared OpenAPI schema package",
 		{ kind: "JS_STRING_LITERAL_EXPRESSION", valueToken: "'about:blank'" },
-		"packages/core/src/openapi/schemas/problem-details.schema.ts",
+		"packages/openapi/src/schemas/problem-details.schema.ts",
 		true,
 	],
 	[
@@ -1603,7 +1603,13 @@ test.each([
 	[
 		"TypeScript string literal type about:blank",
 		stringLiteralType("about:blank"),
-		"apps/factory/src/http/v2/protocol.ts",
+		"packages/factory-http-contract/src/protocol.ts",
+		true,
+	],
+	[
+		"about:blank in Factory driven adapter package",
+		stringLiteral("about:blank"),
+		"/repo/packages/factory-adapter-github/src/http.ts",
 		true,
 	],
 	[
@@ -1669,9 +1675,15 @@ test.each([
 		false,
 	],
 	[
-		"browser apps/factory/frontend is excluded",
+		"browser Factory frontend package is excluded",
 		stringLiteral("about:blank"),
-		"apps/factory/frontend/src/App.tsx",
+		"packages/factory-frontend/src/App.tsx",
+		false,
+	],
+	[
+		"Factory test fixtures package source is excluded",
+		stringLiteral("about:blank"),
+		"/repo/packages/factory-test-fixtures/src/protocol.ts",
 		false,
 	],
 	[
@@ -2211,5 +2223,46 @@ test.each([
 				"biome-ignore lint/plugin/noTestSetTimeout:",
 			);
 		}
+	},
+);
+
+test.each([
+	["backend app test file", "apps/asset/test/http.test.ts", true],
+	["backend app test helper", "/repo/apps/user/test/helpers/fixture.ts", true],
+	["colocated spec file", "apps/web/src/example.spec.tsx", true],
+	["E2E specs directory", "apps/web-e2e/specs/upload.ts", true],
+	["module test file", "scripts/example.test.mts", true],
+	[
+		"Factory test fixtures package source",
+		"/repo/packages/factory-test-fixtures/src/protocol.ts",
+		true,
+	],
+	[
+		"Windows path in Factory test fixtures package source",
+		"C:\\repo\\packages\\factory-test-fixtures\\src\\setup.ts",
+		true,
+	],
+	["backend production source", "apps/asset/src/http/index.ts", false],
+	[
+		"Factory driven adapter package source",
+		"/repo/packages/factory-adapter-t3/src/runtime.ts",
+		false,
+	],
+	[
+		"shared test utilities package source",
+		"packages/test-utils/src/wait.ts",
+		false,
+	],
+	["repository script", "scripts/example.ts", false],
+] as const)(
+	"scopes noTestSetTimeout to test code: %s",
+	functionalDetailTests,
+	(_, filePath, rejected) => {
+		const call = callExpr(identifier("setTimeout"), []);
+		rules.noTestSetTimeout.run(
+			call as unknown as Parameters<typeof rules.noTestSetTimeout.run>[0],
+			semanticContext(filePath),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
 	},
 );

@@ -9,7 +9,7 @@ import {
 import { stringValue } from "./syntax.ts";
 
 const EXCLUDED_SOURCE_PATTERN =
-	/(?:^|\/)(?:packages\/(?:crap-typescript-core|istanbul-lib-coverage)\/src\/|apps\/(?:web|web-e2e|factory\/frontend)\/)/;
+	/(?:^|\/)(?:packages\/(?:crap-typescript-core|istanbul-lib-coverage|factory-frontend|[^/]*test-fixtures)\/src\/|apps\/(?:web|web-e2e)\/)/;
 
 const PROHIBITED_URI_PATTERN = /^about:blank$/i;
 

@@ -253,11 +253,18 @@ function contain8(content: Content, padding: Padding): Content {
   return { ...content, image: image.extend({ ...pad, background }) };
 }
 
+const isGrey = (meta: Metadata) => meta.space === 'b-w' || String(meta.space) === 'grey16';
+
+/** 16-bit Sources reach 8-bit outputs already narrowed by reduceToEightBits. Without an
+ * explicit interpretation libvips saves grey samples as RGB. */
+function outputSpace(content: Content) {
+  if (input.depthBits === 16) return content.grey ? 'grey16' : 'rgb16';
+  return content.grey && !convertGamut ? 'b-w' : undefined;
+}
+
 function finish(content: Content) {
-  let transformer = content.image;
-  if (input.depthBits === 16)
-    transformer = transformer.toColourspace(content.grey ? 'grey16' : 'rgb16');
-  else if (content.sixteen) transformer = transformer.toColourspace(content.grey ? 'b-w' : 'srgb');
+  const space = outputSpace(content);
+  const transformer = space ? content.image.toColourspace(space) : content.image;
   return encodeFormat(
     convertGamut ? transformer.withIccProfile(input.gamut) : transformer.keepIccProfile()
   );
@@ -272,7 +279,7 @@ function framePadding() {
 function sourceContent(sourceMeta: Metadata, padding: Padding | undefined): Content {
   return {
     image: padding === undefined ? framedContent(sourceMeta) : resizedContent(sourceMeta),
-    grey: sourceMeta.space === 'b-w' || String(sourceMeta.space) === 'grey16',
+    grey: isGrey(sourceMeta),
     sixteen: sourceMeta.depth === 'ushort',
   };
 }
@@ -408,7 +415,7 @@ async function substituteSrgbProfile() {
  * which shifts their values, so 8-bit outputs start from an upright 8-bit stage carrying the
  * Source profile unchanged. */
 async function reduceToEightBits(sourceMeta: Metadata) {
-  const grey = sourceMeta.space === 'b-w' || String(sourceMeta.space) === 'grey16';
+  const grey = isGrey(sourceMeta);
   const { data, info } = await sharp(input.inputPath, openOptions)
     .rotate()
     .keepIccProfile()
@@ -419,7 +426,9 @@ async function reduceToEightBits(sourceMeta: Metadata) {
   const eight = Buffer.alloc(samples.length);
   for (let i = 0; i < samples.length; i++) eight[i] = Math.round((samples[i] ?? 0) / 257);
   const { width, height, channels } = info;
-  const png = sharp(eight, { raw: { width, height, channels } }).png({ compressionLevel: 1 });
+  const raw = sharp(eight, { raw: { width, height, channels } });
+  // PNG saves of 1- or 2-channel raw samples otherwise expand them to RGB.
+  const png = (grey ? raw.toColourspace('b-w') : raw).png({ compressionLevel: 1 });
   const target = createWriteStream(input.stagePath, { flags: 'wx' });
   if (sourceMeta.icc) await pipeline(png, replacePngIccTransform(sourceMeta.icc), target);
   else await pipeline(png, target);

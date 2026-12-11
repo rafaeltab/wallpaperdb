@@ -201,6 +201,7 @@ function padding16(padding: Padding, grey: boolean): Padding16 {
 async function buildRaw16(content: Content, sourceMeta: Metadata): Promise<Content> {
   const space = content.grey ? 'grey16' : 'rgb16';
   const raw = await content.image
+    .keepIccProfile()
     .toColourspace(space)
     .raw({ depth: 'ushort' })
     .toBuffer({ resolveWithObject: true });
@@ -253,11 +254,7 @@ function contain8(content: Content, padding: Padding): Content {
   return { ...content, image: image.extend({ ...pad, background }) };
 }
 
-/** Grey samples stay grey only without a profile or with a grey one; libvips drops an RGB
- * profile from a grey save, which would mislabel its primaries. */
-const isGrey = (meta: Metadata) =>
-  (meta.space === 'b-w' || String(meta.space) === 'grey16') &&
-  (!meta.icc || meta.icc.toString('ascii', 16, 20) === 'GRAY');
+const isGrey = (meta: Metadata) => meta.space === 'b-w' || String(meta.space) === 'grey16';
 
 /** 16-bit Sources reach 8-bit outputs already narrowed by reduceToEightBits. Without an
  * explicit interpretation libvips saves grey samples as RGB. */
@@ -439,6 +436,24 @@ async function reduceToEightBits(sourceMeta: Metadata) {
   await rename(input.stagePath, input.inputPath);
 }
 
+const hasRgbProfile = (meta: Metadata) =>
+  meta.icc !== undefined && meta.icc.toString('ascii', 16, 20) !== 'GRAY';
+
+/** libvips drops an RGB profile from a grey save and color-manages grey samples it turns into
+ * RGB, so grey samples beside an RGB profile start from an upright RGB stage carrying the
+ * same samples and profile. */
+async function expandProfiledGrey(sourceMeta: Metadata) {
+  const space = sourceMeta.depth === 'ushort' ? 'rgb16' : 'srgb';
+  await sharp(input.inputPath, openOptions)
+    .rotate()
+    .keepIccProfile()
+    .pipelineColourspace(space)
+    .toColourspace(space)
+    .png({ compressionLevel: 1 })
+    .toFile(input.stagePath);
+  await rename(input.stagePath, input.inputPath);
+}
+
 /** The bytes match the qualified Source format and frame count; ICC gamut conversion is only
  * faithful for 8-bit samples. */
 const supportedSource = (sourceMeta: Metadata) =>
@@ -462,6 +477,10 @@ try {
   }
   if (cicp.substitute) {
     await substituteSrgbProfile();
+    sourceMeta = await readMeta();
+  }
+  if (isGrey(sourceMeta) && hasRgbProfile(sourceMeta)) {
+    await expandProfiledGrey(sourceMeta);
     sourceMeta = await readMeta();
   }
   if (sourceMeta.depth === 'ushort' && input.depthBits === 8) {

@@ -1121,7 +1121,8 @@ it('converts an admitted PNG whose sRGB cICP overrides a Display-P3 profile over
   ...serviceCompositionTests,
   timeout: 120000,
 }, async () => {
-  // The samples carry a Display-P3 profile, but cICP declares them sRGB, so they stay unchanged.
+  // cICP declares the samples sRGB, so viewers show them as stored rather than through the
+  // Display-P3 profile beside it.
   const tagged = await sharp(
     Buffer.from(Array.from({ length: 64 * 48 }, () => [234, 51, 35]).flat()),
     {
@@ -1163,7 +1164,7 @@ it('converts an admitted PNG whose sRGB cICP overrides a Display-P3 profile over
     const res = await app.inject({ url: `${url}?format=${format}` });
     expect(res.statusCode).toBe(200);
     const { data } = await sharp(res.rawPayload)
-      .keepIccProfile()
+      .toColourspace('srgb')
       .raw()
       .toBuffer({ resolveWithObject: true });
     for (const [index, value] of [...stored.subarray(0, 3)].entries())

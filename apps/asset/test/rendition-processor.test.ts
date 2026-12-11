@@ -1406,40 +1406,6 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     }
   }, 30000);
 
-  it('keeps the primaries of a grey PNG that carries an RGB profile', async () => {
-    const { runtime } = await createRuntime();
-    try {
-      const iccp = Buffer.concat([
-        Buffer.from('icc\0\0', 'latin1'),
-        deflateSync(await builtInProfile('p3')),
-      ]);
-      const grey8 = await sharp({
-        create: { width: 16, height: 8, channels: 3, background: '#757575' },
-      })
-        .toColourspace('b-w')
-        .png()
-        .toBuffer();
-      for (const [name, source, format, bits] of [
-        ['8-png', grey8, 'png', 8],
-        ['8-jpg', grey8, 'jpg', 8],
-        ['16-png8', await grey16Png([30000]), 'png', 8],
-        ['16-png16', await grey16Png([30000]), 'png', 16],
-      ] as const) {
-        const profiled = addPngChunk(source, 'iCCP', iccp);
-        const kept = await convert(
-          runtime,
-          await makeJob(`grey-p3-${name}`, profiled, 'png', 16, 8, {
-            ...conversion(format, { gamut: 'p3' }),
-            depth: { kind: 'single', bits },
-          })
-        );
-        expect(kept.facts).toMatchObject({ gamut: 'p3', depth: { kind: 'single', bits } });
-      }
-    } finally {
-      await runtime.dispose();
-    }
-  }, 30000);
-
   it('turns an oriented 16-bit PNG upright exactly once', async () => {
     const { runtime } = await createRuntime();
     try {
@@ -1713,6 +1679,95 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
     const data = await sharp(bytes).toColourspace('srgb').raw().toBuffer();
     return [...data.subarray((4 * 16 + 8) * 3, (4 * 16 + 8) * 3 + 3)];
   };
+
+  const iccChunk = (profile: Buffer) =>
+    Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(profile)]);
+  /** Stored samples at 8-bit scale without color management, and the embedded profile. */
+  const storedAt = async (bytes: Buffer, x: number, y: number) => {
+    const image = sharp(bytes, { ignoreIcc: true });
+    const { depth, icc } = await sharp(bytes).metadata();
+    const sixteen = depth === 'ushort';
+    const { data, info } = await (sixteen
+      ? image.toColourspace('rgb16')
+      : image.toColourspace('srgb')
+    )
+      .raw({ depth: sixteen ? 'ushort' : 'uchar' })
+      .toBuffer({ resolveWithObject: true });
+    const samples = sixteen
+      ? [...new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2)].map((v) => v / 257)
+      : [...data];
+    const offset = (y * info.width + x) * info.channels;
+    return { samples: samples.slice(offset, offset + 3), icc };
+  };
+
+  it('keeps the samples and profile of grey and 16-bit Sources padded with chromatic color', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const grey8 = await sharp({
+        create: { width: 64, height: 32, channels: 3, background: '#757575' },
+      })
+        .toColourspace('b-w')
+        .png()
+        .toBuffer();
+      const grey16 = await sharp(grey8).toColourspace('grey16').png().toBuffer();
+      const rgb16 = await sharp(grey8).toColourspace('rgb16').png().toBuffer();
+      const linear = await linearSrgbProfile();
+      const p3 = await builtInProfile('p3');
+      const srgb = await builtInProfile('srgb');
+      // Grey beside an RGB profile, which libvips drops from grey saves and color-manages when
+      // turning grey into RGB; a linear tone curve makes any color management visible.
+      for (const [name, source, profile, gamut, red] of [
+        ['grey-linear-8', grey8, linear, 'srgb', [255, 0, 0]],
+        ['grey-linear-16', grey16, linear, 'srgb', [255, 0, 0]],
+        ['grey-p3-8', grey8, p3, 'p3', [234, 51, 35]],
+        ['grey-p3-16', grey16, p3, 'p3', [234, 51, 35]],
+        ['rgb-linear-16', rgb16, linear, 'srgb', [255, 0, 0]],
+      ] as const) {
+        const tagged = addPngChunk(source, 'iCCP', iccChunk(profile));
+        const depths = name.endsWith('16') ? ([8, 16] as const) : ([8] as const);
+        for (const [format, bits] of [
+          ...depths.map((depth) => ['png', depth] as const),
+          ['jpg', 8] as const,
+        ]) {
+          const padded = await convert(
+            runtime,
+            await makeJob(`${name}-${format}-${bits}`, tagged, 'png', 64, 32, {
+              ...conversion(format),
+              gamut,
+              depth: { kind: 'single', bits },
+              framing: 'contain',
+              contentWidth: 32,
+              contentHeight: 16,
+              padding: '#ff0000',
+            })
+          );
+          expect(padded.facts).toMatchObject({ gamut, depth: { kind: 'single', bits } });
+          const content = await storedAt(padded.bytes, 32, 16);
+          expect(content.icc?.equals(profile)).toBe(true);
+          expectNear(content.samples, [117, 117, 117], 2);
+          expectNear((await storedAt(padded.bytes, 4, 16)).samples, red, 3);
+        }
+      }
+      // The admitted sRGB cICP overrides the linear profile outside PNG.
+      const declared = addPngChunk(addPngChunk(grey8, 'iCCP', iccChunk(linear)), 'cICP', srgbCicp);
+      const leaving = await convert(
+        runtime,
+        await makeJob('grey-cicp-jpg', declared, 'png', 64, 32, {
+          ...conversion('jpg'),
+          framing: 'contain',
+          contentWidth: 32,
+          contentHeight: 16,
+          padding: '#ff0000',
+        })
+      );
+      const content = await storedAt(leaving.bytes, 32, 16);
+      expect(content.icc?.equals(srgb)).toBe(true);
+      expectNear(content.samples, [117, 117, 117], 2);
+      expectNear((await storedAt(leaving.bytes, 4, 16)).samples, [255, 0, 0], 3);
+    } finally {
+      await runtime.dispose();
+    }
+  }, 60000);
 
   it('keeps sRGB samples declared by cICP over a Display-P3 or linear profile when leaving PNG', async () => {
     const { runtime, stagingDir } = await createRuntime();

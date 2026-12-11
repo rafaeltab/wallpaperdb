@@ -505,13 +505,25 @@ test(
 		);
 
 		const turboBin = join(repositoryRoot, "node_modules", ".bin", "turbo");
+		// Hosted runners switch Turbo to GitHub log groups, which drop the
+		// "task: cache hit" prefixes these assertions read.
 		const runTurboLint = () =>
-			spawnSync(turboBin, ["run", "lint", "//#lint:markdown", "--filter=//"], {
-				cwd: fixture.root,
-				encoding: "utf8",
-				timeout: 30_000,
-				env: isolatedTurboEnvironment(process.env),
-			});
+			spawnSync(
+				turboBin,
+				[
+					"run",
+					"lint",
+					"//#lint:markdown",
+					"--filter=//",
+					"--log-order=stream",
+				],
+				{
+					cwd: fixture.root,
+					encoding: "utf8",
+					timeout: 30_000,
+					env: isolatedTurboEnvironment(process.env),
+				},
+			);
 
 		const first = runTurboLint();
 		expect(first.status, first.stdout + first.stderr).toBe(0);

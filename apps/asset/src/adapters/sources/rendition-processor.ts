@@ -189,32 +189,30 @@ export function renditionProcessorLayer(options: Options) {
         })
       );
 
+      const shuttingDown = () =>
+        new SourceFailure({
+          operation: 'resize-rendition',
+          cause: 'shutting-down',
+          bound: 'shutdown',
+        });
+      const readExpired = () =>
+        new SourceFailure({ operation: 'deliver', cause: 'read-expired', bound: 'deadline' });
+      /** A child killed by shutdown fails like any other exit; attribute it to the shutdown. */
+      const boundedByShutdown = (error: SourceFailure) =>
+        disposed && !error.bound
+          ? new SourceFailure({ operation: error.operation, cause: error.cause, bound: 'shutdown' })
+          : error;
       const runInSlot = (job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) =>
         Effect.scoped(
           Effect.gen(function* () {
-            if (disposed)
-              return yield* new SourceFailure({
-                operation: 'resize-rendition',
-                cause: 'shutting-down',
-                bound: 'shutdown',
-              });
+            if (disposed) return yield* shuttingDown();
             const remainingReadMs = job.readExpiresAt - (yield* Clock.currentTimeMillis);
-            if (remainingReadMs <= 0)
-              return yield* new SourceFailure({
-                operation: 'deliver',
-                cause: 'read-expired',
-                bound: 'deadline',
-              });
+            if (remainingReadMs <= 0) return yield* readExpired();
             const opened = yield* Effect.acquireRelease(
               openInput(job, Math.min(options.timeoutMs, remainingReadMs)),
               (stream) => stream.close()
             );
-            if (disposed)
-              return yield* new SourceFailure({
-                operation: 'resize-rendition',
-                cause: 'shutting-down',
-                bound: 'shutdown',
-              });
+            if (disposed) return yield* shuttingDown();
             return yield* runNativeChild({
               path: workerPath,
               argument: workerArgument(job, depthBits, dir),
@@ -253,12 +251,7 @@ export function renditionProcessorLayer(options: Options) {
                   operation: 'unsupported-path',
                   cause: job.path,
                 });
-              if (disposed)
-                return yield* new SourceFailure({
-                  operation: 'resize-rendition',
-                  cause: 'shutting-down',
-                  bound: 'shutdown',
-                });
+              if (disposed) return yield* shuttingDown();
               const dir = yield* Effect.tryPromise({
                 try: () => mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
                 catch: failure('stage-rendition'),
@@ -267,13 +260,10 @@ export function renditionProcessorLayer(options: Options) {
               const cleanupDir = Effect.promise(() => removeDir(dir));
               if (disposed) {
                 yield* cleanupDir;
-                return yield* new SourceFailure({
-                  operation: 'resize-rendition',
-                  cause: 'shutting-down',
-                  bound: 'shutdown',
-                });
+                return yield* shuttingDown();
               }
               const outcome = yield* restore(executeBounded(job, depthBits, dir)).pipe(
+                Effect.mapError(boundedByShutdown),
                 Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupDir : Effect.void))
               );
               if ('limitExceeded' in outcome) {
@@ -284,11 +274,7 @@ export function renditionProcessorLayer(options: Options) {
               }
               if (disposed) {
                 yield* cleanupDir;
-                return yield* new SourceFailure({
-                  operation: 'resize-rendition',
-                  cause: 'shutting-down',
-                  bound: 'shutdown',
-                });
+                return yield* shuttingDown();
               }
               return openStagedRendition(
                 join(dir, 'output'),

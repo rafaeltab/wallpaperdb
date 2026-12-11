@@ -340,20 +340,23 @@ export function reuseQualified(
 const reusableFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
 const eightBit = { kind: 'single', bits: 8 } as const;
 
-/** The measured evidence covers static, opaque, 8-bit sRGB SDR inputs and outputs. */
-const withinEvidenceScope = (facts: {
-  readonly motion: string;
+/** Opaque, 8-bit sRGB SDR pixels, as measured. */
+const withinMeasuredPixels = (facts: {
   readonly range: string | null;
   readonly gamut: string | null;
   readonly alpha: string | null;
-  readonly depth: MaterializedRendition['facts']['depth'];
+  readonly depth: MaterializedRendition['facts']['depth'] | null;
 }) =>
-  facts.motion === 'static' &&
   facts.range === 'sdr' &&
   facts.gamut === 'srgb' &&
   facts.alpha === 'opaque' &&
   facts.depth !== null &&
   sameDepth(facts.depth, eightBit);
+
+/** The measured evidence covers static inputs and outputs with measured pixels. */
+const withinEvidenceScope = (
+  facts: Parameters<typeof withinMeasuredPixels>[0] & { readonly motion: string }
+) => facts.motion === 'static' && withinMeasuredPixels(facts);
 
 /** Stored facts describe only their output pixels, not the alpha operation or frame that made
  * them, so only a plan whose output facts determine its pixels can be reused: one that keeps
@@ -412,7 +415,7 @@ function reusableInput(
   return (
     plan.framing === 'proportional' &&
     sourceSup !== null &&
-    withinEvidenceScope({ ...sourceSup, motion: 'static' }) &&
+    withinMeasuredPixels(sourceSup) &&
     reusableFormats.has(facts.format) &&
     facts.orientation === 1 &&
     withinEvidenceScope(facts) &&

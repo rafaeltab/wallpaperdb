@@ -4,6 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { visit } from "unist-util-visit";
 
 const IGNORED_DIRECTORIES = new Set([
+	".auth",
 	".claude",
 	".coverage-runtime",
 	".git",
@@ -14,6 +15,7 @@ const IGNORED_DIRECTORIES = new Set([
 	".pnpm-store",
 	".repos",
 	".sandcastle",
+	".stryker-tmp",
 	".turbo",
 	".vite",
 	"build",

@@ -196,17 +196,32 @@ function padding16(padding: Padding, grey: boolean): Padding16 {
   return { color: color16(padding, grey), alpha: 65535 };
 }
 
-/** 16-bit Sources composite and pad at full precision on raw samples, never through 8-bit
+/** libvips widens 8-bit samples and background colors to 16 bits inexactly, and color-manages
+ * profiled samples whose interpretation changes, so samples widen here by 257. */
+async function samples16(content: Content) {
+  if (content.sixteen) {
+    const raw = await content.image
+      .keepIccProfile()
+      .toColourspace(content.grey ? 'grey16' : 'rgb16')
+      .raw({ depth: 'ushort' })
+      .toBuffer({ resolveWithObject: true });
+    const { data, info } = raw;
+    return { info, pixels: new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2) };
+  }
+  const { data, info } = await content.image
+    .keepIccProfile()
+    .toColourspace(content.grey ? 'b-w' : 'srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return { info, pixels: Uint16Array.from(data, (sample) => sample * 257) };
+}
+
+/** 16-bit outputs composite and pad at full precision on raw samples, never through 8-bit
  * background colors. They never convert gamut, so samples stay in the Source encoding. */
 async function buildRaw16(content: Content, sourceMeta: Metadata): Promise<Content> {
-  const space = content.grey ? 'grey16' : 'rgb16';
-  const raw = await content.image
-    .keepIccProfile()
-    .toColourspace(space)
-    .raw({ depth: 'ushort' })
-    .toBuffer({ resolveWithObject: true });
+  const raw = await samples16(content);
   let channels = raw.info.channels as 1 | 2 | 3 | 4;
-  let pixels = new Uint16Array(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength / 2);
+  let pixels = raw.pixels;
   const colorChannels = content.grey ? 1 : 3;
   if (compositeColor && channels > colorChannels) {
     pixels = composite16(pixels, channels as 2 | 4, color16(compositeColor, content.grey));
@@ -263,13 +278,9 @@ function outputSpace(content: Content) {
   return content.grey && !convertGamut ? 'b-w' : undefined;
 }
 
-/** libvips color-manages samples it widens to 16 bits and would then re-tag them with the
- * Source profile, so 16-bit outputs widen in a 16-bit pipeline. */
 function finish(content: Content) {
   const space = outputSpace(content);
-  const wide =
-    input.depthBits === 16 && space ? content.image.pipelineColourspace(space) : content.image;
-  const transformer = space ? wide.toColourspace(space) : wide;
+  const transformer = space ? content.image.toColourspace(space) : content.image;
   return encodeFormat(
     convertGamut ? transformer.withIccProfile(input.gamut) : transformer.keepIccProfile()
   );
@@ -294,7 +305,7 @@ async function buildPipeline(sourceMeta: Metadata) {
   const padding = framePadding();
   const chromaticColors = chromatic(padding) || chromatic(compositeColor);
   const content = sourceContent(sourceMeta, padding);
-  if (content.sixteen && (padding !== undefined || compositeColor))
+  if (input.depthBits === 16 && (!content.sixteen || padding !== undefined || compositeColor))
     return finish(
       await buildRaw16({ ...content, grey: content.grey && !chromaticColors }, sourceMeta)
     );

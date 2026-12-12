@@ -8,12 +8,15 @@ import { type Capture, captureGitHub, runCapture } from '../src/capture/index.js
 import { capturedProject, capturedPullRequests } from '../src/capture/operations.js';
 import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
 import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
+import { startUnstackingGitHub, type UnstackingGitHub } from './helpers/unstacking-github.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const token = 'capture-test-token-0123456789';
 const storedFiles = [
+  'addPullRequestsToStack.json',
   'changePullRequestBase.json',
   'compareCommits.json',
+  'createStack.json',
   'listIssues.json',
   'listProjectItems.json',
   'listPullRequests.json',
@@ -26,6 +29,7 @@ const storedFiles = [
   'readIssuesAndPullRequests.json',
   'readProject.json',
   'readPullRequest.json',
+  'readPullRequestStacks.json',
   'readPullRequests.json',
   'readRateLimit.json',
   'readRepository.json',
@@ -34,6 +38,8 @@ const storedFiles = [
 
 interface Scenario {
   readonly tester: GitHubTester;
+  /** The GitHub the script talks to: the tester's fake server, and what dissolves a stack. */
+  readonly github: UnstackingGitHub;
   readonly directory: string;
   /** Captures the simulated GitHub the way the script captures the real one. */
   capture(): Promise<readonly string[]>;
@@ -41,15 +47,20 @@ interface Scenario {
 }
 
 /** Stands a private simulated repository in for the capture repository on the real GitHub. */
-async function withCaptureRepository(run: (scenario: Scenario) => Promise<void>) {
+async function withCaptureRepository(
+  run: (scenario: Scenario) => Promise<void>,
+  unstackStatus?: number
+) {
   const project = { owner: 'octocat', number: capturedProject.number };
   const tester = await startGitHubTester({ driver: httpDriver(), token, project });
+  const github = await startUnstackingGitHub(tester, unstackStatus);
   const directory = await mkdtemp(join(tmpdir(), 'github-captures-'));
-  const baseUrl = tester.http?.baseUrl ?? '';
+  const { baseUrl } = github;
   holdWhatTheCaptureReads(tester, 'octocat');
   try {
     await run({
       tester,
+      github,
       directory,
       capture: () =>
         captureGitHub({ baseUrl, token, owner: 'octocat', repository: 'demo', directory }),
@@ -57,6 +68,7 @@ async function withCaptureRepository(run: (scenario: Scenario) => Promise<void>)
     });
   } finally {
     await rm(directory, { recursive: true });
+    await github.close();
     await tester.stop();
   }
 }
@@ -125,7 +137,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        1, 1, 3, 3, 4, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1,
+        2, 1, 1, 1, 3, 3, 4, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }
@@ -283,21 +295,90 @@ it(
   }
 );
 
+it(
+  'dissolves the stack its last run left, so that it captures the stack being created again',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, github, capture, stored }) => {
+      await capture();
+      const first = await tester.github.readPullRequestStacks(capturedPullRequests.stackBottom);
+      await capture();
+
+      const left = first.ok ? first.value.map(({ number }) => number) : [];
+      const { stackBottom, stackSecond, stackAdded } = capturedPullRequests;
+      expect(github.unstacked()).toEqual(left);
+      expect(await tester.github.readPullRequestStacks(stackAdded)).toMatchObject({
+        ok: true,
+        value: [
+          {
+            number: left[0] + 1,
+            pull_requests: [
+              { number: stackBottom },
+              { number: stackSecond },
+              { number: stackAdded },
+            ],
+          },
+        ],
+      });
+      expect(await stored('createStack.json')).toMatchObject({
+        exchanges: [
+          {
+            request: { method: 'POST', body: { pull_requests: [stackBottom, stackSecond] } },
+            response: { status: 201, body: { number: left[0] + 1 } },
+          },
+        ],
+      });
+      expect(await stored('addPullRequestsToStack.json')).toMatchObject({
+        exchanges: [
+          { request: { method: 'GET' }, response: { status: 200 } },
+          {
+            request: { method: 'POST', body: { pull_requests: [stackAdded] } },
+            response: { status: 200, body: { number: left[0] + 1 } },
+          },
+        ],
+      });
+    });
+  }
+);
+
+it(
+  'stores nothing when a stack its last run left cannot be dissolved',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      const { stackBottom, stackSecond } = capturedPullRequests;
+      const stack = tester.createStack([stackBottom, stackSecond]);
+
+      await expect(capture()).rejects.toThrow(
+        `Stack #${stack} could not be dissolved: GitHub answered 500.`
+      );
+
+      expect(await readdir(directory)).toEqual([]);
+      expect(tester.requests().map(({ operation }) => operation)).toEqual([
+        'readRepository',
+        'readProject',
+        'readPullRequests',
+        'readPullRequestStacks',
+      ]);
+    }, 500);
+  }
+);
+
 it.each<[string, (tester: GitHubTester) => void]>([
   ['has no such pull request', () => {}],
   [
     'has a closed pull request from that branch',
     (tester) => {
-      for (let number = 1; number < capturedPullRequests.retargeted; number += 1) {
+      for (let number = 1; number < capturedPullRequests.stackBottom; number += 1) {
         tester.createIssue();
       }
-      tester.closePullRequest(tester.createPullRequest({ headRefName: 'capture/retarget' }));
+      tester.closePullRequest(tester.createPullRequest({ headRefName: 'capture/stack-a' }));
     },
   ],
   [
     'has a pull request from another branch under that number',
     (tester) => {
-      for (let number = 1; number < capturedPullRequests.retargeted; number += 1) {
+      for (let number = 1; number < capturedPullRequests.stackBottom; number += 1) {
         tester.createIssue();
       }
       tester.createPullRequest({ headRefName: 'feature' });
@@ -325,7 +406,7 @@ it.each<[string, (tester: GitHubTester) => void]>([
     await tester.stop();
 
     expect(refusal).toBe(
-      'octocat/demo has no open pull request #14 from capture/retarget. The capture writes only to the pull requests opened for it.'
+      'octocat/demo has no open pull request #11 from capture/stack-a. The capture writes only to the pull requests opened for it.'
     );
     expect(stored).toEqual([]);
     expect(tester.requests().map(({ operation }) => operation)).toEqual([
@@ -341,6 +422,11 @@ it.each([
     'the pull requests it writes to cannot be read',
     'readPullRequests',
     'The pull requests the capture writes to could not be read: server-error (Server Error)',
+  ],
+  [
+    'the stacks of a pull request it stacks cannot be read',
+    'readPullRequestStacks',
+    'The stacks of pull request #11 could not be read: server-error (Server Error)',
   ],
   [
     'the base of the pull request it retargets cannot be put back',
@@ -472,7 +558,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 18 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 21 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

@@ -7,6 +7,7 @@ import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
 import type { RestPullRequest } from './rest-pull-request.js';
 import type { Repository } from './repository.js';
+import type { Stack, StackDetails } from './stack.js';
 import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
 
 export interface ProjectReference {
@@ -266,6 +267,22 @@ export interface GitHub {
     base: string,
     options?: CallOptions
   ): Promise<GitHubResult<RestPullRequest>>;
+  /** Newest first. GitHub can hold a pull request in more than one stack. */
+  readPullRequestStacks(
+    pullRequest: number,
+    options?: PagedOptions
+  ): Promise<GitHubResult<readonly Stack[]>>;
+  /** `pullRequests` are numbered from the bottom of the stack to its top. */
+  createStack(
+    pullRequests: readonly number[],
+    options?: CallOptions
+  ): Promise<GitHubResult<StackDetails>>;
+  /** `pullRequests` are numbered from the one that goes on top of the stack upward. */
+  addPullRequestsToStack(
+    stack: number,
+    pullRequests: readonly number[],
+    options?: CallOptions
+  ): Promise<GitHubResult<StackDetails>>;
   readProject(options?: CallOptions): Promise<GitHubResult<Project>>;
   listProjectItems(options?: ProjectItemListOptions): Promise<GitHubResult<ProjectItemList>>;
 }

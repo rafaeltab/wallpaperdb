@@ -62,5 +62,11 @@ export type {
 export type { Repository } from './repository.js';
 export type { RestLabel, RestUser } from './rest-objects.js';
 export type { RestPullRequest } from './rest-pull-request.js';
+export type {
+  Stack,
+  StackDetails,
+  StackPullRequest,
+  StackPullRequestDetails,
+} from './stack.js';
 export type { CheckRun, StatusCheckRollup, StatusContext } from './status-checks.js';
 export type { WorkflowJob, WorkflowRun, WorkflowStep } from './workflow-runs.js';

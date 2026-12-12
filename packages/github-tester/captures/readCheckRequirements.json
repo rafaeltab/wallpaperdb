@@ -29,10 +29,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4109",
-          "x-ratelimit-reset": "1797063291",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797066061",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "891"
+          "x-ratelimit-used": "10"
         },
         "body": {
           "data": {
@@ -256,10 +256,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4108",
+          "x-ratelimit-remaining": "3839",
           "x-ratelimit-reset": "1797063291",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "892"
+          "x-ratelimit-used": "1161"
         },
         "body": {
           "data": {

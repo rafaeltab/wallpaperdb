@@ -5,6 +5,7 @@ import { createActionsApi } from './rest-actions.js';
 import { restBlockedBy, restRepositoryUrl, restUser } from './rest-issues.js';
 import { notFoundAt, pageOf } from './rest-pages.js';
 import { createPullRequestApi } from './rest-pull-requests.js';
+import { createStackApi } from './rest-stacks.js';
 
 export interface RestAnswer {
   readonly status?: number;
@@ -261,11 +262,15 @@ export function createRestApi(simulation: GitHubSimulation): RestApi {
   }
 
   const pullRequests = createPullRequestApi(simulation, branchRepository);
+  const stacks = createStackApi(simulation);
 
   return {
     read(method, url, body) {
       const served =
-        comparison(method, url) ?? actions(method, url) ?? pullRequests(method, url, body);
+        comparison(method, url) ??
+        actions(method, url) ??
+        pullRequests(method, url, body) ??
+        stacks(method, url, body);
       if (served) return served;
       const [, owner, name, id, number] = blockedByPath.exec(url.pathname) ?? [];
       if (method !== 'GET' || number === undefined) return null;

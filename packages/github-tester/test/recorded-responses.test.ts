@@ -19,6 +19,7 @@ import {
   missingIssue,
 } from '../src/capture/operations.js';
 import {
+  type GitHubDsl,
   type GitHubTester,
   httpDriver,
   runThroughEveryDriver,
@@ -397,13 +398,28 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       labels: labels.map((label) => without(label, ['archived_by'])),
     };
   },
+  createStack: ([answer]) => answer,
+  readPullRequestStacks: ([answer]) => answer,
+  addPullRequestsToStack: ([, answer]) => answer,
 };
 
 /**
  * How many answers of a capture come before the call the capture is of, because that call asks
  * about something GitHub names anew each time and so has to be read first.
  */
-const preparingAnswers: Partial<Record<CapturedOperation, number>> = { readCheckRequirements: 1 };
+const preparingAnswers: Partial<Record<CapturedOperation, number>> = {
+  readCheckRequirements: 1,
+  addPullRequestsToStack: 1,
+};
+
+const stackTheCaptureCreates = (tester: GitHubDsl) =>
+  tester.createStack([capturedPullRequests.stackBottom, capturedPullRequests.stackSecond]);
+
+/** What the capture wrote before it made a call, which the call finds. */
+const writtenBefore: Partial<Record<CapturedOperation, (tester: GitHubDsl) => void>> = {
+  readPullRequestStacks: stackTheCaptureCreates,
+  addPullRequestsToStack: stackTheCaptureCreates,
+};
 
 async function stored(operation: CapturedOperation): Promise<Capture> {
   const capture = (await readCaptures()).find((candidate) => candidate.operation === operation);
@@ -505,6 +521,7 @@ it.each(operations)(
 
     const simulated = await runThroughEveryDriver(async (tester) => {
       resemble(tester, target.owner, scopes);
+      writtenBefore[operation]?.(tester);
       return capturedCalls[operation](tester.github);
     }, target);
 

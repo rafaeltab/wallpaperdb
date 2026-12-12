@@ -45,7 +45,7 @@ Use the repository root's [coding guidelines index](../../../../CODING_STANDARDS
 
 For defect-fixing diffs, include the defect verification section of $testing in the workflow sources supplied to both reviewers.
 
-**Tool-enforced boundary:** Read [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) for the mechanical categories owned by automated tooling (`make lint`, `make check-types`, `format:check`, and Biome formatting/assist), so reviews focus on semantic design, architectural modeling trade-offs, port-contract parity, domain invariants, and behavioral conformance.
+**Tool-enforced boundary:** Both axes skip the mechanical categories that automated checks own, as listed in the [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md).
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 

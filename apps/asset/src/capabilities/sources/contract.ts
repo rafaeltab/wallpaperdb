@@ -7,6 +7,9 @@ export class SourceFailure extends Data.TaggedError('SourceFailure')<{
   /** Set when the request's own deadline or the service's shutdown ended the work, rather
    * than a fault of its input. */
   readonly bound?: 'deadline' | 'shutdown';
+  /** Set when the same request would fail the same way again, such as bytes or facts the
+   * processor rejects; retrying cannot help. */
+  readonly persistent?: true;
 }> {}
 export interface SourceFacts {
   readonly model: string;

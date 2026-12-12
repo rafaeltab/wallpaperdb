@@ -57,6 +57,20 @@ type ProcessedFacts = Extract<z.infer<typeof workerOutcomeSchema>, { facts: unkn
 const maxStdoutBytes = (job: RenditionProcessingJob) =>
   4096 + 9 * (job.sourceFacts.animation?.frames ?? 1);
 const failure = (operation: string) => (cause: unknown) => new SourceFailure({ operation, cause });
+/** Worker exits: 1 decode or encode error, 2 bytes that differ from their facts, 3 a Source the
+ * worker cannot process. Each repeats on retry; signals, aborts and spawn errors may not. */
+const rejectingExits: ReadonlySet<unknown> = new Set([1, 2, 3]);
+const workerFailure = (cause: unknown) => {
+  const exit =
+    cause instanceof Error ? (cause.cause as { code?: unknown; aborted?: unknown }) : undefined;
+  return new SourceFailure({
+    operation: 'resize-rendition',
+    cause,
+    ...(exit && rejectingExits.has(exit.code) && exit.aborted === false
+      ? { persistent: true as const }
+      : {}),
+  });
+};
 
 interface Options {
   /** Complete per-request deadline spanning native slot wait, Source read and resize. */
@@ -190,7 +204,7 @@ export function renditionProcessorLayer(options: Options) {
               input: opened.bytes,
               maxStdoutBytes: maxStdoutBytes(job),
               parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
-              onError: failure('resize-rendition'),
+              onError: workerFailure,
               active: activeChildren,
             });
           })
@@ -221,6 +235,7 @@ export function renditionProcessorLayer(options: Options) {
                 return yield* new SourceFailure({
                   operation: 'unsupported-path',
                   cause: job.path,
+                  persistent: true,
                 });
               if (disposed) return yield* shuttingDown();
               const dir = yield* Effect.tryPromise({

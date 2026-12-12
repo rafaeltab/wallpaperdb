@@ -4,10 +4,12 @@ import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileMcpAuthorization } from '@wallpaperdb/factory-platform';
+import type { ProtocolDriver } from '@wallpaperdb/github-tester';
 import { runProtocol } from './protocol.js';
 import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
 import { persistentT3Reads } from './persistent-protocol.js';
+import { simulatedGitHub } from './simulated-github.js';
 
 interface TraceFiles {
   readFile(path: string, encoding: 'utf8'): Promise<string>;
@@ -32,6 +34,7 @@ export async function protocol(
     traceFiles?: TraceFiles;
     /** Issues the controlled WallpaperDB Project sync reports as ready, so they can be started. */
     manualIssues?: readonly number[];
+    github?: { driver?: ProtocolDriver; now?: number };
   } = {}
 ) {
   const traceFiles = options.traceFiles ?? { readFile };
@@ -58,9 +61,12 @@ export async function protocol(
   const configFile = join(directory, 'config.json');
   const authorizationFile = join(directory, 'mcp-authorization');
   await writeFile(authorizationFile, 'Bearer controlled-fixture', { mode: 0o600 });
+  await writeFile(join(directory, 'github-requests.jsonl'), '');
+  const github = await simulatedGitHub(options.github);
   const config = {
     directory,
     repository,
+    githubToken: github.http?.token,
     lost: true,
     ...(options.manualIssues ? { manualIssues: options.manualIssues } : {}),
     githubQuotaReset: Math.ceil(Date.now() / 1000) + 3600,
@@ -99,7 +105,7 @@ export async function protocol(
   const observations = await observedProtocol(directory, configFile);
   const persistent = options.persistentT3Reads
     ? await persistentT3Reads(directory, join(commands, 't3.mjs')).catch(async (error) => {
-        await observations.close();
+        await Promise.all([observations.close(), github.stop()]);
         await rm(directory, { recursive: true, force: true });
         throw error;
       })
@@ -132,6 +138,8 @@ export async function protocol(
       mcpEndpoint: 'http://controlled.invalid/mcp',
       mcpAuthorization: fileMcpAuthorization(authorizationFile),
     },
+    github,
+    githubEnvironment: github.http ? { FACTORY_GITHUB_API_URL: github.http.baseUrl } : {},
     mcpEnvironment: {
       FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
       FACTORY_T3_MCP_AUTHORIZATION_FILE: authorizationFile,
@@ -147,7 +155,7 @@ export async function protocol(
     observationConnections: observations.connections,
     cleanup: async () => {
       try {
-        await Promise.all([persistent?.close(), observations.close()]);
+        await Promise.all([persistent?.close(), observations.close(), github.stop()]);
       } finally {
         await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }

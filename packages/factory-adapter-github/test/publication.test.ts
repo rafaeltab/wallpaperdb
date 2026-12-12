@@ -292,6 +292,7 @@ async function publicationScenario() {
   const stop = new AbortController();
   const read = githubRequests({
     project: host.repository,
+    github: host.github.github,
     directory: `${host.directory}/state`,
     signal: stop.signal,
   });

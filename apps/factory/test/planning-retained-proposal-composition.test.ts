@@ -70,7 +70,7 @@ it(
       import { runProtocol } from ${JSON.stringify(pathToFileURL(original).href)};
       const args = process.argv.slice(2);
       const phaseFile = ${JSON.stringify(phaseFile)};
-      const sync = args.join(' ').includes('projectV2(number:7)') && !args.join(' ').includes('FactoryStartupProject');
+      const sync = args.join(' ').includes('projectV2(number:7)');
       if (sync && existsSync(phaseFile)) {
         const phase = Number(readFileSync(phaseFile, 'utf8'));
         const config = JSON.parse(readFileSync(process.env.FACTORY_FIXTURE, 'utf8'));
@@ -86,6 +86,7 @@ it(
       );
       running = await startFactory({
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_PROJECT: host.repository,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,

@@ -47,6 +47,7 @@ it(
     const configuration = {
       FACTORY_PROJECT: host.repository,
       ...host.mcpEnvironment,
+      ...host.githubEnvironment,
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
@@ -183,6 +184,7 @@ it(
     const running = await startFactory({
       FACTORY_PROJECT: host.repository,
       ...host.mcpEnvironment,
+      ...host.githubEnvironment,
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
@@ -285,6 +287,7 @@ it(
     const running = await startFactory({
       FACTORY_PROJECT: host.repository,
       ...host.mcpEnvironment,
+      ...host.githubEnvironment,
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
@@ -468,6 +471,7 @@ it(
       const running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -564,6 +568,7 @@ it(
     const running = await startFactory({
       FACTORY_PROJECT: host.repository,
       ...host.mcpEnvironment,
+      ...host.githubEnvironment,
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
@@ -671,6 +676,7 @@ it(
       running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -752,6 +758,7 @@ it.each(['accept', 'accept-committed', 'claim', 'claim-committed', 'finish'] as 
       running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -879,6 +886,7 @@ it.each([false, true])(
             FACTORY_FIXTURE: host.configFile,
             FACTORY_PROJECT: host.repository,
             ...host.mcpEnvironment,
+            ...host.githubEnvironment,
             FACTORY_T3_PROJECT_ID: 'project-id',
             FACTORY_BASE: host.base,
             FACTORY_T3_BINARY: host.binary,
@@ -1013,6 +1021,7 @@ it.each([
       ).toBe(true);
       service = await startFactory({
         ...f.host.mcpEnvironment,
+        ...f.host.githubEnvironment,
         FACTORY_PROJECT: f.host.repository,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: f.host.base,

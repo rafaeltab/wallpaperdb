@@ -15,6 +15,7 @@ it(
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     const configuration = {
       ...host.mcpEnvironment,
+      ...host.githubEnvironment,
       FACTORY_PROJECT: host.repository,
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,

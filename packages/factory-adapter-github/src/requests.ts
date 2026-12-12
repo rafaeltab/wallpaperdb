@@ -1,11 +1,16 @@
-import { z } from 'zod';
-import { cliRequest, requestFailure } from './cli-requests.js';
+import type { GitHub } from '@wallpaperdb/github-sdk';
+import { cliRequest } from './cli-requests.js';
 import { requestBudget, type RequestClock } from './request-budget.js';
-import type { Dispatch } from './request-dispatch.js';
-import { requestProcess, type RateResponse } from './request-process.js';
+import type { Dispatch, Refused } from './request-dispatch.js';
+import type { RateResponse } from './request-process.js';
 import { GitHubAdapterError } from './errors.js';
-
-export type { GitHubProbedResponse } from './cli-requests.js';
+import {
+  budgetResponses,
+  sdkRequest,
+  withLogin,
+  type SdkCall,
+  type SdkOperation,
+} from './sdk-requests.js';
 
 export interface MutationGuard {
   readonly read: readonly string[];
@@ -21,32 +26,12 @@ type Priority = 'work' | 'background';
 
 const skipped = Symbol('skipped');
 
-const repository = 'repos/rafaeltab/wallpaperdb';
-const startupRequests = {
-  repository: ['api', repository],
-  issues: ['api', `${repository}/issues?per_page=1`],
-  pulls: ['api', `${repository}/pulls?per_page=1`],
-  actions: ['api', `${repository}/actions/runs?per_page=1`],
-  project: [
-    'api',
-    'graphql',
-    '-f',
-    'query=query FactoryStartupProject { user(login: "rafaeltab") { projectV2(number: 7) { viewerCanUpdate items(first: 1) { totalCount } } } }',
-  ],
-} as const;
-export type StartupPermissionProbe = keyof typeof startupRequests;
-
-const quota = z.object({
-  limit: z.number().int().nonnegative().safe(),
-  remaining: z.number().int().nonnegative().safe(),
-  reset: z.number().int().nonnegative().safe(),
-});
-
 /** One owner for the factory process's GitHub traffic. Other clients remain outside this budget. */
 export function githubRequests(config: {
   project: string;
   directory: string;
   signal: AbortSignal;
+  github: GitHub | undefined;
   clock?: RequestClock;
 }) {
   const budget = requestBudget(config.directory, config.clock);
@@ -60,32 +45,28 @@ export function githubRequests(config: {
   const queue: Entry[] = [];
   const running = new Set<Promise<void>>();
   let backgroundActive = 0;
-  let bootstrap: Promise<void> | undefined;
+  let bootstrap: Promise<Refused | undefined> | undefined;
   let mutationActive = false;
   const discoverQuota = async () => {
     const reservation = budget.reserve([], 0);
-    const result = await requestProcess(config.project, ['api', 'rate_limit'], config.signal);
-    const parsed = z.object({ resources: z.record(quota) }).safeParse(result.value);
-    const responses: RateResponse[] = parsed.success
-      ? Object.entries(parsed.data.resources).map(([resource, value]) => ({
+    const result = await withLogin(
+      config.github,
+      (github, options) => github.readRateLimit(options),
+      config.signal
+    );
+    const listed: RateResponse[] = result.ok
+      ? Object.entries(result.value.resources).map(([resource, { limit, remaining, resetAt }]) => ({
           status: 200,
           resource,
-          ...value,
-          reset: value.reset * 1000,
+          limit,
+          remaining,
+          reset: Date.parse(resetAt),
         }))
       : [];
-    const costs = new Map(
-      [...responses, ...result.responses]
-        .filter((r) => r.resource)
-        .map((r) => [r.resource ?? 'core', 0])
-    );
-    budget.complete(
-      reservation,
-      [...result.responses, ...responses],
-      costs,
-      result.code === 0 && !result.failure
-    );
-    if (!parsed.success || result.code !== 0 || result.failure) throw requestFailure(result);
+    const responses = [...budgetResponses(result, false), ...listed];
+    const costs = new Map(responses.flatMap(({ resource }) => (resource ? [[resource, 0]] : [])));
+    budget.complete(reservation, responses, costs, result.ok);
+    return result.ok ? undefined : result;
   };
   const waitForQuotaDiscovery = (signal: AbortSignal) => {
     // The owner runs discovery, so cancelling a caller only ends its wait.
@@ -93,13 +74,13 @@ export function githubRequests(config: {
       bootstrap = undefined;
     });
     const pendingBootstrap = bootstrap;
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<Refused | undefined>((resolve, reject) => {
       const abort = () => reject(signal.reason);
       signal.addEventListener('abort', abort, { once: true });
       pendingBootstrap.then(
-        () => {
+        (refused) => {
           signal.removeEventListener('abort', abort);
-          resolve();
+          resolve(refused);
         },
         (error) => {
           signal.removeEventListener('abort', abort);
@@ -121,7 +102,8 @@ export function githubRequests(config: {
     const { resources, estimate, prepare } = dispatch.plan();
     await budget.wait(resources, signal, mutation);
     if (!budget.known(resources)) {
-      await waitForQuotaDiscovery(signal);
+      const refused = await waitForQuotaDiscovery(signal);
+      if (refused) return dispatch.withoutQuota(refused);
       if (!budget.known(resources))
         throw new GitHubAdapterError({ message: 'GitHub quota metadata is unavailable' });
       await budget.wait(resources, signal, mutation);
@@ -144,7 +126,10 @@ export function githubRequests(config: {
     const reservation = probe
       ? budget.reserve([], 0)
       : budget.reserve(resources, estimate, mutation);
-    const settlement = await send(signal, probe);
+    const settlement = await send(signal, probe).catch((error: unknown) => {
+      budget.complete(reservation, [], new Map(), false);
+      throw error;
+    });
     budget.complete(reservation, settlement.responses, settlement.charged, settlement.success);
     return settlement.deliver();
   };
@@ -217,7 +202,7 @@ export function githubRequests(config: {
   }
   const cli = (args: readonly string[]) => cliRequest(config.project, args);
   const read = async (args: readonly string[], signal?: AbortSignal, priority: Priority = 'work') =>
-    (await request(cli(args), signal, priority)).value;
+    request(cli(args), signal, priority);
   return Object.assign(read, {
     guardedMutation: async (args: readonly string[], signal: AbortSignal, guard: MutationGuard) => {
       const mutation = cli(args);
@@ -226,12 +211,20 @@ export function githubRequests(config: {
         throw new GitHubAdapterError({ message: 'Expected a mutation guarded by a read' });
       const outcome = await request(mutation, signal, 'work', false, {
         read: observation,
-        accepts: (observed) => guard.accepts(observed.value),
+        accepts: (observed) => guard.accepts(observed),
       });
       return outcome !== skipped;
     },
-    startupRead: (probe: StartupPermissionProbe, signal: AbortSignal) =>
-      request(cli(startupRequests[probe]), signal, 'work', true),
+    send: <Name extends SdkOperation, Value>(
+      name: Name,
+      call: SdkCall<Name, Value>,
+      options: { signal?: AbortSignal; priority?: Priority } = {}
+    ) => request(sdkRequest(config.github, name, call), options.signal, options.priority ?? 'work'),
+    startupRead: <Name extends SdkOperation, Value>(
+      name: Name,
+      call: SdkCall<Name, Value>,
+      signal: AbortSignal
+    ) => request(sdkRequest(config.github, name, call), signal, 'work', true),
     cycleReady: budget.cycleReady,
     waitForCycle: budget.waitForCycle,
     // Composition cancels the owner first, then joins process exit and durable accounting.

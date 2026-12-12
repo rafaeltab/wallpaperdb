@@ -65,6 +65,7 @@ const start = (environment: Record<string, string> = {}) =>
   startFactory({
     FACTORY_PROJECT: host.repository,
     ...host.mcpEnvironment,
+    ...host.githubEnvironment,
     ...environment,
     FACTORY_T3_PROJECT_ID: 'project-id',
     FACTORY_BASE: host.base,

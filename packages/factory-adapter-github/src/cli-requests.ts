@@ -1,13 +1,9 @@
 import { z } from 'zod';
 import type { Dispatch } from './request-dispatch.js';
 import { graphqlDiagnostic } from './request-diagnostics.js';
-import { requestProcess, type RateResponse } from './request-process.js';
+import { requestProcess } from './request-process.js';
+import { refusalError } from './sdk-requests.js';
 import { GitHubAdapterError } from './errors.js';
-
-export interface GitHubProbedResponse {
-  value: unknown;
-  oauthScopes?: RateResponse['oauthScopes'];
-}
 
 const rate = z.object({
   cost: z.number().int().nonnegative().safe(),
@@ -73,12 +69,12 @@ function prepareRequest(args: readonly string[], graphql: boolean) {
   return request;
 }
 
-export function cliRequest(
-  project: string,
-  args: readonly string[]
-): Dispatch<GitHubProbedResponse> {
+export function cliRequest(project: string, args: readonly string[]): Dispatch<unknown> {
   return {
     mutation: mutating(args),
+    withoutQuota(refused) {
+      throw refusalError(refused);
+    },
     plan() {
       const { graphql, names, baseEstimate } = describeRequest(args);
       const estimate = args.includes('--paginate') ? 1000 : baseEstimate;
@@ -87,12 +83,12 @@ export function cliRequest(
         estimate,
         prepare() {
           const request = prepareRequest(args, graphql);
-          return async (signal, probe) => {
+          return async (signal) => {
             const result = await requestProcess(project, request, signal);
-            const { value, accounting, charged, success, secondary, graphErrors } =
-              accountRequestResult(result, names, estimate, probe);
+            const { value, responses, charged, success, secondary, graphErrors } =
+              accountRequestResult(result, names, estimate);
             return {
-              responses: accounting,
+              responses,
               charged,
               success,
               deliver() {
@@ -101,7 +97,7 @@ export function cliRequest(
                     { ...result, limited: result.limited || secondary },
                     graphErrors
                   );
-                return { value, oauthScopes: result.responses.at(-1)?.oauthScopes };
+                return value;
               },
             };
           };
@@ -174,30 +170,13 @@ function rateLimitedResponses(result: RequestProcessResult, secondary: boolean) 
     : result.responses;
 }
 
-function accountingResponses(
-  result: RequestProcessResult,
-  responses: readonly RateResponse[],
-  secondary: boolean,
-  probe: boolean
-) {
-  // A confirmed authorization failure must not throttle independent reads.
-  if (!probe || !result.diagnostics.includes('permissions') || result.limited || secondary)
-    return responses;
-  return responses.map((response) =>
-    response.status === 403 && response.remaining !== 0 && !response.retryAfter
-      ? { ...response, status: 200 }
-      : response
-  );
-}
-
 function accountRequestResult(
   result: RequestProcessResult,
   names: readonly string[],
-  estimate: number,
-  probe: boolean
+  estimate: number
 ) {
   const quota = stripRequestQuota(result.value);
-  const costs = requestCharges(result, names, estimate, quota);
+  const charged = requestCharges(result, names, estimate, quota);
   const graphErrors = requestGraphErrors(quota.value);
   const secondary = graphErrors.some(
     (error) =>
@@ -206,14 +185,10 @@ function accountRequestResult(
   );
   const responses = rateLimitedResponses(result, secondary);
   const success = result.code === 0 && !result.failure && !quota.malformed && !graphErrors.length;
-  const accounting = accountingResponses(result, responses, secondary, probe);
-  const charged = probe
-    ? new Map(accounting.flatMap(({ resource }) => (resource ? [[resource, 0]] : [])))
-    : costs;
-  return { value: quota.value, accounting, charged, success, secondary, graphErrors };
+  return { value: quota.value, responses, charged, success, secondary, graphErrors };
 }
 
-export function requestFailure(
+function requestFailure(
   result: RequestProcessResult,
   errors: readonly { type?: string; message?: string }[] = []
 ) {

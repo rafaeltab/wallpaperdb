@@ -1,6 +1,7 @@
 import {
   initialRenditionLimits,
   qualifiedResizeDepthBits,
+  renditionSelectors,
   type RenditionLimits,
   type SourceFacts,
 } from '../sources/index.js';
@@ -63,8 +64,8 @@ function compareRows(a: Row, b: Row) {
   return 0;
 }
 
-/** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for proportional resizing
- * under the declared limits; incomplete, pending or animated Sources remain original-only. */
+/** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for proportional and explicit-fit
+ * resizing under the declared limits; incomplete, pending or animated Sources remain original-only. */
 export function capabilitySnapshot(
   asset: InspectedAsset,
   limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels'> = initialRenditionLimits
@@ -102,7 +103,7 @@ export function capabilitySnapshot(
             maxWidth: limits.maxWidth,
             maxHeight: limits.maxHeight,
             maxPixels: limits.maxPixels,
-            fits: [],
+            fits: [...renditionSelectors.fit],
           },
         ]
       : [],

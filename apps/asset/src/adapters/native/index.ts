@@ -23,3 +23,10 @@ export {
   stripPngMetadataTransform,
   type EncodingSignals,
 } from './encoding.js';
+export {
+  centeredPadding,
+  convertSrgbPadding,
+  pad16BitCanvas,
+  wrapTiff16,
+  type Padding16,
+} from './padding.js';

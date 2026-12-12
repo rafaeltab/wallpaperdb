@@ -6,9 +6,14 @@ import { finished } from 'node:stream/promises';
 import sharp, { type Metadata } from 'sharp';
 import { z } from 'zod';
 import {
+  centeredPadding,
+  convertSrgbPadding,
+  pad16BitCanvas,
+  type Padding16,
   readEncodingSignalsFile,
   readPngCicpFile,
   stripPngMetadataTransform,
+  wrapTiff16,
 } from '../native/index.js';
 import { inspectSharpFacts } from '../native/sharp-facts.js';
 
@@ -17,6 +22,11 @@ const input = z
     format: z.enum(['jpg', 'png', 'webp']),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
+    framing: z.enum(['proportional', 'contain', 'cover', 'fill']),
+    contentWidth: z.number().int().positive(),
+    contentHeight: z.number().int().positive(),
+    padding: z.union([z.literal('transparent'), z.string().regex(/^#[0-9a-f]{6}$/)]).optional(),
+    gamut: z.enum(['srgb', 'p3', 'rec2020']),
     depthBits: z.union([z.literal(8), z.literal(16)]),
     sourceByteLength: z.number().int().positive(),
     sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -55,24 +65,119 @@ async function streamSourceToFile(): Promise<boolean> {
   }
 }
 
-function buildResizePipeline(space: string | undefined) {
-  let transformer = sharp(input.inputPath, {
-    sequentialRead: true,
-    failOn: 'warning',
-    limitInputPixels: input.sourcePixels,
-  })
-    .rotate()
-    .resize(input.width, input.height, { fit: 'fill' })
-    .keepIccProfile();
-  if (input.format === 'png' && input.depthBits === 16)
-    transformer = transformer.toColourspace(space === 'grey16' ? 'grey16' : 'rgb16');
+function encodeFormat(transformer: sharp.Sharp) {
   if (input.format === 'jpg') return transformer.jpeg({ quality: 90, progressive: true });
   if (input.format === 'png') return transformer.png({ compressionLevel: 6 });
   return transformer.webp({ quality: 90 });
 }
 
-async function encodeBounded(space: string | undefined, preserveCicp: Buffer | undefined) {
-  const transformer = buildResizePipeline(space);
+function sourceBase() {
+  return sharp(input.inputPath, {
+    sequentialRead: true,
+    failOn: 'warning',
+    limitInputPixels: input.sourcePixels,
+  }).rotate();
+}
+
+function displayedSize(sourceMeta: Metadata) {
+  const w = Number(sourceMeta.width);
+  const h = Number(sourceMeta.height);
+  return Number(sourceMeta.orientation) >= 5 ? { width: h, height: w } : { width: w, height: h };
+}
+
+function resizedContent(sourceMeta: Metadata) {
+  const displayed = displayedSize(sourceMeta);
+  const base = sourceBase();
+  return input.contentWidth === displayed.width && input.contentHeight === displayed.height
+    ? base
+    : base.resize(input.contentWidth, input.contentHeight, { fit: 'fill' });
+}
+
+type Padding = NonNullable<typeof input.padding>;
+
+function padding16(padding: Padding, grey: boolean): Padding16 {
+  if (padding === 'transparent') return { color: grey ? [0] : [0, 0, 0], alpha: 0 };
+  const [r, g, b] = convertSrgbPadding(padding, input.gamut, 65535);
+  return { color: grey ? [r] : [r, g, b], alpha: 65535 };
+}
+
+function neutralPadding(padding: Padding) {
+  if (padding === 'transparent') return true;
+  const [r, g, b] = convertSrgbPadding(padding, input.gamut, 65535);
+  return r === g && g === b;
+}
+
+async function buildContain16Pipeline(sourceMeta: Metadata, padding: Padding) {
+  const grey = String(sourceMeta.space) === 'grey16' && neutralPadding(padding);
+  const space = grey ? 'grey16' : 'rgb16';
+  const raw = await resizedContent(sourceMeta)
+    .toColourspace(space)
+    .raw({ depth: 'ushort' })
+    .toBuffer({ resolveWithObject: true });
+  const padded = pad16BitCanvas({
+    src: new Uint16Array(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength / 2),
+    srcChannels: raw.info.channels,
+    contentWidth: input.contentWidth,
+    contentHeight: input.contentHeight,
+    width: input.width,
+    height: input.height,
+    padding: padding16(padding, grey),
+  });
+  const tiff = wrapTiff16(
+    input.width,
+    input.height,
+    padded.channels,
+    padded.pixels,
+    sourceMeta.icc
+  );
+  return sharp(tiff, { failOn: 'warning', limitInputPixels: input.width * input.height })
+    .keepIccProfile()
+    .toColourspace(space)
+    .png({ compressionLevel: 6 });
+}
+
+async function buildContain8Pipeline(sourceMeta: Metadata, padding: Padding) {
+  const pad = centeredPadding(input.width, input.height, input.contentWidth, input.contentHeight);
+  const transparent = padding === 'transparent';
+  const [r, g, b] = transparent ? [0, 0, 0] : convertSrgbPadding(padding, input.gamut, 255);
+  const background = { r, g, b, alpha: transparent ? 0 : 1 };
+  const chromaticOnGray = sourceMeta.space === 'b-w' && (r !== g || g !== b);
+  let base = resizedContent(sourceMeta);
+  if (chromaticOnGray) {
+    const promoted = await base
+      .toColourspace('srgb')
+      .keepIccProfile()
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    base = sharp(promoted, { failOn: 'warning', limitInputPixels: input.width * input.height });
+  }
+  if (transparent) base = base.ensureAlpha(1);
+  return encodeFormat(base.extend({ ...pad, background }).keepIccProfile());
+}
+
+async function buildResizePipeline(sourceMeta: Metadata) {
+  if (input.framing === 'contain') {
+    if (input.padding === undefined) throw new Error('Contain framing requires padding');
+    return input.format === 'png' && input.depthBits === 16
+      ? buildContain16Pipeline(sourceMeta, input.padding)
+      : buildContain8Pipeline(sourceMeta, input.padding);
+  }
+  let transformer = sourceBase()
+    .resize(
+      input.width,
+      input.height,
+      input.framing === 'cover' ? { fit: 'cover', position: 'centre' } : { fit: 'fill' }
+    )
+    .keepIccProfile();
+  if (input.format === 'png' && input.depthBits === 16)
+    transformer = transformer.toColourspace(
+      String(sourceMeta.space) === 'grey16' ? 'grey16' : 'rgb16'
+    );
+  return encodeFormat(transformer);
+}
+
+async function encodeBounded(sourceMeta: Metadata, preserveCicp: Buffer | undefined) {
+  const transformer = await buildResizePipeline(sourceMeta);
   const source =
     input.format === 'png'
       ? transformer.pipe(stripPngMetadataTransform(preserveCicp))
@@ -152,7 +257,7 @@ try {
     input.format === 'png'
       ? await readPngCicpFile(input.inputPath, input.sourceByteLength)
       : undefined;
-  const encoded = await encodeBounded(sourceMeta.space, preserveCicp);
+  const encoded = await encodeBounded(sourceMeta, preserveCicp);
   await unlink(input.inputPath).catch(() => undefined);
   if (encoded.limitExceeded) {
     await unlink(input.outputPath).catch(() => undefined);

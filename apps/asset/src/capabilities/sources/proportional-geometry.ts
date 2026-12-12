@@ -2,6 +2,7 @@ import type {
   RenditionAlpha,
   RenditionFormat,
   RenditionRequest,
+  ResolvedRenditionGeometry,
   SourceDepth,
   SourceFacts,
   SupplementaryFacts,
@@ -98,57 +99,144 @@ function proportionalInside(sourceW: number, sourceH: number, reqW: number, reqH
   return width >= 1 && height >= 1 ? { width, height } : undefined;
 }
 
-function resolveSingleAxis(
-  fixed: number,
-  fixedSource: number,
-  otherSource: number,
-  fit: RenditionRequest['fit'],
-  fixedIsWidth: boolean
-) {
-  if (fixed > fixedSource) return undefined;
-  if (fixed === fixedSource)
-    return {
-      width: fixedIsWidth ? fixedSource : otherSource,
-      height: fixedIsWidth ? otherSource : fixedSource,
-      exact: true,
-    };
-  if (fit !== undefined) return undefined;
-  const derived = roundHalfUp(BigInt(fixed) * BigInt(otherSource), BigInt(fixedSource));
-  if (derived < 1 || derived > otherSource) return undefined;
+function exactGeometry(
+  width: number,
+  height: number,
+  fullFrameProportional: boolean
+): ResolvedRenditionGeometry {
   return {
-    width: fixedIsWidth ? fixed : derived,
-    height: fixedIsWidth ? derived : fixed,
-    exact: false,
+    width,
+    height,
+    exact: true,
+    fullFrameProportional,
+    framing: 'exact',
+    contentWidth: width,
+    contentHeight: height,
   };
 }
 
-function resolveConcretePair(
+function proportionalGeometry(
+  width: number,
+  height: number,
+  fullFrameProportional: boolean
+): ResolvedRenditionGeometry {
+  return {
+    width,
+    height,
+    exact: false,
+    fullFrameProportional,
+    framing: 'proportional',
+    contentWidth: width,
+    contentHeight: height,
+  };
+}
+
+function withinOnePixel(
+  reqW: number,
+  reqH: number,
+  inside: { readonly width: number; readonly height: number }
+) {
+  return Math.abs(reqW - inside.width) <= 1 && Math.abs(reqH - inside.height) <= 1;
+}
+
+function resolveSingleAxisGeometry(
+  fixed: number,
+  fixedSource: number,
+  otherSource: number,
+  fixedIsWidth: boolean
+): ResolvedRenditionGeometry | undefined {
+  if (fixed > fixedSource) return undefined;
+  if (fixed === fixedSource)
+    return exactGeometry(
+      fixedIsWidth ? fixedSource : otherSource,
+      fixedIsWidth ? otherSource : fixedSource,
+      true
+    );
+  const derived = roundHalfUp(BigInt(fixed) * BigInt(otherSource), BigInt(fixedSource));
+  if (derived < 1 || derived > otherSource) return undefined;
+  return proportionalGeometry(fixedIsWidth ? fixed : derived, fixedIsWidth ? derived : fixed, true);
+}
+
+function resolveInsideFit(
+  source: SourceFacts,
+  inside: { readonly width: number; readonly height: number } | undefined
+): ResolvedRenditionGeometry | undefined {
+  if (!inside || inside.width > source.width || inside.height > source.height) return undefined;
+  if (inside.width === source.width && inside.height === source.height)
+    return exactGeometry(source.width, source.height, false);
+  return proportionalGeometry(inside.width, inside.height, false);
+}
+
+function resolveCanvasFit(
+  reqW: number,
+  reqH: number,
+  fit: 'contain' | 'cover' | 'fill',
+  inside: { readonly width: number; readonly height: number } | undefined
+): ResolvedRenditionGeometry | undefined {
+  if (fit === 'contain') {
+    if (!inside) return undefined;
+    return {
+      width: reqW,
+      height: reqH,
+      exact: false,
+      fullFrameProportional: false,
+      framing: 'contain',
+      contentWidth: inside.width,
+      contentHeight: inside.height,
+    };
+  }
+  return {
+    width: reqW,
+    height: reqH,
+    exact: false,
+    fullFrameProportional: false,
+    framing: fit,
+    contentWidth: reqW,
+    contentHeight: reqH,
+  };
+}
+
+function resolveConcretePairGeometry(
   reqW: number,
   reqH: number,
   source: SourceFacts,
   fit: RenditionRequest['fit']
-) {
-  if (reqW === source.width && reqH === source.height)
-    return { width: reqW, height: reqH, exact: true };
-  if (fit !== undefined || reqW > source.width || reqH > source.height) return undefined;
+): ResolvedRenditionGeometry | undefined {
+  if (reqW === source.width && reqH === source.height) return exactGeometry(reqW, reqH, true);
   const inside = proportionalInside(source.width, source.height, reqW, reqH);
-  if (!inside) return undefined;
-  if (Math.abs(reqW - inside.width) > 1 || Math.abs(reqH - inside.height) > 1) return undefined;
-  return { width: reqW, height: reqH, exact: false };
+  const fitsSource = reqW <= source.width && reqH <= source.height;
+  if (fitsSource && inside && withinOnePixel(reqW, reqH, inside))
+    return proportionalGeometry(reqW, reqH, true);
+  if (fit === 'inside') return resolveInsideFit(source, inside);
+  if (!fit || !fitsSource) return undefined;
+  return resolveCanvasFit(reqW, reqH, fit, inside);
 }
 
-export function resolveProportionalTarget(
+export function resolveRenditionGeometry(
   request: RenditionRequest,
   source: SourceFacts,
   reference: SourceFacts
-) {
+): ResolvedRenditionGeometry | undefined {
   const width = request.width === 'preserve' ? reference.width : request.width;
   const height = request.height === 'preserve' ? reference.height : request.height;
   if (width === 'inherit' && height === 'inherit')
-    return { width: source.width, height: source.height, exact: true };
+    return exactGeometry(source.width, source.height, true);
   if (typeof width === 'number' && height === 'inherit')
-    return resolveSingleAxis(width, source.width, source.height, request.fit, true);
+    return resolveSingleAxisGeometry(width, source.width, source.height, true);
   if (width === 'inherit' && typeof height === 'number')
-    return resolveSingleAxis(height, source.height, source.width, request.fit, false);
-  return resolveConcretePair(width as number, height as number, source, request.fit);
+    return resolveSingleAxisGeometry(height, source.height, source.width, false);
+  return resolveConcretePairGeometry(width as number, height as number, source, request.fit);
+}
+
+/** Ahead-of-time materialization only admits full-frame matching-ratio targets (including the
+ * allowed one-pixel correction); explicit fit modes cannot rescue a different-ratio target. */
+export function resolveMaterializationGeometry(
+  request: RenditionRequest,
+  source: SourceFacts,
+  reference: SourceFacts
+): { readonly width: number; readonly height: number; readonly exact: boolean } | undefined {
+  const geometry = resolveRenditionGeometry(request, source, reference);
+  return geometry?.fullFrameProportional
+    ? { width: geometry.width, height: geometry.height, exact: geometry.exact }
+    : undefined;
 }

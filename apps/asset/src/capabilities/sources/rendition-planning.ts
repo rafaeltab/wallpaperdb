@@ -6,12 +6,14 @@ import type {
   Rendition,
   RenditionAlpha,
   RenditionFormat,
+  RenditionFraming,
   RenditionGamut,
   RenditionMotion,
   RenditionQualification,
   RenditionRange,
   RenditionRead,
   RenditionRequest,
+  ResolvedRenditionGeometry,
   SourceDepth,
   SourceFacts,
   SourceInspection,
@@ -34,7 +36,7 @@ import {
   mimeTypeByFormat,
   nonGainMapFormats,
   requestedFormat,
-  resolveProportionalTarget,
+  resolveRenditionGeometry,
   sameDepth,
   withinLimits,
   type Format,
@@ -166,6 +168,10 @@ export interface ProcessingPlan {
   readonly mimeType: string;
   readonly width: number;
   readonly height: number;
+  readonly framing: RenditionFraming;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+  readonly padding?: RenditionRequest['padding'];
   readonly motion: RenditionMotion;
   readonly range: RenditionRange;
   readonly gamut: RenditionGamut;
@@ -360,10 +366,15 @@ function resolveTargetColor(
   return gamut && depth && transparency ? { gamut, depth, transparency } : undefined;
 }
 
-function optionalFraming(request: RenditionRequest) {
+function resolvedFraming(request: RenditionRequest, geometry: ResolvedRenditionGeometry) {
+  const framing: RenditionFraming =
+    geometry.framing === 'exact' ? 'proportional' : geometry.framing;
   return {
     ...(request.fit !== undefined ? { fit: request.fit } : {}),
     ...(request.padding !== undefined ? { padding: request.padding } : {}),
+    framing,
+    contentWidth: geometry.contentWidth,
+    contentHeight: geometry.contentHeight,
   };
 }
 
@@ -372,7 +383,7 @@ function resolveTransformationTarget(
   src: CompleteSourceFacts,
   reference: AcceptedSource,
   refSup: SupplementaryFacts | null,
-  geometry: { readonly width: number; readonly height: number; readonly exact: boolean }
+  geometry: ResolvedRenditionGeometry
 ): QualifiedRenditionTarget | undefined {
   const format = resolveTargetFormat(request, src, reference);
   if (!format) return undefined;
@@ -391,7 +402,7 @@ function resolveTransformationTarget(
     motion,
     range,
     ...color,
-    ...optionalFraming(request),
+    ...resolvedFraming(request, geometry),
   };
 }
 
@@ -407,9 +418,17 @@ function pathCoreMatches(path: QualifiedRenditionPath, target: QualifiedRenditio
 
 function pathAlphaMatches(path: QualifiedRenditionPath, target: QualifiedRenditionTarget) {
   if (!formatSupportsAlpha(path.format, path.alpha)) return false;
-  if (target.transparency.kind === 'preserve-alpha')
-    return alphaPreserved(path.alpha, target.transparency.alpha);
-  if (target.transparency.kind === 'background') return path.alpha === 'opaque';
+  const transparentPadding = target.framing === 'contain' && target.padding === 'transparent';
+  if (transparentPadding && path.alpha === 'opaque') return false;
+  if (target.transparency.kind === 'preserve-alpha') {
+    const required =
+      transparentPadding && target.transparency.alpha === 'opaque'
+        ? 'binary'
+        : target.transparency.alpha;
+    return alphaPreserved(path.alpha, required);
+  }
+  if (target.transparency.kind === 'background')
+    return transparentPadding ? path.alpha === 'binary' : path.alpha === 'opaque';
   return true;
 }
 
@@ -487,6 +506,12 @@ function toProcessingPlan(
     mimeType: qualified.mimeType,
     width: target.width,
     height: target.height,
+    framing: target.framing,
+    contentWidth: target.contentWidth,
+    contentHeight: target.contentHeight,
+    ...(target.framing === 'contain' && target.padding !== undefined
+      ? { padding: target.padding }
+      : {}),
     motion: qualified.motion,
     range: qualified.range,
     gamut: qualified.gamut,
@@ -507,7 +532,7 @@ function qualifyVerifiedSource(
 
 function buildProcessCandidate(
   source: AcceptedSource,
-  geometry: { readonly width: number; readonly height: number; readonly exact: boolean },
+  geometry: ResolvedRenditionGeometry,
   ctx: PlanningContext
 ): RankedCandidate | undefined {
   if (!withinLimits(geometry.width, geometry.height, ctx.limits)) return undefined;
@@ -542,7 +567,7 @@ function evaluateCandidate(
 ): RankedCandidate | undefined {
   const format = formatByMimeType[source.facts.mimeType];
   if (!format) return undefined;
-  const geometry = resolveProportionalTarget(ctx.request, source.facts, ctx.reference.facts);
+  const geometry = resolveRenditionGeometry(ctx.request, source.facts, ctx.reference.facts);
   if (!geometry) return undefined;
   if (
     geometry.exact &&
@@ -665,7 +690,7 @@ function potentiallySatisfiesWhenInspected(
 ): PotentialMatch | undefined {
   const format = formatByMimeType[source.facts.mimeType];
   if (!format) return undefined;
-  const target = resolveProportionalTarget(ctx.request, source.facts, ctx.reference.facts);
+  const target = resolveRenditionGeometry(ctx.request, source.facts, ctx.reference.facts);
   if (!target) return undefined;
   const targetFormat = requestedFormat(ctx.request, format, ctx.reference.facts);
   const exact = target.exact && potentiallyMatchesExact(ctx.request, source, ctx.reference, format);

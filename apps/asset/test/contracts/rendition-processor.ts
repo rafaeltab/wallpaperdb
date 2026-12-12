@@ -33,6 +33,9 @@ export function renditionProcessorContract(
           target: {
             width: targetWidth,
             height: targetHeight,
+            framing: 'proportional',
+            contentWidth: targetWidth,
+            contentHeight: targetHeight,
             exactGeometry: false,
             format: 'jpg',
             mimeType: 'image/jpeg',
@@ -64,6 +67,9 @@ export function renditionProcessorContract(
           mimeType: qualified.mimeType,
           width: targetWidth,
           height: targetHeight,
+          framing: 'proportional',
+          contentWidth: targetWidth,
+          contentHeight: targetHeight,
           motion: qualified.motion,
           range: qualified.range,
           gamut: qualified.gamut,
@@ -105,6 +111,9 @@ export function renditionProcessorContract(
             target: {
               width: targetWidth,
               height: targetHeight,
+              framing: 'proportional',
+              contentWidth: targetWidth,
+              contentHeight: targetHeight,
               exactGeometry: false,
               format: 'webp',
               mimeType: 'image/webp',
@@ -127,6 +136,9 @@ export function renditionProcessorContract(
             mimeType: 'image/webp',
             width: targetWidth,
             height: targetHeight,
+            framing: 'proportional',
+            contentWidth: targetWidth,
+            contentHeight: targetHeight,
             motion: 'static' as const,
             range: 'sdr' as const,
             gamut: 'srgb' as const,
@@ -144,6 +156,9 @@ export function renditionProcessorContract(
             mimeType: 'image/jpeg',
             width: targetWidth,
             height: targetHeight,
+            framing: 'proportional',
+            contentWidth: targetWidth,
+            contentHeight: targetHeight,
             motion: 'static' as const,
             range: 'sdr' as const,
             gamut: 'srgb' as const,
@@ -182,7 +197,12 @@ export function renditionProcessorContract(
             source: env.sampleSource,
             request: baseRequest,
             reference: env.sampleSource,
-            target: { width: targetWidth, height: targetHeight, exact: false },
+            target: {
+              width: targetWidth,
+              height: targetHeight,
+              exact: false,
+              framing: 'proportional',
+            },
             sourceSup: null,
             refSup: null,
           })
@@ -192,7 +212,12 @@ export function renditionProcessorContract(
             source: env.sampleSource,
             request: { ...baseRequest, format: 'webp' },
             reference: env.sampleSource,
-            target: { width: targetWidth, height: targetHeight, exact: false },
+            target: {
+              width: targetWidth,
+              height: targetHeight,
+              exact: false,
+              framing: 'proportional',
+            },
             sourceSup: null,
             refSup: null,
           })
@@ -202,11 +227,291 @@ export function renditionProcessorContract(
             source: env.sampleSource,
             request: { ...baseRequest, range: 'hdr' },
             reference: env.sampleSource,
-            target: { width: targetWidth, height: targetHeight, exact: false },
+            target: {
+              width: targetWidth,
+              height: targetHeight,
+              exact: false,
+              framing: 'proportional',
+            },
             sourceSup: null,
             refSup: null,
           })
         ).toBe(false);
+      } finally {
+        await env.close();
+      }
+    });
+
+    const framingTarget = (env: RenditionProcessorContractParticipant) => {
+      const w = Math.max(2, Math.floor(env.sampleSource.facts.width / 2));
+      const h = Math.max(2, Math.floor(env.sampleSource.facts.height / 2));
+      const paddedH = Math.min(env.sampleSource.facts.height, h + 20);
+      const target = {
+        width: w,
+        height: paddedH,
+        exactGeometry: false,
+        format: 'jpg' as const,
+        mimeType: 'image/jpeg',
+        motion: 'static' as const,
+        range: 'sdr' as const,
+        gamut: 'srgb' as const,
+        depth: { kind: 'exact' as const, depth: { kind: 'single' as const, bits: 8 } },
+        transparency: { kind: 'preserve-alpha' as const, alpha: 'opaque' as const },
+      };
+      return { w, h, paddedH, target };
+    };
+
+    it('qualifies and processes contain, cover and fill jobs', async () => {
+      const env = await setup();
+      try {
+        const { w, h, paddedH, target } = framingTarget(env);
+
+        const containQualified = env.port.qualification.qualify({
+          source: env.sampleSource,
+          supplementary: env.sampleSupplementary,
+          target: {
+            ...target,
+            fit: 'contain',
+            padding: '#000000',
+            framing: 'contain',
+            contentWidth: w,
+            contentHeight: h,
+          },
+        });
+        expect(containQualified).toMatchObject({
+          path: 'sdr-resize',
+          format: 'jpg',
+          alpha: 'opaque',
+        });
+        if (!containQualified) throw new Error('Expected contain path');
+
+        for (const framingJob of [
+          {
+            framing: 'contain' as const,
+            width: w,
+            height: paddedH,
+            contentWidth: w,
+            contentHeight: h,
+            padding: '#000000' as const,
+          },
+          {
+            framing: 'cover' as const,
+            width: w,
+            height: paddedH,
+            contentWidth: w,
+            contentHeight: paddedH,
+          },
+          {
+            framing: 'fill' as const,
+            width: w,
+            height: paddedH,
+            contentWidth: w,
+            contentHeight: paddedH,
+          },
+        ]) {
+          const res = await Effect.runPromise(
+            env.port.process({
+              assetId: 'asset_contract',
+              sourceId: env.sampleSource.sourceId,
+              sourceFacts: env.sampleSource.facts,
+              path: containQualified.path,
+              format: containQualified.format,
+              mimeType: containQualified.mimeType,
+              motion: containQualified.motion,
+              range: containQualified.range,
+              gamut: containQualified.gamut,
+              depth: containQualified.depth,
+              alpha: containQualified.alpha,
+              maxOutputBytes: 64 * 1024 * 1024,
+              readExpiresAt: Date.now() + 60000,
+              ...framingJob,
+            })
+          );
+          expect(res.kind).toBe('processed');
+          if (res.kind !== 'processed') throw new Error('Expected processed');
+          expect(res.facts).toMatchObject({
+            width: w,
+            height: paddedH,
+            format: 'jpg',
+            orientation: 1,
+          });
+          await Effect.runPromise(res.close());
+        }
+      } finally {
+        await env.close();
+      }
+    });
+
+    it.each([
+      ['#ff8800', false],
+      ['#000000', true],
+      ['#ffffff', true],
+    ] as const)(
+      'agrees between qualify and mayQualify on %s contain padding for a Rec. 2020 output (qualifies=%s)',
+      async (padding, qualifies) => {
+        const env = await setup();
+        try {
+          const { w, h, paddedH, target } = framingTarget(env);
+          const qualified = env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: { ...env.sampleSupplementary, gamut: 'rec2020' },
+            target: {
+              ...target,
+              gamut: 'rec2020',
+              fit: 'contain',
+              padding,
+              framing: 'contain',
+              contentWidth: w,
+              contentHeight: h,
+            },
+          });
+          expect(qualified !== undefined).toBe(qualifies);
+          expect(
+            env.port.qualification.mayQualify({
+              source: env.sampleSource,
+              request: {
+                width: w,
+                height: paddedH,
+                format: 'inherit',
+                fit: 'contain',
+                padding,
+                motion: 'inherit',
+                range: 'sdr',
+                gamut: 'rec2020',
+                depth: 'auto',
+                transparency: 'inherit',
+              },
+              reference: env.sampleSource,
+              target: { width: w, height: paddedH, exact: false, framing: 'contain' },
+              sourceSup: null,
+              refSup: null,
+            })
+          ).toBe(qualifies);
+        } finally {
+          await env.close();
+        }
+      }
+    );
+
+    it('qualifies unused colored contain padding for a Rec. 2020 output in qualify and mayQualify', async () => {
+      const env = await setup();
+      try {
+        const w = Math.max(1, Math.floor(env.sampleSource.facts.width / 2));
+        const h = Math.max(1, Math.floor(env.sampleSource.facts.height / 2));
+        expect(
+          env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: { ...env.sampleSupplementary, gamut: 'rec2020' },
+            target: {
+              width: w,
+              height: h,
+              exactGeometry: false,
+              format: 'jpg',
+              mimeType: 'image/jpeg',
+              motion: 'static',
+              range: 'sdr',
+              gamut: 'rec2020',
+              depth: { kind: 'exact', depth: { kind: 'single', bits: 8 } },
+              transparency: { kind: 'preserve-alpha', alpha: 'opaque' },
+              fit: 'contain',
+              padding: '#ff8800',
+              framing: 'proportional',
+              contentWidth: w,
+              contentHeight: h,
+            },
+          })
+        ).toMatchObject({ path: 'sdr-resize', gamut: 'rec2020' });
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: {
+              width: w,
+              height: h,
+              format: 'inherit',
+              fit: 'contain',
+              padding: '#ff8800',
+              motion: 'inherit',
+              range: 'sdr',
+              gamut: 'rec2020',
+              depth: 'auto',
+              transparency: 'inherit',
+            },
+            reference: env.sampleSource,
+            target: { width: w, height: h, exact: false, framing: 'proportional' },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(true);
+      } finally {
+        await env.close();
+      }
+    });
+
+    it('declines transparent contain padding for JPEG in qualification, mayQualify and process', async () => {
+      const env = await setup();
+      try {
+        const { w, h, paddedH, target } = framingTarget(env);
+        expect(
+          env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: env.sampleSupplementary,
+            target: {
+              ...target,
+              fit: 'contain',
+              padding: 'transparent',
+              framing: 'contain',
+              contentWidth: w,
+              contentHeight: h,
+            },
+          })
+        ).toBeUndefined();
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: {
+              width: w,
+              height: paddedH,
+              format: 'inherit',
+              fit: 'contain',
+              padding: 'transparent',
+              motion: 'inherit',
+              range: 'sdr',
+              gamut: 'inherit',
+              depth: 'auto',
+              transparency: 'coerce',
+            },
+            reference: env.sampleSource,
+            target: { width: w, height: paddedH, exact: false, framing: 'contain' },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(false);
+        const err = await Effect.runPromise(
+          env.port
+            .process({
+              assetId: 'asset_contract',
+              sourceId: env.sampleSource.sourceId,
+              sourceFacts: env.sampleSource.facts,
+              path: 'sdr-resize',
+              format: 'jpg',
+              mimeType: 'image/jpeg',
+              width: w,
+              height: paddedH,
+              framing: 'contain',
+              contentWidth: w,
+              contentHeight: h,
+              padding: 'transparent',
+              motion: 'static',
+              range: 'sdr',
+              gamut: 'srgb',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'binary',
+              maxOutputBytes: 64 * 1024 * 1024,
+              readExpiresAt: Date.now() + 60000,
+            })
+            .pipe(Effect.flip)
+        );
+        expect(err).toMatchObject({ _tag: 'SourceFailure', operation: 'unsupported-path' });
       } finally {
         await env.close();
       }

@@ -1171,7 +1171,7 @@ it(
               maxWidth: authority.renditionProcessing.maxWidth,
               maxHeight: authority.renditionProcessing.maxHeight,
               maxPixels: authority.renditionProcessing.maxPixels,
-              fits: [],
+              fits: ['inside', 'contain', 'cover', 'fill'],
             },
           ],
           capabilities: [

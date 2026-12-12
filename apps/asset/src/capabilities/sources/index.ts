@@ -21,6 +21,7 @@ export {
   type RenditionRead,
   type RenditionOutcome,
   type RenditionFormat,
+  type RenditionFraming,
   type RenditionMotion,
   type RenditionRange,
   type RenditionGamut,
@@ -52,6 +53,7 @@ export {
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
+export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
   defaultRenditionQualification,
   qualifiedResizeDepthBits,

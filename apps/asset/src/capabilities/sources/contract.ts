@@ -66,6 +66,16 @@ export interface SourceInspection {
   readonly facts: SupplementaryFacts | null;
 }
 export type RenditionFormat = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
+export type RenditionFraming = 'proportional' | 'contain' | 'cover' | 'fill';
+export interface ResolvedRenditionGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly exact: boolean;
+  readonly fullFrameProportional: boolean;
+  readonly framing: 'exact' | RenditionFraming;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+}
 export type RenditionMotion = 'static' | 'animated';
 export type RenditionRange = 'sdr' | 'hdr';
 export type RenditionGamut = 'srgb' | 'p3' | 'rec2020';
@@ -134,6 +144,9 @@ export interface QualifiedRenditionTarget {
     | { readonly kind: 'background'; readonly color: RenditionColor };
   readonly fit?: RenditionRequest['fit'];
   readonly padding?: RenditionRequest['padding'];
+  readonly framing: RenditionFraming;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
 }
 export interface QualifiedRenditionPath {
   readonly path: QualifiedPathKind;
@@ -154,7 +167,7 @@ export interface RenditionPotentialInput {
   readonly source: AcceptedSource;
   readonly request: RenditionRequest;
   readonly reference: AcceptedSource;
-  readonly target: { readonly width: number; readonly height: number; readonly exact: boolean };
+  readonly target: Pick<ResolvedRenditionGeometry, 'width' | 'height' | 'exact' | 'framing'>;
   readonly sourceSup: SupplementaryFacts | null;
   readonly refSup: SupplementaryFacts | null;
 }
@@ -171,6 +184,10 @@ export interface RenditionProcessingJob {
   readonly mimeType: string;
   readonly width: number;
   readonly height: number;
+  readonly framing: RenditionFraming;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+  readonly padding?: RenditionRequest['padding'];
   readonly motion: RenditionMotion;
   readonly range: RenditionRange;
   readonly gamut: RenditionGamut;

@@ -11,7 +11,6 @@ export interface CheckState {
   /** Names of the check runs and status contexts the branch requires. */
   requiredOn(branch: string): ReadonlySet<string>;
   rollup(oid: string): StatusCheckRollup | null;
-  /** The commit's check run of this name. Throws when the commit has none. */
   checkRun(oid: string, name: string): SimulatedCheckRun;
   /** `null` when no commit has a check run or a status with this id. */
   find(id: string): SimulatedCheck | null;

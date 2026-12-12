@@ -13,6 +13,7 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - **Checks of a pull request**: A pull request is read with the status check rollup of its head commit: the rollup's state, the commit it belongs to, and every check run and status context with all their fields. One request asks, for any number of those checks, whether each is required of a given pull request.
 - **Workflow runs and their jobs**: The workflow runs of the repository are listed newest first, and the jobs of a run's latest attempt are read with their steps, both under the REST API's field names and up to a limit the caller may set.
 - **Project field values by name**: An issue read reports, for each Project item of the issue, the values of the Project fields the caller names. Naming the fields keeps the query within the cost and size GitHub allows for a batch of issues.
+- **A Project and its items**: The configured Project is read with every scalar field GitHub offers for it, including whether the viewer can update it, its item count and the definitions of its fields with the options of each single-select field. Its items are listed page by page, optionally narrowed by a filter query in GitHub's Project filter syntax and by archived state, up to a limit the caller may set. Each item is reported with the issue, pull request or draft it stands for and with every field value it has. A page of a hundred items costs one point of the GraphQL quota, as a page without the field values does.
 - **Quota facts and token scopes with every outcome**: Each result, successful or failed, reports the resource, limit, remaining, used and reset time GitHub sent, plus retry-after and GraphQL query cost when present, and the scopes granted to the token. A fact GitHub did not send is `null`.
 - **Validated responses**: Every response is decoded through a schema. A response that does not match is a failure, never a partial value.
 - **Cancellation and timeouts**: Every call accepts an abort signal and a timeout. The timeout applies to each request of a call that makes several.
@@ -41,6 +42,11 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - The lists of workflow runs and of a run's jobs are paged by number, so every request of one read asks for pages of one size: the limit, when that is less than a page. A list that ends short of the count GitHub reports is an `incomplete-read` failure.
 - A workflow run is read without the repository objects, pull requests and referenced workflows GitHub repeats in it. The `status` and `conclusion` of a run, a job and a step are GitHub's own words, such as `completed` and `success`, and are not limited to a known set.
 - The blocked-by list of the REST endpoint holds issues under the REST API's field names, with their scalar fields, author, labels and assignees, in the order the dependencies were added. The `blockedBy` field of an issue lists the newest dependency first.
+- A Project is found under a user or an organization. A Project number the owner does not have is a `graphql-errors` failure whose error has the type `NOT_FOUND`. An owner GitHub does not have is a `not-found` failure with the status 200, because GitHub answered without an error.
+- A Project's `items.totalCount` and a list of its items leave out archived items unless the list asks for them. The list reports the `id` of the Project it read, and pages that belong to different Projects are an `incomplete-read` failure.
+- GitHub evaluates the filter query. It was measured to compare `updated:` with the day the item itself last changed, such as a field value, and not with the day its issue or pull request did, and to list an item only some time after it was added.
+- An item's `content` is `null` when the viewer may not see it. The content of an issue or a pull request is a reference: its id, number, state, title, URL, last update and repository.
+- A field value that holds a date, an iteration, a number, a single-select option or text is read with all its fields. A value of any other kind, such as the labels, assignees or repository GitHub lists among an item's values, is reported by its kind and the field it belongs to, without contents. Its `field` is `null` for a kind GitHub introduced after those.
 - It depends on no Factory package. Sync, storage, pacing and availability belong to its consumers.
 - Local Git operations against the GitHub remote are outside this package.
 - GitHub marks a secondary rate limit only in its message, so the SDK reads that wording, or a `retry-after` header, on a 403 or 429. Without either sign, no quota left means the primary quota is exhausted, a 429 is a secondary rate limit and a 403 is a permission failure.
@@ -62,7 +68,7 @@ A checked surface is implemented. The unchecked surfaces in the first list are p
 - [x] **Checks**: read the status check rollup of a pull request's head commit with its check runs and status contexts, and whether each is required for a given pull request, for many checks in one request.
 - [x] **Actions**: list workflow runs, and read a run's latest jobs with their steps.
 - [x] **Commits and refs**: compare two commits, and read a branch ref.
-- [ ] **Projects v2**: read a Project and its items with pagination and a filter query, including the viewer's ability to update it.
+- [x] **Projects v2**: read a Project and its items with pagination and a filter query, including the viewer's ability to update it.
 - [ ] **Stacks**: read the stack a pull request belongs to, create a stack, and add a pull request to a stack.
 
 Not supported and not planned:

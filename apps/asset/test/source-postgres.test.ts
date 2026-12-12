@@ -1425,3 +1425,111 @@ sourceStoreContract(drivenAdapterIntegrationTests, async () => {
     },
   };
 });
+
+it(
+  'waits for a withdrawal holding the Asset and then refuses to record its stored rendition',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await removeContractAsset();
+    await pool.query(
+      `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ('asset_contract', 'wallpaper', 'wallpaper', 'clerk', 'owner')`
+    );
+    const runtime = ManagedRuntime.make(
+      sourcePostgresLayer({
+        databaseUrl: container.getConnectionUri(),
+        maxAttempts: 3,
+        retryDelayMs: 1,
+        leaseMs: 1000,
+      })
+    );
+    const withdrawal = await pool.connect();
+    try {
+      const digest = '1'.repeat(64);
+      await runtime.runPromise(
+        SourceStore.use((store) =>
+          store.transact('asset_contract', null, (state) => {
+            if (!state) throw new Error('Missing Asset');
+            state.sources = [
+              {
+                sourceId: 'src_stored',
+                layout: 'asset-layout-1',
+                facts: {
+                  model: 'sdr-jpeg',
+                  mimeType: 'image/jpeg',
+                  width: 1920,
+                  height: 1080,
+                  byteLength: 100,
+                  digest,
+                },
+              },
+            ];
+            state.defaultSourceId = 'src_stored';
+            return { state, result: undefined };
+          })
+        )
+      );
+      // A concurrent withdrawal holds the Asset row while it removes the Source.
+      await withdrawal.query('BEGIN');
+      await withdrawal.query(`SELECT id FROM owned_assets WHERE id = 'asset_contract' FOR UPDATE`);
+      const { rows } = await withdrawal.query(
+        `SELECT state FROM asset_source_state WHERE asset_id = 'asset_contract'`
+      );
+      await withdrawal.query(
+        `UPDATE asset_source_state SET state = $1 WHERE asset_id = 'asset_contract'`,
+        [{ ...rows[0].state, sources: [], defaultSourceId: null }]
+      );
+      const recording = runtime.runPromise(
+        MaterializedRecords.use((records) =>
+          records.record('asset_contract', {
+            materializedId: 'f'.repeat(64),
+            sourceId: 'src_stored',
+            sourceDigest: digest,
+            profileRevision: 'sdr-hq-1',
+            facts: {
+              width: 960,
+              height: 540,
+              format: 'jpg',
+              mimeType: 'image/jpeg',
+              byteLength: 10,
+              digest: 'b'.repeat(64),
+              motion: 'static',
+              range: 'sdr',
+              gamut: 'srgb',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'opaque',
+              orientation: 1,
+            },
+          })
+        )
+      );
+      // Commit only once the record waits on the Asset lock, or has already finished.
+      let settled = false;
+      void recording.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      for (let attempt = 0; attempt < 500 && !settled; attempt++) {
+        const waiting = await pool.query(
+          `SELECT count(*)::int AS count FROM pg_stat_activity
+           WHERE wait_event_type = 'Lock' AND datname = current_database()`
+        );
+        if (waiting.rows[0].count > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await withdrawal.query('COMMIT');
+      expect(await recording).toBe('unavailable');
+      const stored = await pool.query(
+        `SELECT count(*)::int AS count FROM materialized_renditions WHERE asset_id = 'asset_contract'`
+      );
+      expect(stored.rows[0].count).toBe(0);
+    } finally {
+      withdrawal.release();
+      await runtime.dispose();
+      await removeContractAsset();
+    }
+  }
+);

@@ -300,10 +300,14 @@ export function sourceStoreContract(
     }
   );
 
-  it(
-    'lets exactly one of concurrent differing records win and never records past a withdrawal',
-    classification,
-    async () => {
+  const concurrentRecords = (
+    name: string,
+    body: (
+      f: Awaited<ReturnType<typeof open>>,
+      hydrated: () => Promise<readonly MaterializedRendition[]>
+    ) => Promise<void>
+  ) =>
+    it(name, classification, async () => {
       const f = await open();
       const hydrated = () =>
         Effect.runPromise(
@@ -316,36 +320,38 @@ export function sourceStoreContract(
         );
       try {
         await onlySource(f.port, 'src_stored', '1'.repeat(64));
-        const first = storedRendition('c'.repeat(64), 'd'.repeat(64));
-        const second = storedRendition('c'.repeat(64), 'e'.repeat(64));
-        const outcomes = await Promise.all(
-          [first, second].map((value) =>
-            Effect.runPromise(f.records.record('asset_contract', value))
-          )
-        );
-        expect([...outcomes].sort()).toEqual(['conflict', 'recorded']);
-        expect(await hydrated()).toEqual([outcomes[0] === 'recorded' ? first : second]);
-
-        for (let attempt = 0; attempt < 8; attempt++) {
-          await onlySource(f.port, 'src_stored', '1'.repeat(64));
-          const racing = storedRendition(`${attempt}`.repeat(64));
-          const [outcome] = await Promise.all([
-            Effect.runPromise(f.records.record('asset_contract', racing)),
-            onlySource(f.port, `src_next_${attempt}`, '2'.repeat(64)),
-          ]);
-          expect(['recorded', 'unavailable']).toContain(outcome);
-          // Either way the withdrawn Source's output is never current.
-          expect(await hydrated()).toEqual([]);
-          // A record after the withdrawal committed never succeeds.
-          expect(
-            await Effect.runPromise(
-              f.records.record('asset_contract', storedRendition(`${`${attempt}`.repeat(63)}f`))
-            )
-          ).toBe('unavailable');
-        }
+        await body(f, hydrated);
       } finally {
         await f.close();
       }
+    });
+
+  concurrentRecords('lets exactly one of concurrent differing records win', async (f, hydrated) => {
+    const first = storedRendition('c'.repeat(64), 'd'.repeat(64));
+    const second = storedRendition('c'.repeat(64), 'e'.repeat(64));
+    const outcomes = await Promise.all(
+      [first, second].map((value) => Effect.runPromise(f.records.record('asset_contract', value)))
+    );
+    expect([...outcomes].sort()).toEqual(['conflict', 'recorded']);
+    expect(await hydrated()).toEqual([outcomes[0] === 'recorded' ? first : second]);
+  });
+
+  concurrentRecords('never makes a record racing a withdrawal current', async (f, hydrated) => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await onlySource(f.port, 'src_stored', '1'.repeat(64));
+      const [outcome] = await Promise.all([
+        Effect.runPromise(
+          f.records.record('asset_contract', storedRendition(`${attempt}`.repeat(64)))
+        ),
+        onlySource(f.port, `src_next_${attempt}`, '2'.repeat(64)),
+      ]);
+      expect(['recorded', 'unavailable']).toContain(outcome);
+      expect(await hydrated()).toEqual([]);
+      expect(
+        await Effect.runPromise(
+          f.records.record('asset_contract', storedRendition(`${`${attempt}`.repeat(63)}f`))
+        )
+      ).toBe('unavailable');
     }
-  );
+  });
 }

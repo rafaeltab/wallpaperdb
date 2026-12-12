@@ -1,31 +1,12 @@
 import { z } from 'zod';
-import { restUser } from './rest-objects.js';
+import { authorAssociation } from './related-objects.js';
+import { restLabel, restLockReason, restUser } from './rest-objects.js';
 import { count } from './scalars.js';
 
-const restLabel = z.object({
-  archived_at: z.string().nullable(),
-  color: z.string(),
-  default: z.boolean(),
-  description: z.string().nullable(),
-  id: count,
-  name: z.string(),
-  node_id: z.string(),
-  url: z.string(),
-});
-
 const restIssue = z.object({
-  active_lock_reason: z.enum(['resolved', 'off-topic', 'too heated', 'spam']).nullable(),
+  active_lock_reason: restLockReason.nullable(),
   assignees: z.array(restUser),
-  author_association: z.enum([
-    'MEMBER',
-    'OWNER',
-    'MANNEQUIN',
-    'COLLABORATOR',
-    'CONTRIBUTOR',
-    'FIRST_TIME_CONTRIBUTOR',
-    'FIRST_TIMER',
-    'NONE',
-  ]),
+  author_association: authorAssociation,
   body: z.string().nullable(),
   closed_at: z.string().nullable(),
   comments: count,
@@ -56,4 +37,3 @@ export const restIssuePage = z.array(restIssue).transform((entries) => ({ entrie
  * labels and assignees.
  */
 export type RestIssue = z.infer<typeof restIssue>;
-export type RestLabel = z.infer<typeof restLabel>;

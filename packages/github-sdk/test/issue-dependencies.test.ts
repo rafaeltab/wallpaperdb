@@ -160,19 +160,27 @@ it(
 );
 
 it.each([
-  ['an issue GitHub does not have', 404, 'Not Found', 'not-found'],
-  ['a GitHub that no longer serves dependencies', 410, 'Gone', 'validation-rejected'],
-  ['an issue whose dependencies cannot be listed', 422, 'Validation Failed', 'validation-rejected'],
+  ['an issue GitHub does not have', 404, { kind: 'not-found', status: 404, message: 'Not Found' }],
+  [
+    'a GitHub that no longer serves dependencies',
+    410,
+    { kind: 'validation-rejected', status: 410, message: 'Gone', errors: [] },
+  ],
+  [
+    'an issue whose dependencies cannot be listed',
+    422,
+    { kind: 'validation-rejected', status: 422, message: 'Validation Failed', errors: [] },
+  ],
 ])(
   'reports %s as a classified failure',
   drivenAdapterIntegrationTests,
-  async (_case, status, message, kind) => {
+  async (_case, status, failure) => {
     await withGitHubStub(
-      () => json({ message, status: String(status) }, coreHeaders, status),
+      () => json({ message: failure.message, status: String(status) }, coreHeaders, status),
       async ({ github }) => {
         const result = await github.readIssueBlockedBy(42);
 
-        expect(result).toEqual({ ok: false, failure: { kind, status, message }, ...coreFacts });
+        expect(result).toEqual({ ok: false, failure, ...coreFacts });
       }
     );
   }

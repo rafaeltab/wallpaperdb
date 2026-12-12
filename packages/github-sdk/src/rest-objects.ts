@@ -23,4 +23,18 @@ export const restUser = z.object({
   user_view_type: z.string(),
 });
 
+export const restLockReason = z.enum(['resolved', 'off-topic', 'too heated', 'spam']);
+
+export const restLabel = z.object({
+  archived_at: z.string().nullable(),
+  color: z.string(),
+  default: z.boolean(),
+  description: z.string().nullable(),
+  id: count,
+  name: z.string(),
+  node_id: z.string(),
+  url: z.string(),
+});
+
 export type RestUser = z.infer<typeof restUser>;
+export type RestLabel = z.infer<typeof restLabel>;

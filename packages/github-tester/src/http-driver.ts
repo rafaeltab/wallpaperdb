@@ -13,6 +13,7 @@ import type {
 import { createGraphqlApi } from './graphql-api.js';
 import { receiveRequest } from './http-request.js';
 import { createRestApi, type RestAnswer } from './rest-api.js';
+import { refusalBody } from './rest-pages.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 
 interface Reply {
@@ -35,16 +36,14 @@ function quotaHeaders({ quota, scopes }: Admission): Record<string, string> {
   };
 }
 
+const restDocumentation = 'https://docs.github.com/rest';
+
 function restQuota({ limit, used, remaining, resetAtSeconds }: QuotaSnapshot) {
   return { limit, used, remaining, reset: resetAtSeconds };
 }
 
-function refusalBody(status: number, message: string) {
-  return { message, documentation_url: 'https://docs.github.com/rest', status: String(status) };
-}
-
 function refusalReply(refusal: Refusal): Reply {
-  const { status, message, facts, retryAfterSeconds, graphqlErrorType } = refusal;
+  const { status, message, errors, facts, retryAfterSeconds, graphqlErrorType } = refusal;
   return {
     status,
     headers: {
@@ -53,7 +52,7 @@ function refusalReply(refusal: Refusal): Reply {
     },
     body:
       graphqlErrorType === null
-        ? refusalBody(status, message)
+        ? refusalBody(status, message, errors, restDocumentation)
         : { errors: [{ type: graphqlErrorType, message }] },
   };
 }
@@ -102,14 +101,18 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
         body: graphql.execute(query, answered),
       }));
     }
-    const listed = rest.read(request.method, url);
+    const listed = rest.read(request.method, url, request.body);
     if (listed) return respondTo(simulation.receive(listed.operation), listed.answer);
     throw simulation.unsupported(`${request.method} ${pathname}`);
   }
 
   return (request) => {
     if (request.headers.authorization !== credentials) {
-      return { status: 401, headers: {}, body: refusalBody(401, 'Bad credentials') };
+      return {
+        status: 401,
+        headers: {},
+        body: refusalBody(401, 'Bad credentials', [], restDocumentation),
+      };
     }
     try {
       return route(request);

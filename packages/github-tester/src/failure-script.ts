@@ -34,7 +34,10 @@ export interface FailureScript {
   take(operation: OperationName): ScriptedDisruption | null;
 }
 
-interface Rule extends ScriptedDisruption {
+interface Rule {
+  readonly failure: ScriptedFailure;
+  /** `state-changed` until the write it rejects is known, because each write is rejected its own way. */
+  readonly disruption: Disruption | { readonly kind: 'state-changed' };
   readonly operation: OperationName | undefined;
   remaining: number;
 }
@@ -55,6 +58,7 @@ function statusRefusal(status: number): ScriptedRefusal | null {
   return {
     ...described,
     status,
+    errors: [],
     retryAfterSeconds: null,
     graphqlErrorType: null,
     reportsQuota: status !== 401 && !serverError,
@@ -73,9 +77,51 @@ function secondaryRateLimit(retryAfterSeconds: number | undefined): ScriptedRefu
     status: 403,
     message:
       'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+    errors: [],
     retryAfterSeconds: retryAfterSeconds ?? null,
     graphqlErrorType: null,
     reportsQuota: true,
+  };
+}
+
+const staleWrites: Partial<Record<OperationName, Pick<Refusal, 'status' | 'message' | 'errors'>>> =
+  {
+    changePullRequestBase: {
+      status: 422,
+      message: 'Validation Failed',
+      errors: [
+        {
+          resource: 'PullRequest',
+          field: 'base',
+          code: 'invalid',
+          message: 'Cannot change the base branch of a closed pull request.',
+          value: null,
+        },
+      ],
+    },
+    createStack: {
+      status: 422,
+      message:
+        "Pull requests must form a stack, where each PR's base ref is the previous PR's head ref",
+      errors: [],
+    },
+    addPullRequestsToStack: {
+      status: 409,
+      message: 'Stack is currently being modified',
+      errors: [],
+    },
+  };
+
+function staleWrite(stale: Pick<Refusal, 'status' | 'message' | 'errors'>): Disruption {
+  return {
+    kind: 'refused',
+    refusal: {
+      ...stale,
+      failure: 'validation-rejected',
+      retryAfterSeconds: null,
+      graphqlErrorType: null,
+      reportsQuota: true,
+    },
   };
 }
 
@@ -119,10 +165,18 @@ export function createFailureScript(
     };
   }
 
+  function requireScope(
+    operation: OperationName | undefined,
+    supports: (operation: OperationName) => boolean,
+    feature: (operation: OperationName) => string
+  ): void {
+    if (operation && !supports(operation)) throw unsupported(feature(operation));
+  }
+
   function disruptionOf(
     failure: ScriptedFailure,
     operation: OperationName | undefined
-  ): Disruption {
+  ): Rule['disruption'] {
     switch (failure.kind) {
       case 'unavailable':
       case 'timing-out':
@@ -137,17 +191,37 @@ export function createFailureScript(
       case 'graphql-errors':
         return graphqlErrors(failure.errors, operation);
       case 'page-claims-more-results':
-        if (operation && !cursorPagedLists.has(operation)) {
-          throw unsupported(`a page that claims more results from ${operation}`);
-        }
+        requireScope(
+          operation,
+          (scope) => cursorPagedLists.has(scope),
+          (scope) => `a page that claims more results from ${scope}`
+        );
+        return { kind: failure.kind };
+      case 'state-changed':
+        requireScope(
+          operation,
+          (scope) => scope in staleWrites,
+          (scope) => `the state changing under ${scope}, which writes nothing`
+        );
         return { kind: failure.kind };
     }
   }
 
-  const applies = (rule: Rule, operation: OperationName) =>
-    (rule.operation === undefined || rule.operation === operation) &&
-    (rule.disruption.kind !== 'graphql-errors' || apiOf(operation) === 'graphql') &&
-    (rule.disruption.kind !== 'page-claims-more-results' || cursorPagedLists.has(operation));
+  function disruptionBy({ operation: scope, disruption }: Rule, operation: OperationName) {
+    if (scope !== undefined && scope !== operation) return null;
+    switch (disruption.kind) {
+      case 'graphql-errors':
+        return apiOf(operation) === 'graphql' ? disruption : null;
+      case 'page-claims-more-results':
+        return cursorPagedLists.has(operation) ? disruption : null;
+      case 'state-changed': {
+        const stale = staleWrites[operation];
+        return stale ? staleWrite(stale) : null;
+      }
+      default:
+        return disruption;
+    }
+  }
 
   return {
     add(failure, { operation, times = 1 }) {
@@ -161,11 +235,14 @@ export function createFailureScript(
       rules = [];
     },
     take(operation) {
-      const rule = rules.find((candidate) => applies(candidate, operation));
-      if (!rule) return null;
-      rule.remaining -= 1;
-      if (rule.remaining === 0) rules = rules.filter((kept) => kept !== rule);
-      return rule;
+      for (const rule of rules) {
+        const disruption = disruptionBy(rule, operation);
+        if (!disruption) continue;
+        rule.remaining -= 1;
+        if (rule.remaining === 0) rules = rules.filter((kept) => kept !== rule);
+        return { failure: rule.failure, disruption };
+      }
+      return null;
     },
   };
 }

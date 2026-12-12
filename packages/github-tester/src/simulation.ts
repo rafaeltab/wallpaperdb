@@ -20,8 +20,10 @@ import { createPullRequestState, type PullRequestState } from './pull-request-st
 import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
 import { createSharedObjects } from './shared-objects.js';
+import { createStackState } from './stack-state.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 import { createWorkflowState } from './workflow-state.js';
+import { createWrites } from './writes.js';
 
 const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
@@ -41,6 +43,10 @@ const operations = {
   readWorkflowRunJobs: { api: 'rest', resource: 'core', cost: 1 },
   readProject: { api: 'graphql', resource: 'graphql', cost: 1 },
   listProjectItems: { api: 'graphql', resource: 'graphql', cost: 1 },
+  changePullRequestBase: { api: 'rest', resource: 'core', cost: 1 },
+  readPullRequestStacks: { api: 'rest', resource: 'core', cost: 1 },
+  createStack: { api: 'rest', resource: 'core', cost: 1 },
+  addPullRequestsToStack: { api: 'rest', resource: 'core', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -96,6 +102,13 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     now,
     { shared, issue: issues.read, pullRequest: pullRequests.read }
   );
+  const stacks = createStackState(now, { pullRequests, takeNumber });
+  const writes = createWrites({
+    pullRequests,
+    branches,
+    stacks,
+    comparison: commits.comparison,
+  });
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
   let scopes: readonly string[] | null = ['repo', 'project'];
@@ -138,6 +151,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       refusal: {
         failure: 'primary-quota-exhausted',
         message: 'API rate limit exceeded for user ID 1.',
+        errors: [],
         facts: currentFacts(operation),
         retryAfterSeconds: null,
         ...quotaRefusals[operations[operation].api],
@@ -194,6 +208,10 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
           .filter((item) => states.includes(item.isArchived ? 'ARCHIVED' : 'NOT_ARCHIVED'))
           .filter(matches);
       },
+      changePullRequestBase: writes.changePullRequestBase,
+      stacksOf: stacks.holding,
+      createStack: writes.createStack,
+      addPullRequestsToStack: writes.addPullRequestsToStack,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -214,6 +232,9 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       mergePullRequest: (number, { by } = {}) => pullRequests.merge(number, by),
       addReview: (number, review = {}) => pullRequests.addReview(number, review),
       requestReview: pullRequests.requestReview,
+      createStack: stacks.create,
+      addToStack: stacks.add,
+      dissolveStack: stacks.dissolve,
       pushCommit: (branch, commit = {}) => branches.push(branch, commit),
       forceMoveBranch(branch, commit) {
         const { before, forced } = branches.forceMove(branch, commit);

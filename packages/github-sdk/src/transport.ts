@@ -1,7 +1,7 @@
 import type { CallOptions, GitHubConfig, GitHubFailure } from './contract.js';
 
 export interface TransportRequest {
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'PATCH' | 'POST';
   /** Relative to the configured base URL. */
   readonly path: string;
   readonly body?: unknown;

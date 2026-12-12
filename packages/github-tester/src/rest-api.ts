@@ -4,6 +4,8 @@ import { servedComparison } from './commit-reads.js';
 import { createActionsApi } from './rest-actions.js';
 import { restBlockedBy, restRepositoryUrl, restUser } from './rest-issues.js';
 import { notFoundAt, pageOf } from './rest-pages.js';
+import { createPullRequestApi } from './rest-pull-requests.js';
+import { createStackApi } from './rest-stacks.js';
 
 export interface RestAnswer {
   readonly status?: number;
@@ -19,7 +21,7 @@ export interface RestRequest {
 
 export interface RestApi {
   /** `null` for a request the tester does not serve. `url` is the address the request reached. */
-  read(method: string, url: URL): RestRequest | null;
+  read(method: string, url: URL, body: string): RestRequest | null;
 }
 
 /** GitHub addresses a repository by name, and by number in the pages it announces. */
@@ -250,9 +252,25 @@ export function createRestApi(simulation: GitHubSimulation): RestApi {
     repositoryAnswer(simulation, simulation.repository())
   );
 
+  /** GitHub leaves the viewer's permissions out of the repository of a pull request's branches. */
+  function branchRepository() {
+    const { permissions: _permissions, ...repeated } = repositoryAnswer(
+      simulation,
+      simulation.repository()
+    );
+    return repeated;
+  }
+
+  const pullRequests = createPullRequestApi(simulation, branchRepository);
+  const stacks = createStackApi(simulation);
+
   return {
-    read(method, url) {
-      const served = comparison(method, url) ?? actions(method, url);
+    read(method, url, body) {
+      const served =
+        comparison(method, url) ??
+        actions(method, url) ??
+        pullRequests(method, url, body) ??
+        stacks(method, url, body);
       if (served) return served;
       const [, owner, name, id, number] = blockedByPath.exec(url.pathname) ?? [];
       if (method !== 'GET' || number === undefined) return null;

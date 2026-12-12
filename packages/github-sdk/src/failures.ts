@@ -1,7 +1,42 @@
 import { z } from 'zod';
-import type { GitHubFailure, GitHubRefusal, GraphqlErrorDetail } from './contract.js';
+import type {
+  GitHubFailure,
+  GitHubRefusal,
+  GraphqlErrorDetail,
+  ValidationErrorDetail,
+} from './contract.js';
 
 const refusalBody = z.object({ message: z.string() });
+
+const validationError = z.union([
+  z.string().transform(
+    (message): ValidationErrorDetail => ({
+      resource: null,
+      field: null,
+      code: null,
+      message,
+      value: null,
+    })
+  ),
+  z
+    .object({
+      resource: z.string().nullish(),
+      field: z.string().nullish(),
+      code: z.string().nullish(),
+      message: z.string().nullish(),
+      value: z.unknown(),
+    })
+    .transform(
+      ({ resource, field, code, message, value }): ValidationErrorDetail => ({
+        resource: resource ?? null,
+        field: field ?? null,
+        code: code ?? null,
+        message: message ?? null,
+        value: value ?? null,
+      })
+    ),
+]);
+const rejectionBody = z.object({ errors: z.array(validationError) });
 
 /**
  * GitHub marks a secondary rate limit only in the wording of its message, so this is the one place
@@ -45,7 +80,10 @@ export function refusalOf(status: number, headers: Headers, body: unknown): GitH
   const described = refusalBody.safeParse(body);
   const message = described.success ? described.data.message : `GitHub answered HTTP ${status}`;
   if (status < 400) return { kind: 'malformed-response', message };
-  return { kind: refusalKind(status, headers, message), status, message };
+  const kind = refusalKind(status, headers, message);
+  if (kind !== 'validation-rejected') return { kind, status, message };
+  const listed = rejectionBody.safeParse(body);
+  return { kind, status, message, errors: listed.success ? listed.data.errors : [] };
 }
 
 /** Classifies a successful GraphQL answer that lists at least one error. */

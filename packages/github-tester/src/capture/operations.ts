@@ -20,7 +20,10 @@ export const capturedIssues = {
  * The pull requests the capture repository holds, by number. The open one closes the issue and has
  * a label and a review. The draft one refers to the issue, changed its base, and had that base
  * force-pushed. The closed one lost its base branch. The merged one closed an issue. The checked
- * one has two commit statuses on its head commit, one pending and one successful.
+ * one has two commit statuses on its head commit, one pending and one successful. The three stack
+ * ones are each based on the branch of the one before, the bottom one on `main`: the capture
+ * stacks the first two and adds the third. The retargeted one has a label and is the one whose
+ * base the capture changes.
  */
 export const capturedPullRequests = {
   open: 6,
@@ -28,7 +31,26 @@ export const capturedPullRequests = {
   closed: 8,
   merged: 9,
   checked: 10,
+  stackBottom: 11,
+  stackSecond: 12,
+  stackAdded: 13,
+  retargeted: 14,
 } as const;
+
+export const capturedBases = { before: 'capture/base-a', after: 'capture/base-b' } as const;
+
+export const writtenHeads: Readonly<Record<number, string>> = {
+  [capturedPullRequests.stackBottom]: 'capture/stack-a',
+  [capturedPullRequests.stackSecond]: 'capture/stack-b',
+  [capturedPullRequests.stackAdded]: 'capture/stack-c',
+  [capturedPullRequests.retargeted]: 'capture/retarget',
+};
+
+export const stackedPullRequests = [
+  capturedPullRequests.stackBottom,
+  capturedPullRequests.stackSecond,
+  capturedPullRequests.stackAdded,
+] as const;
 
 /**
  * The capture Project: number 2 of the account that owns the capture repository. Its items are
@@ -82,8 +104,17 @@ async function readCapturedCheckRequirements(github: GitHub) {
   ]);
 }
 
+/** GitHub numbers the stack when the capture creates it, so the number is read first. */
+async function addToCapturedStack(github: GitHub) {
+  const read = await github.readPullRequestStacks(capturedPullRequests.stackBottom);
+  if (!read.ok) return read;
+  const [stack] = read.value;
+  return github.addPullRequestsToStack(stack.number, [capturedPullRequests.stackAdded]);
+}
+
 /**
- * The call the capture makes for each SDK operation, in the order they run. An operation the SDK
+ * The call the capture makes for each SDK operation, in the order they run. A write leaves what
+ * the calls after it find: the stack is created, then read, then added to. An operation the SDK
  * gains must be added here before the package compiles.
  */
 export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = {
@@ -123,4 +154,10 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
       archivedStates: ['ARCHIVED', 'NOT_ARCHIVED'],
       pageSize: 2,
     }),
+  changePullRequestBase: (github) =>
+    github.changePullRequestBase(capturedPullRequests.retargeted, capturedBases.after),
+  createStack: (github) =>
+    github.createStack([capturedPullRequests.stackBottom, capturedPullRequests.stackSecond]),
+  readPullRequestStacks: (github) => github.readPullRequestStacks(capturedPullRequests.stackSecond),
+  addPullRequestsToStack: addToCapturedStack,
 };

@@ -601,6 +601,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920' },
         1920,
         1079,
+        'd',
       ],
       [
         '3840x2158 explicit 1920x1080 accepts 1-px target correction',
@@ -608,6 +609,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', h: '1080' },
         1920,
         1080,
+        'd',
       ],
       [
         '3840x2161 explicit 1920x1080 accepts 1-px horizontal correction',
@@ -615,6 +617,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', h: '1080' },
         1920,
         1080,
+        'd',
       ],
       [
         'half-up proportional rounding on exact .5 (3840x2159 at w=1920 -> 1080)',
@@ -622,6 +625,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920' },
         1920,
         1080,
+        'd',
       ],
       [
         'height-only inherit derives width half-up (2159x3840 at h=1920 -> 1080x1920)',
@@ -629,6 +633,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { h: '1920' },
         1080,
         1920,
+        'd',
       ],
       [
         'half-up boundary 0.5 yields 1px rather than 0 (3840x1920 at w=1 -> 1x1)',
@@ -636,6 +641,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1' },
         1,
         1,
+        'd',
       ],
       [
         'preserve width + inherit height against a larger non-Default Source',
@@ -646,6 +652,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: 'preserve', format: 'jpg', gamut: 'inherit' },
         1920,
         1079,
+        'big',
       ],
       [
         'inherit width + preserve height resizes larger Source when Default is ineligible',
@@ -656,6 +663,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { h: 'preserve', format: 'jpg' },
         1922,
         1080,
+        'big',
       ],
       [
         'preserve width + preserve height resizes larger Source when Default format differs',
@@ -666,6 +674,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: 'preserve', h: 'preserve', format: 'jpg' },
         1920,
         1080,
+        'big',
       ],
       [
         'numeric width + preserve height within 1-px correction',
@@ -676,6 +685,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', h: 'preserve', format: 'jpg' },
         1920,
         1080,
+        'big',
       ],
       [
         'preserve width + numeric height within 1-px correction',
@@ -686,26 +696,31 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: 'preserve', h: '1080', format: 'jpg' },
         1920,
         1080,
+        'big',
       ],
-    ])('resolves %s', async (_name, sources, query, expectedWidth, expectedHeight) => {
-      const inspections = Object.fromEntries(sources.map((s) => [s.sourceId, inspected()]));
-      const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
-      try {
-        const outcome = await h.deliver(query, { bytes: true });
-        if (outcome.kind !== 'rendition')
-          throw new Error(`Expected rendition, got ${outcome.kind}`);
-        expect(h.resizeJobs).toHaveLength(1);
-        expect(h.resizeJobs[0]).toMatchObject({ width: expectedWidth, height: expectedHeight });
-        expect(outcome.rendition.facts).toMatchObject({
-          width: expectedWidth,
-          height: expectedHeight,
-        });
-        await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
-        expect(h.protections.size).toBe(0);
-      } finally {
-        await h.runtime.dispose();
+    ])(
+      'resolves %s',
+      async (_name, sources, query, expectedWidth, expectedHeight, expectedSourceId) => {
+        const inspections = Object.fromEntries(sources.map((s) => [s.sourceId, inspected()]));
+        const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
+        try {
+          const outcome = await h.deliver(query, { bytes: true });
+          if (outcome.kind !== 'rendition')
+            throw new Error(`Expected rendition, got ${outcome.kind}`);
+          expect(outcome.rendition.sourceId).toBe(expectedSourceId);
+          expect(h.resizeJobs).toHaveLength(1);
+          expect(h.resizeJobs[0]).toMatchObject({ width: expectedWidth, height: expectedHeight });
+          expect(outcome.rendition.facts).toMatchObject({
+            width: expectedWidth,
+            height: expectedHeight,
+          });
+          await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+          expect(h.protections.size).toBe(0);
+        } finally {
+          await h.runtime.dispose();
+        }
       }
-    });
+    );
 
     it.each([
       [
@@ -798,6 +813,43 @@ describe('Sources.deliver', capabilityTests, () => {
         await h.runtime.dispose();
       }
     });
+
+    it.each([
+      ['width', { w: 'preserve' }],
+      ['height', { h: 'preserve' }],
+      ['both axes', { w: 'preserve', h: 'preserve' }],
+    ])(
+      'fails %s preserve when no eligible Source is adequate instead of substituting a smaller one',
+      async (_name, axes) => {
+        const translucentDefault = source('d', {
+          width: 1920,
+          height: 1080,
+          mimeType: 'image/png',
+          model: 'sdr-png',
+          hasAlpha: true,
+        });
+        const inspections = {
+          d: inspected({ ...sdr8, alpha: 'fractional' }),
+          small: inspected(),
+          big: inspected(),
+        };
+        const query = { ...axes, format: 'jpg', transparency: 'inherit' };
+        const control = await selected(
+          [translucentDefault, jpeg('small', 1280, 720), jpeg('big', 3840, 2160)],
+          query,
+          'd',
+          inspections
+        );
+        expect(control).toBe('big');
+        const h = harness(asset([translucentDefault, jpeg('small', 1280, 720)], 'd', inspections));
+        try {
+          expect(await h.deliver(query, { bytes: true })).toEqual({ kind: 'unsupported' });
+          expect(h.resizeJobs).toEqual([]);
+        } finally {
+          await h.runtime.dispose();
+        }
+      }
+    );
 
     it('excludes transformations when any required supplementary fact is unknown (original-only)', async () => {
       for (const partial of [

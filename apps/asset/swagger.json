@@ -1357,12 +1357,11 @@
       "get": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.\n\n**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.\n\n**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.\n\n| Request | Omitted fit | inside | contain | cover | fill |\n| --- | --- | --- | --- | --- | --- |\n| Both axes inherit | Selected Source size | same | same | same | same |\n| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |\n| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |\n| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |\n| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |\n\n**Examples** (Source size, query, result):\n\n- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.\n- 3840x2158, `?w=1920`: 1920x1079.\n- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.\n- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.\n- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.\n- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).\n- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.\n\n**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.\n\n**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.\n\n**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.\n\n**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification. Problems use `Cache-Control: no-store` and never include internal causes.",
+        "description": "Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.\n\n**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.\n\n**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.\n\n| Request | Omitted fit | inside | contain | cover | fill |\n| --- | --- | --- | --- | --- | --- |\n| Both axes inherit | Selected Source size | same | same | same | same |\n| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |\n| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |\n| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |\n| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |\n\n**Examples** (Source size, query, result):\n\n- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.\n- 3840x2158, `?w=1920`: 1920x1079.\n- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.\n- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.\n- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.\n- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).\n- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.\n\n**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.\n\n**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.\n\n**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.\n\n**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification, so HEAD can answer 200 where GET then fails 422 for an output over the cap or an animation that collapses. Problems use `Cache-Control: no-store` and never include internal causes.",
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1382,8 +1381,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1403,8 +1401,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1424,8 +1421,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1482,8 +1478,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "#000000"
+              "type": "string"
             },
             "examples": {
               "#ff8800": {
@@ -1679,12 +1674,11 @@
       "head": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.\n\n**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.\n\n**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.\n\n| Request | Omitted fit | inside | contain | cover | fill |\n| --- | --- | --- | --- | --- | --- |\n| Both axes inherit | Selected Source size | same | same | same | same |\n| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |\n| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |\n| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |\n| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |\n\n**Examples** (Source size, query, result):\n\n- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.\n- 3840x2158, `?w=1920`: 1920x1079.\n- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.\n- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.\n- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.\n- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).\n- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.\n\n**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.\n\n**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.\n\n**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.\n\n**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification. Problems use `Cache-Control: no-store` and never include internal causes.",
+        "description": "Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.\n\n**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.\n\n**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.\n\n| Request | Omitted fit | inside | contain | cover | fill |\n| --- | --- | --- | --- | --- | --- |\n| Both axes inherit | Selected Source size | same | same | same | same |\n| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |\n| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |\n| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |\n| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |\n\n**Examples** (Source size, query, result):\n\n- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.\n- 3840x2158, `?w=1920`: 1920x1079.\n- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.\n- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.\n- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.\n- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).\n- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.\n\n**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.\n\n**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.\n\n**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.\n\n**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification, so HEAD can answer 200 where GET then fails 422 for an output over the cap or an animation that collapses. Problems use `Cache-Control: no-store` and never include internal causes.",
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1704,8 +1698,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1725,8 +1718,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1746,8 +1738,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "inherit"
+              "type": "string"
             },
             "examples": {
               "1920": {
@@ -1804,8 +1795,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "default": "#000000"
+              "type": "string"
             },
             "examples": {
               "#ff8800": {

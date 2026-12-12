@@ -242,10 +242,7 @@ export function sourceStorageLayer(options: Options) {
       yield* Effect.addFinalizer(() =>
         Effect.promise(() => Promise.allSettled([...stagedDirs].map(removeStaged)))
       );
-      const stagedBody = (dir: string) => {
-        const { bytes, close, closed } = stagedFile(join(dir, 'output'), () => removeStaged(dir));
-        return { bytes, close, closed };
-      };
+      const stagedBody = (dir: string) => stagedFile(join(dir, 'output'), () => removeStaged(dir));
       const materialized: MaterializedBytesPort = {
         put: (assetId, materializedId, bytes, digest) =>
           run('put-materialized', (signal) =>

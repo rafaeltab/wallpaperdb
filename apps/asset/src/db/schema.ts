@@ -353,8 +353,6 @@ export const sourceInspections = pgTable(
     check('source_inspections_attempts', sql`${table.attempts} >= 0`),
   ]
 );
-/** Stored Generated renditions, recorded only after their bytes are durable. Rows are immutable;
- * delivery reuses one only while its Source is an active member with the same digest. */
 export const materializedRenditions = pgTable(
   'materialized_renditions',
   {

@@ -185,6 +185,25 @@ function lookups<Node, Key extends string>(
   });
 }
 
+/** Objects of GitHub's REST pull request object that the SDK leaves out, as it does its repositories. */
+const unreportedPullRequestFields = [
+  '_links',
+  'assignee',
+  'auto_merge',
+  'milestone',
+  'requested_teams',
+];
+
+interface RestPullRequestAnswer extends Record<string, unknown> {
+  readonly base: Record<string, unknown>;
+  readonly head: Record<string, unknown>;
+  readonly labels: readonly Record<string, unknown>[];
+}
+
+function without(answered: Record<string, unknown>, fields: readonly string[]) {
+  return Object.fromEntries(Object.entries(answered).filter(([field]) => !fields.includes(field)));
+}
+
 /** Objects of GitHub's REST workflow run object that the SDK leaves out. */
 const unreportedRunFields = [
   'head_repository',
@@ -367,6 +386,15 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       projectId: id,
       items: pages.flatMap((page) => page.items.nodes.map(reportedListedItem)),
       totalCount: items.totalCount,
+    };
+  },
+  changePullRequestBase: ([answer]) => {
+    const { base, head, labels, ...pullRequest } = answer as RestPullRequestAnswer;
+    return {
+      ...without(pullRequest, unreportedPullRequestFields),
+      base: without(base, ['repo']),
+      head: without(head, ['repo']),
+      labels: labels.map((label) => without(label, ['archived_by'])),
     };
   },
 };

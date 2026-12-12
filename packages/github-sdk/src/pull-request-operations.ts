@@ -1,13 +1,18 @@
 import { z } from 'zod';
 import { connectionPage } from './connections.js';
 import type { GitHub, GitHubConfig } from './contract.js';
+import { named } from './names.js';
 import { pullRequestNumber } from './numbers.js';
 import { pageBounds, readPages } from './pagination.js';
 import { pullRequestFragments, pullRequestSchema } from './pull-request.js';
 import { fragmentDefinitions } from './related-objects.js';
 import type { Requests } from './requests.js';
+import { restPullRequest } from './rest-pull-request.js';
 
-type PullRequestOperations = Pick<GitHub, 'readPullRequest' | 'listPullRequests'>;
+type PullRequestOperations = Pick<
+  GitHub,
+  'readPullRequest' | 'listPullRequests' | 'changePullRequestBase'
+>;
 
 const fragments = fragmentDefinitions(pullRequestFragments);
 
@@ -57,7 +62,20 @@ export function pullRequestOperations(
   config: GitHubConfig
 ): PullRequestOperations {
   const repository = { owner: config.owner, name: config.repository };
+  const pullsPath = `repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/pulls`;
   return {
+    async changePullRequestBase(number, base, options = {}) {
+      return requests.rest(
+        {
+          method: 'PATCH',
+          path: `${pullsPath}/${pullRequestNumber(number)}`,
+          body: { base: named(base, 'A base') },
+        },
+        restPullRequest,
+        options
+      );
+    },
+
     async readPullRequest(number, options = {}) {
       return requests.graphql(
         readPullRequestDocument,

@@ -20,7 +20,8 @@ export const capturedIssues = {
  * The pull requests the capture repository holds, by number. The open one closes the issue and has
  * a label and a review. The draft one refers to the issue, changed its base, and had that base
  * force-pushed. The closed one lost its base branch. The merged one closed an issue. The checked
- * one has two commit statuses on its head commit, one pending and one successful.
+ * one has two commit statuses on its head commit, one pending and one successful. The retargeted
+ * one has a label and is the one whose base the capture changes.
  */
 export const capturedPullRequests = {
   open: 6,
@@ -28,7 +29,19 @@ export const capturedPullRequests = {
   closed: 8,
   merged: 9,
   checked: 10,
+  stackBottom: 11,
+  stackSecond: 12,
+  stackAdded: 13,
+  retargeted: 14,
 } as const;
+
+/** The branches the capture moves the retargeted pull request between. */
+export const capturedBases = { before: 'capture/base-a', after: 'capture/base-b' } as const;
+
+/** The branch each pull request the capture writes to is opened from. */
+export const writtenHeads: Readonly<Record<number, string>> = {
+  [capturedPullRequests.retargeted]: 'capture/retarget',
+};
 
 /**
  * The capture Project: number 2 of the account that owns the capture repository. Its items are
@@ -123,4 +136,6 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
       archivedStates: ['ARCHIVED', 'NOT_ARCHIVED'],
       pageSize: 2,
     }),
+  changePullRequestBase: (github) =>
+    github.changePullRequestBase(capturedPullRequests.retargeted, capturedBases.after),
 };

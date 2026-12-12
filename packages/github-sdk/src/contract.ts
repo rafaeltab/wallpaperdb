@@ -5,6 +5,7 @@ import type { ListedProjectItem, Project } from './project.js';
 import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
+import type { RestPullRequest } from './rest-pull-request.js';
 import type { Repository } from './repository.js';
 import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
 
@@ -260,6 +261,11 @@ export interface GitHub {
     run: number,
     options?: WorkflowJobListOptions
   ): Promise<GitHubResult<WorkflowJobList>>;
+  changePullRequestBase(
+    number: number,
+    base: string,
+    options?: CallOptions
+  ): Promise<GitHubResult<RestPullRequest>>;
   readProject(options?: CallOptions): Promise<GitHubResult<Project>>;
   listProjectItems(options?: ProjectItemListOptions): Promise<GitHubResult<ProjectItemList>>;
 }

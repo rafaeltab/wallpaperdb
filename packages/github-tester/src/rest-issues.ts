@@ -4,7 +4,7 @@ import type { GitHubSimulation } from './contract.js';
 /** The REST root every URL of an issue object leads to, whichever address serves the object. */
 export const restRoot = 'https://api.github.com';
 
-const lockReasons = {
+export const lockReasons = {
   OFF_TOPIC: 'off-topic',
   RESOLVED: 'resolved',
   SPAM: 'spam',
@@ -54,7 +54,10 @@ export function restUser({ __typename, avatarUrl, id, login, url }: Actor): Rest
   };
 }
 
-function restLabel(repository: string, { color, description, id, isDefault, name }: Label) {
+export function restLabel(
+  repository: string,
+  { color, description, id, isDefault, name }: Label
+): RestLabel {
   const label: RestLabel = {
     archived_at: null,
     color,

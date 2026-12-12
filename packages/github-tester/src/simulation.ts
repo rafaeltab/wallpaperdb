@@ -22,6 +22,7 @@ import { createRepositoryState } from './repository-state.js';
 import { createSharedObjects } from './shared-objects.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 import { createWorkflowState } from './workflow-state.js';
+import { createWrites } from './writes.js';
 
 const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
@@ -41,6 +42,7 @@ const operations = {
   readWorkflowRunJobs: { api: 'rest', resource: 'core', cost: 1 },
   readProject: { api: 'graphql', resource: 'graphql', cost: 1 },
   listProjectItems: { api: 'graphql', resource: 'graphql', cost: 1 },
+  changePullRequestBase: { api: 'rest', resource: 'core', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -96,6 +98,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     now,
     { shared, issue: issues.read, pullRequest: pullRequests.read }
   );
+  const writes = createWrites({ pullRequests, branches, comparison: commits.comparison });
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
   let scopes: readonly string[] | null = ['repo', 'project'];
@@ -195,6 +198,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
           .filter((item) => states.includes(item.isArchived ? 'ARCHIVED' : 'NOT_ARCHIVED'))
           .filter(matches);
       },
+      changePullRequestBase: writes.changePullRequestBase,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };

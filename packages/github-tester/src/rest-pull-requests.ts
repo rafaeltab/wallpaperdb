@@ -11,17 +11,33 @@ const notFound = notFoundAt(documentation);
 
 const mergeability = { CONFLICTING: false, MERGEABLE: true, UNKNOWN: null } as const;
 
+function mergeFacts(pullRequest: PullRequest) {
+  const mergeable = mergeability[pullRequest.mergeable];
+  return {
+    // GitHub keeps the commit of its last test merge until the pull request is merged.
+    merge_commit_sha:
+      pullRequest.mergeCommit?.oid ??
+      commitNamed(`test merge of pull request ${pullRequest.number}`),
+    mergeable,
+    mergeable_state: pullRequest.mergeStateStatus.toLowerCase(),
+    merged: pullRequest.merged,
+    merged_at: pullRequest.mergedAt,
+    merged_by: pullRequest.mergedBy && restUser(pullRequest.mergedBy),
+    rebaseable: mergeable === null ? null : pullRequest.canBeRebased,
+  };
+}
+
 export function restPullRequest(
   simulation: GitHubSimulation,
   pullRequest: PullRequest
 ): RestPullRequest {
-  const { number, baseRefName, headRefName, headRefOid, mergeCommit } = pullRequest;
+  const { number, baseRefName, headRefName, headRefOid } = pullRequest;
   const repository = restRepositoryUrl(simulation);
   const url = `${repository}/pulls/${number}`;
   const issue = `${repository}/issues/${number}`;
   const owner = restUser(simulation.repository().owner);
-  const mergeable = mergeability[pullRequest.mergeable];
   return {
+    ...mergeFacts(pullRequest),
     active_lock_reason: pullRequest.activeLockReason && lockReasons[pullRequest.activeLockReason],
     additions: pullRequest.additions,
     assignees: [],
@@ -56,17 +72,9 @@ export function restPullRequest(
     labels: pullRequest.labels.map((label) => restLabel(repository, label)),
     locked: pullRequest.locked,
     maintainer_can_modify: pullRequest.maintainerCanModify,
-    // GitHub keeps the commit of its last test merge until the pull request is merged.
-    merge_commit_sha: mergeCommit?.oid ?? commitNamed(`test merge of pull request ${number}`),
-    mergeable,
-    mergeable_state: pullRequest.mergeStateStatus.toLowerCase(),
-    merged: pullRequest.merged,
-    merged_at: pullRequest.mergedAt,
-    merged_by: pullRequest.mergedBy && restUser(pullRequest.mergedBy),
     node_id: pullRequest.id,
     number,
     patch_url: `${pullRequest.url}.patch`,
-    rebaseable: mergeable === null ? null : pullRequest.canBeRebased,
     requested_reviewers: pullRequest.reviewRequests.flatMap(({ requestedReviewer }) =>
       requestedReviewer && 'login' in requestedReviewer ? [restUser(requestedReviewer)] : []
     ),
@@ -82,12 +90,10 @@ export function restPullRequest(
   };
 }
 
-/** `repository` is the repository object GitHub repeats in the head and the base it answers with. */
 export function createPullRequestApi(
   simulation: GitHubSimulation,
   repository: () => unknown
 ): (method: string, url: URL, body: string) => RestRequest | null {
-  /** The pull request as GitHub answers it, with the fields the SDK does not report. */
   function answered(pullRequest: PullRequest) {
     const reported = restPullRequest(simulation, pullRequest);
     const link = (href: string) => ({ href });

@@ -22,18 +22,10 @@ function withoutConnectionHeaders(headers: Readonly<Record<string, string>>) {
 
 export interface UnstackingGitHub {
   readonly baseUrl: string;
-  /** The stacks it was asked to dissolve with the tester's token, in the order it was asked. */
   unstacked(): readonly number[];
   close(): Promise<void>;
 }
 
-/**
- * Stands in front of the tester's fake server as the GitHub the capture script talks to. The
- * script dissolves the stacks its last run left, which the SDK does not ask of GitHub and the fake
- * server therefore does not serve. This answers that request with `status`, dissolving the stack
- * through the tester when the status is the 204 GitHub answers with, and passes every other
- * request on unchanged.
- */
 export async function startUnstackingGitHub(
   tester: GitHubTester,
   status = 204

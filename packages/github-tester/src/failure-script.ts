@@ -84,11 +84,6 @@ function secondaryRateLimit(retryAfterSeconds: number | undefined): ScriptedRefu
   };
 }
 
-/**
- * What GitHub answers each write with when what it writes to changed after the caller read it: a
- * pull request that was closed, pull requests that no longer follow one another, and a stack
- * another request is changing.
- */
 const staleWrites: Partial<Record<OperationName, Pick<Refusal, 'status' | 'message' | 'errors'>>> =
   {
     changePullRequestBase: {
@@ -170,6 +165,14 @@ export function createFailureScript(
     };
   }
 
+  function requireScope(
+    operation: OperationName | undefined,
+    supports: (operation: OperationName) => boolean,
+    feature: (operation: OperationName) => string
+  ): void {
+    if (operation && !supports(operation)) throw unsupported(feature(operation));
+  }
+
   function disruptionOf(
     failure: ScriptedFailure,
     operation: OperationName | undefined
@@ -188,19 +191,22 @@ export function createFailureScript(
       case 'graphql-errors':
         return graphqlErrors(failure.errors, operation);
       case 'page-claims-more-results':
-        if (operation && !cursorPagedLists.has(operation)) {
-          throw unsupported(`a page that claims more results from ${operation}`);
-        }
+        requireScope(
+          operation,
+          (scope) => cursorPagedLists.has(scope),
+          (scope) => `a page that claims more results from ${scope}`
+        );
         return { kind: failure.kind };
       case 'state-changed':
-        if (operation && !(operation in staleWrites)) {
-          throw unsupported(`the state changing under ${operation}, which writes nothing`);
-        }
+        requireScope(
+          operation,
+          (scope) => scope in staleWrites,
+          (scope) => `the state changing under ${scope}, which writes nothing`
+        );
         return { kind: failure.kind };
     }
   }
 
-  /** What the rule does with a request for the operation, or `null` when it leaves that one alone. */
   function disruptionBy({ operation: scope, disruption }: Rule, operation: OperationName) {
     if (scope !== undefined && scope !== operation) return null;
     switch (disruption.kind) {

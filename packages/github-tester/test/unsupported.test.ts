@@ -131,6 +131,12 @@ it.each<[string, ScriptedFailure, OperationName | undefined, string]>([
     'readRepository',
     'a page that claims more results from readRepository',
   ],
+  [
+    'the state changing under an operation that writes nothing',
+    { kind: 'state-changed' },
+    'readPullRequestStacks',
+    'the state changing under readPullRequestStacks, which writes nothing',
+  ],
 ])(
   'fails a scenario that scripts %s, through both drivers',
   drivenAdapterIntegrationTests,

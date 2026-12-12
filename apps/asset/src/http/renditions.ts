@@ -73,53 +73,78 @@ function describe(reply: FastifyReply, id: string, rendition: Rendition) {
   if (rendition.byteLength !== undefined) reply.header('Content-Length', rendition.byteLength);
   return reply;
 }
+const dimension = (axis: 'Width' | 'Height', alias: boolean) => ({
+  type: 'string',
+  default: 'inherit',
+  description: `${axis}${alias ? ' (alias; never combine with the long name)' : ''}: a positive integer, preserve (the Default Source's displayed ${axis.toLowerCase()}) or inherit (default: derived from the one selected Source). See the sizing table.`,
+  examples: ['1920', 'preserve', 'inherit'],
+});
 const selectorSchema = {
   type: 'object',
   properties: {
-    w: { type: 'string', description: 'Width alias: positive integer, preserve or inherit.' },
-    width: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
-    h: { type: 'string', description: 'Height alias: positive integer, preserve or inherit.' },
-    height: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
+    w: dimension('Width', true),
+    width: dimension('Width', false),
+    h: dimension('Height', true),
+    height: dimension('Height', false),
     format: {
       type: 'string',
       enum: [...renditionSelectors.format],
+      default: 'preserve',
       description:
-        'Output format. Static SDR JPEG, PNG and WebP Sources and the first frame of animated SDR WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit. Animations stay animated only in webp and gif.',
+        'Output format; preserve (default) follows the Default Source, inherit the selected Source. Static SDR JPEG, PNG and WebP Sources and the first frame of animated SDR WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit and use the general output limits. AVIF encodes at effort 1. Animations stay animated only in webp and gif.',
+      examples: ['webp', 'preserve'],
     },
     fit: {
       type: 'string',
       enum: [...renditionSelectors.fit],
       description:
-        'Omitted rejects aspect-ratio changes (beyond 1-px pair correction). inside scales proportionally within bounds without padding; contain pads centered on the exact canvas within Source bounds; cover center-crops; fill stretches.',
+        'No default: omitted fit requires strict proportional sizing and rejects aspect-ratio changes beyond the one-pixel pair correction. inside scales proportionally within bounds without padding; contain pads centered on the exact canvas within Source bounds; cover center-crops; fill stretches. See the sizing table.',
+      examples: ['inside', 'contain'],
     },
     padding: {
       type: 'string',
+      default: '#000000',
       description:
-        'Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored.',
+        'Contain only (400 with any other fit). Defaults to opaque black (#000000) when padding is needed; explicit #rrggbb (encode # as %23 in URLs), rgb(r,g,b) with integer channels 0-255, or transparent. transparent requires an alpha-capable output format and fails 422 for JPEG even with transparency=coerce. Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored and exact Source bytes that need no processing are still served.',
+      examples: ['#ff8800', 'rgb(255,136,0)', 'transparent'],
     },
     motion: {
       type: 'string',
       enum: [...renditionSelectors.motion],
+      default: 'preserve',
       description:
-        'preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), beyond the configured animation frame and frame-pixel limits, or when every frame is or becomes identical, which the encoders merge into one still.',
+        'preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), beyond the configured animation limits (10,000 frames and 50,000,000 decoded frame pixels by default), or when every frame is or becomes identical, which the encoders merge into one still.',
+      examples: ['static', 'animated'],
     },
-    range: { type: 'string', enum: [...renditionSelectors.range] },
+    range: {
+      type: 'string',
+      enum: [...renditionSelectors.range],
+      default: 'preserve',
+      description:
+        'Dynamic range; preserve (default) follows the Default Source, inherit the selected Source. sdr prefers authored SDR Sources, then embedded authored SDR bases, then qualified conversion. Only SDR output is generated, so hdr is served as exact HDR Source bytes and otherwise fails 422.',
+      examples: ['sdr'],
+    },
     gamut: {
       type: 'string',
       enum: [...renditionSelectors.gamut],
+      default: 'preserve',
       description:
-        'Processed outputs keep the Source gamut or convert 8-bit Display-P3 to sRGB and 8-bit sRGB to Display-P3; other gamut changes, including 16-bit conversions and widening to Rec. 2020, fail 422.',
+        'preserve (default) follows the Default Source, inherit the selected Source. Processed outputs keep the Source gamut or convert 8-bit Display-P3 to sRGB and 8-bit sRGB to Display-P3; other gamut changes, including 16-bit conversions and widening to Rec. 2020, fail 422.',
+      examples: ['srgb', 'p3'],
     },
     depth: {
       type: 'string',
       enum: ['preserve', 'inherit', ...renditionSelectors.depth.map(String)],
       description:
-        'Omitted chooses a depth the output format supports (16 only for 16-bit PNG Sources delivered as PNG). Processed outputs support 8 for every format and 16 for PNG.',
+        'No default value: omitted chooses a depth the output format supports (16 only for 16-bit PNG Sources delivered as PNG). preserve follows the Default Source and inherit the selected Source. Processed outputs support 8 for every format and 16 for PNG.',
+      examples: ['8', '16'],
     },
     transparency: {
       type: 'string',
+      default: 'preserve',
       description:
-        'preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b). coerce keeps alpha where the output supports it, thresholds GIF alpha at 50% and otherwise drops alpha keeping color channels; a background color composites translucent Sources and rejects Source formats without transparency, while opaque images are unchanged.',
+        'preserve (default), inherit, coerce, #rrggbb (encode # as %23) or rgb(r,g,b). coerce keeps alpha where the output supports it, thresholds GIF alpha at 50% and otherwise drops alpha keeping color channels; a background color composites translucent Sources and rejects Source formats without transparency, while opaque images are unchanged.',
+      examples: ['coerce', '#ffffff'],
     },
   },
   additionalProperties: false,
@@ -208,6 +233,40 @@ function respondRendition(
   return reply.send(stream);
 }
 
+const renditionDescription = [
+  'Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.',
+  '',
+  '**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.',
+  '',
+  '**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.',
+  '',
+  '| Request | Omitted fit | inside | contain | cover | fill |',
+  '| --- | --- | --- | --- | --- | --- |',
+  '| Both axes inherit | Selected Source size | same | same | same | same |',
+  '| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |',
+  '| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |',
+  '| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |',
+  '| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |',
+  '',
+  '**Examples** (Source size, query, result):',
+  '',
+  '- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.',
+  '- 3840x2158, `?w=1920`: 1920x1079.',
+  '- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.',
+  '- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.',
+  '- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.',
+  '- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).',
+  '- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.',
+  '',
+  '**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.',
+  '',
+  '**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.',
+  '',
+  '**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.',
+  '',
+  '**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification. Problems use `Cache-Control: no-store` and never include internal causes.',
+].join('\n');
+
 /** Public delivery of exact Source bytes and qualified proportional SDR Renditions at the
  * stable Asset URL. Lifecycle and membership precede validators and processing. */
 export function registerRenditionRoutes(app: FastifyInstance, execution: SourceExecution) {
@@ -218,30 +277,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
       tags: ['Renditions'],
       security: [],
       summary: 'Deliver an Asset Rendition',
-      description:
-        'Resolves the complete request across active Sources before ranking eligible inputs: authored SDR ' +
-        'precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed ' +
-        'area (or eligible Default / largest eligible Source within the required class when both axes inherit) ' +
-        'with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes ' +
-        '(including their metadata) when recorded facts prove the complete request (including unused contain ' +
-        'padding), or a qualified SDR rendition (static JPEG, PNG or WebP Sources and first frames of animated ' +
-        'WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF, and animated WebP Sources kept animated in WebP or ' +
-        'GIF with their composed frames, delays and loop count, with qualified gamut, depth and transparency ' +
-        'changes) with omitted fit or explicit inside, contain, ' +
-        'cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and ' +
-        'enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from ' +
-        'one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; ' +
-        'omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction ' +
-        'toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without ' +
-        'padding; contain produces the exact centered padded canvas within supplying Source bounds (default ' +
-        'opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output ' +
-        'gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent ' +
-        'introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); ' +
-        'cover center-crops; fill stretches. A stored Materialized rendition of an active Source answers the ' +
-        'request when its verified actual facts match direct Source processing, or serves as a qualified ' +
-        'processing input; missing or unsuitable stored bytes fall back to another input and then the Source. ' +
-        'Responses use Cache-Control: no-cache and strong representation-specific ETags naming any stored ' +
-        'rendition used (HEAD omits values requiring generation or stored-byte verification).',
+      description: renditionDescription,
       querystring: selectorSchema,
       response: {
         200: {
@@ -249,14 +285,18 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
           content: { 'image/*': { schema: {} } },
         },
         304: { description: 'The current Rendition matches If-None-Match' },
-        400: problemResponse('Malformed, duplicate, conflicting or unknown selectors'),
-        404: problemResponse('The Asset is unavailable'),
-        422: problemResponse(
-          'Unsupported Rendition (unsupported-rendition), generated output exceeds cap (output-limit-exceeded), or terminal unreadable Source facts (source-uninspectable)'
+        400: problemResponse(
+          'Malformed, duplicate, conflicting or unknown selectors, both aliases on one axis, or padding without fit=contain (invalid-rendition-request)'
         ),
-        500: problemResponse('Supplementary inspection exhausted its retries (inspection-failed)'),
+        404: problemResponse('The Asset is unavailable (asset-not-found)'),
+        422: problemResponse(
+          'No eligible Source satisfies the complete request, including colored padding on outputs without a known sRGB transfer, Rec. 2020 or 16-bit gamut changes, animations beyond the animation limits or collapsed to one still (unsupported-rendition); generated output exceeds the encoded output cap (output-limit-exceeded); or required Source facts are terminally unreadable (source-uninspectable)'
+        ),
+        500: problemResponse(
+          'Supplementary inspection exhausted its retries (inspection-failed), or processing failed in a way retrying cannot fix (processing-failed); no Retry-After'
+        ),
         503: problemResponse(
-          'Supplementary inspection is pending (metadata-pending) or delivery is temporarily unavailable (processing-unavailable); retry after Retry-After',
+          'Supplementary inspection is pending (metadata-pending), or a deadline, capacity limit, shutdown or dependency outage temporarily prevented delivery (processing-unavailable); retry after Retry-After',
           true
         ),
       },

@@ -197,7 +197,12 @@ export function renditionProcessorContract(
             source: env.sampleSource,
             request: baseRequest,
             reference: env.sampleSource,
-            target: { width: targetWidth, height: targetHeight, exact: false },
+            target: {
+              width: targetWidth,
+              height: targetHeight,
+              exact: false,
+              framing: 'proportional',
+            },
             sourceSup: null,
             refSup: null,
           })
@@ -207,7 +212,12 @@ export function renditionProcessorContract(
             source: env.sampleSource,
             request: { ...baseRequest, format: 'webp' },
             reference: env.sampleSource,
-            target: { width: targetWidth, height: targetHeight, exact: false },
+            target: {
+              width: targetWidth,
+              height: targetHeight,
+              exact: false,
+              framing: 'proportional',
+            },
             sourceSup: null,
             refSup: null,
           })
@@ -217,7 +227,12 @@ export function renditionProcessorContract(
             source: env.sampleSource,
             request: { ...baseRequest, range: 'hdr' },
             reference: env.sampleSource,
-            target: { width: targetWidth, height: targetHeight, exact: false },
+            target: {
+              width: targetWidth,
+              height: targetHeight,
+              exact: false,
+              framing: 'proportional',
+            },
             sourceSup: null,
             refSup: null,
           })
@@ -367,7 +382,7 @@ export function renditionProcessorContract(
                 transparency: 'inherit',
               },
               reference: env.sampleSource,
-              target: { width: w, height: paddedH, exact: false },
+              target: { width: w, height: paddedH, exact: false, framing: 'contain' },
               sourceSup: null,
               refSup: null,
             })
@@ -377,6 +392,60 @@ export function renditionProcessorContract(
         }
       }
     );
+
+    it('qualifies unused colored contain padding for a Rec. 2020 output in qualify and mayQualify', async () => {
+      const env = await setup();
+      try {
+        const w = Math.max(1, Math.floor(env.sampleSource.facts.width / 2));
+        const h = Math.max(1, Math.floor(env.sampleSource.facts.height / 2));
+        expect(
+          env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: { ...env.sampleSupplementary, gamut: 'rec2020' },
+            target: {
+              width: w,
+              height: h,
+              exactGeometry: false,
+              format: 'jpg',
+              mimeType: 'image/jpeg',
+              motion: 'static',
+              range: 'sdr',
+              gamut: 'rec2020',
+              depth: { kind: 'exact', depth: { kind: 'single', bits: 8 } },
+              transparency: { kind: 'preserve-alpha', alpha: 'opaque' },
+              fit: 'contain',
+              padding: '#ff8800',
+              framing: 'proportional',
+              contentWidth: w,
+              contentHeight: h,
+            },
+          })
+        ).toMatchObject({ path: 'sdr-resize', gamut: 'rec2020' });
+        expect(
+          env.port.qualification.mayQualify({
+            source: env.sampleSource,
+            request: {
+              width: w,
+              height: h,
+              format: 'inherit',
+              fit: 'contain',
+              padding: '#ff8800',
+              motion: 'inherit',
+              range: 'sdr',
+              gamut: 'rec2020',
+              depth: 'auto',
+              transparency: 'inherit',
+            },
+            reference: env.sampleSource,
+            target: { width: w, height: h, exact: false, framing: 'proportional' },
+            sourceSup: null,
+            refSup: null,
+          })
+        ).toBe(true);
+      } finally {
+        await env.close();
+      }
+    });
 
     it('declines transparent contain padding for JPEG in qualification, mayQualify and process', async () => {
       const env = await setup();
@@ -412,7 +481,7 @@ export function renditionProcessorContract(
               transparency: 'coerce',
             },
             reference: env.sampleSource,
-            target: { width: w, height: paddedH, exact: false },
+            target: { width: w, height: paddedH, exact: false, framing: 'contain' },
             sourceSup: null,
             refSup: null,
           })

@@ -167,7 +167,7 @@ export interface RenditionPotentialInput {
   readonly source: AcceptedSource;
   readonly request: RenditionRequest;
   readonly reference: AcceptedSource;
-  readonly target: { readonly width: number; readonly height: number; readonly exact: boolean };
+  readonly target: Pick<ResolvedRenditionGeometry, 'width' | 'height' | 'exact' | 'framing'>;
   readonly sourceSup: SupplementaryFacts | null;
   readonly refSup: SupplementaryFacts | null;
 }

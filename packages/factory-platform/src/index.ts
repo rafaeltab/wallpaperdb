@@ -3,11 +3,13 @@ export type { Executable } from './process.js';
 export { publisher } from './durable.js';
 export {
   initializeState,
+  initializeNamespace,
   durabilitySettings,
   stateDirectory,
   readRecord,
   requiredRecord,
   recordNames,
+  replaceProgress,
 } from './durable.js';
 export {
   intentSchema,

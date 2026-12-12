@@ -43,10 +43,8 @@ Apply the [minimal-comments policy](../../../../docs/coding-standards/project-or
 - When an existing comment or doc line is wrong, stale, or contradictory, recommend deleting it rather than expanding prose unless the doc is spec-required or operationally necessary (still flag genuinely false or misleading spec-required operational docs). Treat comment or prose wording polish as non-blocking and skip it.
 
 Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
-and port-contract parity gaps. Read
-[tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) and skip
-reporting lintable findings in the mechanical categories owned by automated tooling (`make lint`,
-`make check-types`, `format:check`, and Biome formatting/assist).
+and port-contract parity gaps. Skip the mechanical categories listed in the
+[tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md).
 
 ## Write the result
 

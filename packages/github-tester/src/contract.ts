@@ -172,7 +172,6 @@ export interface GitHubSimulation {
    */
   requiredChecks(pullRequest: number): ReadonlySet<string> | null;
   workflowRuns(): readonly WorkflowRun[];
-  /** The jobs of a workflow run, in the order the run names them. `null` for a run it lacks. */
   workflowRunJobs(run: number): readonly WorkflowJob[] | null;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;

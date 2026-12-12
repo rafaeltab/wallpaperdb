@@ -367,6 +367,18 @@
                           "maxPixels": {
                             "type": "integer"
                           },
+                          "maxAnimationFrames": {
+                            "type": "integer",
+                            "description": "Most frames an animated output keeps."
+                          },
+                          "maxAnimationPixels": {
+                            "type": "integer",
+                            "description": "Most frames times displayed pixels an animated output keeps."
+                          },
+                          "maxOutputBytes": {
+                            "type": "integer",
+                            "description": "Largest generated encoded output."
+                          },
                           "fits": {
                             "type": "array",
                             "items": {
@@ -375,7 +387,15 @@
                             }
                           }
                         },
-                        "required": ["maxWidth", "maxHeight", "maxPixels", "fits"],
+                        "required": [
+                          "maxWidth",
+                          "maxHeight",
+                          "maxPixels",
+                          "maxAnimationFrames",
+                          "maxAnimationPixels",
+                          "maxOutputBytes",
+                          "fits"
+                        ],
                         "additionalProperties": false
                       }
                     },
@@ -742,6 +762,18 @@
                               "maxPixels": {
                                 "type": "integer"
                               },
+                              "maxAnimationFrames": {
+                                "type": "integer",
+                                "description": "Most frames an animated output keeps."
+                              },
+                              "maxAnimationPixels": {
+                                "type": "integer",
+                                "description": "Most frames times displayed pixels an animated output keeps."
+                              },
+                              "maxOutputBytes": {
+                                "type": "integer",
+                                "description": "Largest generated encoded output."
+                              },
                               "fits": {
                                 "type": "array",
                                 "items": {
@@ -750,7 +782,15 @@
                                 }
                               }
                             },
-                            "required": ["maxWidth", "maxHeight", "maxPixels", "fits"],
+                            "required": [
+                              "maxWidth",
+                              "maxHeight",
+                              "maxPixels",
+                              "maxAnimationFrames",
+                              "maxAnimationPixels",
+                              "maxOutputBytes",
+                              "fits"
+                            ],
                             "additionalProperties": false
                           }
                         },

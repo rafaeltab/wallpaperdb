@@ -19,7 +19,7 @@ import {
   wrapTiff16,
 } from '../native/index.js';
 import { inspectSharpFacts } from '../native/sharp-facts.js';
-import { workerExits } from './worker-exits.js';
+import { workerExitFor, workerExits } from './worker-exits.js';
 
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/);
 const input = z
@@ -601,16 +601,9 @@ const supportedSource = (sourceMeta: Metadata) =>
   supportedFrames(sourceMeta) &&
   !(convertGamut && sourceMeta.depth === 'ushort');
 
-/** Node system errors (ENOSPC, EMFILE, EIO, ENOMEM and the like) come from the host, not the
- * bytes; libvips decode and encode errors carry no system code. */
-const hostFailure = (error: unknown) =>
-  typeof (error as { code?: unknown } | null)?.code === 'string' &&
-  /^E[A-Z]+$/.test((error as { code: string }).code);
-const failureExit = (error: unknown) =>
-  hostFailure(error) ? workerExits.environment : workerExits.processing;
 // libvips stream errors can surface outside the awaited pipeline; classify them the same way.
-process.on('uncaughtException', (error) => process.exit(failureExit(error)));
-process.on('unhandledRejection', (error) => process.exit(failureExit(error)));
+process.on('uncaughtException', (error) => process.exit(workerExitFor(error)));
+process.on('unhandledRejection', (error) => process.exit(workerExitFor(error)));
 
 try {
   const valid = await streamSourceToFile();
@@ -650,5 +643,5 @@ try {
 } catch (error) {
   await removeStaged();
   await unlink(input.outputPath).catch(() => undefined);
-  process.exit(failureExit(error));
+  process.exit(workerExitFor(error));
 }

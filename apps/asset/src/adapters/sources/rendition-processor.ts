@@ -15,6 +15,7 @@ import {
 } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild, type NativeChild } from '../native/index.js';
 import { stagedFile } from './staged-file.js';
+import { persistentWorkerExits } from './worker-exits.js';
 
 const workerOutcomeSchema = z.union([
   z.object({ limitExceeded: z.literal(true) }).strict(),
@@ -57,16 +58,13 @@ type ProcessedFacts = Extract<z.infer<typeof workerOutcomeSchema>, { facts: unkn
 const maxStdoutBytes = (job: RenditionProcessingJob) =>
   4096 + 9 * (job.sourceFacts.animation?.frames ?? 1);
 const failure = (operation: string) => (cause: unknown) => new SourceFailure({ operation, cause });
-/** Worker exits: 1 decode or encode error, 2 bytes that differ from their facts, 3 a Source the
- * worker cannot process. Each repeats on retry; signals, aborts and spawn errors may not. */
-const rejectingExits: ReadonlySet<unknown> = new Set([1, 2, 3]);
 const workerFailure = (cause: unknown) => {
   const exit =
     cause instanceof Error ? (cause.cause as { code?: unknown; aborted?: unknown }) : undefined;
   return new SourceFailure({
     operation: 'resize-rendition',
     cause,
-    ...(exit && rejectingExits.has(exit.code) && exit.aborted === false
+    ...(exit && persistentWorkerExits.has(exit.code) && exit.aborted === false
       ? { persistent: true as const }
       : {}),
   });

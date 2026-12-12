@@ -5,7 +5,6 @@ export interface StackState {
   create(pullRequests: readonly number[]): number;
   add(stack: number, pullRequests: readonly number[]): void;
   dissolve(stack: number): void;
-  /** `null` when the repository has no such stack. */
   read(stack: number): SimulatedStack | null;
   holding(pullRequest: number): readonly SimulatedStack[];
 }

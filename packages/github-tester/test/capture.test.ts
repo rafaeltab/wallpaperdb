@@ -38,7 +38,6 @@ const storedFiles = [
 
 interface Scenario {
   readonly tester: GitHubTester;
-  /** The GitHub the script talks to: the tester's fake server, and what dissolves a stack. */
   readonly github: UnstackingGitHub;
   readonly directory: string;
   /** Captures the simulated GitHub the way the script captures the real one. */

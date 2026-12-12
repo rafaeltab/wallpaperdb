@@ -58,6 +58,5 @@ export const stackDetails = z.object({
  */
 export type Stack = z.infer<typeof stackPage>['entries'][number];
 export type StackPullRequest = z.infer<typeof stackPullRequest>;
-/** The stack object as GitHub answers a write with it, which describes each pull request further. */
 export type StackDetails = z.infer<typeof stackDetails>;
 export type StackPullRequestDetails = z.infer<typeof stackPullRequestDetails>;

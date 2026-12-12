@@ -8,7 +8,6 @@ import {
 } from './operations.js';
 
 export interface WrittenRepository {
-  /** REST root of the GitHub that holds the repository. */
   readonly baseUrl: string;
   readonly token: string;
   readonly owner: string;

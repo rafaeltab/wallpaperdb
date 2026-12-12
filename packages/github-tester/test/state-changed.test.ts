@@ -33,7 +33,6 @@ interface Write {
   readonly operation: 'changePullRequestBase' | 'createStack' | 'addPullRequestsToStack';
   prepare(tester: GitHubTester): void;
   write(tester: GitHubTester): Promise<{ readonly ok: boolean }>;
-  /** What a later read shows of the state the write changes. */
   written(tester: GitHubTester): Promise<unknown>;
   readonly failure: GitHubFailure;
   readonly before: unknown;

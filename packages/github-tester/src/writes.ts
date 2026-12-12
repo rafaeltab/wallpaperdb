@@ -45,7 +45,6 @@ function tooFew(needed: number, supplied: number): WriteRejection {
   );
 }
 
-/** How GitHub names the pull requests a write of a stack cannot take, with what it says of them. */
 function named(numbers: readonly number[], one: string, several: string): string {
   const list = numbers.map((number) => `#${number}`).join(', ');
   return numbers.length === 1 ? `Pull request ${list} ${one}` : `Pull requests ${list} ${several}`;
@@ -64,10 +63,6 @@ export function createWrites({ pullRequests, branches, stacks, comparison }: Wri
     return null;
   }
 
-  /**
-   * Why GitHub does not put the pull requests on top of `below`, the branch the stack reaches so
-   * far, or `null` when it does. A stack that is only starting takes any base for its bottom.
-   */
   function stackRefusal(numbers: readonly number[], below: string | null): WriteRejection | null {
     const missing = numbers.filter((number) => pullRequests.read(number) === null);
     if (missing.length > 0) return missingPullRequests(missing);

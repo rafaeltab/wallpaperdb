@@ -5,7 +5,6 @@ const api = 'https://api.github.com/repos/octo-org/demo';
 const web = 'https://github.com/octo-org/demo';
 const head = '29080159438bed8cd1015ef868644b9c9cf2dc47';
 
-/** What the SDK reports for `pullRequestAnswer(retargetedPullRequest)`. */
 export const retargetedPullRequest: RestPullRequest = {
   active_lock_reason: null,
   additions: 2,
@@ -68,7 +67,6 @@ export const retargetedPullRequest: RestPullRequest = {
   user: hubotRest,
 };
 
-/** The pull request as GitHub answers it, with the fields the SDK does not report. */
 export function pullRequestAnswer(pullRequest: RestPullRequest) {
   const repo = { id: 1492350441, name: 'demo', full_name: 'octo-org/demo', url: api };
   const link = (href: string) => ({ href });

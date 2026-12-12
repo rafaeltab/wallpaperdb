@@ -186,7 +186,6 @@ function lookups<Node, Key extends string>(
   });
 }
 
-/** Objects of GitHub's REST pull request object that the SDK leaves out, as it does its repositories. */
 const unreportedPullRequestFields = [
   '_links',
   'assignee',
@@ -415,7 +414,6 @@ const preparingAnswers: Partial<Record<CapturedOperation, number>> = {
 const stackTheCaptureCreates = (tester: GitHubDsl) =>
   tester.createStack([capturedPullRequests.stackBottom, capturedPullRequests.stackSecond]);
 
-/** What the capture wrote before it made a call, which the call finds. */
 const writtenBefore: Partial<Record<CapturedOperation, (tester: GitHubDsl) => void>> = {
   readPullRequestStacks: stackTheCaptureCreates,
   addPullRequestsToStack: stackTheCaptureCreates,

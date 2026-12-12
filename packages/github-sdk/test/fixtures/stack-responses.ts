@@ -28,7 +28,6 @@ function member(position: number): StackPullRequestDetails {
   };
 }
 
-/** A stack of pull requests #11 and #12 as GitHub answers the write that made it. */
 export const writtenStack: StackDetails = {
   base: { ref: 'main' },
   created_at: '2026-01-01T00:00:27Z',
@@ -40,7 +39,6 @@ export const writtenStack: StackDetails = {
   url: `${api}/stacks/15`,
 };
 
-/** A stack as GitHub's list of stacks holds it, which says less of each pull request. */
 export function listedStack(number: number): Stack {
   return {
     ...writtenStack,

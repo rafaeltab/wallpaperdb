@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createGitHub } from '@wallpaperdb/github-sdk';
+import { createGitHub, type ValidationErrorDetail } from '@wallpaperdb/github-sdk';
 import type {
   Admission,
   GitHubSimulation,
@@ -39,12 +39,25 @@ function restQuota({ limit, used, remaining, resetAtSeconds }: QuotaSnapshot) {
   return { limit, used, remaining, reset: resetAtSeconds };
 }
 
-function refusalBody(status: number, message: string) {
-  return { message, documentation_url: 'https://docs.github.com/rest', status: String(status) };
+/** GitHub leaves a fact it does not give out of an entry of `errors`. */
+const listedError = (error: ValidationErrorDetail) =>
+  Object.fromEntries(Object.entries(error).filter(([, fact]) => fact !== null));
+
+function refusalBody(
+  status: number,
+  message: string,
+  errors: readonly ValidationErrorDetail[] = []
+) {
+  return {
+    message,
+    ...(errors.length > 0 ? { errors: errors.map(listedError) } : {}),
+    documentation_url: 'https://docs.github.com/rest',
+    status: String(status),
+  };
 }
 
 function refusalReply(refusal: Refusal): Reply {
-  const { status, message, facts, retryAfterSeconds, graphqlErrorType } = refusal;
+  const { status, message, errors, facts, retryAfterSeconds, graphqlErrorType } = refusal;
   return {
     status,
     headers: {
@@ -53,7 +66,7 @@ function refusalReply(refusal: Refusal): Reply {
     },
     body:
       graphqlErrorType === null
-        ? refusalBody(status, message)
+        ? refusalBody(status, message, errors)
         : { errors: [{ type: graphqlErrorType, message }] },
   };
 }

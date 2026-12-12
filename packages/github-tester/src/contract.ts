@@ -14,6 +14,7 @@ import type {
   PullRequestReview,
   Repository,
   StatusContext,
+  ValidationErrorDetail,
   WorkflowJob,
   WorkflowRun,
   WorkflowStep,
@@ -112,6 +113,7 @@ export interface Refusal {
   readonly failure: GitHubRefusal['kind'];
   readonly status: number;
   readonly message: string;
+  readonly errors: readonly ValidationErrorDetail[];
   /** `null` when the answer carries no quota facts or token scopes. */
   readonly facts: Admission | null;
   readonly retryAfterSeconds: number | null;

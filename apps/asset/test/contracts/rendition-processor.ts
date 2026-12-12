@@ -222,7 +222,7 @@ export function renditionProcessorContract(
             source,
             request: { ...request, ...change },
             reference: source,
-            target: { width, height, exact: true },
+            target: { width, height, exact: true, framing: 'proportional' },
             sourceSup: null,
             refSup: null,
           });

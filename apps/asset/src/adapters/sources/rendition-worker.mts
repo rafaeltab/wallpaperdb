@@ -338,14 +338,18 @@ function shapeFrame(frame: Buffer, sourceMeta: Metadata, padding: Padding | unde
 }
 
 /** Decodes every fully composed Source frame once into an uncompressed staged file that libvips
- * writes and reads without holding the whole animation in memory. */
+ * writes and reads without holding the whole animation in memory. Samples stay in the Source
+ * profile, which the staged animation carries to the output encoder. */
 async function decodeFrames() {
   const total = input.sourcePixels * input.sourceFrames;
   const timing = await sharp(input.inputPath, animationOptions(total)).metadata();
   const delays = timing.delay ?? [];
   if (timing.loop === undefined || delays.length !== input.sourceFrames)
     throw new Error('Source timing missing');
-  await sharp(input.inputPath, animationOptions(total)).ensureAlpha().toFile(input.framesPath);
+  await sharp(input.inputPath, animationOptions(total))
+    .ensureAlpha()
+    .keepIccProfile()
+    .toFile(input.framesPath);
   return { loop: timing.loop, delays };
 }
 
@@ -356,6 +360,7 @@ async function readFrame(index: number, width: number, height: number) {
   } as const;
   const { data, info } = await sharp(input.framesPath, options)
     .extract({ left: 0, top: index * height, width, height })
+    .keepIccProfile()
     .raw()
     .toBuffer({ resolveWithObject: true });
   if (info.channels !== 4) throw new Error('Unexpected frame channels');
@@ -372,6 +377,7 @@ async function stageAnimation(sourceMeta: Metadata): Promise<Content> {
     width: input.width,
     height: input.height,
     loop,
+    ...(sourceMeta.icc ? { icc: sourceMeta.icc } : {}),
   });
   try {
     for (const [index, delay] of delays.entries()) {

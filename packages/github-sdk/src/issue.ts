@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { completeConnection } from './connections.js';
+import { fieldValue, fieldValueFragment } from './project-field-values.js';
 import {
   actor,
   actorFragment,
@@ -20,52 +21,6 @@ import {
 import { count } from './scalars.js';
 
 const fieldValueAlias = (index: number) => `projectField${index}`;
-
-const fieldValueCommonFields = `createdAt
-    databaseId
-    field {
-      ... on ProjectV2FieldCommon {
-        __typename
-        dataType
-        id
-        name
-      }
-    }
-    id
-    updatedAt`;
-
-const fieldValueFragment = `fragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {
-  __typename
-  ... on ProjectV2ItemFieldDateValue {
-    ${fieldValueCommonFields}
-    date
-  }
-  ... on ProjectV2ItemFieldIterationValue {
-    ${fieldValueCommonFields}
-    duration
-    iterationId
-    startDate
-    title
-    titleHTML
-  }
-  ... on ProjectV2ItemFieldNumberValue {
-    ${fieldValueCommonFields}
-    number
-  }
-  ... on ProjectV2ItemFieldSingleSelectValue {
-    ${fieldValueCommonFields}
-    color
-    description
-    descriptionHTML
-    name
-    nameHTML
-    optionId
-  }
-  ... on ProjectV2ItemFieldTextValue {
-    ${fieldValueCommonFields}
-    text
-  }
-}`;
 
 function fieldValueSelections(projectFields: readonly string[]): string {
   return projectFields
@@ -309,86 +264,7 @@ const crossReferencedEvent = z.object({
   willCloseTarget: z.boolean(),
 });
 
-const fieldValueCommon = {
-  createdAt: z.string(),
-  databaseId: count.nullable(),
-  field: z.object({
-    __typename: z.string(),
-    dataType: z.enum([
-      'ASSIGNEES',
-      'LINKED_PULL_REQUESTS',
-      'REVIEWERS',
-      'LABELS',
-      'MILESTONE',
-      'REPOSITORY',
-      'TITLE',
-      'TEXT',
-      'SINGLE_SELECT',
-      'MULTI_SELECT',
-      'NUMBER',
-      'DATE',
-      'ITERATION',
-      'TRACKS',
-      'TRACKED_BY',
-      'ISSUE_TYPE',
-      'PARENT_ISSUE',
-      'SUB_ISSUES_PROGRESS',
-      'CREATED',
-      'UPDATED',
-      'CLOSED',
-    ]),
-    id: z.string(),
-    name: z.string(),
-  }),
-  id: z.string(),
-  updatedAt: z.string(),
-};
-
-const readFieldValue = z.discriminatedUnion('__typename', [
-  z.object({
-    __typename: z.literal('ProjectV2ItemFieldDateValue'),
-    ...fieldValueCommon,
-    date: z.string().nullable(),
-  }),
-  z.object({
-    __typename: z.literal('ProjectV2ItemFieldIterationValue'),
-    ...fieldValueCommon,
-    duration: count,
-    iterationId: z.string(),
-    startDate: z.string(),
-    title: z.string(),
-    titleHTML: z.string(),
-  }),
-  z.object({
-    __typename: z.literal('ProjectV2ItemFieldNumberValue'),
-    ...fieldValueCommon,
-    number: z.number().nullable(),
-  }),
-  z.object({
-    __typename: z.literal('ProjectV2ItemFieldSingleSelectValue'),
-    ...fieldValueCommon,
-    color: z.enum(['GRAY', 'BLUE', 'GREEN', 'YELLOW', 'ORANGE', 'RED', 'PINK', 'PURPLE']),
-    description: z.string().nullable(),
-    descriptionHTML: z.string().nullable(),
-    name: z.string().nullable(),
-    nameHTML: z.string().nullable(),
-    optionId: z.string().nullable(),
-  }),
-  z.object({
-    __typename: z.literal('ProjectV2ItemFieldTextValue'),
-    ...fieldValueCommon,
-    text: z.string().nullable(),
-  }),
-]);
-
-const readFieldValueKinds = new Set<unknown>(readFieldValue.optionsMap.keys());
-
-/** A value of a kind whose contents the SDK does not read is reported by its kind alone. */
-const otherFieldValue = z
-  .object({ __typename: z.string() })
-  .refine(({ __typename }) => !readFieldValueKinds.has(__typename));
-
-const fieldValue = z.union([readFieldValue, otherFieldValue]).nullable();
+const namedFieldValue = fieldValue.nullable();
 
 const projectItemFields = z.object({
   createdAt: z.string(),
@@ -407,7 +283,7 @@ const projectItemFields = z.object({
   updatedAt: z.string(),
 });
 
-export type ProjectItemFieldValue = z.infer<typeof fieldValue>;
+export type ProjectItemFieldValue = z.infer<typeof namedFieldValue>;
 
 /** `fieldValues` holds each Project field the read named; `null` where the item has no value. */
 export type ProjectItem = z.infer<typeof projectItemFields> & {
@@ -419,7 +295,7 @@ function projectItemSchema(projectFields: readonly string[]) {
     const fieldValues: Record<string, ProjectItemFieldValue> = {};
     projectFields.forEach((name, index) => {
       const alias = fieldValueAlias(index);
-      const decoded = fieldValue.safeParse(answered[alias]);
+      const decoded = namedFieldValue.safeParse(answered[alias]);
       if (decoded.success) fieldValues[name] = decoded.data;
       else {
         for (const issue of decoded.error.issues) {

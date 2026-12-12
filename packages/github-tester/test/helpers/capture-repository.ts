@@ -1,4 +1,8 @@
-import { capturedIssues, capturedPullRequests } from '../../src/capture/operations.js';
+import {
+  capturedIssues,
+  capturedProject,
+  capturedPullRequests,
+} from '../../src/capture/operations.js';
 import type { GitHubDsl } from '../../src/index.js';
 
 /**
@@ -38,7 +42,37 @@ export function holdWhatTheCaptureReads(tester: GitHubDsl, owner: string): void 
   tester.setIssueParent(created.issue, created.parent);
   tester.addBlockedBy(created.issue, created.closedBlocker);
   tester.addBlockedBy(created.issue, created.openBlocker);
-  expect(openPullRequests(tester, created)).toEqual(capturedPullRequests);
+  const pullRequests = openPullRequests(tester, created);
+  expect(pullRequests).toEqual(capturedPullRequests);
+  fillProject(tester, created, pullRequests.open);
+}
+
+/** The items of the capture Project, each with the field values the capture reads. */
+function fillProject(
+  tester: GitHubDsl,
+  issues: Record<keyof typeof capturedIssues, number>,
+  pullRequest: number
+) {
+  tester.updateProject({ title: 'wallpaperdb-github-sdk-captures' });
+  const added = [
+    issues.parent,
+    issues.closedBlocker,
+    issues.openBlocker,
+    issues.issue,
+    pullRequest,
+  ];
+  expect(added).toEqual(capturedProject.items);
+  for (const number of added) tester.addProjectItem(number);
+  tester.setProjectFieldValue(issues.parent, 'Status', 'Todo');
+  tester.setProjectFieldValue(issues.closedBlocker, 'Status', 'Done');
+  tester.setProjectFieldValue(issues.openBlocker, 'Status', 'Todo');
+  tester.setProjectFieldValue(issues.issue, 'Status', 'In Progress');
+  tester.setProjectFieldValue(issues.issue, 'Priority', 'P1');
+  tester.setProjectFieldValue(issues.issue, 'Size', 'M');
+  tester.setProjectFieldValue(pullRequest, 'Status', 'In Progress');
+  tester.setProjectFieldValue(pullRequest, 'Size', 'S');
+  expect(issues.closedBlocker).toBe(capturedProject.archived);
+  tester.archiveProjectItem(issues.closedBlocker);
 }
 
 /** The pull requests of the capture repository, each brought to the state the capture reads. */

@@ -30,6 +30,23 @@ export const capturedPullRequests = {
   checked: 10,
 } as const;
 
+/**
+ * The capture Project: number 2 of the account that owns the capture repository. Its items are
+ * the issues and the pull request named here, in this order. The issue has a status, a priority
+ * and a size, and the archived item is the one of the closed blocker.
+ */
+export const capturedProject = {
+  number: 2,
+  items: [
+    capturedIssues.parent,
+    capturedIssues.closedBlocker,
+    capturedIssues.openBlocker,
+    capturedIssues.issue,
+    capturedPullRequests.open,
+  ],
+  archived: capturedIssues.closedBlocker,
+} as const;
+
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
 
@@ -98,4 +115,12 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
   readCheckRequirements: readCapturedCheckRequirements,
   listWorkflowRuns: (github) => github.listWorkflowRuns({ pageSize: 1 }),
   readWorkflowRunJobs: (github) => github.readWorkflowRunJobs(missingWorkflowRun, { pageSize: 1 }),
+  readProject: (github) => github.readProject(),
+  // A filter every item matches and pages smaller than the list, archived items included.
+  listProjectItems: (github) =>
+    github.listProjectItems({
+      query: 'updated:>=2026-01-01',
+      archivedStates: ['ARCHIVED', 'NOT_ARCHIVED'],
+      pageSize: 2,
+    }),
 };

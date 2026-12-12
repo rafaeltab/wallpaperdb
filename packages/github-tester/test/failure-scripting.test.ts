@@ -417,3 +417,81 @@ it.each<[string, ScriptedFailure, object, string]>([
     expect(observed).toEqual(new RangeError(message));
   }
 );
+
+const claimsMore: ScriptedFailure = { kind: 'page-claims-more-results' };
+
+it.each([
+  ['listIssues', 'repository.issues'],
+  ['listPullRequests', 'repository.pullRequests'],
+  ['listProjectItems', 'repositoryOwner.projectV2.items'],
+] as const)(
+  'fails %s as a whole when a page claims more results than can be fetched',
+  drivenAdapterIntegrationTests,
+  async (operation, path) => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.addProjectItem(tester.createIssue());
+      tester.createPullRequest({ headRefName: 'claimed' });
+      tester.failNextRequest(claimsMore, { operation });
+      const results = [await tester.github[operation](), await tester.github[operation]()];
+      return {
+        results,
+        requests: tester.requests().map(({ cost, failure }) => ({ cost, failure })),
+      };
+    });
+
+    const [claimed, complete] = observed.results;
+    expect(claimed).toMatchObject({
+      ok: false,
+      failure: {
+        kind: 'incomplete-read',
+        message: `${path}: GitHub announced a further page without its cursor`,
+      },
+      quota: { resource: 'graphql', graphqlCost: expect.any(Number) },
+    });
+    expect(claimed).not.toHaveProperty('value');
+    expect(complete.ok).toBe(true);
+    expect(observed.requests).toEqual([
+      { cost: claimed.quota.graphqlCost, failure: claimsMore },
+      { cost: claimed.quota.graphqlCost, failure: null },
+    ]);
+  }
+);
+
+it(
+  'holds a page that claims more results for the next read of a list',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.failNextRequest(claimsMore);
+      return failureKinds([
+        await tester.github.readRepository(),
+        await tester.github.readRateLimit(),
+        await tester.github.listProjectItems(),
+        await tester.github.listProjectItems(),
+      ]);
+    });
+
+    expect(observed).toEqual([null, null, 'incomplete-read', null]);
+  }
+);
+
+it(
+  'reports what an entry of a page left incomplete before the results the page claims',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      const labels = Array.from({ length: 101 }, (_, index) => `label-${index}`);
+      tester.createIssue({ labels });
+      tester.failNextRequest(claimsMore);
+      return tester.github.listIssues();
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: {
+        kind: 'incomplete-read',
+        message: 'repository.issues.nodes.0.labels: GitHub holds more entries than it returned',
+      },
+    });
+  }
+);

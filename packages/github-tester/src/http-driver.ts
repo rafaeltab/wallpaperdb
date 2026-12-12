@@ -98,12 +98,9 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
     }
     if (request.method === 'POST' && pathname === '/graphql') {
       const query = graphql.read(request.body);
-      return respondTo(
-        simulation.receive(query.operation, query.cost),
-        ({ admission, graphqlErrors }) => ({
-          body: graphql.execute(query, admission, graphqlErrors),
-        })
-      );
+      return respondTo(simulation.receive(query.operation, query.cost), (answered) => ({
+        body: graphql.execute(query, answered),
+      }));
     }
     const listed = rest.read(request.method, url);
     if (listed) return respondTo(simulation.receive(listed.operation), listed.answer);

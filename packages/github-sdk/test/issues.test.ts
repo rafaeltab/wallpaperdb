@@ -179,7 +179,13 @@ it.each([
       updatedAt: '2026-01-02T00:00:00Z',
     },
   ],
-  ['a kind whose contents are not read', { __typename: 'ProjectV2ItemFieldLabelValue' }],
+  [
+    'a kind whose contents are not read',
+    {
+      __typename: 'ProjectV2ItemFieldLabelValue',
+      field: { __typename: 'ProjectV2Field', dataType: 'LABELS', id: 'PVTF_6', name: 'Labels' },
+    },
+  ],
 ])(
   'reads a Project field value that holds %s',
   drivenAdapterIntegrationTests,

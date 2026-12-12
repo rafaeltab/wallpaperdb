@@ -17,6 +17,7 @@ export type {
   NewWorkflowRun,
   NewWorkflowStep,
   OperationName,
+  ProjectChanges,
   ProtocolDriver,
   PullRequestChanges,
   QuotaSetting,

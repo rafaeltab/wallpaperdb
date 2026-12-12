@@ -19,7 +19,8 @@ export type Disruption =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'timing-out' }
   | { readonly kind: 'refused'; readonly refusal: ScriptedRefusal }
-  | { readonly kind: 'graphql-errors'; readonly errors: readonly GraphqlErrorDetail[] };
+  | { readonly kind: 'graphql-errors'; readonly errors: readonly GraphqlErrorDetail[] }
+  | { readonly kind: 'page-claims-more-results' };
 
 export interface ScriptedDisruption {
   readonly failure: ScriptedFailure;
@@ -83,6 +84,12 @@ function reportsRateLimit({ type, message }: { type?: string; message: string })
   return type === 'RATE_LIMITED' || /secondary rate limit|abuse detection/i.test(message);
 }
 
+const cursorPagedLists: ReadonlySet<OperationName> = new Set([
+  'listIssues',
+  'listPullRequests',
+  'listProjectItems',
+]);
+
 export function createFailureScript(
   apiOf: (operation: OperationName) => Api,
   unsupported: (feature: string) => UnsupportedByGitHubTester
@@ -129,12 +136,18 @@ export function createFailureScript(
       }
       case 'graphql-errors':
         return graphqlErrors(failure.errors, operation);
+      case 'page-claims-more-results':
+        if (operation && !cursorPagedLists.has(operation)) {
+          throw unsupported(`a page that claims more results from ${operation}`);
+        }
+        return { kind: failure.kind };
     }
   }
 
   const applies = (rule: Rule, operation: OperationName) =>
     (rule.operation === undefined || rule.operation === operation) &&
-    (rule.disruption.kind !== 'graphql-errors' || apiOf(operation) === 'graphql');
+    (rule.disruption.kind !== 'graphql-errors' || apiOf(operation) === 'graphql') &&
+    (rule.disruption.kind !== 'page-claims-more-results' || cursorPagedLists.has(operation));
 
   return {
     add(failure, { operation, times = 1 }) {

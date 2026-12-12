@@ -6,6 +6,7 @@ import {
   missingIssueMessage,
   pageBounds,
   queryCost,
+  withProjectFields,
 } from './reads.js';
 import { restBlockedBy } from './rest-issues.js';
 import { type Answer, answerPages, type Reading } from './sdk-answers.js';
@@ -29,7 +30,7 @@ function missingIssue(number: number): GraphqlErrorDetail {
 /** The SDK's issue operations, answered from the model as the SDK reports GitHub's answers. */
 export function issueOperations(simulation: GitHubSimulation, answer: Answer): IssueOperations {
   return {
-    async readIssue(number, options = {}) {
+    async readIssue(number, { projectFields, ...options } = {}) {
       const wanted = issueNumber(number);
       return answer('readIssue', options, (): Reading<Issue> => {
         const issue = simulation.issue(wanted);
@@ -37,11 +38,11 @@ export function issueOperations(simulation: GitHubSimulation, answer: Answer): I
           return { failure: { kind: 'graphql-errors', errors: [missingIssue(wanted)] } };
         }
         const failure = incompleteReads([{ issue, path: 'repository.issue' }]);
-        return failure ? { failure } : { value: issue };
+        return failure ? { failure } : { value: withProjectFields(issue, projectFields) };
       });
     },
 
-    async listIssues({ states, limit, pageSize, ...options } = {}) {
+    async listIssues({ states, limit, pageSize, projectFields, ...options } = {}) {
       const listed = await answerPages(
         answer,
         'listIssues',
@@ -51,7 +52,9 @@ export function issueOperations(simulation: GitHubSimulation, answer: Answer): I
           const matching = simulation
             .issues()
             .filter(({ state }) => states?.includes(state) ?? true);
-          const entries = matching.slice(start, start + size);
+          const entries = matching
+            .slice(start, start + size)
+            .map((issue) => withProjectFields(issue, projectFields));
           const failure = incompleteReads(
             entries.map((issue, index) => ({ issue, path: `repository.issues.nodes.${index}` }))
           );

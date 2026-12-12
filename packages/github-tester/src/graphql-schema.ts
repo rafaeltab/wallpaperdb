@@ -183,6 +183,7 @@ export const schema = buildSchema(`
     id: ID!
     login: String!
     name: String
+    projectV2(number: Int!): ProjectV2
     resourcePath: URI!
     url: URI!
   }
@@ -191,6 +192,7 @@ export const schema = buildSchema(`
     avatarUrl: URI!
     id: ID!
     login: String!
+    projectV2(number: Int!): ProjectV2
     resourcePath: URI!
     url: URI!
   }
@@ -421,6 +423,7 @@ export const schema = buildSchema(`
     number: Int!
     permalink: URI!
     publishedAt: DateTime
+    repository: Repository!
     resourcePath: URI!
     revertResourcePath: URI!
     revertUrl: URI!
@@ -531,6 +534,7 @@ export const schema = buildSchema(`
     parent: Issue
     projectItems(first: Int): ProjectV2ItemConnection
     publishedAt: DateTime
+    repository: Repository!
     resourcePath: URI!
     state: IssueState!
     stateReason: IssueStateReason
@@ -664,5 +668,6 @@ export const schema = buildSchema(`
     node(id: ID!): Node
     rateLimit: RateLimit
     repository(owner: String!, name: String!): Repository
+    repositoryOwner(login: String!): RepositoryOwner
   }
 `);

@@ -15,6 +15,7 @@ import {
   pullRequestNumbers,
   queryCost,
   type Wanted,
+  withProjectFields,
 } from './reads.js';
 import type { Answer, Reading } from './sdk-answers.js';
 
@@ -46,8 +47,14 @@ function reportsMissingItem({ type, path }: GraphqlErrorDetail): boolean {
 }
 
 export function batchedReads(simulation: GitHubSimulation, answer: Answer): BatchedReads {
-  function found(wanted: Wanted): Reading<IssueAndPullRequestLookups> {
-    const issues = wanted.issues.map((number) => ({ number, issue: simulation.issue(number) }));
+  function found(
+    wanted: Wanted,
+    projectFields: readonly string[] | undefined
+  ): Reading<IssueAndPullRequestLookups> {
+    const issues = wanted.issues.map((number) => {
+      const issue = simulation.issue(number);
+      return { number, issue: issue && withProjectFields(issue, projectFields) };
+    });
     const pullRequests = wanted.pullRequests.map((number) => ({
       number,
       pullRequest: simulation.pullRequest(number),
@@ -85,13 +92,13 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
   function read(
     operation: OperationName,
     wanted: Wanted,
-    options: IssueReadOptions
+    { projectFields, ...options }: IssueReadOptions
   ): Promise<GitHubResult<IssueAndPullRequestLookups>> {
     const cost = queryCost({
       issues: wanted.issues.length,
       pullRequests: wanted.pullRequests.length,
     });
-    return answer(operation, options, () => found(wanted), cost);
+    return answer(operation, options, () => found(wanted, projectFields), cost);
   }
 
   return {

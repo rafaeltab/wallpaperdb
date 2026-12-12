@@ -1,4 +1,3 @@
-import { createReadStream, type ReadStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +14,7 @@ import {
   type RenditionProcessingResult,
 } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild, type NativeChild } from '../native/index.js';
+import { stagedFile } from './staged-file.js';
 
 const workerOutcomeSchema = z.union([
   z.object({ limitExceeded: z.literal(true) }).strict(),
@@ -113,44 +113,15 @@ function openStagedRendition(
   removeDir: () => Promise<void>,
   activeStaged: Set<{ close: () => Promise<void> }>
 ): Extract<RenditionProcessingResult, { kind: 'processed' }> {
-  let stream: ReadStream | undefined;
-  let closedFlag = false;
-  let cleaned: Promise<void> | undefined;
-  let finishClosed!: () => void;
-  const closed = new Promise<void>((resolve) => {
-    finishClosed = resolve;
-  });
   const handle = {
-    close: () => {
-      cleaned ??= (async () => {
-        closedFlag = true;
-        stream?.destroy();
-        await removeDir();
-        activeStaged.delete(handle);
-        finishClosed();
-      })();
-      return cleaned;
-    },
+    close: () => file.closeNow(),
   };
+  const file = stagedFile(outputPath, async () => {
+    await removeDir();
+    activeStaged.delete(handle);
+  });
   activeStaged.add(handle);
-  const bytes: AsyncIterable<Uint8Array> = {
-    async *[Symbol.asyncIterator]() {
-      if (closedFlag) return;
-      stream = createReadStream(outputPath);
-      try {
-        for await (const chunk of stream) yield chunk as Buffer;
-      } finally {
-        await handle.close();
-      }
-    },
-  };
-  return {
-    kind: 'processed',
-    facts,
-    bytes,
-    close: () => Effect.promise(() => handle.close()),
-    closed: Effect.promise(() => closed),
-  };
+  return { kind: 'processed', facts, bytes: file.bytes, close: file.close, closed: file.closed };
 }
 
 /** Runs one SDR resize or conversion per isolated native child in the shared foreground lane.

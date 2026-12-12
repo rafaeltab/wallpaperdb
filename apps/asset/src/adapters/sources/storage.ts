@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
+import { stagedFile } from './staged-file.js';
 import { CleanupBytes, CleanupFailure } from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../cleanup/index.js';
 import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
@@ -241,41 +242,10 @@ export function sourceStorageLayer(options: Options) {
       yield* Effect.addFinalizer(() =>
         Effect.promise(() => Promise.allSettled([...stagedDirs].map(removeStaged)))
       );
-      /** Serves a verified staged file once and removes its directory on close or completion. */
-      function stagedBody(dir: string) {
-        let stream: ReturnType<typeof createReadStream> | undefined;
-        let done = false;
-        let removed: Promise<void> | undefined;
-        let finish!: () => void;
-        const closed = new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        const close = () => {
-          removed ??= (async () => {
-            done = true;
-            stream?.destroy();
-            await removeStaged(dir);
-            finish();
-          })();
-          return removed;
-        };
-        const bytes: AsyncIterable<Uint8Array> = {
-          async *[Symbol.asyncIterator]() {
-            if (done) return;
-            stream = createReadStream(join(dir, 'output'));
-            try {
-              for await (const chunk of stream) yield chunk as Buffer;
-            } finally {
-              await close();
-            }
-          },
-        };
-        return {
-          bytes,
-          close: () => Effect.promise(close),
-          closed: Effect.promise(() => closed),
-        };
-      }
+      const stagedBody = (dir: string) => {
+        const { bytes, close, closed } = stagedFile(join(dir, 'output'), () => removeStaged(dir));
+        return { bytes, close, closed };
+      };
       const materialized: MaterializedBytesPort = {
         put: (assetId, materializedId, bytes, digest) =>
           run('put-materialized', (signal) =>

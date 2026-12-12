@@ -9,7 +9,6 @@ import { journeyTests } from "./tags.ts";
 
 test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
 
-/** Saves the Asset URL through a client-managed link download and reads what the browser suggested. */
 async function download(page: Page, url: string) {
   await page.goto("/web/");
   const started = page.waitForEvent("download");

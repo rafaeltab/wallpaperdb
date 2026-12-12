@@ -224,23 +224,11 @@ export interface GitHub {
   ): Promise<GitHubResult<CommitComparison>>;
   /** A repository without the branch is a `not-found` failure. */
   readBranchRef(name: string, options?: CallOptions): Promise<GitHubResult<BranchRef>>;
-  /**
-   * Reads, in one request, whether each check run or status context is required of its pull
-   * request, and reports each in the order it was given.
-   */
   readCheckRequirements(
     checks: readonly CheckReference[],
     options?: CallOptions
   ): Promise<GitHubResult<readonly CheckRequirement[]>>;
-  /**
-   * Lists the workflow runs of the repository. Reads every page, each with a request of its own,
-   * or fails as a whole.
-   */
   listWorkflowRuns(options?: WorkflowRunListOptions): Promise<GitHubResult<WorkflowRunList>>;
-  /**
-   * Reads the jobs of the latest attempt of a workflow run, each with its steps. Reads every page,
-   * each with a request of its own, or fails as a whole.
-   */
   readWorkflowRunJobs(
     run: number,
     options?: WorkflowJobListOptions

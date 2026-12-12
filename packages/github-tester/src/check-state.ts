@@ -4,18 +4,12 @@ import type { CheckCompletion, NewCheck, NewCommitStatus, SimulatedCheck } from 
 import type { SharedObjects } from './shared-objects.js';
 
 export interface CheckState {
-  /**
-   * Starts the commit's check run of this name anew and returns its id. `run` makes it the job of
-   * a workflow run, which it stays when it is started again.
-   */
   start(revision: string, name: string, check: NewCheck, run?: number): string;
   complete(revision: string, name: string, completion: CheckCompletion): void;
-  /** Replaces the commit's status of this context and returns its id. */
   setStatus(revision: string, context: string, status: NewCommitStatus): string;
   require(branch: string, name: string): void;
   /** Names of the check runs and status contexts the branch requires. */
   requiredOn(branch: string): ReadonlySet<string>;
-  /** `null` while the commit has no check run and no status. */
   rollup(oid: string): StatusCheckRollup | null;
   /** The commit's check run of this name. Throws when the commit has none. */
   checkRun(oid: string, name: string): SimulatedCheckRun;
@@ -55,7 +49,6 @@ function outcomeOf(context: Context): Outcome {
   return failing.includes(context.conclusion) ? 'failed' : 'passed';
 }
 
-/** A failure outweighs a check that has not finished, which outweighs the ones that passed. */
 function rolledUp(contexts: readonly Context[]): StatusCheckRollup['state'] {
   const outcomes = contexts.map(outcomeOf);
   if (outcomes.includes('failed')) return 'FAILURE';

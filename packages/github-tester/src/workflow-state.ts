@@ -7,7 +7,6 @@ import { restRoot } from './rest-issues.js';
 
 export interface WorkflowState {
   create(run: NewWorkflowRun): number;
-  /** Newest first. */
   list(): readonly WorkflowRun[];
   /** `null` when the repository has no such run. */
   jobs(run: number): readonly WorkflowJob[] | null;

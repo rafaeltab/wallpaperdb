@@ -36,7 +36,6 @@ export interface PullRequestSurroundings {
   readonly shared: SharedObjects;
   readonly branches: BranchState;
   readonly issues: IssueState;
-  /** The rollup of the checks of a commit, or `null` while it has none. */
   rollupOf(oid: string): StatusCheckRollup | null;
   /** The next number GitHub gives an issue or a pull request, which share their numbers. */
   takeNumber(): number;

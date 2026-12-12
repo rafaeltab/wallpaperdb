@@ -65,7 +65,6 @@ export interface BranchState {
   commit(oid: string): Commit;
   /** A branch name or the id of a commit the repository has; `null` for anything else. */
   resolve(revision: string): StoredCommit | null;
-  /** The commit `resolve` finds. Throws when it finds none. */
   at(revision: string): StoredCommit;
   stored(oid: string): StoredCommit;
   /** `null` when the two commits share no history. */

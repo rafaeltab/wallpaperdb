@@ -19,13 +19,7 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": [
-              "healthy",
-              "unhealthy",
-              "degraded",
-              "error",
-              "shutting_down"
-            ],
+            "enum": ["healthy", "unhealthy", "degraded", "error", "shutting_down"],
             "description": "Overall health status of the service"
           },
           "checks": {
@@ -48,11 +42,7 @@
             "description": "Duration of all checks in milliseconds"
           }
         },
-        "required": [
-          "status",
-          "checks",
-          "timestamp"
-        ],
+        "required": ["status", "checks", "timestamp"],
         "additionalProperties": false
       },
       "ReadyResponse": {
@@ -71,10 +61,7 @@
             "description": "Reason if service is not ready"
           }
         },
-        "required": [
-          "ready",
-          "timestamp"
-        ],
+        "required": ["ready", "timestamp"],
         "additionalProperties": false
       },
       "ProblemDetails": {
@@ -149,10 +136,7 @@
                   "description": "Error code for programmatic handling"
                 }
               },
-              "required": [
-                "field",
-                "message"
-              ],
+              "required": ["field", "message"],
               "additionalProperties": false
             },
             "description": "Array of validation errors"
@@ -167,9 +151,7 @@
     "/health": {
       "get": {
         "summary": "Dependency health",
-        "tags": [
-          "Health"
-        ],
+        "tags": ["Health"],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -203,20 +185,14 @@
                       "properties": {
                         "status": {
                           "type": "integer",
-                          "enum": [
-                            503
-                          ]
+                          "enum": [503]
                         },
                         "timestamp": {
                           "type": "string"
                         },
                         "healthStatus": {
                           "type": "string",
-                          "enum": [
-                            "degraded",
-                            "unhealthy",
-                            "shutting_down"
-                          ]
+                          "enum": ["degraded", "unhealthy", "shutting_down"]
                         },
                         "checks": {
                           "type": "object",
@@ -240,9 +216,7 @@
     "/ready": {
       "get": {
         "summary": "Readiness",
-        "tags": [
-          "Health"
-        ],
+        "tags": ["Health"],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -265,29 +239,18 @@
                     },
                     {
                       "type": "object",
-                      "required": [
-                        "type",
-                        "title",
-                        "status",
-                        "timestamp",
-                        "ready",
-                        "reason"
-                      ],
+                      "required": ["type", "title", "status", "timestamp", "ready", "reason"],
                       "properties": {
                         "status": {
                           "type": "integer",
-                          "enum": [
-                            503
-                          ]
+                          "enum": [503]
                         },
                         "timestamp": {
                           "type": "string"
                         },
                         "ready": {
                           "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "enum": [false]
                         },
                         "reason": {
                           "type": "string"
@@ -343,9 +306,7 @@
     "/assets/{assetId}/capabilities": {
       "get": {
         "summary": "Read the complete Asset capability snapshot without reading image bytes",
-        "tags": [
-          "Delivery"
-        ],
+        "tags": ["Delivery"],
         "parameters": [
           {
             "schema": {
@@ -388,10 +349,7 @@
                             "type": "integer"
                           }
                         },
-                        "required": [
-                          "width",
-                          "height"
-                        ],
+                        "required": ["width", "height"],
                         "additionalProperties": false
                       }
                     },
@@ -425,12 +383,7 @@
                             "type": "array",
                             "items": {
                               "type": "string",
-                              "enum": [
-                                "inside",
-                                "contain",
-                                "cover",
-                                "fill"
-                              ]
+                              "enum": ["inside", "contain", "cover", "fill"]
                             }
                           }
                         },
@@ -453,30 +406,18 @@
                         "properties": {
                           "kind": {
                             "type": "string",
-                            "enum": [
-                              "qualified",
-                              "original-only"
-                            ],
+                            "enum": ["qualified", "original-only"],
                             "description": "Original-only rows offer exact Source bytes at their native size."
                           },
                           "format": {
                             "type": "string",
-                            "enum": [
-                              "jpg",
-                              "png",
-                              "webp",
-                              "avif",
-                              "gif"
-                            ]
+                            "enum": ["jpg", "png", "webp", "avif", "gif"]
                           },
                           "range": {
                             "anyOf": [
                               {
                                 "type": "string",
-                                "enum": [
-                                  "sdr",
-                                  "hdr"
-                                ]
+                                "enum": ["sdr", "hdr"]
                               },
                               {
                                 "type": "null"
@@ -488,11 +429,7 @@
                             "anyOf": [
                               {
                                 "type": "string",
-                                "enum": [
-                                  "srgb",
-                                  "p3",
-                                  "rec2020"
-                                ]
+                                "enum": ["srgb", "p3", "rec2020"]
                               },
                               {
                                 "type": "null"
@@ -509,18 +446,13 @@
                                     "properties": {
                                       "kind": {
                                         "type": "string",
-                                        "enum": [
-                                          "single"
-                                        ]
+                                        "enum": ["single"]
                                       },
                                       "bits": {
                                         "type": "integer"
                                       }
                                     },
-                                    "required": [
-                                      "kind",
-                                      "bits"
-                                    ],
+                                    "required": ["kind", "bits"],
                                     "additionalProperties": false
                                   },
                                   {
@@ -528,9 +460,7 @@
                                     "properties": {
                                       "kind": {
                                         "type": "string",
-                                        "enum": [
-                                          "gain-map"
-                                        ]
+                                        "enum": ["gain-map"]
                                       },
                                       "baseBits": {
                                         "type": "integer"
@@ -539,11 +469,7 @@
                                         "type": "integer"
                                       }
                                     },
-                                    "required": [
-                                      "kind",
-                                      "baseBits",
-                                      "mapBits"
-                                    ],
+                                    "required": ["kind", "baseBits", "mapBits"],
                                     "additionalProperties": false
                                   }
                                 ]
@@ -558,11 +484,7 @@
                             "anyOf": [
                               {
                                 "type": "string",
-                                "enum": [
-                                  "opaque",
-                                  "binary",
-                                  "fractional"
-                                ]
+                                "enum": ["opaque", "binary", "fractional"]
                               },
                               {
                                 "type": "null"
@@ -574,10 +496,7 @@
                             "anyOf": [
                               {
                                 "type": "string",
-                                "enum": [
-                                  "static",
-                                  "animated"
-                                ]
+                                "enum": ["static", "animated"]
                               },
                               {
                                 "type": "null"
@@ -603,10 +522,7 @@
                                   ]
                                 }
                               },
-                              "required": [
-                                "nativeIndex",
-                                "limitsIndex"
-                              ],
+                              "required": ["nativeIndex", "limitsIndex"],
                               "additionalProperties": false
                             }
                           }
@@ -675,9 +591,7 @@
     "/assets/{assetId}/metadata": {
       "get": {
         "summary": "Read Default Source reference facts and current capabilities without bytes",
-        "tags": [
-          "Delivery"
-        ],
+        "tags": ["Delivery"],
         "description": "Readiness concerns only the Default Source. Other ready Sources may still satisfy delivery while this read is pending or failed.",
         "parameters": [
           {
@@ -706,10 +620,7 @@
                     },
                     "readiness": {
                       "type": "string",
-                      "enum": [
-                        "ready",
-                        "original-only"
-                      ],
+                      "enum": ["ready", "original-only"],
                       "description": "Original-only: an unknown fact prevents transformations of the Default Source."
                     },
                     "width": {
@@ -722,22 +633,13 @@
                     },
                     "format": {
                       "type": "string",
-                      "enum": [
-                        "jpg",
-                        "png",
-                        "webp",
-                        "avif",
-                        "gif"
-                      ]
+                      "enum": ["jpg", "png", "webp", "avif", "gif"]
                     },
                     "range": {
                       "anyOf": [
                         {
                           "type": "string",
-                          "enum": [
-                            "sdr",
-                            "hdr"
-                          ]
+                          "enum": ["sdr", "hdr"]
                         },
                         {
                           "type": "null"
@@ -749,11 +651,7 @@
                       "anyOf": [
                         {
                           "type": "string",
-                          "enum": [
-                            "srgb",
-                            "p3",
-                            "rec2020"
-                          ]
+                          "enum": ["srgb", "p3", "rec2020"]
                         },
                         {
                           "type": "null"
@@ -770,18 +668,13 @@
                               "properties": {
                                 "kind": {
                                   "type": "string",
-                                  "enum": [
-                                    "single"
-                                  ]
+                                  "enum": ["single"]
                                 },
                                 "bits": {
                                   "type": "integer"
                                 }
                               },
-                              "required": [
-                                "kind",
-                                "bits"
-                              ],
+                              "required": ["kind", "bits"],
                               "additionalProperties": false
                             },
                             {
@@ -789,9 +682,7 @@
                               "properties": {
                                 "kind": {
                                   "type": "string",
-                                  "enum": [
-                                    "gain-map"
-                                  ]
+                                  "enum": ["gain-map"]
                                 },
                                 "baseBits": {
                                   "type": "integer"
@@ -800,11 +691,7 @@
                                   "type": "integer"
                                 }
                               },
-                              "required": [
-                                "kind",
-                                "baseBits",
-                                "mapBits"
-                              ],
+                              "required": ["kind", "baseBits", "mapBits"],
                               "additionalProperties": false
                             }
                           ]
@@ -819,11 +706,7 @@
                       "anyOf": [
                         {
                           "type": "string",
-                          "enum": [
-                            "opaque",
-                            "binary",
-                            "fractional"
-                          ]
+                          "enum": ["opaque", "binary", "fractional"]
                         },
                         {
                           "type": "null"
@@ -833,10 +716,7 @@
                     },
                     "motion": {
                       "type": "string",
-                      "enum": [
-                        "static",
-                        "animated"
-                      ]
+                      "enum": ["static", "animated"]
                     },
                     "capabilities": {
                       "type": "object",
@@ -864,10 +744,7 @@
                                 "type": "integer"
                               }
                             },
-                            "required": [
-                              "width",
-                              "height"
-                            ],
+                            "required": ["width", "height"],
                             "additionalProperties": false
                           }
                         },
@@ -901,12 +778,7 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "enum": [
-                                    "inside",
-                                    "contain",
-                                    "cover",
-                                    "fill"
-                                  ]
+                                  "enum": ["inside", "contain", "cover", "fill"]
                                 }
                               }
                             },
@@ -929,10 +801,7 @@
                             "properties": {
                               "kind": {
                                 "type": "string",
-                                "enum": [
-                                  "qualified",
-                                  "original-only"
-                                ],
+                                "enum": ["qualified", "original-only"],
                                 "description": "Original-only rows offer exact Source bytes at their native size."
                               },
                               "format": {
@@ -954,10 +823,7 @@
                                 "anyOf": [
                                   {
                                     "type": "string",
-                                    "enum": [
-                                      "static",
-                                      "animated"
-                                    ]
+                                    "enum": ["static", "animated"]
                                   },
                                   {
                                     "type": "null"
@@ -983,10 +849,7 @@
                                       ]
                                     }
                                   },
-                                  "required": [
-                                    "nativeIndex",
-                                    "limitsIndex"
-                                  ],
+                                  "required": ["nativeIndex", "limitsIndex"],
                                   "additionalProperties": false
                                 }
                               }
@@ -1091,9 +954,7 @@
     },
     "/asset-types/{type}/policy": {
       "get": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "security": [
           {
             "ownerSession": []
@@ -1118,9 +979,7 @@
     },
     "/assets/{assetId}/sources": {
       "get": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "parameters": [
           {
             "schema": {
@@ -1155,9 +1014,7 @@
     },
     "/assets/{assetId}/default-source": {
       "put": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1174,10 +1031,7 @@
                     "maxLength": 256
                   }
                 },
-                "required": [
-                  "expectedSourceSetRevision",
-                  "sourceId"
-                ],
+                "required": ["expectedSourceSetRevision", "sourceId"],
                 "additionalProperties": false
               }
             }
@@ -1208,9 +1062,7 @@
     },
     "/assets/{assetId}/sources/{sourceId}": {
       "delete": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1222,9 +1074,7 @@
                     "pattern": "^(0|[1-9][0-9]{0,39})$"
                   }
                 },
-                "required": [
-                  "expectedSourceSetRevision"
-                ],
+                "required": ["expectedSourceSetRevision"],
                 "additionalProperties": false
               }
             }
@@ -1263,9 +1113,7 @@
     },
     "/assets/{assetId}/source-candidates": {
       "post": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1274,11 +1122,7 @@
                 "properties": {
                   "operation": {
                     "type": "string",
-                    "enum": [
-                      "add",
-                      "replace-one",
-                      "replace-set"
-                    ]
+                    "enum": ["add", "replace-one", "replace-set"]
                   },
                   "expectedSourceSetRevision": {
                     "type": "string",
@@ -1290,10 +1134,7 @@
                     "maxLength": 256
                   }
                 },
-                "required": [
-                  "operation",
-                  "expectedSourceSetRevision"
-                ],
+                "required": ["operation", "expectedSourceSetRevision"],
                 "additionalProperties": false
               }
             }
@@ -1324,9 +1165,7 @@
     },
     "/assets/{assetId}/source-candidates/{candidateId}": {
       "get": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "security": [
           {
             "ownerSession": []
@@ -1357,9 +1196,7 @@
         }
       },
       "delete": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "security": [
           {
             "ownerSession": []
@@ -1392,9 +1229,7 @@
     },
     "/assets/{assetId}/source-candidates/{candidateId}/bytes": {
       "put": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "security": [
           {
             "ownerSession": []
@@ -1427,9 +1262,7 @@
     },
     "/assets/{assetId}/source-candidates/{candidateId}/accept": {
       "post": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1438,11 +1271,7 @@
                 "properties": {
                   "operation": {
                     "type": "string",
-                    "enum": [
-                      "add",
-                      "replace-one",
-                      "replace-set"
-                    ]
+                    "enum": ["add", "replace-one", "replace-set"]
                   },
                   "expectedSourceSetRevision": {
                     "type": "string",
@@ -1454,10 +1283,7 @@
                     "maxLength": 256
                   }
                 },
-                "required": [
-                  "operation",
-                  "expectedSourceSetRevision"
-                ],
+                "required": ["operation", "expectedSourceSetRevision"],
                 "additionalProperties": false
               }
             }
@@ -1496,9 +1322,7 @@
     },
     "/assets/{assetId}/sources/{sourceId}/original": {
       "get": {
-        "tags": [
-          "Sources"
-        ],
+        "tags": ["Sources"],
         "security": [
           {
             "ownerSession": []
@@ -1532,9 +1356,7 @@
     "/assets/{assetId}": {
       "get": {
         "summary": "Deliver an Asset Rendition",
-        "tags": [
-          "Renditions"
-        ],
+        "tags": ["Renditions"],
         "description": "Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.\n\n**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.\n\n**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.\n\n| Request | Omitted fit | inside | contain | cover | fill |\n| --- | --- | --- | --- | --- | --- |\n| Both axes inherit | Selected Source size | same | same | same | same |\n| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |\n| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |\n| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |\n| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |\n\n**Examples** (Source size, query, result):\n\n- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.\n- 3840x2158, `?w=1920`: 1920x1079.\n- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.\n- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.\n- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.\n- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).\n- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.\n\n**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.\n\n**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.\n\n**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.\n\n**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification. Problems use `Cache-Control: no-store` and never include internal causes.",
         "parameters": [
           {
@@ -1624,15 +1446,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "jpg",
-                "png",
-                "webp",
-                "avif",
-                "gif",
-                "preserve",
-                "inherit"
-              ],
+              "enum": ["jpg", "png", "webp", "avif", "gif", "preserve", "inherit"],
               "default": "preserve"
             },
             "examples": {
@@ -1651,12 +1465,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "inside",
-                "contain",
-                "cover",
-                "fill"
-              ]
+              "enum": ["inside", "contain", "cover", "fill"]
             },
             "examples": {
               "inside": {
@@ -1695,12 +1504,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "static",
-                "animated"
-              ],
+              "enum": ["preserve", "inherit", "static", "animated"],
               "default": "preserve"
             },
             "examples": {
@@ -1719,12 +1523,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "sdr",
-                "hdr"
-              ],
+              "enum": ["preserve", "inherit", "sdr", "hdr"],
               "default": "preserve"
             },
             "example": "sdr",
@@ -1736,13 +1535,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "srgb",
-                "p3",
-                "rec2020"
-              ],
+              "enum": ["preserve", "inherit", "srgb", "p3", "rec2020"],
               "default": "preserve"
             },
             "examples": {
@@ -1761,14 +1554,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "8",
-                "10",
-                "12",
-                "16"
-              ]
+              "enum": ["preserve", "inherit", "8", "10", "12", "16"]
             },
             "examples": {
               "8": {
@@ -1892,9 +1678,7 @@
       },
       "head": {
         "summary": "Deliver an Asset Rendition",
-        "tags": [
-          "Renditions"
-        ],
+        "tags": ["Renditions"],
         "description": "Delivers exact Source bytes, a stored Materialized rendition or a generated SDR rendition for the complete request. Lifecycle and Source membership are checked before `If-None-Match`, inspection readiness and processing.\n\n**Selection.** Every active Source that can satisfy the whole request is eligible; a Source with any unknown fidelity characteristic the request depends on is excluded from transformation. Within the required class (authored SDR, then embedded authored SDR base, then qualified conversion) the smallest adequate displayed area wins. Equal areas prefer exact Source bytes, then an exact stored output, then least processing, then the Default Source, then stable identity. When both axes inherit, the eligible Default Source wins; only when it is ineligible is the largest eligible Source in the class used.\n\n**Sizing.** Dimensions round half up over exact rationals; a derived zero dimension is unsupported; output never exceeds the supplying Source.\n\n| Request | Omitted fit | inside | contain | cover | fill |\n| --- | --- | --- | --- | --- | --- |\n| Both axes inherit | Selected Source size | same | same | same | same |\n| One numeric axis, other inherits | Other axis derived proportionally from the selected Source | same | same | same | same |\n| preserve on an axis | The Default Source displayed size on that axis; fails 422 when no eligible Source is large enough | as for a numeric axis | as for a numeric axis | as for a numeric axis | as for a numeric axis |\n| Two numeric axes, same ratio | Exact pair, allowing an at-most-one-pixel correction toward it | Exact pair | Exact pair (unused padding is ignored) | Exact pair | Exact pair |\n| Two numeric axes, other ratio | 422 | Proportional within the pair, no padding | Exact pair, content inside it, centered padding | Exact pair, center crop | Exact pair, stretched |\n\n**Examples** (Source size, query, result):\n\n- 3840x2158, `?w=1920&h=1080`: 1920x1080 through the one-pixel correction.\n- 3840x2158, `?w=1920`: 1920x1079.\n- 3840x2158, `?w=1920&h=1081`: 422, two pixels beyond the proportional result.\n- 1920x1079, `?w=1920&h=1080`: 422, correction cannot enlarge.\n- 3000x2000, `?w=1920&h=1080`: 422; `&fit=inside` gives 1620x1080; `&fit=contain` gives a 1920x1080 canvas holding 1620x1080 content on opaque black.\n- `?w=1280&h=720&fit=contain&padding=%23ff8800`: orange padding (`#` encoded as `%23`).\n- `?w=640&format=webp&transparency=coerce`, `?motion=static&format=png`, `?gamut=srgb`.\n\n**No-op fidelity.** When recorded facts prove the Source already satisfies the complete request (including unused contain padding), its exact bytes are served unchanged, with their metadata, and are exempt from the generated output cap. Generated output normalizes orientation, strips private metadata while keeping color profiles, and must fit the configurable 64 MiB encoded output cap before any success header.\n\n**Stored renditions.** A stored Materialized rendition of an active Source is served when its verified actual facts match direct Source processing, or processed as a qualified input for static, opaque, 8-bit sRGB SDR Sources within the configured, measured reuse quality gate. Missing, changed or unsuitable stored bytes and stored-input output that cannot be served fall back to another stored input and then the Source. Requests never create stored renditions.\n\n**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.\n\n**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification. Problems use `Cache-Control: no-store` and never include internal causes.",
         "parameters": [
           {
@@ -1984,15 +1768,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "jpg",
-                "png",
-                "webp",
-                "avif",
-                "gif",
-                "preserve",
-                "inherit"
-              ],
+              "enum": ["jpg", "png", "webp", "avif", "gif", "preserve", "inherit"],
               "default": "preserve"
             },
             "examples": {
@@ -2011,12 +1787,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "inside",
-                "contain",
-                "cover",
-                "fill"
-              ]
+              "enum": ["inside", "contain", "cover", "fill"]
             },
             "examples": {
               "inside": {
@@ -2055,12 +1826,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "static",
-                "animated"
-              ],
+              "enum": ["preserve", "inherit", "static", "animated"],
               "default": "preserve"
             },
             "examples": {
@@ -2079,12 +1845,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "sdr",
-                "hdr"
-              ],
+              "enum": ["preserve", "inherit", "sdr", "hdr"],
               "default": "preserve"
             },
             "example": "sdr",
@@ -2096,13 +1857,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "srgb",
-                "p3",
-                "rec2020"
-              ],
+              "enum": ["preserve", "inherit", "srgb", "p3", "rec2020"],
               "default": "preserve"
             },
             "examples": {
@@ -2121,14 +1876,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "preserve",
-                "inherit",
-                "8",
-                "10",
-                "12",
-                "16"
-              ]
+              "enum": ["preserve", "inherit", "8", "10", "12", "16"]
             },
             "examples": {
               "8": {

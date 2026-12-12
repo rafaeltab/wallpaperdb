@@ -474,7 +474,7 @@ export const pullRequestSchema = z.object({
 /**
  * Field names and values follow GitHub's GraphQL `PullRequest` object. A connection is the complete
  * list of its nodes, and `timelineItems` holds the events that changed, deleted or force-pushed the
- * base branch. `statusCheckRollup` is `null` while the head commit has no check.
+ * base branch.
  */
 export type PullRequest = z.infer<typeof pullRequestSchema>;
 export type PullRequestReview = z.infer<typeof review>;

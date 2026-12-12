@@ -19,6 +19,7 @@ import {
   wrapTiff16,
 } from '../native/index.js';
 import { inspectSharpFacts } from '../native/sharp-facts.js';
+import { workerExits } from './worker-exits.js';
 
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/);
 const input = z
@@ -94,9 +95,9 @@ async function streamSourceToFile(): Promise<boolean> {
     writer.end();
     await finished(writer);
     return length === input.sourceByteLength && hash.digest('hex') === input.sourceDigest;
-  } catch {
+  } catch (error) {
     writer.destroy();
-    return false;
+    throw error;
   }
 }
 
@@ -600,11 +601,22 @@ const supportedSource = (sourceMeta: Metadata) =>
   supportedFrames(sourceMeta) &&
   !(convertGamut && sourceMeta.depth === 'ushort');
 
+/** Node system errors (ENOSPC, EMFILE, EIO, ENOMEM and the like) come from the host, not the
+ * bytes; libvips decode and encode errors carry no system code. */
+const hostFailure = (error: unknown) =>
+  typeof (error as { code?: unknown } | null)?.code === 'string' &&
+  /^E[A-Z]+$/.test((error as { code: string }).code);
+const failureExit = (error: unknown) =>
+  hostFailure(error) ? workerExits.environment : workerExits.processing;
+// libvips stream errors can surface outside the awaited pipeline; classify them the same way.
+process.on('uncaughtException', (error) => process.exit(failureExit(error)));
+process.on('unhandledRejection', (error) => process.exit(failureExit(error)));
+
 try {
   const valid = await streamSourceToFile();
   if (!valid) {
     await removeStaged();
-    process.exit(2);
+    process.exit(workerExits.mismatchedBytes);
   }
   const readMeta = () =>
     sharp(input.inputPath, { failOn: 'warning', limitInputPixels: input.sourcePixels }).metadata();
@@ -612,7 +624,7 @@ try {
   const cicp = await sourceCicp(sourceMeta);
   if (!supportedSource(sourceMeta) || cicp.unsupported) {
     await removeStaged();
-    process.exit(3);
+    process.exit(workerExits.unsupportedSource);
   }
   if (cicp.substitute) {
     await substituteSrgbProfile();
@@ -635,8 +647,8 @@ try {
     const facts = await inspectOutput(encoded.byteLength, encoded.digest);
     process.stdout.write(JSON.stringify({ facts }));
   }
-} catch {
+} catch (error) {
   await removeStaged();
   await unlink(input.outputPath).catch(() => undefined);
-  process.exit(1);
+  process.exit(failureExit(error));
 }

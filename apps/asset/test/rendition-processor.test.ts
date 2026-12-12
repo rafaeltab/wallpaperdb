@@ -345,6 +345,43 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     }
   });
 
+  it('marks a Source libvips cannot decode as a persistent processing failure', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const png = await sharp(
+        Buffer.alloc(256 * 256 * 3, 7).map((_, i) => (i * 31) % 251),
+        {
+          raw: { width: 256, height: 256, channels: 3 },
+        }
+      )
+        .png()
+        .toBuffer();
+      const baseJob = await makeJob('truncated', png, 'png', 64, 64);
+      // The header still parses, so only decoding the pixel data fails.
+      const truncated = png.subarray(0, Math.floor(png.length / 2));
+      stored.set('truncated', truncated);
+      const job = {
+        ...baseJob,
+        sourceFacts: {
+          ...baseJob.sourceFacts,
+          byteLength: truncated.length,
+          digest: createHash('sha256').update(truncated).digest('hex'),
+        },
+      };
+      const failed = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(job)).pipe(Effect.flip)
+      );
+      expect(failed).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'resize-rendition',
+        persistent: true,
+      });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('rejects a Source digest mismatch and removes transient staging', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
@@ -484,6 +521,8 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         cause: 'timeout',
         bound: 'deadline',
       });
+      // A deadline says nothing about the bytes.
+      expect(Cause.squash(exit.cause)).not.toHaveProperty('persistent');
       for (const pid of seenChildren) expect(alive(pid)).toBe(false);
       expect(workerChildren()).toEqual([]);
       expect(await readdir(timeoutEnv.stagingDir)).toEqual([]);
@@ -553,6 +592,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       const exit = await pending;
       if (!Exit.isFailure(exit)) throw new Error('Expected shutdown failure');
       expect(Cause.squash(exit.cause)).toMatchObject({ _tag: 'SourceFailure', bound: 'shutdown' });
+      expect(Cause.squash(exit.cause)).not.toHaveProperty('persistent');
       expect(workerChildren()).toEqual([]);
     } finally {
       stalled.release();

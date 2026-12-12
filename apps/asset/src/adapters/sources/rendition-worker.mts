@@ -19,6 +19,7 @@ import {
   wrapTiff16,
 } from '../native/index.js';
 import { inspectSharpFacts } from '../native/sharp-facts.js';
+import { workerExitFor, workerExits } from './worker-exits.js';
 
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/);
 const input = z
@@ -94,9 +95,9 @@ async function streamSourceToFile(): Promise<boolean> {
     writer.end();
     await finished(writer);
     return length === input.sourceByteLength && hash.digest('hex') === input.sourceDigest;
-  } catch {
+  } catch (error) {
     writer.destroy();
-    return false;
+    throw error;
   }
 }
 
@@ -600,11 +601,15 @@ const supportedSource = (sourceMeta: Metadata) =>
   supportedFrames(sourceMeta) &&
   !(convertGamut && sourceMeta.depth === 'ushort');
 
+// libvips stream errors can surface outside the awaited pipeline; classify them the same way.
+process.on('uncaughtException', (error) => process.exit(workerExitFor(error)));
+process.on('unhandledRejection', (error) => process.exit(workerExitFor(error)));
+
 try {
   const valid = await streamSourceToFile();
   if (!valid) {
     await removeStaged();
-    process.exit(2);
+    process.exit(workerExits.mismatchedBytes);
   }
   const readMeta = () =>
     sharp(input.inputPath, { failOn: 'warning', limitInputPixels: input.sourcePixels }).metadata();
@@ -612,7 +617,7 @@ try {
   const cicp = await sourceCicp(sourceMeta);
   if (!supportedSource(sourceMeta) || cicp.unsupported) {
     await removeStaged();
-    process.exit(3);
+    process.exit(workerExits.unsupportedSource);
   }
   if (cicp.substitute) {
     await substituteSrgbProfile();
@@ -635,8 +640,8 @@ try {
     const facts = await inspectOutput(encoded.byteLength, encoded.digest);
     process.stdout.write(JSON.stringify({ facts }));
   }
-} catch {
+} catch (error) {
   await removeStaged();
   await unlink(input.outputPath).catch(() => undefined);
-  process.exit(1);
+  process.exit(workerExitFor(error));
 }

@@ -1,12 +1,19 @@
 import { Effect, Layer } from 'effect';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   defaultRenditionQualification,
+  MaterializedBytes,
   qualifiedJobDepthBits,
   RenditionProcessor,
   SourceFailure,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
+  isMaterializedId,
+  type MaterializedBytesPort,
+  type MaterializedRecordsPort,
+  type MaterializedRendition,
   type RenditionQualification,
   type SourceInspection,
   type SourceState,
@@ -19,6 +26,53 @@ export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
   qualification: defaultRenditionQualification,
   process: () => Effect.die('unused'),
 });
+
+export const unusedMaterializedBytesLayer = Layer.succeed(MaterializedBytes, {
+  put: () => Effect.die('unused'),
+  read: () => Effect.die('unused'),
+});
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+/** In-memory conditional stored bytes whose reads verify length and digest like the adapter. */
+export function controlledMaterializedBytes(
+  objects: Map<string, Uint8Array> = new Map(),
+  onRead: (materializedId: string) => void = () => undefined
+): MaterializedBytesPort & { readonly objects: Map<string, Uint8Array> } {
+  const key = (assetId: string, materializedId: string) => `${assetId}/${materializedId}`;
+  const fail = (operation: string, cause: string) =>
+    Effect.fail(new SourceFailure({ operation, cause }));
+  return {
+    objects,
+    put: (assetId, materializedId, bytes, digest) =>
+      Effect.suspend(() => {
+        if (!isMaterializedId(materializedId) || sha256(bytes) !== digest)
+          return fail('put-materialized', 'invalid');
+        const prior = objects.get(key(assetId, materializedId));
+        if (prior && sha256(prior) !== digest) return fail('put-materialized', 'conflict');
+        objects.set(key(assetId, materializedId), bytes);
+        return Effect.void;
+      }),
+    read: (assetId, materialized) =>
+      Effect.suspend(() => {
+        onRead(materialized.materializedId);
+        const bytes = objects.get(key(assetId, materialized.materializedId));
+        if (!bytes) return fail('read-materialized', 'missing');
+        if (
+          bytes.byteLength !== materialized.facts.byteLength ||
+          sha256(bytes) !== materialized.facts.digest
+        )
+          return fail('read-materialized', 'unsuitable');
+        return Effect.succeed({
+          bytes: (async function* () {
+            yield bytes;
+          })(),
+          close: () => Effect.void,
+          closed: Effect.void,
+        });
+      }),
+  };
+}
 
 export function controlledRenditionProcessor(
   options: {
@@ -79,9 +133,18 @@ export function controlledSources(
   active: () => string = () => 'revision-1',
   committed: (change: Change) => Effect.Effect<void, SourceFailure> = () => Effect.void
 ) {
-  const { inspections: initialInspections, ...persisted } = structuredClone(initial);
+  const {
+    inspections: initialInspections,
+    materialized: initialMaterialized,
+    ...persisted
+  } = structuredClone(initial);
   let state: SourceState = persisted;
   const inspections = new Map<string, SourceInspection>(Object.entries(initialInspections ?? {}));
+  const materialized = new Map<string, MaterializedRendition>(
+    (initialMaterialized ?? []).map((item) => [item.materializedId, item])
+  );
+  const activeSource = (sourceId: string, digest: string) =>
+    state.sources.some((item) => item.sourceId === sourceId && item.facts.digest === digest);
   const port: SourceStorePort = {
     releaseRead: () => Effect.void,
     transact: (id, revision, change, selection) =>
@@ -102,16 +165,40 @@ export function controlledSources(
             ),
           };
         }
+        if (view && selection?.includeMaterialized)
+          view = {
+            ...view,
+            materialized: [...materialized.values()]
+              .filter((item) => activeSource(item.sourceId, item.sourceDigest))
+              .map((item) => structuredClone(item)),
+          };
         const changed = change(view);
         if (changed.state) {
-          const { inspections: _stripped, ...next } = structuredClone(changed.state);
+          const {
+            inspections: _stripped,
+            materialized: _hydrated,
+            ...next
+          } = structuredClone(changed.state);
           state = next;
         }
         return committed(changed).pipe(Effect.as(changed.result));
       }),
   };
+  const records: MaterializedRecordsPort = {
+    record: (id, rendition) =>
+      Effect.sync(() => {
+        if (!isMaterializedId(rendition.materializedId)) return 'invalid';
+        if (id !== state.asset.id || !activeSource(rendition.sourceId, rendition.sourceDigest))
+          return 'unavailable';
+        const prior = materialized.get(rendition.materializedId);
+        if (prior) return isDeepStrictEqual(prior, rendition) ? 'replayed' : 'conflict';
+        materialized.set(rendition.materializedId, structuredClone(rendition));
+        return 'recorded';
+      }),
+  };
   return {
     port,
+    records,
     get state() {
       return structuredClone(state);
     },

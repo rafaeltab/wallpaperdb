@@ -123,6 +123,7 @@ function authorityComposition(config: Config) {
     types: authority.assetTypes,
     readLifetimeMs: authority.sourceOperations.readLifetimeMs,
     renditionLimits: authority.renditionProcessing,
+    reuseQualityGate: authority.renditionReuse,
   }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
   const sourcePublisher = sourceConfirmationsLayer(commandOptions).pipe(
     Layer.provide(sourcePersistence)
@@ -144,11 +145,12 @@ function authorityComposition(config: Config) {
   });
   const inspection = makeInspectionLayer(authority.renditionProcessing).pipe(
     Layer.provide(
-      Layer.merge(
+      Layer.mergeAll(
         inspectionPersistence,
         supplementaryInspectorLayer(authority.inspection).pipe(
           Layer.provide(Layer.merge(native, sourceStorage))
-        )
+        ),
+        renditionProcessor
       )
     )
   );

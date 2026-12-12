@@ -1,8 +1,8 @@
 import {
   initialRenditionLimits,
-  qualifiedOutputs,
   renditionSelectors,
   type RenditionLimits,
+  type RenditionQualification,
   type SourceFacts,
   type SupplementaryFacts as SourceSupplementaryFacts,
 } from '../sources/index.js';
@@ -88,17 +88,18 @@ const sameCharacteristics = (a: Row, b: Row) =>
     (field) => canonical(a[field]) === canonical(b[field])
   );
 
-/** A Source with complete SDR facts contributes every jointly qualified conversion output.
+/** A Source contributes every output the rendition processor's qualification declares.
  * Exact delivery still serves the Source's own characteristics when no qualified output has
  * them, such as an animation beyond the animation limits or with delays no encoder keeps, so
  * those stay an original-only row. */
 function sourceRows(
   facts: SourceFacts,
   supplementary: SourceSupplementaryFacts | null,
+  qualification: RenditionQualification,
   limits: SnapshotLimits
 ): Row[] {
   const own: Row = { kind: 'original-only', ...sourceCharacteristics(facts, supplementary) };
-  const qualified = qualifiedOutputs(facts, supplementary, limits).map(
+  const qualified = qualification.outputs(facts, supplementary, limits).map(
     (output): Row => ({
       kind: 'qualified',
       format: output.format,
@@ -112,11 +113,11 @@ function sourceRows(
   return qualified.some((row) => sameCharacteristics(row, own)) ? qualified : [...qualified, own];
 }
 
-/** Static SDR JPEG/PNG/WebP and animated SDR WebP Sources with complete facts qualify for
- * resizing and the qualified motion, format, gamut, depth and transparency conversions under
- * the declared limits; incomplete or pending Sources remain original-only. */
+/** Publishes the outputs the given qualification declares for each Source under the declared
+ * limits; Sources it declares none for remain original-only. */
 export function capabilitySnapshot(
   asset: InspectedAsset,
+  qualification: RenditionQualification,
   limits: SnapshotLimits = initialRenditionLimits
 ): CapabilitySnapshot {
   const sizes = new Map<string, { width: number; height: number }>();
@@ -129,7 +130,7 @@ export function capabilitySnapshot(
     nativeCoverage.findIndex((size) => size.width === facts.width && size.height === facts.height);
   const rows = new Map<string, { row: Row; natives: Set<number> }>();
   for (const source of asset.sources)
-    for (const row of sourceRows(source.facts, source.inspection.facts, limits)) {
+    for (const row of sourceRows(source.facts, source.inspection.facts, qualification, limits)) {
       const key = JSON.stringify(rowKey(row));
       const entry = rows.get(key) ?? { row, natives: new Set<number>() };
       entry.natives.add(nativeIndex(source.facts));

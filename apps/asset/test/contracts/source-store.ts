@@ -1,6 +1,11 @@
 import { Cause, Effect, Exit } from 'effect';
 import { expect, it, type TestOptions } from 'vitest';
-import type { SourceStorePort, SourceState } from '../../src/capabilities/sources/index.js';
+import type {
+  MaterializedRecordsPort,
+  MaterializedRendition,
+  SourceStorePort,
+  SourceState,
+} from '../../src/capabilities/sources/index.js';
 export const contractSourceState: SourceState = {
   asset: {
     id: 'asset_contract',
@@ -16,10 +21,57 @@ export const contractSourceState: SourceState = {
   defaultSourceId: null,
   initialAnalysisSourceId: null,
 };
+/** Makes one Source the only active member and the Default. */
+const onlySource = (port: SourceStorePort, sourceId: string, digest: string) =>
+  Effect.runPromise(
+    port.transact('asset_contract', null, (state) => {
+      if (!state) throw new Error('Missing Asset');
+      state.sources = [
+        {
+          sourceId,
+          layout: 'asset-layout-1',
+          facts: {
+            model: 'sdr-jpeg',
+            mimeType: 'image/jpeg',
+            width: 1920,
+            height: 1080,
+            byteLength: 100,
+            digest,
+          },
+        },
+      ];
+      state.defaultSourceId = sourceId;
+      return { state, result: undefined };
+    })
+  );
+export const storedRendition = (
+  materializedId: string,
+  digest = 'b'.repeat(64)
+): MaterializedRendition => ({
+  materializedId,
+  sourceId: 'src_stored',
+  sourceDigest: '1'.repeat(64),
+  profileRevision: 'sdr-hq-1',
+  facts: {
+    width: 960,
+    height: 540,
+    format: 'jpg',
+    mimeType: 'image/jpeg',
+    byteLength: 10,
+    digest,
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'opaque',
+    orientation: 1,
+  },
+});
 export function sourceStoreContract(
   classification: TestOptions,
   open: () => Promise<{
     port: SourceStorePort;
+    records: MaterializedRecordsPort;
     activate: (revision: string) => Promise<unknown>;
     close: () => Promise<unknown>;
   }>
@@ -194,4 +246,112 @@ export function sourceStoreContract(
       }
     }
   );
+
+  it(
+    'records stored renditions of active Sources once and hydrates only current ones on request',
+    classification,
+    async () => {
+      const f = await open();
+      const accept = (sourceId: string, digest: string) => onlySource(f.port, sourceId, digest);
+      const rendition = storedRendition('a'.repeat(64));
+      const record = (value: MaterializedRendition, assetId = 'asset_contract') =>
+        Effect.runPromise(f.records.record(assetId, value));
+      const hydrated = (includeMaterialized: boolean) =>
+        Effect.runPromise(
+          f.port.transact(
+            'asset_contract',
+            null,
+            (state) => ({ state: null, result: state?.materialized }),
+            { includeMaterialized }
+          )
+        );
+      try {
+        expect(await record(rendition)).toBe('unavailable');
+        await accept('src_stored', '1'.repeat(64));
+        expect(await record(rendition, 'asset_unknown')).toBe('unavailable');
+        expect(await record({ ...rendition, sourceDigest: '2'.repeat(64) })).toBe('unavailable');
+        expect(await record({ ...rendition, materializedId: 'A'.repeat(64) })).toBe('invalid');
+        expect(await record(rendition)).toBe('recorded');
+        expect(await record(structuredClone(rendition))).toBe('replayed');
+        expect(
+          await record({ ...rendition, facts: { ...rendition.facts, digest: 'c'.repeat(64) } })
+        ).toBe('conflict');
+        expect(await hydrated(false)).toBeUndefined();
+        expect(await hydrated(true)).toEqual([rendition]);
+        await Effect.runPromise(
+          f.port.transact(
+            'asset_contract',
+            null,
+            (state) => {
+              if (!state) throw new Error('Missing Asset');
+              state.sourceSetRevision = '5';
+              return { state, result: undefined };
+            },
+            { includeMaterialized: true }
+          )
+        );
+        expect(await hydrated(true)).toEqual([rendition]);
+        await accept('src_replacement', '3'.repeat(64));
+        expect(await hydrated(true)).toEqual([]);
+        expect(await record(rendition)).toBe('unavailable');
+      } finally {
+        await f.close();
+      }
+    }
+  );
+
+  const concurrentRecords = (
+    name: string,
+    body: (
+      f: Awaited<ReturnType<typeof open>>,
+      hydrated: () => Promise<readonly MaterializedRendition[]>
+    ) => Promise<void>
+  ) =>
+    it(name, classification, async () => {
+      const f = await open();
+      const hydrated = () =>
+        Effect.runPromise(
+          f.port.transact(
+            'asset_contract',
+            null,
+            (state) => ({ state: null, result: state?.materialized ?? [] }),
+            { includeMaterialized: true }
+          )
+        );
+      try {
+        await onlySource(f.port, 'src_stored', '1'.repeat(64));
+        await body(f, hydrated);
+      } finally {
+        await f.close();
+      }
+    });
+
+  concurrentRecords('lets exactly one of concurrent differing records win', async (f, hydrated) => {
+    const first = storedRendition('c'.repeat(64), 'd'.repeat(64));
+    const second = storedRendition('c'.repeat(64), 'e'.repeat(64));
+    const outcomes = await Promise.all(
+      [first, second].map((value) => Effect.runPromise(f.records.record('asset_contract', value)))
+    );
+    expect([...outcomes].sort()).toEqual(['conflict', 'recorded']);
+    expect(await hydrated()).toEqual([outcomes[0] === 'recorded' ? first : second]);
+  });
+
+  concurrentRecords('never makes a record racing a withdrawal current', async (f, hydrated) => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await onlySource(f.port, 'src_stored', '1'.repeat(64));
+      const [outcome] = await Promise.all([
+        Effect.runPromise(
+          f.records.record('asset_contract', storedRendition(`${attempt}`.repeat(64)))
+        ),
+        onlySource(f.port, `src_next_${attempt}`, '2'.repeat(64)),
+      ]);
+      expect(['recorded', 'unavailable']).toContain(outcome);
+      expect(await hydrated()).toEqual([]);
+      expect(
+        await Effect.runPromise(
+          f.records.record('asset_contract', storedRendition(`${`${attempt}`.repeat(63)}f`))
+        )
+      ).toBe('unavailable');
+    }
+  });
 }

@@ -96,6 +96,37 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     ])
       expect(() => parseAuthority({ ...raw, renditionProcessing })).toThrow();
   });
+  it('defaults the strict stored-input reuse quality gate and validates overrides', () => {
+    const raw = authorityFixture();
+    expect(parseAuthority(raw).renditionReuse).toEqual({
+      lossyMaxPsnrLossDb: 0.5,
+      lossyMaxP999IncreaseLevels: 4,
+      losslessMinPsnrDb: 48,
+      losslessMaxP999Levels: 4,
+    });
+    expect(
+      parseAuthority({ ...raw, renditionReuse: { lossyMaxPsnrLossDb: 1, losslessMinPsnrDb: 40 } })
+        .renditionReuse
+    ).toEqual({
+      lossyMaxPsnrLossDb: 1,
+      lossyMaxP999IncreaseLevels: 4,
+      losslessMinPsnrDb: 40,
+      losslessMaxP999Levels: 4,
+    });
+    for (const renditionReuse of [
+      { lossyMaxPsnrLossDb: -0.1 },
+      { lossyMaxPsnrLossDb: 10.1 },
+      { lossyMaxP999IncreaseLevels: -1 },
+      { lossyMaxP999IncreaseLevels: 1.5 },
+      { lossyMaxP999IncreaseLevels: 256 },
+      { losslessMinPsnrDb: 19.9 },
+      { losslessMinPsnrDb: 100.1 },
+      { losslessMaxP999Levels: -1 },
+      { losslessMaxP999Levels: 256 },
+      { extra: true },
+    ])
+      expect(() => parseAuthority({ ...raw, renditionReuse })).toThrow();
+  });
   it('computes order-independent non-secret configuration identity and rejects unsafe routing', () => {
     const raw = authorityFixture();
     const parsed = parseAuthority(raw);

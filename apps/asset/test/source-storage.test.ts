@@ -1,5 +1,9 @@
 import { sourceBytesContract } from './contracts/source-bytes.js';
+import { materializedBytesContract } from './contracts/materialized-bytes.js';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import {
   createDefaultTesterBuilder,
@@ -14,7 +18,11 @@ import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { sourceStorageLayer } from '../src/adapters/sources/index.js';
 import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
-import { SourceBytes, MandatoryInspection } from '../src/capabilities/sources/index.js';
+import {
+  MaterializedBytes,
+  SourceBytes,
+  MandatoryInspection,
+} from '../src/capabilities/sources/index.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
 import { pictureAnimation } from './fixtures/animation.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -886,6 +894,97 @@ sourceBytesContract(drivenAdapterIntegrationTests, async () => {
   );
   return { port: await runtime.runPromise(SourceBytes), close: () => runtime.dispose() };
 });
+materializedBytesContract(drivenAdapterIntegrationTests, async () => {
+  const s3 = tester.getS3();
+  const stagingDir = await mkdtemp(join(tmpdir(), 'materialized-staging-'));
+  const runtime = ManagedRuntime.make(
+    limitedSourceStorage({
+      endpoint: s3.endpoints.fromHost,
+      region: 'us-east-1',
+      accessKeyId: s3.options.accessKey,
+      secretAccessKey: s3.options.secretKey,
+      bucket: 'source-private',
+      stagingDir,
+    })
+  );
+  return {
+    port: await runtime.runPromise(MaterializedBytes),
+    close: async () => {
+      // Closed reads and rejected bytes leave no staging behind, before or after shutdown.
+      const staged = await readdir(stagingDir);
+      await runtime.dispose();
+      expect(staged).toEqual([]);
+      expect(await readdir(stagingDir)).toEqual([]);
+      await rm(stagingDir, { recursive: true, force: true });
+    },
+  };
+});
+
+it(
+  'reports a stored read cut off by its lifetime as a deadline failure and leaves no staging',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const s3 = tester.getS3();
+    const stagingDir = await mkdtemp(join(tmpdir(), 'materialized-deadline-'));
+    const runtime = ManagedRuntime.make(
+      limitedSourceStorage({
+        endpoint: s3.endpoints.fromHost,
+        region: 'us-east-1',
+        accessKeyId: s3.options.accessKey,
+        secretAccessKey: s3.options.secretKey,
+        bucket: 'source-private',
+        stagingDir,
+      })
+    );
+    try {
+      // Large enough that staging cannot finish within a one-millisecond lifetime.
+      const bytes = new Uint8Array(32 * 1024 * 1024).fill(3);
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      const id = 'e'.repeat(64);
+      await runtime.runPromise(
+        MaterializedBytes.use((port) => port.put('asset-deadline', id, bytes, digest))
+      );
+      const failure = await runtime.runPromise(
+        MaterializedBytes.use((port) =>
+          port.read(
+            'asset-deadline',
+            {
+              materializedId: id,
+              sourceId: 'source',
+              sourceDigest: '1'.repeat(64),
+              profileRevision: 'sdr-hq-1',
+              facts: {
+                width: 1,
+                height: 1,
+                format: 'png',
+                mimeType: 'image/png',
+                byteLength: bytes.byteLength,
+                digest,
+                motion: 'static',
+                range: 'sdr',
+                gamut: 'srgb',
+                depth: { kind: 'single', bits: 8 },
+                alpha: 'opaque',
+                orientation: 1,
+              },
+            },
+            1
+          )
+        ).pipe(
+          Effect.flatMap((body) =>
+            body.close().pipe(Effect.andThen(Effect.die('Stored read outlived its lifetime')))
+          ),
+          Effect.flip
+        )
+      );
+      expect(failure).toMatchObject({ operation: 'read-materialized', bound: 'deadline' });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+      await rm(stagingDir, { recursive: true, force: true });
+    }
+  }
+);
 
 it(
   'shares one native file budget between Source intake and supplementary inspection',

@@ -17,6 +17,7 @@ import sharp from 'sharp';
 import { createWebpAnimationWriter, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
+  MaterializedBytes,
   RenditionProcessor,
   type RenditionProcessingJob,
   SourceBytes,
@@ -28,8 +29,12 @@ const fixtures: Map<string, Buffer> = new Map();
 const runtime = ManagedRuntime.make(
   renditionProcessorLayer({ timeoutMs: 600000 }).pipe(
     Layer.provide(
-      Layer.merge(
+      Layer.mergeAll(
         nativeWorkLayer(),
+        Layer.succeed(MaterializedBytes, {
+          put: () => Effect.die('unused'),
+          read: () => Effect.die('unused'),
+        }),
         Layer.succeed(SourceBytes, {
           put: () => Effect.die('unused'),
           prepare: () => Effect.die('unused'),

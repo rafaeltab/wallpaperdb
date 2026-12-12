@@ -1006,6 +1006,7 @@ it(
       leaseMs: authority.inspection.timeoutMs + 30000,
     });
     const inspection = inspectionLayer.pipe(
+      Layer.provide(unusedRenditionProcessorLayer),
       Layer.provide(
         Layer.merge(
           inspectionPersistence,

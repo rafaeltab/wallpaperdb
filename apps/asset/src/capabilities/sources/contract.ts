@@ -4,6 +4,12 @@ import type { SourcePolicy } from './policy.js';
 export class SourceFailure extends Data.TaggedError('SourceFailure')<{
   readonly operation: string;
   readonly cause: unknown;
+  /** Set when the request's own deadline or the service's shutdown ended the work, rather
+   * than a fault of its input. */
+  readonly bound?: 'deadline' | 'shutdown';
+  /** Set when the same request would fail the same way again, such as bytes or facts the
+   * processor rejects; retrying cannot help. */
+  readonly persistent?: true;
 }> {}
 export interface SourceFacts {
   readonly model: string;
@@ -112,6 +118,8 @@ export interface RenditionProcessingFacts {
  * the delivery revision, selected Source and actual bytes; HEAD omits values requiring generation. */
 export interface Rendition {
   readonly sourceId: string;
+  /** The stored Materialized rendition delivered or processed, absent for Source bytes. */
+  readonly materializedId?: string;
   readonly validator?: string;
   readonly mimeType: string;
   readonly extension: string;
@@ -186,14 +194,31 @@ export interface RenditionPotentialInput {
   readonly sourceSup: SupplementaryFacts | null;
   readonly refSup: SupplementaryFacts | null;
 }
+/** One jointly qualified output combination of a Source, as published in capabilities. */
+export interface QualifiedOutput {
+  readonly format: RenditionFormat;
+  readonly motion: RenditionMotion;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
+}
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;
+  /** Every distinct output the processor qualifies for a Source at its full frame; animated
+   * output also needs the Source within the animation limits. */
+  readonly outputs: (
+    facts: SourceFacts,
+    supplementary: SupplementaryFacts | null,
+    limits: { readonly maxAnimationFrames: number; readonly maxAnimationPixels: number }
+  ) => readonly QualifiedOutput[];
 }
 export interface RenditionProcessingJob {
   readonly assetId: string;
   readonly sourceId: string;
   readonly sourceFacts: SourceFacts;
+  /** A stored Materialized input of the Source, decoded instead of the Source bytes. */
+  readonly input?: MaterializedRendition;
   readonly path: QualifiedPathKind;
   readonly format: RenditionFormat;
   readonly mimeType: string;
@@ -260,6 +285,24 @@ export interface Candidate extends CandidateIntent {
   reason?: string;
   sourceSetRevision?: string;
 }
+/** A stored Generated rendition of one Source. It is recorded only after its bytes are durable,
+ * with the actual facts of those bytes and the encoding profile that produced them. */
+export interface MaterializedRendition {
+  /** Immutable identity: 64 lowercase hexadecimal characters. */
+  readonly materializedId: string;
+  readonly sourceId: string;
+  /** Digest of the Source bytes it was generated from. */
+  readonly sourceDigest: string;
+  readonly profileRevision: string;
+  readonly facts: RenditionProcessingFacts;
+}
+export const isMaterializedId = (value: string) => /^[a-f0-9]{64}$/.test(value);
+export type MaterializedRecordOutcome =
+  | 'recorded'
+  | 'replayed'
+  | 'conflict'
+  | 'unavailable'
+  | 'invalid';
 export interface AcceptedSource {
   readonly sourceId: string;
   readonly facts: SourceFacts;
@@ -281,6 +324,8 @@ export interface SourceState {
   nonterminalCandidateCount: number;
   /** Read-only supplementary inspection snapshot hydrated when `includeInspections` is set. */
   inspections?: Readonly<Record<string, SourceInspection>>;
+  /** Read-only stored inputs of active Sources, hydrated when `includeMaterialized` is set. */
+  materialized?: readonly MaterializedRendition[];
 }
 export interface SourceConfirmation {
   readonly context: CommandContext;
@@ -345,6 +390,7 @@ export interface SourceStorePort {
       readonly pendingLimit?: number;
       readonly cursor?: string;
       readonly includeInspections?: boolean;
+      readonly includeMaterialized?: boolean;
     }
   ) => Effect.Effect<A, SourceFailure>;
   readonly releaseRead: (readId: string) => Effect.Effect<void, SourceFailure>;
@@ -382,6 +428,39 @@ export interface SourceBytesPort {
 }
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
   'asset/sources/Bytes'
+) {}
+export interface MaterializedRecordsPort {
+  readonly record: (
+    assetId: string,
+    rendition: MaterializedRendition
+  ) => Effect.Effect<MaterializedRecordOutcome, SourceFailure>;
+}
+export class MaterializedRecords extends Context.Service<
+  MaterializedRecords,
+  MaterializedRecordsPort
+>()('asset/sources/MaterializedRecords') {}
+export interface MaterializedBytesPort {
+  readonly put: (
+    assetId: string,
+    materializedId: string,
+    bytes: Uint8Array,
+    digest: string
+  ) => Effect.Effect<void, SourceFailure>;
+  readonly read: (
+    assetId: string,
+    materialized: MaterializedRendition,
+    lifetimeMs?: number
+  ) => Effect.Effect<
+    {
+      readonly bytes: AsyncIterable<Uint8Array>;
+      readonly close: () => Effect.Effect<void>;
+      readonly closed: Effect.Effect<void>;
+    },
+    SourceFailure
+  >;
+}
+export class MaterializedBytes extends Context.Service<MaterializedBytes, MaterializedBytesPort>()(
+  'asset/sources/MaterializedBytes'
 ) {}
 export interface MandatoryInspectionPort {
   readonly inspect: (

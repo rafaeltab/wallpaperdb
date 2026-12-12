@@ -1,5 +1,6 @@
 import { controlledBytes } from './fixtures/controlled-bytes.js';
 import { sourceBytesContract } from './contracts/source-bytes.js';
+import { materializedBytesContract } from './contracts/materialized-bytes.js';
 sourceBytesContract(drivenAdapterUnitTests, async () => ({
   port: controlledBytes(),
   close: async () => {},
@@ -10,14 +11,20 @@ lifecycleStoreContract(drivenAdapterUnitTests, async () => ({
   ...controlledLifecycle(),
   close: async () => {},
 }));
-import { controlledRenditionProcessor, controlledSources } from './fixtures/controlled-sources.js';
+import {
+  controlledMaterializedBytes,
+  controlledRenditionProcessor,
+  controlledSources,
+} from './fixtures/controlled-sources.js';
 import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { sourceStoreContract, contractSourceState } from './contracts/source-store.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 sourceStoreContract(drivenAdapterUnitTests, async () => {
   let revision = 'revision-1';
+  const sources = controlledSources(contractSourceState, () => revision);
   return {
-    port: controlledSources(contractSourceState, () => revision).port,
+    port: sources.port,
+    records: sources.records,
     activate: async (next) => {
       revision = next;
     },
@@ -61,5 +68,9 @@ renditionProcessorContract(drivenAdapterUnitTests, async () => ({
       animation: { frames: 3, loop: 3, delaysMs: [100, 40, 60] },
     },
   },
+  close: async () => {},
+}));
+materializedBytesContract(drivenAdapterUnitTests, async () => ({
+  port: controlledMaterializedBytes(),
   close: async () => {},
 }));

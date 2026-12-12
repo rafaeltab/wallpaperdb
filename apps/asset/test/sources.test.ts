@@ -1,4 +1,8 @@
-import { controlledSources, unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
+import {
+  controlledSources,
+  unusedMaterializedBytesLayer,
+  unusedRenditionProcessorLayer,
+} from './fixtures/controlled-sources.js';
 import { controlledBytes } from './fixtures/controlled-bytes.js';
 import { createHash } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -51,6 +55,7 @@ it(
             Layer.succeed(SourceStore, store),
             Layer.succeed(SourceBytes, controlledBytes()),
             unusedRenditionProcessorLayer,
+            unusedMaterializedBytesLayer,
             Layer.succeed(MandatoryInspection, {
               inspect: () =>
                 Effect.succeed({

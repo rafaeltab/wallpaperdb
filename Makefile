@@ -276,6 +276,6 @@ clean: ## Remove dependencies, build output, caches, and coverage
 	@rm -rf coverage apps/*/coverage packages/*/coverage scripts/coverage .coverage-runtime
 	@echo "Cleaning TypeScript incremental build cache..."
 	@find . -name "*.tsbuildinfo" -not -path "*/node_modules/*" -delete
-	@echo "Cleaning generated OpenAPI specs..."
-	@rm -f apps/ingestor/swagger.json apps/asset/swagger.json apps/user/swagger.json
+	@echo "Cleaning generated OpenAPI specs (the Asset spec is checked in and drift-tested)..."
+	@rm -f apps/ingestor/swagger.json apps/user/swagger.json
 	@echo "✓ Clean complete"

@@ -353,3 +353,21 @@ export const sourceInspections = pgTable(
     check('source_inspections_attempts', sql`${table.attempts} >= 0`),
   ]
 );
+export const materializedRenditions = pgTable(
+  'materialized_renditions',
+  {
+    id: text('id').primaryKey(),
+    assetId: text('asset_id').notNull(),
+    sourceId: text('source_id').notNull(),
+    sourceDigest: text('source_digest').notNull(),
+    profileRevision: text('profile_revision').notNull(),
+    facts: jsonb('facts')
+      .notNull()
+      .$type<import('../capabilities/sources/index.js').RenditionProcessingFacts>(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('materialized_renditions_asset').on(table.assetId),
+    check('materialized_renditions_id', sql`${table.id} ~ '^[a-f0-9]{64}$'`),
+  ]
+);

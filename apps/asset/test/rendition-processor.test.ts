@@ -9,6 +9,7 @@ import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  encodeSdrHq1,
   encodingSignals,
   NativeWork,
   nativeWorkLayer,
@@ -16,14 +17,17 @@ import {
 } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
+  MaterializedBytes,
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
+  type MaterializedRendition,
   type RenditionProcessingJob,
   type SourceBytesPort,
 } from '../src/capabilities/sources/index.js';
 import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { animatedWebp, pictureAnimation } from './fixtures/animation.js';
+import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const stored = new Map<string, Buffer>();
@@ -32,6 +36,7 @@ afterEach(async () => {
   await Promise.all(stagingDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
+const storedInputs = new Map<string, Uint8Array>();
 const sourceBytes: SourceBytesPort = {
   put: () => Effect.die('unused'),
   prepare: () => Effect.die('unused'),
@@ -60,7 +65,13 @@ async function createRuntime(
   const runtime = ManagedRuntime.make(
     Layer.merge(
       renditionProcessorLayer({ timeoutMs, stagingDir }).pipe(
-        Layer.provide(Layer.merge(native, Layer.succeed(SourceBytes, storage)))
+        Layer.provide(
+          Layer.mergeAll(
+            native,
+            Layer.succeed(SourceBytes, storage),
+            Layer.succeed(MaterializedBytes, controlledMaterializedBytes(storedInputs))
+          )
+        )
       ),
       native
     )
@@ -334,6 +345,43 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     }
   });
 
+  it('marks a Source libvips cannot decode as a persistent processing failure', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const png = await sharp(
+        Buffer.alloc(256 * 256 * 3, 7).map((_, i) => (i * 31) % 251),
+        {
+          raw: { width: 256, height: 256, channels: 3 },
+        }
+      )
+        .png()
+        .toBuffer();
+      const baseJob = await makeJob('truncated', png, 'png', 64, 64);
+      // The header still parses, so only decoding the pixel data fails.
+      const truncated = png.subarray(0, Math.floor(png.length / 2));
+      stored.set('truncated', truncated);
+      const job = {
+        ...baseJob,
+        sourceFacts: {
+          ...baseJob.sourceFacts,
+          byteLength: truncated.length,
+          digest: createHash('sha256').update(truncated).digest('hex'),
+        },
+      };
+      const failed = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(job)).pipe(Effect.flip)
+      );
+      expect(failed).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'resize-rendition',
+        persistent: true,
+      });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('rejects a Source digest mismatch and removes transient staging', async () => {
     const { runtime, stagingDir } = await createRuntime();
     try {
@@ -350,7 +398,12 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       const failed = await runtime.runPromise(
         RenditionProcessor.use((p) => p.process(tampered)).pipe(Effect.flip)
       );
-      expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
+      // Bytes that differ from their facts fail the same way on every retry.
+      expect(failed).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'resize-rendition',
+        persistent: true,
+      });
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
@@ -466,7 +519,10 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         _tag: 'SourceFailure',
         operation: 'resize-rendition',
         cause: 'timeout',
+        bound: 'deadline',
       });
+      // A deadline says nothing about the bytes.
+      expect(Cause.squash(exit.cause)).not.toHaveProperty('persistent');
       for (const pid of seenChildren) expect(alive(pid)).toBe(false);
       expect(workerChildren()).toEqual([]);
       expect(await readdir(timeoutEnv.stagingDir)).toEqual([]);
@@ -516,6 +572,33 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
     }
   }, 30000);
 
+  it('attributes a native child killed by shutdown to the shutdown rather than its input', async () => {
+    const stalled = makeStalledBytes();
+    const job = await makeSmallJob('shutdown-attributed');
+    const env = await createRuntime(60000, stalled.storage);
+    try {
+      // A caller fiber outside the runtime is not interrupted by its disposal.
+      const processor = await env.runtime.runPromise(RenditionProcessor);
+      const pending = Effect.runPromiseExit(processor.process(job));
+      let running: number[] = [];
+      for (let attempt = 0; attempt < 500 && running.length === 0; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        running = workerChildren();
+      }
+      expect(running).toHaveLength(1);
+      await env.runtime.dispose();
+      // The killed child no longer consumes its held input; ending it lets the job settle.
+      stalled.release();
+      const exit = await pending;
+      if (!Exit.isFailure(exit)) throw new Error('Expected shutdown failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: 'SourceFailure', bound: 'shutdown' });
+      expect(Cause.squash(exit.cause)).not.toHaveProperty('persistent');
+      expect(workerChildren()).toEqual([]);
+    } finally {
+      stalled.release();
+    }
+  }, 30000);
+
   it('rechecks shutdown after storage.read resolves so no native child spawns post-dispose', async () => {
     const job = await makeSmallJob('shutdown-read');
     let readStarted!: () => void;
@@ -561,6 +644,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         _tag: 'SourceFailure',
         operation: 'resize-rendition',
         cause: 'shutting-down',
+        bound: 'shutdown',
       });
       expect(closedRead).toBe(true);
       expect(workerChildren()).toEqual([]);
@@ -618,6 +702,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
             _tag: 'SourceFailure',
             operation: 'deliver',
             cause: 'read-expired',
+            bound: 'deadline',
           });
         })
       );
@@ -654,6 +739,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         _tag: 'SourceFailure',
         operation: 'unsupported-path',
         cause: 'hdr-to-sdr',
+        persistent: true,
       });
       expect(readCalls).toBe(0);
       expect(await readdir(stagingDir)).toEqual([]);
@@ -1983,7 +2069,12 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         const failed = await runtime.runPromise(
           RenditionProcessor.use((p) => p.process(job)).pipe(Effect.flip)
         );
-        expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
+        // The worker refuses this Source on every retry.
+        expect(failed).toMatchObject({
+          _tag: 'SourceFailure',
+          operation: 'resize-rendition',
+          persistent: true,
+        });
       }
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
@@ -2421,7 +2512,10 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
         ).pipe(Effect.exit)
       );
       if (!Exit.isFailure(exit)) throw new Error('Expected unsupported animation');
-      expect(Cause.squash(exit.cause)).toMatchObject({ operation: 'unsupported-path' });
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        operation: 'unsupported-path',
+        persistent: true,
+      });
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
@@ -2487,11 +2581,110 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
         RenditionProcessor.use((p) => p.process(job)).pipe(Effect.exit)
       );
       if (!Exit.isFailure(exit)) throw new Error('Expected deadline failure');
-      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'timeout' });
+      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'timeout', bound: 'deadline' });
       expect(workerChildren()).toEqual([]);
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
     }
   }, 60000);
+});
+
+describe('native stored-input rendition processing', drivenAdapterIntegrationTests, () => {
+  async function storedInput(source: Buffer, width: number, height: number) {
+    const bytes = await encodeSdrHq1(
+      sharp(source).resize(width, height, { fit: 'fill' }),
+      'webp'
+    ).toBuffer();
+    const materializedId = createHash('sha256').update(bytes).digest('hex');
+    storedInputs.set(`asset_native/${materializedId}`, bytes);
+    const input: MaterializedRendition = {
+      materializedId,
+      sourceId: 'stored-source',
+      sourceDigest: '0'.repeat(64),
+      profileRevision: 'sdr-hq-1',
+      facts: {
+        width,
+        height,
+        format: 'webp',
+        mimeType: 'image/webp',
+        byteLength: bytes.length,
+        digest: materializedId,
+        motion: 'static',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        orientation: 1,
+      },
+    };
+    return input;
+  }
+
+  it('decodes the stored input instead of the Source and rejects stored bytes that changed', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const source = await sharp({
+        create: { width: 400, height: 300, channels: 3, background: '#3366cc' },
+      })
+        .jpeg()
+        .toBuffer();
+      const input = await storedInput(source, 200, 150);
+      const job = await makeJob('stored-source', source, 'jpg', 200, 150, {
+        input,
+        path: 'convert',
+        format: 'png',
+        mimeType: 'image/png',
+      });
+      // The Source bytes are absent: only the stored input can satisfy this job.
+      stored.delete('stored-source');
+      const processed = await runtime.runPromise(
+        Effect.gen(function* () {
+          const result = yield* (yield* RenditionProcessor).process(job);
+          if (result.kind !== 'processed') throw new Error('Expected output');
+          return { facts: result.facts, bytes: yield* Effect.promise(() => drain(result.bytes)) };
+        })
+      );
+      expect(processed.facts).toMatchObject({ width: 200, height: 150, format: 'png' });
+      const pixel = await sharp(processed.bytes)
+        .extract({ left: 0, top: 0, width: 1, height: 1 })
+        .raw()
+        .toBuffer();
+      expect([...pixel].slice(0, 3).map((value) => Math.round(value / 8))).toEqual(
+        [0x33, 0x66, 0xcc].map((value) => Math.round(value / 8))
+      );
+
+      storedInputs.set(`asset_native/${input.materializedId}`, Buffer.from('changed bytes'));
+      const failed = await runtime.runPromiseExit(
+        RenditionProcessor.use((processor) => processor.process(job))
+      );
+      expect(Exit.isFailure(failed)).toBe(true);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('refuses to enlarge a stored input', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const source = await sharp({
+        create: { width: 400, height: 300, channels: 3, background: '#000000' },
+      })
+        .png()
+        .toBuffer();
+      const input = await storedInput(source, 200, 150);
+      const job = await makeJob('stored-source', source, 'png', 300, 225, { input });
+      const failed = await runtime.runPromiseExit(
+        RenditionProcessor.use((processor) => processor.process(job))
+      );
+      expect(Exit.isFailure(failed)).toBe(true);
+      if (Exit.isFailure(failed))
+        expect(Cause.squash(failed.cause)).toMatchObject({
+          operation: 'unsupported-path',
+          persistent: true,
+        });
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });

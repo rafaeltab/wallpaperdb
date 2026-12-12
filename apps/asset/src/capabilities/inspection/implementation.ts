@@ -1,5 +1,9 @@
 import { Clock, Effect, Layer } from 'effect';
-import { resolveRenditionLimits, type RenditionLimits } from '../sources/index.js';
+import {
+  RenditionProcessor,
+  resolveRenditionLimits,
+  type RenditionLimits,
+} from '../sources/index.js';
 import {
   Inspection,
   InspectionStore,
@@ -18,13 +22,14 @@ export function makeInspectionLayer(limits?: Partial<RenditionLimits>) {
     Effect.gen(function* () {
       const store = yield* InspectionStore;
       const inspector = yield* SupplementaryInspector;
+      const { qualification } = yield* RenditionProcessor;
       return Inspection.of({
         capabilities: Effect.fn('asset.inspection.capabilities')(function* (assetId) {
           const asset = yield* store.describe(assetId);
           return asset
             ? ({
                 kind: 'capabilities',
-                snapshot: capabilitySnapshot(asset, resolvedLimits),
+                snapshot: capabilitySnapshot(asset, qualification, resolvedLimits),
               } as const)
             : ({ kind: 'unavailable' } as const);
         }),
@@ -57,7 +62,7 @@ export function makeInspectionLayer(limits?: Partial<RenditionLimits>) {
               height: source.facts.height,
               ...characteristics,
               motion: source.facts.animation ? 'animated' : 'static',
-              capabilities: capabilitySnapshot(asset, resolvedLimits),
+              capabilities: capabilitySnapshot(asset, qualification, resolvedLimits),
             },
           } satisfies MetadataOutcome;
         }),

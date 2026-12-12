@@ -1,0 +1,318 @@
+{
+  "operation": "readProject",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ReadProject($owner: String!, $number: Int!) {\n  repositoryOwner(login: $owner) {\n    ... on ProjectV2Owner {\n      projectV2(number: $number) {\n        ...ProjectFields\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment ProjectFields on ProjectV2 {\n  closed\n  closedAt\n  createdAt\n  creator {\n    ...ActorFields\n  }\n  fields(first: 100) {\n    nodes {\n      __typename\n      ... on ProjectV2FieldCommon {\n        createdAt\n        dataType\n        databaseId\n        id\n        isIssueField\n        name\n        updatedAt\n      }\n      ... on ProjectV2IterationField {\n        configuration {\n          completedIterations {\n            duration\n            id\n            startDate\n            title\n            titleHTML\n          }\n          duration\n          iterations {\n            duration\n            id\n            startDate\n            title\n            titleHTML\n          }\n          startDay\n        }\n      }\n      ... on ProjectV2SingleSelectField {\n        options {\n          color\n          description\n          descriptionHTML\n          id\n          name\n          nameHTML\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  fullDatabaseId\n  id\n  items {\n    totalCount\n  }\n  number\n  owner {\n    __typename\n    id\n    ... on Organization {\n      login\n    }\n    ... on User {\n      login\n    }\n  }\n  public\n  readme\n  resourcePath\n  shortDescription\n  template\n  title\n  updatedAt\n  url\n  viewerCanClose\n  viewerCanReopen\n  viewerCanUpdate\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "number": 2
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3951",
+          "x-ratelimit-reset": "1797059675",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1049"
+        },
+        "body": {
+          "data": {
+            "repositoryOwner": {
+              "projectV2": {
+                "closed": false,
+                "closedAt": null,
+                "createdAt": "2026-12-12T02:52:27Z",
+                "creator": {
+                  "__typename": "User",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                  "login": "zero-two-rafaeltab",
+                  "resourcePath": "/zero-two-rafaeltab",
+                  "url": "https://github.com/zero-two-rafaeltab",
+                  "id": "U_kgDOEUufmA"
+                },
+                "fields": {
+                  "nodes": [
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "TITLE",
+                      "databaseId": 459431389,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXd0",
+                      "isIssueField": false,
+                      "name": "Title",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "ASSIGNEES",
+                      "databaseId": 459431390,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXd4",
+                      "isIssueField": false,
+                      "name": "Assignees",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2SingleSelectField",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "SINGLE_SELECT",
+                      "databaseId": 459431391,
+                      "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                      "isIssueField": false,
+                      "name": "Status",
+                      "updatedAt": "2026-12-12T02:52:27Z",
+                      "options": [
+                        {
+                          "color": "GREEN",
+                          "description": "This item hasn't been started",
+                          "descriptionHTML": "This item hasn't been started",
+                          "id": "f75ad846",
+                          "name": "Todo",
+                          "nameHTML": "Todo"
+                        },
+                        {
+                          "color": "YELLOW",
+                          "description": "This is actively being worked on",
+                          "descriptionHTML": "This is actively being worked on",
+                          "id": "47fc9ee4",
+                          "name": "In Progress",
+                          "nameHTML": "In Progress"
+                        },
+                        {
+                          "color": "PURPLE",
+                          "description": "This has been completed",
+                          "descriptionHTML": "This has been completed",
+                          "id": "98236657",
+                          "name": "Done",
+                          "nameHTML": "Done"
+                        }
+                      ]
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "LABELS",
+                      "databaseId": 459431392,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeA",
+                      "isIssueField": false,
+                      "name": "Labels",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "LINKED_PULL_REQUESTS",
+                      "databaseId": 459431393,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeE",
+                      "isIssueField": false,
+                      "name": "Linked pull requests",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "MILESTONE",
+                      "databaseId": 459431394,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeI",
+                      "isIssueField": false,
+                      "name": "Milestone",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "REPOSITORY",
+                      "databaseId": 459431395,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeM",
+                      "isIssueField": false,
+                      "name": "Repository",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "REVIEWERS",
+                      "databaseId": 459431397,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeU",
+                      "isIssueField": false,
+                      "name": "Reviewers",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "PARENT_ISSUE",
+                      "databaseId": 459431398,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeY",
+                      "isIssueField": false,
+                      "name": "Parent issue",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "SUB_ISSUES_PROGRESS",
+                      "databaseId": 459431399,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXec",
+                      "isIssueField": false,
+                      "name": "Sub-issues progress",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "CREATED",
+                      "databaseId": 459431400,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeg",
+                      "isIssueField": false,
+                      "name": "Created",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "UPDATED",
+                      "databaseId": 459431401,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXek",
+                      "isIssueField": false,
+                      "name": "Updated",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2Field",
+                      "createdAt": "2026-12-12T02:52:27Z",
+                      "dataType": "CLOSED",
+                      "databaseId": 459431402,
+                      "id": "PVTF_lAHOEUufmM4BvifKzhtiXeo",
+                      "isIssueField": false,
+                      "name": "Closed",
+                      "updatedAt": "2026-12-12T02:52:27Z"
+                    },
+                    {
+                      "__typename": "ProjectV2SingleSelectField",
+                      "createdAt": "2026-12-12T02:52:31Z",
+                      "dataType": "SINGLE_SELECT",
+                      "databaseId": 459431417,
+                      "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXfk",
+                      "isIssueField": false,
+                      "name": "Priority",
+                      "updatedAt": "2026-12-12T02:52:31Z",
+                      "options": [
+                        {
+                          "color": "GRAY",
+                          "description": "",
+                          "descriptionHTML": "",
+                          "id": "d352fdec",
+                          "name": "P0",
+                          "nameHTML": "P0"
+                        },
+                        {
+                          "color": "GRAY",
+                          "description": "",
+                          "descriptionHTML": "",
+                          "id": "da883c68",
+                          "name": "P1",
+                          "nameHTML": "P1"
+                        },
+                        {
+                          "color": "GRAY",
+                          "description": "",
+                          "descriptionHTML": "",
+                          "id": "8b6aacdc",
+                          "name": "P2",
+                          "nameHTML": "P2"
+                        }
+                      ]
+                    },
+                    {
+                      "__typename": "ProjectV2SingleSelectField",
+                      "createdAt": "2026-12-12T02:52:32Z",
+                      "dataType": "SINGLE_SELECT",
+                      "databaseId": 459431418,
+                      "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXfo",
+                      "isIssueField": false,
+                      "name": "Size",
+                      "updatedAt": "2026-12-12T02:52:32Z",
+                      "options": [
+                        {
+                          "color": "GRAY",
+                          "description": "",
+                          "descriptionHTML": "",
+                          "id": "44589cbc",
+                          "name": "S",
+                          "nameHTML": "S"
+                        },
+                        {
+                          "color": "GRAY",
+                          "description": "",
+                          "descriptionHTML": "",
+                          "id": "12fd0873",
+                          "name": "M",
+                          "nameHTML": "M"
+                        },
+                        {
+                          "color": "GRAY",
+                          "description": "",
+                          "descriptionHTML": "",
+                          "id": "f5434117",
+                          "name": "L",
+                          "nameHTML": "L"
+                        }
+                      ]
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "fullDatabaseId": "29239242",
+                "id": "PVT_kwHOEUufmM4BvifK",
+                "items": {
+                  "totalCount": 4
+                },
+                "number": 2,
+                "owner": {
+                  "__typename": "User",
+                  "id": "U_kgDOEUufmA",
+                  "login": "zero-two-rafaeltab"
+                },
+                "public": false,
+                "readme": null,
+                "resourcePath": "/users/zero-two-rafaeltab/projects/2",
+                "shortDescription": null,
+                "template": false,
+                "title": "wallpaperdb-github-sdk-captures",
+                "updatedAt": "2026-12-12T06:46:40Z",
+                "url": "https://github.com/users/zero-two-rafaeltab/projects/2",
+                "viewerCanClose": true,
+                "viewerCanReopen": true,
+                "viewerCanUpdate": true
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

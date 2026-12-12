@@ -14,6 +14,8 @@ import { createCheckState } from './check-state.js';
 import { createCommitViews } from './commit-views.js';
 import { createFailureScript, type Disruption } from './failure-script.js';
 import { createIssueState } from './issue-state.js';
+import { itemFilter } from './project-filter.js';
+import { createProjectState, type ProjectState } from './project-state.js';
 import { createPullRequestState, type PullRequestState } from './pull-request-state.js';
 import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
@@ -37,6 +39,8 @@ const operations = {
   readCheckRequirements: { api: 'graphql', resource: 'graphql', cost: 1 },
   listWorkflowRuns: { api: 'rest', resource: 'core', cost: 1 },
   readWorkflowRunJobs: { api: 'rest', resource: 'core', cost: 1 },
+  readProject: { api: 'graphql', resource: 'graphql', cost: 1 },
+  listProjectItems: { api: 'graphql', resource: 'graphql', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -77,6 +81,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     shared,
     takeNumber,
     links: (number) => pullRequests.linksOf(number),
+    projectItems: (issue) => project.itemsOf(issue),
   });
   const pullRequests: PullRequestState = createPullRequestState(owner, name, now, {
     shared,
@@ -85,6 +90,12 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     rollupOf: checks.rollup,
     takeNumber,
   });
+  const project: ProjectState = createProjectState(
+    target.project,
+    { id: repository.read().id, nameWithOwner: `${owner}/${name}` },
+    now,
+    { shared, issue: issues.read, pullRequest: pullRequests.read }
+  );
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
   let scopes: readonly string[] | null = ['repo', 'project'];
@@ -107,7 +118,9 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
 
   /** `null` when the disruption leaves GitHub answering the request. */
   function withoutAnswer(operation: OperationName, disruption: Disruption): RequestOutcome | null {
-    if (disruption.kind === 'graphql-errors') return null;
+    if (disruption.kind === 'graphql-errors' || disruption.kind === 'page-claims-more-results') {
+      return null;
+    }
     if (disruption.kind !== 'refused') return disruption;
     const { reportsQuota, ...refusal } = disruption.refusal;
     const facts = reportsQuota ? currentFacts(operation) : null;
@@ -154,6 +167,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
           admission: { quota: charged, scopes, graphqlCost: api === 'graphql' ? cost : null },
           graphqlErrors:
             scripted?.disruption.kind === 'graphql-errors' ? scripted.disruption.errors : [],
+          claimsMoreResults: scripted?.disruption.kind === 'page-claims-more-results',
         };
       },
       repository: repository.read,
@@ -170,6 +184,16 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       },
       workflowRuns: workflows.list,
       workflowRunJobs: workflows.jobs,
+      project: project.read,
+      projectItems({ query, archivedStates }) {
+        const matches = itemFilter(query ?? '');
+        if (!matches) throw unsupported(`the Project filter query "${query}"`);
+        const states = archivedStates ?? ['NOT_ARCHIVED'];
+        return project
+          .items()
+          .filter((item) => states.includes(item.isArchived ? 'ARCHIVED' : 'NOT_ARCHIVED'))
+          .filter(matches);
+      },
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -201,6 +225,10 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       setCommitStatus: (commit, context, status = {}) => checks.setStatus(commit, context, status),
       requireCheck: checks.require,
       createWorkflowRun: workflows.create,
+      updateProject: project.update,
+      addProjectItem: project.addItem,
+      setProjectFieldValue: project.setFieldValue,
+      archiveProjectItem: project.archiveItem,
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

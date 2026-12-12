@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createGitHub, type GitHub } from '@wallpaperdb/github-sdk';
 import type { Capture } from '../../src/capture/index.js';
+import { capturedProject } from '../../src/capture/operations.js';
 
 /** Answers the SDK with the captured answers, in the order GitHub gave them. */
 export async function withReplayedCapture<Outcome>(
@@ -26,7 +27,7 @@ export async function withReplayedCapture<Outcome>(
     ...target,
     baseUrl: `http://127.0.0.1:${port}`,
     token: 'replay-token',
-    project: { owner: target.owner, number: 1 },
+    project: { owner: target.owner, number: capturedProject.number },
   });
   try {
     return await run(github);

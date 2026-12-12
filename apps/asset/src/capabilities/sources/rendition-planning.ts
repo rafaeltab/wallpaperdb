@@ -572,23 +572,14 @@ function compareTie(a: RankedCandidate, b: RankedCandidate) {
 
 function selectWinningCandidate(
   candidates: readonly RankedCandidate[],
-  request: RenditionRequest,
-  reference: AcceptedSource
+  request: RenditionRequest
 ): RankedCandidate | undefined {
   if (candidates.length === 0) return undefined;
   const bestRank = Math.min(...candidates.map((item) => item.sdrRank));
   const inClass = candidates.filter((item) => item.sdrRank === bestRank);
   if (request.width === 'inherit' && request.height === 'inherit') {
-    const defaultEligible = inClass.some((item) => item.isDefault);
-    if (defaultEligible) {
-      return inClass
-        .filter(
-          (item) =>
-            item.source.facts.width === reference.facts.width &&
-            item.source.facts.height === reference.facts.height
-        )
-        .sort(compareTie)[0];
-    }
+    const eligibleDefault = inClass.find((item) => item.isDefault);
+    if (eligibleDefault) return eligibleDefault;
     const maxArea = Math.max(...inClass.map((item) => item.area));
     return inClass.filter((item) => item.area === maxArea).sort(compareTie)[0];
   }
@@ -1018,7 +1009,7 @@ export function decideRendition(
     qualification,
     sdrRequired: sdrRequiredFor(request, reference, supplementaryFor(state, reference.sourceId)),
   };
-  const chosen = selectWinningCandidate(collectCandidates(ctx), request, reference);
+  const chosen = selectWinningCandidate(collectCandidates(ctx), request);
   if (chosen?.kind === 'exact')
     return exactDecision(state.deliveryRevision, chosen, knownValidators);
   if (chosen?.kind === 'process') return { kind: 'process', plan: chosen.plan };

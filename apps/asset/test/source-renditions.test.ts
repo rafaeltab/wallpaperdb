@@ -1863,7 +1863,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('prefers exact Source bytes at Default native dimensions over converting Default when both axes inherit', async () => {
+    it('converts an eligible Default rather than serving an exact same-size sibling when both axes inherit', async () => {
       const h = harness(
         asset(
           [
@@ -1877,9 +1877,71 @@ describe('Sources.deliver', capabilityTests, () => {
       );
       try {
         const res = await h.deliver({ format: 'webp', gamut: 'inherit' }, { bytes: true });
-        expect(res).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'exact-webp' } });
+        expect(res).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'def-jpg' } });
+        expect(h.resizeJobs).toEqual([
+          expect.objectContaining({ sourceId: 'def-jpg', width: 2000, height: 1000 }),
+        ]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('inherits the eligible Default characteristics rather than an exact same-size sibling when both axes inherit', async () => {
+      const h = harness(
+        asset(
+          [
+            jpg('def-p3', 2000, 1000),
+            source('exact-srgb', { width: 2000, height: 1000, mimeType: 'image/webp' }),
+          ],
+          'def-p3',
+          { 'def-p3': inspected({ ...sdr8, gamut: 'p3' }), 'exact-srgb': inspected(sdr8) }
+        ),
+        { qualification: fullSdrQual }
+      );
+      try {
+        const res = await h.deliver({ format: 'webp', gamut: 'inherit' }, { bytes: true });
+        expect(res).toMatchObject({
+          kind: 'rendition',
+          rendition: {
+            sourceId: 'def-p3',
+            facts: { width: 2000, height: 1000, format: 'webp', gamut: 'p3' },
+          },
+        });
+        expect(h.resizeJobs).toEqual([
+          expect.objectContaining({ sourceId: 'def-p3', format: 'webp', gamut: 'p3' }),
+        ]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('applies tie-breaks among the largest eligible Sources only when the Default is ineligible and both axes inherit', async () => {
+      const h = harness(
+        asset(
+          [
+            png('def-translucent', 4000, 2000, true),
+            source('convert-webp', { width: 2000, height: 1000, mimeType: 'image/webp' }),
+            jpg('exact-jpg', 2000, 1000),
+            jpg('small-jpg', 1000, 500),
+          ],
+          'def-translucent',
+          {
+            'def-translucent': inspected({ ...sdr8, alpha: 'fractional' }),
+            'convert-webp': inspected(sdr8),
+            'exact-jpg': inspected(sdr8),
+            'small-jpg': inspected(sdr8),
+          }
+        ),
+        { qualification: fullSdrQual }
+      );
+      try {
+        const res = await h.deliver(
+          { format: 'jpg', gamut: 'inherit', transparency: 'inherit' },
+          { bytes: true }
+        );
+        expect(res).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'exact-jpg' } });
         expect(h.resizeJobs).toEqual([]);
-        expect(h.reads).toEqual(['exact-webp']);
+        expect(h.reads).toEqual(['exact-jpg']);
       } finally {
         await h.runtime.dispose();
       }

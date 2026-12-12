@@ -22,7 +22,6 @@ export function makeInspectionLayer(limits?: Partial<RenditionLimits>) {
     Effect.gen(function* () {
       const store = yield* InspectionStore;
       const inspector = yield* SupplementaryInspector;
-      // Published capabilities read the same qualification declaration as delivery.
       const { qualification } = yield* RenditionProcessor;
       return Inspection.of({
         capabilities: Effect.fn('asset.inspection.capabilities')(function* (assetId) {

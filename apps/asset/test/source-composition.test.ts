@@ -1142,8 +1142,9 @@ it(
         }).pipe(Layer.provide(Layer.merge(inspection, inspectionPersistence)))
       );
       await worker.runPromise(InspectionHealth);
+      // The worker first inspects, one child at a time, the Sources earlier tests left pending.
       await expect
-        .poll(async () => (await read('metadata')).statusCode, { timeout: 15000 })
+        .poll(async () => (await read('metadata')).statusCode, { timeout: 45000 })
         .toBe(200);
       const facts = {
         range: 'sdr',

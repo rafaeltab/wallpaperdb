@@ -21,6 +21,7 @@ import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
 import { runOperator } from '../scripts/operator.js';
 import { withCleanupOperationsFixture } from './fixtures/cleanup-operations.js';
+import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 it(
@@ -120,6 +121,7 @@ it(
           calls = 0;
         const persistence = inspectionPostgresLayer(options);
         const capability = inspectionLayer.pipe(
+          Layer.provide(unusedRenditionProcessorLayer),
           Layer.provide(
             Layer.merge(
               persistence,

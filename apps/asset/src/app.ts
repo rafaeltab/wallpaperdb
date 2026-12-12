@@ -145,11 +145,12 @@ function authorityComposition(config: Config) {
   });
   const inspection = makeInspectionLayer(authority.renditionProcessing).pipe(
     Layer.provide(
-      Layer.merge(
+      Layer.mergeAll(
         inspectionPersistence,
         supplementaryInspectorLayer(authority.inspection).pipe(
           Layer.provide(Layer.merge(native, sourceStorage))
-        )
+        ),
+        renditionProcessor
       )
     )
   );

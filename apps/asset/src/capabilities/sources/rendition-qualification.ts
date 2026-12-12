@@ -1,4 +1,5 @@
 import type {
+  QualifiedOutput,
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
   RenditionAlpha,
@@ -381,24 +382,6 @@ function mayQualifySdrConversion(input: RenditionPotentialInput): boolean {
   );
 }
 
-/** Built-in qualification of the native SDR conversion path: static JPEG, PNG and WebP Sources
- * and animated WebP Sources to any of the five output formats with qualified gamut, depth and
- * transparency handling. Animations keep their frames and timing in WebP and GIF or yield their
- * first fully composed frame. */
-export const defaultRenditionQualification: RenditionQualification = {
-  qualify: qualifySdrConversion,
-  mayQualify: mayQualifySdrConversion,
-};
-
-/** One jointly qualified output combination of a Source, as published in capabilities. */
-export interface QualifiedOutput {
-  readonly format: Format;
-  readonly motion: RenditionMotion;
-  readonly gamut: RenditionGamut;
-  readonly depth: SourceDepth;
-  readonly alpha: RenditionAlpha;
-}
-
 const transparencyModes = (
   alpha: RenditionAlpha
 ): readonly QualifiedRenditionTarget['transparency'][] => [
@@ -436,7 +419,7 @@ function outputsForFormat(
 /** Every distinct output combination the native path qualifies for this Source at its full
  * frame; unknown or unsupported Sources have none. Animated output also needs the Source within
  * the animation limits. */
-export function qualifiedOutputs(
+function qualifiedOutputs(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null,
   limits: AnimationLimits
@@ -452,6 +435,16 @@ export function qualifiedOutputs(
         unique.set(JSON.stringify(output), output);
   return [...unique.values()];
 }
+
+/** Built-in qualification of the native SDR conversion path: static JPEG, PNG and WebP Sources
+ * and animated WebP Sources to any of the five output formats with qualified gamut, depth and
+ * transparency handling. Animations keep their frames and timing in WebP and GIF or yield their
+ * first fully composed frame. */
+export const defaultRenditionQualification: RenditionQualification = {
+  qualify: qualifySdrConversion,
+  mayQualify: mayQualifySdrConversion,
+  outputs: qualifiedOutputs,
+};
 
 /** Compositing leaves the Source opaque; only transparent padding may add binary alpha. */
 const validCompositeJob = (job: RenditionProcessingJob, color: string) =>

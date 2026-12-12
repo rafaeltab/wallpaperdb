@@ -1751,6 +1751,7 @@ describe('Sources.deliver', capabilityTests, () => {
               options.backgroundComposite
           );
         },
+        outputs: defaultRenditionQualification.outputs,
       };
     }
 
@@ -2486,6 +2487,7 @@ describe('Sources.deliver', capabilityTests, () => {
           alphaOperation: { kind: 'keep' },
         }),
         mayQualify: () => false,
+        outputs: () => [],
       };
       const h = harness(
         asset([png('def', 2000, 1000, true)], 'def', {
@@ -2815,6 +2817,7 @@ describe('Sources.deliver', capabilityTests, () => {
       const wrapped: RenditionQualification = {
         qualify: (input) => defaultRenditionQualification.qualify(input),
         mayQualify: (input) => defaultRenditionQualification.mayQualify(input),
+        outputs: (...input) => defaultRenditionQualification.outputs(...input),
       };
       const h = harness(
         asset([png('def-10', 1920, 1080), png('sec', 3840, 2160)], 'def-10', {

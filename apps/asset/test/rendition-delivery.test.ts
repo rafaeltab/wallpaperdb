@@ -115,6 +115,7 @@ beforeAll(async () => {
     )
   );
   const inspection = makeInspectionLayer(authority.renditionProcessing).pipe(
+    Layer.provide(processor),
     Layer.provide(
       Layer.merge(
         inspectionPostgresLayer({

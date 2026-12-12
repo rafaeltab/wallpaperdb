@@ -1,7 +1,9 @@
 import { Effect, Layer } from 'effect';
+import { AuthorAuthentication } from './adapters/authors/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { AssetDelivery } from './capabilities/delivery/index.js';
 import { Inspection } from './capabilities/inspection/index.js';
+import { Sources } from './capabilities/sources/index.js';
 import { createHttpApp } from './http/index.js';
 
 const services = Layer.merge(
@@ -18,9 +20,6 @@ const services = Layer.merge(
     picture: () => Effect.succeed({ _tag: 'NotFound' }),
   })
 );
-
-import { AuthorAuthentication } from './adapters/authors/index.js';
-import { Sources } from './capabilities/sources/index.js';
 
 const sourceServices = Layer.merge(
   Layer.succeed(AuthorAuthentication, { verify: () => Effect.succeed(null) }),

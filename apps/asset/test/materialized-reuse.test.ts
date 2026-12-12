@@ -343,7 +343,8 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     ['below the measured 1280x720 targets', d, [1920, 1080], { w: 640 }],
     ['closer than the measured 4:3 downscale', d, [1920, 1080], { w: 1600 }],
     ['from above the measured 3840x2160 inputs', jpeg('l', 7680, 4320), [5120, 2880], { w: 3840 }],
-    ['outside the measured 16:9 frame', jpeg('q', 4000, 3000), [2000, 1500], { w: 1600 }],
+    // 2400 to 1600 is a measured 3:2 factor, so only the 4:3 frame is outside the envelope.
+    ['outside the measured 16:9 frame', jpeg('q', 4000, 3000), [2400, 1800], { w: 1600 }],
   ] as const)(
     'downscales from stored inputs only within the measured envelope, not %s',
     async (_, source, [width, height], query) => {

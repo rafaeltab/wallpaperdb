@@ -981,7 +981,8 @@ describe('Sources.deliver', capabilityTests, () => {
         const first = await h.deliver({ w: '1920' }, { bytes: true });
         if (first.kind !== 'rendition' || !first.body) throw new Error('Expected rendition');
         await h.runtime.runPromise(first.body.close());
-        const previous = (first.rendition.validator ?? '').replace(/^7\./, '6.');
+        const [, ...representation] = (first.rendition.validator ?? '').split('.');
+        const previous = ['previous-revision', ...representation].join('.');
         const again = await h.deliver({ w: '1920' }, { bytes: true, knownValidators: [previous] });
         if (again.kind !== 'rendition' || !again.body) throw new Error('Expected rendition');
         expect(again.rendition.validator).toBe(first.rendition.validator);

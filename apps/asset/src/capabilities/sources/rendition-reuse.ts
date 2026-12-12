@@ -384,8 +384,6 @@ function fullSourceFrame(stored: MaterializedRendition, source: SourceFacts) {
   return geometry?.width === stored.facts.width && geometry.height === stored.facts.height;
 }
 
-/** The measured downscales: 16:9 stored inputs up to 3840x2160 resampled by at least 4:3 to
- * targets of at least 1280x720. */
 function withinMeasuredDownscale(
   stored: { readonly width: number; readonly height: number },
   target: { readonly width: number; readonly height: number }

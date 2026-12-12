@@ -75,7 +75,6 @@ function describe(reply: FastifyReply, id: string, rendition: Rendition) {
 }
 const dimension = (axis: 'Width' | 'Height', alias: boolean) => ({
   type: 'string',
-  default: 'inherit',
   description: `${axis}${alias ? ' (alias; never combine with the long name)' : ''}: a positive integer, preserve (the Default Source's displayed ${axis.toLowerCase()}) or inherit (default: derived from the one selected Source). See the sizing table.`,
   examples: ['1920', 'preserve', 'inherit'],
 });
@@ -103,7 +102,6 @@ const selectorSchema = {
     },
     padding: {
       type: 'string',
-      default: '#000000',
       description:
         'Contain only (400 with any other fit). Defaults to opaque black (#000000) when padding is needed; explicit #rrggbb (encode # as %23 in URLs), rgb(r,g,b) with integer channels 0-255, or transparent. transparent requires an alpha-capable output format and fails 422 for JPEG even with transparency=coerce. Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored and exact Source bytes that need no processing are still served.',
       examples: ['#ff8800', 'rgb(255,136,0)', 'transparent'],
@@ -264,7 +262,7 @@ const renditionDescription = [
   '',
   '**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.',
   '',
-  '**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification. Problems use `Cache-Control: no-store` and never include internal causes.',
+  '**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification, so HEAD can answer 200 where GET then fails 422 for an output over the cap or an animation that collapses. Problems use `Cache-Control: no-store` and never include internal causes.',
 ].join('\n');
 
 /** Public delivery of exact Source bytes and qualified proportional SDR Renditions at the

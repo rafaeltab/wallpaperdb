@@ -4,12 +4,13 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 
 ## Capabilities
 
-- **Scenario DSL**: A test changes the simulated repository, the token's scopes and each resource's quota, before or during a scenario. It creates issues and changes their state, body, labels, assignees, parent and blocked-by dependencies. It pushes commits to branches, force-moves branches and deletes them. It opens pull requests, changes their base, head and draft state, reviews them and requests reviews, closes and merges them, and links them to the issues they close or mention. It describes the labels and users both refer to.
+- **Scenario DSL**: A test changes the simulated repository, the token's scopes and each resource's quota, before or during a scenario. It creates issues and changes their state, body, labels, assignees, parent and blocked-by dependencies. It pushes commits to branches, force-moves branches and deletes them. It opens pull requests, changes their base, head and draft state, reviews them and requests reviews, closes and merges them, and links them to the issues they close or mention. It starts check runs on commits and completes them with any conclusion, sets commit statuses, marks a check as required on a branch, and runs workflows with jobs and steps. It describes the labels and users both refer to.
 - **Two protocol drivers over one model**: The HTTP driver is a fake server that answers as GitHub's REST and GraphQL API and is reached through the real SDK. The SDK driver implements the SDK's interface directly from the model, with no transport. A scenario selects a driver when it starts the tester and is otherwise unchanged.
 - **Driver parity**: The parity harness runs one scenario through every driver against a fresh model and fails unless they observe the same outcome.
 - **Realistic quota**: Each answered request is charged to its resource, so quota goes down as requests are made and returns at the reset time. A query that reads issues or pull requests costs what GitHub was measured to charge for the number it asks for. A request to a resource with no quota left is refused as GitHub refuses it.
 - **Lists as GitHub serves them**: A list longer than a page is served page by page, with GraphQL cursors or the REST `link` header. An issue or a pull request with a list longer than GitHub serves in one answer, such as its labels or reviews, fails a GraphQL read as incomplete, through both drivers.
 - **Pull requests that behave as GitHub's do**: Issues and pull requests take their numbers from one sequence. A pull request follows its head branch while it is open, records each change, force push and deletion of its base branch, and reaches its review decision from its reviews. Merging adds a merge commit to the base branch and, on the default branch, closes the issues the pull request closes. An issue shows the pull requests that close it and a cross-reference from each pull request that refers to it.
+- **Checks that belong to commits**: A commit starts without checks, so a new commit on a pull request's head has no rollup until the test adds a check to it. The rollup's state follows from its check runs and statuses. A check is required of a pull request when the test marked its name as required on the pull request's base branch. Each job of a workflow run is a check run of the run's commit: completing the check completes the job, and the run is as far along as its jobs.
 - **Scripted failures**: A test makes the simulated GitHub unavailable, leaves a request unanswered so that it times out, or has it answer with a secondary rate limit with or without a retry-after, with 401, 403, 404, 422 or a 5xx status, or with GraphQL errors beside the data. A script fails the next request, a number of requests or every request until it is cleared, and can be limited to one operation. Both drivers report each failure identically.
 - **Controlled time**: The tester's clock starts at a fixed instant and moves only when the test advances it.
 - **Checked against the real GitHub**: Stored captures of the real GitHub's answers are the reference for the fake server and for the SDK's schemas. See [fidelity](#fidelity-to-the-real-github).
@@ -23,6 +24,9 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 - Commits form a history with parents, so comparisons report what GitHub reports for it. A commit adds files of one line each; files are never changed or removed. A merge commit and the repository's first commit are made and signed by GitHub, and every other commit is unsigned.
 - A branch a pull request names is created with a commit of its own on the default branch when the repository has none by that name. A commit id the repository does not have becomes a new commit on top of the branch when it is set as a pull request's head or a default branch's tip, and a rewrite of the branch's tip with the same parents when a branch is force-moved to it.
 - Moving a branch records a force push on the pull requests based on it only when the move leaves commits behind. A comparison names branches and full commit ids, not tags or abbreviated ids.
+- A rollup lists its checks in the order they were first added, where GitHub orders them by state and name. Its state is a failure when a check failed and otherwise pending while a check has not finished. GitHub was measured to follow that rule for commit statuses; for check runs it is assumed.
+- A check run that is started again and a status that is set again get a new id, as on GitHub, and keep their place in the rollup.
+- A workflow run has one attempt, and the steps of its jobs stay as the test described them when it created the run. Asking for the jobs of every attempt is unsupported.
 - Only a user reviews or is asked to review. A cross-reference comes from a pull request, not from another issue.
 - The REST side serves an issue object with every field GitHub answers. The fields the model does not hold, such as reactions and the milestone, are empty.
 - A rate limit is scripted as a secondary rate limit or by spending a resource's quota; GraphQL errors that report one are unsupported. A scripted 403 on a resource with no quota left reads as an exhausted primary quota, as it does from GitHub.
@@ -47,6 +51,8 @@ The captures are taken from the private repository `zero-two-rafaeltab/wallpaper
 
 One account owns the repository and everything in it. GitHub lets nobody approve their own pull request or ask themselves for a review, so no capture holds a review request or an approving review. The SDK's own tests cover those with responses written by hand.
 
+GitHub Actions starts no workflow run in the repository, although its `capture/checks` branch holds a workflow, and GitHub offers neither branch protection nor rulesets for a private repository of this account. So no capture holds a check run, a required check, a workflow run or a job. The checks the captures hold are commit statuses, none of them required. The list of workflow runs is captured empty, and the jobs of a run are captured as GitHub's answer for a run it does not have. The SDK's own tests cover the rest with responses written by hand, and the tester's answers for them are checked only against the SDK's schemas.
+
 ### Running the capture
 
 The capture is run by hand, when an operation is added or when GitHub changes. It needs only a token that can read the capture repository and that repository's name:
@@ -58,7 +64,7 @@ GITHUB_CAPTURE_TOKEN="$(gh auth token)" \
   make run PACKAGE=github-tester SCRIPT=capture
 ```
 
-It makes every call in [the capture's table](src/capture/operations.ts) through the real SDK and replaces the files in `captures/`. It stores nothing unless every call succeeds. Commit the changed files.
+It makes every call in [the capture's table](src/capture/operations.ts) through the real SDK and replaces the files in `captures/`. It stores nothing unless every call succeeds, or fails in the way the table says its capture is of. Commit the changed files.
 
 ### What a stored capture holds
 
@@ -73,7 +79,7 @@ The capture stores nothing when a credential-shaped value is left after scrubbin
 ### Adding an operation
 
 1. Add the call to [the capture's table](src/capture/operations.ts). The package does not compile while an SDK operation is missing from it.
-2. Create whatever the call reads in the capture repository.
+2. Create whatever the call reads in the capture repository. When the repository cannot hold it, name the failure GitHub answers the call with in `capturedFailures` of the same file, so that the capture is of that failure.
 3. Run the capture and commit the new file.
-4. In the [recorded-response tests](test/recorded-responses.test.ts), add the value the SDK must report for the captured answer to `reportedValues`, and extend `resemble` so the simulated repository holds what the capture repository holds. The tests name every difference that is left.
+4. In the [recorded-response tests](test/recorded-responses.test.ts), add the value the SDK must report for the captured answer to `reportedValues`, or the failure when the capture is of one, and extend `resemble` so the simulated repository holds what the capture repository holds. The tests name every difference that is left.
 5. When the operation depends on a response header that is not stored yet, add it to the list in [the scrubbing](src/capture/scrub.ts) and run the capture again.

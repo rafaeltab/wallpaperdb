@@ -10,6 +10,7 @@ import type {
   SimulatedTarget,
 } from './contract.js';
 import { createBranchState } from './branch-state.js';
+import { createCheckState } from './check-state.js';
 import { createCommitViews } from './commit-views.js';
 import { createFailureScript, type Disruption } from './failure-script.js';
 import { createIssueState } from './issue-state.js';
@@ -18,6 +19,7 @@ import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
 import { createSharedObjects } from './shared-objects.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
+import { createWorkflowState } from './workflow-state.js';
 
 const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
@@ -32,6 +34,9 @@ const operations = {
   readIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   compareCommits: { api: 'rest', resource: 'core', cost: 1 },
   readBranchRef: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readCheckRequirements: { api: 'graphql', resource: 'graphql', cost: 1 },
+  listWorkflowRuns: { api: 'rest', resource: 'core', cost: 1 },
+  readWorkflowRunJobs: { api: 'rest', resource: 'core', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -61,6 +66,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   const repository = createRepositoryState(owner, name, now(), branches);
   const shared = createSharedObjects(owner, name, now);
   const commits = createCommitViews(owner, name, branches, shared);
+  const checks = createCheckState(owner, name, now, { branches, shared });
+  const workflows = createWorkflowState(owner, name, now, { branches, commits, checks });
   let numbers = 0;
   const takeNumber = () => {
     numbers += 1;
@@ -75,6 +82,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     shared,
     branches,
     issues,
+    rollupOf: checks.rollup,
     takeNumber,
   });
   const recorded: RecordedRequest[] = [];
@@ -155,6 +163,13 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       pullRequests: pullRequests.list,
       branchRef: commits.branchRef,
       comparison: commits.comparison,
+      check: checks.find,
+      requiredChecks(number) {
+        const pullRequest = pullRequests.read(number);
+        return pullRequest && checks.requiredOn(pullRequest.baseRefName);
+      },
+      workflowRuns: workflows.list,
+      workflowRunJobs: workflows.jobs,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -181,6 +196,11 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
         if (before !== null && forced) pullRequests.forcePushBase(branch, before, commit);
       },
       deleteBranch: (branch) => branches.delete(branch, () => pullRequests.deleteBase(branch)),
+      startCheck: (commit, name, check = {}) => checks.start(commit, name, check),
+      completeCheck: (commit, name, completion = {}) => checks.complete(commit, name, completion),
+      setCommitStatus: (commit, context, status = {}) => checks.setStatus(commit, context, status),
+      requireCheck: checks.require,
+      createWorkflowRun: workflows.create,
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

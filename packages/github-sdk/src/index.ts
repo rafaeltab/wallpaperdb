@@ -3,6 +3,8 @@ export { createGitHub } from './client.js';
 export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
 export type {
   CallOptions,
+  CheckReference,
+  CheckRequirement,
   GitHub,
   GitHubConfig,
   GitHubFailure,
@@ -23,6 +25,10 @@ export type {
   QuotaFacts,
   ResponseFacts,
   TokenScopes,
+  WorkflowJobList,
+  WorkflowJobListOptions,
+  WorkflowRunList,
+  WorkflowRunListOptions,
 } from './contract.js';
 export type { CrossReferencedEvent, Issue, ProjectItem, ProjectItemFieldValue } from './issue.js';
 export type { RestIssue, RestLabel } from './issue-dependencies.js';
@@ -45,3 +51,5 @@ export type {
 } from './related-objects.js';
 export type { Repository } from './repository.js';
 export type { RestUser } from './rest-objects.js';
+export type { CheckRun, StatusCheckRollup, StatusContext } from './status-checks.js';
+export type { WorkflowJob, WorkflowRun, WorkflowStep } from './workflow-runs.js';

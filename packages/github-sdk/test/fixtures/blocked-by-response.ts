@@ -2,7 +2,7 @@ import type { RestIssue } from '../../src/index.js';
 
 const api = 'https://api.github.com';
 
-const hubot = {
+export const hubotRest = {
   avatar_url: 'https://avatars.githubusercontent.com/u/480938?v=4',
   events_url: `${api}/users/hubot/events{/privacy}`,
   followers_url: `${api}/users/hubot/followers`,
@@ -29,7 +29,7 @@ export function blockingIssue(number: number): RestIssue {
   const url = `${api}/repos/octo-org/demo/issues/${number}`;
   return {
     active_lock_reason: null,
-    assignees: [hubot],
+    assignees: [hubotRest],
     author_association: 'MEMBER',
     body: 'Build it first.',
     closed_at: '2026-01-02T00:00:00Z',
@@ -62,7 +62,7 @@ export function blockingIssue(number: number): RestIssue {
     title: 'Build the SDK',
     updated_at: '2026-01-02T00:00:00Z',
     url,
-    user: hubot,
+    user: hubotRest,
   };
 }
 

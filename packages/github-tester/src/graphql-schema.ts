@@ -11,6 +11,10 @@ export const schema = buildSchema(`
   scalar HTML
   scalar URI
 
+  enum CheckConclusionState {
+    ACTION_REQUIRED TIMED_OUT CANCELLED FAILURE SUCCESS NEUTRAL SKIPPED STARTUP_FAILURE STALE
+  }
+  enum CheckStatusState { REQUESTED QUEUED IN_PROGRESS COMPLETED WAITING PENDING }
   enum CommentAuthorAssociation {
     MEMBER OWNER MANNEQUIN COLLABORATOR CONTRIBUTOR FIRST_TIME_CONTRIBUTOR FIRST_TIMER NONE
   }
@@ -57,6 +61,7 @@ export const schema = buildSchema(`
   enum RepositoryVisibility { PRIVATE PUBLIC INTERNAL }
   enum SquashMergeCommitMessage { PR_BODY COMMIT_MESSAGES BLANK }
   enum SquashMergeCommitTitle { PR_TITLE COMMIT_OR_PR_TITLE }
+  enum StatusState { EXPECTED ERROR FAILURE PENDING SUCCESS }
   enum SubscriptionState { UNSUBSCRIBED SUBSCRIBED IGNORED }
   enum ThreadSubscriptionFormAction { NONE SUBSCRIBE UNSUBSCRIBE }
   enum ThreadSubscriptionState {
@@ -335,6 +340,51 @@ export const schema = buildSchema(`
     pageInfo: PageInfo!
   }
 
+  type CheckRun implements Node {
+    completedAt: DateTime
+    conclusion: CheckConclusionState
+    databaseId: Int
+    detailsUrl: URI
+    externalId: String
+    id: ID!
+    isRequired(pullRequestNumber: Int): Boolean!
+    name: String!
+    permalink: URI!
+    resourcePath: URI!
+    startedAt: DateTime
+    status: CheckStatusState!
+    summary: String
+    text: String
+    title: String
+    url: URI!
+  }
+
+  type StatusContext implements Node {
+    avatarUrl: URI
+    context: String!
+    createdAt: DateTime!
+    description: String
+    id: ID!
+    isRequired(pullRequestNumber: Int): Boolean!
+    state: StatusState!
+    targetUrl: URI
+    updatedAt: DateTime!
+  }
+
+  union StatusCheckRollupContext = CheckRun | StatusContext
+
+  type StatusCheckRollupContextConnection {
+    nodes: [StatusCheckRollupContext]
+    pageInfo: PageInfo!
+  }
+
+  type StatusCheckRollup implements Node {
+    commit: Commit
+    contexts(first: Int): StatusCheckRollupContextConnection!
+    id: ID!
+    state: StatusState!
+  }
+
   type PullRequest implements Node {
     activeLockReason: LockReason
     additions: Int!
@@ -388,6 +438,7 @@ export const schema = buildSchema(`
     reviewRequests(first: Int): ReviewRequestConnection
     reviews(first: Int): PullRequestReviewConnection
     state: PullRequestState!
+    statusCheckRollup: StatusCheckRollup
     timelineItems(
       first: Int
       itemTypes: [PullRequestTimelineItemsItemType!]
@@ -733,6 +784,7 @@ export const schema = buildSchema(`
   }
 
   type Query {
+    node(id: ID!): Node
     rateLimit: RateLimit
     repository(owner: String!, name: String!): Repository
   }

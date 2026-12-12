@@ -18,6 +18,7 @@ import {
   user,
 } from './related-objects.js';
 import { count } from './scalars.js';
+import { statusCheckRollup, statusCheckRollupSelection } from './status-checks.js';
 
 /**
  * Selects every scalar and enum field of GitHub's `PullRequest` and the related objects a pull
@@ -196,6 +197,7 @@ const pullRequestFragment = `fragment PullRequestFields on PullRequest {
     }
   }
   state
+  statusCheckRollup ${statusCheckRollupSelection}
   timelineItems(
     first: 100
     itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]
@@ -438,6 +440,7 @@ export const pullRequestSchema = z.object({
   reviewRequests: completeConnection(reviewRequest),
   reviews: completeConnection(review),
   state: pullRequestState,
+  statusCheckRollup: statusCheckRollup.nullable(),
   timelineItems: completeConnection(baseRefEvent),
   title: z.string(),
   titleHTML: z.string(),

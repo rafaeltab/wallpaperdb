@@ -155,6 +155,71 @@ export const pullRequest: PullRequest = {
     },
   ],
   state: 'MERGED',
+  statusCheckRollup: {
+    commit: commit(head),
+    contexts: [
+      {
+        __typename: 'CheckRun',
+        completedAt: '2026-01-03T00:06:27Z',
+        conclusion: 'SUCCESS',
+        databaseId: 150329473093,
+        detailsUrl: 'https://github.com/octo-org/demo/actions/runs/48883068884/job/150329473093',
+        externalId: '3f0a937f-3844-528d-be38-4a30336266b2',
+        id: 'CR_kwDOA1',
+        name: 'Build, Lint, and Test',
+        permalink: 'https://github.com/octo-org/demo/actions/runs/48883068884/job/150329473093',
+        resourcePath: '/octo-org/demo/runs/150329473093',
+        startedAt: '2026-01-03T00:00:01Z',
+        status: 'COMPLETED',
+        summary: null,
+        text: null,
+        title: null,
+        url: 'https://github.com/octo-org/demo/runs/150329473093',
+      },
+      {
+        __typename: 'CheckRun',
+        completedAt: null,
+        conclusion: null,
+        databaseId: 150333432609,
+        detailsUrl: 'https://coverage.example/octo-org/demo/pull/45',
+        externalId: null,
+        id: 'CR_kwDOA2',
+        name: 'coverage/patch',
+        permalink: 'https://github.com/octo-org/demo/runs/150333432609',
+        resourcePath: '/octo-org/demo/runs/150333432609',
+        startedAt: null,
+        status: 'QUEUED',
+        summary: 'Waiting for the coverage report.',
+        text: '## Coverage\n\nNot reported yet.',
+        title: 'Coverage is pending',
+        url: 'https://github.com/octo-org/demo/runs/150333432609',
+      },
+      {
+        __typename: 'StatusContext',
+        avatarUrl: 'https://avatars.githubusercontent.com/oa/1157143?s=40&v=4',
+        context: 'ci/deploy',
+        createdAt: '2026-01-03T00:07:00Z',
+        description: 'Deployed the preview.',
+        id: 'SC_kwDOA1',
+        state: 'SUCCESS',
+        targetUrl: 'https://deploy.example/octo-org/demo/45',
+        updatedAt: '2026-01-03T00:07:30Z',
+      },
+      {
+        __typename: 'StatusContext',
+        avatarUrl: null,
+        context: 'ci/license',
+        createdAt: '2026-01-03T00:08:00Z',
+        description: null,
+        id: 'SC_kwDOA2',
+        state: 'EXPECTED',
+        targetUrl: null,
+        updatedAt: '2026-01-03T00:08:00Z',
+      },
+    ],
+    id: 'SCR_kwDOA1',
+    state: 'PENDING',
+  },
   timelineItems: [
     {
       __typename: 'BaseRefChangedEvent',
@@ -226,6 +291,11 @@ export function reviewRequestNode(requestedReviewer: unknown) {
   return { asCodeOwner: false, databaseId: 771, id: 'RR_kwDOA1', requestedReviewer };
 }
 
+/** The rollup GitHub answers for a commit with these check runs and status contexts. */
+export function rollupNode(contexts: readonly unknown[], hasNextPage = false) {
+  return { ...pullRequest.statusCheckRollup, contexts: connection(contexts, hasNextPage) };
+}
+
 /**
  * The node GitHub answers for a pull request. `reviewRequests` replaces the pull request's review
  * requests with nodes as GitHub answers them, and `truncated` names a connection that has a
@@ -244,6 +314,7 @@ export function pullRequestNode(
     ...Object.fromEntries(
       pullRequestConnections.map((name) => [name, connection(nodes[name], name === truncated)])
     ),
+    statusCheckRollup: value.statusCheckRollup && rollupNode(value.statusCheckRollup.contexts),
   };
 }
 

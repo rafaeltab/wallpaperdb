@@ -1,4 +1,4 @@
-import type { GitHub, GitHubResult } from '@wallpaperdb/github-sdk';
+import type { GitHub, GitHubFailure, GitHubResult } from '@wallpaperdb/github-sdk';
 import type { CapturedOperation } from './contract.js';
 
 export type CapturedCall = (github: GitHub) => Promise<GitHubResult<unknown>>;
@@ -19,12 +19,51 @@ export const capturedIssues = {
 /**
  * The pull requests the capture repository holds, by number. The open one closes the issue and has
  * a label and a review. The draft one refers to the issue, changed its base, and had that base
- * force-pushed. The closed one lost its base branch. The merged one closed an issue.
+ * force-pushed. The closed one lost its base branch. The merged one closed an issue. The checked
+ * one has two commit statuses on its head commit, one pending and one successful.
  */
-export const capturedPullRequests = { open: 6, draft: 7, closed: 8, merged: 9 } as const;
+export const capturedPullRequests = {
+  open: 6,
+  draft: 7,
+  closed: 8,
+  merged: 9,
+  checked: 10,
+} as const;
 
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
+
+/** An id no check run or status context has. */
+export const missingCheck = 'SC_missing';
+
+/** An id no workflow run of the capture repository has. */
+export const missingWorkflowRun = 999_999;
+
+/**
+ * The failure the capture is of, for each operation whose captured call GitHub does not answer
+ * with a value. GitHub Actions starts no workflow run in the capture repository, so the jobs are
+ * asked of a run GitHub does not have.
+ */
+export const capturedFailures: Partial<Record<CapturedOperation, GitHubFailure['kind']>> = {
+  readWorkflowRunJobs: 'not-found',
+};
+
+/**
+ * Asks whether each status of the checked pull request is required of it, and the same of a check
+ * GitHub does not have and of a pull request GitHub does not have. GitHub gives a status a new id
+ * whenever it is set, so the ids are read first.
+ */
+async function readCapturedCheckRequirements(github: GitHub) {
+  const { checked } = capturedPullRequests;
+  const read = await github.readPullRequest(checked);
+  if (!read.ok) return read;
+  const statuses = read.value.statusCheckRollup?.contexts ?? [];
+  return github.readCheckRequirements([
+    ...statuses.map(({ id }) => ({ id, pullRequest: checked })),
+    { id: missingCheck, pullRequest: checked },
+    ...statuses.slice(0, 1).map(({ id }) => ({ id, pullRequest: missingIssue })),
+  ]);
+}
 
 /**
  * The call the capture makes for each SDK operation, in the order they run. An operation the SDK
@@ -56,4 +95,7 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
     }),
   compareCommits: (github) => github.compareCommits('main', 'capture/open'),
   readBranchRef: (github) => github.readBranchRef('main'),
+  readCheckRequirements: readCapturedCheckRequirements,
+  listWorkflowRuns: (github) => github.listWorkflowRuns({ pageSize: 1 }),
+  readWorkflowRunJobs: (github) => github.readWorkflowRunJobs(missingWorkflowRun, { pageSize: 1 }),
 };

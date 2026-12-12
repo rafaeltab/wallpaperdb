@@ -1,5 +1,6 @@
 import type {
   BranchRef,
+  CheckRun,
   CommitComparison,
   GitHub,
   GitHubRefusal,
@@ -9,6 +10,10 @@ import type {
   PullRequest,
   PullRequestReview,
   Repository,
+  StatusContext,
+  WorkflowJob,
+  WorkflowRun,
+  WorkflowStep,
 } from '@wallpaperdb/github-sdk';
 import type { UnsupportedByGitHubTester } from './unsupported.js';
 
@@ -24,7 +29,10 @@ export type OperationName =
   | 'listPullRequests'
   | 'readIssuesAndPullRequests'
   | 'compareCommits'
-  | 'readBranchRef';
+  | 'readBranchRef'
+  | 'readCheckRequirements'
+  | 'listWorkflowRuns'
+  | 'readWorkflowRunJobs';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -116,6 +124,12 @@ export type RequestOutcome =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'timing-out' };
 
+export interface SimulatedCheck {
+  readonly __typename: 'CheckRun' | 'StatusContext';
+  /** The name of a check run or the context of a status. */
+  readonly name: string;
+}
+
 export interface SimulatedTarget {
   readonly owner: string;
   readonly repository: string;
@@ -150,6 +164,15 @@ export interface GitHubSimulation {
    * `null` when the repository lacks either of them or a history they share.
    */
   comparison(base: string, head: string): CommitComparison | null;
+  /** `null` when the repository has no check run or status context with this id. */
+  check(id: string): SimulatedCheck | null;
+  /**
+   * Names of the check runs and status contexts the base branch of a pull request requires.
+   * `null` when the repository has no such pull request.
+   */
+  requiredChecks(pullRequest: number): ReadonlySet<string> | null;
+  workflowRuns(): readonly WorkflowRun[];
+  workflowRunJobs(run: number): readonly WorkflowJob[] | null;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -271,6 +294,7 @@ type RelatedPullRequestField =
   | 'mergedBy'
   | 'reviewRequests'
   | 'reviews'
+  | 'statusCheckRollup'
   | 'timelineItems';
 
 /**
@@ -317,6 +341,54 @@ export interface NewReview {
   /** Defaults to a review that only comments. */
   readonly state?: PullRequestReview['state'];
   readonly body?: string;
+}
+
+export interface NewCheck {
+  /** Defaults to a check that is running. */
+  readonly status?: Exclude<CheckRun['status'], 'COMPLETED'>;
+  /** Defaults to the page GitHub shows the check run on. */
+  readonly detailsUrl?: string | null;
+  readonly externalId?: string | null;
+}
+
+export interface CheckCompletion {
+  /** Defaults to success. */
+  readonly conclusion?: NonNullable<CheckRun['conclusion']>;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly text?: string;
+}
+
+export interface NewCommitStatus {
+  /** Defaults to success. */
+  readonly state?: StatusContext['state'];
+  readonly description?: string | null;
+  readonly targetUrl?: string | null;
+}
+
+export interface NewWorkflowStep {
+  readonly name: string;
+  /** Defaults to a step that completed. */
+  readonly status?: 'queued' | 'in_progress' | 'completed';
+  /** Defaults to success for a step that completed and to none for any other. */
+  readonly conclusion?: WorkflowStep['conclusion'];
+}
+
+export interface NewWorkflowJob {
+  readonly name: string;
+  /** Defaults to a job that is running. */
+  readonly status?: NewCheck['status'];
+  readonly steps?: readonly NewWorkflowStep[];
+}
+
+export interface NewWorkflowRun {
+  /** The commit the workflow runs for, named by its id or by a branch that points at it. */
+  readonly commit: string;
+  /** Name of the workflow. Defaults to `CI`. */
+  readonly name?: string;
+  /** What started the run. Defaults to a push. */
+  readonly event?: string;
+  readonly jobs?: readonly NewWorkflowJob[];
 }
 
 export interface LabelSettings {
@@ -366,6 +438,11 @@ export interface GitHubDsl {
   forceMoveBranch(branch: string, commit: string): void;
   /** Closes the open pull requests based on the branch or opened from it. */
   deleteBranch(branch: string): void;
+  startCheck(commit: string, name: string, check?: NewCheck): string;
+  completeCheck(commit: string, name: string, completion?: CheckCompletion): void;
+  setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
+  requireCheck(branch: string, name: string): void;
+  createWorkflowRun(run: NewWorkflowRun): number;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

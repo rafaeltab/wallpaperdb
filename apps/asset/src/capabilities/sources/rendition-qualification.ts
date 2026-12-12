@@ -416,9 +416,6 @@ function outputsForFormat(
   return outputs;
 }
 
-/** Every distinct output combination the native path qualifies for this Source at its full
- * frame; unknown or unsupported Sources have none. Animated output also needs the Source within
- * the animation limits. */
 function qualifiedOutputs(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null,

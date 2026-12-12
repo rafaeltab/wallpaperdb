@@ -392,7 +392,9 @@ it('serves a faithful exact stored output after falling back past unsuitable one
   // HEAD cannot verify stored bytes, so it claims no validator for them.
   const head = await app.inject({ method: 'HEAD', url: `/assets/${reused}?w=640` });
   expect(head.statusCode).toBe(200);
+  expect(head.rawPayload).toHaveLength(0);
   expect(head.headers.etag).toBeUndefined();
+  expect(head.headers['content-length']).toBeUndefined();
   const notModified = await app.inject({
     url: `/assets/${reused}?w=640`,
     headers: { 'if-none-match': exactTag },
@@ -416,6 +418,17 @@ it('processes stored inputs only within the gate and retires them with their Sou
   const { reused, direct, reusedSource, storedBytes, good, reference } =
     await storedAndDirectAssets('e'.repeat(64));
   const rows = await storedRows();
+
+  // HEAD names the representation without reading stored bytes or generating output.
+  const headWebp = await app.inject({ method: 'HEAD', url: `/assets/${reused}?w=640&format=webp` });
+  expect(headWebp.statusCode).toBe(200);
+  expect(headWebp.rawPayload).toHaveLength(0);
+  expect(headWebp.headers).toMatchObject({
+    'content-type': 'image/webp',
+    'cache-control': 'no-cache',
+  });
+  expect(headWebp.headers.etag).toBeUndefined();
+  expect(await readdir(stagingDir)).toEqual([]);
 
   // A qualified same-size re-encode processes the stored input instead of the Source.
   const webp = await app.inject({ url: `/assets/${reused}?w=640&format=webp` });

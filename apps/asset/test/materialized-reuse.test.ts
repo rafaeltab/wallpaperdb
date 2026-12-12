@@ -483,6 +483,20 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     }
   );
 
+  it('never serves a stored output larger than the generated output cap as the answer', async () => {
+    const oversized = stored('b', d, 1920, 1080, { byteLength: 64 * 1024 * 1024 + 1 });
+    const h = harness(asset([d], [oversized]));
+    try {
+      const outcome = await h.deliver({ w: 1920 }, { bytes: true });
+      if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
+      // It may still be processed as an input, whose output the cap then bounds.
+      expect(h.storedReads).toEqual([]);
+      expect(h.jobs).toHaveLength(1);
+    } finally {
+      await h.runtime.dispose();
+    }
+  });
+
   it('ignores stored outputs of withdrawn Sources', async () => {
     const other = jpeg('o');
     const h = harness(asset([d], [fullHd, stored('6', other, 1920, 1080)]));

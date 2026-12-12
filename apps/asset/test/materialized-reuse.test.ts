@@ -339,6 +339,28 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     }
   });
 
+  it.each([
+    ['below the measured 1280x720 targets', d, [1920, 1080], { w: 640 }],
+    ['closer than the measured 4:3 downscale', d, [1920, 1080], { w: 1600 }],
+    ['from above the measured 3840x2160 inputs', jpeg('l', 7680, 4320), [5120, 2880], { w: 3840 }],
+    ['outside the measured 16:9 frame', jpeg('q', 4000, 3000), [2000, 1500], { w: 1600 }],
+  ] as const)(
+    'downscales from stored inputs only within the measured envelope, not %s',
+    async (_, source, [width, height], query) => {
+      const h = harness(asset([source], [stored('c', source, width, height)]), {
+        gate: looseGate,
+      });
+      try {
+        const outcome = await h.deliver(query, { bytes: true });
+        if (outcome.kind !== 'rendition')
+          throw new Error(`Expected rendition, got ${outcome.kind}`);
+        expect(h.jobs.map((job) => job.input)).toEqual([undefined]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    }
+  );
+
   it('filters stored outputs with incomplete fidelity before ranking their smaller area', async () => {
     const unsuitable = [
       stored('e', d, 1920, 1080, { gamut: 'p3' }),

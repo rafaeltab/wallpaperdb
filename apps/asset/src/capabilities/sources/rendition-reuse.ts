@@ -384,6 +384,21 @@ function fullSourceFrame(stored: MaterializedRendition, source: SourceFacts) {
   return geometry?.width === stored.facts.width && geometry.height === stored.facts.height;
 }
 
+/** The measured downscales: 16:9 stored inputs up to 3840x2160 resampled by at least 4:3 to
+ * targets of at least 1280x720. */
+function withinMeasuredDownscale(
+  stored: { readonly width: number; readonly height: number },
+  target: { readonly width: number; readonly height: number }
+) {
+  return (
+    stored.width * 9 === stored.height * 16 &&
+    stored.width <= 3840 &&
+    target.width >= 1280 &&
+    target.height >= 720 &&
+    stored.width * 3 >= target.width * 4
+  );
+}
+
 /** Plans processing of a full-frame target from a stored input in place of its Source, when
  * the configured gate qualifies that combination; the stored input is never enlarged. */
 export function storedInputPlan(
@@ -402,6 +417,7 @@ export function storedInputPlan(
     output: plan.format,
     geometry,
   };
+  if (geometry === 'downscale' && !withinMeasuredDownscale(facts, plan)) return undefined;
   if (!reuseQualified(gate, combination)) return undefined;
   return { ...plan, input: stored, gamutOperation: 'keep', alphaOperation: { kind: 'keep' } };
 }

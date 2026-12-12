@@ -3,6 +3,7 @@ import { get } from 'node:http';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import {
   createDefaultTesterBuilder,
@@ -427,20 +428,19 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
   const ran = await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
   expect(ran.completed).toBeGreaterThanOrEqual(1);
 
-  // Capabilities now report qualified proportional SDR resizing.
+  // Capabilities now report qualified resizing and conversions, its own facts included.
   const caps = (await app.inject({ url: `${url}/capabilities` })).json();
-  expect(caps.capabilities).toEqual([
-    expect.objectContaining({
-      kind: 'qualified',
-      format: 'jpg',
-      motion: 'static',
-      range: 'sdr',
-      gamut: 'p3',
-      depth: { kind: 'single', bits: 8 },
-      alpha: 'opaque',
-      coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
-    }),
-  ]);
+  expect(caps.capabilities).toHaveLength(10);
+  expect(caps.capabilities).toContainEqual({
+    kind: 'qualified',
+    format: 'jpg',
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'p3',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'opaque',
+    coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+  });
   expect(caps.limits).toEqual([
     {
       maxWidth: authority.renditionProcessing.maxWidth,
@@ -617,7 +617,8 @@ it('selects faithful Sources across additions, Default changes, replacement and 
   // Both axes inherit still delivers Default (s1).
   expect((await app.inject({ url })).rawPayload).toEqual(jpg1280);
 
-  // Addition 2: add 1920x1080 P3 PNG -> unlocks explicit PNG+P3 while preserve stays on Default s1.
+  // Addition 2: add 1920x1080 P3 PNG -> serves explicit PNG+P3 and, converted to the Default's
+  // preserved JPEG/sRGB encoding, targets beyond the Default's own size.
   const png1920 = await sharp({
     create: { width: 1920, height: 1080, channels: 3, background: '#2222aa' },
   })
@@ -627,7 +628,14 @@ it('selects faithful Sources across additions, Default changes, replacement and 
   const s3 = await accept(assetId, 'add', s2.sourceSetRevision, png1920);
   await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
 
-  expect((await app.inject({ url: `${url}?w=1600` })).statusCode).toBe(422);
+  const preserved = await app.inject({ url: `${url}?w=1600` });
+  expect(preserved.statusCode).toBe(200);
+  expect(preserved.headers['content-disposition']).toBe(`inline; filename="${assetId}.jpg"`);
+  expect(await sharp(preserved.rawPayload).metadata()).toMatchObject({
+    format: 'jpeg',
+    width: 1600,
+    height: 900,
+  });
   const explicitPng = await app.inject({ url: `${url}?w=1600&format=png&gamut=p3` });
   expect(explicitPng.statusCode).toBe(200);
   expect(explicitPng.headers['content-disposition']).toBe(`inline; filename="${assetId}.png"`);
@@ -721,7 +729,7 @@ it('selects faithful Sources across additions, Default changes, replacement and 
   expect(fallback640.rawPayload.includes('Source-1280')).toBe(false);
   expect(await sharp(fallback640.rawPayload).metadata()).toMatchObject({ width: 640, height: 360 });
 
-  // Withdrawal 2: withdraw s1 -> no JPEG Source remains, so format=jpg returns 422 while Default stays live.
+  // Withdrawal 2: withdraw s1 -> no JPEG Source remains, so format=jpg converts the P3 PNG Default.
   const w2 = await app.inject({
     method: 'DELETE',
     url: `/assets/${assetId}/sources/${s1.sourceId}`,
@@ -730,7 +738,15 @@ it('selects faithful Sources across additions, Default changes, replacement and 
   });
   expect(w2.statusCode).toBe(200);
 
-  expect((await app.inject({ url: `${url}?w=640&format=jpg&gamut=srgb` })).statusCode).toBe(422);
+  const convertedJpeg = await app.inject({ url: `${url}?w=640&format=jpg&gamut=srgb` });
+  expect(convertedJpeg.statusCode).toBe(200);
+  expect(convertedJpeg.headers['content-disposition']).toBe(`inline; filename="${assetId}.jpg"`);
+  expect(await sharp(convertedJpeg.rawPayload).metadata()).toMatchObject({
+    format: 'jpeg',
+    width: 640,
+    height: 360,
+  });
+  expect((await app.inject({ url: `${url}?w=640&format=jpg&gamut=rec2020` })).statusCode).toBe(422);
   expect((await app.inject({ url })).rawPayload).toEqual(png1920Replaced);
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
@@ -825,7 +841,7 @@ it('prefers a smaller faithful Source over larger ineligible Sources across real
   expect(pixel[3]).toBeLessThan(160); // fractional alpha preserved
 
   // Switch Default to sWebp (640x360 WebP, P3, fractional alpha), then request format=png with both axes inherit:
-  // Default is ineligible (WebP != PNG); larger 1080p PNGs are ineligible (opaque / sRGB) -> 1280x720 smallFaithfulBlue wins!
+  // the Default converts to PNG and, being eligible, wins over every larger PNG Source.
   const switched = await app.inject({
     method: 'PUT',
     url: `/assets/${assetId}/default-source`,
@@ -836,7 +852,28 @@ it('prefers a smaller faithful Source over larger ineligible Sources across real
 
   const inheritedPng = await app.inject({ url: `${url}?format=png` });
   expect(inheritedPng.statusCode).toBe(200);
-  expect(inheritedPng.rawPayload).toEqual(smallFaithfulBlue);
+  const inheritedMeta = await sharp(inheritedPng.rawPayload).metadata();
+  expect(inheritedMeta).toMatchObject({ format: 'png', width: 640, height: 360 });
+  expect(inheritedMeta.icc).toBeDefined();
+  const inheritedPixel = await sharp(inheritedPng.rawPayload)
+    .extract({ left: 320, top: 180, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  expect(inheritedPixel[3]).toBe(128);
+  // Converting a larger target still selects the faithful 1280x720 PNG over the ineligible 1080p ones.
+  const convertedWebp = await app.inject({ url: `${url}?w=1280` });
+  expect(convertedWebp.statusCode).toBe(200);
+  expect(await sharp(convertedWebp.rawPayload).metadata()).toMatchObject({
+    format: 'webp',
+    width: 1280,
+    height: 720,
+  });
+  const bluePixel = await sharp(convertedWebp.rawPayload)
+    .extract({ left: 640, top: 360, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  expect(bluePixel[2]).toBeGreaterThan(200);
+  expect(bluePixel[0]).toBeLessThan(80);
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });
@@ -963,6 +1000,178 @@ it('delivers explicit inside, contain (black, sRGB, transparent), cover and fill
   expect(jpegTrans.statusCode).toBe(422);
   expect(jpegTrans.json().type).toContain('/docs/problems/unsupported-rendition.md');
 
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});
+
+it('delivers qualified format, gamut, depth and transparency conversions over HTTP with real native verification', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const alphaPng = await sharp({
+    create: {
+      width: 600,
+      height: 400,
+      channels: 4,
+      background: { r: 20, g: 180, b: 90, alpha: 0.5 },
+    },
+  })
+    .withMetadata({ exif: { IFD0: { Copyright: 'Conversion Secret' } } })
+    .png()
+    .toBuffer();
+  const assetId = await createAsset('wallpaper');
+  await accept(assetId, 'add', '0', alphaPng);
+  const jpegAsset = await createAsset('wallpaper');
+  await accept(
+    jpegAsset,
+    'add',
+    '0',
+    await sharp({ create: { width: 600, height: 400, channels: 3, background: '#336699' } })
+      .jpeg()
+      .toBuffer()
+  );
+  const url = `/assets/${assetId}`;
+  expect((await app.inject({ url: `${url}?format=avif` })).statusCode).toBe(503);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+
+  const deliver = async (query: string, extension: string, sharpFormat: string) => {
+    const res = await app.inject({ url: `${url}?${query}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers).toMatchObject({
+      'content-type': `image/${extension === 'jpg' ? 'jpeg' : extension}`,
+      'content-length': String(res.rawPayload.length),
+      'content-disposition': `inline; filename="${assetId}.${extension}"`,
+      'cache-control': 'no-cache',
+    });
+    expect(res.rawPayload.includes('Conversion Secret')).toBe(false);
+    const meta = await sharp(res.rawPayload).metadata();
+    expect(meta).toMatchObject({ format: sharpFormat, width: 600, height: 400 });
+    expect(meta.exif).toBeUndefined();
+    const raw = await sharp(res.rawPayload).raw().toBuffer({ resolveWithObject: true });
+    const center = (200 * 600 + 300) * raw.info.channels;
+    return { res, meta, pixel: [...raw.data.subarray(center, center + raw.info.channels)] };
+  };
+  const near = (actual: number[], expected: number[], tolerance: number) => {
+    expect(actual).toHaveLength(expected.length);
+    for (const [index, value] of expected.entries())
+      expect(Math.abs((actual[index] ?? Number.NaN) - value)).toBeLessThanOrEqual(tolerance);
+  };
+
+  // AVIF and WebP keep the fractional Source alpha; the response names the actual encoding.
+  near((await deliver('format=avif', 'avif', 'heif')).pixel, [20, 180, 90, 128], 4);
+  near((await deliver('format=webp', 'webp', 'webp')).pixel, [20, 180, 90, 128], 4);
+  const head = await app.inject({ method: 'HEAD', url: `${url}?format=avif` });
+  expect(head.headers).toMatchObject({
+    'content-type': 'image/avif',
+    'content-disposition': `inline; filename="${assetId}.avif"`,
+  });
+  expect(head.headers.etag).toBeUndefined();
+
+  // Coerce drops alpha for JPEG keeping the underlying color and makes GIF alpha binary.
+  near((await deliver('format=jpg&transparency=coerce', 'jpg', 'jpeg')).pixel, [20, 180, 90], 4);
+  near(
+    (await deliver('format=gif&transparency=coerce', 'gif', 'gif')).pixel,
+    [20, 180, 90, 255],
+    8
+  );
+  // An explicit opaque background composites the Source alpha.
+  near((await deliver('transparency=%23ffffff', 'png', 'png')).pixel, [138, 218, 173], 2);
+
+  // Explicit Display-P3 converts through the output profile; explicit 16-bit PNG adds precision.
+  const p3 = await deliver('gamut=p3&format=png', 'png', 'png');
+  expect(p3.meta.icc).toBeDefined();
+  near(p3.pixel, [20, 180, 90, 128], 2);
+  expect((await deliver('depth=16', 'png', 'png')).meta.depth).toBe('ushort');
+
+  // Unsupported combinations are explicit 422 problems, never weakened.
+  for (const query of [
+    'format=gif',
+    'format=jpg',
+    'depth=10',
+    'range=hdr',
+    'gamut=rec2020',
+    'format=gif&gamut=p3&transparency=coerce',
+  ]) {
+    const rejected = await app.inject({ url: `${url}?${query}` });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json().type).toContain('/docs/problems/unsupported-rendition.md');
+  }
+  const jpegBackground = await app.inject({
+    url: `/assets/${jpegAsset}?format=png&transparency=%23ffffff`,
+  });
+  expect(jpegBackground.statusCode).toBe(422);
+
+  const caps = (await app.inject({ url: `${url}/capabilities` })).json();
+  expect(caps.capabilities).toContainEqual({
+    kind: 'qualified',
+    format: 'gif',
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'binary',
+    coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+  });
+
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});
+
+it('converts an admitted PNG whose sRGB cICP overrides a Display-P3 profile over HTTP', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  // cICP declares the samples sRGB, so viewers show them as stored rather than through the
+  // Display-P3 profile beside it.
+  const tagged = await sharp(
+    Buffer.from(Array.from({ length: 64 * 48 }, () => [234, 51, 35]).flat()),
+    {
+      raw: { width: 64, height: 48, channels: 3 },
+    }
+  )
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const stored = await sharp(tagged).keepIccProfile().raw().toBuffer();
+  const body = Buffer.from([1, 13, 0, 1]);
+  const chunk = Buffer.alloc(16);
+  chunk.writeUInt32BE(4, 0);
+  chunk.write('cICP', 4, 'ascii');
+  body.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 12)) >>> 0, 12);
+  const assetId = await createAsset('wallpaper');
+  await accept(
+    assetId,
+    'add',
+    '0',
+    Buffer.concat([tagged.subarray(0, 33), chunk, tagged.subarray(33)])
+  );
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+  const url = `/assets/${assetId}`;
+
+  const caps = (await app.inject({ url: `${url}/capabilities` })).json();
+  expect(caps.capabilities).toContainEqual({
+    kind: 'qualified',
+    format: 'webp',
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'opaque',
+    coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+  });
+  for (const format of ['webp', 'jpg', 'avif']) {
+    const res = await app.inject({ url: `${url}?format=${format}` });
+    expect(res.statusCode).toBe(200);
+    const { data } = await sharp(res.rawPayload)
+      .toColourspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (const [index, value] of [...stored.subarray(0, 3)].entries())
+      expect(
+        Math.abs((data[(24 * 64 + 32) * 3 + index] ?? Number.NaN) - value)
+      ).toBeLessThanOrEqual(4);
+  }
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
   await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });

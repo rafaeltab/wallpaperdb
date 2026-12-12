@@ -1,5 +1,6 @@
 /**
- * Repeatable measurement of the implemented proportional SDR rendition resize path.
+ * Repeatable measurement of the implemented proportional SDR rendition resize and qualified
+ * static SDR format conversion paths.
  *
  * Generates maximum-profile admitted Sources, runs each through the production
  * rendition processor (isolated child, foreground native lane, bounded transient staging)
@@ -15,6 +16,7 @@ import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   RenditionProcessor,
+  type RenditionProcessingJob,
   SourceBytes,
   initialRenditionLimits,
   type SourceFacts,
@@ -61,15 +63,24 @@ async function peakKiB(pid: number) {
   return Number(/VmHWM:\s+(\d+)/.exec(status)?.[1] ?? 0);
 }
 
+const mimeByFormat = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+} as const;
+
 async function measure(
   name: string,
   body: Buffer,
   format: 'jpg' | 'png' | 'webp',
   targetWidth: number,
   targetHeight: number,
-  depthBits: 8 | 16 = 8
+  depthBits: 8 | 16 = 8,
+  output: keyof typeof mimeByFormat = format,
+  overrides: Partial<RenditionProcessingJob> = {}
 ) {
-  const mimeByFormat = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const;
   const metadata = await sharp(body, { limitInputPixels: false }).metadata();
   fixtures.set(name, body);
   const sourceFacts: SourceFacts = {
@@ -97,9 +108,9 @@ async function measure(
         assetId: 'measurement',
         sourceId: name,
         sourceFacts,
-        path: 'sdr-resize',
-        format,
-        mimeType: mimeByFormat[format],
+        path: output === format ? 'sdr-resize' : 'convert',
+        format: output,
+        mimeType: mimeByFormat[output],
         width: targetWidth,
         height: targetHeight,
         framing: 'proportional',
@@ -108,10 +119,13 @@ async function measure(
         motion: 'static',
         range: 'sdr',
         gamut: 'srgb',
+        gamutOperation: 'keep',
+        alphaOperation: { kind: output === 'gif' && sourceFacts.hasAlpha ? 'threshold' : 'keep' },
         depth: { kind: 'single', bits: depthBits },
-        alpha: sourceFacts.hasAlpha ? 'fractional' : 'opaque',
+        alpha: sourceFacts.hasAlpha ? (output === 'gif' ? 'binary' : 'fractional') : 'opaque',
         maxOutputBytes: initialRenditionLimits.maxOutputBytes,
         readExpiresAt: Date.now() + 600000,
+        ...overrides,
       });
       if (result.kind === 'processed') {
         yield* result.close();
@@ -180,6 +194,134 @@ async function main() {
 
   const noisyJpeg = await noisyRgb(7680, 4320).jpeg({ quality: 92, progressive: true }).toBuffer();
   results.push(await measure('jpeg-noisy-7680x4320-to-7200x4050', noisyJpeg, 'jpg', 7200, 4050));
+
+  const photo = await noisyRgb(7680, 4320).jpeg({ quality: 92 }).toBuffer();
+  for (const output of ['avif', 'webp', 'png', 'gif'] as const)
+    results.push(
+      await measure(
+        `jpeg-noisy-7680x4320-to-${output}-7680x4320`,
+        photo,
+        'jpg',
+        7680,
+        4320,
+        8,
+        output
+      )
+    );
+  results.push(
+    await measure('jpeg-noisy-7680x4320-to-gif-3840x2160', photo, 'jpg', 3840, 2160, 8, 'gif')
+  );
+  // Blurred noise has many smooth unique colors: the worst case found for GIF quantization.
+  const smooth = await noisyRgb(7680, 4320).blur(8).png().toBuffer();
+  for (const output of ['avif', 'webp', 'gif'] as const)
+    results.push(
+      await measure(
+        `png8-smooth-7680x4320-to-${output}-7680x4320`,
+        smooth,
+        'png',
+        7680,
+        4320,
+        8,
+        output
+      )
+    );
+  results.push(
+    await measure('png8-smooth-7680x4320-to-gif-3840x2160', smooth, 'png', 3840, 2160, 8, 'gif')
+  );
+  // The same content through JPEG was the slowest and largest AVIF encode found.
+  const smoothJpeg = await noisyRgb(7680, 4320).blur(8).jpeg({ quality: 92 }).toBuffer();
+  results.push(
+    await measure(
+      'jpeg-smooth-7680x4320-to-avif-7680x4320',
+      smoothJpeg,
+      'jpg',
+      7680,
+      4320,
+      8,
+      'avif'
+    )
+  );
+  // Alpha drop before resizing stages a full-resolution PNG; compositing 16-bit samples runs
+  // in raw memory; gamut conversion runs through the ICC transform.
+  const translucent100mp = await sharp({
+    create: {
+      width: 10000,
+      height: 10000,
+      channels: 4,
+      background: { r: 30, g: 60, b: 90, alpha: 0.5 },
+    },
+  })
+    .toColourspace('rgb16')
+    .png()
+    .toBuffer();
+  const opaqueOutput = { alpha: 'opaque', path: 'convert' } as const;
+  results.push(
+    await measure(
+      'png16-alpha-10000x10000-drop-to-jpg-5760x5760',
+      translucent100mp,
+      'png',
+      5760,
+      5760,
+      8,
+      'jpg',
+      {
+        ...opaqueOutput,
+        alphaOperation: { kind: 'drop' },
+      }
+    )
+  );
+  results.push(
+    await measure(
+      'png16-alpha-10000x10000-composite-to-png16-5760x5760',
+      translucent100mp,
+      'png',
+      5760,
+      5760,
+      16,
+      'png',
+      {
+        ...opaqueOutput,
+        alphaOperation: { kind: 'composite', color: '#ff8800' },
+      }
+    )
+  );
+  const p3Photo = await noisyRgb(13332, 7499).withIccProfile('p3').jpeg({ quality: 92 }).toBuffer();
+  results.push(
+    await measure(
+      'jpeg-p3-13332x7499-to-srgb-webp-7680x4320',
+      p3Photo,
+      'jpg',
+      7680,
+      4320,
+      8,
+      'webp',
+      {
+        path: 'convert',
+        gamutOperation: 'convert',
+      }
+    )
+  );
+  const translucent = await sharp({
+    create: {
+      width: 3840,
+      height: 2160,
+      channels: 4,
+      background: { r: 30, g: 60, b: 90, alpha: 0.5 },
+    },
+  })
+    .png()
+    .toBuffer();
+  results.push(
+    await measure(
+      'png8-translucent-3840x2160-to-gif-3840x2160',
+      translucent,
+      'png',
+      3840,
+      2160,
+      8,
+      'gif'
+    )
+  );
 
   console.log(
     JSON.stringify(

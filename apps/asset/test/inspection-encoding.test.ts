@@ -481,4 +481,76 @@ describe('PNG metadata stripping transform', functionalDetailTests, () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('reads AVIF pixi depth, nclx primaries and transfer, ICC presence and gain-map items', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'encoding-avif-scan-'));
+    const box = (type: string, ...parts: Buffer[]) => {
+      const body = Buffer.concat(parts);
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(body.length + 8, 0);
+      head.write(type, 4, 'ascii');
+      return Buffer.concat([head, body]);
+    };
+    const u16 = (...values: number[]) => {
+      const out = Buffer.alloc(values.length * 2);
+      for (const [index, value] of values.entries()) out.writeUInt16BE(value, index * 2);
+      return out;
+    };
+    const fullBox = (version = 0) => Buffer.from([version, 0, 0, 0]);
+    const scan = async (name: string, bytes: Buffer) => {
+      const path = join(dir, name);
+      await writeFile(path, bytes);
+      return readEncodingSignalsFile('avif', path, bytes.length);
+    };
+    try {
+      expect(await scan('srgb.avif', await image().avif().toBuffer())).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+        gamut: 'srgb',
+      });
+      expect(
+        await scan('p3.avif', await image().ensureAlpha(0.5).withIccProfile('p3').avif().toBuffer())
+      ).toEqual({ bits: 8, hdr: false, gainMap: false });
+      const synthetic = Buffer.concat([
+        box('ftyp', Buffer.from('avif')),
+        box(
+          'meta',
+          fullBox(),
+          box('iinf', fullBox(), u16(1), box('infe', fullBox(2), u16(1, 0), Buffer.from('tmap'))),
+          box(
+            'iprp',
+            box(
+              'ipco',
+              box('pixi', fullBox(), Buffer.from([3, 10, 10, 10])),
+              box('colr', Buffer.from('nclx'), u16(9, 16, 9), Buffer.from([0x80])),
+              box('pixi', fullBox(), Buffer.from([1, 8]))
+            )
+          )
+        ),
+      ]);
+      expect(await scan('synthetic.avif', synthetic)).toEqual({
+        bits: null,
+        hdr: true,
+        gainMap: true,
+        gamut: 'rec2020',
+      });
+      expect(await scan('truncated.avif', box('ftyp', Buffer.from('avif')))).toEqual({
+        bits: null,
+        hdr: false,
+        gainMap: false,
+      });
+      const gif = await image().gif().toBuffer();
+      expect(await scan('ignored.gif', gif)).toMatchObject({ bits: null });
+      const gifPath = join(dir, 'still.gif');
+      await writeFile(gifPath, gif);
+      expect(await readEncodingSignalsFile('gif', gifPath, gif.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

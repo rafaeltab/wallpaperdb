@@ -120,6 +120,23 @@ export function pad16BitCanvas(options: {
   return { channels, pixels };
 }
 
+/** Composites unassociated 16-bit grey/RGB samples with a trailing alpha sample over an opaque
+ * color at full precision, returning color samples only. */
+export function composite16(
+  src: Uint16Array,
+  srcChannels: 2 | 4,
+  color: readonly [number] | readonly [number, number, number]
+): Uint16Array {
+  const colorChannels = srcChannels - 1;
+  const out = new Uint16Array((src.length / srcChannels) * colorChannels);
+  for (let i = 0, o = 0; i < src.length; i += srcChannels, o += colorChannels) {
+    const alpha = Number(src[i + colorChannels]) / 65535;
+    for (let c = 0; c < colorChannels; c++)
+      out[o + c] = Math.round(Number(src[i + c]) * alpha + Number(color[c]) * (1 - alpha));
+  }
+  return out;
+}
+
 const isLE = endianness() === 'LE';
 const writeU16 = (buf: Buffer, val: number, offset: number) =>
   isLE ? buf.writeUInt16LE(val, offset) : buf.writeUInt16BE(val, offset);

@@ -6,7 +6,7 @@ import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
   defaultRenditionQualification,
-  qualifiedResizeJobDepthBits,
+  qualifiedJobDepthBits,
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
@@ -23,8 +23,8 @@ const workerOutcomeSchema = z.union([
         .object({
           width: z.number().int().positive(),
           height: z.number().int().positive(),
-          format: z.enum(['jpg', 'png', 'webp']),
-          mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+          format: z.enum(['jpg', 'png', 'webp', 'avif', 'gif']),
+          mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']),
           byteLength: z.number().int().positive(),
           digest: z.string().regex(/^[a-f0-9]{64}$/),
           motion: z.literal('static'),
@@ -53,8 +53,15 @@ interface Options {
   readonly stagingDir?: string;
 }
 
+const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp'>> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
 function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) {
   return JSON.stringify({
+    sourceFormat: sourceFormats[job.sourceFacts.mimeType],
     format: job.format,
     width: job.width,
     height: job.height,
@@ -63,12 +70,15 @@ function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: str
     contentHeight: job.contentHeight,
     ...(job.padding !== undefined ? { padding: job.padding } : {}),
     gamut: job.gamut,
+    gamutOperation: job.gamutOperation,
+    alphaOperation: job.alphaOperation,
     depthBits,
     sourceByteLength: job.sourceFacts.byteLength,
     sourceDigest: job.sourceFacts.digest,
     sourcePixels: job.sourceFacts.width * job.sourceFacts.height,
     maxOutputBytes: job.maxOutputBytes,
     inputPath: join(dir, 'input'),
+    stagePath: join(dir, 'stage'),
     outputPath: join(dir, 'output'),
   });
 }
@@ -119,7 +129,7 @@ function openStagedRendition(
   };
 }
 
-/** Runs one proportional SDR resize per isolated native child in the shared foreground lane.
+/** Runs one static SDR resize or conversion per isolated native child in the shared foreground lane.
  * Bounded transient files live inside a per-request directory removed on close, limit rejection,
  * cancellation, deadline expiry, or service shutdown. */
 export function renditionProcessorLayer(options: Options) {
@@ -196,7 +206,7 @@ export function renditionProcessorLayer(options: Options) {
         process: (job) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const depthBits = qualifiedResizeJobDepthBits(job);
+              const depthBits = qualifiedJobDepthBits(job);
               if (!depthBits)
                 return yield* new SourceFailure({
                   operation: 'unsupported-path',

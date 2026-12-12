@@ -20,11 +20,13 @@ export {
   iccSignals,
   readEncodingSignalsFile,
   readPngCicpFile,
+  replacePngIccTransform,
   stripPngMetadataTransform,
   type EncodingSignals,
 } from './encoding.js';
 export {
   centeredPadding,
+  composite16,
   convertSrgbPadding,
   pad16BitCanvas,
   wrapTiff16,

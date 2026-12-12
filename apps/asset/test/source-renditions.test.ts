@@ -653,6 +653,7 @@ describe('Sources.deliver', capabilityTests, () => {
         1920,
         1079,
         'big',
+        { d: { status: 'inspected', facts: { ...sdr8, depth: null } } },
       ],
       [
         'inherit width + preserve height resizes larger Source when Default is ineligible',
@@ -664,9 +665,10 @@ describe('Sources.deliver', capabilityTests, () => {
         1922,
         1080,
         'big',
+        { d: { status: 'inspected', facts: { ...sdr8, depth: null } } },
       ],
       [
-        'preserve width + preserve height resizes larger Source when Default format differs',
+        'preserve width + preserve height converts the same-size Default when its format differs',
         [
           source('d', { width: 1920, height: 1080, mimeType: 'image/png', model: 'sdr-png' }),
           jpeg('big', 3840, 2160),
@@ -674,7 +676,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: 'preserve', h: 'preserve', format: 'jpg' },
         1920,
         1080,
-        'big',
+        'd',
       ],
       [
         'numeric width + preserve height within 1-px correction',
@@ -685,7 +687,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', h: 'preserve', format: 'jpg' },
         1920,
         1080,
-        'big',
+        'd',
       ],
       [
         'preserve width + numeric height within 1-px correction',
@@ -698,10 +700,21 @@ describe('Sources.deliver', capabilityTests, () => {
         1080,
         'big',
       ],
-    ])(
+    ] as [
+      string,
+      AcceptedSource[],
+      Record<string, string>,
+      number,
+      number,
+      string,
+      Record<string, SourceInspection>?,
+    ][])(
       'resolves %s',
-      async (_name, sources, query, expectedWidth, expectedHeight, expectedSourceId) => {
-        const inspections = Object.fromEntries(sources.map((s) => [s.sourceId, inspected()]));
+      async (_name, sources, query, expectedWidth, expectedHeight, expectedSourceId, overrides) => {
+        const inspections = {
+          ...Object.fromEntries(sources.map((s) => [s.sourceId, inspected()])),
+          ...overrides,
+        };
         const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
         try {
           const outcome = await h.deliver(query, { bytes: true });
@@ -747,19 +760,20 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1', h: '1' },
       ],
       [
-        'cross-format resize (deferred to #935)',
+        'widening sRGB to Rec. 2020 on resize',
         [jpeg('d', 3840, 2160)],
-        { w: '1920', format: 'webp' },
+        { w: '1920', gamut: 'rec2020' },
       ],
+      ['Display-P3 GIF output', [jpeg('d', 3840, 2160)], { w: '1920', format: 'gif', gamut: 'p3' }],
       [
-        'gamut conversion on resize (deferred to #935)',
-        [jpeg('d', 3840, 2160)],
-        { w: '1920', gamut: 'p3' },
-      ],
-      [
-        'depth conversion on resize (deferred to #935)',
+        'a depth the JPEG encoder does not write',
         [jpeg('d', 3840, 2160)],
         { w: '1920', depth: '16' },
+      ],
+      [
+        'a 10-bit depth no output encoder writes',
+        [jpeg('d', 3840, 2160)],
+        { w: '1920', format: 'avif', depth: '10' },
       ],
       ['HDR range on SDR resize', [jpeg('d', 3840, 2160)], { w: '1920', range: 'hdr' }],
       [
@@ -780,7 +794,7 @@ describe('Sources.deliver', capabilityTests, () => {
         { w: '1920', transparency: '#ffffff' },
       ],
       [
-        'flattening alpha on transparent PNG resize (deferred to #935)',
+        'preserving fractional alpha in a JPEG',
         [
           source('d', {
             width: 1000,
@@ -790,7 +804,7 @@ describe('Sources.deliver', capabilityTests, () => {
             hasAlpha: true,
           }),
         ],
-        { w: '500', transparency: '#ffffff' },
+        { w: '500', format: 'jpg' },
       ],
     ])('rejects %s as unsupported', async (_name, sources, query) => {
       const inspections = Object.fromEntries(
@@ -1122,7 +1136,7 @@ describe('Sources.deliver', capabilityTests, () => {
           srgbOnly: inspected(),
         },
         { w: '2400', gamut: 'p3' },
-        'unsupported',
+        'rendition',
       ],
       [
         'inspected original-only secondary under pending Default',
@@ -1196,7 +1210,7 @@ describe('Sources.deliver', capabilityTests, () => {
           sec: inspected({ ...sdr8, alpha: 'fractional' }),
         },
         { w: '1920', format: 'png' },
-        'unsupported',
+        'metadata-pending',
       ],
       [
         'inspected 16-bit PNG Default and pending JPEG secondary under depth=preserve',
@@ -1600,6 +1614,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
 
@@ -1623,6 +1639,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
 
@@ -1639,6 +1657,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
 
@@ -1669,6 +1689,8 @@ describe('Sources.deliver', capabilityTests, () => {
               gamut: target.gamut,
               depth: outputDepth,
               alpha,
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
             } satisfies QualifiedRenditionPath;
           }
           return undefined;
@@ -2016,7 +2038,8 @@ describe('Sources.deliver', capabilityTests, () => {
           ],
           'def-sdr-png',
           {
-            'def-sdr-png': inspected(sdr8),
+            // Unknown depth keeps the PNG Default from converting to JPEG.
+            'def-sdr-png': inspected({ ...sdr8, depth: null }),
             'sdr-jpg-1080': inspected(sdr8),
             'gm-jpg-4k': inspected(gainMap8),
           }
@@ -2027,6 +2050,22 @@ describe('Sources.deliver', capabilityTests, () => {
         expect(
           await h.deliver({ format: 'jpg', gamut: 'inherit' }, { bytes: false })
         ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'sdr-jpg-1080' } });
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('lets a Default that converts to the requested format win over a same-size sibling', async () => {
+      const h = harness(
+        asset([png('def-sdr-png', 1920, 1080), jpg('sdr-jpg-1080', 1920, 1080)], 'def-sdr-png', {
+          'def-sdr-png': inspected(sdr8),
+          'sdr-jpg-1080': inspected(sdr8),
+        })
+      );
+      try {
+        expect(
+          await h.deliver({ format: 'jpg', gamut: 'inherit' }, { bytes: false })
+        ).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'def-sdr-png' } });
       } finally {
         await h.runtime.dispose();
       }
@@ -2187,7 +2226,7 @@ describe('Sources.deliver', capabilityTests, () => {
             source('def-webp-alpha', {
               width: 1280,
               height: 720,
-              mimeType: 'image/webp',
+              mimeType: 'image/avif',
               hasAlpha: true,
             }),
             png('big-opaque', 3840, 2160, false),
@@ -2399,6 +2438,8 @@ describe('Sources.deliver', capabilityTests, () => {
           gamut: 'srgb',
           depth: { kind: 'single', bits: 8 },
           alpha: 'fractional',
+          gamutOperation: 'keep',
+          alphaOperation: { kind: 'keep' },
         }),
         mayQualify: () => false,
       };
@@ -3347,7 +3388,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('returns unsupported rather than metadata-pending for an exact-geometry inspected 16-bit PNG secondary under depth=preserve against a pending WebP Default', async () => {
+    it('waits for a pending WebP Default under depth=preserve because an exact-geometry 16-bit PNG secondary can quantize to its depth', async () => {
       const h = harness(
         asset(
           [
@@ -3369,13 +3410,13 @@ describe('Sources.deliver', capabilityTests, () => {
       try {
         expect(
           await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
-        ).toEqual({ kind: 'unsupported' });
+        ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
         await h.runtime.dispose();
       }
     });
 
-    it('returns unsupported rather than metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending WebP Default under defaultRenditionQualification', async () => {
+    it('waits for a pending WebP Default under depth=preserve because a 16-bit PNG resize can quantize to its depth', async () => {
       const h = harness(
         asset(
           [
@@ -3397,7 +3438,7 @@ describe('Sources.deliver', capabilityTests, () => {
       try {
         expect(
           await h.deliver({ w: '1920', format: 'png', depth: 'preserve' }, { bytes: false })
-        ).toEqual({ kind: 'unsupported' });
+        ).toMatchObject({ kind: 'metadata-pending' });
       } finally {
         await h.runtime.dispose();
       }
@@ -4072,6 +4113,391 @@ describe('Sources.deliver', capabilityTests, () => {
         ).toEqual({ kind: 'unsupported' });
       } finally {
         await hPendingJpg.runtime.dispose();
+      }
+    });
+  });
+
+  describe('qualified format and color conversions (#935)', () => {
+    const sdr = (facts: Partial<SupplementaryFacts> = {}): SourceInspection => ({
+      status: 'inspected',
+      facts: {
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        ...facts,
+      },
+    });
+    const jpeg = (sourceId: string, width = 1920, height = 1080) =>
+      source(sourceId, { model: 'sdr-jpeg', mimeType: 'image/jpeg', width, height });
+    const png = (sourceId: string, hasAlpha: boolean, width = 1920, height = 1080) =>
+      source(sourceId, { model: 'sdr-png', mimeType: 'image/png', width, height, hasAlpha });
+
+    async function job(
+      sources: AcceptedSource[],
+      inspections: Readonly<Record<string, SourceInspection>>,
+      query: Record<string, string>
+    ) {
+      const h = harness(asset(sources, sources[0]?.sourceId ?? null, inspections));
+      try {
+        const outcome = await h.deliver(query, { bytes: true });
+        if (outcome.kind !== 'rendition') return outcome.kind;
+        await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+        expect(outcome.rendition).toMatchObject({
+          extension: h.resizeJobs[0]?.format,
+          mimeType: h.resizeJobs[0]?.mimeType,
+        });
+        return h.resizeJobs[0];
+      } finally {
+        await h.runtime.dispose();
+      }
+    }
+
+    it.each(['png', 'webp', 'avif', 'gif'] as const)(
+      'converts an sRGB JPEG to %s at its native geometry',
+      async (format) => {
+        expect(await job([jpeg('d')], { d: sdr() }, { format })).toMatchObject({
+          sourceId: 'd',
+          path: 'convert',
+          format,
+          mimeType: `image/${format}`,
+          width: 1920,
+          height: 1080,
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
+          alpha: 'opaque',
+          gamutOperation: 'keep',
+          alphaOperation: { kind: 'keep' },
+        });
+      }
+    );
+
+    it('serves the exact Source for jpg instead of re-encoding it', async () => {
+      const h = harness(asset([jpeg('d')], 'd', { d: sdr() }));
+      try {
+        expect(await h.deliver({ format: 'jpg' }, { bytes: false })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'd', extension: 'jpg', validator: expect.any(String) },
+        });
+        expect(h.resizeJobs).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it.each([
+      ['omitted depth keeps 16 bits for PNG', { w: '960' }, 'png', 16],
+      ['omitted depth encodes 8 bits for WebP', { w: '960', format: 'webp' }, 'webp', 8],
+      ['explicit 8 quantizes PNG', { w: '960', depth: '8' }, 'png', 8],
+      ['depth=preserve keeps 16 bits for PNG', { w: '960', depth: 'preserve' }, 'png', 16],
+    ] as const)('distinguishes depth: %s', async (_name, query, format, bits) => {
+      expect(
+        await job([png('d', false)], { d: sdr({ depth: { kind: 'single', bits: 16 } }) }, query)
+      ).toMatchObject({ format, depth: { kind: 'single', bits } });
+    });
+
+    it.each([
+      [
+        'depth=preserve for a WebP output of a 16-bit Default',
+        { format: 'webp', depth: 'preserve' },
+      ],
+      [
+        'depth=preserve for an AVIF output of a 16-bit Default',
+        { format: 'avif', depth: 'preserve' },
+      ],
+      ['an explicit 16-bit JPEG', { format: 'jpg', depth: '16' }],
+      ['an explicit 10-bit AVIF', { format: 'avif', depth: '10' }],
+      ['an explicit 12-bit PNG', { depth: '12' }],
+    ])('rejects %s as unsupported', async (_name, query) => {
+      expect(
+        await job(
+          [png('d', false)],
+          { d: sdr({ depth: { kind: 'single', bits: 16 } }) },
+          { w: '960', ...query }
+        )
+      ).toBe('unsupported');
+    });
+
+    it('encodes an explicit 16-bit PNG from an 8-bit Source without inventing a gamut change', async () => {
+      expect(await job([jpeg('d')], { d: sdr() }, { format: 'png', depth: '16' })).toMatchObject({
+        format: 'png',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 16 },
+        gamutOperation: 'keep',
+      });
+    });
+
+    it.each([
+      ['sRGB to Display-P3', 'srgb', { gamut: 'p3' }, 'p3', 'convert'],
+      ['Display-P3 to explicit sRGB', 'p3', { gamut: 'srgb' }, 'srgb', 'convert'],
+      ['Rec. 2020 kept for WebP', 'rec2020', { format: 'webp' }, 'rec2020', 'keep'],
+      [
+        'Display-P3 GIF narrowed explicitly',
+        'p3',
+        { format: 'gif', gamut: 'srgb' },
+        'srgb',
+        'convert',
+      ],
+      [
+        'SDR range with explicit Display-P3',
+        'srgb',
+        { range: 'sdr', gamut: 'p3' },
+        'p3',
+        'convert',
+      ],
+    ] as const)('qualifies %s', async (_name, sourceGamut, query, gamut, gamutOperation) => {
+      expect(
+        await job([jpeg('d')], { d: sdr({ gamut: sourceGamut }) }, { w: '960', ...query })
+      ).toMatchObject({ gamut, gamutOperation, range: 'sdr' });
+    });
+
+    it.each([
+      ['Display-P3 to Rec. 2020', 'p3', { gamut: 'rec2020' }],
+      ['Rec. 2020 to Display-P3', 'rec2020', { gamut: 'p3' }],
+      ['Rec. 2020 to sRGB', 'rec2020', { gamut: 'srgb' }],
+      ['a Rec. 2020 GIF', 'rec2020', { format: 'gif' }],
+      ['sRGB to Rec. 2020', 'srgb', { gamut: 'rec2020' }],
+      ['a preserved Display-P3 GIF', 'p3', { format: 'gif' }],
+      ['HDR from an SDR Source', 'srgb', { range: 'hdr' }],
+      ['HDR with explicit sRGB', 'srgb', { range: 'hdr', gamut: 'srgb' }],
+    ] as const)('rejects %s as unsupported', async (_name, sourceGamut, query) => {
+      expect(
+        await job([jpeg('d')], { d: sdr({ gamut: sourceGamut }) }, { w: '960', ...query })
+      ).toBe('unsupported');
+    });
+
+    it.each([{}, { depth: '8' }] as Record<string, string>[])(
+      'rejects a 16-bit Source gamut conversion that the 8-bit working space cannot keep (%o)',
+      async (depth) => {
+        expect(
+          await job(
+            [png('d', false)],
+            { d: sdr({ depth: { kind: 'single', bits: 16 } }) },
+            { w: '960', gamut: 'p3', ...depth }
+          )
+        ).toBe('unsupported');
+      }
+    );
+
+    it('preserves the Default format and gamut on a selected larger non-Default Source', async () => {
+      expect(
+        await job(
+          [png('d', false, 1280, 720), jpeg('big', 3840, 2160)],
+          { d: sdr({ gamut: 'srgb' }), big: sdr({ gamut: 'p3' }) },
+          { w: '1920', format: 'preserve', gamut: 'preserve' }
+        )
+      ).toMatchObject({
+        sourceId: 'big',
+        format: 'png',
+        gamut: 'srgb',
+        gamutOperation: 'convert',
+      });
+    });
+
+    it('inherits the selected Source format and gamut', async () => {
+      expect(
+        await job(
+          [png('d', false, 1280, 720), jpeg('big', 3840, 2160)],
+          { d: sdr(), big: sdr({ gamut: 'p3' }) },
+          { w: '1920', format: 'inherit', gamut: 'inherit' }
+        )
+      ).toMatchObject({
+        sourceId: 'big',
+        path: 'sdr-resize',
+        format: 'jpg',
+        gamut: 'p3',
+        gamutOperation: 'keep',
+      });
+    });
+
+    it('never widens a smaller-gamut Source to satisfy a preserved Display-P3 Default', async () => {
+      expect(
+        await job(
+          [jpeg('d', 1280, 720), jpeg('big', 3840, 2160)],
+          { d: sdr({ gamut: 'p3' }), big: sdr({ gamut: 'srgb' }) },
+          { w: '1920', gamut: 'preserve' }
+        )
+      ).toBe('unsupported');
+    });
+
+    it.each([
+      [
+        'coerce drops fractional alpha for JPEG',
+        'fractional',
+        { format: 'jpg', transparency: 'coerce' },
+        'opaque',
+        { kind: 'drop' },
+      ],
+      [
+        'coerce thresholds fractional alpha for GIF',
+        'fractional',
+        { format: 'gif', transparency: 'coerce' },
+        'binary',
+        { kind: 'threshold' },
+      ],
+      [
+        'coerce keeps fractional alpha for AVIF',
+        'fractional',
+        { format: 'avif', transparency: 'coerce' },
+        'fractional',
+        { kind: 'keep' },
+      ],
+      [
+        'coerce keeps fractional alpha for WebP',
+        'fractional',
+        { format: 'webp', transparency: 'coerce' },
+        'fractional',
+        { kind: 'keep' },
+      ],
+      [
+        'preserve keeps binary alpha in GIF',
+        'binary',
+        { format: 'gif' },
+        'binary',
+        { kind: 'threshold' },
+      ],
+      [
+        'inherit keeps binary alpha in GIF',
+        'binary',
+        { format: 'gif', transparency: 'inherit' },
+        'binary',
+        { kind: 'threshold' },
+      ],
+      [
+        'an opaque background composites fractional alpha',
+        'fractional',
+        { transparency: '#ffffff' },
+        'opaque',
+        { kind: 'composite', color: '#ffffff' },
+      ],
+      [
+        'an opaque background composites binary alpha for JPEG',
+        'binary',
+        { format: 'jpg', transparency: '#336699' },
+        'opaque',
+        { kind: 'composite', color: '#336699' },
+      ],
+      [
+        'an opaque background composites fractional alpha for GIF',
+        'fractional',
+        { format: 'gif', transparency: '#000000' },
+        'opaque',
+        { kind: 'composite', color: '#000000' },
+      ],
+    ] as const)('%s', async (_name, sourceAlpha, query, alpha, alphaOperation) => {
+      expect(
+        await job([png('d', true)], { d: sdr({ alpha: sourceAlpha }) }, { w: '960', ...query })
+      ).toMatchObject({ alpha, alphaOperation });
+    });
+
+    it.each([
+      ['preserved fractional alpha in GIF', 'fractional', { format: 'gif' }],
+      [
+        'inherited fractional alpha in JPEG',
+        'fractional',
+        { format: 'jpg', transparency: 'inherit' },
+      ],
+      ['preserved binary alpha in JPEG', 'binary', { format: 'jpg' }],
+      [
+        'transparent padding in JPEG even with coerce',
+        'opaque',
+        {
+          w: '960',
+          h: '600',
+          fit: 'contain',
+          padding: 'transparent',
+          format: 'jpg',
+          transparency: 'coerce',
+        },
+      ],
+    ] as const)('rejects %s as unsupported', async (_name, sourceAlpha, query) => {
+      expect(
+        await job([png('d', true)], { d: sdr({ alpha: sourceAlpha }) }, { w: '960', ...query })
+      ).toBe('unsupported');
+    });
+
+    it('rejects an opaque background for a Source format without transparency capability', async () => {
+      expect(
+        await job([jpeg('d')], { d: sdr() }, { w: '960', format: 'png', transparency: '#ffffff' })
+      ).toBe('unsupported');
+    });
+
+    it('accepts an opaque background on an already opaque PNG as an exact no-op', async () => {
+      const h = harness(asset([png('d', false)], 'd', { d: sdr() }));
+      try {
+        expect(await h.deliver({ transparency: '#ff8800' }, { bytes: false })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'd', extension: 'png', validator: expect.any(String) },
+        });
+        expect(h.resizeJobs).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('keeps an opaque background on an opaque PNG conversion without compositing', async () => {
+      expect(
+        await job([png('d', false)], { d: sdr() }, { format: 'webp', transparency: '#ff8800' })
+      ).toMatchObject({ alpha: 'opaque', alphaOperation: { kind: 'keep' } });
+    });
+
+    it('qualifies chromatic composites only where the output transfer is the sRGB curve', async () => {
+      const rec2020 = { d: sdr({ gamut: 'rec2020', alpha: 'fractional' }) };
+      expect(await job([png('d', true)], rec2020, { w: '960', transparency: '#ff8800' })).toBe(
+        'unsupported'
+      );
+      expect(
+        await job([png('d', true)], rec2020, { w: '960', transparency: '#ffffff' })
+      ).toMatchObject({
+        gamut: 'rec2020',
+        alphaOperation: { kind: 'composite', color: '#ffffff' },
+      });
+      const p3 = { d: sdr({ gamut: 'p3', alpha: 'fractional' }) };
+      expect(
+        await job([png('d', true)], p3, { w: '960', transparency: '#ff8800', gamut: 'srgb' })
+      ).toMatchObject({
+        gamut: 'srgb',
+        gamutOperation: 'convert',
+        alphaOperation: { kind: 'composite', color: '#ff8800' },
+      });
+    });
+
+    it('adds binary alpha for transparent padding on a coerced GIF', async () => {
+      expect(
+        await job(
+          [jpeg('d')],
+          { d: sdr() },
+          {
+            w: '960',
+            h: '600',
+            fit: 'contain',
+            padding: 'transparent',
+            format: 'gif',
+            transparency: 'coerce',
+          }
+        )
+      ).toMatchObject({
+        framing: 'contain',
+        alpha: 'binary',
+        alphaOperation: { kind: 'threshold' },
+      });
+    });
+
+    it('waits for a pending Default that could convert to the requested format', async () => {
+      const h = harness(
+        asset([jpeg('d')], 'd', {
+          d: { status: 'pending', retryAt: Date.now() + 2000, facts: null },
+        })
+      );
+      try {
+        expect(await h.deliver({ format: 'avif' }, { bytes: false })).toMatchObject({
+          kind: 'metadata-pending',
+        });
+        expect(await h.deliver({ format: 'gif', gamut: 'p3' }, { bytes: false })).toEqual({
+          kind: 'unsupported',
+        });
+      } finally {
+        await h.runtime.dispose();
       }
     });
   });

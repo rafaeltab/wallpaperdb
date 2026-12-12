@@ -75,6 +75,8 @@ export function renditionProcessorContract(
           gamut: qualified.gamut,
           depth: qualified.depth,
           alpha: qualified.alpha,
+          gamutOperation: qualified.gamutOperation,
+          alphaOperation: qualified.alphaOperation,
           maxOutputBytes: 64 * 1024 * 1024,
           readExpiresAt: Date.now() + 60000,
         };
@@ -99,7 +101,7 @@ export function renditionProcessorContract(
       }
     });
 
-    it('declines unqualified paths in both qualification and process (including cross-format mismatch)', async () => {
+    it('declines unqualified paths in both qualification and process (including an unsupported output depth)', async () => {
       const env = await setup();
       try {
         const targetWidth = Math.max(1, Math.floor(env.sampleSource.facts.width / 2));
@@ -119,33 +121,52 @@ export function renditionProcessorContract(
               mimeType: 'image/webp',
               motion: 'static',
               range: 'sdr',
-              gamut: 'srgb',
+              gamut: 'rec2020',
               depth: { kind: 'auto' },
               transparency: { kind: 'preserve-alpha', alpha: 'opaque' },
             },
           })
         ).toBeUndefined();
 
+        const resizeJob = {
+          assetId: 'asset_contract',
+          sourceId: env.sampleSource.sourceId,
+          sourceFacts: env.sampleSource.facts,
+          path: 'sdr-resize' as const,
+          format: 'webp' as const,
+          mimeType: 'image/webp',
+          width: targetWidth,
+          height: targetHeight,
+          framing: 'proportional',
+          contentWidth: targetWidth,
+          contentHeight: targetHeight,
+          motion: 'static' as const,
+          range: 'sdr' as const,
+          gamut: 'srgb' as const,
+          depth: { kind: 'single' as const, bits: 16 },
+          alpha: 'opaque' as const,
+          gamutOperation: 'keep' as const,
+          alphaOperation: { kind: 'keep' as const },
+          maxOutputBytes: 64 * 1024 * 1024,
+          readExpiresAt: Date.now() + 60000,
+        } satisfies RenditionProcessingJob;
         for (const badJob of [
+          resizeJob,
+          // Gamut conversion is only faithful between 8-bit samples.
           {
-            assetId: 'asset_contract',
-            sourceId: env.sampleSource.sourceId,
-            sourceFacts: env.sampleSource.facts,
-            path: 'sdr-resize' as const,
-            format: 'webp' as const,
-            mimeType: 'image/webp',
-            width: targetWidth,
-            height: targetHeight,
-            framing: 'proportional',
-            contentWidth: targetWidth,
-            contentHeight: targetHeight,
-            motion: 'static' as const,
-            range: 'sdr' as const,
-            gamut: 'srgb' as const,
+            ...resizeJob,
+            path: 'convert' as const,
+            format: 'png' as const,
+            mimeType: 'image/png',
+            gamut: 'p3' as const,
+            gamutOperation: 'convert' as const,
+          },
+          // Compositing leaves no fractional alpha.
+          {
+            ...resizeJob,
             depth: { kind: 'single' as const, bits: 8 },
-            alpha: 'opaque' as const,
-            maxOutputBytes: 64 * 1024 * 1024,
-            readExpiresAt: Date.now() + 60000,
+            alpha: 'fractional' as const,
+            alphaOperation: { kind: 'composite' as const, color: '#ffffff' },
           },
           {
             assetId: 'asset_contract',
@@ -164,6 +185,8 @@ export function renditionProcessorContract(
             gamut: 'srgb' as const,
             depth: { kind: 'single' as const, bits: 8 },
             alpha: 'opaque' as const,
+            gamutOperation: 'keep' as const,
+            alphaOperation: { kind: 'keep' as const },
             maxOutputBytes: 64 * 1024 * 1024,
             readExpiresAt: Date.now() + 60000,
           },
@@ -210,7 +233,7 @@ export function renditionProcessorContract(
         expect(
           env.port.qualification.mayQualify({
             source: env.sampleSource,
-            request: { ...baseRequest, format: 'webp' },
+            request: { ...baseRequest, format: 'webp', depth: 16 },
             reference: env.sampleSource,
             target: {
               width: targetWidth,
@@ -322,6 +345,8 @@ export function renditionProcessorContract(
               gamut: containQualified.gamut,
               depth: containQualified.depth,
               alpha: containQualified.alpha,
+              gamutOperation: containQualified.gamutOperation,
+              alphaOperation: containQualified.alphaOperation,
               maxOutputBytes: 64 * 1024 * 1024,
               readExpiresAt: Date.now() + 60000,
               ...framingJob,
@@ -387,6 +412,107 @@ export function renditionProcessorContract(
               refSup: null,
             })
           ).toBe(qualifies);
+        } finally {
+          await env.close();
+        }
+      }
+    );
+
+    it.each([
+      ['webp', 'srgb', { kind: 'auto' }, 'keep'],
+      ['png', 'p3', { kind: 'exact', depth: { kind: 'single', bits: 8 } }, 'convert'],
+      ['png', 'srgb', { kind: 'exact', depth: { kind: 'single', bits: 16 } }, 'keep'],
+      ['avif', 'srgb', { kind: 'auto' }, 'keep'],
+      ['gif', 'srgb', { kind: 'auto' }, 'keep'],
+    ] as const)(
+      'qualifies a %s %s conversion in qualify and mayQualify and processes it with truthful facts',
+      async (format, gamut, depth, gamutOperation) => {
+        const env = await setup();
+        try {
+          const width = Math.max(1, Math.floor(env.sampleSource.facts.width / 2));
+          const height = Math.max(1, Math.floor(env.sampleSource.facts.height / 2));
+          const mimeType = `image/${format}`;
+          const qualified = env.port.qualification.qualify({
+            source: env.sampleSource,
+            supplementary: env.sampleSupplementary,
+            target: {
+              width,
+              height,
+              framing: 'proportional',
+              contentWidth: width,
+              contentHeight: height,
+              exactGeometry: false,
+              format,
+              mimeType,
+              motion: 'static',
+              range: 'sdr',
+              gamut,
+              depth,
+              transparency: { kind: 'coerce' },
+            },
+          });
+          const bits = depth.kind === 'exact' ? depth.depth.bits : 8;
+          expect(qualified).toEqual({
+            path: 'convert',
+            format,
+            mimeType,
+            motion: 'static',
+            range: 'sdr',
+            gamut,
+            depth: { kind: 'single', bits },
+            alpha: 'opaque',
+            gamutOperation,
+            alphaOperation: { kind: 'keep' },
+          });
+          if (!qualified) throw new Error('Expected qualified conversion');
+          expect(
+            env.port.qualification.mayQualify({
+              source: env.sampleSource,
+              request: {
+                width,
+                height: 'inherit',
+                format,
+                motion: 'inherit',
+                range: 'sdr',
+                gamut,
+                depth: depth.kind === 'exact' ? depth.depth.bits : 'auto',
+                transparency: 'coerce',
+              },
+              reference: env.sampleSource,
+              target: { width, height, exact: false, framing: 'proportional' },
+              sourceSup: null,
+              refSup: null,
+            })
+          ).toBe(true);
+          const result = await Effect.runPromise(
+            env.port.process({
+              assetId: 'asset_contract',
+              sourceId: env.sampleSource.sourceId,
+              sourceFacts: env.sampleSource.facts,
+              ...qualified,
+              width,
+              height,
+              framing: 'proportional',
+              contentWidth: width,
+              contentHeight: height,
+              maxOutputBytes: 64 * 1024 * 1024,
+              readExpiresAt: Date.now() + 60000,
+            })
+          );
+          if (result.kind !== 'processed') throw new Error('Expected processed conversion');
+          expect(result.facts).toMatchObject({
+            width,
+            height,
+            format,
+            mimeType,
+            motion: 'static',
+            range: 'sdr',
+            gamut,
+            depth: { kind: 'single', bits },
+            alpha: 'opaque',
+            orientation: 1,
+          });
+          await Effect.runPromise(result.close());
         } finally {
           await env.close();
         }
@@ -506,6 +632,8 @@ export function renditionProcessorContract(
               gamut: 'srgb',
               depth: { kind: 'single', bits: 8 },
               alpha: 'binary',
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
               maxOutputBytes: 64 * 1024 * 1024,
               readExpiresAt: Date.now() + 60000,
             })

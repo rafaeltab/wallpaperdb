@@ -1,7 +1,7 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { endianness } from 'node:os';
 import { Transform } from 'node:stream';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 
 type Gamut = 'srgb' | 'p3' | 'rec2020';
 /** D50-adapted ICC colorants (Bradford) of each named set of primaries. */
@@ -427,15 +427,114 @@ export async function readPngCicpFile(
   }
 }
 
-/** Reads container header signals directly via chunk/marker seeks without a fixed prefix cap. */
+interface IsoBox {
+  readonly type: string;
+  readonly body: Buffer;
+}
+
+function isoBoxes(data: Buffer, start: number): IsoBox[] {
+  const boxes: IsoBox[] = [];
+  for (let offset = start; offset + 8 <= data.length; ) {
+    const declared = data.readUInt32BE(offset);
+    const size = declared === 0 ? data.length - offset : declared;
+    if (size < 8 || offset + size > data.length) break;
+    boxes.push({
+      type: data.toString('ascii', offset + 4, offset + 8),
+      body: data.subarray(offset + 8, offset + size),
+    });
+    offset += size;
+  }
+  return boxes;
+}
+
+interface AvifState {
+  readonly bits: number[];
+  hdr: boolean;
+  icc: boolean;
+  gamut?: Gamut | null;
+}
+
+function applyAvifColour(body: Buffer, state: AvifState) {
+  const kind = body.toString('ascii', 0, 4);
+  if (kind === 'prof' || kind === 'rICC') state.icc = true;
+  if (kind !== 'nclx' || body.length < 10) return;
+  state.gamut = cicpGamuts[body.readUInt16BE(4)] ?? null;
+  if (hdrTransfers.has(body.readUInt16BE(6))) state.hdr = true;
+}
+
+function applyAvifProperty({ type, body }: IsoBox, state: AvifState) {
+  if (type === 'pixi' && body.length >= 5)
+    state.bits.push(...body.subarray(5, 5 + body.readUInt8(4)));
+  if (type === 'colr') applyAvifColour(body, state);
+  if (type === 'clli' || type === 'mdcv') state.hdr = true;
+}
+
+function infeItemType(body: Buffer) {
+  const version = body.readUInt8(0);
+  if (version < 2) return undefined;
+  const typeOffset = version === 2 ? 8 : 10;
+  return body.length >= typeOffset + 4
+    ? body.toString('ascii', typeOffset, typeOffset + 4)
+    : undefined;
+}
+
+function avifHasGainMapItem(iinf: Buffer) {
+  if (iinf.length < 6) return false;
+  const entries = isoBoxes(iinf, iinf.readUInt8(0) === 0 ? 6 : 8);
+  return entries.some((entry) => entry.type === 'infe' && infeItemType(entry.body) === 'tmap');
+}
+
+/** Coded depth from every pixi property, CICP primaries and transfer from nclx colour
+ * properties unless an ICC profile is present, and ISO 21496 gain-map (tmap) items. */
+function avifMetaSignals(meta: Buffer): EncodingSignals {
+  const state: AvifState = { bits: [], hdr: false, icc: false };
+  let gainMap = false;
+  for (const box of isoBoxes(meta, 4)) {
+    if (box.type === 'iinf') gainMap ||= avifHasGainMapItem(box.body);
+    if (box.type !== 'iprp') continue;
+    for (const container of isoBoxes(box.body, 0))
+      if (container.type === 'ipco')
+        for (const property of isoBoxes(container.body, 0)) applyAvifProperty(property, state);
+  }
+  const first = state.bits[0];
+  const bits = first !== undefined && state.bits.every((value) => value === first) ? first : null;
+  const signals = { bits, hdr: state.hdr, gainMap };
+  return state.icc || state.gamut === undefined ? signals : { ...signals, gamut: state.gamut };
+}
+
+// AVIF meta boxes hold item properties and an optional ICC profile, never coded pixels.
+const maxAvifMetaBytes = 1048576;
+
+async function scanAvifFile(handle: FileHandle, byteLength: number): Promise<EncodingSignals> {
+  for (let offset = 0; offset + 8 <= byteLength; ) {
+    const head = await readExact(handle, offset, 8);
+    if (!head) break;
+    const declared = head.readUInt32BE(0);
+    const size = declared === 0 ? byteLength - offset : declared;
+    if (size < 8 || offset + size > byteLength) break;
+    if (head.toString('ascii', 4, 8) === 'meta') {
+      const meta =
+        size <= maxAvifMetaBytes ? await readExact(handle, offset + 8, size - 8) : undefined;
+      return meta ? avifMetaSignals(meta) : { bits: null, hdr: false, gainMap: false };
+    }
+    offset += size;
+  }
+  return { bits: null, hdr: false, gainMap: false };
+}
+
+// WebP and GIF code 8-bit samples; GIF palette entries are 8-bit sRGB without HDR signalling.
+const eightBitSignals: EncodingSignals = { bits: 8, hdr: false, gainMap: false };
+
+/** Reads container header signals directly via chunk/marker/box seeks without a fixed prefix cap. */
 export async function readEncodingSignalsFile(
-  format: 'jpg' | 'png' | 'webp',
+  format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif',
   path: string,
   byteLength: number
 ): Promise<EncodingSignals> {
-  if (format === 'webp') return { bits: 8, hdr: false, gainMap: false };
+  if (format === 'webp' || format === 'gif') return eightBitSignals;
   const handle = await open(path, 'r');
   try {
+    if (format === 'avif') return await scanAvifFile(handle, byteLength);
     return format === 'png'
       ? (await scanPngFile(handle, byteLength)).signals
       : await scanJpegFile(handle, byteLength);
@@ -497,14 +596,27 @@ interface PngFilterState {
   currentType: string;
   preserveCicp?: Buffer;
   cicpEmitted: boolean;
+  /** iCCP chunk data that replaces any Source color profile chunks. */
+  iccp?: Buffer;
 }
+
+const pngProfileChunks = new Set(['iCCP', 'sRGB']);
 
 function finishPngBody(state: PngFilterState, emit: (chunk: Buffer) => void) {
   state.stage = 'header';
-  if (state.currentType === 'IHDR' && state.preserveCicp && !state.cicpEmitted) {
+  if (state.currentType !== 'IHDR') return;
+  if (state.preserveCicp && !state.cicpEmitted) {
     emit(buildPngChunk('cICP', state.preserveCicp));
     state.cicpEmitted = true;
   }
+  if (state.iccp) emit(buildPngChunk('iCCP', state.iccp));
+}
+
+function dropsPngChunk(state: PngFilterState) {
+  const type = state.currentType;
+  if (state.iccp) return pngProfileChunks.has(type);
+  if (pngPrivacyChunks.has(type)) return true;
+  return type === 'cICP' && state.cicpEmitted;
 }
 
 function stepPngFilter(
@@ -531,8 +643,7 @@ function stepPngFilter(
     return data.subarray(8);
   }
   state.currentType = head.toString('ascii', 4, 8);
-  state.drop =
-    pngPrivacyChunks.has(state.currentType) || (state.currentType === 'cICP' && state.cicpEmitted);
+  state.drop = dropsPngChunk(state);
   if (state.currentType === 'cICP') state.cicpEmitted = true;
   state.remaining = head.readUInt32BE(0) + 4;
   if (!state.drop) emit(head);
@@ -543,13 +654,25 @@ function stepPngFilter(
 /** libvips retains PNG text/comment chunks and strips PNG cICP chunks across PNG->PNG
  * saves; this streaming filter strips privacy chunks and restores source cICP in O(1) memory. */
 export function stripPngMetadataTransform(preserveCicp?: Buffer): Transform {
+  return pngFilterTransform({ ...(preserveCicp ? { preserveCicp } : {}) });
+}
+
+/** Replaces a PNG's color profile chunks with the given ICC profile and keeps every other
+ * chunk, including orientation metadata. */
+export function replacePngIccTransform(profile: Buffer): Transform {
+  return pngFilterTransform({
+    iccp: Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(profile)]),
+  });
+}
+
+function pngFilterTransform(options: { preserveCicp?: Buffer; iccp?: Buffer }): Transform {
   const state: PngFilterState = {
     stage: 'signature',
     pending: Buffer.alloc(0),
     remaining: 0,
     drop: false,
     currentType: '',
-    ...(preserveCicp ? { preserveCicp } : {}),
+    ...options,
     cicpEmitted: false,
   };
   return new Transform({

@@ -79,7 +79,12 @@ const selectorSchema = {
     width: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
     h: { type: 'string', description: 'Height alias: positive integer, preserve or inherit.' },
     height: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
-    format: { type: 'string', enum: [...renditionSelectors.format] },
+    format: {
+      type: 'string',
+      enum: [...renditionSelectors.format],
+      description:
+        'Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit.',
+    },
     fit: {
       type: 'string',
       enum: [...renditionSelectors.fit],
@@ -93,14 +98,22 @@ const selectorSchema = {
     },
     motion: { type: 'string', enum: [...renditionSelectors.motion] },
     range: { type: 'string', enum: [...renditionSelectors.range] },
-    gamut: { type: 'string', enum: [...renditionSelectors.gamut] },
+    gamut: {
+      type: 'string',
+      enum: [...renditionSelectors.gamut],
+      description:
+        'Processed outputs keep the Source gamut or convert 8-bit Display-P3 to sRGB and 8-bit sRGB to Display-P3; other gamut changes, including 16-bit conversions and widening to Rec. 2020, fail 422.',
+    },
     depth: {
       type: 'string',
       enum: ['preserve', 'inherit', ...renditionSelectors.depth.map(String)],
+      description:
+        'Omitted chooses a depth the output format supports (16 only for 16-bit PNG Sources delivered as PNG). Processed outputs support 8 for every format and 16 for PNG.',
     },
     transparency: {
       type: 'string',
-      description: 'preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b).',
+      description:
+        'preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b). coerce keeps alpha where the output supports it, thresholds GIF alpha at 50% and otherwise drops alpha keeping color channels; a background color composites translucent Sources and rejects Source formats without transparency, while opaque images are unchanged.',
     },
   },
   additionalProperties: false,
@@ -200,7 +213,8 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         'area (or eligible Default / largest eligible Source within the required class when both axes inherit) ' +
         'with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes ' +
         '(including their metadata) when recorded facts prove the complete request (including unused contain ' +
-        'padding), or a qualified same-format static SDR rendition with omitted fit or explicit inside, contain, ' +
+        'padding), or a qualified static SDR rendition (JPEG, PNG or WebP Sources converted to JPEG, PNG, WebP, ' +
+        'AVIF or GIF with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, ' +
         'cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and ' +
         'enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from ' +
         'one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; ' +

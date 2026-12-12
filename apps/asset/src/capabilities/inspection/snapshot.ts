@@ -1,9 +1,10 @@
 import {
   initialRenditionLimits,
-  qualifiedResizeDepthBits,
+  qualifiedOutputs,
   renditionSelectors,
   type RenditionLimits,
   type SourceFacts,
+  type SupplementaryFacts as SourceSupplementaryFacts,
 } from '../sources/index.js';
 import type {
   CapabilityFormat,
@@ -64,8 +65,26 @@ function compareRows(a: Row, b: Row) {
   return 0;
 }
 
-/** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for proportional and explicit-fit
- * resizing under the declared limits; incomplete, pending or animated Sources remain original-only. */
+/** Original-only rows keep a Source's own facts. A Source with complete static SDR facts
+ * instead contributes every jointly qualified conversion output, its own facts included. */
+function sourceRows(facts: SourceFacts, supplementary: SourceSupplementaryFacts | null): Row[] {
+  const outputs = qualifiedOutputs(facts, supplementary);
+  if (outputs.length === 0)
+    return [{ kind: 'original-only', ...sourceCharacteristics(facts, supplementary) }];
+  return outputs.map((output) => ({
+    kind: 'qualified',
+    format: output.format,
+    motion: 'static',
+    range: 'sdr',
+    gamut: output.gamut,
+    depth: output.depth,
+    alpha: output.alpha,
+  }));
+}
+
+/** Static SDR JPEG/PNG/WebP Sources with complete facts qualify for resizing and the qualified
+ * format, gamut, depth and transparency conversions under the declared limits;
+ * incomplete, pending or animated Sources remain original-only. */
 export function capabilitySnapshot(
   asset: InspectedAsset,
   limits: Pick<RenditionLimits, 'maxWidth' | 'maxHeight' | 'maxPixels'> = initialRenditionLimits
@@ -79,19 +98,15 @@ export function capabilitySnapshot(
   const nativeIndex = (facts: SourceFacts) =>
     nativeCoverage.findIndex((size) => size.width === facts.width && size.height === facts.height);
   const rows = new Map<string, { row: Row; natives: Set<number> }>();
-  let anyQualified = false;
-  for (const source of asset.sources) {
-    const qualified = qualifiedResizeDepthBits(source.facts, source.inspection.facts) !== undefined;
-    if (qualified) anyQualified = true;
-    const row: Row = {
-      kind: qualified ? 'qualified' : 'original-only',
-      ...sourceCharacteristics(source.facts, source.inspection.facts),
-    };
-    const key = JSON.stringify(rowKey(row));
-    const entry = rows.get(key) ?? { row, natives: new Set<number>() };
-    entry.natives.add(nativeIndex(source.facts));
-    rows.set(key, entry);
-  }
+  for (const source of asset.sources)
+    for (const row of sourceRows(source.facts, source.inspection.facts)) {
+      const key = JSON.stringify(rowKey(row));
+      const entry = rows.get(key) ?? { row, natives: new Set<number>() };
+      entry.natives.add(nativeIndex(source.facts));
+      rows.set(key, entry);
+    }
+  const sorted = [...rows.values()].sort((a, b) => compareRows(a.row, b.row));
+  const anyQualified = sorted.some(({ row }) => row.kind === 'qualified');
   return {
     assetId: asset.assetId,
     revision: asset.deliveryRevision,
@@ -107,14 +122,12 @@ export function capabilitySnapshot(
           },
         ]
       : [],
-    capabilities: [...rows.values()]
-      .sort((a, b) => compareRows(a.row, b.row))
-      .map(({ row, natives }) => ({
-        ...row,
-        coverage: [...natives].sort(compare).map((index) => ({
-          nativeIndex: index,
-          limitsIndex: row.kind === 'qualified' ? 0 : null,
-        })),
+    capabilities: sorted.map(({ row, natives }) => ({
+      ...row,
+      coverage: [...natives].sort(compare).map((nativeIndex) => ({
+        nativeIndex,
+        limitsIndex: row.kind === 'qualified' ? 0 : null,
       })),
+    })),
   };
 }

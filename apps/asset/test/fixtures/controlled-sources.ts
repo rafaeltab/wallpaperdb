@@ -1,7 +1,7 @@
 import { Effect, Layer } from 'effect';
 import {
   defaultRenditionQualification,
-  qualifiedResizeJobDepthBits,
+  qualifiedJobDepthBits,
   RenditionProcessor,
   SourceFailure,
   type RenditionProcessingJob,
@@ -35,7 +35,7 @@ export function controlledRenditionProcessor(
     qualification,
     process: (job) => {
       options.onJob?.(job);
-      if (qualification === defaultRenditionQualification && !qualifiedResizeJobDepthBits(job))
+      if (qualification === defaultRenditionQualification && !qualifiedJobDepthBits(job))
         return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
       if (options.onProcess) return options.onProcess(job);
       const payload = new TextEncoder().encode(

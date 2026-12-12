@@ -5,9 +5,11 @@ import type {
   QualifiedRenditionTarget,
   Rendition,
   RenditionAlpha,
+  RenditionAlphaOperation,
   RenditionFormat,
   RenditionFraming,
   RenditionGamut,
+  RenditionGamutOperation,
   RenditionMotion,
   RenditionQualification,
   RenditionRange,
@@ -177,6 +179,8 @@ export interface ProcessingPlan {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
+  readonly gamutOperation: RenditionGamutOperation;
+  readonly alphaOperation: RenditionAlphaOperation;
 }
 
 interface CompleteSourceFacts {
@@ -517,6 +521,8 @@ function toProcessingPlan(
     gamut: qualified.gamut,
     depth: qualified.depth,
     alpha: qualified.alpha,
+    gamutOperation: qualified.gamutOperation,
+    alphaOperation: qualified.alphaOperation,
   };
 }
 

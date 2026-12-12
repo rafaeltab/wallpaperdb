@@ -171,7 +171,6 @@ export interface GitHubSimulation {
    * `null` when the repository has no such pull request.
    */
   requiredChecks(pullRequest: number): ReadonlySet<string> | null;
-  /** Every workflow run, newest first. */
   workflowRuns(): readonly WorkflowRun[];
   /** The jobs of a workflow run, in the order the run names them. `null` for a run it lacks. */
   workflowRunJobs(run: number): readonly WorkflowJob[] | null;
@@ -440,26 +439,10 @@ export interface GitHubDsl {
   forceMoveBranch(branch: string, commit: string): void;
   /** Closes the open pull requests based on the branch or opened from it. */
   deleteBranch(branch: string): void;
-  /**
-   * Starts a check run of this name on a commit, named by its id or by a branch that points at it,
-   * and returns the check run's id. A check run of that name the commit already has is run anew.
-   */
   startCheck(commit: string, name: string, check?: NewCheck): string;
   completeCheck(commit: string, name: string, completion?: CheckCompletion): void;
-  /**
-   * Sets the status of this context on a commit, named as for `startCheck`, and returns the
-   * status's id. It replaces a status of that context the commit already has.
-   */
   setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
-  /**
-   * Requires the check run or status context of this name of every pull request based on the
-   * branch.
-   */
   requireCheck(branch: string, name: string): void;
-  /**
-   * Runs a workflow for a commit and returns the run's id. Each job is a check run of its name on
-   * that commit, so `completeCheck` completes the job, and the run is as far as its jobs are.
-   */
   createWorkflowRun(run: NewWorkflowRun): number;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;

@@ -447,6 +447,9 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
       maxWidth: authority.renditionProcessing.maxWidth,
       maxHeight: authority.renditionProcessing.maxHeight,
       maxPixels: authority.renditionProcessing.maxPixels,
+      maxAnimationFrames: authority.renditionProcessing.maxAnimationFrames,
+      maxAnimationPixels: authority.renditionProcessing.maxAnimationPixels,
+      maxOutputBytes: authority.renditionProcessing.maxOutputBytes,
       fits: ['inside', 'contain', 'cover', 'fill'],
     },
   ]);

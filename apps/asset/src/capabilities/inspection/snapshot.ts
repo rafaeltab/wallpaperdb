@@ -50,7 +50,12 @@ export const completelyKnown = (row: Omit<Row, 'kind'>) =>
 
 type SnapshotLimits = Pick<
   RenditionLimits,
-  'maxWidth' | 'maxHeight' | 'maxPixels' | 'maxAnimationFrames' | 'maxAnimationPixels'
+  | 'maxWidth'
+  | 'maxHeight'
+  | 'maxPixels'
+  | 'maxAnimationFrames'
+  | 'maxAnimationPixels'
+  | 'maxOutputBytes'
 >;
 const compare = (a: number, b: number) => a - b;
 // Null sorts first; values compare by their canonical JSON text.
@@ -69,25 +74,42 @@ function compareRows(a: Row, b: Row) {
   return 0;
 }
 
-/** Original-only rows keep a Source's own facts. A Source with complete SDR facts instead
- * contributes every jointly qualified conversion output, its own facts included. */
+/** Characteristics compare by value; inspected and qualified depths order their keys
+ * differently. */
+const canonical = (value: unknown): string =>
+  value !== null && typeof value === 'object'
+    ? `{${Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, field]) => `${key}:${canonical(field)}`)
+        .join(',')}}`
+    : JSON.stringify(value);
+const sameCharacteristics = (a: Row, b: Row) =>
+  (['format', 'motion', 'range', 'gamut', 'depth', 'alpha'] as const).every(
+    (field) => canonical(a[field]) === canonical(b[field])
+  );
+
+/** A Source with complete SDR facts contributes every jointly qualified conversion output.
+ * Exact delivery still serves the Source's own characteristics when no qualified output has
+ * them, such as an animation beyond the animation limits or with delays no encoder keeps, so
+ * those stay an original-only row. */
 function sourceRows(
   facts: SourceFacts,
   supplementary: SourceSupplementaryFacts | null,
   limits: SnapshotLimits
 ): Row[] {
-  const outputs = qualifiedOutputs(facts, supplementary, limits);
-  if (outputs.length === 0)
-    return [{ kind: 'original-only', ...sourceCharacteristics(facts, supplementary) }];
-  return outputs.map((output) => ({
-    kind: 'qualified',
-    format: output.format,
-    motion: output.motion,
-    range: 'sdr',
-    gamut: output.gamut,
-    depth: output.depth,
-    alpha: output.alpha,
-  }));
+  const own: Row = { kind: 'original-only', ...sourceCharacteristics(facts, supplementary) };
+  const qualified = qualifiedOutputs(facts, supplementary, limits).map(
+    (output): Row => ({
+      kind: 'qualified',
+      format: output.format,
+      motion: output.motion,
+      range: 'sdr',
+      gamut: output.gamut,
+      depth: output.depth,
+      alpha: output.alpha,
+    })
+  );
+  return qualified.some((row) => sameCharacteristics(row, own)) ? qualified : [...qualified, own];
 }
 
 /** Static SDR JPEG/PNG/WebP and animated SDR WebP Sources with complete facts qualify for
@@ -126,6 +148,9 @@ export function capabilitySnapshot(
             maxWidth: limits.maxWidth,
             maxHeight: limits.maxHeight,
             maxPixels: limits.maxPixels,
+            maxAnimationFrames: limits.maxAnimationFrames,
+            maxAnimationPixels: limits.maxAnimationPixels,
+            maxOutputBytes: limits.maxOutputBytes,
             fits: [...renditionSelectors.fit],
           },
         ]

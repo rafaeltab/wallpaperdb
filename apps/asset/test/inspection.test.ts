@@ -220,6 +220,9 @@ describe('byte-free capability reads', capabilityTests, () => {
         maxWidth: initialRenditionLimits.maxWidth,
         maxHeight: initialRenditionLimits.maxHeight,
         maxPixels: initialRenditionLimits.maxPixels,
+        maxAnimationFrames: initialRenditionLimits.maxAnimationFrames,
+        maxAnimationPixels: initialRenditionLimits.maxAnimationPixels,
+        maxOutputBytes: initialRenditionLimits.maxOutputBytes,
         fits: ['inside', 'contain', 'cover', 'fill'],
       },
     ]);
@@ -249,7 +252,14 @@ describe('byte-free capability reads', capabilityTests, () => {
   });
 
   it('publishes configured operational limits on qualified conversion rows', async () => {
-    const customLimits = { maxWidth: 4096, maxHeight: 2160, maxPixels: 8847360 };
+    const customLimits = {
+      maxWidth: 4096,
+      maxHeight: 2160,
+      maxPixels: 8847360,
+      maxAnimationFrames: 500,
+      maxAnimationPixels: 20000000,
+      maxOutputBytes: 1024 * 1024,
+    };
     const runtime = ManagedRuntime.make(
       makeInspectionLayer(customLimits).pipe(
         Layer.provide(
@@ -341,12 +351,17 @@ describe('byte-free capability reads', capabilityTests, () => {
   });
 
   it.each([
-    ['WebP and GIF for whole-centisecond delays above 10 ms', [100, 40], ['gif', 'webp']],
-    ['only WebP for delays GIF rounds', [15, 100], ['webp']],
-    ['only GIF for delays WebP rewrites', [10, 0], ['gif']],
+    ['WebP and GIF for whole-centisecond delays above 10 ms', [100, 40], ['gif', 'webp'], []],
+    ['only WebP for delays GIF rounds', [15, 100], ['webp'], []],
+    [
+      'only GIF for delays WebP rewrites, beside the exact animated Source',
+      [10, 0],
+      ['gif'],
+      ['animated webp srgb 8 binary'],
+    ],
   ])(
     'lists first-frame static rows and timing-preserving animated rows: %s',
-    async (_name, delaysMs, animatedFormats) => {
+    async (_name, delaysMs, animatedFormats, originalOnly) => {
       const result = await harness(
         asset([
           {
@@ -363,11 +378,18 @@ describe('byte-free capability reads', capabilityTests, () => {
         ])
       ).run((i) => i.capabilities('asset_1'));
       if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
-      const rows = result.snapshot.capabilities.map((row) => {
-        expect(row).toMatchObject({ kind: 'qualified', range: 'sdr' });
+      const describe = (row: (typeof result.snapshot.capabilities)[number]) => {
+        expect(row).toMatchObject({ range: 'sdr' });
         const bits = row.depth?.kind === 'single' ? row.depth.bits : null;
         return `${row.motion} ${row.format} ${row.gamut} ${bits} ${row.alpha}`;
-      });
+      };
+      const native = result.snapshot.capabilities.filter((row) => row.kind === 'original-only');
+      expect(native.map(describe)).toEqual(originalOnly);
+      for (const row of native)
+        expect(row.coverage).toEqual([{ nativeIndex: 0, limitsIndex: null }]);
+      const rows = result.snapshot.capabilities
+        .filter((row) => row.kind === 'qualified')
+        .map(describe);
       expect(rows.filter((row) => row.startsWith('animated'))).toEqual(
         animatedFormats
           .flatMap((format) => [
@@ -401,7 +423,7 @@ describe('byte-free capability reads', capabilityTests, () => {
     }
   );
 
-  it('lists only first-frame rows for an animation beyond the configured animation limits', async () => {
+  it('lists first-frame rows and the exact animated Source for an animation beyond the configured animation limits', async () => {
     const runtime = ManagedRuntime.make(
       makeInspectionLayer({ maxAnimationFrames: 1 }).pipe(
         Layer.provide(
@@ -440,8 +462,19 @@ describe('byte-free capability reads', capabilityTests, () => {
     try {
       const result = await runtime.runPromise(Inspection.use((i) => i.capabilities('asset_1')));
       if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
-      expect(result.snapshot.capabilities.length).toBeGreaterThan(0);
-      for (const row of result.snapshot.capabilities)
+      const [native, ...qualified] = result.snapshot.capabilities;
+      expect(native).toEqual({
+        kind: 'original-only',
+        format: 'webp',
+        motion: 'animated',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        coverage: [{ nativeIndex: 0, limitsIndex: null }],
+      });
+      expect(qualified.length).toBeGreaterThan(0);
+      for (const row of qualified)
         expect(row).toMatchObject({ kind: 'qualified', motion: 'static' });
     } finally {
       await runtime.dispose();

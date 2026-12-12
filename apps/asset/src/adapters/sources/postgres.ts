@@ -6,6 +6,7 @@ import { Context, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../commands/index.js';
+import { sourceInspectionOfRow } from '../inspection/index.js';
 import {
   SourceStore,
   SourceAcceptanceOutbox,
@@ -147,6 +148,27 @@ async function loadCandidateWindow(
   }
 }
 
+async function loadInspections(tx: SourceTransaction, initial: SourceState) {
+  const rows =
+    initial.sources.length === 0
+      ? []
+      : await tx
+          .select()
+          .from(sourceInspections)
+          .where(
+            inArray(
+              sourceInspections.sourceId,
+              initial.sources.map((source) => source.sourceId)
+            )
+          );
+  initial.inspections = Object.fromEntries(
+    initial.sources.map((source) => [
+      source.sourceId,
+      sourceInspectionOfRow(rows.find((row) => row.sourceId === source.sourceId)),
+    ])
+  );
+}
+
 async function loadLockedSourceState(
   tx: SourceTransaction,
   assetId: string,
@@ -188,7 +210,10 @@ async function loadLockedSourceState(
           nonterminalCandidateCount: 0,
         })
       : null;
-  if (initial) await loadCandidateWindow(tx, initial, assetId, selection);
+  if (initial) {
+    await loadCandidateWindow(tx, initial, assetId, selection);
+    if (selection?.includeInspections) await loadInspections(tx, initial);
+  }
   return { asset, initial };
 }
 
@@ -522,7 +547,11 @@ export function sourcePostgresLayer(options: Options) {
                   changed.cleanupContext
                 );
                 await persistRetirements(tx, changed.state, cleanupIdentity, priorSources, changed);
-                const { candidatePage: _page, ...aggregate } = changed.state;
+                const {
+                  candidatePage: _page,
+                  inspections: _inspections,
+                  ...aggregate
+                } = changed.state;
                 const state = { ...aggregate, candidates: [] };
                 await tx.insert(assetSourceState).values({ assetId, state }).onConflictDoUpdate({
                   target: assetSourceState.assetId,

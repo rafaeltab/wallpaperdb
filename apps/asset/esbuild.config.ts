@@ -25,6 +25,7 @@ await build({
     index: 'src/index.mts',
     'resize-worker': 'src/adapters/assets/resize-worker.mts',
     'inspect-worker': 'src/adapters/sources/inspect-worker.mts',
+    'rendition-worker': 'src/adapters/sources/rendition-worker.mts',
     'supplementary-worker': 'src/adapters/inspection/supplementary-worker.mts',
   },
   platform: 'node',

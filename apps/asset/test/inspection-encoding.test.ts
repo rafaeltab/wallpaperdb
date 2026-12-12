@@ -1,6 +1,17 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { alphaCoverage, encodingSignals, iccSignals } from '../src/adapters/inspection/encoding.js';
+import {
+  alphaCoverage,
+  encodingSignals,
+  iccSignals,
+  readEncodingSignalsFile,
+  readPngCicpFile,
+  stripPngMetadataTransform,
+} from '../src/adapters/native/index.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
 /** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */
@@ -308,5 +319,166 @@ describe('alpha coverage', functionalDetailTests, () => {
     expect(wide.result()).toBe('binary');
     wide.add(Buffer.from([0xfe, 0xff]));
     expect(wide.result()).toBe('fractional');
+  });
+});
+
+describe('PNG metadata stripping transform', functionalDetailTests, () => {
+  const runFilter = async (chunks: readonly Buffer[], preserveCicp?: Buffer) => {
+    const out: Buffer[] = [];
+    const stream = Readable.from(chunks).pipe(stripPngMetadataTransform(preserveCicp));
+    for await (const chunk of stream) out.push(Buffer.from(chunk));
+    return Buffer.concat(out);
+  };
+
+  it('strips tEXt, iTXt and eXIf across arbitrary chunk splits while preserving image, ICC and cICP chunks', async () => {
+    const base = await image().withIccProfile('p3').png().toBuffer();
+    const cicpBytes = Buffer.from([12, 13, 0, 1]);
+    const withCicp = withPngChunk(base, 'cICP', cicpBytes);
+
+    const decorated = withPngChunk(
+      withPngChunk(base, 'tEXt', Buffer.from('Comment\0Secret')),
+      'eXIf',
+      Buffer.from('ExifSecret')
+    );
+    const slices: Buffer[] = [];
+    for (let offset = 0; offset < decorated.length; offset += 3)
+      slices.push(decorated.subarray(offset, offset + 3));
+    const filtered = await runFilter(slices, cicpBytes);
+    expect(filtered.includes('Secret')).toBe(false);
+    expect(filtered.includes('ExifSecret')).toBe(false);
+    expect(encodingSignals('png', filtered)).toMatchObject({ gamut: 'p3', hdr: false });
+    const meta = await sharp(filtered).metadata();
+    expect(meta.format).toBe('png');
+    expect(meta.icc).toBeDefined();
+
+    // Avoid duplicating cICP if the stream already carries one.
+    const alreadyTagged = await runFilter([withCicp], cicpBytes);
+    expect(encodingSignals('png', alreadyTagged)).toMatchObject({ gamut: 'p3', hdr: false });
+  });
+
+  it('rejects non-PNG and truncated PNG streams', async () => {
+    await expect(runFilter([Buffer.from('not a png stream')])).rejects.toThrow(/Invalid PNG/);
+    const base = await image().png().toBuffer();
+    await expect(runFilter([base.subarray(0, 20)])).rejects.toThrow(/Truncated PNG/);
+  });
+
+  it('scans PNG cICP and JPEG SOF/gain-map signals from files beyond 256 KiB of preceding metadata', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'encoding-file-scan-'));
+    try {
+      const basePng = await image().png().toBuffer();
+      const hugeText = Buffer.concat([Buffer.from('Comment\0'), Buffer.alloc(300_000, 0x41)]);
+      const cicpBytes = Buffer.from([12, 13, 0, 1]);
+      // Place cICP after a 300 KiB tEXt chunk (beyond any 256 KiB prefix).
+      const bigPng = withPngChunk(withPngChunk(basePng, 'cICP', cicpBytes), 'tEXt', hugeText);
+      const pngPath = join(dir, 'big.png');
+      await writeFile(pngPath, bigPng);
+      expect(await readPngCicpFile(pngPath, bigPng.length)).toEqual(cicpBytes);
+      expect(await readEncodingSignalsFile('png', pngPath, bigPng.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+        gamut: 'p3',
+      });
+
+      const hdrPng = withPngChunk(basePng, 'mDCV', Buffer.alloc(24));
+      const hdrPngPath = join(dir, 'hdr.png');
+      await writeFile(hdrPngPath, hdrPng);
+      expect(await readEncodingSignalsFile('png', hdrPngPath, hdrPng.length)).toMatchObject({
+        bits: 8,
+        hdr: true,
+      });
+
+      const notPngPath = join(dir, 'bad.png');
+      await writeFile(notPngPath, Buffer.from('not png'));
+      expect(await readPngCicpFile(notPngPath, 7)).toBeUndefined();
+
+      // JPEG with >300 KiB of APP2 segments before SOF0 + gain-map XMP/MPF.
+      let bigJpeg = await image().jpeg().toBuffer();
+      const iccPad = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x06'), Buffer.alloc(60_000, 1)]);
+      for (let i = 0; i < 6; i++) bigJpeg = withJpegSegment(bigJpeg, 0xe2, iccPad);
+      const jpegPath = join(dir, 'big.jpg');
+      await writeFile(jpegPath, bigJpeg);
+      expect(await readEncodingSignalsFile('jpg', jpegPath, bigJpeg.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+
+      const mpfJpeg = withJpegSegment(bigJpeg, 0xe2, Buffer.from('MPF\0II'));
+      const mpfPath = join(dir, 'mpf.jpg');
+      await writeFile(mpfPath, mpfJpeg);
+      expect(await readEncodingSignalsFile('jpg', mpfPath, mpfJpeg.length)).toMatchObject({
+        bits: 8,
+        gainMap: true,
+      });
+
+      const xmpJpeg = withJpegSegment(
+        bigJpeg,
+        0xe1,
+        Buffer.from(
+          'http://ns.adobe.com/xap/1.0/\0<x xmlns:g="http://ns.adobe.com/hdr-gain-map/1.0/"/>'
+        )
+      );
+      const xmpPath = join(dir, 'xmp.jpg');
+      await writeFile(xmpPath, xmpJpeg);
+      expect(await readEncodingSignalsFile('jpg', xmpPath, xmpJpeg.length)).toMatchObject({
+        bits: 8,
+        gainMap: true,
+      });
+
+      // Multi-window JPEG scan across a 64 KiB boundary with an inter-scan gain-map APP2 whose
+      // 0xFF marker byte lands at the exact window edge (offset 65535 from the scan start).
+      const noisyRaw = Buffer.alloc(1024 * 1024 * 3);
+      for (let i = 0; i < noisyRaw.length; i++) noisyRaw[i] = (i * 2654435761) >>> 24;
+      const noisyJpeg = await sharp(noisyRaw, { raw: { width: 1024, height: 1024, channels: 3 } })
+        .jpeg({ quality: 92, progressive: true })
+        .toBuffer();
+      expect(noisyJpeg.length).toBeGreaterThan(200_000);
+      const noisyJpegPath = join(dir, 'noisy.jpg');
+      await writeFile(noisyJpegPath, noisyJpeg);
+      expect(await readEncodingSignalsFile('jpg', noisyJpegPath, noisyJpeg.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+
+      const baseJpeg = await image().jpeg().toBuffer();
+      const sos = baseJpeg.indexOf(Buffer.from([0xff, 0xda]));
+      const eoi = baseJpeg.subarray(baseJpeg.length - 2);
+      const beforeScan = baseJpeg.subarray(0, baseJpeg.length - 2);
+      // Place 0xFF of APP2 (0xFF 0xE2) at exact offset 2 + 65535 = 65537 (last byte of first 64 KiB window).
+      const targetMarkerOffset = 2 + 65535;
+      const padLen = targetMarkerOffset - beforeScan.length;
+      expect(sos).toBeGreaterThan(0);
+      expect(padLen).toBeGreaterThan(60_000);
+      const isoPayload = Buffer.from('urn:iso:std:iso:ts:21496:-1\0payload');
+      const app2Head = Buffer.from([0xff, 0xe2, 0, 0]);
+      app2Head.writeUInt16BE(isoPayload.length + 2, 2);
+      const splitBoundaryJpeg = Buffer.concat([
+        beforeScan,
+        Buffer.alloc(padLen, 0x11),
+        app2Head,
+        isoPayload,
+        eoi,
+      ]);
+      expect(splitBoundaryJpeg[targetMarkerOffset]).toBe(0xff);
+      expect(splitBoundaryJpeg[targetMarkerOffset + 1]).toBe(0xe2);
+      const boundaryPath = join(dir, 'boundary-app2.jpg');
+      await writeFile(boundaryPath, splitBoundaryJpeg);
+      expect(await readEncodingSignalsFile('jpg', boundaryPath, splitBoundaryJpeg.length)).toEqual(
+        encodingSignals('jpg', splitBoundaryJpeg)
+      );
+      expect(
+        await readEncodingSignalsFile('jpg', boundaryPath, splitBoundaryJpeg.length)
+      ).toMatchObject({ bits: 8, gainMap: true });
+
+      expect(await readEncodingSignalsFile('webp', jpegPath, bigJpeg.length)).toEqual({
+        bits: 8,
+        hdr: false,
+        gainMap: false,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

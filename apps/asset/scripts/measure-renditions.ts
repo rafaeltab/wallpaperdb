@@ -1,0 +1,197 @@
+/**
+ * Repeatable measurement of the implemented proportional SDR rendition resize path.
+ *
+ * Generates maximum-profile admitted Sources, runs each through the production
+ * rendition processor (isolated child, foreground native lane, bounded transient staging)
+ * and reports wall time, child peak resident memory, and encoded output size.
+ * Run with `make run PACKAGE=asset SCRIPT=measure:renditions`.
+ */
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { availableParallelism, cpus, totalmem } from 'node:os';
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import sharp from 'sharp';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
+import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
+import {
+  RenditionProcessor,
+  SourceBytes,
+  initialRenditionLimits,
+  type SourceFacts,
+} from '../src/capabilities/sources/index.js';
+
+const fixtures: Map<string, Buffer> = new Map();
+const runtime = ManagedRuntime.make(
+  renditionProcessorLayer({ timeoutMs: 600000 }).pipe(
+    Layer.provide(
+      Layer.merge(
+        nativeWorkLayer(),
+        Layer.succeed(SourceBytes, {
+          put: () => Effect.die('unused'),
+          prepare: () => Effect.die('unused'),
+          read: (sourceId) =>
+            Effect.sync(() => {
+              const body = fixtures.get(sourceId);
+              if (!body) throw new Error('Missing fixture');
+              return {
+                bytes: (async function* () {
+                  yield body;
+                })(),
+                close: () => Effect.void,
+                closed: Effect.void,
+              };
+            }),
+        })
+      )
+    )
+  )
+);
+
+async function workerChildren() {
+  const threads = await readdir(`/proc/${process.pid}/task`);
+  const groups = await Promise.all(
+    threads.map((thread) =>
+      readFile(`/proc/${process.pid}/task/${thread}/children`, 'utf8').catch(() => '')
+    )
+  );
+  return groups.flatMap((group) => group.trim().split(/\s+/).filter(Boolean).map(Number));
+}
+async function peakKiB(pid: number) {
+  const status = await readFile(`/proc/${pid}/status`, 'utf8').catch(() => '');
+  return Number(/VmHWM:\s+(\d+)/.exec(status)?.[1] ?? 0);
+}
+
+async function measure(
+  name: string,
+  body: Buffer,
+  format: 'jpg' | 'png' | 'webp',
+  targetWidth: number,
+  targetHeight: number,
+  depthBits: 8 | 16 = 8
+) {
+  const mimeByFormat = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const;
+  const metadata = await sharp(body, { limitInputPixels: false }).metadata();
+  fixtures.set(name, body);
+  const sourceFacts: SourceFacts = {
+    model: `sdr-${format === 'jpg' ? 'jpeg' : format}`,
+    mimeType: mimeByFormat[format],
+    width: metadata.width ?? 1,
+    height: metadata.height ?? 1,
+    byteLength: body.length,
+    digest: createHash('sha256').update(body).digest('hex'),
+    hasAlpha: metadata.hasAlpha ?? false,
+    orientation: metadata.orientation ?? 1,
+  };
+  let peak = 0;
+  let sampling = true;
+  const sampler = (async () => {
+    while (sampling) {
+      for (const pid of await workerChildren()) peak = Math.max(peak, await peakKiB(pid));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  })();
+  const started = performance.now();
+  const outcome = await runtime.runPromise(
+    Effect.gen(function* () {
+      const result = yield* (yield* RenditionProcessor).resize({
+        assetId: 'measurement',
+        sourceId: name,
+        sourceFacts,
+        format,
+        width: targetWidth,
+        height: targetHeight,
+        depthBits,
+        maxOutputBytes: initialRenditionLimits.maxOutputBytes,
+        readExpiresAt: Date.now() + 600000,
+      });
+      if (result.kind === 'processed') {
+        yield* result.close();
+        return { kind: 'processed' as const, facts: result.facts };
+      }
+      return result;
+    })
+  );
+  const elapsedMs = Math.round(performance.now() - started);
+  sampling = false;
+  await sampler;
+  return {
+    name,
+    input: `${sourceFacts.width}x${sourceFacts.height}`,
+    output: `${targetWidth}x${targetHeight}`,
+    inputBytes: body.length,
+    outputBytes: outcome.kind === 'processed' ? outcome.facts.byteLength : null,
+    kind: outcome.kind,
+    elapsedMs,
+    childPeakRssMiB: Math.round(peak / 1024),
+  };
+}
+
+function noisyRgb(width: number, height: number) {
+  const raw = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < raw.length; i++) raw[i] = (i * 2654435761) >>> 24;
+  return sharp(raw, { raw: { width, height, channels: 3 } });
+}
+
+const opaqueAlpha = (width: number, height: number) =>
+  sharp({ create: { width, height, channels: 4, background: { r: 30, g: 60, b: 90, alpha: 1 } } });
+
+async function main() {
+  const results = [];
+  const jpeg100mp = await sharp({
+    create: { width: 20000, height: 5000, channels: 3, background: '#405060' },
+  })
+    .jpeg()
+    .toBuffer();
+  results.push(await measure('jpeg-20000x5000-to-1920x480', jpeg100mp, 'jpg', 1920, 480));
+  results.push(await measure('jpeg-20000x5000-to-7680x1920', jpeg100mp, 'jpg', 7680, 1920));
+  results.push(await measure('jpeg-20000x5000-to-19996x4999', jpeg100mp, 'jpg', 19996, 4999));
+
+  const jpeg16x9 = await sharp({
+    create: { width: 13332, height: 7499, channels: 3, background: '#405060' },
+  })
+    .jpeg()
+    .toBuffer();
+  results.push(await measure('jpeg-13332x7499-to-7680x4320', jpeg16x9, 'jpg', 7680, 4320));
+
+  const png8 = await opaqueAlpha(10000, 10000).png().toBuffer();
+  results.push(await measure('png8-10000x10000-to-3840x3840', png8, 'png', 3840, 3840));
+  results.push(await measure('png8-10000x10000-to-5760x5760', png8, 'png', 5760, 5760));
+
+  const png16 = await opaqueAlpha(10000, 10000).toColourspace('rgb16').png().toBuffer();
+  results.push(await measure('png16-10000x10000-to-3840x3840', png16, 'png', 3840, 3840, 16));
+  results.push(await measure('png16-10000x10000-to-5760x5760', png16, 'png', 5760, 5760, 16));
+
+  const webp100mp = await opaqueAlpha(16383, 6103).webp({ lossless: true }).toBuffer();
+  results.push(await measure('webp-16383x6103-to-3840x1431', webp100mp, 'webp', 3840, 1431));
+  results.push(await measure('webp-16383x6103-to-7680x2861', webp100mp, 'webp', 7680, 2861));
+
+  const noisyPng = await noisyRgb(5000, 5000).png({ compressionLevel: 6 }).toBuffer();
+  results.push(await measure('png8-noisy-5000x5000-to-3840x3840', noisyPng, 'png', 3840, 3840));
+  results.push(await measure('png8-noisy-5000x5000-to-4800x4800', noisyPng, 'png', 4800, 4800));
+
+  const noisyJpeg = await noisyRgb(7680, 4320).jpeg({ quality: 92, progressive: true }).toBuffer();
+  results.push(await measure('jpeg-noisy-7680x4320-to-7200x4050', noisyJpeg, 'jpg', 7200, 4050));
+
+  console.log(
+    JSON.stringify(
+      {
+        host: {
+          cpu: cpus()[0]?.model,
+          parallelism: availableParallelism(),
+          memoryMiB: Math.round(totalmem() / 1048576),
+          node: process.version,
+          sharp: sharp.versions,
+        },
+        results,
+      },
+      null,
+      2
+    )
+  );
+}
+
+try {
+  await main();
+} finally {
+  await runtime.dispose();
+}

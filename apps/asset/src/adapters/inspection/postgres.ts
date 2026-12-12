@@ -78,7 +78,7 @@ async function advanceDeliveryRevision(
     .set({ state })
     .where(eq(assetSourceState.assetId, record.assetId));
 }
-function inspectionOf(row: Row | undefined): SourceInspection {
+export function sourceInspectionOfRow(row: Row | undefined): SourceInspection {
   if (!row) return { status: 'pending', facts: null };
   switch (row.status) {
     case 'inspected':
@@ -190,7 +190,9 @@ export function inspectionPostgresLayer(options: Options) {
                   sources: sources.map((source) => ({
                     sourceId: source.sourceId,
                     facts: source.facts,
-                    inspection: inspectionOf(rows.find((row) => row.sourceId === source.sourceId)),
+                    inspection: sourceInspectionOfRow(
+                      rows.find((row) => row.sourceId === source.sourceId)
+                    ),
                   })),
                 };
               },

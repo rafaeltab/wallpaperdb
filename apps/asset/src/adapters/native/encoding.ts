@@ -1,4 +1,7 @@
+import { open, type FileHandle } from 'node:fs/promises';
 import { endianness } from 'node:os';
+import { Transform } from 'node:stream';
+import { crc32 } from 'node:zlib';
 
 type Gamut = 'srgb' | 'p3' | 'rec2020';
 /** D50-adapted ICC colorants (Bradford) of each named set of primaries. */
@@ -248,6 +251,199 @@ export function encodingSignals(format: 'jpg' | 'png' | 'webp', bytes: Buffer): 
   return { bits: 8, hdr: false, gainMap: false };
 }
 
+async function readExact(handle: FileHandle, offset: number, length: number) {
+  const buf = Buffer.alloc(length);
+  const { bytesRead } = await handle.read(buf, 0, length, offset);
+  return bytesRead === length ? buf : undefined;
+}
+
+interface PngFileState {
+  bits: number | null;
+  hdr: boolean;
+  gamut?: Gamut | null;
+  cicp?: Buffer;
+}
+
+async function applyPngCicpChunk(
+  handle: FileHandle,
+  payloadOffset: number,
+  length: number,
+  state: PngFileState
+) {
+  if (length < 4) return;
+  const data = await readExact(handle, payloadOffset, 4);
+  if (!data) return;
+  state.gamut = pngCicpGamut(data);
+  if (length === 4) state.cicp = data;
+  if (pngChunkSignalsHdr('cICP', data)) state.hdr = true;
+}
+
+async function applyPngFileChunk(
+  handle: FileHandle,
+  type: string,
+  payloadOffset: number,
+  length: number,
+  state: PngFileState
+) {
+  if (type === 'mDCV' || type === 'cLLI') {
+    state.hdr = true;
+    return;
+  }
+  if (type === 'IHDR' && length >= 10) {
+    const data = await readExact(handle, payloadOffset, 10);
+    if (data) state.bits = pngHeaderBits(data) ?? state.bits;
+    return;
+  }
+  if (type === 'cICP') await applyPngCicpChunk(handle, payloadOffset, length, state);
+}
+
+async function scanPngFile(handle: FileHandle, byteLength: number) {
+  const state: PngFileState = { bits: null, hdr: false };
+  const sig = await readExact(handle, 0, 8);
+  if (!sig?.equals(pngSignature))
+    return { signals: { bits: null, hdr: false, gainMap: false } as EncodingSignals };
+  for (let offset = 8; offset + 12 <= byteLength; ) {
+    const head = await readExact(handle, offset, 8);
+    if (!head) break;
+    const length = head.readUInt32BE(0);
+    if (length > byteLength - offset - 12) break;
+    const type = head.toString('ascii', 4, 8);
+    if (type === 'IDAT' || type === 'IEND') break;
+    await applyPngFileChunk(handle, type, offset + 8, length, state);
+    offset += 12 + length;
+  }
+  const signals: EncodingSignals =
+    state.gamut === undefined
+      ? { bits: state.bits, hdr: state.hdr, gainMap: false }
+      : { bits: state.bits, hdr: state.hdr, gainMap: false, gamut: state.gamut };
+  return { signals, cicp: state.cicp };
+}
+
+const jpegWindowSize = 65536;
+
+interface JpegWindow {
+  readonly handle: FileHandle;
+  readonly byteLength: number;
+  readonly buf: Buffer;
+  start: number;
+  end: number;
+}
+
+async function refillJpegWindow(win: JpegWindow, offset: number): Promise<boolean> {
+  if (offset >= win.byteLength) return false;
+  const toRead = Math.min(jpegWindowSize, win.byteLength - offset);
+  const { bytesRead } = await win.handle.read(win.buf, 0, toRead, offset);
+  win.start = offset;
+  win.end = offset + bytesRead;
+  return bytesRead > 0;
+}
+
+async function nextJpegFileMarker(win: JpegWindow, start: number) {
+  for (let offset = start; offset < win.byteLength; ) {
+    const needsRefill =
+      offset < win.start || offset >= win.end || (win.end - offset < 2 && win.end < win.byteLength);
+    if (needsRefill && !(await refillJpegWindow(win, offset))) return null;
+    const localStart = offset - win.start;
+    const localEnd = win.end - win.start;
+    const found = nextJpegMarker(win.buf.subarray(0, localEnd), localStart);
+    if (found) return { marker: found.marker, next: win.start + found.next };
+    const keepTrailing = localEnd - localStart > 1 && win.buf[localEnd - 1] === 0xff ? 1 : 0;
+    offset = win.end - keepTrailing;
+  }
+  return null;
+}
+
+interface JpegFileState {
+  bits: number | null;
+  gainMap: boolean;
+  readonly xmpPayloads: Buffer[];
+}
+
+async function applyJpegFileSegment(
+  handle: FileHandle,
+  marker: number,
+  payloadOffset: number,
+  payloadLen: number,
+  state: JpegFileState
+) {
+  if (payloadLen <= 0) return;
+  if (sofMarkers.has(marker)) {
+    const data = await readExact(handle, payloadOffset, 1);
+    if (data) state.bits = data.readUInt8(0);
+    return;
+  }
+  if (marker === 0xe2) {
+    const prefix = await readExact(handle, payloadOffset, Math.min(payloadLen, 32));
+    if (prefix && jpegApp2HasGainMap(prefix)) state.gainMap = true;
+    return;
+  }
+  if (marker !== 0xe1) return;
+  const data = await readExact(handle, payloadOffset, payloadLen);
+  if (!data) return;
+  if (hasGainMapXmpDeclaration(data)) state.gainMap = true;
+  state.xmpPayloads.push(data);
+}
+
+async function scanJpegFile(handle: FileHandle, byteLength: number): Promise<EncodingSignals> {
+  const state: JpegFileState = { bits: null, gainMap: false, xmpPayloads: [] };
+  const win: JpegWindow = {
+    handle,
+    byteLength,
+    buf: Buffer.allocUnsafe(Math.min(jpegWindowSize, Math.max(byteLength, 1))),
+    start: 0,
+    end: 0,
+  };
+  for (let offset = 2; offset < byteLength; ) {
+    const found = await nextJpegFileMarker(win, offset);
+    if (!found || found.marker === 0xd8 || found.marker === 0xd9) break;
+    if (isStandaloneJpegMarker(found.marker)) {
+      offset = found.next;
+      continue;
+    }
+    const lenBuf = await readExact(handle, found.next, 2);
+    if (!lenBuf) break;
+    const length = lenBuf.readUInt16BE(0);
+    if (length < 2 || found.next + length > byteLength) break;
+    await applyJpegFileSegment(handle, found.marker, found.next + 2, length - 2, state);
+    offset = found.next + length;
+  }
+  return {
+    bits: state.bits,
+    hdr: false,
+    gainMap: state.gainMap || hasExtendedGainMapDeclaration(state.xmpPayloads),
+  };
+}
+
+/** Reads PNG cICP directly via chunk seeks in O(1) memory regardless of preceding metadata size. */
+export async function readPngCicpFile(
+  path: string,
+  byteLength: number
+): Promise<Buffer | undefined> {
+  const handle = await open(path, 'r');
+  try {
+    return (await scanPngFile(handle, byteLength)).cicp;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Reads container header signals directly via chunk/marker seeks without a fixed prefix cap. */
+export async function readEncodingSignalsFile(
+  format: 'jpg' | 'png' | 'webp',
+  path: string,
+  byteLength: number
+): Promise<EncodingSignals> {
+  if (format === 'webp') return { bits: 8, hdr: false, gainMap: false };
+  const handle = await open(path, 'r');
+  try {
+    return format === 'png'
+      ? (await scanPngFile(handle, byteLength)).signals
+      : await scanJpegFile(handle, byteLength);
+  } finally {
+    await handle.close();
+  }
+}
+
 const littleEndian = endianness() === 'LE';
 const joinNative16 = (first: number, second: number) =>
   littleEndian ? first | (second << 8) : (first << 8) | second;
@@ -279,4 +475,101 @@ export function alphaCoverage(max: 255 | 65535) {
       return opaque ? 'opaque' : binary ? 'binary' : 'fractional';
     },
   };
+}
+
+const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const pngPrivacyChunks = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME']);
+
+function buildPngChunk(type: string, data: Buffer): Buffer {
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length, 0);
+  chunk.write(type, 4, 4, 'ascii');
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
+  return chunk;
+}
+
+interface PngFilterState {
+  stage: 'signature' | 'header' | 'body';
+  pending: Buffer;
+  remaining: number;
+  drop: boolean;
+  currentType: string;
+  preserveCicp?: Buffer;
+  cicpEmitted: boolean;
+}
+
+function finishPngBody(state: PngFilterState, emit: (chunk: Buffer) => void) {
+  state.stage = 'header';
+  if (state.currentType === 'IHDR' && state.preserveCicp && !state.cicpEmitted) {
+    emit(buildPngChunk('cICP', state.preserveCicp));
+    state.cicpEmitted = true;
+  }
+}
+
+function stepPngFilter(
+  state: PngFilterState,
+  data: Buffer,
+  emit: (chunk: Buffer) => void
+): Buffer | null {
+  if (state.stage === 'body') {
+    const take = Math.min(state.remaining, data.length);
+    if (!state.drop) emit(data.subarray(0, take));
+    state.remaining -= take;
+    if (state.remaining === 0) finishPngBody(state, emit);
+    return data.subarray(take);
+  }
+  if (data.length < 8) {
+    state.pending = data;
+    return null;
+  }
+  const head = data.subarray(0, 8);
+  if (state.stage === 'signature') {
+    if (!head.equals(pngSignature)) throw new Error('Invalid PNG stream');
+    emit(head);
+    state.stage = 'header';
+    return data.subarray(8);
+  }
+  state.currentType = head.toString('ascii', 4, 8);
+  state.drop =
+    pngPrivacyChunks.has(state.currentType) || (state.currentType === 'cICP' && state.cicpEmitted);
+  if (state.currentType === 'cICP') state.cicpEmitted = true;
+  state.remaining = head.readUInt32BE(0) + 4;
+  if (!state.drop) emit(head);
+  state.stage = 'body';
+  return data.subarray(8);
+}
+
+/** libvips retains PNG text/comment chunks and strips PNG cICP chunks across PNG->PNG
+ * saves; this streaming filter strips privacy chunks and restores source cICP in O(1) memory. */
+export function stripPngMetadataTransform(preserveCicp?: Buffer): Transform {
+  const state: PngFilterState = {
+    stage: 'signature',
+    pending: Buffer.alloc(0),
+    remaining: 0,
+    drop: false,
+    currentType: '',
+    ...(preserveCicp ? { preserveCicp } : {}),
+    cicpEmitted: false,
+  };
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      let data: Buffer | null =
+        state.pending.length > 0 ? Buffer.concat([state.pending, chunk]) : chunk;
+      state.pending = Buffer.alloc(0);
+      try {
+        while (data && data.length > 0) data = stepPngFilter(state, data, (out) => this.push(out));
+        callback();
+      } catch (error) {
+        callback(error instanceof Error ? error : new Error('Invalid PNG stream'));
+      }
+    },
+    flush(callback) {
+      callback(
+        state.pending.length > 0 || state.remaining > 0
+          ? new Error('Truncated PNG stream')
+          : undefined
+      );
+    },
+  });
 }

@@ -22,6 +22,7 @@ import {
   SourceConfirmationHealth,
 } from '../src/adapters/sources/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
+import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -105,7 +106,7 @@ function composedSources(
   return sourcesLayer({
     revision: authority.identity,
     types: authority.assetTypes,
-  }).pipe(Layer.provide(Layer.merge(persistence, bytes)));
+  }).pipe(Layer.provide(Layer.mergeAll(persistence, bytes, unusedRenditionProcessorLayer)));
 }
 
 function sourceHttp(sourceServices: ReturnType<typeof composedSources>) {
@@ -837,7 +838,7 @@ it(
     ).pipe(Layer.provide(storage));
     const sources = ManagedRuntime.make(
       sourcesLayer({ revision: authority.identity, types: authority.assetTypes }).pipe(
-        Layer.provide(Layer.mergeAll(persistence, storage, delayed))
+        Layer.provide(Layer.mergeAll(persistence, storage, delayed, unusedRenditionProcessorLayer))
       )
     );
     const owner = { namespace: 'clerk-test', subject: 'late-work-owner' };
@@ -1141,8 +1142,9 @@ it(
         }).pipe(Layer.provide(Layer.merge(inspection, inspectionPersistence)))
       );
       await worker.runPromise(InspectionHealth);
+      // The worker first inspects, one child at a time, the Sources earlier tests left pending.
       await expect
-        .poll(async () => (await read('metadata')).statusCode, { timeout: 15000 })
+        .poll(async () => (await read('metadata')).statusCode, { timeout: 45000 })
         .toBe(200);
       const facts = {
         range: 'sdr',
@@ -1164,14 +1166,21 @@ it(
           revision: '2',
           terminal: false,
           nativeCoverage: [{ width: 6, height: 4 }],
-          limits: [],
+          limits: [
+            {
+              maxWidth: authority.renditionProcessing.maxWidth,
+              maxHeight: authority.renditionProcessing.maxHeight,
+              maxPixels: authority.renditionProcessing.maxPixels,
+              fits: [],
+            },
+          ],
           capabilities: [
             {
-              kind: 'original-only',
+              kind: 'qualified',
               format: 'png',
               motion: 'static',
               ...facts,
-              coverage: [{ nativeIndex: 0, limitsIndex: null }],
+              coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
             },
           ],
         },

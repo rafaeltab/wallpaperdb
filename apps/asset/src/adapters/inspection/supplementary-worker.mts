@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { alphaCoverage, encodingSignals, iccSignals } from './encoding.js';
+import { encodingSignals } from '../native/index.js';
+import { inspectSharpFacts } from '../native/sharp-facts.js';
 const input = z
   .object({
     format: z.enum(['jpg', 'png', 'webp']),
@@ -32,44 +33,8 @@ try {
   if (metadata.format !== sharpFormats[input.format] || !metadata.channels)
     throw new Error('Source format changed');
   const signals = encodingSignals(input.format, bytes);
-  const profile = metadata.icc ? iccSignals(metadata.icc) : undefined;
-  // PNG cICP primaries take precedence over iCCP; untagged web images default to sRGB.
-  const gamut =
-    signals.gamut !== undefined
-      ? signals.gamut
-      : profile
-        ? profile.gamut
-        : ['srgb', 'rgb16', 'b-w', 'grey16'].includes(metadata.space ?? '')
-          ? 'srgb'
-          : null;
-  const hdr = signals.hdr || profile?.hdr === true;
-  let alpha: 'opaque' | 'binary' | 'fractional' = 'opaque';
-  if (metadata.hasAlpha) {
-    const wide = metadata.depth === 'ushort';
-    const coverage = alphaCoverage(wide ? 65535 : 255);
-    // Streams every decoded frame's alpha samples without retaining the image.
-    // Raw ushort output alone reduces samples to 8 bits first; keep the stored 16-bit space.
-    const source = sharp(bytes, options);
-    const decoded = (
-      wide ? source.toColourspace(String(metadata.space) === 'grey16' ? 'grey16' : 'rgb16') : source
-    )
-      .extractChannel((metadata.channels - 1) as 0 | 1 | 2 | 3)
-      .raw(wide ? { depth: 'ushort' } : {});
-    for await (const chunk of decoded) coverage.add(chunk);
-    alpha = coverage.result();
-  }
-  process.stdout.write(
-    JSON.stringify({
-      facts: {
-        // HDR and gain-map encodings are not qualified for supplementary facts yet.
-        range: hdr || signals.gainMap ? null : 'sdr',
-        gamut,
-        depth:
-          signals.gainMap || signals.bits === null ? null : { kind: 'single', bits: signals.bits },
-        alpha,
-      },
-    })
-  );
+  const facts = await inspectSharpFacts(bytes, metadata, signals, options);
+  process.stdout.write(JSON.stringify({ facts }));
 } catch {
   process.stdout.write(JSON.stringify({ uninspectable: true }));
 }

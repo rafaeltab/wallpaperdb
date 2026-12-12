@@ -1317,7 +1317,7 @@
       "get": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Serves exact Source bytes, including their metadata, when the complete request is proven by recorded facts. Omitted dimensions, format, motion, range, gamut and transparency select inherit/preserve defaults; omitted fit selects no automatic mode and omitted depth a suitable depth. Responses use no-cache with strong representation-specific ETags.",
+        "description": "Serves exact Source bytes (including their metadata) when recorded facts prove the complete request, or a qualified proportional same-format static SDR resize (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
         "parameters": [
           {
             "schema": {
@@ -1439,7 +1439,7 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Exact Source bytes",
+            "description": "Exact Source or generated SDR Rendition bytes",
             "content": {
               "image/*": {
                 "schema": {}
@@ -1477,7 +1477,17 @@
             }
           },
           "422": {
-            "description": "No exact Source proves the complete request",
+            "description": "Unsupported Rendition (unsupported-rendition), generated output exceeds cap (output-limit-exceeded), or terminal unreadable Source facts (source-uninspectable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Supplementary inspection exhausted its retries (inspection-failed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1487,7 +1497,15 @@
             }
           },
           "503": {
-            "description": "Delivery is temporarily unavailable; retry after Retry-After",
+            "description": "Supplementary inspection is pending (metadata-pending) or delivery is temporarily unavailable (processing-unavailable); retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1501,7 +1519,7 @@
       "head": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Serves exact Source bytes, including their metadata, when the complete request is proven by recorded facts. Omitted dimensions, format, motion, range, gamut and transparency select inherit/preserve defaults; omitted fit selects no automatic mode and omitted depth a suitable depth. Responses use no-cache with strong representation-specific ETags.",
+        "description": "Serves exact Source bytes (including their metadata) when recorded facts prove the complete request, or a qualified proportional same-format static SDR resize (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
         "parameters": [
           {
             "schema": {
@@ -1623,7 +1641,7 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Exact Source bytes",
+            "description": "Exact Source or generated SDR Rendition bytes",
             "content": {
               "image/*": {
                 "schema": {}
@@ -1661,7 +1679,17 @@
             }
           },
           "422": {
-            "description": "No exact Source proves the complete request",
+            "description": "Unsupported Rendition (unsupported-rendition), generated output exceeds cap (output-limit-exceeded), or terminal unreadable Source facts (source-uninspectable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Supplementary inspection exhausted its retries (inspection-failed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1671,7 +1699,15 @@
             }
           },
           "503": {
-            "description": "Delivery is temporarily unavailable; retry after Retry-After",
+            "description": "Supplementary inspection is pending (metadata-pending) or delivery is temporarily unavailable (processing-unavailable); retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

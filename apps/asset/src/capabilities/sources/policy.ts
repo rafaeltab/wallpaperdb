@@ -1,3 +1,11 @@
+export interface RenditionLimits {
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly maxPixels: number;
+  readonly maxOutputBytes: number;
+  readonly timeoutMs: number;
+}
+
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
   readonly maxActiveSources: number;
@@ -17,6 +25,24 @@ export interface SourcePolicy {
 export interface SourceOperations {
   readonly readLifetimeMs: number;
   readonly reclamationTimeoutMs: number;
+}
+/** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize limits
+ * (scripts/measure-renditions.ts: 100 MP inputs to 8K/33.18 MP stayed under 3.8 s and 450 MiB RSS). */
+export const initialRenditionLimits: RenditionLimits = {
+  maxWidth: 7680,
+  maxHeight: 7680,
+  maxPixels: 33177600,
+  maxOutputBytes: 67108864,
+  timeoutMs: 30000,
+};
+export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): RenditionLimits {
+  return {
+    maxWidth: input.maxWidth ?? initialRenditionLimits.maxWidth,
+    maxHeight: input.maxHeight ?? initialRenditionLimits.maxHeight,
+    maxPixels: input.maxPixels ?? initialRenditionLimits.maxPixels,
+    maxOutputBytes: input.maxOutputBytes ?? initialRenditionLimits.maxOutputBytes,
+    timeoutMs: input.timeoutMs ?? initialRenditionLimits.timeoutMs,
+  };
 }
 /** One owner for operational normalization, shared by trusted configuration and
  * direct capability/adapter consumers. These ceilings do not qualify capacity. */

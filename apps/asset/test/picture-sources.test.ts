@@ -16,6 +16,7 @@ import { authorityFixture } from './fixtures/authority.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
+import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -75,8 +76,9 @@ it(
         },
       }).pipe(
         Layer.provide(
-          Layer.merge(
+          Layer.mergeAll(
             storage,
+            unusedRenditionProcessorLayer,
             sourcePostgresLayer({
               databaseUrl: postgres.getConnectionUri(),
               ...authority.delivery,
@@ -174,7 +176,7 @@ it(
     const services = sourcesLayer({
       revision: authority.identity,
       types: authority.assetTypes,
-    }).pipe(Layer.provide(Layer.merge(persistence, bytes)));
+    }).pipe(Layer.provide(Layer.mergeAll(persistence, bytes, unusedRenditionProcessorLayer)));
     const sourceRuntime = ManagedRuntime.make(Layer.merge(services, bytes));
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },

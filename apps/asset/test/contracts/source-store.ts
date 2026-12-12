@@ -109,4 +109,89 @@ export function sourceStoreContract(
       }
     }
   );
+
+  it(
+    'hydrates inspections only when includeInspections is set and never persists them back into state',
+    classification,
+    async () => {
+      const f = await open();
+      try {
+        await Effect.runPromise(
+          f.port.transact('asset_contract', null, (state) => {
+            if (!state) throw new Error('Missing Asset');
+            state.sources.push({
+              sourceId: 'src_contract_1',
+              layout: 'asset-layout-1',
+              facts: {
+                model: 'sdr-jpeg',
+                mimeType: 'image/jpeg',
+                width: 1920,
+                height: 1080,
+                byteLength: 100,
+                digest: '1'.repeat(64),
+                hasAlpha: false,
+                orientation: 1,
+              },
+            });
+            state.defaultSourceId = 'src_contract_1';
+            state.sourceSetRevision = '1';
+            state.deliveryRevision = '1';
+            return { state, result: undefined };
+          })
+        );
+        const without = await Effect.runPromise(
+          f.port.transact('asset_contract', null, (state) => ({
+            state: null,
+            result: state?.inspections,
+          }))
+        );
+        expect(without).toBeUndefined();
+
+        const hydrated = await Effect.runPromise(
+          f.port.transact(
+            'asset_contract',
+            null,
+            (state) => {
+              if (!state) throw new Error('Missing Asset');
+              const observed = state.inspections;
+              state.inspections = {
+                src_contract_1: {
+                  status: 'inspected',
+                  facts: {
+                    range: 'sdr',
+                    gamut: 'p3',
+                    depth: { kind: 'single', bits: 8 },
+                    alpha: 'opaque',
+                  },
+                },
+              };
+              return { state, result: observed };
+            },
+            { includeInspections: true }
+          )
+        );
+        expect(hydrated?.src_contract_1).toMatchObject({ status: 'pending', facts: null });
+
+        const afterPlain = await Effect.runPromise(
+          f.port.transact('asset_contract', null, (state) => ({
+            state: null,
+            result: state?.inspections,
+          }))
+        );
+        expect(afterPlain).toBeUndefined();
+
+        const afterHydrated = await Effect.runPromise(
+          f.port.transact(
+            'asset_contract',
+            null,
+            (state) => ({ state: null, result: state?.inspections }),
+            { includeInspections: true }
+          )
+        );
+        expect(afterHydrated?.src_contract_1).toMatchObject({ status: 'pending', facts: null });
+      } finally {
+        await f.close();
+      }
+    }
+  );
 }

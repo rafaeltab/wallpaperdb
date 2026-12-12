@@ -56,7 +56,7 @@ export interface AnimationFrame {
 }
 
 /** An animated WebP of independently encoded, lossless frames, each a full or partial canvas
- * update composed by the decoder, optionally tagged with an ICC profile. */
+ * update composed by the decoder. */
 export async function animatedWebp(
   width: number,
   height: number,

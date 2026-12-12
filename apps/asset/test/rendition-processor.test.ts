@@ -2279,15 +2279,16 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
         .toBuffer();
       const icc = (await sharp(p3).metadata()).icc;
       if (!icc) throw new Error('Missing Display-P3 profile');
-      // Display-P3 samples of sRGB red, then green, then red again.
-      const p3Red = { r: 234, g: 51, b: 35, alpha: 1 };
+      // Display-P3 samples of red outside sRGB, then of sRGB green and sRGB red.
+      const wideRed = { r: 255, g: 0, b: 0, alpha: 1 };
       const p3Green = { r: 117, g: 251, b: 76, alpha: 1 };
+      const p3Red = { r: 234, g: 51, b: 35, alpha: 1 };
       const source = await animatedWebp(
         64,
         48,
         0,
         [
-          { fill: p3Red, delayMs: 100 },
+          { fill: wideRed, delayMs: 100 },
           { fill: p3Green, delayMs: 100 },
           { fill: p3Red, delayMs: 100 },
         ],
@@ -2303,25 +2304,33 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
         })
       );
       expect(kept.facts).toMatchObject({ gamut: 'p3', animation: p3Timing });
-      expect((await sharp(kept.bytes).metadata()).icc).toBeDefined();
+      expect((await sharp(kept.bytes).metadata()).icc?.equals(icc)).toBe(true);
       const keptPixel = await frames(kept.bytes);
-      expectNear(keptPixel(0, 16, 12), [234, 51, 35, 255], 4);
+      expectNear(keptPixel(0, 16, 12), [255, 0, 0, 255], 4);
       expectNear(keptPixel(1, 16, 12), [117, 251, 76, 255], 4);
       expectNear(keptPixel(2, 16, 12), [234, 51, 35, 255], 4);
 
+      // Converted output pads every frame with the requested sRGB color.
       const converted = await processed(
         runtime,
-        await animatedJob('p3-gif-animation', source, 64, 48, {
+        await animatedJob('p3-gif-animation', source, 48, 48, {
           ...conversion('gif'),
           gamut: 'srgb',
           gamutOperation: 'convert',
           alpha: 'opaque',
+          framing: 'contain',
+          contentWidth: 48,
+          contentHeight: 36,
+          padding: '#336699',
         })
       );
       expect(converted.facts).toMatchObject({ gamut: 'srgb', animation: p3Timing });
       const convertedPixel = await frames(converted.bytes);
-      expectNear(convertedPixel(0, 16, 12), [255, 0, 0, 255], 8);
-      expectNear(convertedPixel(1, 16, 12), [0, 255, 0, 255], 8);
+      expectNear(convertedPixel(0, 24, 24), [255, 0, 0, 255], 8);
+      expectNear(convertedPixel(1, 24, 24), [0, 255, 0, 255], 8);
+      expectNear(convertedPixel(2, 24, 24), [255, 0, 0, 255], 8);
+      for (const frame of [0, 1, 2])
+        expectNear(convertedPixel(frame, 24, 2), [51, 102, 153, 255], 8);
     } finally {
       await runtime.dispose();
     }

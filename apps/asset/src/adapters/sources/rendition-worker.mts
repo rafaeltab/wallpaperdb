@@ -337,19 +337,22 @@ function shapeFrame(frame: Buffer, sourceMeta: Metadata, padding: Padding | unde
   return shaped.image.webp({ lossless: true, effort: 0 }).toBuffer();
 }
 
+/** Frames keep the Source samples and profile when the output keeps the gamut. Converted frames
+ * move into the sRGB working space that converted padding and composite colors use, as stills
+ * do, before the output transform. */
+const stageProfile = (image: sharp.Sharp) => (convertGamut ? image : image.keepIccProfile());
+
 /** Decodes every fully composed Source frame once into an uncompressed staged file that libvips
- * writes and reads without holding the whole animation in memory. Samples stay in the Source
- * profile, which the staged animation carries to the output encoder. */
+ * writes and reads without holding the whole animation in memory. */
 async function decodeFrames() {
   const total = input.sourcePixels * input.sourceFrames;
   const timing = await sharp(input.inputPath, animationOptions(total)).metadata();
   const delays = timing.delay ?? [];
   if (timing.loop === undefined || delays.length !== input.sourceFrames)
     throw new Error('Source timing missing');
-  await sharp(input.inputPath, animationOptions(total))
-    .ensureAlpha()
-    .keepIccProfile()
-    .toFile(input.framesPath);
+  await stageProfile(sharp(input.inputPath, animationOptions(total)).ensureAlpha()).toFile(
+    input.framesPath
+  );
   return { loop: timing.loop, delays };
 }
 
@@ -358,9 +361,9 @@ async function readFrame(index: number, width: number, height: number) {
     failOn: 'warning',
     limitInputPixels: input.sourcePixels * input.sourceFrames,
   } as const;
-  const { data, info } = await sharp(input.framesPath, options)
-    .extract({ left: 0, top: index * height, width, height })
-    .keepIccProfile()
+  const { data, info } = await stageProfile(
+    sharp(input.framesPath, options).extract({ left: 0, top: index * height, width, height })
+  )
     .raw()
     .toBuffer({ resolveWithObject: true });
   if (info.channels !== 4) throw new Error('Unexpected frame channels');
@@ -377,7 +380,7 @@ async function stageAnimation(sourceMeta: Metadata): Promise<Content> {
     width: input.width,
     height: input.height,
     loop,
-    ...(sourceMeta.icc ? { icc: sourceMeta.icc } : {}),
+    ...(sourceMeta.icc && !convertGamut ? { icc: sourceMeta.icc } : {}),
   });
   try {
     for (const [index, delay] of delays.entries()) {

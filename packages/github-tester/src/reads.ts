@@ -31,6 +31,18 @@ const connections = {
   ],
 } as const;
 
+export function withProjectFields(issue: Issue, projectFields: readonly string[] = []): Issue {
+  return {
+    ...issue,
+    projectItems: issue.projectItems.map((item) => ({
+      ...item,
+      fieldValues: Object.fromEntries(
+        projectFields.map((name) => [name, item.fieldValues[name] ?? null])
+      ),
+    })),
+  };
+}
+
 export const missingIssueMessage = (number: number) =>
   `Could not resolve to an Issue with the number of ${number}.`;
 

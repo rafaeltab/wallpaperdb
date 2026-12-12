@@ -1,7 +1,12 @@
 import { basename } from 'node:path';
 import { createGitHub, type GitHub, type GitHubFailure } from '@wallpaperdb/github-sdk';
 import type { Capture, CapturedOperation } from './contract.js';
-import { type CapturedCall, capturedCalls, capturedFailures } from './operations.js';
+import {
+  type CapturedCall,
+  capturedCalls,
+  capturedFailures,
+  capturedProject,
+} from './operations.js';
 import { type RecordingRelay, startRecordingRelay } from './relay.js';
 import { redacted, scrubExchange, secretsIn } from './scrub.js';
 import { storedCapturesDirectory, writeCaptures } from './store.js';
@@ -27,6 +32,14 @@ async function requirePrivate(github: GitHub, repository: string): Promise<void>
     throw new Error(
       `${repository} is ${read.value.visibility}. Captures are taken only from a private repository.`
     );
+  }
+}
+
+async function requirePrivateProject(github: GitHub, project: string): Promise<void> {
+  const read = await github.readProject();
+  if (!read.ok) throw new Error(`${project} could not be read: ${describe(read.failure)}`);
+  if (read.value.public) {
+    throw new Error(`${project} is public. Captures are taken only from a private Project.`);
   }
 }
 
@@ -61,15 +74,17 @@ function refuseSecrets(captures: readonly Capture[], token: string): void {
 }
 
 /**
- * Makes every SDK operation against a private repository and stores what was sent and answered,
- * with secrets removed. Nothing is stored unless every operation is answered as its capture
+ * Makes every SDK operation against a private repository and the private capture Project of its
+ * owner, and stores what was sent and answered, with secrets removed. Nothing is stored unless every operation is answered as its capture
  * expects. Resolves to the files.
  */
 export async function captureGitHub(options: CaptureOptions): Promise<readonly string[]> {
   const { baseUrl, token, owner, repository, directory } = options;
-  // No captured operation reads a Project yet, so the Project the SDK requires is a placeholder.
-  const target = { token, owner, repository, project: { owner, number: 1 } };
-  await requirePrivate(createGitHub({ ...target, baseUrl }), `${owner}/${repository}`);
+  const project = { owner, number: capturedProject.number };
+  const target = { token, owner, repository, project };
+  const direct = createGitHub({ ...target, baseUrl });
+  await requirePrivate(direct, `${owner}/${repository}`);
+  await requirePrivateProject(direct, `Project ${project.number} of ${owner}`);
   const relay = await startRecordingRelay(baseUrl);
   try {
     const github = createGitHub({ ...target, baseUrl: relay.baseUrl });

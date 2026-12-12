@@ -1,0 +1,683 @@
+{
+  "operation": "listProjectItems",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ListProjectItems($owner: String!, $number: Int!, $first: Int!, $after: String, $query: String, $archivedStates: [ProjectV2ItemArchivedState!]) {\n  repositoryOwner(login: $owner) {\n    ... on ProjectV2Owner {\n      projectV2(number: $number) {\n        id\n        items(first: $first, after: $after, query: $query, archivedStates: $archivedStates) {\n          totalCount\n          nodes {\n            ...ProjectItemFields\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment ProjectItemFields on ProjectV2Item {\n  content {\n    __typename\n    ... on DraftIssue {\n      body\n      bodyHTML\n      bodyText\n      createdAt\n      creator {\n        ...ActorFields\n      }\n      id\n      title\n      updatedAt\n    }\n    ... on Issue {\n      id\n      issueState: state\n      number\n      repository {\n        id\n        nameWithOwner\n      }\n      title\n      updatedAt\n      url\n    }\n    ... on PullRequest {\n      id\n      number\n      pullRequestState: state\n      repository {\n        id\n        nameWithOwner\n      }\n      title\n      updatedAt\n      url\n    }\n  }\n  createdAt\n  creator {\n    ...ActorFields\n  }\n  fieldValues(first: 100) {\n    nodes {\n      ...ProjectItemFieldValueFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  fullDatabaseId\n  id\n  isArchived\n  type\n  updatedAt\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldValueCommon {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n  }\n  ... on ProjectV2ItemFieldDateValue {\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    text\n  }\n  ... on ProjectV2ItemFieldLabelValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldMilestoneValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldPullRequestValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldRepositoryValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldReviewerValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldUserValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "number": 2,
+            "first": 2,
+            "after": null,
+            "query": "updated:>=2026-01-01",
+            "archivedStates": ["ARCHIVED", "NOT_ARCHIVED"]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3950",
+          "x-ratelimit-reset": "1797059675",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1050"
+        },
+        "body": {
+          "data": {
+            "repositoryOwner": {
+              "projectV2": {
+                "id": "PVT_kwHOEUufmM4BvifK",
+                "items": {
+                  "totalCount": 5,
+                  "nodes": [
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "id": "I_kwDOWPN16c8AAAABneYM_Q",
+                        "issueState": "OPEN",
+                        "number": 1,
+                        "repository": {
+                          "id": "R_kgDOWPN16Q",
+                          "nameWithOwner": "zero-two-rafaeltab/wallpaperdb-github-sdk-captures"
+                        },
+                        "title": "Capture: parent issue",
+                        "updatedAt": "2026-12-11T12:03:32Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/1"
+                      },
+                      "createdAt": "2026-12-12T02:52:34Z",
+                      "creator": {
+                        "__typename": "User",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                        "login": "zero-two-rafaeltab",
+                        "resourcePath": "/zero-two-rafaeltab",
+                        "url": "https://github.com/zero-two-rafaeltab",
+                        "id": "U_kgDOEUufmA"
+                      },
+                      "fieldValues": {
+                        "nodes": [
+                          {
+                            "__typename": "ProjectV2ItemFieldRepositoryValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "REPOSITORY",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeM",
+                              "name": "Repository"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldTextValue",
+                            "createdAt": "2026-12-12T02:52:34Z",
+                            "databaseId": 1054855361,
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "TITLE",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd0",
+                              "name": "Title"
+                            },
+                            "id": "PVTFTV_lQHOEUufmM4BvifKzhQwMyDOPt_QwQ",
+                            "updatedAt": "2026-12-12T02:52:34Z",
+                            "text": "Capture: parent issue"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:38Z",
+                            "databaseId": 1054855488,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                              "name": "Status"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwMyDOPt_RQA",
+                            "updatedAt": "2026-12-12T02:52:38Z",
+                            "color": "GREEN",
+                            "description": "This item hasn't been started",
+                            "descriptionHTML": "This item hasn't been started",
+                            "name": "Todo",
+                            "nameHTML": "Todo",
+                            "optionId": "f75ad846"
+                          }
+                        ],
+                        "pageInfo": {
+                          "hasNextPage": false
+                        }
+                      },
+                      "fullDatabaseId": "338703136",
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwMyA",
+                      "isArchived": false,
+                      "type": "ISSUE",
+                      "updatedAt": "2026-12-12T02:52:38Z"
+                    },
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "id": "I_kwDOWPN16c8AAAABneYN_Q",
+                        "issueState": "CLOSED",
+                        "number": 2,
+                        "repository": {
+                          "id": "R_kgDOWPN16Q",
+                          "nameWithOwner": "zero-two-rafaeltab/wallpaperdb-github-sdk-captures"
+                        },
+                        "title": "Capture: closed blocker",
+                        "updatedAt": "2026-12-11T12:03:37Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/2"
+                      },
+                      "createdAt": "2026-12-12T02:52:36Z",
+                      "creator": {
+                        "__typename": "User",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                        "login": "zero-two-rafaeltab",
+                        "resourcePath": "/zero-two-rafaeltab",
+                        "url": "https://github.com/zero-two-rafaeltab",
+                        "id": "U_kgDOEUufmA"
+                      },
+                      "fieldValues": {
+                        "nodes": [
+                          {
+                            "__typename": "ProjectV2ItemFieldRepositoryValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "REPOSITORY",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeM",
+                              "name": "Repository"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldTextValue",
+                            "createdAt": "2026-12-12T02:52:36Z",
+                            "databaseId": 1054855420,
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "TITLE",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd0",
+                              "name": "Title"
+                            },
+                            "id": "PVTFTV_lQHOEUufmM4BvifKzhQwMzfOPt_Q_A",
+                            "updatedAt": "2026-12-12T02:52:36Z",
+                            "text": "Capture: closed blocker"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:38Z",
+                            "databaseId": 1054855499,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                              "name": "Status"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwMzfOPt_RSw",
+                            "updatedAt": "2026-12-12T02:52:38Z",
+                            "color": "PURPLE",
+                            "description": "This has been completed",
+                            "descriptionHTML": "This has been completed",
+                            "name": "Done",
+                            "nameHTML": "Done",
+                            "optionId": "98236657"
+                          }
+                        ],
+                        "pageInfo": {
+                          "hasNextPage": false
+                        }
+                      },
+                      "fullDatabaseId": "338703159",
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwMzc",
+                      "isArchived": true,
+                      "type": "ISSUE",
+                      "updatedAt": "2026-12-12T02:52:54Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "Y3Vyc29yOnYyOpKqMDAwMDAwMDAuNc4UMDM3"
+                  }
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ListProjectItems($owner: String!, $number: Int!, $first: Int!, $after: String, $query: String, $archivedStates: [ProjectV2ItemArchivedState!]) {\n  repositoryOwner(login: $owner) {\n    ... on ProjectV2Owner {\n      projectV2(number: $number) {\n        id\n        items(first: $first, after: $after, query: $query, archivedStates: $archivedStates) {\n          totalCount\n          nodes {\n            ...ProjectItemFields\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment ProjectItemFields on ProjectV2Item {\n  content {\n    __typename\n    ... on DraftIssue {\n      body\n      bodyHTML\n      bodyText\n      createdAt\n      creator {\n        ...ActorFields\n      }\n      id\n      title\n      updatedAt\n    }\n    ... on Issue {\n      id\n      issueState: state\n      number\n      repository {\n        id\n        nameWithOwner\n      }\n      title\n      updatedAt\n      url\n    }\n    ... on PullRequest {\n      id\n      number\n      pullRequestState: state\n      repository {\n        id\n        nameWithOwner\n      }\n      title\n      updatedAt\n      url\n    }\n  }\n  createdAt\n  creator {\n    ...ActorFields\n  }\n  fieldValues(first: 100) {\n    nodes {\n      ...ProjectItemFieldValueFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  fullDatabaseId\n  id\n  isArchived\n  type\n  updatedAt\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldValueCommon {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n  }\n  ... on ProjectV2ItemFieldDateValue {\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    text\n  }\n  ... on ProjectV2ItemFieldLabelValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldMilestoneValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldPullRequestValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldRepositoryValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldReviewerValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldUserValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "number": 2,
+            "first": 2,
+            "after": "Y3Vyc29yOnYyOpKqMDAwMDAwMDAuNc4UMDM3",
+            "query": "updated:>=2026-01-01",
+            "archivedStates": ["ARCHIVED", "NOT_ARCHIVED"]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3948",
+          "x-ratelimit-reset": "1797059675",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1052"
+        },
+        "body": {
+          "data": {
+            "repositoryOwner": {
+              "projectV2": {
+                "id": "PVT_kwHOEUufmM4BvifK",
+                "items": {
+                  "totalCount": 5,
+                  "nodes": [
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "id": "I_kwDOWPN16c8AAAABneYPZg",
+                        "issueState": "OPEN",
+                        "number": 3,
+                        "repository": {
+                          "id": "R_kgDOWPN16Q",
+                          "nameWithOwner": "zero-two-rafaeltab/wallpaperdb-github-sdk-captures"
+                        },
+                        "title": "Capture: open blocker",
+                        "updatedAt": "2026-12-11T12:07:46Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/3"
+                      },
+                      "createdAt": "2026-12-12T02:52:37Z",
+                      "creator": {
+                        "__typename": "User",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                        "login": "zero-two-rafaeltab",
+                        "resourcePath": "/zero-two-rafaeltab",
+                        "url": "https://github.com/zero-two-rafaeltab",
+                        "id": "U_kgDOEUufmA"
+                      },
+                      "fieldValues": {
+                        "nodes": [
+                          {
+                            "__typename": "ProjectV2ItemFieldUserValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "ASSIGNEES",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd4",
+                              "name": "Assignees"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldRepositoryValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "REPOSITORY",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeM",
+                              "name": "Repository"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldLabelValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "LABELS",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeA",
+                              "name": "Labels"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldTextValue",
+                            "createdAt": "2026-12-12T02:52:37Z",
+                            "databaseId": 1054855467,
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "TITLE",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd0",
+                              "name": "Title"
+                            },
+                            "id": "PVTFTV_lQHOEUufmM4BvifKzhQwM0HOPt_RKw",
+                            "updatedAt": "2026-12-12T02:52:37Z",
+                            "text": "Capture: open blocker"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:40Z",
+                            "databaseId": 1054855549,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                              "name": "Status"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM0HOPt_RfQ",
+                            "updatedAt": "2026-12-12T02:52:40Z",
+                            "color": "GREEN",
+                            "description": "This item hasn't been started",
+                            "descriptionHTML": "This item hasn't been started",
+                            "name": "Todo",
+                            "nameHTML": "Todo",
+                            "optionId": "f75ad846"
+                          }
+                        ],
+                        "pageInfo": {
+                          "hasNextPage": false
+                        }
+                      },
+                      "fullDatabaseId": "338703169",
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM0E",
+                      "isArchived": false,
+                      "type": "ISSUE",
+                      "updatedAt": "2026-12-12T02:52:40Z"
+                    },
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "id": "I_kwDOWPN16c8AAAABneYRQA",
+                        "issueState": "OPEN",
+                        "number": 4,
+                        "repository": {
+                          "id": "R_kgDOWPN16Q",
+                          "nameWithOwner": "zero-two-rafaeltab/wallpaperdb-github-sdk-captures"
+                        },
+                        "title": "Capture: issue with labels, an assignee, a parent and blockers",
+                        "updatedAt": "2026-12-11T16:49:12Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4"
+                      },
+                      "createdAt": "2026-12-12T02:52:37Z",
+                      "creator": {
+                        "__typename": "Bot",
+                        "avatarUrl": "https://avatars.githubusercontent.com/in/235829?v=4",
+                        "login": "github-project-automation",
+                        "resourcePath": "/apps/github-project-automation",
+                        "url": "https://github.com/apps/github-project-automation",
+                        "id": "BOT_kgDOBr0Lng"
+                      },
+                      "fieldValues": {
+                        "nodes": [
+                          {
+                            "__typename": "ProjectV2ItemFieldUserValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "ASSIGNEES",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd4",
+                              "name": "Assignees"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldRepositoryValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "REPOSITORY",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeM",
+                              "name": "Repository"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldLabelValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "LABELS",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeA",
+                              "name": "Labels"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldPullRequestValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "LINKED_PULL_REQUESTS",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeE",
+                              "name": "Linked pull requests"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldTextValue",
+                            "createdAt": "2026-12-12T02:52:38Z",
+                            "databaseId": 1054855486,
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "TITLE",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd0",
+                              "name": "Title"
+                            },
+                            "id": "PVTFTV_lQHOEUufmM4BvifKzhQwM0XOPt_RPg",
+                            "updatedAt": "2026-12-12T02:52:38Z",
+                            "text": "Capture: issue with labels, an assignee, a parent and blockers"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:39Z",
+                            "databaseId": 1054855525,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                              "name": "Status"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM0XOPt_RZQ",
+                            "updatedAt": "2026-12-12T02:52:39Z",
+                            "color": "YELLOW",
+                            "description": "This is actively being worked on",
+                            "descriptionHTML": "This is actively being worked on",
+                            "name": "In Progress",
+                            "nameHTML": "In Progress",
+                            "optionId": "47fc9ee4"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:49Z",
+                            "databaseId": 1054855861,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXfk",
+                              "name": "Priority"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM0XOPt_StQ",
+                            "updatedAt": "2026-12-12T02:52:49Z",
+                            "color": "GRAY",
+                            "description": "",
+                            "descriptionHTML": "",
+                            "name": "P1",
+                            "nameHTML": "P1",
+                            "optionId": "da883c68"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:50Z",
+                            "databaseId": 1054855886,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXfo",
+                              "name": "Size"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM0XOPt_Szg",
+                            "updatedAt": "2026-12-12T02:52:50Z",
+                            "color": "GRAY",
+                            "description": "",
+                            "descriptionHTML": "",
+                            "name": "M",
+                            "nameHTML": "M",
+                            "optionId": "12fd0873"
+                          }
+                        ],
+                        "pageInfo": {
+                          "hasNextPage": false
+                        }
+                      },
+                      "fullDatabaseId": "338703173",
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM0U",
+                      "isArchived": false,
+                      "type": "ISSUE",
+                      "updatedAt": "2026-12-12T02:52:50Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "Y3Vyc29yOnYyOpKrMDAwMDAwMDAuMjXOFDAzRQ=="
+                  }
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ListProjectItems($owner: String!, $number: Int!, $first: Int!, $after: String, $query: String, $archivedStates: [ProjectV2ItemArchivedState!]) {\n  repositoryOwner(login: $owner) {\n    ... on ProjectV2Owner {\n      projectV2(number: $number) {\n        id\n        items(first: $first, after: $after, query: $query, archivedStates: $archivedStates) {\n          totalCount\n          nodes {\n            ...ProjectItemFields\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment ProjectItemFields on ProjectV2Item {\n  content {\n    __typename\n    ... on DraftIssue {\n      body\n      bodyHTML\n      bodyText\n      createdAt\n      creator {\n        ...ActorFields\n      }\n      id\n      title\n      updatedAt\n    }\n    ... on Issue {\n      id\n      issueState: state\n      number\n      repository {\n        id\n        nameWithOwner\n      }\n      title\n      updatedAt\n      url\n    }\n    ... on PullRequest {\n      id\n      number\n      pullRequestState: state\n      repository {\n        id\n        nameWithOwner\n      }\n      title\n      updatedAt\n      url\n    }\n  }\n  createdAt\n  creator {\n    ...ActorFields\n  }\n  fieldValues(first: 100) {\n    nodes {\n      ...ProjectItemFieldValueFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  fullDatabaseId\n  id\n  isArchived\n  type\n  updatedAt\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldValueCommon {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n  }\n  ... on ProjectV2ItemFieldDateValue {\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    text\n  }\n  ... on ProjectV2ItemFieldLabelValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldMilestoneValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldPullRequestValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldRepositoryValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldReviewerValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldUserValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "number": 2,
+            "first": 2,
+            "after": "Y3Vyc29yOnYyOpKrMDAwMDAwMDAuMjXOFDAzRQ==",
+            "query": "updated:>=2026-01-01",
+            "archivedStates": ["ARCHIVED", "NOT_ARCHIVED"]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3947",
+          "x-ratelimit-reset": "1797059675",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1053"
+        },
+        "body": {
+          "data": {
+            "repositoryOwner": {
+              "projectV2": {
+                "id": "PVT_kwHOEUufmM4BvifK",
+                "items": {
+                  "totalCount": 5,
+                  "nodes": [
+                    {
+                      "content": {
+                        "__typename": "PullRequest",
+                        "id": "PR_kwDOWPN16c8AAAABWHcf0A",
+                        "number": 6,
+                        "pullRequestState": "OPEN",
+                        "repository": {
+                          "id": "R_kgDOWPN16Q",
+                          "nameWithOwner": "zero-two-rafaeltab/wallpaperdb-github-sdk-captures"
+                        },
+                        "title": "Capture: open pull request that closes an issue",
+                        "updatedAt": "2026-12-11T16:49:25Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6"
+                      },
+                      "createdAt": "2026-12-12T02:52:40Z",
+                      "creator": {
+                        "__typename": "User",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/290168728?u=b080929596b7ef680e360e2577a99118e1783681&v=4",
+                        "login": "zero-two-rafaeltab",
+                        "resourcePath": "/zero-two-rafaeltab",
+                        "url": "https://github.com/zero-two-rafaeltab",
+                        "id": "U_kgDOEUufmA"
+                      },
+                      "fieldValues": {
+                        "nodes": [
+                          {
+                            "__typename": "ProjectV2ItemFieldRepositoryValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "REPOSITORY",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeM",
+                              "name": "Repository"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldLabelValue",
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "LABELS",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXeA",
+                              "name": "Labels"
+                            }
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldTextValue",
+                            "createdAt": "2026-12-12T02:52:40Z",
+                            "databaseId": 1054855568,
+                            "field": {
+                              "__typename": "ProjectV2Field",
+                              "dataType": "TITLE",
+                              "id": "PVTF_lAHOEUufmM4BvifKzhtiXd0",
+                              "name": "Title"
+                            },
+                            "id": "PVTFTV_lQHOEUufmM4BvifKzhQwM1jOPt_RkA",
+                            "updatedAt": "2026-12-12T02:52:40Z",
+                            "text": "Capture: open pull request that closes an issue"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:42Z",
+                            "databaseId": 1054855638,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                              "name": "Status"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM1jOPt_R1g",
+                            "updatedAt": "2026-12-12T02:52:51Z",
+                            "color": "YELLOW",
+                            "description": "This is actively being worked on",
+                            "descriptionHTML": "This is actively being worked on",
+                            "name": "In Progress",
+                            "nameHTML": "In Progress",
+                            "optionId": "47fc9ee4"
+                          },
+                          {
+                            "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                            "createdAt": "2026-12-12T02:52:52Z",
+                            "databaseId": 1054855927,
+                            "field": {
+                              "__typename": "ProjectV2SingleSelectField",
+                              "dataType": "SINGLE_SELECT",
+                              "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXfo",
+                              "name": "Size"
+                            },
+                            "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM1jOPt_S9w",
+                            "updatedAt": "2026-12-12T02:52:52Z",
+                            "color": "GRAY",
+                            "description": "",
+                            "descriptionHTML": "",
+                            "name": "S",
+                            "nameHTML": "S",
+                            "optionId": "44589cbc"
+                          }
+                        ],
+                        "pageInfo": {
+                          "hasNextPage": false
+                        }
+                      },
+                      "fullDatabaseId": "338703192",
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM1g",
+                      "isArchived": false,
+                      "type": "PULL_REQUEST",
+                      "updatedAt": "2026-12-12T02:52:52Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": "Y3Vyc29yOnYyOpKqMDAwMDAwMDAuMs4UMDNY"
+                  }
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

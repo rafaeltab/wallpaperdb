@@ -7,12 +7,19 @@ import type {
   ResourceQuota,
   ResponseFacts,
 } from '@wallpaperdb/github-sdk';
-import type { Admission, GitHubSimulation, ProtocolDriver, QuotaSnapshot } from './contract.js';
+import type {
+  Admission,
+  GitHubSimulation,
+  OperationName,
+  ProtocolDriver,
+  QuotaSnapshot,
+} from './contract.js';
 import type { Answer, Reading } from './sdk-answers.js';
 import { batchedReads } from './sdk-batched-reads.js';
 import { checkOperations } from './sdk-checks.js';
 import { commitOperations } from './sdk-commits.js';
 import { issueOperations } from './sdk-issues.js';
+import { projectOperations } from './sdk-projects.js';
 import { pullRequestOperations } from './sdk-pull-requests.js';
 import { workflowOperations } from './sdk-workflows.js';
 
@@ -96,6 +103,24 @@ function answered<Value>(
     : { ok: true, value: reading.value, ...facts };
 }
 
+/** Where the SDK's document for each list read page by page selects the list. */
+const listPaths: Partial<Record<OperationName, string>> = {
+  listIssues: 'repository.issues',
+  listPullRequests: 'repository.pullRequests',
+  listProjectItems: 'repositoryOwner.projectV2.items',
+};
+
+/**
+ * What the SDK reports for a page GitHub answers as one with a further page but without a cursor
+ * to it. The SDK reads the entries of a page before it reads where the page ends, so whatever it
+ * already could not report of them is what it reports.
+ */
+function claimingMore<Value>(operation: OperationName, reading: Reading<Value>): Reading<Value> {
+  if ('failure' in reading) return reading;
+  const message = `${listPaths[operation]}: GitHub announced a further page without its cursor`;
+  return { failure: { kind: 'incomplete-read', message } };
+}
+
 /** Implements the SDK's interface directly from the model, without any transport. */
 export function sdkDriver(): ProtocolDriver {
   return {
@@ -131,8 +156,10 @@ export function sdkDriver(): ProtocolDriver {
               facts ? responseFacts(facts, retryAfterSeconds) : noResponseFacts
             );
           }
-          case 'answered':
-            return answered(read(), outcome.graphqlErrors, responseFacts(outcome.admission));
+          case 'answered': {
+            const reading = outcome.claimsMoreResults ? claimingMore(operation, read()) : read();
+            return answered(reading, outcome.graphqlErrors, responseFacts(outcome.admission));
+          }
         }
       };
 
@@ -147,6 +174,7 @@ export function sdkDriver(): ProtocolDriver {
         ...commitOperations(simulation, answer),
         ...checkOperations(simulation, answer),
         ...workflowOperations(simulation, answer),
+        ...projectOperations(simulation, answer),
       };
       return { github, http: null, close: async () => closing.abort() };
     },

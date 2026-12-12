@@ -8,8 +8,20 @@ import {
   parse,
   validate,
 } from 'graphql';
-import type { BranchRef, GraphqlErrorDetail, Issue, PullRequest } from '@wallpaperdb/github-sdk';
-import type { Admission, GitHubSimulation, OperationName } from './contract.js';
+import type {
+  BranchRef,
+  GraphqlErrorDetail,
+  Issue,
+  ListedProjectItem,
+  PullRequest,
+} from '@wallpaperdb/github-sdk';
+import type {
+  Admission,
+  GitHubSimulation,
+  OperationName,
+  ProjectItemFilter,
+  RequestOutcome,
+} from './contract.js';
 import { schema } from './graphql-schema.js';
 import {
   matchingPullRequests,
@@ -31,13 +43,11 @@ export interface SupportedQuery {
 export interface GraphqlApi {
   /** Throws for a request the tester does not support. */
   read(text: string): SupportedQuery;
-  /** `scripted` errors are reported beside the data, after any the query itself caused. */
-  execute(
-    query: SupportedQuery,
-    admission: Admission,
-    scripted: readonly GraphqlErrorDetail[]
-  ): unknown;
+  /** Scripted errors are reported beside the data, after any the query itself caused. */
+  execute(query: SupportedQuery, answered: Answered): unknown;
 }
+
+type Answered = Extract<RequestOutcome, { kind: 'answered' }>;
 
 interface GraphqlRequest {
   readonly query: string;
@@ -56,6 +66,8 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadIssuesAndPullRequests', 'readIssuesAndPullRequests'],
   ['ReadBranchRef', 'readBranchRef'],
   ['ReadCheckRequirements', 'readCheckRequirements'],
+  ['ReadProject', 'readProject'],
+  ['ListProjectItems', 'listProjectItems'],
 ]);
 
 function readRequest(text: string): GraphqlRequest | null {
@@ -138,9 +150,25 @@ function connection<Node>(entries: readonly Node[], first: number, start = 0) {
 
 type Page = { readonly first: number };
 
+function listPage<Listed extends ReturnType<typeof connection>>(
+  page: Listed,
+  { claimsMoreResults }: Answered
+): Listed {
+  return claimsMoreResults ? { ...page, pageInfo: { hasNextPage: true, endCursor: null } } : page;
+}
+
 interface IssuePage extends Page {
   readonly after: string | null;
   readonly states: readonly Issue['state'][] | null;
+}
+
+type IssueProjectItem = Issue['projectItems'][number];
+
+function issueProjectItemNode(item: IssueProjectItem) {
+  return {
+    ...item,
+    fieldValueByName: ({ name }: { name: string }) => item.fieldValues[name] ?? null,
+  };
 }
 
 /** An issue with each of its lists served as a connection. */
@@ -152,7 +180,8 @@ function issueNode(issue: Issue) {
     closedByPullRequestsReferences: ({ first }: Page) =>
       connection(issue.closedByPullRequestsReferences, first),
     labels: ({ first }: Page) => connection(issue.labels, first),
-    projectItems: ({ first }: Page) => connection(issue.projectItems, first),
+    projectItems: ({ first }: Page) =>
+      connection(issue.projectItems.map(issueProjectItemNode), first),
     timelineItems: ({ first }: Page) => connection(issue.timelineItems, first),
   };
 }
@@ -181,6 +210,15 @@ function pullRequestNode(pullRequest: PullRequest) {
   };
 }
 
+interface ItemPage extends Partial<ProjectItemFilter> {
+  readonly first?: number | null;
+  readonly after?: string | null;
+}
+
+function projectItemNode(item: ListedProjectItem) {
+  return { ...item, fieldValues: ({ first }: Page) => connection(item.fieldValues, first) };
+}
+
 /** A branch ref with the parents of its commit served as a connection. */
 function refNode(ref: BranchRef) {
   const { target } = ref;
@@ -197,7 +235,7 @@ function refNode(ref: BranchRef) {
 const branchPrefix = 'refs/heads/';
 
 export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
-  const { owner, repository } = simulation.target;
+  const { owner, repository, project } = simulation.target;
   const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
   function issue({ number }: { number: number }) {
@@ -212,9 +250,9 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     return start;
   }
 
-  function issues({ first, after, states }: IssuePage) {
+  function issues({ first, after, states }: IssuePage, answered: Answered) {
     const listed = simulation.issues().filter(({ state }) => states?.includes(state) ?? true);
-    const page = connection(listed, first, startOf(after, 'issue'));
+    const page = listPage(connection(listed, first, startOf(after, 'issue')), answered);
     return { ...page, nodes: page.nodes.map(issueNode) };
   }
 
@@ -224,13 +262,16 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     throw notFound(missingPullRequestMessage(number));
   }
 
-  function pullRequests({ first, after, states, headRefName, baseRefName }: PullRequestPage) {
+  function pullRequests(
+    { first, after, states, headRefName, baseRefName }: PullRequestPage,
+    answered: Answered
+  ) {
     const listed = matchingPullRequests(simulation.pullRequests(), {
       states,
       head: headRefName,
       base: baseRefName,
     });
-    const page = connection(listed, first, startOf(after, 'pull request'));
+    const page = listPage(connection(listed, first, startOf(after, 'pull request')), answered);
     return { ...page, nodes: page.nodes.map(pullRequestNode) };
   }
 
@@ -255,9 +296,40 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     };
   }
 
+  /** The SDK asks for the Project's item count without a page, and for its items with one. */
+  function projectItems(
+    { first, after = null, query = null, archivedStates = null }: ItemPage,
+    answered: Answered
+  ) {
+    const listed = simulation.projectItems({ query, archivedStates });
+    if (first == null) return connection(listed, 0);
+    const page = listPage(connection(listed, first, startOf(after, 'Project item')), answered);
+    return { ...page, nodes: page.nodes.map(projectItemNode) };
+  }
+
+  function missingProject({ number }: { number: number }): never {
+    throw notFound(`Could not resolve to a ProjectV2 with the number ${number}.`);
+  }
+
+  function projectV2({ number }: { number: number }) {
+    if (number !== project.number) return missingProject({ number });
+    const read = simulation.project();
+    return {
+      ...read,
+      fields: ({ first }: Page) => connection(read.fields, first),
+      items: projectItems,
+    };
+  }
+
+  function repositoryOwner({ login }: { login: string }) {
+    if (same(login, project.owner)) return { __typename: 'User', projectV2 };
+    return same(login, owner) ? { __typename: 'User', projectV2: missingProject } : null;
+  }
+
   function resolvers(admission: Admission) {
     return {
       node,
+      repositoryOwner,
       repository(target: { owner: string; name: string }) {
         if (same(target.owner, owner) && same(target.name, repository)) {
           return { ...simulation.repository(), issue, issues, pullRequest, pullRequests, ref };
@@ -288,14 +360,15 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
 
   return {
     read,
-    execute({ document, variables }, admission, scripted) {
+    execute({ document, variables }, answered) {
       const { data, errors = [] } = executeSync({
         schema,
         document,
-        rootValue: resolvers(admission),
+        rootValue: resolvers(answered.admission),
+        contextValue: answered,
         variableValues: variables,
       });
-      const reported = [...errors.map(formatError), ...scripted.map(scriptedError)];
+      const reported = [...errors.map(formatError), ...answered.graphqlErrors.map(scriptedError)];
       return reported.length > 0 ? { data, errors: reported } : { data };
     },
   };

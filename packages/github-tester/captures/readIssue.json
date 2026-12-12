@@ -13,7 +13,7 @@
           "x-github-api-version": "2022-11-28"
         },
         "body": {
-          "query": "query ReadIssue($owner: String!, $name: String!, $number: Int!, $projectField0: String!) {\n  repository(owner: $owner, name: $name) {\n    issue(number: $number) {\n      ...IssueFields\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment PullRequestReferenceFields on PullRequest {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment IssueFields on Issue {\n  activeLockReason\n  assignees(first: 100) {\n    nodes {\n      __typename\n      avatarUrl\n      id\n      login\n      name\n      resourcePath\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  blockedBy(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  body\n  bodyHTML\n  bodyResourcePath\n  bodyText\n  bodyUrl\n  closed\n  closedAt\n  closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {\n    nodes {\n      ...PullRequestReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  comments {\n    totalCount\n  }\n  createdAt\n  createdViaEmail\n  databaseId\n  fullDatabaseId\n  id\n  includesCreatedEdit\n  isPinned\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  number\n  parent {\n    ...IssueReferenceFields\n  }\n  projectItems(first: 100) {\n    nodes {\n      createdAt\n      fullDatabaseId\n      id\n      isArchived\n      project {\n        closed\n        id\n        number\n        owner {\n          __typename\n          id\n          ... on Organization {\n            login\n          }\n          ... on User {\n            login\n          }\n        }\n        title\n        url\n      }\n      type\n      updatedAt\n      projectField0: fieldValueByName(name: $projectField0) {\n        ...ProjectItemFieldValueFields\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  publishedAt\n  resourcePath\n  state\n  stateReason\n  timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {\n    nodes {\n      __typename\n      ... on CrossReferencedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        id\n        isCrossRepository\n        referencedAt\n        resourcePath\n        source {\n          __typename\n          ... on Issue {\n            id\n            issueState: state\n            number\n            title\n            url\n          }\n          ... on PullRequest {\n            id\n            number\n            pullRequestState: state\n            title\n            url\n          }\n        }\n        url\n        willCloseTarget\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  trackedIssuesCount\n  updatedAt\n  url\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDelete\n  viewerCanLabel\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSetFields\n  viewerCanSetMilestone\n  viewerCanSetStatus\n  viewerCanSubscribe\n  viewerCanType\n  viewerCanUpdate\n  viewerCanUpdateMetadata\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerSubscription\n  viewerThreadSubscriptionFormAction\n  viewerThreadSubscriptionStatus\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldDateValue {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n    text\n  }\n}",
+          "query": "query ReadIssue($owner: String!, $name: String!, $number: Int!, $projectField0: String!) {\n  repository(owner: $owner, name: $name) {\n    issue(number: $number) {\n      ...IssueFields\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment PullRequestReferenceFields on PullRequest {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment IssueFields on Issue {\n  activeLockReason\n  assignees(first: 100) {\n    nodes {\n      __typename\n      avatarUrl\n      id\n      login\n      name\n      resourcePath\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  author {\n    ...ActorFields\n  }\n  authorAssociation\n  blockedBy(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  body\n  bodyHTML\n  bodyResourcePath\n  bodyText\n  bodyUrl\n  closed\n  closedAt\n  closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {\n    nodes {\n      ...PullRequestReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  comments {\n    totalCount\n  }\n  createdAt\n  createdViaEmail\n  databaseId\n  fullDatabaseId\n  id\n  includesCreatedEdit\n  isPinned\n  isReadByViewer\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  lastEditedAt\n  locked\n  number\n  parent {\n    ...IssueReferenceFields\n  }\n  projectItems(first: 100) {\n    nodes {\n      createdAt\n      fullDatabaseId\n      id\n      isArchived\n      project {\n        closed\n        id\n        number\n        owner {\n          __typename\n          id\n          ... on Organization {\n            login\n          }\n          ... on User {\n            login\n          }\n        }\n        title\n        url\n      }\n      type\n      updatedAt\n      projectField0: fieldValueByName(name: $projectField0) {\n        ...ProjectItemFieldValueFields\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  publishedAt\n  resourcePath\n  state\n  stateReason\n  timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {\n    nodes {\n      __typename\n      ... on CrossReferencedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        id\n        isCrossRepository\n        referencedAt\n        resourcePath\n        source {\n          __typename\n          ... on Issue {\n            id\n            issueState: state\n            number\n            title\n            url\n          }\n          ... on PullRequest {\n            id\n            number\n            pullRequestState: state\n            title\n            url\n          }\n        }\n        url\n        willCloseTarget\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  title\n  titleHTML\n  trackedIssuesCount\n  updatedAt\n  url\n  viewerCanAssign\n  viewerCanClose\n  viewerCanDelete\n  viewerCanLabel\n  viewerCanReact\n  viewerCanReopen\n  viewerCanSetFields\n  viewerCanSetMilestone\n  viewerCanSetStatus\n  viewerCanSubscribe\n  viewerCanType\n  viewerCanUpdate\n  viewerCanUpdateMetadata\n  viewerCannotUpdateReasons\n  viewerDidAuthor\n  viewerSubscription\n  viewerThreadSubscriptionFormAction\n  viewerThreadSubscriptionStatus\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldValueCommon {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n  }\n  ... on ProjectV2ItemFieldDateValue {\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    text\n  }\n  ... on ProjectV2ItemFieldLabelValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldMilestoneValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldPullRequestValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldRepositoryValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldReviewerValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldUserValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n}",
           "variables": {
             "owner": "zero-two-rafaeltab",
             "name": "wallpaperdb-github-sdk-captures",
@@ -30,10 +30,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4779",
-          "x-ratelimit-reset": "1797030788",
+          "x-ratelimit-remaining": "3971",
+          "x-ratelimit-reset": "1797059675",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "221"
+          "x-ratelimit-used": "1029"
         },
         "body": {
           "data": {
@@ -162,7 +162,47 @@
                   "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/1"
                 },
                 "projectItems": {
-                  "nodes": [],
+                  "nodes": [
+                    {
+                      "createdAt": "2026-12-12T02:52:37Z",
+                      "fullDatabaseId": "338703173",
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM0U",
+                      "isArchived": false,
+                      "project": {
+                        "closed": false,
+                        "id": "PVT_kwHOEUufmM4BvifK",
+                        "number": 2,
+                        "owner": {
+                          "__typename": "User",
+                          "id": "U_kgDOEUufmA",
+                          "login": "zero-two-rafaeltab"
+                        },
+                        "title": "wallpaperdb-github-sdk-captures",
+                        "url": "https://github.com/users/zero-two-rafaeltab/projects/2"
+                      },
+                      "type": "ISSUE",
+                      "updatedAt": "2026-12-12T02:52:50Z",
+                      "projectField0": {
+                        "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                        "createdAt": "2026-12-12T02:52:39Z",
+                        "databaseId": 1054855525,
+                        "field": {
+                          "__typename": "ProjectV2SingleSelectField",
+                          "dataType": "SINGLE_SELECT",
+                          "id": "PVTSSF_lAHOEUufmM4BvifKzhtiXd8",
+                          "name": "Status"
+                        },
+                        "id": "PVTFSV_lQHOEUufmM4BvifKzhQwM0XOPt_RZQ",
+                        "updatedAt": "2026-12-12T02:52:39Z",
+                        "color": "YELLOW",
+                        "description": "This is actively being worked on",
+                        "descriptionHTML": "This is actively being worked on",
+                        "name": "In Progress",
+                        "nameHTML": "In Progress",
+                        "optionId": "47fc9ee4"
+                      }
+                    }
+                  ],
                   "pageInfo": {
                     "hasNextPage": false
                   }

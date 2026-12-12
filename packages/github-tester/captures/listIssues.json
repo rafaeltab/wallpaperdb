@@ -31,10 +31,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4775",
-          "x-ratelimit-reset": "1797030788",
+          "x-ratelimit-remaining": "3969",
+          "x-ratelimit-reset": "1797059675",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "225"
+          "x-ratelimit-used": "1031"
         },
         "body": {
           "data": {
@@ -100,7 +100,28 @@
                     "number": 1,
                     "parent": null,
                     "projectItems": {
-                      "nodes": [],
+                      "nodes": [
+                        {
+                          "createdAt": "2026-12-12T02:52:34Z",
+                          "fullDatabaseId": "338703136",
+                          "id": "PVTI_lAHOEUufmM4BvifKzhQwMyA",
+                          "isArchived": false,
+                          "project": {
+                            "closed": false,
+                            "id": "PVT_kwHOEUufmM4BvifK",
+                            "number": 2,
+                            "owner": {
+                              "__typename": "User",
+                              "id": "U_kgDOEUufmA",
+                              "login": "zero-two-rafaeltab"
+                            },
+                            "title": "wallpaperdb-github-sdk-captures",
+                            "url": "https://github.com/users/zero-two-rafaeltab/projects/2"
+                          },
+                          "type": "ISSUE",
+                          "updatedAt": "2026-12-12T02:52:38Z"
+                        }
+                      ],
                       "pageInfo": {
                         "hasNextPage": false
                       }
@@ -197,7 +218,28 @@
                     "number": 2,
                     "parent": null,
                     "projectItems": {
-                      "nodes": [],
+                      "nodes": [
+                        {
+                          "createdAt": "2026-12-12T02:52:36Z",
+                          "fullDatabaseId": "338703159",
+                          "id": "PVTI_lAHOEUufmM4BvifKzhQwMzc",
+                          "isArchived": true,
+                          "project": {
+                            "closed": false,
+                            "id": "PVT_kwHOEUufmM4BvifK",
+                            "number": 2,
+                            "owner": {
+                              "__typename": "User",
+                              "id": "U_kgDOEUufmA",
+                              "login": "zero-two-rafaeltab"
+                            },
+                            "title": "wallpaperdb-github-sdk-captures",
+                            "url": "https://github.com/users/zero-two-rafaeltab/projects/2"
+                          },
+                          "type": "ISSUE",
+                          "updatedAt": "2026-12-12T02:52:54Z"
+                        }
+                      ],
                       "pageInfo": {
                         "hasNextPage": false
                       }
@@ -280,10 +322,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4774",
-          "x-ratelimit-reset": "1797030788",
+          "x-ratelimit-remaining": "4472",
+          "x-ratelimit-reset": "1797058839",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "226"
+          "x-ratelimit-used": "528"
         },
         "body": {
           "data": {
@@ -371,7 +413,28 @@
                     "number": 3,
                     "parent": null,
                     "projectItems": {
-                      "nodes": [],
+                      "nodes": [
+                        {
+                          "createdAt": "2026-12-12T02:52:37Z",
+                          "fullDatabaseId": "338703169",
+                          "id": "PVTI_lAHOEUufmM4BvifKzhQwM0E",
+                          "isArchived": false,
+                          "project": {
+                            "closed": false,
+                            "id": "PVT_kwHOEUufmM4BvifK",
+                            "number": 2,
+                            "owner": {
+                              "__typename": "User",
+                              "id": "U_kgDOEUufmA",
+                              "login": "zero-two-rafaeltab"
+                            },
+                            "title": "wallpaperdb-github-sdk-captures",
+                            "url": "https://github.com/users/zero-two-rafaeltab/projects/2"
+                          },
+                          "type": "ISSUE",
+                          "updatedAt": "2026-12-12T02:52:40Z"
+                        }
+                      ],
                       "pageInfo": {
                         "hasNextPage": false
                       }
@@ -534,7 +597,28 @@
                       "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/1"
                     },
                     "projectItems": {
-                      "nodes": [],
+                      "nodes": [
+                        {
+                          "createdAt": "2026-12-12T02:52:37Z",
+                          "fullDatabaseId": "338703173",
+                          "id": "PVTI_lAHOEUufmM4BvifKzhQwM0U",
+                          "isArchived": false,
+                          "project": {
+                            "closed": false,
+                            "id": "PVT_kwHOEUufmM4BvifK",
+                            "number": 2,
+                            "owner": {
+                              "__typename": "User",
+                              "id": "U_kgDOEUufmA",
+                              "login": "zero-two-rafaeltab"
+                            },
+                            "title": "wallpaperdb-github-sdk-captures",
+                            "url": "https://github.com/users/zero-two-rafaeltab/projects/2"
+                          },
+                          "type": "ISSUE",
+                          "updatedAt": "2026-12-12T02:52:50Z"
+                        }
+                      ],
                       "pageInfo": {
                         "hasNextPage": false
                       }
@@ -696,10 +780,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4772",
-          "x-ratelimit-reset": "1797030788",
+          "x-ratelimit-remaining": "4471",
+          "x-ratelimit-reset": "1797058839",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "228"
+          "x-ratelimit-used": "529"
         },
         "body": {
           "data": {

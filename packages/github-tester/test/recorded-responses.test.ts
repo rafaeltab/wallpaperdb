@@ -13,6 +13,7 @@ import {
 import {
   capturedFailures,
   capturedIssues,
+  capturedProject,
   capturedPullRequests,
   missingCheck,
   missingIssue,
@@ -124,15 +125,31 @@ function reportedCrossReference({ source, ...event }: CrossReferenceAnswer) {
   return { ...event, source: { ...subject, state: issueState ?? pullRequestState } };
 }
 
+/**
+ * The SDK reports the Project fields a read named under their names, where GitHub answers each
+ * under an alias numbered in the order the read named them.
+ */
+function reportedProjectItem(answered: Record<string, unknown>, projectFields: readonly string[]) {
+  const aliased = (name: string) => /^projectField\d+$/.test(name);
+  return {
+    ...Object.fromEntries(Object.entries(answered).filter(([name]) => !aliased(name))),
+    fieldValues: Object.fromEntries(
+      projectFields.map((name, index) => [name, answered[`projectField${index}`]])
+    ),
+  };
+}
+
 /** The SDK reports each connection of an issue as the list of its nodes. */
-function reportedIssue(answered: IssueAnswer) {
+function reportedIssue(answered: IssueAnswer, projectFields: readonly string[] = []) {
   return {
     ...answered,
     assignees: answered.assignees.nodes,
     blockedBy: answered.blockedBy.nodes,
     closedByPullRequestsReferences: answered.closedByPullRequestsReferences.nodes,
     labels: answered.labels.nodes,
-    projectItems: answered.projectItems.nodes,
+    projectItems: (answered.projectItems.nodes as Record<string, unknown>[]).map((item) =>
+      reportedProjectItem(item, projectFields)
+    ),
     timelineItems: (answered.timelineItems.nodes as CrossReferenceAnswer[]).map(
       reportedCrossReference
     ),
@@ -181,6 +198,30 @@ interface WorkflowRunsAnswer {
   readonly workflow_runs: readonly Record<string, unknown>[];
 }
 
+interface ProjectAnswer<Project> {
+  readonly data: { readonly repositoryOwner: { readonly projectV2: Project } };
+}
+
+interface ItemAnswer extends Record<string, unknown> {
+  readonly content: Record<string, unknown>;
+  readonly fieldValues: Connection;
+}
+
+interface ItemsAnswer {
+  readonly id: string;
+  readonly items: ListAnswer<ItemAnswer>;
+}
+
+/** The SDK reports the state of an item's issue or pull request as `state`. */
+function reportedListedItem({ content, fieldValues, ...item }: ItemAnswer) {
+  const { issueState, pullRequestState, ...subject } = content;
+  return {
+    ...item,
+    content: { ...subject, state: issueState ?? pullRequestState },
+    fieldValues: fieldValues.nodes,
+  };
+}
+
 /**
  * The value the SDK must report for what GitHub answered, so that a field the SDK's schema drops
  * or misreads fails here. For an operation whose capture is of a failure it is that failure. An
@@ -199,14 +240,14 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
   },
   readIssue: ([answer]) => {
     const { data } = answer as { data: { repository: { issue: IssueAnswer } } };
-    return reportedIssue(data.repository.issue);
+    return reportedIssue(data.repository.issue, ['Status']);
   },
   listIssues: (answers) => {
     const pages = (answers as { data: { repository: { issues: ListAnswer<IssueAnswer> } } }[]).map(
       ({ data }) => data.repository.issues
     );
     return {
-      issues: pages.flatMap(({ nodes }) => nodes.map(reportedIssue)),
+      issues: pages.flatMap(({ nodes }) => nodes.map((node) => reportedIssue(node))),
       totalCount: pages[pages.length - 1].totalCount,
     };
   },
@@ -311,6 +352,23 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
     status: 404,
     message: (answer as { readonly message: string }).message,
   }),
+  readProject: ([answer]) => {
+    const { projectV2 } = (
+      answer as ProjectAnswer<Record<string, unknown> & { fields: Connection }>
+    ).data.repositoryOwner;
+    return { ...projectV2, fields: projectV2.fields.nodes };
+  },
+  listProjectItems: (answers) => {
+    const pages = (answers as ProjectAnswer<ItemsAnswer>[]).map(
+      ({ data }) => data.repositoryOwner.projectV2
+    );
+    const { id, items } = pages[pages.length - 1];
+    return {
+      projectId: id,
+      items: pages.flatMap((page) => page.items.nodes.map(reportedListedItem)),
+      totalCount: items.totalCount,
+    };
+  },
 };
 
 /**
@@ -329,7 +387,11 @@ async function captureRepository() {
   const [{ response }] = (await stored('readRepository')).exchanges;
   const { owner, name } = (response.body as RepositoryAnswer).data.repository;
   return {
-    target: { owner: owner.login, repository: name },
+    target: {
+      owner: owner.login,
+      repository: name,
+      project: { owner: owner.login, number: capturedProject.number },
+    },
     scopes: response.headers['x-oauth-scopes'].split(', '),
   };
 }

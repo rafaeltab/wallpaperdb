@@ -28,10 +28,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4781",
-          "x-ratelimit-reset": "1797030788",
+          "x-ratelimit-remaining": "3972",
+          "x-ratelimit-reset": "1797059675",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "219"
+          "x-ratelimit-used": "1028"
         },
         "body": {
           "data": {
@@ -57,7 +57,7 @@
               "deleteBranchOnMerge": false,
               "description": "Private fixture repository that the WallpaperDB GitHub SDK capture script reads to record real GitHub API responses",
               "descriptionHTML": "<div>Private fixture repository that the WallpaperDB GitHub SDK capture script reads to record real GitHub API responses</div>",
-              "diskUsage": 3,
+              "diskUsage": 5,
               "forkCount": 0,
               "forkingAllowed": true,
               "fullDatabaseId": "1492350441",

@@ -339,7 +339,7 @@ export function sourceStoreContract(
           // A record after the withdrawal committed never succeeds.
           expect(
             await Effect.runPromise(
-              f.records.record('asset_contract', storedRendition(`${attempt}`.repeat(63) + 'f'))
+              f.records.record('asset_contract', storedRendition(`${`${attempt}`.repeat(63)}f`))
             )
           ).toBe('unavailable');
         }

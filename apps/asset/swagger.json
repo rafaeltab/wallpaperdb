@@ -1381,7 +1381,7 @@
             "in": "query",
             "name": "padding",
             "required": false,
-            "description": "Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Processed contain renditions accept colors other than #000000 and #ffffff only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut) and fail 422 otherwise, including Rec. 2020; exact Source bytes that need no processing are still served."
+            "description": "Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored."
           },
           {
             "schema": {
@@ -1584,7 +1584,7 @@
             "in": "query",
             "name": "padding",
             "required": false,
-            "description": "Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Processed contain renditions accept colors other than #000000 and #ffffff only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut) and fail 422 otherwise, including Rec. 2020; exact Source bytes that need no processing are still served."
+            "description": "Contain only: defaults to opaque black (#000000) when padding is needed, or explicit #rrggbb (encode # as %23), rgb(r,g,b), or transparent (requires an alpha-capable output format; fails 422 for JPEG even with transparency=coerce). Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored."
           },
           {
             "schema": {

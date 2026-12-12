@@ -3770,6 +3770,56 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     );
 
+    it.each([
+      ['an inspected', 'inspected'],
+      ['a pending', 'pending'],
+    ] as const)(
+      'processes a same-ratio Rec. 2020 downscale with unused colored contain padding like the unpadded request for %s Source',
+      async (_name, state) => {
+        const src = jpeg('d', 3840, 2160);
+        const rec2020 = inspected({ ...sdr8, gamut: 'rec2020' });
+        const pending: SourceInspection = {
+          status: 'pending',
+          retryAt: Date.now() + 2000,
+          facts: null,
+        };
+        const deliver = async (query: Record<string, string>) => {
+          const h = harness(asset([src], 'd', { d: state === 'inspected' ? rec2020 : pending }));
+          try {
+            const outcome = await h.deliver(query, { bytes: true });
+            if (outcome.kind === 'rendition')
+              await h.runtime.runPromise(outcome.body?.close() ?? Effect.void);
+            return { kind: outcome.kind, jobs: h.resizeJobs };
+          } finally {
+            await h.runtime.dispose();
+          }
+        };
+        const padded = await deliver({
+          w: '1920',
+          h: '1080',
+          fit: 'contain',
+          padding: '#ff8800',
+          gamut: 'rec2020',
+        });
+        const unpadded = await deliver({ w: '1920', h: '1080', gamut: 'rec2020' });
+        expect(padded.kind).toBe(state === 'inspected' ? 'rendition' : 'metadata-pending');
+        expect(padded.kind).toBe(unpadded.kind);
+        if (state === 'inspected') {
+          expect(padded.jobs).toHaveLength(1);
+          expect(padded.jobs[0]).toMatchObject({
+            width: 1920,
+            height: 1080,
+            framing: 'proportional',
+            gamut: 'rec2020',
+          });
+          expect(padded.jobs[0]?.padding).toBeUndefined();
+          const { readExpiresAt: _a, ...paddedJob } = padded.jobs[0] ?? { readExpiresAt: 0 };
+          const { readExpiresAt: _b, ...unpaddedJob } = unpadded.jobs[0] ?? { readExpiresAt: 0 };
+          expect(paddedJob).toEqual(unpaddedJob);
+        }
+      }
+    );
+
     it('serves exact Rec. 2020 Source bytes for colored contain padding that needs no processing', async () => {
       const src = jpeg('d', 1920, 1080);
       const h = harness(asset([src], 'd', { d: inspected({ ...sdr8, gamut: 'rec2020' }) }));

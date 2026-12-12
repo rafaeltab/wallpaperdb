@@ -411,10 +411,6 @@ export interface SourceBytesPort {
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
   'asset/sources/Bytes'
 ) {}
-/** Records Materialized renditions whose bytes are already durable. Insertion happens only if
- * the identity is absent and its Source is a current active member with the same digest; an
- * identical record replays and a different record under the same identity conflicts without
- * overwriting it. */
 export interface MaterializedRecordsPort {
   readonly record: (
     assetId: string,
@@ -425,8 +421,6 @@ export class MaterializedRecords extends Context.Service<
   MaterializedRecords,
   MaterializedRecordsPort
 >()('asset/sources/MaterializedRecords') {}
-/** Conditional immutable Materialized bytes. Read stages the object in bounded transient
- * storage and fails unless its length and digest equal the expected facts. */
 export interface MaterializedBytesPort {
   readonly put: (
     assetId: string,

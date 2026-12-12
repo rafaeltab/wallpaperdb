@@ -7,76 +7,122 @@ import type {
 } from '../../src/capabilities/sources/index.js';
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const bytes = new Uint8Array([5, 6, 7, 8, 9]);
+const changed = new Uint8Array([9, 8, 7, 6, 5]);
+
+function rendition(materializedId: string): MaterializedRendition {
+  return {
+    materializedId,
+    sourceId: 'source',
+    sourceDigest: '1'.repeat(64),
+    profileRevision: 'sdr-hq-1',
+    facts: {
+      width: 1,
+      height: 1,
+      format: 'png',
+      mimeType: 'image/png',
+      byteLength: bytes.byteLength,
+      digest: sha256(bytes),
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+      orientation: 1,
+    },
+  };
+}
 
 export function materializedBytesContract(
   classification: TestOptions,
   open: () => Promise<{ port: MaterializedBytesPort; close: () => Promise<unknown> }>
 ) {
-  it(
-    'keeps stored bytes immutable and reads them only when their length and digest match',
-    classification,
-    async () => {
+  const scenario = (name: string, body: (port: MaterializedBytesPort) => Promise<void>) =>
+    it(name, classification, async () => {
       const f = await open();
-      const bytes = new Uint8Array([5, 6, 7, 8, 9]);
-      const changed = new Uint8Array([9, 8, 7, 6, 5]);
-      const id = 'c'.repeat(64);
-      const rendition: MaterializedRendition = {
-        materializedId: id,
-        sourceId: 'source',
-        sourceDigest: '1'.repeat(64),
-        profileRevision: 'sdr-hq-1',
-        facts: {
-          width: 1,
-          height: 1,
-          format: 'png',
-          mimeType: 'image/png',
-          byteLength: bytes.byteLength,
-          digest: sha256(bytes),
-          motion: 'static',
-          range: 'sdr',
-          gamut: 'srgb',
-          depth: { kind: 'single', bits: 8 },
-          alpha: 'opaque',
-          orientation: 1,
-        },
-      };
-      const read = async (value: MaterializedRendition, assetId = 'asset') => {
-        const opened = await Effect.runPromise(f.port.read(assetId, value));
-        try {
-          const chunks: number[] = [];
-          for await (const chunk of opened.bytes) chunks.push(...chunk);
-          return chunks;
-        } finally {
-          await Effect.runPromise(opened.close());
-        }
-      };
       try {
-        await expect(read(rendition)).rejects.toThrow();
-        await Effect.runPromise(f.port.put('asset', id, bytes, sha256(bytes)));
-        await Effect.runPromise(f.port.put('asset', id, bytes, sha256(bytes)));
-        await expect(
-          Effect.runPromise(f.port.put('asset', id, changed, sha256(changed)))
-        ).rejects.toThrow();
-        await expect(
-          Effect.runPromise(f.port.put('asset', 'd'.repeat(64), changed, sha256(bytes)))
-        ).rejects.toThrow();
-        await expect(
-          Effect.runPromise(f.port.put('asset', '../escape', bytes, sha256(bytes)))
-        ).rejects.toThrow();
-        expect(await read(rendition)).toEqual([5, 6, 7, 8, 9]);
-        await expect(read(rendition, 'other-asset')).rejects.toThrow();
-        await expect(
-          read({ ...rendition, facts: { ...rendition.facts, byteLength: 4 } })
-        ).rejects.toThrow();
-        await expect(
-          read({ ...rendition, facts: { ...rendition.facts, byteLength: 6 } })
-        ).rejects.toThrow();
-        await expect(
-          read({ ...rendition, facts: { ...rendition.facts, digest: sha256(changed) } })
-        ).rejects.toThrow();
+        await body(f.port);
       } finally {
         await f.close();
       }
+    });
+  const read = async (
+    port: MaterializedBytesPort,
+    value: MaterializedRendition,
+    assetId = 'asset'
+  ) => {
+    const opened = await Effect.runPromise(port.read(assetId, value));
+    try {
+      const chunks: number[] = [];
+      for await (const chunk of opened.bytes) chunks.push(...chunk);
+      return chunks;
+    } finally {
+      await Effect.runPromise(opened.close());
     }
-  );
+  };
+  const failure = (effect: Effect.Effect<unknown, unknown>) =>
+    Effect.runPromise(Effect.flip(effect));
+  const readFailure = (
+    port: MaterializedBytesPort,
+    value: MaterializedRendition,
+    assetId = 'asset'
+  ) => failure(port.read(assetId, value).pipe(Effect.flatMap((body) => body.close())));
+  const sourceFailure = { _tag: 'SourceFailure' };
+
+  scenario('reads stored bytes whose length and digest match their facts', async (port) => {
+    const value = rendition('c'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    expect(await read(port, value)).toEqual([5, 6, 7, 8, 9]);
+  });
+
+  scenario('fails reading bytes that were never stored', async (port) => {
+    expect(await readFailure(port, rendition('0'.repeat(64)))).toMatchObject(sourceFailure);
+  });
+
+  scenario('replays an identical put and keeps the first bytes on a changed one', async (port) => {
+    const value = rendition('1'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    expect(
+      await failure(port.put('asset', value.materializedId, changed, sha256(changed)))
+    ).toMatchObject(sourceFailure);
+    expect(await read(port, value)).toEqual([5, 6, 7, 8, 9]);
+  });
+
+  scenario('rejects a put whose bytes differ from their digest', async (port) => {
+    expect(await failure(port.put('asset', 'd'.repeat(64), changed, sha256(bytes)))).toMatchObject(
+      sourceFailure
+    );
+    expect(await readFailure(port, rendition('d'.repeat(64)))).toMatchObject(sourceFailure);
+  });
+
+  scenario('rejects identities that are not 64 lowercase hexadecimal characters', async (port) => {
+    expect(await failure(port.put('asset', '../escape', bytes, sha256(bytes)))).toMatchObject(
+      sourceFailure
+    );
+    expect(await readFailure(port, rendition('../escape'))).toMatchObject(sourceFailure);
+  });
+
+  scenario('scopes stored bytes to their Asset', async (port) => {
+    const value = rendition('2'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    expect(await readFailure(port, value, 'other-asset')).toMatchObject(sourceFailure);
+  });
+
+  scenario('fails reading stored bytes shorter or longer than their facts', async (port) => {
+    const value = rendition('3'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    for (const byteLength of [4, 6])
+      expect(
+        await readFailure(port, { ...value, facts: { ...value.facts, byteLength } })
+      ).toMatchObject(sourceFailure);
+  });
+
+  scenario('fails reading stored bytes whose digest differs from their facts', async (port) => {
+    const value = rendition('4'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    expect(
+      await readFailure(port, { ...value, facts: { ...value.facts, digest: sha256(changed) } })
+    ).toMatchObject(sourceFailure);
+  });
 }

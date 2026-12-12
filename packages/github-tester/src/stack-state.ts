@@ -7,7 +7,6 @@ export interface StackState {
   dissolve(stack: number): void;
   /** `null` when the repository has no such stack. */
   read(stack: number): SimulatedStack | null;
-  /** The stacks that hold the pull request, newest first. */
   holding(pullRequest: number): readonly SimulatedStack[];
 }
 

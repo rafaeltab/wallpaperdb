@@ -13,6 +13,7 @@ export {
   type RenditionRead,
   type RenditionOutcome,
   type Candidate,
+  type AcceptedSource,
   type SourceState,
   type SourceConfirmation,
   type SourceOutcome,

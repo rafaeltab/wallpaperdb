@@ -12,7 +12,6 @@ export {
 export {
   projectStatusRequest,
   projectStatusResponse,
-  readLooseHead,
   runProtocol,
 } from './protocol.js';
 export { protocol } from './setup.js';

@@ -258,6 +258,10 @@ export function durabilitySettings(directory: string) {
     synchronous: client.pragma('synchronous', { simple: true }),
   }));
 }
+/** Adapter namespace binding may discover the already initialized shared root. */
+export function initializeNamespace(directory: string) {
+  stateConnection(directory, () => undefined);
+}
 export function publisher(directory: string) {
   return async (name: string, value: unknown) =>
     stateConnection(directory, (db, namespace) => {
@@ -324,4 +328,13 @@ export async function recordNames(directory: string): Promise<string[]> {
       ),
     ].sort();
   });
+}
+export async function replaceProgress(directory: string, value: unknown) {
+  stateConnection(directory, (db, namespace) =>
+    db
+      .insert(records)
+      .values({ namespace, name: 'recovery-progress.json', value })
+      .onConflictDoUpdate({ target: [records.namespace, records.name], set: { value } })
+      .run()
+  );
 }

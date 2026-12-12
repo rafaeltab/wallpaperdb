@@ -9,20 +9,12 @@ export interface RateResponse {
   remaining?: number;
   reset?: number;
   retryAfter?: string;
-  oauthScopes?: { repo: boolean; publicRepo: boolean; project: boolean };
 }
 
 function applyRateHeader(response: RateResponse, name: string, text: string): void {
   if (name === 'x-ratelimit-resource') response.resource = text;
   else if (name === 'retry-after') response.retryAfter = text.slice(0, 128);
-  else if (name === 'x-oauth-scopes' && text) {
-    const scopes = text.split(',').map((scope) => scope.trim());
-    response.oauthScopes = {
-      repo: scopes.includes('repo'),
-      publicRepo: scopes.includes('public_repo'),
-      project: scopes.includes('project'),
-    };
-  } else if (/^\d+$/.test(text)) {
+  else if (/^\d+$/.test(text)) {
     const number = Number(text);
     if (!Number.isSafeInteger(number)) return;
     if (name === 'x-ratelimit-limit') response.limit = number;

@@ -91,6 +91,7 @@ import {
   syncedAdmission,
   githubPlanning,
   githubObservations,
+  githubClient,
   githubRequests,
   scheduledStackRegistrations,
   githubPermissionObservations,
@@ -129,6 +130,7 @@ import { planningWorker } from './planning.js';
 import { observationWorker, inventoryWorker } from './refresh.js';
 import { compatibleState } from './state.js';
 import { availabilityObservation, retainedWorkAvailable } from './availability.js';
+import { githubToken } from './github-login.js';
 
 const httpUrl = z
   .string()
@@ -154,6 +156,7 @@ export async function startFactory(
         .max(100)
         .default(defaultAgentReconciliationLimit),
       FACTORY_PROJECT: z.string().min(1),
+      FACTORY_GITHUB_API_URL: httpUrl.default('https://api.github.com'),
       FACTORY_OTEL_ENDPOINT: z
         .string()
         .url()
@@ -227,10 +230,14 @@ export async function startFactory(
       )
     );
     startupCleanup.push(() => observerRuntime.dispose());
+    const token = await githubToken(project, requests.signal);
     const github = githubRequests({
       project,
       directory: configuration.FACTORY_STATE,
       signal: requests.signal,
+      github: token
+        ? githubClient({ baseUrl: configuration.FACTORY_GITHUB_API_URL, token })
+        : undefined,
     });
     startupCleanup.push(() => github.drain());
     const stackRegistrationScope = await Effect.runPromise(Scope.make());

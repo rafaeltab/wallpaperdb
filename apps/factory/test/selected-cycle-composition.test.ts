@@ -79,6 +79,7 @@ async function composed(verify: (host: Host, state: string) => Promise<void>) {
 
 const configuration = (host: Host, state: string) => ({
   ...host.mcpEnvironment,
+  ...host.githubEnvironment,
   FACTORY_PROJECT: host.repository,
   FACTORY_T3_PROJECT_ID: 'project-id',
   FACTORY_BASE: host.base,

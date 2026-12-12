@@ -35,6 +35,7 @@ it(
       running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -186,6 +187,7 @@ it(
       });
       running = await startFactory({
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_PROJECT: host.repository,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
@@ -358,6 +360,7 @@ it.each([
       running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -429,6 +432,7 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
     running = await startFactory({
       FACTORY_PROJECT: host.repository,
       ...host.mcpEnvironment,
+      ...host.githubEnvironment,
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
@@ -514,6 +518,7 @@ it(
       running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -643,6 +648,7 @@ it(
       const service = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
@@ -714,6 +720,7 @@ it(
       running = await startFactory({
         FACTORY_PROJECT: host.repository,
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,

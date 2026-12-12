@@ -78,20 +78,11 @@ it(
           },
         })
       );
+      host.github.failNextRequest(
+        { kind: 'http-status', status: 403 },
+        { operation: 'listPullRequests' }
+      );
       await host.save({
-        permissions: {
-          pulls: { status: 403, error: 'Resource not accessible by personal access token' },
-          issues: { body: [{ number: 580 }] },
-          repository: {
-            body: { private: false, permissions: { push: true } },
-            scopes: 'repo, project',
-          },
-          project: {
-            body: {
-              data: { user: { projectV2: { viewerCanUpdate: true, items: { totalCount: 1 } } } },
-            },
-          },
-        },
         planning: {
           candidates: [580],
           projectPages: [
@@ -147,6 +138,7 @@ it(
       });
       const configuration = {
         ...host.mcpEnvironment,
+        ...host.githubEnvironment,
         FACTORY_PROJECT: host.repository,
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
@@ -223,7 +215,6 @@ it(
         )
       ).toEqual([]);
       await service.close();
-      await host.save({ permissions: { issues: { body: [] }, pulls: { body: [] } } });
       service = await startFactory(configuration);
       const restored = (await service.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       expect(restored.meta.factory.permissions?.automationBlocked).toBe(false);

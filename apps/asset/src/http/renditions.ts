@@ -22,6 +22,7 @@ const problems = {
   'output-limit-exceeded': { status: 422, title: 'Output limit exceeded' },
   'source-uninspectable': { status: 422, title: 'Source uninspectable' },
   'inspection-failed': { status: 500, title: 'Inspection failed' },
+  'processing-failed': { status: 500, title: 'Processing failed' },
   'metadata-pending': { status: 503, title: 'Metadata pending' },
   'processing-unavailable': { status: 503, title: 'Processing unavailable' },
 } as const;
@@ -135,6 +136,11 @@ const staticProblemOutcomes = {
     'Asset delivery is temporarily unavailable. Try again.',
     retryAfterSeconds,
   ],
+  'processing-failed': [
+    'processing-failed',
+    'This Rendition could not be produced from the stored bytes and facts.',
+    undefined,
+  ],
   'source-uninspectable': [
     'source-uninspectable',
     'Required Source facts could not be inspected for this Rendition.',
@@ -161,7 +167,7 @@ const staticProblemOutcomes = {
 function respondRendition(
   reply: FastifyReply,
   id: string,
-  result: { readonly kind: 'failed' } | RenditionOutcome,
+  result: { readonly kind: 'failed' | 'processing-failed' } | RenditionOutcome,
   headers: IncomingHttpHeaders,
   execution: SourceExecution,
   aborted: boolean
@@ -277,7 +283,11 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
                 : {}),
             })
           ).pipe(
-            Effect.catchTag('SourceFailure', () => Effect.succeed({ kind: 'failed' as const }))
+            Effect.catchTag('SourceFailure', (failure) =>
+              Effect.succeed({
+                kind: failure.persistent ? ('processing-failed' as const) : ('failed' as const),
+              })
+            )
           ),
           request.headers,
           controller.signal

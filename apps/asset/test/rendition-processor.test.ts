@@ -361,7 +361,12 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       const failed = await runtime.runPromise(
         RenditionProcessor.use((p) => p.process(tampered)).pipe(Effect.flip)
       );
-      expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
+      // Bytes that differ from their facts fail the same way on every retry.
+      expect(failed).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'resize-rendition',
+        persistent: true,
+      });
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
@@ -694,6 +699,7 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
         _tag: 'SourceFailure',
         operation: 'unsupported-path',
         cause: 'hdr-to-sdr',
+        persistent: true,
       });
       expect(readCalls).toBe(0);
       expect(await readdir(stagingDir)).toEqual([]);
@@ -2023,7 +2029,12 @@ describe('native static SDR conversions', drivenAdapterIntegrationTests, () => {
         const failed = await runtime.runPromise(
           RenditionProcessor.use((p) => p.process(job)).pipe(Effect.flip)
         );
-        expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
+        // The worker refuses this Source on every retry.
+        expect(failed).toMatchObject({
+          _tag: 'SourceFailure',
+          operation: 'resize-rendition',
+          persistent: true,
+        });
       }
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
@@ -2461,7 +2472,10 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
         ).pipe(Effect.exit)
       );
       if (!Exit.isFailure(exit)) throw new Error('Expected unsupported animation');
-      expect(Cause.squash(exit.cause)).toMatchObject({ operation: 'unsupported-path' });
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        operation: 'unsupported-path',
+        persistent: true,
+      });
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
@@ -2625,7 +2639,10 @@ describe('native stored-input rendition processing', drivenAdapterIntegrationTes
       );
       expect(Exit.isFailure(failed)).toBe(true);
       if (Exit.isFailure(failed))
-        expect(Cause.squash(failed.cause)).toMatchObject({ operation: 'unsupported-path' });
+        expect(Cause.squash(failed.cause)).toMatchObject({
+          operation: 'unsupported-path',
+          persistent: true,
+        });
     } finally {
       await runtime.dispose();
     }

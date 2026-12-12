@@ -410,6 +410,7 @@ export function sourcesLayer(configuration: {
               return yield* new SourceFailure({
                 operation: 'deliver',
                 cause: 'invalid-processing-facts',
+                persistent: true,
               });
             }
             const validator = [

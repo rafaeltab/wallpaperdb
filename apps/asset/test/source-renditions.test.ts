@@ -1426,7 +1426,11 @@ describe('Sources.deliver', capabilityTests, () => {
               Effect.flip
             )
           );
-          expect(err).toMatchObject({ _tag: 'SourceFailure', cause: 'invalid-processing-facts' });
+          expect(err).toMatchObject({
+            _tag: 'SourceFailure',
+            cause: 'invalid-processing-facts',
+            persistent: true,
+          });
           expect(closedBad).toBe(true);
           expect(badFacts.protections.size).toBe(0);
         } finally {
@@ -4083,7 +4087,11 @@ describe('Sources.deliver', capabilityTests, () => {
             Effect.flip
           )
         );
-        expect(err).toMatchObject({ _tag: 'SourceFailure', cause: 'invalid-processing-facts' });
+        expect(err).toMatchObject({
+          _tag: 'SourceFailure',
+          cause: 'invalid-processing-facts',
+          persistent: true,
+        });
       } finally {
         await h.runtime.dispose();
       }
@@ -4730,6 +4738,7 @@ describe('Sources.deliver', capabilityTests, () => {
       expect(Cause.squash(exit.cause)).toMatchObject({
         _tag: 'SourceFailure',
         cause: 'invalid-processing-facts',
+        persistent: true,
       });
     });
 
@@ -4758,7 +4767,10 @@ describe('Sources.deliver', capabilityTests, () => {
         processed({ animation: timing })
       );
       if (!Exit.isFailure(exit)) throw new Error('Expected a failure');
-      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'invalid-processing-facts' });
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        cause: 'invalid-processing-facts',
+        persistent: true,
+      });
     });
 
     it('accepts an opaque first frame of an animation with transparency elsewhere', async () => {

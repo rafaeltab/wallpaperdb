@@ -261,6 +261,33 @@ describe('GET /assets/:assetId', drivingAdapterUnitTests, () => {
       'processing-unavailable',
       '5',
     ],
+    [
+      'deadline-bounded failure',
+      Effect.fail(
+        new SourceFailure({ operation: 'deliver', cause: 'private deadline', bound: 'deadline' })
+      ),
+      503,
+      'processing-unavailable',
+      '5',
+    ],
+    [
+      'shutdown-bounded failure',
+      Effect.fail(
+        new SourceFailure({ operation: 'resize', cause: 'private shutdown', bound: 'shutdown' })
+      ),
+      503,
+      'processing-unavailable',
+      '5',
+    ],
+    [
+      'persistent processing failure',
+      Effect.fail(
+        new SourceFailure({ operation: 'resize', cause: 'private decode detail', persistent: true })
+      ),
+      500,
+      'processing-failed',
+      undefined,
+    ],
   ])('maps %s delivery to a safe problem', async (_name, outcome, status, problem, retry) => {
     const { app } = await service(() => outcome);
     const response = await app.inject({ url: '/assets/asset_1' });

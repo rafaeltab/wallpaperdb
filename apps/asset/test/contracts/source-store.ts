@@ -21,6 +21,52 @@ export const contractSourceState: SourceState = {
   defaultSourceId: null,
   initialAnalysisSourceId: null,
 };
+/** Makes one Source the only active member and the Default. */
+const onlySource = (port: SourceStorePort, sourceId: string, digest: string) =>
+  Effect.runPromise(
+    port.transact('asset_contract', null, (state) => {
+      if (!state) throw new Error('Missing Asset');
+      state.sources = [
+        {
+          sourceId,
+          layout: 'asset-layout-1',
+          facts: {
+            model: 'sdr-jpeg',
+            mimeType: 'image/jpeg',
+            width: 1920,
+            height: 1080,
+            byteLength: 100,
+            digest,
+          },
+        },
+      ];
+      state.defaultSourceId = sourceId;
+      return { state, result: undefined };
+    })
+  );
+const storedRendition = (
+  materializedId: string,
+  digest = 'b'.repeat(64)
+): MaterializedRendition => ({
+  materializedId,
+  sourceId: 'src_stored',
+  sourceDigest: '1'.repeat(64),
+  profileRevision: 'sdr-hq-1',
+  facts: {
+    width: 960,
+    height: 540,
+    format: 'jpg',
+    mimeType: 'image/jpeg',
+    byteLength: 10,
+    digest,
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits: 8 },
+    alpha: 'opaque',
+    orientation: 1,
+  },
+});
 export function sourceStoreContract(
   classification: TestOptions,
   open: () => Promise<{
@@ -206,48 +252,8 @@ export function sourceStoreContract(
     classification,
     async () => {
       const f = await open();
-      const accept = (sourceId: string, digest: string) =>
-        Effect.runPromise(
-          f.port.transact('asset_contract', null, (state) => {
-            if (!state) throw new Error('Missing Asset');
-            state.sources = [
-              {
-                sourceId,
-                layout: 'asset-layout-1',
-                facts: {
-                  model: 'sdr-jpeg',
-                  mimeType: 'image/jpeg',
-                  width: 1920,
-                  height: 1080,
-                  byteLength: 100,
-                  digest,
-                },
-              },
-            ];
-            state.defaultSourceId = sourceId;
-            return { state, result: undefined };
-          })
-        );
-      const rendition: MaterializedRendition = {
-        materializedId: 'a'.repeat(64),
-        sourceId: 'src_stored',
-        sourceDigest: '1'.repeat(64),
-        profileRevision: 'sdr-hq-1',
-        facts: {
-          width: 960,
-          height: 540,
-          format: 'jpg',
-          mimeType: 'image/jpeg',
-          byteLength: 10,
-          digest: 'b'.repeat(64),
-          motion: 'static',
-          range: 'sdr',
-          gamut: 'srgb',
-          depth: { kind: 'single', bits: 8 },
-          alpha: 'opaque',
-          orientation: 1,
-        },
-      };
+      const accept = (sourceId: string, digest: string) => onlySource(f.port, sourceId, digest);
+      const rendition = storedRendition('a'.repeat(64));
       const record = (value: MaterializedRendition, assetId = 'asset_contract') =>
         Effect.runPromise(f.records.record(assetId, value));
       const hydrated = (includeMaterialized: boolean) =>
@@ -288,6 +294,55 @@ export function sourceStoreContract(
         await accept('src_replacement', '3'.repeat(64));
         expect(await hydrated(true)).toEqual([]);
         expect(await record(rendition)).toBe('unavailable');
+      } finally {
+        await f.close();
+      }
+    }
+  );
+
+  it(
+    'lets exactly one of concurrent differing records win and never records past a withdrawal',
+    classification,
+    async () => {
+      const f = await open();
+      const hydrated = () =>
+        Effect.runPromise(
+          f.port.transact(
+            'asset_contract',
+            null,
+            (state) => ({ state: null, result: state?.materialized ?? [] }),
+            { includeMaterialized: true }
+          )
+        );
+      try {
+        await onlySource(f.port, 'src_stored', '1'.repeat(64));
+        const first = storedRendition('c'.repeat(64), 'd'.repeat(64));
+        const second = storedRendition('c'.repeat(64), 'e'.repeat(64));
+        const outcomes = await Promise.all(
+          [first, second].map((value) =>
+            Effect.runPromise(f.records.record('asset_contract', value))
+          )
+        );
+        expect([...outcomes].sort()).toEqual(['conflict', 'recorded']);
+        expect(await hydrated()).toEqual([outcomes[0] === 'recorded' ? first : second]);
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+          await onlySource(f.port, 'src_stored', '1'.repeat(64));
+          const racing = storedRendition(`${attempt}`.repeat(64));
+          const [outcome] = await Promise.all([
+            Effect.runPromise(f.records.record('asset_contract', racing)),
+            onlySource(f.port, `src_next_${attempt}`, '2'.repeat(64)),
+          ]);
+          expect(['recorded', 'unavailable']).toContain(outcome);
+          // Either way the withdrawn Source's output is never current.
+          expect(await hydrated()).toEqual([]);
+          // A record after the withdrawal committed never succeeds.
+          expect(
+            await Effect.runPromise(
+              f.records.record('asset_contract', storedRendition(`${attempt}`.repeat(63) + 'f'))
+            )
+          ).toBe('unavailable');
+        }
       } finally {
         await f.close();
       }

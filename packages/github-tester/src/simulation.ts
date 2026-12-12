@@ -138,6 +138,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       refusal: {
         failure: 'primary-quota-exhausted',
         message: 'API rate limit exceeded for user ID 1.',
+        errors: [],
         facts: currentFacts(operation),
         retryAfterSeconds: null,
         ...quotaRefusals[operations[operation].api],

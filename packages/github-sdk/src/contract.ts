@@ -162,22 +162,35 @@ export interface GraphqlErrorDetail {
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
 
+/** One entry of the `errors` GitHub lists beside the message of a request it rejects. */
+export interface ValidationErrorDetail {
+  readonly resource: string | null;
+  readonly field: string | null;
+  readonly code: string | null;
+  readonly message: string | null;
+  readonly value: unknown;
+}
+
+interface Refused<Kind extends string> {
+  readonly kind: Kind;
+  readonly status: number;
+  readonly message: string;
+}
+
 /**
  * GitHub answered and refused the request. `status` is the HTTP status of that answer, which is 200
  * when a GraphQL response reports a rate limit as an error entry.
  */
-export interface GitHubRefusal {
-  readonly kind:
-    | 'authentication'
-    | 'permission'
-    | 'not-found'
-    | 'validation-rejected'
-    | 'primary-quota-exhausted'
-    | 'secondary-rate-limit'
-    | 'server-error';
-  readonly status: number;
-  readonly message: string;
-}
+export type GitHubRefusal =
+  | Refused<
+      | 'authentication'
+      | 'permission'
+      | 'not-found'
+      | 'primary-quota-exhausted'
+      | 'secondary-rate-limit'
+      | 'server-error'
+    >
+  | (Refused<'validation-rejected'> & { readonly errors: readonly ValidationErrorDetail[] });
 
 export type GitHubFailure =
   | { readonly kind: 'unavailable'; readonly message: string }

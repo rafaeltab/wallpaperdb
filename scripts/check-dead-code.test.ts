@@ -373,17 +373,27 @@ test(
 				"error",
 			);
 		}
-		// Globbed entries may only name tests or framework route files; a glob such
-		// as src/**/*.ts would mark every production module as used.
+		// Workspaces may only declare entries: a per-workspace ignore, project,
+		// or plugin override would hide that workspace's dead code.
 		const workspaces: Record<string, { entry?: string[] }> =
 			productionKnip.workspaces;
+		const suppressingWorkspaces = Object.entries(workspaces)
+			.filter(([, configuration]) =>
+				Object.keys(configuration).some((key) => key !== "entry"),
+			)
+			.map(([workspace]) => workspace);
+		expect(suppressingWorkspaces).toEqual([]);
+		// Globbed entries may only name tests or framework route files; a glob such
+		// as src/**/*.ts or src/**/*.{test.ts,ts} would mark every production
+		// module as used.
+		const testEntryPattern = /\.test\.(?:ts|\{ts,tsx\})$/;
 		const broadEntries = Object.entries(workspaces).flatMap(
 			([workspace, configuration]) =>
 				(configuration.entry ?? [])
 					.filter(
 						(pattern) =>
 							pattern.includes("*") &&
-							!/\.test\.[^/]+$/.test(pattern) &&
+							!testEntryPattern.test(pattern) &&
 							!(
 								workspace === "apps/web" &&
 								pattern === "src/routes/**/*.{ts,tsx}"

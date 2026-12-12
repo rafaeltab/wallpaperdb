@@ -1065,6 +1065,45 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
+    it.each([
+      ['jpeg', '8', 'metadata-pending'],
+      ['jpeg', '10', 'metadata-pending'],
+      ['jpeg', '12', 'metadata-pending'],
+      ['jpeg', '16', 'unsupported'],
+      ['webp', '8', 'metadata-pending'],
+      ['webp', '10', 'unsupported'],
+      ['webp', '12', 'unsupported'],
+      ['webp', '16', 'unsupported'],
+      ['gif', '8', 'metadata-pending'],
+      ['gif', '10', 'unsupported'],
+      ['gif', '12', 'unsupported'],
+      ['gif', '16', 'unsupported'],
+      ['png', '8', 'metadata-pending'],
+      ['png', '10', 'metadata-pending'],
+      ['png', '12', 'metadata-pending'],
+      ['png', '16', 'metadata-pending'],
+      ['avif', '8', 'metadata-pending'],
+      ['avif', '10', 'metadata-pending'],
+      ['avif', '12', 'metadata-pending'],
+      ['avif', '16', 'unsupported'],
+    ])(
+      'decides exact depth against a pending %s Default at depth=%s as %s',
+      async (format, depth, expected) => {
+        const mimeType = format === 'jpeg' ? 'image/jpeg' : `image/${format}`;
+        const def = source('def', {
+          width: 1920,
+          height: 1080,
+          mimeType,
+          model: `sdr-${format}`,
+        });
+        expect(
+          await selected([def], { depth }, 'def', {
+            def: { status: 'pending', retryAt: Date.now() + 4000, facts: null },
+          })
+        ).toBe(expected);
+      }
+    );
+
     it.each<
       [
         string,
@@ -1081,46 +1120,6 @@ describe('Sources.deliver', capabilityTests, () => {
         { range: 'hdr' },
         'unsupported',
       ],
-      ...(['8', '16'] as const).flatMap((depth) =>
-        (
-          [
-            ['jpeg', jpeg('def', 1920, 1080)],
-            ['webp', source('def', { width: 1920, height: 1080 })],
-            [
-              'gif',
-              source('def', {
-                width: 1920,
-                height: 1080,
-                mimeType: 'image/gif',
-                model: 'sdr-gif',
-              }),
-            ],
-            [
-              'png',
-              source('def', {
-                width: 1920,
-                height: 1080,
-                mimeType: 'image/png',
-                model: 'sdr-png',
-              }),
-            ],
-          ] as const
-        ).map(
-          ([name, def]): [
-            string,
-            AcceptedSource[],
-            Readonly<Record<string, SourceInspection>>,
-            Record<string, unknown>,
-            string,
-          ] => [
-            `exact depth=${depth} against pending ${name}`,
-            [def],
-            { def: { status: 'pending', retryAt: Date.now() + 4000, facts: null } },
-            { depth },
-            depth === '16' && name !== 'png' ? 'unsupported' : 'metadata-pending',
-          ]
-        )
-      ),
       [
         'inspected srgb secondary for gamut=p3 under pending Default',
         [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160)],

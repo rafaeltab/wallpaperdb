@@ -32,7 +32,7 @@ export const nonGainMapFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'g
 export function exactFormatAllowsDepth(format: Format, depth: SourceDepth) {
   if (depth.kind !== 'single') return !nonGainMapFormats.has(format);
   if (format === 'webp' || format === 'gif') return depth.bits === 8;
-  return !(format === 'jpg' && depth.bits === 16);
+  return !((format === 'jpg' || format === 'avif') && depth.bits === 16);
 }
 
 export const animated = (facts: SourceFacts) => (facts.animation?.frames ?? 1) > 1;

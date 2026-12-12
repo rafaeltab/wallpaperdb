@@ -1,0 +1,220 @@
+import type {
+  QualifiedRenditionPath,
+  QualifiedRenditionTarget,
+  RenditionAlpha,
+  RenditionPotentialInput,
+  RenditionProcessingJob,
+  RenditionQualification,
+  RenditionQualificationInput,
+  RenditionRequest,
+  SourceDepth,
+  SourceFacts,
+  SupplementaryFacts,
+} from './contract.js';
+import {
+  alphaFormats,
+  alphaPreserved,
+  animated,
+  effectiveAlpha,
+  effectivePreserveRefDepth,
+  exactFormatAllowsDepth,
+  formatByMimeType,
+  isOpaqueColorTransparency,
+  requestedFormat,
+  resizeFormats,
+  sameDepth,
+  type Format,
+} from './proportional-geometry.js';
+
+function resizeDepthForFormat(format: Format, depth: SourceDepth | null): 8 | 16 | undefined {
+  if (depth?.kind !== 'single') return undefined;
+  if (depth.bits === 8) return 8;
+  return format === 'png' && depth.bits === 16 ? 16 : undefined;
+}
+
+function hasCompleteSdrFacts(facts: SourceFacts, supplementary: SupplementaryFacts | null) {
+  return (
+    supplementary?.range === 'sdr' &&
+    supplementary.gamut !== null &&
+    effectiveAlpha(facts, supplementary) !== null
+  );
+}
+
+/** Single owner of static same-format SDR resize qualification shared with capabilities. */
+export function qualifiedResizeDepthBits(
+  facts: SourceFacts,
+  supplementary: SupplementaryFacts | null
+): 8 | 16 | undefined {
+  const format = formatByMimeType[facts.mimeType];
+  if (!format || !resizeFormats.has(format) || animated(facts)) return undefined;
+  if (!hasCompleteSdrFacts(facts, supplementary)) return undefined;
+  return resizeDepthForFormat(format, supplementary?.depth ?? null);
+}
+
+/** Single owner of native static same-format SDR resize job qualification. */
+export function qualifiedResizeJobDepthBits(job: RenditionProcessingJob): 8 | 16 | undefined {
+  if (job.path !== 'sdr-resize' || job.motion !== 'static' || job.range !== 'sdr') return undefined;
+  const sourceFormat = formatByMimeType[job.sourceFacts.mimeType];
+  if (!sourceFormat || job.format !== sourceFormat || !resizeFormats.has(job.format))
+    return undefined;
+  if (animated(job.sourceFacts)) return undefined;
+  return resizeDepthForFormat(job.format, job.depth);
+}
+
+function defaultTransparencyMatches(
+  sourceAlpha: RenditionAlpha,
+  sourceFormat: Format,
+  transparency: QualifiedRenditionTarget['transparency']
+) {
+  if (transparency.kind === 'coerce') return true;
+  if (transparency.kind === 'background')
+    return sourceAlpha === 'opaque' && alphaFormats.has(sourceFormat);
+  return alphaPreserved(sourceAlpha, transparency.alpha);
+}
+
+function defaultSelectorsMatch(
+  sourceFormat: Format,
+  supplementary: SupplementaryFacts,
+  target: QualifiedRenditionTarget
+) {
+  return (
+    target.format === sourceFormat &&
+    target.motion === 'static' &&
+    target.range === 'sdr' &&
+    target.gamut === supplementary.gamut
+  );
+}
+
+function defaultDepthMatches(depth: SourceDepth, targetDepth: QualifiedRenditionTarget['depth']) {
+  return targetDepth.kind === 'auto' || sameDepth(depth, targetDepth.depth);
+}
+
+function qualifyDefaultSdrResize({
+  source,
+  supplementary,
+  target,
+}: RenditionQualificationInput): QualifiedRenditionPath | undefined {
+  if (target.fit !== undefined || target.exactGeometry) return undefined;
+  const depthBits = qualifiedResizeDepthBits(source.facts, supplementary);
+  const sourceFormat = formatByMimeType[source.facts.mimeType];
+  const sourceAlpha = effectiveAlpha(source.facts, supplementary);
+  if (!depthBits || !sourceFormat || !sourceAlpha || !supplementary.gamut) return undefined;
+  const depth: SourceDepth = { kind: 'single', bits: depthBits };
+  const matches =
+    defaultSelectorsMatch(sourceFormat, supplementary, target) &&
+    defaultDepthMatches(depth, target.depth) &&
+    defaultTransparencyMatches(sourceAlpha, sourceFormat, target.transparency);
+  if (!matches) return undefined;
+  return {
+    path: 'sdr-resize',
+    format: sourceFormat,
+    mimeType: source.facts.mimeType,
+    motion: 'static',
+    range: 'sdr',
+    gamut: supplementary.gamut,
+    depth,
+    alpha: sourceAlpha,
+  };
+}
+
+function mayQualifyRequestFormat(
+  request: RenditionRequest,
+  format: Format,
+  reference: RenditionPotentialInput['reference']
+) {
+  return format === requestedFormat(request, format, reference.facts);
+}
+
+function mayQualifyRequestDepth(
+  request: RenditionRequest,
+  format: Format,
+  refSup: SupplementaryFacts | null
+) {
+  if (typeof request.depth === 'number')
+    return resizeDepthForFormat(format, { kind: 'single', bits: request.depth }) !== undefined;
+  if (request.depth === 'preserve' && refSup?.depth)
+    return (
+      resizeDepthForFormat(format, effectivePreserveRefDepth(request, refSup.depth)) !== undefined
+    );
+  return true;
+}
+
+function mayQualifyRequestAlpha(request: RenditionRequest, format: Format) {
+  if (request.padding === 'transparent' && !alphaFormats.has(format)) return false;
+  return !isOpaqueColorTransparency(request.transparency) || alphaFormats.has(format);
+}
+
+function mayQualifySourceInput(
+  source: RenditionPotentialInput['source'],
+  request: RenditionRequest,
+  reference: RenditionPotentialInput['reference'],
+  format: Format,
+  refSup: SupplementaryFacts | null
+) {
+  if (!resizeFormats.has(format) || animated(source.facts)) return false;
+  if (request.range === 'hdr' || (request.range === 'preserve' && refSup?.range === 'hdr'))
+    return false;
+  if (request.motion === 'animated') return false;
+  return request.motion !== 'preserve' || !animated(reference.facts);
+}
+
+function inspectedGamutMatches(
+  request: RenditionRequest,
+  sourceSup: SupplementaryFacts,
+  refSup: SupplementaryFacts | null
+) {
+  if (request.gamut === 'inherit') return true;
+  if (request.gamut === 'preserve') return !refSup?.gamut || sourceSup.gamut === refSup.gamut;
+  return sourceSup.gamut === request.gamut;
+}
+
+function inspectedDepthMatches(
+  request: RenditionRequest,
+  depthBits: 8 | 16,
+  reference: RenditionPotentialInput['reference'],
+  refSup: SupplementaryFacts | null
+) {
+  if (typeof request.depth === 'number') return depthBits === request.depth;
+  if (request.depth !== 'preserve') return true;
+  const depth: SourceDepth = { kind: 'single', bits: depthBits };
+  if (refSup?.depth) return sameDepth(depth, effectivePreserveRefDepth(request, refSup.depth));
+  const refFormat = formatByMimeType[reference.facts.mimeType];
+  return !refFormat || exactFormatAllowsDepth(refFormat, depth);
+}
+
+function mayQualifyInspectedSource({
+  source,
+  request,
+  reference,
+  sourceSup,
+  refSup,
+}: RenditionPotentialInput) {
+  if (!sourceSup) return true;
+  const depthBits = qualifiedResizeDepthBits(source.facts, sourceSup);
+  if (!depthBits) return false;
+  return (
+    inspectedGamutMatches(request, sourceSup, refSup) &&
+    inspectedDepthMatches(request, depthBits, reference, refSup) &&
+    (!isOpaqueColorTransparency(request.transparency) ||
+      effectiveAlpha(source.facts, sourceSup) === 'opaque')
+  );
+}
+
+function mayQualifyDefaultSdrResize(input: RenditionPotentialInput): boolean {
+  const { source, request, reference, target, refSup } = input;
+  const format = formatByMimeType[source.facts.mimeType];
+  if (!format || target.exact || request.fit !== undefined) return false;
+  return (
+    mayQualifySourceInput(source, request, reference, format, refSup) &&
+    mayQualifyRequestFormat(request, format, reference) &&
+    mayQualifyRequestAlpha(request, format) &&
+    mayQualifyRequestDepth(request, format, refSup) &&
+    mayQualifyInspectedSource(input)
+  );
+}
+
+/** Built-in qualification matching the currently qualified native static SDR resize path. */
+export const defaultRenditionQualification: RenditionQualification = {
+  qualify: qualifyDefaultSdrResize,
+  mayQualify: mayQualifyDefaultSdrResize,
+};

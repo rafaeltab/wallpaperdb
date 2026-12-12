@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
+  defaultRenditionQualification,
+  qualifiedResizeJobDepthBits,
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
+  type RenditionProcessingJob,
   type RenditionProcessingResult,
-  type RenditionResizeJob,
 } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild, type NativeChild } from '../native/index.js';
 
@@ -51,12 +53,12 @@ interface Options {
   readonly stagingDir?: string;
 }
 
-function workerArgument(job: RenditionResizeJob, dir: string) {
+function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) {
   return JSON.stringify({
     format: job.format,
     width: job.width,
     height: job.height,
-    depthBits: job.depthBits,
+    depthBits,
     sourceByteLength: job.sourceFacts.byteLength,
     sourceDigest: job.sourceFacts.digest,
     sourcePixels: job.sourceFacts.width * job.sourceFacts.height,
@@ -143,7 +145,7 @@ export function renditionProcessorLayer(options: Options) {
         })
       );
 
-      const runInSlot = (job: RenditionResizeJob, dir: string) =>
+      const runInSlot = (job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) =>
         Effect.scoped(
           Effect.gen(function* () {
             if (disposed)
@@ -165,7 +167,7 @@ export function renditionProcessorLayer(options: Options) {
               });
             return yield* runNativeChild({
               path: workerPath,
-              argument: workerArgument(job, dir),
+              argument: workerArgument(job, depthBits, dir),
               input: opened.bytes,
               maxStdoutBytes,
               parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
@@ -175,8 +177,8 @@ export function renditionProcessorLayer(options: Options) {
           })
         );
 
-      const executeBounded = (job: RenditionResizeJob, dir: string) =>
-        native.run('foreground', runInSlot(job, dir)).pipe(
+      const executeBounded = (job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) =>
+        native.run('foreground', runInSlot(job, depthBits, dir)).pipe(
           Effect.timeoutOrElse({
             duration: options.timeoutMs,
             orElse: () =>
@@ -185,9 +187,16 @@ export function renditionProcessorLayer(options: Options) {
         );
 
       return RenditionProcessor.of({
-        resize: (job) =>
+        qualification: defaultRenditionQualification,
+        process: (job) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
+              const depthBits = qualifiedResizeJobDepthBits(job);
+              if (!depthBits)
+                return yield* new SourceFailure({
+                  operation: 'unsupported-path',
+                  cause: job.path,
+                });
               if (disposed)
                 return yield* new SourceFailure({
                   operation: 'resize-rendition',
@@ -206,7 +215,7 @@ export function renditionProcessorLayer(options: Options) {
                   cause: 'shutting-down',
                 });
               }
-              const outcome = yield* restore(executeBounded(job, dir)).pipe(
+              const outcome = yield* restore(executeBounded(job, depthBits, dir)).pipe(
                 Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupDir : Effect.void))
               );
               if ('limitExceeded' in outcome) {

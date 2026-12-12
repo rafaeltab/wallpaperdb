@@ -93,14 +93,20 @@ async function measure(
   const started = performance.now();
   const outcome = await runtime.runPromise(
     Effect.gen(function* () {
-      const result = yield* (yield* RenditionProcessor).resize({
+      const result = yield* (yield* RenditionProcessor).process({
         assetId: 'measurement',
         sourceId: name,
         sourceFacts,
+        path: 'sdr-resize',
         format,
+        mimeType: mimeByFormat[format],
         width: targetWidth,
         height: targetHeight,
-        depthBits,
+        motion: 'static',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: depthBits },
+        alpha: sourceFacts.hasAlpha ? 'fractional' : 'opaque',
         maxOutputBytes: initialRenditionLimits.maxOutputBytes,
         readExpiresAt: Date.now() + 600000,
       });

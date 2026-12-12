@@ -206,15 +206,20 @@ async function deleteAsset(assetId: string, assetType: 'picture' | 'wallpaper') 
 }
 async function accept(
   assetId: string,
-  operation: 'add' | 'replace-set',
+  operation: 'add' | 'replace-one' | 'replace-set',
   revision: string,
-  bytes: Buffer
+  bytes: Buffer,
+  targetSourceId?: string
 ) {
-  const intent = { operation, expectedSourceSetRevision: revision };
+  const intent = {
+    operation,
+    expectedSourceSetRevision: revision,
+    ...(targetSourceId ? { targetSourceId } : {}),
+  };
   const candidate = await app.inject({
     method: 'POST',
     url: `/assets/${assetId}/source-candidates`,
-    headers: { ...headers, 'idempotency-key': `${assetId}-${revision}` },
+    headers: { ...headers, 'idempotency-key': `${assetId}-${revision}-${operation}` },
     payload: intent,
   });
   const id = candidate.json<{ candidateId: string }>().candidateId;
@@ -231,7 +236,9 @@ async function accept(
     headers,
     payload: intent,
   });
-  expect(accepted.json()).toMatchObject({ status: 'accepted' });
+  const body = accepted.json<{ status: string; sourceId: string; sourceSetRevision: string }>();
+  expect(body).toMatchObject({ status: 'accepted' });
+  return body;
 }
 const picture = (background: string) =>
   sharp({ create: { width: 512, height: 512, channels: 3, background } })
@@ -563,4 +570,273 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
     await rm(cappedStaging, { recursive: true, force: true });
   }
   await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+});
+
+it('selects faithful Sources across additions, Default changes, replacement and withdrawal at a stable Asset URL', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const assetId = await createAsset('wallpaper');
+  const url = `/assets/${assetId}`;
+
+  const jpg1280 = await sharp({
+    create: { width: 1280, height: 720, channels: 3, background: '#aa2222' },
+  })
+    .withMetadata({ exif: { IFD0: { Copyright: 'Source-1280' } } })
+    .jpeg()
+    .toBuffer();
+  const s1 = await accept(assetId, 'add', '0', jpg1280);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
+
+  // Initial state: w=640 resizes 1280x720 Default JPEG (stripping EXIF).
+  const initial640 = await app.inject({ url: `${url}?w=640` });
+  expect(initial640.statusCode).toBe(200);
+  expect(initial640.rawPayload.includes('Source-1280')).toBe(false);
+  const etagInitial640 = String(initial640.headers.etag);
+  expect(await sharp(initial640.rawPayload).metadata()).toMatchObject({ width: 640, height: 360 });
+
+  // Addition 1: add exact 640x360 JPEG -> stable URL switches from resize to exact Source bytes.
+  const jpg640 = await sharp({
+    create: { width: 640, height: 360, channels: 3, background: '#22aa22' },
+  })
+    .withMetadata({ exif: { IFD0: { Copyright: 'Exact-640-Source' } } })
+    .jpeg()
+    .toBuffer();
+  const s2 = await accept(assetId, 'add', s1.sourceSetRevision, jpg640);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
+
+  const exact640 = await app.inject({
+    url: `${url}?w=640`,
+    headers: { 'if-none-match': etagInitial640 },
+  });
+  expect(exact640.statusCode).toBe(200);
+  expect(exact640.rawPayload).toEqual(jpg640);
+  expect(exact640.rawPayload.includes('Exact-640-Source')).toBe(true);
+  const etagExact640 = String(exact640.headers.etag);
+  expect(etagExact640).not.toBe(etagInitial640);
+  // Both axes inherit still delivers Default (s1).
+  expect((await app.inject({ url })).rawPayload).toEqual(jpg1280);
+
+  // Addition 2: add 1920x1080 P3 PNG -> unlocks explicit PNG+P3 while preserve stays on Default s1.
+  const png1920 = await sharp({
+    create: { width: 1920, height: 1080, channels: 3, background: '#2222aa' },
+  })
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const s3 = await accept(assetId, 'add', s2.sourceSetRevision, png1920);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
+
+  expect((await app.inject({ url: `${url}?w=1600` })).statusCode).toBe(422);
+  const explicitPng = await app.inject({ url: `${url}?w=1600&format=png&gamut=p3` });
+  expect(explicitPng.statusCode).toBe(200);
+  expect(explicitPng.headers['content-disposition']).toBe(`inline; filename="${assetId}.png"`);
+  expect(await sharp(explicitPng.rawPayload).metadata()).toMatchObject({
+    width: 1600,
+    height: 900,
+  });
+
+  // Default change: switch Default to s3 (1920x1080 P3 PNG).
+  const switched = await app.inject({
+    method: 'PUT',
+    url: `/assets/${assetId}/default-source`,
+    headers,
+    payload: { sourceId: s3.sourceId, expectedSourceSetRevision: s3.sourceSetRevision },
+  });
+  expect(switched.statusCode).toBe(200);
+  const revAfterDefault = switched.json<{ sourceSetRevision: string }>().sourceSetRevision;
+
+  const newDefault = await app.inject({ url });
+  expect(newDefault.statusCode).toBe(200);
+  expect(newDefault.rawPayload).toEqual(png1920);
+  expect(newDefault.headers).toMatchObject({
+    'content-type': 'image/png',
+    'content-disposition': `inline; filename="${assetId}.png"`,
+  });
+  const etagDefaultS3 = String(newDefault.headers.etag);
+  // Omitted format/gamut now preserve the new Default (PNG, P3), so w=1600 succeeds!
+  const preservedPng = await app.inject({ url: `${url}?w=1600` });
+  expect(preservedPng.statusCode).toBe(200);
+  expect(preservedPng.headers['content-type']).toBe('image/png');
+  expect((await sharp(preservedPng.rawPayload).metadata()).icc).toBeDefined();
+
+  // Replacement (non-Default): replace s2 with new 640x360 JPEG -> invalidates old ETag.
+  const jpg640Replaced = await sharp({
+    create: { width: 640, height: 360, channels: 3, background: '#aaaa22' },
+  })
+    .withMetadata({ exif: { IFD0: { Copyright: 'Replaced-640-Source' } } })
+    .jpeg()
+    .toBuffer();
+  const s2b = await accept(assetId, 'replace-one', revAfterDefault, jpg640Replaced, s2.sourceId);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
+
+  const replaced640 = await app.inject({
+    url: `${url}?w=640&format=jpg&gamut=srgb`,
+    headers: { 'if-none-match': etagExact640 },
+  });
+  expect(replaced640.statusCode).toBe(200);
+  expect(replaced640.rawPayload).toEqual(jpg640Replaced);
+  expect(replaced640.headers.etag).not.toBe(etagExact640);
+
+  // Replacement (Default): replace Default s3 -> replacement inherits Default designation.
+  const png1920Replaced = await sharp({
+    create: { width: 1920, height: 1080, channels: 3, background: '#9933cc' },
+  })
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const s3b = await accept(
+    assetId,
+    'replace-one',
+    s2b.sourceSetRevision,
+    png1920Replaced,
+    s3.sourceId
+  );
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
+
+  const replacedDefault = await app.inject({
+    url,
+    headers: { 'if-none-match': etagDefaultS3 },
+  });
+  expect(replacedDefault.statusCode).toBe(200);
+  expect(replacedDefault.rawPayload).toEqual(png1920Replaced);
+  expect(replacedDefault.headers.etag).not.toBe(etagDefaultS3);
+
+  // Withdrawal 1: withdraw s2b -> w=640&format=jpg&gamut=srgb falls back to resizing s1.
+  const w1 = await app.inject({
+    method: 'DELETE',
+    url: `/assets/${assetId}/sources/${s2b.sourceId}`,
+    headers,
+    payload: { expectedSourceSetRevision: s3b.sourceSetRevision },
+  });
+  expect(w1.statusCode).toBe(200);
+  const revAfterW1 = w1.json<{ sourceSetRevision: string }>().sourceSetRevision;
+
+  const fallback640 = await app.inject({
+    url: `${url}?w=640&format=jpg&gamut=srgb`,
+    headers: { 'if-none-match': String(replaced640.headers.etag) },
+  });
+  expect(fallback640.statusCode).toBe(200);
+  expect(fallback640.rawPayload.includes('Replaced-640-Source')).toBe(false);
+  expect(fallback640.rawPayload.includes('Source-1280')).toBe(false);
+  expect(await sharp(fallback640.rawPayload).metadata()).toMatchObject({ width: 640, height: 360 });
+
+  // Withdrawal 2: withdraw s1 -> no JPEG Source remains, so format=jpg returns 422 while Default stays live.
+  const w2 = await app.inject({
+    method: 'DELETE',
+    url: `/assets/${assetId}/sources/${s1.sourceId}`,
+    headers,
+    payload: { expectedSourceSetRevision: revAfterW1 },
+  });
+  expect(w2.statusCode).toBe(200);
+
+  expect((await app.inject({ url: `${url}?w=640&format=jpg&gamut=srgb` })).statusCode).toBe(422);
+  expect((await app.inject({ url })).rawPayload).toEqual(png1920Replaced);
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
+});
+
+it('prefers a smaller faithful Source over larger ineligible Sources across real multi-Source uploads', {
+  ...serviceCompositionTests,
+  timeout: 120000,
+}, async () => {
+  const assetId = await createAsset('wallpaper');
+  const url = `/assets/${assetId}`;
+
+  // Default: 640x360 PNG with fractional alpha (alpha=128) and P3 ICC.
+  const defPng = await sharp({
+    create: {
+      width: 640,
+      height: 360,
+      channels: 4,
+      background: { r: 20, g: 20, b: 20, alpha: 0.5 },
+    },
+  })
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const def = await accept(assetId, 'add', '0', defPng);
+
+  // Larger ineligible #1: 1920x1080 opaque PNG (red, P3) -> lost alpha!
+  const bigOpaqueRed = await sharp({
+    create: { width: 1920, height: 1080, channels: 3, background: { r: 240, g: 20, b: 20 } },
+  })
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const sOpaque = await accept(assetId, 'add', def.sourceSetRevision, bigOpaqueRed);
+
+  // Larger ineligible #2: 1920x1080 fractional-alpha PNG (green, sRGB) -> lost P3 gamut!
+  const bigSrgbGreen = await sharp({
+    create: {
+      width: 1920,
+      height: 1080,
+      channels: 4,
+      background: { r: 20, g: 240, b: 20, alpha: 0.5 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const sSrgb = await accept(assetId, 'add', sOpaque.sourceSetRevision, bigSrgbGreen);
+
+  // Smaller faithful: 1280x720 fractional-alpha PNG (blue, P3) -> preserves both alpha and P3!
+  const smallFaithfulBlue = await sharp({
+    create: {
+      width: 1280,
+      height: 720,
+      channels: 4,
+      background: { r: 20, g: 40, b: 240, alpha: 0.5 },
+    },
+  })
+    .withIccProfile('p3')
+    .png()
+    .toBuffer();
+  const sFaithful = await accept(assetId, 'add', sSrgb.sourceSetRevision, smallFaithfulBlue);
+
+  // Add a 640x360 WebP with fractional alpha + P3 so we can also test both-axes-inherit with ineligible Default.
+  const defWebp = await sharp({
+    create: {
+      width: 640,
+      height: 360,
+      channels: 4,
+      background: { r: 80, g: 80, b: 80, alpha: 0.5 },
+    },
+  })
+    .withIccProfile('p3')
+    .webp({ lossless: true })
+    .toBuffer();
+  const sWebp = await accept(assetId, 'add', sFaithful.sourceSetRevision, defWebp);
+  await inspectionRunner.runPromise(Inspection.use((i) => i.run(20)));
+
+  // Request w=960 (preserves PNG, P3, fractional alpha): must resize smallFaithfulBlue (blue, alpha~128), NOT either 1080p!
+  const resized = await app.inject({ url: `${url}?w=960` });
+  expect(resized.statusCode).toBe(200);
+  const meta = await sharp(resized.rawPayload).metadata();
+  expect(meta).toMatchObject({ width: 960, height: 540, format: 'png' });
+  expect(meta.icc).toBeDefined();
+  const pixel = await sharp(resized.rawPayload)
+    .extract({ left: 480, top: 270, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  expect(pixel[2]).toBeGreaterThan(200); // blue channel from smallFaithfulBlue
+  expect(pixel[0]).toBeLessThan(80);
+  expect(pixel[1]).toBeLessThan(80);
+  expect(pixel[3]).toBeGreaterThan(100);
+  expect(pixel[3]).toBeLessThan(160); // fractional alpha preserved
+
+  // Switch Default to sWebp (640x360 WebP, P3, fractional alpha), then request format=png with both axes inherit:
+  // Default is ineligible (WebP != PNG); larger 1080p PNGs are ineligible (opaque / sRGB) -> 1280x720 smallFaithfulBlue wins!
+  const switched = await app.inject({
+    method: 'PUT',
+    url: `/assets/${assetId}/default-source`,
+    headers,
+    payload: { sourceId: sWebp.sourceId, expectedSourceSetRevision: sWebp.sourceSetRevision },
+  });
+  expect(switched.statusCode).toBe(200);
+
+  const inheritedPng = await app.inject({ url: `${url}?format=png` });
+  expect(inheritedPng.statusCode).toBe(200);
+  expect(inheritedPng.rawPayload).toEqual(smallFaithfulBlue);
+  await expect.poll(reservations, { timeout: 10000 }).toBe(0);
+  await expect.poll(async () => (await readdir(stagingDir)).length, { timeout: 10000 }).toBe(0);
 });

@@ -20,7 +20,18 @@ export {
   renditionSelectors,
   type RenditionRead,
   type RenditionOutcome,
-  type RenditionResizeJob,
+  type RenditionFormat,
+  type RenditionMotion,
+  type RenditionRange,
+  type RenditionGamut,
+  type RenditionAlpha,
+  type QualifiedPathKind,
+  type QualifiedRenditionTarget,
+  type QualifiedRenditionPath,
+  type RenditionQualificationInput,
+  type RenditionPotentialInput,
+  type RenditionQualification,
+  type RenditionProcessingJob,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
   type CandidateIntent,
@@ -41,7 +52,11 @@ export {
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
-export { qualifiedResizeDepthBits } from './proportional-geometry.js';
+export {
+  defaultRenditionQualification,
+  qualifiedResizeDepthBits,
+  qualifiedResizeJobDepthBits,
+} from './rendition-qualification.js';
 export {
   initialRenditionLimits,
   initialSourcePolicies,

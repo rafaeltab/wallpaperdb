@@ -1,8 +1,14 @@
-import type { RenditionRequest, SourceFacts, SupplementaryFacts } from './contract.js';
+import type {
+  RenditionAlpha,
+  RenditionFormat,
+  RenditionRequest,
+  SourceDepth,
+  SourceFacts,
+  SupplementaryFacts,
+} from './contract.js';
 import type { RenditionLimits } from './policy.js';
 
-export type Format = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
-export type ResizeFormat = 'jpg' | 'png' | 'webp';
+export type Format = RenditionFormat;
 
 export const formatByMimeType: Readonly<Record<string, Format>> = {
   'image/jpeg': 'jpg',
@@ -11,8 +17,23 @@ export const formatByMimeType: Readonly<Record<string, Format>> = {
   'image/avif': 'avif',
   'image/gif': 'gif',
 };
+export const mimeTypeByFormat: Readonly<Record<Format, string>> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+};
 export const alphaFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'avif', 'gif']);
+export const animatedFormats: ReadonlySet<Format> = new Set(['webp', 'avif', 'gif']);
 export const resizeFormats: ReadonlySet<Format> = new Set(['jpg', 'png', 'webp']);
+export const nonGainMapFormats: ReadonlySet<Format> = new Set(['png', 'webp', 'gif']);
+
+export function exactFormatAllowsDepth(format: Format, depth: SourceDepth) {
+  if (depth.kind !== 'single') return !nonGainMapFormats.has(format);
+  if (format === 'webp' || format === 'gif') return depth.bits === 8;
+  return !((format === 'jpg' || format === 'avif') && depth.bits === 16);
+}
 
 export const animated = (facts: SourceFacts) => (facts.animation?.frames ?? 1) > 1;
 export const intakeRange = (facts: SourceFacts) =>
@@ -21,6 +42,48 @@ export const effectiveAlpha = (facts: SourceFacts, supplementary: SupplementaryF
   facts.hasAlpha === false ? ('opaque' as const) : (supplementary?.alpha ?? null);
 export const withinLimits = (width: number, height: number, limits: RenditionLimits) =>
   width <= limits.maxWidth && height <= limits.maxHeight && width * height <= limits.maxPixels;
+export const isOpaqueColorTransparency = (transparency: RenditionRequest['transparency']) =>
+  transparency !== 'inherit' && transparency !== 'coerce' && transparency !== 'preserve';
+
+export function formatSupportsAlpha(format: Format, alpha: RenditionAlpha) {
+  if (format === 'jpg') return alpha === 'opaque';
+  if (format === 'gif') return alpha !== 'fractional';
+  return true;
+}
+
+export function sameDepth(a: SourceDepth, b: SourceDepth) {
+  if (a.kind !== b.kind) return false;
+  return a.kind === 'single' && b.kind === 'single'
+    ? a.bits === b.bits
+    : a.kind === 'gain-map' &&
+        b.kind === 'gain-map' &&
+        a.baseBits === b.baseBits &&
+        a.mapBits === b.mapBits;
+}
+
+export function requestedFormat(
+  request: RenditionRequest,
+  sourceFormat: Format,
+  reference: SourceFacts
+): Format | undefined {
+  if (request.format === 'inherit') return sourceFormat;
+  return request.format === 'preserve' ? formatByMimeType[reference.mimeType] : request.format;
+}
+
+export function effectivePreserveRefDepth(
+  request: RenditionRequest,
+  refDepth: SourceDepth
+): SourceDepth {
+  return request.range === 'sdr' && refDepth.kind === 'gain-map'
+    ? { kind: 'single', bits: refDepth.baseBits }
+    : refDepth;
+}
+
+export function alphaPreserved(actual: RenditionAlpha, expected: RenditionAlpha) {
+  if (expected === 'opaque') return actual === 'opaque';
+  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
+  return actual === 'fractional';
+}
 
 /** Exact rational half-up rounding for positive integer numerator/denominator. */
 function roundHalfUp(numerator: bigint, denominator: bigint): number {
@@ -88,32 +151,4 @@ export function resolveProportionalTarget(
   if (width === 'inherit' && typeof height === 'number')
     return resolveSingleAxis(height, source.height, source.width, request.fit, false);
   return resolveConcretePair(width as number, height as number, source, request.fit);
-}
-
-function hasCompleteSdrFacts(facts: SourceFacts, supplementary: SupplementaryFacts | null) {
-  return (
-    supplementary?.range === 'sdr' &&
-    supplementary.gamut !== null &&
-    effectiveAlpha(facts, supplementary) !== null
-  );
-}
-
-function qualifiedDepthForFormat(
-  format: Format,
-  depth: SupplementaryFacts['depth']
-): 8 | 16 | undefined {
-  if (depth?.kind !== 'single') return undefined;
-  if (depth.bits === 8) return 8;
-  return format === 'png' && depth.bits === 16 ? 16 : undefined;
-}
-
-/** Single owner of static same-format SDR resize qualification shared with capabilities. */
-export function qualifiedResizeDepthBits(
-  facts: SourceFacts,
-  supplementary: SupplementaryFacts | null
-): 8 | 16 | undefined {
-  const format = formatByMimeType[facts.mimeType];
-  if (!format || !resizeFormats.has(format) || animated(facts)) return undefined;
-  if (!hasCompleteSdrFacts(facts, supplementary)) return undefined;
-  return qualifiedDepthForFormat(format, supplementary?.depth ?? null);
 }

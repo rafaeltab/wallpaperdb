@@ -33,10 +33,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4113",
-          "x-ratelimit-reset": "1797063291",
+          "x-ratelimit-remaining": "4993",
+          "x-ratelimit-reset": "1797066061",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "887"
+          "x-ratelimit-used": "7"
         },
         "body": {
           "data": {
@@ -297,10 +297,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4112",
+          "x-ratelimit-remaining": "3846",
           "x-ratelimit-reset": "1797063291",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "888"
+          "x-ratelimit-used": "1154"
         },
         "body": {
           "data": {
@@ -515,10 +515,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4464",
-          "x-ratelimit-reset": "1797062445",
+          "x-ratelimit-remaining": "3844",
+          "x-ratelimit-reset": "1797063291",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "536"
+          "x-ratelimit-used": "1156"
         },
         "body": {
           "data": {
@@ -750,10 +750,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4463",
-          "x-ratelimit-reset": "1797062445",
+          "x-ratelimit-remaining": "3843",
+          "x-ratelimit-reset": "1797063291",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "537"
+          "x-ratelimit-used": "1157"
         },
         "body": {
           "data": {

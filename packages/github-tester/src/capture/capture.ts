@@ -84,7 +84,7 @@ export async function captureGitHub(options: CaptureOptions): Promise<readonly s
   const direct = createGitHub({ ...target, baseUrl });
   await requirePrivate(direct, `${owner}/${repository}`);
   await requirePrivateProject(direct, `Project ${project.number} of ${owner}`);
-  await prepareWrites(direct, `${owner}/${repository}`);
+  await prepareWrites(direct, { baseUrl, token, owner, repository });
   const relay = await startRecordingRelay(baseUrl);
   try {
     const github = createGitHub({ ...target, baseUrl: relay.baseUrl });

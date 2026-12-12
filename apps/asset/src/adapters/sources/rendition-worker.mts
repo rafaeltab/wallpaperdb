@@ -9,6 +9,7 @@ import {
   centeredPadding,
   composite16,
   convertSrgbPadding,
+  createWebpAnimationWriter,
   pad16BitCanvas,
   type Padding16,
   readEncodingSignalsFile,
@@ -39,12 +40,15 @@ const input = z
       z.object({ kind: z.literal('composite'), color: hexColor }).strict(),
     ]),
     depthBits: z.union([z.literal(8), z.literal(16)]),
+    motion: z.enum(['static', 'animated']),
+    sourceFrames: z.number().int().positive(),
     sourceByteLength: z.number().int().positive(),
     sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
     sourcePixels: z.number().int().positive(),
     maxOutputBytes: z.number().int().positive(),
     inputPath: z.string().min(1),
     stagePath: z.string().min(1),
+    framesPath: z.string().min(1),
     outputPath: z.string().min(1),
   })
   .strict()
@@ -68,6 +72,9 @@ const mimeByFormat = {
 const convertGamut = input.gamutOperation === 'convert';
 const compositeColor =
   input.alphaOperation.kind === 'composite' ? input.alphaOperation.color : undefined;
+/** Animated output decodes every fully composed frame; static output only the first. */
+const animatedOutput = input.motion === 'animated';
+const outputFrames = animatedOutput ? input.sourceFrames : 1;
 
 async function streamSourceToFile(): Promise<boolean> {
   const hash = createHash('sha256');
@@ -119,8 +126,12 @@ const canvasOptions = { failOn: 'warning', limitInputPixels: input.width * input
 let basePath = input.inputPath;
 let dropAlphaInPipeline = false;
 
-function sourceBase() {
-  const base = sharp(basePath, openOptions).rotate();
+/** Opens the upright Source image a pipeline starts from: the staged Source or one frame. */
+type Open = () => sharp.Sharp;
+const openSource: Open = () => sharp(basePath, openOptions).rotate();
+
+function sourceBase(open: Open) {
+  const base = open();
   return dropAlphaInPipeline ? base.removeAlpha() : base;
 }
 
@@ -152,19 +163,22 @@ async function prepareSource(sourceMeta: Metadata) {
   basePath = input.stagePath;
 }
 
-function resizedContent(sourceMeta: Metadata) {
-  const base = sourceBase();
+function resizedContent(sourceMeta: Metadata, open: Open) {
+  const base = sourceBase(open);
   return resizes(sourceMeta)
     ? base.resize(input.contentWidth, input.contentHeight, { fit: 'fill' })
     : base;
 }
 
-function framedContent(sourceMeta: Metadata) {
+function framedContent(sourceMeta: Metadata, open: Open) {
   if (input.framing === 'cover')
-    return sourceBase().resize(input.width, input.height, { fit: 'cover', position: 'centre' });
+    return sourceBase(open).resize(input.width, input.height, {
+      fit: 'cover',
+      position: 'centre',
+    });
   if (input.framing === 'fill')
-    return sourceBase().resize(input.width, input.height, { fit: 'fill' });
-  return resizedContent(sourceMeta);
+    return sourceBase(open).resize(input.width, input.height, { fit: 'fill' });
+  return resizedContent(sourceMeta, open);
 }
 
 type Padding = NonNullable<typeof input.padding>;
@@ -297,15 +311,95 @@ function framePadding() {
   return input.padding;
 }
 
-function sourceContent(sourceMeta: Metadata, padding: Padding | undefined): Content {
+function sourceContent(
+  sourceMeta: Metadata,
+  padding: Padding | undefined,
+  open: Open = openSource
+): Content {
   return {
-    image: padding === undefined ? framedContent(sourceMeta) : resizedContent(sourceMeta),
+    image:
+      padding === undefined ? framedContent(sourceMeta, open) : resizedContent(sourceMeta, open),
     grey: isGrey(sourceMeta),
     sixteen: sourceMeta.depth === 'ushort',
   };
 }
 
+const animationOptions = (pixels: number) =>
+  ({ sequentialRead: true, failOn: 'warning', limitInputPixels: pixels, animated: true }) as const;
+
+/** Applies the framing, padding and composite to one fully composed 8-bit RGBA frame. Resizing
+ * each frame on its own keeps resampling from mixing neighbouring frames. */
+function shapeFrame(frame: Buffer, sourceMeta: Metadata, padding: Padding | undefined) {
+  const { width, height } = displayedSize(sourceMeta);
+  const open: Open = () => sharp(frame, { raw: { width, height, channels: 4 } });
+  const content = sourceContent(sourceMeta, padding, open);
+  const shaped = padding === undefined ? composite8(content) : contain8(content, padding);
+  return shaped.image.webp({ lossless: true, effort: 0 }).toBuffer();
+}
+
+/** Frames keep the Source samples and profile when the output keeps the gamut. Converted frames
+ * move into the sRGB working space that converted padding and composite colors use, as stills
+ * do, before the output transform. */
+const stageProfile = (image: sharp.Sharp) => (convertGamut ? image : image.keepIccProfile());
+
+/** Decodes every fully composed Source frame once into an uncompressed staged file that libvips
+ * writes and reads without holding the whole animation in memory. */
+async function decodeFrames() {
+  const total = input.sourcePixels * input.sourceFrames;
+  const timing = await sharp(input.inputPath, animationOptions(total)).metadata();
+  const delays = timing.delay ?? [];
+  if (timing.loop === undefined || delays.length !== input.sourceFrames)
+    throw new Error('Source timing missing');
+  await stageProfile(sharp(input.inputPath, animationOptions(total)).ensureAlpha()).toFile(
+    input.framesPath
+  );
+  return { loop: timing.loop, delays };
+}
+
+async function readFrame(index: number, width: number, height: number) {
+  const options = {
+    failOn: 'warning',
+    limitInputPixels: input.sourcePixels * input.sourceFrames,
+  } as const;
+  const { data, info } = await stageProfile(
+    sharp(input.framesPath, options).extract({ left: 0, top: index * height, width, height })
+  )
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  if (info.channels !== 4) throw new Error('Unexpected frame channels');
+  return data;
+}
+
+/** Shapes every Source frame on its own and stages the results losslessly with the Source delays
+ * and loop count for the output encoder. */
+async function stageAnimation(sourceMeta: Metadata): Promise<Content> {
+  const { loop, delays } = await decodeFrames();
+  const { width, height } = displayedSize(sourceMeta);
+  const padding = framePadding();
+  const writer = await createWebpAnimationWriter(input.stagePath, {
+    width: input.width,
+    height: input.height,
+    loop,
+    ...(sourceMeta.icc && !convertGamut ? { icc: sourceMeta.icc } : {}),
+  });
+  try {
+    for (const [index, delay] of delays.entries()) {
+      const frame = await readFrame(index, width, height);
+      await writer.add(await shapeFrame(frame, sourceMeta, padding), delay);
+    }
+  } finally {
+    await writer.close();
+  }
+  await unlink(input.framesPath);
+  const stage = sharp(
+    input.stagePath,
+    animationOptions(input.width * input.height * delays.length)
+  );
+  return { image: stage, grey: false, sixteen: false };
+}
+
 async function buildPipeline(sourceMeta: Metadata) {
+  if (animatedOutput) return finish(await stageAnimation(sourceMeta));
   await prepareSource(sourceMeta);
   const padding = framePadding();
   const chromaticColors = chromatic(padding) || chromatic(compositeColor);
@@ -351,10 +445,11 @@ async function encodeBounded(sourceMeta: Metadata, preserveCicp: Buffer | undefi
   }
 }
 
+/** Encoders may merge identical consecutive frames, so an animation never gains frames. */
 const matchesEncoding = (outMeta: Metadata) =>
   outMeta.format === sharpFormats[input.format] &&
   (input.format !== 'avif' || outMeta.compression === 'av1') &&
-  (outMeta.pages ?? 1) === 1;
+  (outMeta.pages ?? 1) <= outputFrames;
 
 function assertValidOutputMetadata(outMeta: Metadata) {
   const upright = outMeta.orientation === undefined || outMeta.orientation === 1;
@@ -363,16 +458,31 @@ function assertValidOutputMetadata(outMeta: Metadata) {
     matchesEncoding(outMeta) &&
     Boolean(outMeta.channels) &&
     outMeta.width === input.width &&
-    outMeta.height === input.height;
+    (outMeta.pageHeight ?? outMeta.height) === input.height;
   if (!upright || !clean || !matched) throw new Error('Output verification failed');
 }
 
+/** The encoded frame count, loop count and delays of an animated output; the parent checks
+ * them against the Source timeline. */
+function outputAnimation(outMeta: Metadata) {
+  const frames = outMeta.pages ?? 1;
+  if (frames < 2) return undefined;
+  if (outMeta.loop === undefined || outMeta.delay?.length !== frames)
+    throw new Error('Output timing missing');
+  return { frames, loop: outMeta.loop, delaysMs: outMeta.delay };
+}
+
 async function inspectOutput(byteLength: number, digest: string) {
-  const options = { failOn: 'warning', limitInputPixels: input.width * input.height } as const;
+  const options = {
+    failOn: 'warning',
+    limitInputPixels: input.width * input.height * outputFrames,
+    animated: animatedOutput,
+  } as const;
   const outMeta = await sharp(input.outputPath, options).metadata();
   assertValidOutputMetadata(outMeta);
   const signals = await readEncodingSignalsFile(input.format, input.outputPath, byteLength);
   const classified = await inspectSharpFacts(input.outputPath, outMeta, signals, options);
+  const animation = outputAnimation(outMeta);
   return {
     width: input.width,
     height: input.height,
@@ -380,15 +490,18 @@ async function inspectOutput(byteLength: number, digest: string) {
     mimeType: mimeByFormat[input.format],
     byteLength,
     digest,
-    motion: 'static' as const,
+    motion: animation ? ('animated' as const) : ('static' as const),
     ...classified,
     orientation: outMeta.orientation ?? 1,
+    ...(animation ? { animation } : {}),
   };
 }
 
 const removeStaged = () =>
   Promise.all(
-    [input.inputPath, input.stagePath].map((path) => unlink(path).catch(() => undefined))
+    [input.inputPath, input.stagePath, input.framesPath].map((path) =>
+      unlink(path).catch(() => undefined)
+    )
   );
 
 const srgbCicp = Buffer.from([1, 13, 0, 1]);
@@ -474,11 +587,17 @@ async function expandProfiledGrey(sourceMeta: Metadata) {
   await rename(input.stagePath, input.inputPath);
 }
 
+/** Animations are upright WebP; orienting their stacked frames as one image would mix them. */
+const supportedFrames = (sourceMeta: Metadata) =>
+  (sourceMeta.pages ?? 1) === input.sourceFrames &&
+  (input.sourceFrames === 1 ||
+    (input.sourceFormat === 'webp' && (sourceMeta.orientation ?? 1) === 1));
+
 /** The bytes match the qualified Source format and frame count; ICC gamut conversion is only
  * faithful for 8-bit samples. */
 const supportedSource = (sourceMeta: Metadata) =>
   sourceMeta.format === sharpFormats[input.sourceFormat] &&
-  (sourceMeta.pages ?? 1) === 1 &&
+  supportedFrames(sourceMeta) &&
   !(convertGamut && sourceMeta.depth === 'ushort');
 
 try {

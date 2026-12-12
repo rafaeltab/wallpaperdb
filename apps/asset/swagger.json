@@ -367,6 +367,18 @@
                           "maxPixels": {
                             "type": "integer"
                           },
+                          "maxAnimationFrames": {
+                            "type": "integer",
+                            "description": "Most Source frames an animated output decodes."
+                          },
+                          "maxAnimationPixels": {
+                            "type": "integer",
+                            "description": "Most Source frames times Source frame pixels an animated output decodes."
+                          },
+                          "maxOutputBytes": {
+                            "type": "integer",
+                            "description": "Largest generated encoded output."
+                          },
                           "fits": {
                             "type": "array",
                             "items": {
@@ -375,7 +387,15 @@
                             }
                           }
                         },
-                        "required": ["maxWidth", "maxHeight", "maxPixels", "fits"],
+                        "required": [
+                          "maxWidth",
+                          "maxHeight",
+                          "maxPixels",
+                          "maxAnimationFrames",
+                          "maxAnimationPixels",
+                          "maxOutputBytes",
+                          "fits"
+                        ],
                         "additionalProperties": false
                       }
                     },
@@ -742,6 +762,18 @@
                               "maxPixels": {
                                 "type": "integer"
                               },
+                              "maxAnimationFrames": {
+                                "type": "integer",
+                                "description": "Most Source frames an animated output decodes."
+                              },
+                              "maxAnimationPixels": {
+                                "type": "integer",
+                                "description": "Most Source frames times Source frame pixels an animated output decodes."
+                              },
+                              "maxOutputBytes": {
+                                "type": "integer",
+                                "description": "Largest generated encoded output."
+                              },
                               "fits": {
                                 "type": "array",
                                 "items": {
@@ -750,7 +782,15 @@
                                 }
                               }
                             },
-                            "required": ["maxWidth", "maxHeight", "maxPixels", "fits"],
+                            "required": [
+                              "maxWidth",
+                              "maxHeight",
+                              "maxPixels",
+                              "maxAnimationFrames",
+                              "maxAnimationPixels",
+                              "maxOutputBytes",
+                              "fits"
+                            ],
                             "additionalProperties": false
                           }
                         },
@@ -1317,7 +1357,7 @@
       "get": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified static SDR rendition (JPEG, PNG or WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
+        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified SDR rendition (static JPEG, PNG or WebP Sources and first frames of animated WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF, and animated WebP Sources kept animated in WebP or GIF with their composed frames, delays and loop count, with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
         "parameters": [
           {
             "schema": {
@@ -1363,7 +1403,7 @@
             "in": "query",
             "name": "format",
             "required": false,
-            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit."
+            "description": "Output format. Static SDR JPEG, PNG and WebP Sources and the first frame of animated SDR WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit. Animations stay animated only in webp and gif."
           },
           {
             "schema": {
@@ -1391,7 +1431,8 @@
             },
             "in": "query",
             "name": "motion",
-            "required": false
+            "required": false,
+            "description": "preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), beyond the configured animation frame and frame-pixel limits, or when every frame is or becomes identical, which the encoders merge into one still."
           },
           {
             "schema": {
@@ -1523,7 +1564,7 @@
       "head": {
         "summary": "Deliver an Asset Rendition",
         "tags": ["Renditions"],
-        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified static SDR rendition (JPEG, PNG or WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
+        "description": "Resolves the complete request across active Sources before ranking eligible inputs: authored SDR precedes embedded authored SDR base then qualified conversion, followed by smallest adequate displayed area (or eligible Default / largest eligible Source within the required class when both axes inherit) with exact Source bytes, least processing and stable identity tie-breaks. Serves exact Source bytes (including their metadata) when recorded facts prove the complete request (including unused contain padding), or a qualified SDR rendition (static JPEG, PNG or WebP Sources and first frames of animated WebP Sources converted to JPEG, PNG, WebP, AVIF or GIF, and animated WebP Sources kept animated in WebP or GIF with their composed frames, delays and loop count, with qualified gamut, depth and transparency changes) with omitted fit or explicit inside, contain, cover or fill (normalizing orientation, stripping private metadata while keeping color profiles, and enforcing the configurable 64 MiB encoded output cap before headers). Omitted dimensions inherit from one selected Source; omitted format, motion, range, gamut and transparency preserve the Default Source; omitted fit requires strict proportional sizing with half-up rounding and at-most-one-pixel correction toward an explicit pair without enlargement. Explicit inside scales proportionally within bounds without padding; contain produces the exact centered padded canvas within supplying Source bounds (default opaque black preserving Source alpha, explicit sRGB color converted to an sRGB or Display-P3 output gamut and failing 422 for other outputs such as Rec. 2020 unless it is black or white, or transparent introducing alpha on alpha-capable formats and failing 422 for JPEG even with transparency=coerce); cover center-crops; fill stretches. Responses use Cache-Control: no-cache and strong representation-specific ETags (HEAD omits values requiring generation).",
         "parameters": [
           {
             "schema": {
@@ -1569,7 +1610,7 @@
             "in": "query",
             "name": "format",
             "required": false,
-            "description": "Output format. Static SDR JPEG, PNG and WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit."
+            "description": "Output format. Static SDR JPEG, PNG and WebP Sources and the first frame of animated SDR WebP Sources convert to jpg, png, webp, avif or gif; gif outputs are sRGB and 8-bit. Animations stay animated only in webp and gif."
           },
           {
             "schema": {
@@ -1597,7 +1638,8 @@
             },
             "in": "query",
             "name": "motion",
-            "required": false
+            "required": false,
+            "description": "preserve (default) follows the Default Source, inherit follows the selected Source. static yields the first fully composed frame of an animation; a static Source can encode as a single-frame GIF. animated requires an animated Source and keeps every composed frame, its delay, the loop count and alpha in webp or gif. It fails 422 for other formats (including AVIF), for delays the encoder would change (WebP rewrites delays of at most 10 ms; GIF stores whole centiseconds up to 655,350 ms), beyond the configured animation frame and frame-pixel limits, or when every frame is or becomes identical, which the encoders merge into one still."
           },
           {
             "schema": {

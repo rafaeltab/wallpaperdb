@@ -13,6 +13,8 @@ export interface RenditionProcessorContractParticipant {
   readonly port: RenditionProcessorPort;
   readonly sampleSource: AcceptedSource;
   readonly sampleSupplementary: SupplementaryFacts;
+  /** An opaque sRGB animated WebP whose delays both GIF and WebP keep. */
+  readonly sampleAnimation: AcceptedSource;
   readonly close: () => Promise<void>;
 }
 
@@ -194,6 +196,96 @@ export function renditionProcessorContract(
           const err = await Effect.runPromise(env.port.process(badJob).pipe(Effect.flip));
           expect(err).toBeInstanceOf(SourceFailure);
           expect(err).toMatchObject({ _tag: 'SourceFailure', operation: 'unsupported-path' });
+        }
+      } finally {
+        await env.close();
+      }
+    });
+
+    it('qualifies and processes animated GIF and first-frame output of an animation with its timing', async () => {
+      const env = await setup();
+      try {
+        const source = env.sampleAnimation;
+        const { width, height } = source.facts;
+        const request: RenditionRequest = {
+          width: 'inherit',
+          height: 'inherit',
+          format: 'gif',
+          motion: 'preserve',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: 'auto',
+          transparency: 'preserve',
+        };
+        const potential = (change: Partial<RenditionRequest>) =>
+          env.port.qualification.mayQualify({
+            source,
+            request: { ...request, ...change },
+            reference: source,
+            target: { width, height, exact: true, framing: 'proportional' },
+            sourceSup: null,
+            refSup: null,
+          });
+        expect(potential({})).toBe(true);
+        expect(potential({ format: 'avif' })).toBe(false);
+        expect(potential({ format: 'avif', motion: 'static' })).toBe(true);
+        const target = (motion: 'static' | 'animated', format: 'gif' | 'png') =>
+          ({
+            width,
+            height,
+            framing: 'proportional',
+            contentWidth: width,
+            contentHeight: height,
+            exactGeometry: true,
+            format,
+            mimeType: `image/${format}`,
+            motion,
+            range: 'sdr',
+            gamut: 'srgb',
+            depth: { kind: 'auto' },
+            transparency: { kind: 'preserve-alpha', alpha: 'opaque' },
+          }) as const;
+        for (const [motion, format] of [
+          ['animated', 'gif'],
+          ['static', 'png'],
+        ] as const) {
+          const qualified = env.port.qualification.qualify({
+            source,
+            supplementary: env.sampleSupplementary,
+            target: target(motion, format),
+          });
+          expect(qualified).toMatchObject({ path: 'convert', format, motion });
+          if (!qualified) throw new Error('Expected qualified path');
+          const result = await Effect.runPromise(
+            env.port.process({
+              assetId: 'asset_contract',
+              sourceId: source.sourceId,
+              sourceFacts: source.facts,
+              path: qualified.path,
+              format: qualified.format,
+              mimeType: qualified.mimeType,
+              width,
+              height,
+              framing: 'proportional',
+              contentWidth: width,
+              contentHeight: height,
+              motion: qualified.motion,
+              range: qualified.range,
+              gamut: qualified.gamut,
+              depth: qualified.depth,
+              alpha: qualified.alpha,
+              gamutOperation: qualified.gamutOperation,
+              alphaOperation: qualified.alphaOperation,
+              maxOutputBytes: 64 * 1024 * 1024,
+              readExpiresAt: Date.now() + 60000,
+            })
+          );
+          if (result.kind !== 'processed') throw new Error('Expected processed');
+          expect(result.facts).toMatchObject({ width, height, format, motion, alpha: 'opaque' });
+          expect(result.facts.animation).toEqual(
+            motion === 'animated' ? source.facts.animation : undefined
+          );
+          await Effect.runPromise(result.close());
         }
       } finally {
         await env.close();

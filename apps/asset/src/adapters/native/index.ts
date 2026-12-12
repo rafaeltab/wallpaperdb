@@ -32,3 +32,4 @@ export {
   wrapTiff16,
   type Padding16,
 } from './padding.js';
+export { createWebpAnimationWriter, type WebpAnimationWriter } from './webp-animation.js';

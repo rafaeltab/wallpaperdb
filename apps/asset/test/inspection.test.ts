@@ -202,7 +202,10 @@ describe('byte-free capability reads', capabilityTests, () => {
         {
           sourceId: 'source_a',
           facts: animated,
-          inspection: { status: 'inspected', facts: { ...complete, alpha: 'binary' } },
+          inspection: {
+            status: 'inspected',
+            facts: { ...complete, gamut: null, alpha: 'binary' },
+          },
         },
       ])
     ).run((i) => i.capabilities('asset_1'));
@@ -217,6 +220,9 @@ describe('byte-free capability reads', capabilityTests, () => {
         maxWidth: initialRenditionLimits.maxWidth,
         maxHeight: initialRenditionLimits.maxHeight,
         maxPixels: initialRenditionLimits.maxPixels,
+        maxAnimationFrames: initialRenditionLimits.maxAnimationFrames,
+        maxAnimationPixels: initialRenditionLimits.maxAnimationPixels,
+        maxOutputBytes: initialRenditionLimits.maxOutputBytes,
         fits: ['inside', 'contain', 'cover', 'fill'],
       },
     ]);
@@ -236,7 +242,7 @@ describe('byte-free capability reads', capabilityTests, () => {
         format: 'webp',
         motion: 'animated',
         range: 'sdr',
-        gamut: 'srgb',
+        gamut: null,
         depth: { kind: 'single', bits: 8 },
         alpha: 'binary',
         coverage: [{ nativeIndex: 0, limitsIndex: null }],
@@ -246,7 +252,14 @@ describe('byte-free capability reads', capabilityTests, () => {
   });
 
   it('publishes configured operational limits on qualified conversion rows', async () => {
-    const customLimits = { maxWidth: 4096, maxHeight: 2160, maxPixels: 8847360 };
+    const customLimits = {
+      maxWidth: 4096,
+      maxHeight: 2160,
+      maxPixels: 8847360,
+      maxAnimationFrames: 500,
+      maxAnimationPixels: 20000000,
+      maxOutputBytes: 1024 * 1024,
+    };
     const runtime = ManagedRuntime.make(
       makeInspectionLayer(customLimits).pipe(
         Layer.provide(
@@ -335,6 +348,137 @@ describe('byte-free capability reads', capabilityTests, () => {
       'webp srgb 8 fractional 0',
       'webp srgb 8 opaque 0',
     ]);
+  });
+
+  it.each([
+    ['WebP and GIF for whole-centisecond delays above 10 ms', [100, 40], ['gif', 'webp'], []],
+    ['only WebP for delays GIF rounds', [15, 100], ['webp'], []],
+    [
+      'only GIF for delays WebP rewrites, beside the exact animated Source',
+      [10, 0],
+      ['gif'],
+      ['animated webp srgb 8 binary'],
+    ],
+  ])(
+    'lists first-frame static rows and timing-preserving animated rows: %s',
+    async (_name, delaysMs, animatedFormats, originalOnly) => {
+      const result = await harness(
+        asset([
+          {
+            sourceId: 'source_1',
+            facts: {
+              ...jpeg(512, 512),
+              model: 'animated-sdr-webp',
+              mimeType: 'image/webp',
+              hasAlpha: true,
+              animation: { frames: 2, loop: 3, delaysMs },
+            },
+            inspection: { status: 'inspected', facts: { ...complete, alpha: 'binary' } },
+          },
+        ])
+      ).run((i) => i.capabilities('asset_1'));
+      if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+      const label = (row: (typeof result.snapshot.capabilities)[number]) => {
+        expect(row).toMatchObject({ range: 'sdr' });
+        const bits = row.depth?.kind === 'single' ? row.depth.bits : null;
+        return `${row.motion} ${row.format} ${row.gamut} ${bits} ${row.alpha}`;
+      };
+      const native = result.snapshot.capabilities.filter((row) => row.kind === 'original-only');
+      expect(native.map(label)).toEqual(originalOnly);
+      for (const row of native)
+        expect(row.coverage).toEqual([{ nativeIndex: 0, limitsIndex: null }]);
+      const rows = result.snapshot.capabilities
+        .filter((row) => row.kind === 'qualified')
+        .map(label);
+      expect(rows.filter((row) => row.startsWith('animated'))).toEqual(
+        animatedFormats
+          .flatMap((format) => [
+            `animated ${format} p3 8 binary`,
+            `animated ${format} p3 8 opaque`,
+            `animated ${format} srgb 8 binary`,
+            `animated ${format} srgb 8 opaque`,
+          ])
+          .filter((row) => !row.startsWith('animated gif p3'))
+      );
+      expect(rows.filter((row) => row.startsWith('static'))).toEqual([
+        'static avif p3 8 binary',
+        'static avif p3 8 opaque',
+        'static avif srgb 8 binary',
+        'static avif srgb 8 opaque',
+        'static gif srgb 8 binary',
+        'static gif srgb 8 opaque',
+        'static jpg p3 8 opaque',
+        'static jpg srgb 8 opaque',
+        'static png p3 8 binary',
+        'static png p3 8 opaque',
+        'static png srgb 16 binary',
+        'static png srgb 16 opaque',
+        'static png srgb 8 binary',
+        'static png srgb 8 opaque',
+        'static webp p3 8 binary',
+        'static webp p3 8 opaque',
+        'static webp srgb 8 binary',
+        'static webp srgb 8 opaque',
+      ]);
+    }
+  );
+
+  it('lists first-frame rows and the exact animated Source for an animation beyond the configured animation limits', async () => {
+    const runtime = ManagedRuntime.make(
+      makeInspectionLayer({ maxAnimationFrames: 1 }).pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(InspectionStore, {
+              describe: () =>
+                Effect.succeed(
+                  asset([
+                    {
+                      sourceId: 'source_1',
+                      facts: {
+                        ...jpeg(512, 512),
+                        model: 'animated-sdr-webp',
+                        mimeType: 'image/webp',
+                        animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
+                      },
+                      inspection: { status: 'inspected', facts: complete },
+                    },
+                  ])
+                ),
+              claim: () => Effect.succeed([]),
+              completed: () => Effect.void,
+              failed: () => Effect.void,
+              pendingAlerts: () => Effect.succeed({ alerts: [], unroutable: 0 }),
+              alerted: () => Effect.void,
+              recover: () => Effect.succeed(false),
+            }),
+            Layer.succeed(SupplementaryInspector, {
+              reserve: (work) => work,
+              inspect: () => Effect.die('unused'),
+            })
+          )
+        )
+      )
+    );
+    try {
+      const result = await runtime.runPromise(Inspection.use((i) => i.capabilities('asset_1')));
+      if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+      const [native, ...qualified] = result.snapshot.capabilities;
+      expect(native).toEqual({
+        kind: 'original-only',
+        format: 'webp',
+        motion: 'animated',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        coverage: [{ nativeIndex: 0, limitsIndex: null }],
+      });
+      expect(qualified.length).toBeGreaterThan(0);
+      for (const row of qualified)
+        expect(row).toMatchObject({ kind: 'qualified', motion: 'static' });
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it('keeps a 16-bit Rec. 2020 PNG in its own primaries', async () => {

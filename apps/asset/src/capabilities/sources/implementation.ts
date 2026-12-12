@@ -26,7 +26,8 @@ import {
   type RenditionLimits,
   type SourcePolicy,
 } from './policy.js';
-import { alphaPreserved, sameDepth } from './proportional-geometry.js';
+import { alphaPreserved, animated, sameDepth } from './proportional-geometry.js';
+import { timelinePreserved } from './rendition-motion.js';
 import {
   decideRendition,
   type ProcessingPlan,
@@ -263,17 +264,26 @@ function processingGeometryMatches(
     facts.byteLength <= maxOutputBytes
   );
 }
+/** Cropping or taking the first frame of an animation keeps only part of the Source pixels. */
+const partialPixels = (plan: ProcessingPlan) =>
+  plan.framing === 'cover' || (plan.motion === 'static' && animated(plan.sourceFacts));
 function processingAlphaMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
   if (facts.alpha === null) return false;
-  // Thresholding or cropping may leave no transparent pixel, never fractional GIF alpha.
+  // Thresholding or partial pixels may leave no transparent pixel, never fractional GIF alpha.
   if (plan.alphaOperation.kind === 'threshold' && facts.alpha === 'fractional') return false;
-  if (plan.alphaOperation.kind === 'threshold' || plan.framing === 'cover')
+  if (plan.alphaOperation.kind === 'threshold' || partialPixels(plan))
     return plan.alpha !== 'opaque' || facts.alpha === 'opaque';
   return alphaPreserved(facts.alpha, plan.alpha);
 }
+function processingMotionMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
+  if (facts.motion !== plan.motion) return false;
+  if (plan.motion === 'static') return facts.animation === undefined;
+  const source = plan.sourceFacts.animation;
+  return !!source && !!facts.animation && timelinePreserved(source, facts.animation);
+}
 function processingColorMatches(facts: RenditionProcessingFacts, plan: ProcessingPlan) {
   return (
-    facts.motion === plan.motion &&
+    processingMotionMatches(facts, plan) &&
     facts.range === plan.range &&
     facts.gamut === plan.gamut &&
     facts.depth !== null &&
@@ -290,6 +300,16 @@ function processingFactsMatch(
     processingGeometryMatches(facts, plan, maxOutputBytes) && processingColorMatches(facts, plan)
   );
 }
+/** Encoders merge identical consecutive frames, so frames that are or become identical encode
+ * as one still and leave no animation timeline to deliver. */
+const animationCollapsed = (
+  facts: RenditionProcessingFacts,
+  plan: ProcessingPlan,
+  maxOutputBytes: number
+) =>
+  plan.motion === 'animated' &&
+  facts.motion === 'static' &&
+  processingFactsMatch(facts, { ...plan, motion: 'static' }, maxOutputBytes);
 
 export function sourcesLayer(configuration: {
   readonly revision: string;
@@ -411,6 +431,10 @@ export function sourcesLayer(configuration: {
             ).pipe(Effect.onExit(() => release));
             if (processed.kind === 'output-limit-exceeded')
               return { kind: 'output-limit-exceeded' } as const;
+            if (animationCollapsed(processed.facts, plan, renditionLimits.maxOutputBytes)) {
+              yield* processed.close();
+              return { kind: 'unsupported' } as const;
+            }
             if (!processingFactsMatch(processed.facts, plan, renditionLimits.maxOutputBytes)) {
               yield* processed.close();
               return yield* new SourceFailure({

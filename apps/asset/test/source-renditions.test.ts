@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   MandatoryInspection,
@@ -15,6 +15,7 @@ import {
   type QualifiedRenditionPath,
   type RenditionFormat,
   type RenditionLimits,
+  type RenditionProcessingFacts,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   type RenditionQualification,
@@ -777,13 +778,13 @@ describe('Sources.deliver', capabilityTests, () => {
       ],
       ['HDR range on SDR resize', [jpeg('d', 3840, 2160)], { w: '1920', range: 'hdr' }],
       [
-        'animated WebP resize (deferred to #936)',
+        'animated WebP resize with delays the WebP encoder rewrites',
         [
           source('a', {
             width: 512,
             height: 512,
             model: 'animated-sdr-webp',
-            animation: { frames: 2, loop: 0, delaysMs: [50, 50] },
+            animation: { frames: 2, loop: 0, delaysMs: [10, 50] },
           }),
         ],
         { w: '256' },
@@ -4499,6 +4500,287 @@ describe('Sources.deliver', capabilityTests, () => {
       } finally {
         await h.runtime.dispose();
       }
+    });
+  });
+  describe('animation and static extraction (#936)', () => {
+    const sdr = (facts: Partial<SupplementaryFacts> = {}): SourceInspection => ({
+      status: 'inspected',
+      facts: {
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        ...facts,
+      },
+    });
+    const timing = { frames: 3, loop: 2, delaysMs: [100, 40, 60] };
+    const animation = (sourceId: string, facts: Partial<SourceFacts> = {}) =>
+      source(sourceId, { model: 'animated-sdr-webp', animation: timing, ...facts });
+    const still = (sourceId: string) => source(sourceId, { width: 512, height: 512 });
+
+    function outcome(
+      sources: AcceptedSource[],
+      inspections: Readonly<Record<string, SourceInspection>>,
+      query: Record<string, string>,
+      resize?: (
+        job: RenditionProcessingJob
+      ) => Effect.Effect<RenditionProcessingResult, SourceFailure>
+    ) {
+      const h = harness(
+        asset(sources, sources[0]?.sourceId ?? null, inspections),
+        resize ? { resize } : {}
+      );
+      const run = async () => {
+        const parsed = normalizeRenditionRequest(query);
+        if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+        const exit = await h.runtime.runPromise(
+          Sources.use((s) => s.deliver('asset_1', parsed.request, { bytes: true })).pipe(
+            Effect.exit
+          )
+        );
+        if (Exit.isSuccess(exit) && exit.value.kind === 'rendition')
+          await h.runtime.runPromise(exit.value.body?.close() ?? Effect.void);
+        return { exit, job: h.resizeJobs[0] };
+      };
+      return run().finally(() => h.runtime.dispose());
+    }
+
+    async function job(
+      sources: AcceptedSource[],
+      inspections: Readonly<Record<string, SourceInspection>>,
+      query: Record<string, string>
+    ) {
+      const { exit, job: processed } = await outcome(sources, inspections, query);
+      if (Exit.isFailure(exit)) throw new Error('Expected a delivery outcome');
+      return exit.value.kind === 'rendition' ? processed : exit.value.kind;
+    }
+
+    it.each([
+      ['resizes an animation in WebP', { w: '256' }, 'webp', 'sdr-resize'],
+      ['converts an animation to GIF', { format: 'gif' }, 'gif', 'convert'],
+      ['pads an animation', { w: '256', h: '128', fit: 'contain' }, 'webp', 'sdr-resize'],
+      ['crops an animation', { w: '256', h: '128', fit: 'cover' }, 'webp', 'sdr-resize'],
+      ['keeps explicit animation', { w: '256', motion: 'animated' }, 'webp', 'sdr-resize'],
+      ['converts the gamut of an animation', { gamut: 'p3' }, 'webp', 'convert'],
+    ] as const)('%s with its timing', async (_name, query, format, path) => {
+      expect(await job([animation('a')], { a: sdr() }, query)).toMatchObject({
+        path,
+        format,
+        motion: 'animated',
+        sourceFacts: { animation: timing },
+      });
+    });
+
+    it('thresholds the binary alpha of an animation converted to GIF', async () => {
+      expect(
+        await job(
+          [animation('a', { hasAlpha: true })],
+          { a: sdr({ alpha: 'binary' }) },
+          { format: 'gif' }
+        )
+      ).toMatchObject({
+        motion: 'animated',
+        alpha: 'binary',
+        alphaOperation: { kind: 'threshold' },
+      });
+    });
+
+    it.each([
+      ['the full frame', {}, 512],
+      ['a smaller JPEG', { w: '256', format: 'jpg' }, 256],
+    ])('extracts the first frame of an animation at %s', async (_name, query, width) => {
+      expect(
+        await job([animation('a')], { a: sdr() }, { motion: 'static', ...query })
+      ).toMatchObject({ path: 'convert', motion: 'static', width });
+    });
+
+    it('encodes a static Source as a single-frame GIF', async () => {
+      expect(await job([still('s')], { s: sdr() }, { format: 'gif' })).toMatchObject({
+        path: 'convert',
+        format: 'gif',
+        motion: 'static',
+      });
+    });
+
+    it.each([
+      ['GIF for delays it rounds', { delaysMs: [100, 15, 60] }, { format: 'gif' }],
+      ['GIF for delays beyond its range', { delaysMs: [100, 655360, 60] }, { format: 'gif' }],
+      ['WebP for delays it rewrites', { delaysMs: [100, 10, 60] }, { w: '256' }],
+      ['AVIF, which the native encoder writes without animation', {}, { format: 'avif' }],
+      ['PNG', {}, { format: 'png', motion: 'animated' }],
+      ['JPEG', {}, { format: 'jpg' }],
+      ['a Display-P3 GIF', {}, { format: 'gif', gamut: 'p3' }],
+    ])('rejects animated %s', async (_name, change, query) => {
+      expect(
+        await job([animation('a', { animation: { ...timing, ...change } })], { a: sdr() }, query)
+      ).toBe('unsupported');
+    });
+
+    it('rejects explicit animation from a static Source', async () => {
+      expect(await job([still('s')], { s: sdr() }, { format: 'gif', motion: 'animated' })).toBe(
+        'unsupported'
+      );
+    });
+
+    it('rejects an animation whose stored orientation is not upright', async () => {
+      expect(await job([animation('a', { orientation: 6 })], { a: sdr() }, { w: '256' })).toBe(
+        'unsupported'
+      );
+    });
+
+    it('serves an animated Source unchanged when no transformation is requested', async () => {
+      expect(await job([animation('a')], { a: sdr() }, { format: 'webp' })).toBeUndefined();
+    });
+
+    const processed = (facts: Partial<RenditionProcessingFacts>) => (job: RenditionProcessingJob) =>
+      Effect.succeed({
+        kind: 'processed' as const,
+        facts: {
+          width: job.width,
+          height: job.height,
+          format: job.format,
+          mimeType: job.mimeType,
+          byteLength: 4,
+          digest: 'c'.repeat(64),
+          motion: job.motion,
+          range: job.range,
+          gamut: job.gamut,
+          depth: job.depth,
+          alpha: job.alpha,
+          orientation: 1,
+          ...facts,
+        },
+        bytes: (async function* () {
+          yield new Uint8Array([1, 2, 3, 4]);
+        })(),
+        closed: Effect.void,
+        close: () => Effect.void,
+      });
+
+    it.each([
+      ['identical consecutive frames merged', { frames: 2, loop: 2, delaysMs: [140, 60] }],
+      ['every frame kept', timing],
+    ])('accepts an output timeline with %s', async (_name, output) => {
+      const { exit } = await outcome(
+        [animation('a')],
+        { a: sdr() },
+        { w: '256' },
+        processed({ animation: output })
+      );
+      expect(exit).toMatchObject({ _tag: 'Success', value: { kind: 'rendition' } });
+    });
+
+    it.each([
+      ['a changed delay', { animation: { frames: 3, loop: 2, delaysMs: [100, 50, 60] } }],
+      ['a changed loop count', { animation: { ...timing, loop: 0 } }],
+      ['a moved boundary', { animation: { frames: 2, loop: 2, delaysMs: [120, 80] } }],
+      ['a lost frame', { animation: { frames: 2, loop: 2, delaysMs: [100, 40] } }],
+      ['a frame count without delays', { animation: { frames: 3, loop: 2, delaysMs: [200] } }],
+      ['no timing', { animation: undefined }],
+      [
+        'a static output of another size',
+        { motion: 'static' as const, animation: undefined, width: 255 },
+      ],
+    ])('fails rather than delivering an output timeline with %s', async (_name, facts) => {
+      const { exit } = await outcome(
+        [animation('a')],
+        { a: sdr() },
+        { w: '256' },
+        processed(facts)
+      );
+      if (!Exit.isFailure(exit)) throw new Error('Expected a failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        _tag: 'SourceFailure',
+        cause: 'invalid-processing-facts',
+      });
+    });
+
+    it('rejects as unsupported an animation the encoder merged into one still', async () => {
+      let closed = false;
+      const { exit } = await outcome([animation('a')], { a: sdr() }, { w: '256' }, (job) =>
+        processed({ motion: 'static', animation: undefined })(job).pipe(
+          Effect.map((result) => ({
+            ...result,
+            close: () =>
+              Effect.sync(() => {
+                closed = true;
+              }),
+          }))
+        )
+      );
+      expect(exit).toMatchObject({ _tag: 'Success', value: { kind: 'unsupported' } });
+      expect(closed).toBe(true);
+    });
+
+    it('fails rather than delivering timing on an extracted static frame', async () => {
+      const { exit } = await outcome(
+        [animation('a')],
+        { a: sdr() },
+        { motion: 'static' },
+        processed({ animation: timing })
+      );
+      if (!Exit.isFailure(exit)) throw new Error('Expected a failure');
+      expect(Cause.squash(exit.cause)).toMatchObject({ cause: 'invalid-processing-facts' });
+    });
+
+    it('accepts an opaque first frame of an animation with transparency elsewhere', async () => {
+      const { exit, job: processedJob } = await outcome(
+        [animation('a', { hasAlpha: true })],
+        { a: sdr({ alpha: 'fractional' }) },
+        { motion: 'static' },
+        processed({ alpha: 'opaque' })
+      );
+      expect(processedJob).toMatchObject({ motion: 'static', alpha: 'fractional' });
+      expect(exit).toMatchObject({ _tag: 'Success', value: { kind: 'rendition' } });
+    });
+
+    it.each([
+      ['frames', { maxAnimationFrames: 2 }],
+      ['decoded frame pixels', { maxAnimationPixels: 3 * 512 * 512 - 1 }],
+    ])(
+      'rejects animated output beyond the %s limit while still extracting the first frame',
+      async (_name, renditionLimits) => {
+        const limited = async (query: Record<string, string>, status: 'inspected' | 'pending') => {
+          const inspection =
+            status === 'pending'
+              ? ({ status, retryAt: Date.now() + 2000, facts: null } as const)
+              : sdr();
+          const h = harness(asset([animation('a')], 'a', { a: inspection }), { renditionLimits });
+          try {
+            return (await h.deliver(query, { bytes: false })).kind;
+          } finally {
+            await h.runtime.dispose();
+          }
+        };
+        expect(await limited({ w: '256' }, 'inspected')).toBe('unsupported');
+        expect(await limited({ format: 'gif' }, 'pending')).toBe('unsupported');
+        expect(await limited({ w: '256', motion: 'static' }, 'inspected')).toBe('rendition');
+      }
+    );
+
+    it('processes an animation exactly at the limits', async () => {
+      const h = harness(asset([animation('a')], 'a', { a: sdr() }), {
+        renditionLimits: { maxAnimationFrames: 3, maxAnimationPixels: 3 * 512 * 512 },
+      });
+      try {
+        expect((await h.deliver({ w: '256' }, { bytes: false })).kind).toBe('rendition');
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('waits for a pending animation that could keep its timing in the requested format', async () => {
+      const pending = { status: 'pending', retryAt: Date.now() + 2000, facts: null } as const;
+      expect(await job([animation('a')], { a: pending }, { format: 'gif' })).toBe(
+        'metadata-pending'
+      );
+      expect(
+        await job(
+          [animation('a', { animation: { ...timing, delaysMs: [100, 15, 60] } })],
+          { a: pending },
+          { format: 'gif' }
+        )
+      ).toBe('unsupported');
     });
   });
 });

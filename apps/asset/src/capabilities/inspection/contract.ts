@@ -109,6 +109,10 @@ export interface CapabilitySnapshot {
     readonly maxWidth: number;
     readonly maxHeight: number;
     readonly maxPixels: number;
+    readonly maxAnimationFrames: number;
+    /** Source frames times Source frame pixels an animated output decodes. */
+    readonly maxAnimationPixels: number;
+    readonly maxOutputBytes: number;
     readonly fits: readonly ('inside' | 'contain' | 'cover' | 'fill')[];
   }[];
   readonly capabilities: readonly ({

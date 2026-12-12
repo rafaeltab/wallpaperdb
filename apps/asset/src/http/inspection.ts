@@ -58,6 +58,15 @@ const snapshot = z
         maxWidth: z.number().int(),
         maxHeight: z.number().int(),
         maxPixels: z.number().int(),
+        maxAnimationFrames: z
+          .number()
+          .int()
+          .describe('Most Source frames an animated output decodes.'),
+        maxAnimationPixels: z
+          .number()
+          .int()
+          .describe('Most Source frames times Source frame pixels an animated output decodes.'),
+        maxOutputBytes: z.number().int().describe('Largest generated encoded output.'),
         fits: z.array(z.enum(['inside', 'contain', 'cover', 'fill'])),
       })
     ),

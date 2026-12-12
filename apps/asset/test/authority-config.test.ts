@@ -53,6 +53,8 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     expect(defaults.maxWidth).toBeGreaterThanOrEqual(1);
     expect(defaults.maxHeight).toBeGreaterThanOrEqual(1);
     expect(defaults.maxPixels).toBeGreaterThanOrEqual(1);
+    expect(defaults.maxAnimationFrames).toBeGreaterThanOrEqual(1);
+    expect(defaults.maxAnimationPixels).toBeGreaterThanOrEqual(1);
     expect(
       parseAuthority({
         ...raw,
@@ -62,6 +64,8 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
           maxWidth: 4096,
           maxHeight: 4096,
           maxPixels: 16777216,
+          maxAnimationFrames: 500,
+          maxAnimationPixels: 20000000,
         },
       }).renditionProcessing
     ).toEqual({
@@ -70,6 +74,8 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
       maxWidth: 4096,
       maxHeight: 4096,
       maxPixels: 16777216,
+      maxAnimationFrames: 500,
+      maxAnimationPixels: 20000000,
     });
     for (const renditionProcessing of [
       { maxOutputBytes: 0 },
@@ -82,6 +88,10 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
       { maxHeight: 20001 },
       { maxPixels: 0 },
       { maxPixels: 100000001 },
+      { maxAnimationFrames: 0 },
+      { maxAnimationFrames: 100001 },
+      { maxAnimationPixels: 0 },
+      { maxAnimationPixels: 1000000001 },
       { extra: true },
     ])
       expect(() => parseAuthority({ ...raw, renditionProcessing })).toThrow();

@@ -21,6 +21,13 @@ describe('rendition worker exits', drivenAdapterUnitTests, () => {
       new Error('/stage/output: unable to open for write\nunix error: Permission denied'),
     ],
     ['a libvips allocation failure', new Error('vips_malloc: out of memory --- size == 1048576')],
+    ['a Node buffer allocation failure', new RangeError('Array buffer allocation failed')],
+    [
+      'a Node native allocation failure',
+      Object.assign(new Error('Failed to allocate memory'), {
+        code: 'ERR_MEMORY_ALLOCATION_FAILED',
+      }),
+    ],
   ])('keeps %s retryable', (_name, error) => {
     expect(workerExitFor(error)).toBe(workerExits.environment);
     expect(persistentWorkerExits.has(workerExitFor(error))).toBe(false);

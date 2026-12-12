@@ -9,6 +9,7 @@ This workspace tests complete user journeys in the WallpaperDB web application. 
 - Follows fresh uploads through the catalogue and colour and format filters, and compares a selected variant's declared dimensions with the browser's decoded pixels.
 - Returns from an upload notification to the same queue and opens accessible wallpaper details with the keyboard.
 - Replaces a picture through the Asset Source API and checks with browser caching enabled that a new document revalidates the same Asset URL: `304` before replacement and the new pixels after it. See the [revalidation journey](specs/asset-url-revalidation.spec.ts).
+- Downloads an Asset URL's exact Source and a converted Rendition through a client link with its own suggested name, with browser caching enabled. Chromium must suggest `<assetId>.<actual extension>` from the response for each. See the [download filename journey](specs/asset-download-filenames.spec.ts).
 - Uploads and removes Profile pictures, with a separate anonymous browser checking public delivery, the restored generated avatar, and `404` with `Cache-Control: no-store` for the retired URL.
 - Checks service readiness before browser tests start and reports health diagnostics when the application stack is unavailable.
 

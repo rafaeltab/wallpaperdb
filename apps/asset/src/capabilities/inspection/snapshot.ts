@@ -58,7 +58,7 @@ type SnapshotLimits = Pick<
   | 'maxOutputBytes'
 >;
 const compare = (a: number, b: number) => a - b;
-// Null sorts first; values compare by their canonical JSON text.
+// Null sorts first; values sort by their JSON text.
 const rowKey = (row: Row) =>
   [row.kind, row.format, row.motion, row.range, row.gamut, row.depth, row.alpha].map((value) =>
     value === null ? '' : `~${JSON.stringify(value)}`

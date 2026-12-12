@@ -369,11 +369,11 @@
                           },
                           "maxAnimationFrames": {
                             "type": "integer",
-                            "description": "Most frames an animated output keeps."
+                            "description": "Most Source frames an animated output decodes."
                           },
                           "maxAnimationPixels": {
                             "type": "integer",
-                            "description": "Most frames times displayed pixels an animated output keeps."
+                            "description": "Most Source frames times Source frame pixels an animated output decodes."
                           },
                           "maxOutputBytes": {
                             "type": "integer",
@@ -764,11 +764,11 @@
                               },
                               "maxAnimationFrames": {
                                 "type": "integer",
-                                "description": "Most frames an animated output keeps."
+                                "description": "Most Source frames an animated output decodes."
                               },
                               "maxAnimationPixels": {
                                 "type": "integer",
-                                "description": "Most frames times displayed pixels an animated output keeps."
+                                "description": "Most Source frames times Source frame pixels an animated output decodes."
                               },
                               "maxOutputBytes": {
                                 "type": "integer",

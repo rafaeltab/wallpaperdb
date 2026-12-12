@@ -378,18 +378,18 @@ describe('byte-free capability reads', capabilityTests, () => {
         ])
       ).run((i) => i.capabilities('asset_1'));
       if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
-      const describe = (row: (typeof result.snapshot.capabilities)[number]) => {
+      const label = (row: (typeof result.snapshot.capabilities)[number]) => {
         expect(row).toMatchObject({ range: 'sdr' });
         const bits = row.depth?.kind === 'single' ? row.depth.bits : null;
         return `${row.motion} ${row.format} ${row.gamut} ${bits} ${row.alpha}`;
       };
       const native = result.snapshot.capabilities.filter((row) => row.kind === 'original-only');
-      expect(native.map(describe)).toEqual(originalOnly);
+      expect(native.map(label)).toEqual(originalOnly);
       for (const row of native)
         expect(row.coverage).toEqual([{ nativeIndex: 0, limitsIndex: null }]);
       const rows = result.snapshot.capabilities
         .filter((row) => row.kind === 'qualified')
-        .map(describe);
+        .map(label);
       expect(rows.filter((row) => row.startsWith('animated'))).toEqual(
         animatedFormats
           .flatMap((format) => [

@@ -103,7 +103,7 @@ const selectorSchema = {
     padding: {
       type: 'string',
       description:
-        'Contain only (400 with any other fit). Defaults to opaque black (#000000) when padding is needed; explicit #rrggbb (encode # as %23 in URLs), rgb(r,g,b) with integer channels 0-255, or transparent. transparent requires an alpha-capable output format and fails 422 for JPEG even with transparency=coerce. Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored and exact Source bytes that need no processing are still served.',
+        'Contain only (400 with any other fit). Defaults to opaque black (#000000) when padding is needed; explicit #rrggbb (encode # as %23 in URLs), rgb(r,g,b) with integer channels 0-255, or transparent. transparent requires an alpha-capable output format and fails 422 for JPEG even with transparency=coerce. Colors other than #000000 and #ffffff are drawn only for outputs whose transfer is known to be the sRGB curve (sRGB or Display-P3 gamut); a contain canvas that needs such padding fails 422 otherwise, including Rec. 2020, while padding that is not drawn (matching aspect ratio) is ignored.',
       examples: ['#ff8800', 'rgb(255,136,0)', 'transparent'],
     },
     motion: {

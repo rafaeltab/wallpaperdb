@@ -592,6 +592,84 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     }
   );
 
+  describe('with inherited dimensions', () => {
+    const sibling = jpeg('o');
+    const fromSibling = stored('b', sibling, 3840, 2160, { format: 'webp' });
+    const fromDefault = stored('c', d, 3840, 2160, { format: 'webp' });
+
+    it('processes the eligible Default instead of serving a same-size sibling stored output', async () => {
+      const h = harness(asset([d, sibling], [fromSibling]));
+      try {
+        const outcome = await h.deliver({ format: 'webp' }, { bytes: true });
+        expect(outcome).toMatchObject({ kind: 'rendition', rendition: { sourceId: 'd' } });
+        expect(h.jobs.map((job) => [job.sourceId, job.input])).toEqual([['d', undefined]]);
+        expect(h.storedReads).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it('serves the Default stored output over processing the Default', async () => {
+      const h = harness(asset([d, sibling], [fromSibling, fromDefault]));
+      try {
+        expect(await h.deliver({ format: 'webp' }, { bytes: true })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'd', materializedId: fromDefault.materializedId },
+        });
+        expect(h.storedReads).toEqual([fromDefault.materializedId]);
+        expect(h.jobs).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+
+    it.each([
+      ['missing', new Map([[`asset_1/${fromSibling.materializedId}`, storedBytes('b')]])],
+      [
+        'corrupt',
+        new Map([
+          [`asset_1/${fromSibling.materializedId}`, storedBytes('b')],
+          [`asset_1/${fromDefault.materializedId}`, storedBytes('e')],
+        ]),
+      ],
+    ])(
+      'falls back from %s Default stored bytes to the Default Source, not a sibling',
+      async (_, objects) => {
+        const h = harness(asset([d, sibling], [fromSibling, fromDefault]), { objects });
+        try {
+          const outcome = await h.deliver({ format: 'webp' }, { bytes: true });
+          if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
+          expect(outcome.rendition).toMatchObject({ sourceId: 'd' });
+          expect(outcome.rendition.materializedId).toBeUndefined();
+          expect(h.storedReads).toEqual([fromDefault.materializedId]);
+          expect(h.jobs.map((job) => [job.sourceId, job.input])).toEqual([['d', undefined]]);
+        } finally {
+          await h.runtime.dispose();
+        }
+      }
+    );
+
+    it('serves the stored output of the largest eligible Source when the Default is ineligible', async () => {
+      // Wider than the 7680 rendition limit, so the Default cannot be processed.
+      const wide = jpeg('w', 8000, 4500);
+      const large = jpeg('z');
+      const small = jpeg('m', 2560, 1440);
+      const fromLarge = stored('5', large, 3840, 2160, { format: 'webp' });
+      const fromSmall = stored('4', small, 2560, 1440, { format: 'webp' });
+      const h = harness(asset([wide, large, small], [fromLarge, fromSmall]));
+      try {
+        expect(await h.deliver({ format: 'webp' }, { bytes: true })).toMatchObject({
+          kind: 'rendition',
+          rendition: { sourceId: 'z', materializedId: fromLarge.materializedId },
+        });
+        expect(h.storedReads).toEqual([fromLarge.materializedId]);
+        expect(h.jobs).toEqual([]);
+      } finally {
+        await h.runtime.dispose();
+      }
+    });
+  });
+
   it('ranks equal areas by exact stored output, least processing, Default Source, then identity', async () => {
     const png = {
       ...jpeg('p', 1920, 1080),

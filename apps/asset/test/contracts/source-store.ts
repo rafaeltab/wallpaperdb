@@ -44,7 +44,7 @@ const onlySource = (port: SourceStorePort, sourceId: string, digest: string) =>
       return { state, result: undefined };
     })
   );
-const storedRendition = (
+export const storedRendition = (
   materializedId: string,
   digest = 'b'.repeat(64)
 ): MaterializedRendition => ({

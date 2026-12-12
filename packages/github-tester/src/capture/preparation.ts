@@ -62,10 +62,6 @@ async function dissolveCapturedStacks(github: GitHub, target: WrittenRepository)
   }
 }
 
-/**
- * Undoes what the last capture wrote, so that this one writes it again: dissolves every stack that
- * holds a pull request the capture stacks, and puts the retargeted pull request back on its base.
- */
 export async function prepareWrites(github: GitHub, target: WrittenRepository): Promise<void> {
   await requireWrittenPullRequests(github, `${target.owner}/${target.repository}`);
   await dissolveCapturedStacks(github, target);

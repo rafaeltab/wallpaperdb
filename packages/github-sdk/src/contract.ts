@@ -164,7 +164,6 @@ export interface GraphqlErrorDetail {
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
 
-/** One entry of the `errors` GitHub lists beside the message of a request it rejects. */
 export interface ValidationErrorDetail {
   readonly resource: string | null;
   readonly field: string | null;
@@ -267,17 +266,14 @@ export interface GitHub {
     base: string,
     options?: CallOptions
   ): Promise<GitHubResult<RestPullRequest>>;
-  /** Newest first. GitHub can hold a pull request in more than one stack. */
   readPullRequestStacks(
     pullRequest: number,
     options?: PagedOptions
   ): Promise<GitHubResult<readonly Stack[]>>;
-  /** `pullRequests` are numbered from the bottom of the stack to its top. */
   createStack(
     pullRequests: readonly number[],
     options?: CallOptions
   ): Promise<GitHubResult<StackDetails>>;
-  /** `pullRequests` are numbered from the one that goes on top of the stack upward. */
   addPullRequestsToStack(
     stack: number,
     pullRequests: readonly number[],

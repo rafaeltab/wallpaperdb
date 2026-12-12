@@ -63,10 +63,6 @@ export type ScriptedFailure =
   /** Answers a GraphQL request with its data and these errors. */
   | { readonly kind: 'graphql-errors'; readonly errors: readonly ScriptedGraphqlError[] }
   | { readonly kind: 'page-claims-more-results' }
-  /**
-   * Rejects a write the way GitHub does when what it writes to changed after the caller read it,
-   * and leaves it unwritten.
-   */
   | { readonly kind: 'state-changed' };
 
 export interface FailureScope {
@@ -153,7 +149,6 @@ export type Written<Value> = { readonly value: Value } | { readonly rejection: W
 export interface SimulatedStack {
   readonly number: number;
   readonly createdAt: string;
-  /** From the bottom of the stack to its top, each as it is now. */
   readonly pullRequests: readonly PullRequest[];
 }
 
@@ -214,7 +209,6 @@ export interface GitHubSimulation {
   project(): Project;
   projectItems(filter: ProjectItemFilter): readonly ListedProjectItem[];
   changePullRequestBase(number: number, base: string): Written<PullRequest>;
-  /** The stacks that hold the pull request, newest first. None for one the repository lacks. */
   stacksOf(pullRequest: number): readonly SimulatedStack[];
   createStack(pullRequests: readonly number[]): Written<SimulatedStack>;
   addPullRequestsToStack(stack: number, pullRequests: readonly number[]): Written<SimulatedStack>;
@@ -485,15 +479,8 @@ export interface GitHubDsl {
   mergePullRequest(number: number, merge?: { readonly by?: string }): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
-  /**
-   * Stacks the pull requests from the bottom up, whatever they are based on and whether or not a
-   * stack holds them already, and returns the number GitHub gives the stack, which no issue or
-   * pull request has.
-   */
   createStack(pullRequests: readonly number[]): number;
-  /** Puts the pull requests on top of the stack, in the order given. */
   addToStack(stack: number, pullRequests: readonly number[]): void;
-  /** Ends the stack and leaves its pull requests as they are. */
   dissolveStack(stack: number): void;
   /**
    * Adds a commit to the branch and returns its id. A branch the repository does not have yet is
@@ -526,8 +513,8 @@ export interface GitHubDsl {
   setQuota(resource: string, quota: QuotaSetting): void;
   advanceTime(milliseconds: number): void;
   /**
-   * Fails the next request the script applies to. Scripts are used in the order they were made.
-   * One that carries GraphQL errors waits for a GraphQL request, and a state change for a write.
+   * Fails the next request the script applies to. Scripts are used in the order they were made,
+   * and one that carries GraphQL errors waits for a GraphQL request.
    */
   failNextRequest(failure: ScriptedFailure, scope?: FailureScope): void;
   clearScriptedFailures(): void;

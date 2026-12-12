@@ -22,6 +22,7 @@ import { commitOperations } from './sdk-commits.js';
 import { issueOperations } from './sdk-issues.js';
 import { projectOperations } from './sdk-projects.js';
 import { pullRequestOperations } from './sdk-pull-requests.js';
+import { stackOperations } from './sdk-stacks.js';
 import { workflowOperations } from './sdk-workflows.js';
 
 const noResponseFacts: ResponseFacts = {
@@ -177,6 +178,7 @@ export function sdkDriver(): ProtocolDriver {
           answer('readRateLimit', options, () => ({ value: rateLimit(simulation.rateLimit()) })),
         ...issueOperations(simulation, answer),
         ...pullRequestOperations(simulation, answer),
+        ...stackOperations(simulation, answer),
         ...batchedReads(simulation, answer),
         ...commitOperations(simulation, answer),
         ...checkOperations(simulation, answer),

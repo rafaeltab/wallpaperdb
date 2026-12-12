@@ -39,7 +39,10 @@ export type OperationName =
   | 'readWorkflowRunJobs'
   | 'readProject'
   | 'listProjectItems'
-  | 'changePullRequestBase';
+  | 'changePullRequestBase'
+  | 'readPullRequestStacks'
+  | 'createStack'
+  | 'addPullRequestsToStack';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -142,6 +145,13 @@ export interface WriteRejection {
 
 export type Written<Value> = { readonly value: Value } | { readonly rejection: WriteRejection };
 
+export interface SimulatedStack {
+  readonly number: number;
+  readonly createdAt: string;
+  /** From the bottom of the stack to its top, each as it is now. */
+  readonly pullRequests: readonly PullRequest[];
+}
+
 export interface SimulatedCheck {
   readonly __typename: 'CheckRun' | 'StatusContext';
   /** The name of a check run or the context of a status. */
@@ -199,6 +209,10 @@ export interface GitHubSimulation {
   project(): Project;
   projectItems(filter: ProjectItemFilter): readonly ListedProjectItem[];
   changePullRequestBase(number: number, base: string): Written<PullRequest>;
+  /** The stacks that hold the pull request, newest first. None for one the repository lacks. */
+  stacksOf(pullRequest: number): readonly SimulatedStack[];
+  createStack(pullRequests: readonly number[]): Written<SimulatedStack>;
+  addPullRequestsToStack(stack: number, pullRequests: readonly number[]): Written<SimulatedStack>;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -466,6 +480,16 @@ export interface GitHubDsl {
   mergePullRequest(number: number, merge?: { readonly by?: string }): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
+  /**
+   * Stacks the pull requests from the bottom up, whatever they are based on and whether or not a
+   * stack holds them already, and returns the number GitHub gives the stack, which no issue or
+   * pull request has.
+   */
+  createStack(pullRequests: readonly number[]): number;
+  /** Puts the pull requests on top of the stack, in the order given. */
+  addToStack(stack: number, pullRequests: readonly number[]): void;
+  /** Ends the stack and leaves its pull requests as they are. */
+  dissolveStack(stack: number): void;
   /**
    * Adds a commit to the branch and returns its id. A branch the repository does not have yet is
    * started from the default branch.

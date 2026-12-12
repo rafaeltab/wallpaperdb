@@ -8,6 +8,7 @@ import { pullRequestOperations } from './pull-request-operations.js';
 import { rateLimitSchema } from './rate-limit.js';
 import { readRepositoryData, readRepositoryDocument } from './repository.js';
 import { createRequests } from './requests.js';
+import { stackOperations } from './stack-operations.js';
 import { createTransport } from './transport.js';
 import { workflowOperations } from './workflow-operations.js';
 
@@ -30,5 +31,6 @@ export function createGitHub(config: GitHubConfig): GitHub {
     ...checkRequirementReads(requests),
     ...workflowOperations(requests, config),
     ...projectOperations(requests, config),
+    ...stackOperations(requests, config),
   };
 }

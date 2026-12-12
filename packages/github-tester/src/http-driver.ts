@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createGitHub, type ValidationErrorDetail } from '@wallpaperdb/github-sdk';
+import { createGitHub } from '@wallpaperdb/github-sdk';
 import type {
   Admission,
   GitHubSimulation,
@@ -13,6 +13,7 @@ import type {
 import { createGraphqlApi } from './graphql-api.js';
 import { receiveRequest } from './http-request.js';
 import { createRestApi, type RestAnswer } from './rest-api.js';
+import { refusalBody } from './rest-pages.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 
 interface Reply {
@@ -35,25 +36,10 @@ function quotaHeaders({ quota, scopes }: Admission): Record<string, string> {
   };
 }
 
+const restDocumentation = 'https://docs.github.com/rest';
+
 function restQuota({ limit, used, remaining, resetAtSeconds }: QuotaSnapshot) {
   return { limit, used, remaining, reset: resetAtSeconds };
-}
-
-/** GitHub leaves a fact it does not give out of an entry of `errors`. */
-const listedError = (error: ValidationErrorDetail) =>
-  Object.fromEntries(Object.entries(error).filter(([, fact]) => fact !== null));
-
-function refusalBody(
-  status: number,
-  message: string,
-  errors: readonly ValidationErrorDetail[] = []
-) {
-  return {
-    message,
-    ...(errors.length > 0 ? { errors: errors.map(listedError) } : {}),
-    documentation_url: 'https://docs.github.com/rest',
-    status: String(status),
-  };
 }
 
 function refusalReply(refusal: Refusal): Reply {
@@ -66,7 +52,7 @@ function refusalReply(refusal: Refusal): Reply {
     },
     body:
       graphqlErrorType === null
-        ? refusalBody(status, message, errors)
+        ? refusalBody(status, message, errors, restDocumentation)
         : { errors: [{ type: graphqlErrorType, message }] },
   };
 }
@@ -115,14 +101,18 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
         body: graphql.execute(query, answered),
       }));
     }
-    const listed = rest.read(request.method, url);
+    const listed = rest.read(request.method, url, request.body);
     if (listed) return respondTo(simulation.receive(listed.operation), listed.answer);
     throw simulation.unsupported(`${request.method} ${pathname}`);
   }
 
   return (request) => {
     if (request.headers.authorization !== credentials) {
-      return { status: 401, headers: {}, body: refusalBody(401, 'Bad credentials') };
+      return {
+        status: 401,
+        headers: {},
+        body: refusalBody(401, 'Bad credentials', [], restDocumentation),
+      };
     }
     try {
       return route(request);

@@ -8,7 +8,7 @@ import {
 	TURBO_ROOT_GITIGNORE,
 	writeGitIgnoredLintArtifacts,
 } from "./test-fixtures/turbo-lint-fixture.ts";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const knipBin = join(repositoryRoot, "node_modules", ".bin", "knip");
@@ -329,6 +329,69 @@ test(
 		expect(diagnostics).toContain("UnusedNamespaceType");
 		expect(diagnostics).not.toContain("activeInNamespace");
 		expect(diagnostics).not.toContain("ActiveNamespaceType");
+	},
+);
+
+test(
+	"production Knip config limits suppressions to reviewed vendored, agent, and fixture paths",
+	functionalDetailTests,
+	() => {
+		const productionKnip = JSON.parse(
+			readFileSync(productionKnipConfigPath, "utf8"),
+		);
+		expect(Object.keys(productionKnip).sort()).toEqual([
+			"$schema",
+			"ignore",
+			"ignoreExportsUsedInFile",
+			"ignoreWorkspaces",
+			"include",
+			"rules",
+			"workspaces",
+		]);
+		expect(productionKnip.ignore).toEqual([
+			".agents/**",
+			"test/fixtures/crap/**",
+			"packages/vitest-config/test/fixtures/**",
+		]);
+		expect(productionKnip.ignoreWorkspaces).toEqual([
+			"packages/istanbul-lib-coverage",
+			"packages/crap-typescript-core",
+		]);
+		expect(productionKnip.ignoreExportsUsedInFile).toEqual({
+			interface: true,
+			type: true,
+		});
+		for (const rule of [
+			"files",
+			"exports",
+			"types",
+			"nsExports",
+			"nsTypes",
+			"duplicates",
+		]) {
+			expect(productionKnip.rules[rule], `${rule} must fail lint`).toBe(
+				"error",
+			);
+		}
+		// Globbed entries may only name tests or framework route files; a glob such
+		// as src/**/*.ts would mark every production module as used.
+		const workspaces: Record<string, { entry?: string[] }> =
+			productionKnip.workspaces;
+		const broadEntries = Object.entries(workspaces).flatMap(
+			([workspace, configuration]) =>
+				(configuration.entry ?? [])
+					.filter(
+						(pattern) =>
+							pattern.includes("*") &&
+							!/\.test\.[^/]+$/.test(pattern) &&
+							!(
+								workspace === "apps/web" &&
+								pattern === "src/routes/**/*.{ts,tsx}"
+							),
+					)
+					.map((pattern) => `${workspace}: ${pattern}`),
+		);
+		expect(broadEntries).toEqual([]);
 	},
 );
 

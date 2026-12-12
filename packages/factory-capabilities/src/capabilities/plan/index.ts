@@ -24,7 +24,9 @@ export { PlanningSafety, PlanningSafetyStore, emptyPlanningSafety } from './cont
 export type {
   AutomaticDeadlineFailure,
   PlanningNotice,
+  PlanningSafetyState,
   PlanningSafetyView,
+  PlanningSafetySnapshot,
 } from './contract/safety.js';
 export { PlanningSafetyLive } from './safety.js';
 

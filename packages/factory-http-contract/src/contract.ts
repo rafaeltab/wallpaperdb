@@ -597,6 +597,12 @@ export type FactoryV2Changes =
       readonly kind: 'resync-required';
       readonly reason: 'expired' | 'different-scope' | 'reset' | 'slow-consumer';
     };
+export type FactoryV2Event =
+  | { readonly event: 'change'; readonly id: Cursor; readonly data: FactoryV2Delta }
+  | {
+      readonly event: 'resync-required';
+      readonly data: Extract<FactoryV2Changes, { kind: 'resync-required' }>;
+    };
 
 /** Copy actionId and precondition from an available Action. The server must still
  * validate current state. commandId is a client UUID reused for an uncertain retry.

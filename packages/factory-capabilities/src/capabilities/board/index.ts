@@ -3,9 +3,11 @@ export type { Board, BoardRecord, CommandRecord, RetryTarget } from './contract.
 export { makeBoard } from './implementation.js';
 export type {
   Action,
+  ActionId,
   BoardMeta,
   BoardCommand,
   CommandReceipt,
+  EntityId,
   BoardFailure,
   BoardSnapshot,
   PlanAttempt,

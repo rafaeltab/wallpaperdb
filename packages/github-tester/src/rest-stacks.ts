@@ -45,7 +45,6 @@ function listedMember(pullRequest: PullRequest): StackPullRequest {
   };
 }
 
-/** The stack as GitHub's list of stacks holds it. */
 export function restStack(simulation: GitHubSimulation, stack: SimulatedStack): Stack {
   return {
     ...stackFields(simulation, stack),
@@ -53,7 +52,6 @@ export function restStack(simulation: GitHubSimulation, stack: SimulatedStack): 
   };
 }
 
-/** The stack as GitHub answers a write of it. */
 export function restStackDetails(
   simulation: GitHubSimulation,
   stack: SimulatedStack

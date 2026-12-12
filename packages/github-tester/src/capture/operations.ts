@@ -37,10 +37,8 @@ export const capturedPullRequests = {
   retargeted: 14,
 } as const;
 
-/** The branches the capture moves the retargeted pull request between. */
 export const capturedBases = { before: 'capture/base-a', after: 'capture/base-b' } as const;
 
-/** The branch each pull request the capture writes to is opened from. */
 export const writtenHeads: Readonly<Record<number, string>> = {
   [capturedPullRequests.stackBottom]: 'capture/stack-a',
   [capturedPullRequests.stackSecond]: 'capture/stack-b',
@@ -48,7 +46,6 @@ export const writtenHeads: Readonly<Record<number, string>> = {
   [capturedPullRequests.retargeted]: 'capture/retarget',
 };
 
-/** The pull requests the capture stacks, from the bottom of the stack to its top. */
 export const stackedPullRequests = [
   capturedPullRequests.stackBottom,
   capturedPullRequests.stackSecond,

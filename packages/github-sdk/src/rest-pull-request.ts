@@ -56,9 +56,4 @@ export const restPullRequest = z.object({
   user: restUser.nullable(),
 });
 
-/**
- * Field names and values follow the pull request object of GitHub's REST API: its scalar fields,
- * author, labels, assignees, requested reviewers, the user who merged it, and its head and base
- * without their repositories. `mergeable_state` is GitHub's word, such as `clean` or `unknown`.
- */
 export type RestPullRequest = z.infer<typeof restPullRequest>;

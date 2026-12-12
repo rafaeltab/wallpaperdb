@@ -1498,7 +1498,7 @@ it(
       let waiting = false;
       for (let attempt = 0; attempt < 500 && !settled && !waiting; attempt++) {
         const blocked = await pool.query(
-          // Row locks wait on the holder's transaction; this test runs alone on its database.
+          // Row locks wait on the holder's transaction; this file's container serves one test at a time.
           `SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted`
         );
         waiting = blocked.rows[0].count > 0;
@@ -1514,7 +1514,7 @@ it(
       );
       expect(stored.rows[0].count).toBe(0);
     } finally {
-      if (open) await withdrawal.query('ROLLBACK');
+      if (open) await withdrawal.query('ROLLBACK').catch(() => undefined);
       withdrawal.release();
       await runtime.dispose();
       await removeContractAsset();

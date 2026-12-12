@@ -5,7 +5,6 @@ export const workerExits = {
   processing: 64,
   mismatchedBytes: 65,
   unsupportedSource: 66,
-  /** The host failed the worker: file system, descriptors or memory. */
   environment: 67,
 } as const;
 
@@ -16,13 +15,13 @@ export const persistentWorkerExits: ReadonlySet<unknown> = new Set([
   workerExits.unsupportedSource,
 ]);
 
-/** Node system errors carry an errno code (ENOSPC, EMFILE, EIO, ...); libvips reports host
- * errors in its message ("unix error: ...", "out of memory"). Other errors come from decoding
- * or encoding the bytes. */
+/** Node system errors carry an errno code (ENOSPC, EMFILE, EIO, ...); Node allocation failures
+ * and libvips host errors are recognisable only by message. Other errors come from decoding or
+ * encoding the bytes. */
 export function workerExitFor(error: unknown) {
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
   const host =
-    (typeof code === 'string' && /^E[A-Z]+$/.test(code)) ||
-    (typeof message === 'string' && /unix error:|out of memory/i.test(message));
+    (typeof code === 'string' && /^(E[A-Z]+|ERR_MEMORY_ALLOCATION_FAILED)$/.test(code)) ||
+    (typeof message === 'string' && /unix error:|out of memory|allocation failed/i.test(message));
   return host ? workerExits.environment : workerExits.processing;
 }

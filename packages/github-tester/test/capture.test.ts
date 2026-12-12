@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { type Capture, captureGitHub, runCapture } from '../src/capture/index.js';
-import { capturedProject } from '../src/capture/operations.js';
+import { capturedProject, capturedPullRequests } from '../src/capture/operations.js';
 import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
 import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const token = 'capture-test-token-0123456789';
 const storedFiles = [
+  'changePullRequestBase.json',
   'compareCommits.json',
   'listIssues.json',
   'listProjectItems.json',
@@ -124,7 +125,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        1, 3, 3, 3, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 3, 3, 4, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }
@@ -255,6 +256,111 @@ it(
   }
 );
 
+it(
+  'puts the base of the pull request it retargets back, so that it captures the change again',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, stored }) => {
+      await capture();
+      await capture();
+
+      const read = await tester.github.readPullRequest(capturedPullRequests.retargeted);
+      const changes = read.ok ? read.value.timelineItems : [];
+      expect(changes).toMatchObject([
+        { previousRefName: 'capture/base-a', currentRefName: 'capture/base-b' },
+        { previousRefName: 'capture/base-b', currentRefName: 'capture/base-a' },
+        { previousRefName: 'capture/base-a', currentRefName: 'capture/base-b' },
+      ]);
+      expect(await stored('changePullRequestBase.json')).toMatchObject({
+        exchanges: [
+          {
+            request: { method: 'PATCH', body: { base: 'capture/base-b' } },
+            response: { status: 200, body: { base: { ref: 'capture/base-b' } } },
+          },
+        ],
+      });
+    });
+  }
+);
+
+it.each<[string, (tester: GitHubTester) => void]>([
+  ['has no such pull request', () => {}],
+  [
+    'has a closed pull request from that branch',
+    (tester) => {
+      for (let number = 1; number < capturedPullRequests.retargeted; number += 1) {
+        tester.createIssue();
+      }
+      tester.closePullRequest(tester.createPullRequest({ headRefName: 'capture/retarget' }));
+    },
+  ],
+  [
+    'has a pull request from another branch under that number',
+    (tester) => {
+      for (let number = 1; number < capturedPullRequests.retargeted; number += 1) {
+        tester.createIssue();
+      }
+      tester.createPullRequest({ headRefName: 'feature' });
+    },
+  ],
+])(
+  'writes nothing to a repository that %s',
+  drivenAdapterIntegrationTests,
+  async (_case, arrange) => {
+    const project = { owner: 'octocat', number: capturedProject.number };
+    const tester = await startGitHubTester({ driver: httpDriver(), token, project });
+    const directory = await mkdtemp(join(tmpdir(), 'github-captures-'));
+    tester.updateRepository({ visibility: 'PRIVATE' });
+    arrange(tester);
+
+    const refusal = await captureGitHub({
+      baseUrl: tester.http?.baseUrl ?? '',
+      token,
+      owner: 'octocat',
+      repository: 'demo',
+      directory,
+    }).catch((error: Error) => error.message);
+    const stored = await readdir(directory);
+    await rm(directory, { recursive: true });
+    await tester.stop();
+
+    expect(refusal).toBe(
+      'octocat/demo has no open pull request #14 from capture/retarget. The capture writes only to the pull requests opened for it.'
+    );
+    expect(stored).toEqual([]);
+    expect(tester.requests().map(({ operation }) => operation)).toEqual([
+      'readRepository',
+      'readProject',
+      'readPullRequests',
+    ]);
+  }
+);
+
+it.each([
+  [
+    'the pull requests it writes to cannot be read',
+    'readPullRequests',
+    'The pull requests the capture writes to could not be read: server-error (Server Error)',
+  ],
+  [
+    'the base of the pull request it retargets cannot be put back',
+    'changePullRequestBase',
+    'The base of pull request #14 could not be reset: server-error (Server Error)',
+  ],
+] as const)(
+  'stores nothing when %s',
+  drivenAdapterIntegrationTests,
+  async (_case, operation, message) => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.failNextRequest({ kind: 'http-status', status: 503 }, { operation });
+
+      await expect(capture()).rejects.toThrow(message);
+
+      expect(await readdir(directory)).toEqual([]);
+    });
+  }
+);
+
 it('stores nothing when GitHub refuses an operation', drivenAdapterIntegrationTests, async () => {
   await withCaptureRepository(async ({ tester, capture, directory }) => {
     tester.failNextRequest({ kind: 'http-status', status: 503 }, { operation: 'readRateLimit' });
@@ -366,7 +472,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 17 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 18 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

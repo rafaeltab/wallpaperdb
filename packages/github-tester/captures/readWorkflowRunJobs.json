@@ -22,10 +22,10 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4923",
-          "x-ratelimit-reset": "1797058663",
+          "x-ratelimit-remaining": "4917",
+          "x-ratelimit-reset": "1797062273",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "77"
+          "x-ratelimit-used": "83"
         },
         "body": {
           "message": "Not Found",

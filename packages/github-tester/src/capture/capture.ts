@@ -1,12 +1,14 @@
 import { basename } from 'node:path';
-import { createGitHub, type GitHub, type GitHubFailure } from '@wallpaperdb/github-sdk';
+import { createGitHub, type GitHub } from '@wallpaperdb/github-sdk';
 import type { Capture, CapturedOperation } from './contract.js';
+import { describeFailure } from './failures.js';
 import {
   type CapturedCall,
   capturedCalls,
   capturedFailures,
   capturedProject,
 } from './operations.js';
+import { prepareWrites } from './preparation.js';
 import { type RecordingRelay, startRecordingRelay } from './relay.js';
 import { redacted, scrubExchange, secretsIn } from './scrub.js';
 import { storedCapturesDirectory, writeCaptures } from './store.js';
@@ -21,13 +23,10 @@ export interface CaptureOptions {
   readonly directory: string;
 }
 
-function describe(failure: GitHubFailure): string {
-  return 'message' in failure ? `${failure.kind} (${failure.message})` : failure.kind;
-}
-
 async function requirePrivate(github: GitHub, repository: string): Promise<void> {
   const read = await github.readRepository();
-  if (!read.ok) throw new Error(`${repository} could not be read: ${describe(read.failure)}`);
+  if (!read.ok)
+    throw new Error(`${repository} could not be read: ${describeFailure(read.failure)}`);
   if (read.value.visibility !== 'PRIVATE') {
     throw new Error(
       `${repository} is ${read.value.visibility}. Captures are taken only from a private repository.`
@@ -37,7 +36,7 @@ async function requirePrivate(github: GitHub, repository: string): Promise<void>
 
 async function requirePrivateProject(github: GitHub, project: string): Promise<void> {
   const read = await github.readProject();
-  if (!read.ok) throw new Error(`${project} could not be read: ${describe(read.failure)}`);
+  if (!read.ok) throw new Error(`${project} could not be read: ${describeFailure(read.failure)}`);
   if (read.value.public) {
     throw new Error(`${project} is public. Captures are taken only from a private Project.`);
   }
@@ -54,7 +53,7 @@ async function captureCall(
   const result = await call(github);
   const expected = capturedFailures[operation];
   if (!result.ok && result.failure.kind !== expected) {
-    throw new Error(`${operation} failed: ${describe(result.failure)}`);
+    throw new Error(`${operation} failed: ${describeFailure(result.failure)}`);
   }
   if (result.ok && expected !== undefined) {
     throw new Error(`${operation} succeeded, and its capture is of GitHub answering ${expected}.`);
@@ -85,6 +84,7 @@ export async function captureGitHub(options: CaptureOptions): Promise<readonly s
   const direct = createGitHub({ ...target, baseUrl });
   await requirePrivate(direct, `${owner}/${repository}`);
   await requirePrivateProject(direct, `Project ${project.number} of ${owner}`);
+  await prepareWrites(direct, `${owner}/${repository}`);
   const relay = await startRecordingRelay(baseUrl);
   try {
     const github = createGitHub({ ...target, baseUrl: relay.baseUrl });

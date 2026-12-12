@@ -1,4 +1,5 @@
 import type { GitHub, GraphqlErrorDetail, PullRequest } from '@wallpaperdb/github-sdk';
+import { named } from './commit-reads.js';
 import type { GitHubSimulation } from './contract.js';
 import {
   incompleteReads,
@@ -8,9 +9,13 @@ import {
   pullRequestNumber,
   queryCost,
 } from './reads.js';
-import { type Answer, answerPages, type Reading } from './sdk-answers.js';
+import { restPullRequest } from './rest-pull-requests.js';
+import { type Answer, answerPages, type Reading, written } from './sdk-answers.js';
 
-type PullRequestOperations = Pick<GitHub, 'readPullRequest' | 'listPullRequests'>;
+type PullRequestOperations = Pick<
+  GitHub,
+  'readPullRequest' | 'listPullRequests' | 'changePullRequestBase'
+>;
 
 /** GitHub's error for a pull request the repository does not have, as the SDK's document asks. */
 function missingPullRequest(number: number): GraphqlErrorDetail {
@@ -28,6 +33,15 @@ export function pullRequestOperations(
   answer: Answer
 ): PullRequestOperations {
   return {
+    async changePullRequestBase(number, base, options = {}) {
+      const [wanted, onto] = [pullRequestNumber(number), named(base, 'A base')];
+      return answer('changePullRequestBase', options, () =>
+        written(simulation.changePullRequestBase(wanted, onto), (pullRequest) =>
+          restPullRequest(simulation, pullRequest)
+        )
+      );
+    },
+
     async readPullRequest(number, options = {}) {
       const wanted = pullRequestNumber(number);
       return answer('readPullRequest', options, (): Reading<PullRequest> => {

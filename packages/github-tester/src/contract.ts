@@ -38,7 +38,8 @@ export type OperationName =
   | 'listWorkflowRuns'
   | 'readWorkflowRunJobs'
   | 'readProject'
-  | 'listProjectItems';
+  | 'listProjectItems'
+  | 'changePullRequestBase';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -133,6 +134,14 @@ export type RequestOutcome =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'timing-out' };
 
+export interface WriteRejection {
+  readonly status: number;
+  readonly message: string;
+  readonly errors: readonly ValidationErrorDetail[];
+}
+
+export type Written<Value> = { readonly value: Value } | { readonly rejection: WriteRejection };
+
 export interface SimulatedCheck {
   readonly __typename: 'CheckRun' | 'StatusContext';
   /** The name of a check run or the context of a status. */
@@ -189,6 +198,7 @@ export interface GitHubSimulation {
   workflowRunJobs(run: number): readonly WorkflowJob[] | null;
   project(): Project;
   projectItems(filter: ProjectItemFilter): readonly ListedProjectItem[];
+  changePullRequestBase(number: number, base: string): Written<PullRequest>;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;

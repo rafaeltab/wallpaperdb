@@ -1,14 +1,10 @@
 import { readBranchRefData, readBranchRefDocument } from './branch-ref.js';
 import { comparisonSchema } from './comparison.js';
 import type { GitHub, GitHubConfig } from './contract.js';
+import { named } from './names.js';
 import type { Requests } from './requests.js';
 
 type CommitOperations = Pick<GitHub, 'compareCommits' | 'readBranchRef'>;
-
-function named(name: string, subject: string): string {
-  if (name !== '') return name;
-  throw new RangeError(`${subject} is not empty.`);
-}
 
 const missingBranchMessage = (name: string) => `The repository has no branch ${name}.`;
 

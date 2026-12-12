@@ -4,7 +4,7 @@ import type {
   GitHubResult,
   GraphqlErrorDetail,
 } from '@wallpaperdb/github-sdk';
-import type { OperationName } from './contract.js';
+import type { OperationName, Written } from './contract.js';
 import type { PageBounds } from './reads.js';
 
 /** What GitHub answers a request with: the value the SDK reports, or the failure it reports. */
@@ -60,4 +60,18 @@ export async function answerPages<Entry>(
       return { ok: true, value: { entries, total }, ...facts };
     }
   }
+}
+
+export function written<Value, Reported>(
+  outcome: Written<Value>,
+  report: (value: Value) => Reported
+): Reading<Reported> {
+  if ('value' in outcome) return { value: report(outcome.value) };
+  const { status, message, errors } = outcome.rejection;
+  return {
+    failure:
+      status === 404
+        ? { kind: 'not-found', status, message }
+        : { kind: 'validation-rejected', status, message, errors },
+  };
 }

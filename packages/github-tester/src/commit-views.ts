@@ -13,10 +13,6 @@ import { restRoot, restUser } from './rest-issues.js';
 import { rendered, type SharedObjects } from './shared-objects.js';
 
 export interface CommitViews {
-  /**
-   * What a workflow run tells of the commit it runs for, and the account that pushed it. Throws
-   * when the repository has no such commit.
-   */
   headCommit(oid: string): {
     readonly actor: RestUser;
     readonly commit: NonNullable<WorkflowRun['head_commit']>;

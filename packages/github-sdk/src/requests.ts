@@ -103,10 +103,6 @@ export interface Requests {
     schema: Decoder<Value>,
     options: CallOptions
   ): Promise<GitHubResult<Value>>;
-  /**
-   * Reads one page of the list at `path`, which may carry a query of its own. The schema decodes
-   * the answer into the entries of the page and whatever else the answer tells about the list.
-   */
   restPage<Read extends { readonly entries: readonly unknown[] }>(
     path: string,
     page: { readonly number: number; readonly size: number },

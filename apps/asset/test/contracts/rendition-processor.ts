@@ -1,13 +1,23 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   SourceFailure,
   type AcceptedSource,
+  type QualifiedOutput,
   type RenditionProcessingJob,
   type RenditionProcessorPort,
   type RenditionRequest,
   type SupplementaryFacts,
 } from '../../src/capabilities/sources/index.js';
+
+const mimeTypes = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+} as const;
 
 export interface RenditionProcessorContractParticipant {
   readonly port: RenditionProcessorPort;
@@ -98,6 +108,64 @@ export function renditionProcessorContract(
           orientation: 1,
         });
         await Effect.runPromise(result.close());
+      } finally {
+        await env.close();
+      }
+    });
+
+    it('declares only outputs it qualifies at the full frame', async () => {
+      const env = await setup();
+      try {
+        const { width, height } = env.sampleSource.facts;
+        const outputs = env.port.qualification.outputs(
+          env.sampleSource.facts,
+          env.sampleSupplementary,
+          { maxAnimationFrames: 10000, maxAnimationPixels: 50000000 }
+        );
+        expect(outputs.length).toBeGreaterThan(0);
+        const modes = (alpha: QualifiedOutput['alpha']) =>
+          [
+            { kind: 'preserve-alpha', alpha },
+            { kind: 'coerce' },
+            { kind: 'background', color: '#000000' },
+          ] as const;
+        for (const output of outputs) {
+          const qualifies = modes(output.alpha).some((transparency) => {
+            const qualified = env.port.qualification.qualify({
+              source: env.sampleSource,
+              supplementary: env.sampleSupplementary,
+              target: {
+                width,
+                height,
+                framing: 'proportional',
+                contentWidth: width,
+                contentHeight: height,
+                exactGeometry: false,
+                format: output.format,
+                mimeType: mimeTypes[output.format],
+                motion: output.motion,
+                range: 'sdr',
+                gamut: output.gamut,
+                depth: { kind: 'exact', depth: output.depth },
+                transparency,
+              },
+            });
+            return (
+              qualified !== undefined &&
+              isDeepStrictEqual(
+                {
+                  format: qualified.format,
+                  motion: qualified.motion,
+                  gamut: qualified.gamut,
+                  depth: qualified.depth,
+                  alpha: qualified.alpha,
+                },
+                { ...output }
+              )
+            );
+          });
+          expect(qualifies, JSON.stringify(output)).toBe(true);
+        }
       } finally {
         await env.close();
       }

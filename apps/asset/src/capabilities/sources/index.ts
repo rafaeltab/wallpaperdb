@@ -36,6 +36,7 @@ export {
   type RenditionQualificationInput,
   type RenditionPotentialInput,
   type RenditionQualification,
+  type QualifiedOutput,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
@@ -66,8 +67,6 @@ export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
   defaultRenditionQualification,
   qualifiedJobDepthBits,
-  qualifiedOutputs,
-  type QualifiedOutput,
 } from './rendition-qualification.js';
 export {
   initialRenditionLimits,

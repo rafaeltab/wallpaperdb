@@ -194,9 +194,24 @@ export interface RenditionPotentialInput {
   readonly sourceSup: SupplementaryFacts | null;
   readonly refSup: SupplementaryFacts | null;
 }
+/** One jointly qualified output combination of a Source, as published in capabilities. */
+export interface QualifiedOutput {
+  readonly format: RenditionFormat;
+  readonly motion: RenditionMotion;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
+}
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;
+  /** Every distinct output the processor qualifies for a Source at its full frame; animated
+   * output also needs the Source within the animation limits. */
+  readonly outputs: (
+    facts: SourceFacts,
+    supplementary: SupplementaryFacts | null,
+    limits: { readonly maxAnimationFrames: number; readonly maxAnimationPixels: number }
+  ) => readonly QualifiedOutput[];
 }
 export interface RenditionProcessingJob {
   readonly assetId: string;

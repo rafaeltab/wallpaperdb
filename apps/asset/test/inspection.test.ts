@@ -14,7 +14,27 @@ import {
   type InspectionWork,
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
-import { initialRenditionLimits, type SourceFacts } from '../src/capabilities/sources/index.js';
+import {
+  defaultRenditionQualification,
+  initialRenditionLimits,
+  initialSourcePolicies,
+  MandatoryInspection,
+  normalizeRenditionRequest,
+  RenditionProcessor,
+  SourceBytes,
+  Sources,
+  SourceStore,
+  sourcesLayer,
+  type RenditionQualification,
+  type SourceFacts,
+  type SourceState,
+} from '../src/capabilities/sources/index.js';
+import {
+  controlledRenditionProcessor,
+  controlledSources,
+  unusedMaterializedBytesLayer,
+  unusedRenditionProcessorLayer,
+} from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const jpeg = (width: number, height: number): SourceFacts => ({
@@ -64,6 +84,7 @@ function harness(
   };
   const runtime = ManagedRuntime.make(
     inspectionLayer.pipe(
+      Layer.provide(unusedRenditionProcessorLayer),
       Layer.provide(
         Layer.merge(
           Layer.succeed(InspectionStore, store),
@@ -262,6 +283,7 @@ describe('byte-free capability reads', capabilityTests, () => {
     };
     const runtime = ManagedRuntime.make(
       makeInspectionLayer(customLimits).pipe(
+        Layer.provide(unusedRenditionProcessorLayer),
         Layer.provide(
           Layer.merge(
             Layer.succeed(InspectionStore, {
@@ -426,6 +448,7 @@ describe('byte-free capability reads', capabilityTests, () => {
   it('lists first-frame rows and the exact animated Source for an animation beyond the configured animation limits', async () => {
     const runtime = ManagedRuntime.make(
       makeInspectionLayer({ maxAnimationFrames: 1 }).pipe(
+        Layer.provide(unusedRenditionProcessorLayer),
         Layer.provide(
           Layer.merge(
             Layer.succeed(InspectionStore, {
@@ -678,4 +701,106 @@ describe('asynchronous supplementary inspection', capabilityTests, () => {
       'release',
     ]);
   });
+});
+
+describe('rendition qualification owner', capabilityTests, () => {
+  const declines: RenditionQualification = {
+    qualify: () => undefined,
+    mayQualify: () => false,
+    outputs: () => [],
+  };
+  const sourceState = (facts: SourceFacts): SourceState => ({
+    asset: { id: 'asset_1', applicationId: 'wallpaper', assetType: 'wallpaper', owner },
+    sourceSetRevision: '1',
+    deliveryRevision: '1',
+    defaultSourceId: 'd',
+    initialAnalysisSourceId: 'd',
+    sources: [{ sourceId: 'd', layout: 'asset-layout-1', facts }],
+    candidates: [],
+    nonterminalCandidateCount: 0,
+    inspections: { d: { status: 'inspected', facts: complete } },
+  });
+  const owner = { namespace: 'clerk', subject: 'owner' };
+
+  it.each([
+    ['the built-in declaration', defaultRenditionQualification, 'rendition', true],
+    ['a declaration that qualifies nothing', declines, 'unsupported', false],
+  ] as const)(
+    'gives delivery and published capabilities %s from the rendition processor',
+    async (_, qualification, delivered, published) => {
+      const facts = jpeg(3840, 2160);
+      const state = sourceState(facts);
+      const runtime = ManagedRuntime.make(
+        Layer.merge(
+          sourcesLayer({ revision: 'r', types: initialSourcePolicies }),
+          inspectionLayer
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RenditionProcessor, controlledRenditionProcessor({ qualification })),
+              Layer.succeed(SourceStore, controlledSources(state).port),
+              Layer.succeed(SourceBytes, {
+                put: () => Effect.die('unused'),
+                prepare: () => Effect.die('unused'),
+                read: () =>
+                  Effect.succeed({
+                    bytes: (async function* () {
+                      yield new Uint8Array(1);
+                    })(),
+                    close: () => Effect.void,
+                    closed: Effect.void,
+                  }),
+              }),
+              unusedMaterializedBytesLayer,
+              Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+              Layer.succeed(InspectionStore, {
+                describe: () =>
+                  Effect.succeed({
+                    assetId: 'asset_1',
+                    deliveryRevision: '1',
+                    defaultSourceId: 'd',
+                    sources: [
+                      {
+                        sourceId: 'd',
+                        facts,
+                        inspection: { status: 'inspected', facts: complete },
+                      },
+                    ],
+                  }),
+                claim: () => Effect.succeed([]),
+                completed: () => Effect.void,
+                failed: () => Effect.void,
+                pendingAlerts: () => Effect.succeed({ alerts: [], unroutable: 0 }),
+                alerted: () => Effect.void,
+                recover: () => Effect.succeed(false),
+              }),
+              Layer.succeed(SupplementaryInspector, {
+                reserve: (work) => work,
+                inspect: () => Effect.die('unused'),
+              })
+            )
+          )
+        )
+      );
+      try {
+        const request = normalizeRenditionRequest({ w: '1920', format: 'webp' });
+        if (request.kind !== 'valid') throw new Error(request.reason);
+        const outcome = await runtime.runPromise(
+          Sources.use((sources) => sources.deliver('asset_1', request.request, { bytes: false }))
+        );
+        expect(outcome.kind).toBe(delivered);
+        const capabilities = await runtime.runPromise(
+          Inspection.use((inspection) => inspection.capabilities('asset_1'))
+        );
+        if (capabilities.kind !== 'capabilities') throw new Error('Expected capabilities');
+        expect(
+          capabilities.snapshot.capabilities.some(
+            (row) => row.kind === 'qualified' && row.format === 'webp'
+          )
+        ).toBe(published);
+      } finally {
+        await runtime.dispose();
+      }
+    }
+  );
 });

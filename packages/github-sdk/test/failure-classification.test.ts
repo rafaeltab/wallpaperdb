@@ -54,9 +54,6 @@ it.each([
   [401, 'Bad credentials', 'authentication'],
   [403, 'Resource not accessible by personal access token', 'permission'],
   [404, 'Not Found', 'not-found'],
-  [422, 'Validation Failed', 'validation-rejected'],
-  [400, 'Problems parsing JSON', 'validation-rejected'],
-  [409, 'Git Repository is empty.', 'validation-rejected'],
   [500, 'Server Error', 'server-error'],
   [503, 'Service Unavailable', 'server-error'],
 ] as const)(
@@ -76,6 +73,116 @@ it.each([
         };
         expect(rest).toEqual(expected);
         expect(graphql).toEqual(expected);
+      }
+    );
+  }
+);
+
+it.each([
+  [422, 'Validation Failed'],
+  [400, 'Problems parsing JSON'],
+  [409, 'Stack is currently being modified'],
+  [410, 'Gone'],
+] as const)(
+  'classifies an HTTP %i answer (%s) as a rejected request that lists no errors',
+  drivenAdapterIntegrationTests,
+  async (status, message) => {
+    await withGitHubStub(
+      () => json(refusal(message), coreHeaders, status),
+      async ({ github }) => {
+        const [rest, graphql] = [await github.readRateLimit(), await github.readRepository()];
+
+        const expected = {
+          ok: false,
+          failure: { kind: 'validation-rejected', status, message, errors: [] },
+          quota: coreQuota,
+          scopes: ['repo', 'project'],
+        };
+        expect(rest).toEqual(expected);
+        expect(graphql).toEqual(expected);
+      }
+    );
+  }
+);
+
+it(
+  'reports each error GitHub lists with a rejected request',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const rejection = {
+      ...refusal('Validation Failed'),
+      errors: [
+        {
+          message: "Proposed base branch 'gone' was not found",
+          resource: 'PullRequest',
+          field: 'base',
+          code: 'invalid',
+        },
+        { value: [999999], resource: 'Stack', field: 'pull_requests', code: 'missing' },
+        'A pull request already exists for octo-org:feature.',
+      ],
+      status: '422',
+    };
+
+    await withGitHubStub(
+      () => json(rejection, coreHeaders, 422),
+      async ({ github }) => {
+        const result = await github.readRateLimit();
+
+        expect(result).toEqual({
+          ok: false,
+          failure: {
+            kind: 'validation-rejected',
+            status: 422,
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                field: 'base',
+                code: 'invalid',
+                message: "Proposed base branch 'gone' was not found",
+                value: null,
+              },
+              {
+                resource: 'Stack',
+                field: 'pull_requests',
+                code: 'missing',
+                message: null,
+                value: [999999],
+              },
+              {
+                resource: null,
+                field: null,
+                code: null,
+                message: 'A pull request already exists for octo-org:feature.',
+                value: null,
+              },
+            ],
+          },
+          quota: coreQuota,
+          scopes: ['repo', 'project'],
+        });
+      }
+    );
+  }
+);
+
+it.each([
+  ['errors that are not a list', 'Validation Failed'],
+  ['an error that is neither text nor an object', [42]],
+])(
+  'reports a rejected request with %s as listing no errors',
+  drivenAdapterIntegrationTests,
+  async (_case, errors) => {
+    await withGitHubStub(
+      () => json({ ...refusal('Validation Failed'), errors }, coreHeaders, 422),
+      async ({ github }) => {
+        const result = await github.readRateLimit();
+
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { kind: 'validation-rejected', message: 'Validation Failed', errors: [] },
+        });
       }
     );
   }

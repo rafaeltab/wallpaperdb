@@ -55,6 +55,7 @@ function statusRefusal(status: number): ScriptedRefusal | null {
   return {
     ...described,
     status,
+    errors: [],
     retryAfterSeconds: null,
     graphqlErrorType: null,
     reportsQuota: status !== 401 && !serverError,
@@ -73,6 +74,7 @@ function secondaryRateLimit(retryAfterSeconds: number | undefined): ScriptedRefu
     status: 403,
     message:
       'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+    errors: [],
     retryAfterSeconds: retryAfterSeconds ?? null,
     graphqlErrorType: null,
     reportsQuota: true,

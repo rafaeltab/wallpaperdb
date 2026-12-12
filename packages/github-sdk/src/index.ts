@@ -27,6 +27,7 @@ export type {
   QuotaFacts,
   ResponseFacts,
   TokenScopes,
+  ValidationErrorDetail,
   WorkflowJobList,
   WorkflowJobListOptions,
   WorkflowRunList,

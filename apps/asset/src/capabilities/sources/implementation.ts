@@ -262,14 +262,21 @@ interface UnsuitableStored {
 }
 const readExpired = () =>
   new SourceFailure({ operation: 'deliver', cause: 'read-expired', bound: 'deadline' });
+const unsuitable = (materializedId: string, reason: string) =>
+  Effect.logWarning('Stored rendition unsuitable; trying another input', {
+    materializedId,
+    reason,
+  }).pipe(Effect.as({ kind: 'unsuitable-stored', materializedId } satisfies UnsuitableStored));
 /** Falls back from a stored input unless the request's deadline or shutdown ended the work. */
 const unsuitableStored = (materializedId: string) => (error: SourceFailure) =>
-  error.bound
-    ? Effect.fail(error)
-    : Effect.logWarning('Stored rendition unsuitable; trying another input', {
-        materializedId,
-        operation: error.operation,
-      }).pipe(Effect.as({ kind: 'unsuitable-stored', materializedId } satisfies UnsuitableStored));
+  error.bound ? Effect.fail(error) : unsuitable(materializedId, error.operation);
+/** Output from a stored input that cannot be served is that input's fault: the Source may fit. */
+const servableFromStored =
+  (materializedId: string) =>
+  (outcome: RenditionOutcome): Effect.Effect<RenditionOutcome | UnsuitableStored> =>
+    outcome.kind === 'output-limit-exceeded' || outcome.kind === 'unsupported'
+      ? unsuitable(materializedId, outcome.kind)
+      : Effect.succeed(outcome);
 export function sourcesLayer(configuration: {
   readonly revision: string;
   readonly types: Readonly<Record<string, SourcePolicy>>;
@@ -599,7 +606,10 @@ export function sourcesLayer(configuration: {
         const processed = deliverProcessed(readId, assetId, decision.plan, read, startedAt);
         const stored: MaterializedRendition | undefined = decision.plan.input;
         return yield* stored
-          ? processed.pipe(Effect.catch(unsuitableStored(stored.materializedId)))
+          ? processed.pipe(
+              Effect.flatMap(servableFromStored(stored.materializedId)),
+              Effect.catch(unsuitableStored(stored.materializedId))
+            )
           : processed;
       });
       return Sources.of({

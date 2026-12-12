@@ -130,8 +130,8 @@ function harness(
   options: {
     readonly gate?: ReuseQualityGate;
     readonly objects?: ReadonlyMap<string, Uint8Array>;
-    /** Fails stored-input processing with this failure. */
-    readonly failStoredProcessing?: SourceFailure;
+    /** Fails stored-input processing with this failure or rejects its output size. */
+    readonly failStoredProcessing?: SourceFailure | 'output-limit-exceeded';
   } = {}
 ) {
   const objects = new Map(
@@ -193,9 +193,11 @@ function harness(
               ...(failStored
                 ? {
                     onProcess: (job: RenditionProcessingJob) =>
-                      job.input
-                        ? Effect.fail(failStored)
-                        : controlledRenditionProcessor().process(job),
+                      !job.input
+                        ? controlledRenditionProcessor().process(job)
+                        : failStored === 'output-limit-exceeded'
+                          ? Effect.succeed({ kind: 'output-limit-exceeded' as const })
+                          : Effect.fail(failStored),
                   }
                 : {}),
             })
@@ -515,24 +517,28 @@ describe('Materialized rendition reuse', capabilityTests, () => {
     }
   });
 
-  it('falls back to Source processing when processing a stored input fails', async () => {
-    const h = harness(asset([d], [fullHd]), {
-      // An input fault, even one whose diagnostic text names a timeout.
-      failStoredProcessing: new SourceFailure({ operation: 'resize-rendition', cause: 'timeout' }),
-    });
-    try {
-      const outcome = await h.deliver({ w: 1920, format: 'webp' }, { bytes: true });
-      if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
-      expect(outcome.rendition.materializedId).toBeUndefined();
-      expect(h.jobs.map((job) => job.input?.materializedId)).toEqual([
-        fullHd.materializedId,
-        undefined,
-      ]);
-      expect(h.protections.size).toBe(0);
-    } finally {
-      await h.runtime.dispose();
+  it.each([
+    // An input fault, even one whose diagnostic text names a timeout.
+    ['fails', new SourceFailure({ operation: 'resize-rendition', cause: 'timeout' })],
+    ['exceeds the output limit', 'output-limit-exceeded'],
+  ] as const)(
+    'falls back to Source processing when processing a stored input %s',
+    async (_, failStoredProcessing) => {
+      const h = harness(asset([d], [fullHd]), { failStoredProcessing });
+      try {
+        const outcome = await h.deliver({ w: 1920, format: 'webp' }, { bytes: true });
+        if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
+        expect(outcome.rendition.materializedId).toBeUndefined();
+        expect(h.jobs.map((job) => job.input?.materializedId)).toEqual([
+          fullHd.materializedId,
+          undefined,
+        ]);
+        expect(h.protections.size).toBe(0);
+      } finally {
+        await h.runtime.dispose();
+      }
     }
-  });
+  );
 
   it.each(['deadline', 'shutdown'] as const)(
     'keeps a %s failure of stored-input processing instead of retrying',

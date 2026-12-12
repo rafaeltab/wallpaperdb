@@ -5,7 +5,7 @@ Scope: backend driving adapters, driven adapters, external input/output translat
 ## Boundary translation
 
 - Translate incoming external contracts before they cross a driving port and translate outgoing local concepts after they cross a driven port.
-- Treat external input as untrusted until an adapter parses and translates it into application-owned types; adapters enforce structural contracts rather than bypassing validation with casts. Unchecked `as <Type>` assertions and non-null assertions (`!`) in production code are mechanically rejected during `make lint` by [no-type-assertion.ts](../../packages/biome-test-rules/src/no-type-assertion.ts) and Biome's `noNonNullAssertion` in [biome.json](../../biome.json).
+- Treat external input as untrusted until an adapter parses and translates it into application-owned types; adapters enforce structural contracts rather than bypassing validation with casts. Unchecked `as <Type>` assertions and non-null assertions (`!`) outside tests are mechanically rejected during `make lint` by [no-type-assertion.ts](../../packages/biome-test-rules/src/no-type-assertion.ts) and Biome's `noNonNullAssertion` in [biome.json](../../biome.json).
 - Translate validation failures into declared outcomes or typed errors before crossing ports; underlying library errors may be retained only as opaque diagnostic causes. Translate vendor failures into application-owned typed errors according to the [outcome and failure policy](application-and-domain.md#outcomes-and-failures).
 - Integrate Promise- or callback-based libraries into Effect. Adapters implement the [application-owned port contract](application-and-domain.md#ports-and-transactions).
 

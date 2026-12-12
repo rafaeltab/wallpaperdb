@@ -1081,6 +1081,46 @@ describe('Sources.deliver', capabilityTests, () => {
         { range: 'hdr' },
         'unsupported',
       ],
+      ...(['8', '16'] as const).flatMap((depth) =>
+        (
+          [
+            ['jpeg', jpeg('def', 1920, 1080)],
+            ['webp', source('def', { width: 1920, height: 1080 })],
+            [
+              'gif',
+              source('def', {
+                width: 1920,
+                height: 1080,
+                mimeType: 'image/gif',
+                model: 'sdr-gif',
+              }),
+            ],
+            [
+              'png',
+              source('def', {
+                width: 1920,
+                height: 1080,
+                mimeType: 'image/png',
+                model: 'sdr-png',
+              }),
+            ],
+          ] as const
+        ).map(
+          ([name, def]): [
+            string,
+            AcceptedSource[],
+            Readonly<Record<string, SourceInspection>>,
+            Record<string, unknown>,
+            string,
+          ] => [
+            `exact depth=${depth} against pending ${name}`,
+            [def],
+            { def: { status: 'pending', retryAt: Date.now() + 4000, facts: null } },
+            { depth },
+            depth === '16' && name !== 'png' ? 'unsupported' : 'metadata-pending',
+          ]
+        )
+      ),
       [
         'inspected srgb secondary for gamut=p3 under pending Default',
         [jpeg('def', 1920, 1080), jpeg('srgbOnly', 3840, 2160)],

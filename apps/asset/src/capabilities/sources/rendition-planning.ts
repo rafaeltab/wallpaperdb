@@ -586,6 +586,10 @@ function selectWinningCandidate(
   return [...inClass].sort((a, b) => a.area - b.area || compareTie(a, b))[0];
 }
 
+const exactFormatCarriesRequestedDepth = (request: RenditionRequest, format: Format) =>
+  typeof request.depth !== 'number' ||
+  exactFormatAllowsDepth(format, { kind: 'single', bits: request.depth });
+
 function potentiallyMatchesExact(
   request: RenditionRequest,
   source: AcceptedSource,
@@ -607,6 +611,7 @@ function potentiallyMatchesExact(
   )
     return false;
   if (request.range === 'hdr' && intakeRange(source.facts) === 'sdr') return false;
+  if (!exactFormatCarriesRequestedDepth(request, format)) return false;
   return !isOpaqueColorTransparency(request.transparency) || alphaFormats.has(format);
 }
 

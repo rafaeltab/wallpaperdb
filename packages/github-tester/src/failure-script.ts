@@ -34,7 +34,10 @@ export interface FailureScript {
   take(operation: OperationName): ScriptedDisruption | null;
 }
 
-interface Rule extends ScriptedDisruption {
+interface Rule {
+  readonly failure: ScriptedFailure;
+  /** `state-changed` until the write it rejects is known, because each write is rejected its own way. */
+  readonly disruption: Disruption | { readonly kind: 'state-changed' };
   readonly operation: OperationName | undefined;
   remaining: number;
 }
@@ -81,6 +84,52 @@ function secondaryRateLimit(retryAfterSeconds: number | undefined): ScriptedRefu
   };
 }
 
+/**
+ * What GitHub answers each write with when what it writes to changed after the caller read it: a
+ * pull request that was closed, pull requests that no longer follow one another, and a stack
+ * another request is changing.
+ */
+const staleWrites: Partial<Record<OperationName, Pick<Refusal, 'status' | 'message' | 'errors'>>> =
+  {
+    changePullRequestBase: {
+      status: 422,
+      message: 'Validation Failed',
+      errors: [
+        {
+          resource: 'PullRequest',
+          field: 'base',
+          code: 'invalid',
+          message: 'Cannot change the base branch of a closed pull request.',
+          value: null,
+        },
+      ],
+    },
+    createStack: {
+      status: 422,
+      message:
+        "Pull requests must form a stack, where each PR's base ref is the previous PR's head ref",
+      errors: [],
+    },
+    addPullRequestsToStack: {
+      status: 409,
+      message: 'Stack is currently being modified',
+      errors: [],
+    },
+  };
+
+function staleWrite(stale: Pick<Refusal, 'status' | 'message' | 'errors'>): Disruption {
+  return {
+    kind: 'refused',
+    refusal: {
+      ...stale,
+      failure: 'validation-rejected',
+      retryAfterSeconds: null,
+      graphqlErrorType: null,
+      reportsQuota: true,
+    },
+  };
+}
+
 /** The SDK reads either sign as a rate limit, which has its own scripts and quota settings. */
 function reportsRateLimit({ type, message }: { type?: string; message: string }): boolean {
   return type === 'RATE_LIMITED' || /secondary rate limit|abuse detection/i.test(message);
@@ -124,7 +173,7 @@ export function createFailureScript(
   function disruptionOf(
     failure: ScriptedFailure,
     operation: OperationName | undefined
-  ): Disruption {
+  ): Rule['disruption'] {
     switch (failure.kind) {
       case 'unavailable':
       case 'timing-out':
@@ -143,13 +192,30 @@ export function createFailureScript(
           throw unsupported(`a page that claims more results from ${operation}`);
         }
         return { kind: failure.kind };
+      case 'state-changed':
+        if (operation && !(operation in staleWrites)) {
+          throw unsupported(`the state changing under ${operation}, which writes nothing`);
+        }
+        return { kind: failure.kind };
     }
   }
 
-  const applies = (rule: Rule, operation: OperationName) =>
-    (rule.operation === undefined || rule.operation === operation) &&
-    (rule.disruption.kind !== 'graphql-errors' || apiOf(operation) === 'graphql') &&
-    (rule.disruption.kind !== 'page-claims-more-results' || cursorPagedLists.has(operation));
+  /** What the rule does with a request for the operation, or `null` when it leaves that one alone. */
+  function disruptionBy({ operation: scope, disruption }: Rule, operation: OperationName) {
+    if (scope !== undefined && scope !== operation) return null;
+    switch (disruption.kind) {
+      case 'graphql-errors':
+        return apiOf(operation) === 'graphql' ? disruption : null;
+      case 'page-claims-more-results':
+        return cursorPagedLists.has(operation) ? disruption : null;
+      case 'state-changed': {
+        const stale = staleWrites[operation];
+        return stale ? staleWrite(stale) : null;
+      }
+      default:
+        return disruption;
+    }
+  }
 
   return {
     add(failure, { operation, times = 1 }) {
@@ -163,11 +229,14 @@ export function createFailureScript(
       rules = [];
     },
     take(operation) {
-      const rule = rules.find((candidate) => applies(candidate, operation));
-      if (!rule) return null;
-      rule.remaining -= 1;
-      if (rule.remaining === 0) rules = rules.filter((kept) => kept !== rule);
-      return rule;
+      for (const rule of rules) {
+        const disruption = disruptionBy(rule, operation);
+        if (!disruption) continue;
+        rule.remaining -= 1;
+        if (rule.remaining === 0) rules = rules.filter((kept) => kept !== rule);
+        return { failure: rule.failure, disruption };
+      }
+      return null;
     },
   };
 }

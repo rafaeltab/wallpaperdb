@@ -62,7 +62,12 @@ export type ScriptedFailure =
   | { readonly kind: 'http-status'; readonly status: number }
   /** Answers a GraphQL request with its data and these errors. */
   | { readonly kind: 'graphql-errors'; readonly errors: readonly ScriptedGraphqlError[] }
-  | { readonly kind: 'page-claims-more-results' };
+  | { readonly kind: 'page-claims-more-results' }
+  /**
+   * Rejects a write the way GitHub does when what it writes to changed after the caller read it,
+   * and leaves it unwritten.
+   */
+  | { readonly kind: 'state-changed' };
 
 export interface FailureScope {
   /** Limits the script to requests for this operation. */
@@ -521,8 +526,8 @@ export interface GitHubDsl {
   setQuota(resource: string, quota: QuotaSetting): void;
   advanceTime(milliseconds: number): void;
   /**
-   * Fails the next request the script applies to. Scripts are used in the order they were made,
-   * and one that carries GraphQL errors waits for a GraphQL request.
+   * Fails the next request the script applies to. Scripts are used in the order they were made.
+   * One that carries GraphQL errors waits for a GraphQL request, and a state change for a write.
    */
   failNextRequest(failure: ScriptedFailure, scope?: FailureScope): void;
   clearScriptedFailures(): void;

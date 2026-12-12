@@ -1,4 +1,4 @@
-import { sourceStoreContract } from './contracts/source-store.js';
+import { sourceStoreContract, storedRendition } from './contracts/source-store.js';
 import { mkdtemp, cp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1443,6 +1443,7 @@ it(
       })
     );
     const withdrawal = await pool.connect();
+    let open = false;
     try {
       const digest = '1'.repeat(64);
       await runtime.runPromise(
@@ -1470,6 +1471,7 @@ it(
       );
       // A concurrent withdrawal holds the Asset row while it removes the Source.
       await withdrawal.query('BEGIN');
+      open = true;
       await withdrawal.query(`SELECT id FROM owned_assets WHERE id = 'asset_contract' FOR UPDATE`);
       const { rows } = await withdrawal.query(
         `SELECT state FROM asset_source_state WHERE asset_id = 'asset_contract'`
@@ -1480,26 +1482,7 @@ it(
       );
       const recording = runtime.runPromise(
         MaterializedRecords.use((records) =>
-          records.record('asset_contract', {
-            materializedId: 'f'.repeat(64),
-            sourceId: 'src_stored',
-            sourceDigest: digest,
-            profileRevision: 'sdr-hq-1',
-            facts: {
-              width: 960,
-              height: 540,
-              format: 'jpg',
-              mimeType: 'image/jpeg',
-              byteLength: 10,
-              digest: 'b'.repeat(64),
-              motion: 'static',
-              range: 'sdr',
-              gamut: 'srgb',
-              depth: { kind: 'single', bits: 8 },
-              alpha: 'opaque',
-              orientation: 1,
-            },
-          })
+          records.record('asset_contract', storedRendition('f'.repeat(64)))
         )
       );
       // Commit only once the record waits on the Asset lock, or has already finished.
@@ -1512,21 +1495,26 @@ it(
           settled = true;
         }
       );
-      for (let attempt = 0; attempt < 500 && !settled; attempt++) {
-        const waiting = await pool.query(
-          `SELECT count(*)::int AS count FROM pg_stat_activity
-           WHERE wait_event_type = 'Lock' AND datname = current_database()`
+      let waiting = false;
+      for (let attempt = 0; attempt < 500 && !settled && !waiting; attempt++) {
+        const blocked = await pool.query(
+          // Row locks wait on the holder's transaction; this test runs alone on its database.
+          `SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted`
         );
-        if (waiting.rows[0].count > 0) break;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        waiting = blocked.rows[0].count > 0;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
       }
+      // A record that neither waits nor finishes would prove nothing.
+      expect(waiting || settled).toBe(true);
       await withdrawal.query('COMMIT');
+      open = false;
       expect(await recording).toBe('unavailable');
       const stored = await pool.query(
         `SELECT count(*)::int AS count FROM materialized_renditions WHERE asset_id = 'asset_contract'`
       );
       expect(stored.rows[0].count).toBe(0);
     } finally {
+      if (open) await withdrawal.query('ROLLBACK');
       withdrawal.release();
       await runtime.dispose();
       await removeContractAsset();

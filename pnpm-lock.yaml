@@ -1967,6 +1967,9 @@ importers:
       '@wallpaperdb/factory-platform':
         specifier: workspace:*
         version: link:../factory-platform
+      '@wallpaperdb/github-sdk':
+        specifier: workspace:*
+        version: link:../github-sdk
       drizzle-orm:
         specifier: 0.38.4
         version: 0.38.4(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.16.0)(@types/react@19.2.7)(better-sqlite3@11.10.0)(pg@8.16.3)(postgres@3.4.7)(react@19.2.3)
@@ -1989,6 +1992,9 @@ importers:
       '@wallpaperdb/factory-test-fixtures':
         specifier: workspace:*
         version: link:../factory-test-fixtures
+      '@wallpaperdb/github-tester':
+        specifier: workspace:*
+        version: link:../github-tester
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config
@@ -2253,6 +2259,9 @@ importers:
       '@wallpaperdb/factory-platform':
         specifier: workspace:*
         version: link:../factory-platform
+      '@wallpaperdb/github-tester':
+        specifier: workspace:*
+        version: link:../github-tester
       better-sqlite3:
         specifier: ^11.10.0
         version: 11.10.0

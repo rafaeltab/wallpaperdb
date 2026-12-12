@@ -56,15 +56,16 @@ export interface AnimationFrame {
 }
 
 /** An animated WebP of independently encoded, lossless frames, each a full or partial canvas
- * update composed by the decoder. */
+ * update composed by the decoder, optionally tagged with an ICC profile. */
 export async function animatedWebp(
   width: number,
   height: number,
   loop: number,
-  frames: readonly AnimationFrame[]
+  frames: readonly AnimationFrame[],
+  icc?: Buffer
 ) {
   const extended = Buffer.alloc(10);
-  extended[0] = 0x12;
+  extended[0] = icc ? 0x32 : 0x12;
   extended.writeUIntLE(width - 1, 4, 3);
   extended.writeUIntLE(height - 1, 7, 3);
   const animation = Buffer.alloc(6);
@@ -94,6 +95,7 @@ export async function animatedWebp(
     Buffer.concat([
       Buffer.from('WEBP'),
       chunk('VP8X', extended),
+      ...(icc ? [chunk('ICCP', icc)] : []),
       chunk('ANIM', animation),
       ...encoded,
     ])

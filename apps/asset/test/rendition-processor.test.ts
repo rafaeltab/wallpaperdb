@@ -2270,6 +2270,63 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
     }
   });
 
+  it('keeps or converts the Display-P3 profile of every frame of a profiled animation', async () => {
+    const { runtime } = await createRuntime();
+    try {
+      const p3 = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } })
+        .withIccProfile('p3')
+        .png()
+        .toBuffer();
+      const icc = (await sharp(p3).metadata()).icc;
+      if (!icc) throw new Error('Missing Display-P3 profile');
+      // Display-P3 samples of sRGB red, then green, then red again.
+      const p3Red = { r: 234, g: 51, b: 35, alpha: 1 };
+      const p3Green = { r: 117, g: 251, b: 76, alpha: 1 };
+      const source = await animatedWebp(
+        64,
+        48,
+        0,
+        [
+          { fill: p3Red, delayMs: 100 },
+          { fill: p3Green, delayMs: 100 },
+          { fill: p3Red, delayMs: 100 },
+        ],
+        icc
+      );
+      const p3Timing = { frames: 3, loop: 0, delaysMs: [100, 100, 100] };
+
+      const kept = await processed(
+        runtime,
+        await animatedJob('p3-keep-animation', source, 32, 24, {
+          gamut: 'p3',
+          alpha: 'opaque',
+        })
+      );
+      expect(kept.facts).toMatchObject({ gamut: 'p3', animation: p3Timing });
+      expect((await sharp(kept.bytes).metadata()).icc).toBeDefined();
+      const keptPixel = await frames(kept.bytes);
+      expectNear(keptPixel(0, 16, 12), [234, 51, 35, 255], 4);
+      expectNear(keptPixel(1, 16, 12), [117, 251, 76, 255], 4);
+      expectNear(keptPixel(2, 16, 12), [234, 51, 35, 255], 4);
+
+      const converted = await processed(
+        runtime,
+        await animatedJob('p3-gif-animation', source, 64, 48, {
+          ...conversion('gif'),
+          gamut: 'srgb',
+          gamutOperation: 'convert',
+          alpha: 'opaque',
+        })
+      );
+      expect(converted.facts).toMatchObject({ gamut: 'srgb', animation: p3Timing });
+      const convertedPixel = await frames(converted.bytes);
+      expectNear(convertedPixel(0, 16, 12), [255, 0, 0, 255], 8);
+      expectNear(convertedPixel(1, 16, 12), [0, 255, 0, 255], 8);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('extracts the first fully composed frame of an animation as a still', async () => {
     const { runtime } = await createRuntime();
     try {

@@ -37,14 +37,19 @@ export interface WebpAnimationWriter {
 
 /** Writes an animated WebP frame by frame to a new file, so each frame can be encoded
  * independently and only one is held in memory. Frames keep their exact 24-bit delays and the
- * loop count. */
+ * loop count, and the animation carries the ICC profile its samples are encoded in. */
 export async function createWebpAnimationWriter(
   path: string,
-  canvas: { readonly width: number; readonly height: number; readonly loop: number }
+  canvas: {
+    readonly width: number;
+    readonly height: number;
+    readonly loop: number;
+    readonly icc?: Buffer;
+  }
 ): Promise<WebpAnimationWriter> {
   const handle = await open(path, 'wx');
   const extended = Buffer.alloc(10);
-  extended[0] = 0x12; // Animation and alpha.
+  extended[0] = canvas.icc ? 0x32 : 0x12; // ICC profile, animation and alpha.
   extended.writeUIntLE(canvas.width - 1, 4, 3);
   extended.writeUIntLE(canvas.height - 1, 7, 3);
   const animation = Buffer.alloc(6);
@@ -52,6 +57,7 @@ export async function createWebpAnimationWriter(
   const header = Buffer.concat([
     Buffer.from('RIFF\0\0\0\0WEBP', 'ascii'),
     chunk('VP8X', extended),
+    ...(canvas.icc ? [chunk('ICCP', canvas.icc)] : []),
     chunk('ANIM', animation),
   ]);
   let length = header.length;

@@ -116,8 +116,6 @@
 	"packages/factory-http-contract/src/contract.ts": 25065,
 	"packages/factory-http-contract/test/v2-http.test.ts": 23325,
 	"packages/factory-test-fixtures/src/protocol.ts": 90232,
-	"packages/istanbul-lib-coverage/src/file-coverage.ts": 20798,
-	"packages/istanbul-lib-coverage/test/file.test.ts": 35046,
 	"packages/vitest-config/test/coverage-slots.test.ts": 33776,
 	"scripts/check-architecture.test.ts": 35078,
 	"scripts/ci-performance.test.ts": 36852,

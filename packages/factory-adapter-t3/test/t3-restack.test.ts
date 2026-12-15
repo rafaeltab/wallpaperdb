@@ -769,6 +769,7 @@ it(
       } as unknown as T3Observations;
 
       const exec = t3Execution({
+        readMainTip: () => Promise.reject(new Error('Unexpected read of main')),
         binary: f.binary,
         project: f.project,
         projectId: 'project-id',

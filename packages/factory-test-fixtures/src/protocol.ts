@@ -735,7 +735,7 @@ export async function runProtocol(
                     number: pr,
                     url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`,
                   })),
-                  pageInfo: { hasNextPage: config.landingTruncated ?? false },
+                  pageInfo: { hasNextPage: false },
                 },
               },
             },
@@ -1343,7 +1343,7 @@ export async function runProtocol(
         save();
         process.exit(1);
       }
-      let result = {};
+      let result: unknown = {};
       if (args[0] === 'issue' && args[1] === 'view')
         result = {
           number,
@@ -1437,11 +1437,11 @@ export async function runProtocol(
       else if (args[0] === 'pr' && ['view', 'list'].includes(args[1])) {
         const requested = args.includes('--json') ? flag('--json')?.split(',') : undefined;
         const needs = (field: string) => !requested || requested.includes(field);
-        const pullRequest = joinPullView(state, number, needs);
-        result = requested
-          ? Object.fromEntries(Object.entries(pullRequest).filter(([field]) => needs(field)))
-          : pullRequest;
-        if (args[1] === 'list') result = [result];
+        const fields = state.prs[String(number)]
+          ? Object.entries(joinPullView(state, number, needs)).filter(([field]) => needs(field))
+          : undefined;
+        const viewed = fields ? Object.fromEntries(fields) : null;
+        result = args[1] === 'view' ? viewed : viewed ? [viewed] : [];
       } else if (managedEdit)
         state.prs[String(number)].base = args.find((value) => value.startsWith('base='))?.slice(5);
       else if (args[0] === 'pr' && args[1] === 'edit')
@@ -1536,7 +1536,11 @@ export async function runProtocol(
       args.splice(0, args.length, 'thread', 'send', input.threadId, input.message);
     }
     const flag = (name: string) => args[args.indexOf(name) + 1];
-    const reply = (value: unknown) => console.log(JSON.stringify(value));
+    const describedPull = config.prs?.find(
+      ({ url }: { url: string }) =>
+        url === `https://github.com/rafaeltab/wallpaperdb/pull/${args[2]}`
+    );
+    const reply = (value: unknown) => console.log(JSON.stringify(value ?? null));
     if (config.planning && basename(process.argv[1]) === 'gh' && args[0] !== 'pr') {
       if (args[1] === 'list') {
         reply(
@@ -1840,8 +1844,7 @@ export async function runProtocol(
         ],
       });
     } else if (basename(process.argv[1]) === 'gh') {
-      if (config.githubMalformed) console.log('{}');
-      else if (args[0] === 'api')
+      if (args[0] === 'api')
         reply(args[1]?.includes('/actions/runs/') ? config.jobs : [config.blockers ?? []]);
       else if (args[0] === 'pr' && args[1] === 'list') {
         const prs =
@@ -1861,13 +1864,11 @@ export async function runProtocol(
       } else if (
         args[0] === 'pr' &&
         args[1] === 'view' &&
-        args.some((arg) => arg.startsWith('url,headRefName,baseRefName,headRefOid')) &&
+        (args.some((arg) => arg.startsWith('url,headRefName,baseRefName,headRefOid')) ||
+          describedPull) &&
         config.prs
       ) {
-        const url = `https://github.com/rafaeltab/wallpaperdb/pull/${args[2]}`;
-        const pr = config.prs.find((candidate: { url: string }) => candidate.url === url);
-        if (!pr) throw new Error('No matching PR');
-        reply(pr);
+        reply(describedPull);
       } else if (
         args[0] === 'pr' &&
         args[1] === 'view' &&

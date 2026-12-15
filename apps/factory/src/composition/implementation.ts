@@ -92,6 +92,7 @@ import {
   githubRequests,
   scheduledStackRegistrations,
   githubPermissionObservations,
+  mainTip,
   githubRebaseHosting,
   verifyCiRepairComparison,
   gitPermissionObservations,
@@ -159,7 +160,10 @@ export async function startFactory(
     });
     startupCleanup.push(() => github.drain());
     const stackRegistrationScope = await Effect.runPromise(Scope.make());
-    const stackRegistrations = scheduledStackRegistrations(github, stackRegistrationScope);
+    const stackRegistrations = scheduledStackRegistrations(
+      { send: github.send, write: github },
+      stackRegistrationScope
+    );
     const closeStackRegistrations = () =>
       Effect.runPromise(Scope.close(stackRegistrationScope, Exit.void));
     startupCleanup.push(closeStackRegistrations);
@@ -231,8 +235,6 @@ export async function startFactory(
         }
         return result;
       });
-    const metadataGithub = (args: readonly string[], signal?: AbortSignal) =>
-      github(args, signal, 'background');
     const metadataSend: SdkSend = (name, call, options) =>
       github.send(name, call, { ...options, priority: 'background' });
     let ciPolicyUrl: string | undefined;
@@ -297,12 +299,8 @@ export async function startFactory(
           )
         ),
     };
-    const githubConfig = (
-      read: Parameters<typeof githubIssues>[0]['read'] = github,
-      prerequisites = readyPrerequisites
-    ): Parameters<typeof githubIssues>[0] => ({
+    const githubConfig = (): Parameters<typeof githubIssues>[0] => ({
       project,
-      read,
       send: github.send,
       synced: admissionEvidence.current,
       registerStack: stackRegistrations.schedule,
@@ -312,13 +310,13 @@ export async function startFactory(
       recordCiFailure: (failure) =>
         Effect.map(
           retainCiFailure(scheduleStore, failure, {
-            verifyCurrent: verifyCiRepairComparison(read, failure),
+            verifyCurrent: verifyCiRepairComparison(github.send, failure),
           }),
           ({ state }) => ciSnapshot(state)
         ),
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,
-      readyPrerequisites: prerequisites,
+      readyPrerequisites,
       managedRebases,
     });
     const reportingRuntime = ManagedRuntime.make(
@@ -346,6 +344,7 @@ export async function startFactory(
             observations: executionObservations,
             project,
             prBase: configuration.FACTORY_PR_BASE,
+            readMainTip: mainTip(github.send),
             projectId: configuration.FACTORY_T3_PROJECT_ID,
             mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
             mcpAuthorization,
@@ -622,7 +621,7 @@ export async function startFactory(
           Layer.succeed(
             ObservationSource,
             githubObservations(
-              { read: metadataGithub, send: metadataSend },
+              metadataSend,
               () =>
                 Effect.map(scheduleStore.read(), (state) => state.admissions.map((a) => a.issue)),
               permissions.automationBlocked ? undefined : admissionEvidence.evaluate,

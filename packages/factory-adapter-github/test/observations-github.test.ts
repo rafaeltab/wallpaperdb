@@ -1,12 +1,3 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
-import { expect, it, vi } from 'vitest';
-import type { GitHub, Issue, IssueReference, SelectedPullRequest } from '@wallpaperdb/github-sdk';
-import {
-  type GitHubTester,
-  type NewIssue,
-  type NewPullRequest,
-  sdkDriver,
-} from '@wallpaperdb/github-tester';
 import { Time } from '@wallpaperdb/factory-capabilities/job';
 import {
   type CollectedObservation,
@@ -20,15 +11,23 @@ import {
   controlledObservations,
   drivenAdapterIntegrationTests,
   protocol,
+  sendTo,
 } from '@wallpaperdb/factory-test-fixtures';
+import type { GitHub, Issue, IssueReference, SelectedPullRequest } from '@wallpaperdb/github-sdk';
+import {
+  type GitHubTester,
+  type NewIssue,
+  type NewPullRequest,
+  sdkDriver,
+} from '@wallpaperdb/github-tester';
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import { expect, it, vi } from 'vitest';
 import { githubObservations, githubPlanning } from '../src/index.js';
 import {
   type Host,
   type Interception,
   intercepted,
   missing,
-  readsOf,
-  sdkReadsOf,
   type Selected,
   withSimulatedGitHub,
 } from './fixtures/github-reads.js';
@@ -71,7 +70,7 @@ function observe(
     readPullRequests?: boolean;
   } = {}
 ) {
-  return githubObservations(sdkReadsOf(github), () => Effect.succeed(admitted), evaluate, options);
+  return githubObservations(sendTo(github), () => Effect.succeed(admitted), evaluate, options);
 }
 
 const factsOf = (github: GitHub, options?: Parameters<typeof observe>[1]) =>
@@ -125,7 +124,12 @@ const job: Parameters<typeof githubPlanning>[1] = {
 const plannerInput = (host: Host) =>
   Effect.runPromise(
     githubPlanning(
-      { project: host.repository, base: host.base, synced: syncedEvidence({ host }) },
+      {
+        project: host.repository,
+        base: host.base,
+        send: sendTo(host.github.github),
+        synced: syncedEvidence({ host }),
+      },
       job
     ).read()
   );
@@ -155,7 +159,7 @@ it(
       const open = addPullRequest(github);
 
       const facts = await Effect.runPromise(
-        githubObservations(readsOf(host), () => Effect.succeed([])).read()
+        githubObservations(sendTo(host.github.github), () => Effect.succeed([])).read()
       );
 
       expect(facts.issues).toMatchObject([
@@ -191,7 +195,7 @@ it(
       const issue = addIssue(host.github, { labels: ['ready-for-agent'] });
       let observedAt = 10;
       const store = controlledObservations();
-      const source = githubObservations(readsOf(host), () => Effect.succeed([]));
+      const source = githubObservations(sendTo(host.github.github), () => Effect.succeed([]));
       const runtime = ManagedRuntime.make(
         ObservationsLive.pipe(
           Layer.provide(

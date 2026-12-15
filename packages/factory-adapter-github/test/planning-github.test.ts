@@ -1,6 +1,20 @@
-import { Effect } from 'effect';
-import { projectStatusRequest, projectStatusResponse } from '@wallpaperdb/factory-test-fixtures';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import type {
+  CiFailureEvidence,
+  CiRepairComparisonEvidence,
+  ObservedCiFailure,
+} from '@wallpaperdb/factory-capabilities/plan';
+import {
+  drivenAdapterIntegrationTests,
+  drivenAdapterUnitTests,
+  protocol,
+  sendTo,
+} from '@wallpaperdb/factory-test-fixtures';
+import { type GitHubTester, sdkDriver } from '@wallpaperdb/github-tester';
+import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import {
   githubIssues,
@@ -8,29 +22,15 @@ import {
   githubPlanning,
   verifyCiRepairComparison,
 } from '../src/index.js';
-import type {
-  CiFailureEvidence,
-  CiRepairComparisonEvidence,
-  ObservedCiFailure,
-} from '@wallpaperdb/factory-capabilities/plan';
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { readsOf } from './fixtures/github-reads.js';
+import { completedChecks } from './fixtures/check-runs.js';
+import { intercepted, withSimulatedGitHub } from './fixtures/github-reads.js';
 import { syncedEvidence } from './fixtures/synced.js';
-import {
-  drivenAdapterIntegrationTests,
-  drivenAdapterUnitTests,
-} from '@wallpaperdb/factory-test-fixtures';
+
 it(
   'collects requirements, fallback blockers, parent context and job state from the sync',
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol({ origin: true });
-    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = `${host.directory}:${previous.path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
     const issue = {
       number: 580,
       title: 'Preview',
@@ -73,6 +73,7 @@ it(
         {
           project: host.repository,
           base: host.base,
+          send: sendTo(host.github.github),
           synced: syncedEvidence({ host }),
         },
         {
@@ -124,9 +125,6 @@ it(
         )
       ).toBe('Mandatory prerequisite omitted from inclusion list');
     } finally {
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
       await host.cleanup();
     }
   }
@@ -149,7 +147,7 @@ async function observePrerequisite({
     | 'fresh pass'
     | 'saved lineage';
 }) {
-  const host = await protocol();
+  const host = await protocol({ github: { driver: sdkDriver() } });
   const head = host.base;
   const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
   const name = 'Optional audit';
@@ -204,61 +202,55 @@ async function observePrerequisite({
           }),
       };
     };
-    const adapter = githubIssues(
-      {
-        project: host.repository,
-        base: head,
-        readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: assertedHead }]),
-        ciEvidence: Effect.sync(snapshot),
-        ciRevision: Effect.sync(() => revision),
-        managedRebases: Effect.succeed([
-          {
-            pr: 591,
-            url,
-            head,
-            branch: 'topic',
-            target: 'old-base',
-            previousTarget: 'original-base',
-            previousHead: head,
-            onto: head,
-            previousChecks: [],
+    const { github } = host;
+    for (const number of [573, 580]) github.createIssue({ number });
+    github.addBlockedBy(580, 573);
+    github.addProjectItem(580);
+    github.setProjectFieldValue(580, 'Status', 'Planned');
+    github.createPullRequest({ number: 591, headRefName: 'topic', headRefOid: head });
+    for (const check of required) {
+      github.startCheck(head, check);
+      github.completeCheck(head, check);
+    }
+    if (conclusion) {
+      github.startCheck(head, name);
+      github.completeCheck(head, name, { conclusion });
+    }
+    const adapter = githubIssues({
+      project: host.repository,
+      base: head,
+      readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: assertedHead }]),
+      ciEvidence: Effect.sync(snapshot),
+      ciRevision: Effect.sync(() => revision),
+      managedRebases: Effect.succeed([
+        {
+          pr: 591,
+          url,
+          head,
+          branch: 'topic',
+          target: 'old-base',
+          previousTarget: 'original-base',
+          previousHead: head,
+          onto: head,
+          previousChecks: [],
+        },
+      ]),
+      recordCiFailure: (failure) =>
+        Effect.sync(() => {
+          recorded.push(failure);
+          return snapshot();
+        }),
+      send: sendTo(
+        intercepted(github.github, {
+          beforeSelection({ pullRequests }) {
+            if (pullRequests.numbers.includes(591)) revision += 1;
           },
-        ]),
-        recordCiFailure: (failure) =>
-          Effect.sync(() => {
-            recorded.push(failure);
-            return snapshot();
+          pullRequest: () => ({
+            fields: { url: `https://github.com/rafaeltab/wallpaperdb/pull/${returnedPr}` },
           }),
-      },
-      async (args) => {
-        const [resource, , number] = args;
-        const statusIssue = projectStatusRequest(args);
-        if (statusIssue !== undefined) return projectStatusResponse(statusIssue);
-        if (resource === 'api') return [[{ number: 573 }]];
-        if (resource === 'issue')
-          return {
-            number: Number(number),
-            state: 'OPEN',
-            url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-            author: { login: 'rafaeltab' },
-            labels: [],
-            body: number === '573' ? `${url} ${assertedHead}` : '',
-          };
-        revision += 1;
-        return {
-          url: `https://github.com/rafaeltab/wallpaperdb/pull/${returnedPr}`,
-          headRefOid: head,
-          headRefName: 'topic',
-          baseRefName: 'main',
-          state: 'OPEN',
-          mergeable: 'MERGEABLE',
-          statusCheckRollup: [
-            ...required.map((name) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' })),
-            ...(conclusion ? [{ name, status: 'COMPLETED', conclusion }] : []),
-          ],
-        };
-      }
-    );
+        })
+      ),
+    });
     return { readiness: await Effect.runPromise(adapter.inspect(580)), recorded, head, url };
   } finally {
     await host.cleanup();
@@ -344,9 +336,8 @@ it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as con
   'rechecks the accepted prerequisites before returning their containing base (%s)',
   drivenAdapterIntegrationTests,
   async (change) => {
-    const host = await protocol();
+    const host = await protocol({ github: { driver: sdkDriver() } });
     const head = host.base;
-    const firstUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
     const secondUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/592';
     const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
     const previousPath = process.env.PATH;
@@ -397,62 +388,54 @@ it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as con
         onto: head,
         previousChecks: [],
       };
-      const adapter = githubIssues(
-        {
-          project: host.repository,
-          base: head,
-          readyPrerequisites: () =>
-            Effect.succeed([
-              { issue: 573, pr: 591, commit: head },
-              { issue: 574, pr: 592, commit: tip },
-            ]),
-          ciEvidence: Effect.sync(() => {
-            const duringAncestry = existsSync(marker);
-            const failedNow = failed || (duringAncestry && change === 'ancestry');
-            return {
-              ignored: [],
-              failures: failedNow
-                ? [{ pr: 591, head, checks: ['E2E Tests'], recordedRevision: 8 }]
-                : [],
-              managedRebases: [
-                duringAncestry && change === 'changed parent'
-                  ? { ...second, onto: updatedParent }
-                  : second,
-              ],
-            };
-          }),
-          ciRevision: Effect.sync(() => (failed ? 8 : 7)),
-        },
-        async (args) => {
-          const [resource, , number] = args;
-          const statusIssue = projectStatusRequest(args);
-          if (statusIssue !== undefined) return projectStatusResponse(statusIssue);
-          if (resource === 'api') return [[{ number: 573 }, { number: 574 }]];
-          if (resource === 'issue')
-            return {
-              number: Number(number),
-              state: 'OPEN',
-              url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-              author: { login: 'rafaeltab' },
-              labels: [],
-              body: number === '573' ? `${firstUrl} ${head}` : `${secondUrl} ${tip}`,
-            };
-          if (number === '592' && change === 'later prerequisite') failed = true;
-          return {
-            url: number === '591' ? firstUrl : secondUrl,
-            headRefOid: number === '591' ? head : tip,
-            headRefName: number === '591' ? 'first' : 'second',
-            baseRefName: 'main',
-            state: 'OPEN',
-            mergeable: 'MERGEABLE',
-            statusCheckRollup: required.map((name) => ({
-              name,
-              status: 'COMPLETED',
-              conclusion: 'SUCCESS',
-            })),
-          };
+      const { github } = host;
+      for (const number of [573, 574, 580]) github.createIssue({ number });
+      github.addProjectItem(580);
+      github.setProjectFieldValue(580, 'Status', 'Planned');
+      for (const [issue, number, headRefName, headRefOid] of [
+        [573, 591, 'first', head],
+        [574, 592, 'second', tip],
+      ] as const) {
+        github.addBlockedBy(580, issue);
+        github.createPullRequest({ number, headRefName, headRefOid });
+        for (const check of required) {
+          github.startCheck(headRefOid, check);
+          github.completeCheck(headRefOid, check);
         }
-      );
+      }
+      const adapter = githubIssues({
+        project: host.repository,
+        base: head,
+        readyPrerequisites: () =>
+          Effect.succeed([
+            { issue: 573, pr: 591, commit: head },
+            { issue: 574, pr: 592, commit: tip },
+          ]),
+        ciEvidence: Effect.sync(() => {
+          const duringAncestry = existsSync(marker);
+          const failedNow = failed || (duringAncestry && change === 'ancestry');
+          return {
+            ignored: [],
+            failures: failedNow
+              ? [{ pr: 591, head, checks: ['E2E Tests'], recordedRevision: 8 }]
+              : [],
+            managedRebases: [
+              duringAncestry && change === 'changed parent'
+                ? { ...second, onto: updatedParent }
+                : second,
+            ],
+          };
+        }),
+        ciRevision: Effect.sync(() => (failed ? 8 : 7)),
+        send: sendTo(
+          intercepted(github.github, {
+            beforeSelection({ pullRequests }) {
+              if (change === 'later prerequisite' && pullRequests.numbers.includes(592))
+                failed = true;
+            },
+          })
+        ),
+      });
       const readiness = await Effect.runPromise(adapter.inspect(580));
       if (change === 'unchanged')
         expect(readiness).toMatchObject({
@@ -474,49 +457,62 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
   'retains failed checks for owning PR readiness (%s)',
   drivenAdapterUnitTests,
   async (lookup) => {
-    const superseded = lookup !== 'view' && lookup !== 'list';
-    const head = 'a'.repeat(40);
-    const onto = 'b'.repeat(40);
-    const branch = 'topic';
-    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
-    const failed = ['Optional audit', 'E2E Tests'];
-    let audit: 'FAILURE' | 'SKIPPED' | 'SUCCESS' | undefined = 'FAILURE';
-    let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
-    let ignored: readonly string[] = [failed[0]];
-    let failures: readonly CiFailureEvidence[] = [];
-    let failuresDuringLookup: readonly CiFailureEvidence[] | undefined;
-    let revision = 7;
-    let savedIgnored: readonly string[] = [];
-    const recorded: ObservedCiFailure[] = [];
-    const saved = [{ pr: 591, head, checks: failed }];
-    const managed = {
-      pr: 591,
-      url,
-      head,
-      branch,
-      target: 'main',
-      previousTarget: 'old-base',
-      previousHead: 'c'.repeat(40),
-      onto,
-      previousChecks: [],
-    };
-    let comparisonsDuringLookup: readonly CiRepairComparisonEvidence[] = superseded
-      ? [
-          {
-            ...managed,
-            head: lookup === 'advanced' ? 'd'.repeat(40) : head,
-            target: lookup === 'retargeted' ? 'new-base' : managed.target,
-            ...(lookup === 'retired' && { retired: true as const }),
-            revision: 8,
-          },
-        ]
-      : [];
-    let repairComparisons: readonly CiRepairComparisonEvidence[] = [];
-    const adapter = githubIssues(
-      {
+    await withSimulatedGitHub('2026-12-01T00:00:00Z', async (github) => {
+      github.setDefaultBranch({ name: 'main', tip: 'b'.repeat(40) });
+      github.createPullRequest({ number: 591, headRefName: 'topic', headRefOid: 'a'.repeat(40) });
+      const superseded = lookup !== 'view' && lookup !== 'list';
+      const head = 'a'.repeat(40);
+      const onto = 'b'.repeat(40);
+      const branch = 'topic';
+      const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+      const failed = ['Optional audit', 'E2E Tests'];
+      let audit: 'FAILURE' | 'SKIPPED' | 'SUCCESS' | undefined = 'FAILURE';
+      let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
+      let ignored: readonly string[] = [failed[0]];
+      let failures: readonly CiFailureEvidence[] = [];
+      let failuresDuringLookup: readonly CiFailureEvidence[] | undefined;
+      let revision = 7;
+      let savedIgnored: readonly string[] = [];
+      const recorded: ObservedCiFailure[] = [];
+      const saved = [{ pr: 591, head, checks: failed }];
+      const managed = {
+        pr: 591,
+        url,
+        head,
+        branch,
+        target: 'main',
+        previousTarget: 'old-base',
+        previousHead: 'c'.repeat(40),
+        onto,
+        previousChecks: [],
+      };
+      let comparisonsDuringLookup: readonly CiRepairComparisonEvidence[] = superseded
+        ? [
+            {
+              ...managed,
+              head: lookup === 'advanced' ? 'd'.repeat(40) : head,
+              target: lookup === 'retargeted' ? 'new-base' : managed.target,
+              ...(lookup === 'retired' && { retired: true as const }),
+              revision: 8,
+            },
+          ]
+        : [];
+      let repairComparisons: readonly CiRepairComparisonEvidence[] = [];
+      const receive = () => {
+        revision += 1;
+        repairComparisons = comparisonsDuringLookup;
+        if (failuresDuringLookup) {
+          failures = failuresDuringLookup;
+          failuresDuringLookup = undefined;
+        }
+      };
+      const adapter = githubIssues({
         project: '/unused',
         base: onto,
-        ignoredCiChecks: Effect.succeed([failed[0]]),
+        ignoredCiChecks: Effect.sync(() => {
+          revision += 1;
+          return [failed[0]];
+        }),
         ciEvidence: Effect.sync(() => ({ ignored, failures, repairComparisons })),
         ciRevision: Effect.sync(() => revision),
         managedRebases: Effect.succeed([
@@ -542,132 +538,118 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
               repairComparisons,
             };
           }),
-      },
-      async ([, command]) => {
-        revision += 1;
-        repairComparisons = comparisonsDuringLookup;
-        if (failuresDuringLookup) {
-          failures = failuresDuringLookup;
-          failuresDuringLookup = undefined;
-        }
-        queueMicrotask(() =>
-          queueMicrotask(() => {
-            revision += 1;
+        send: sendTo(
+          intercepted(github.github, {
+            beforeSelection: receive,
+            beforeSearch: receive,
+            pullRequest: () => ({
+              fields: {
+                statusCheckRollup: completedChecks([
+                  ...(audit ? [[failed[0], audit] as const] : []),
+                  [failed[1], e2e],
+                  ['Build, Lint, and Test', 'SUCCESS'],
+                  ['Container E2E Tests', 'SUCCESS'],
+                ]),
+              },
+            }),
           })
+        ),
+      });
+      const observe = () =>
+        Effect.runPromise(
+          adapter.pullRequest(
+            {
+              id: 'job',
+              issue: 573,
+              issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
+              base: onto,
+              branch,
+              createdAt: 1,
+              context: '',
+              expectedStage: 'implementation',
+            },
+            undefined,
+            lookup === 'list' ? undefined : url
+          )
         );
-        const response = {
-          url,
-          headRefOid: head,
-          headRefName: branch,
-          baseRefName: 'main',
-          baseRefOid: onto,
-          mergeable: 'MERGEABLE',
-          state: 'OPEN',
-          isDraft: false,
-          statusCheckRollup: [
-            ...(audit ? [{ name: failed[0], status: 'COMPLETED', conclusion: audit }] : []),
-            { name: failed[1], status: 'COMPLETED', conclusion: e2e },
-            { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'SUCCESS' },
-            { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
-          ],
-        };
-        return command === 'list' ? [response] : response;
-      }
-    );
-    const observe = () =>
-      Effect.runPromise(
-        adapter.pullRequest(
-          {
-            id: 'job',
-            issue: 573,
-            issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
-            base: onto,
-            branch,
-            createdAt: 1,
-            context: '',
-            expectedStage: 'implementation',
-          },
-          undefined,
-          lookup === 'list' ? undefined : url
-        )
-      );
-    expect(await observe()).toMatchObject({
-      kind: 'found',
-      commit: head,
-      ready: false,
-      managedRebase: true,
-      ci: { failed: true, failingNames: failed },
-    });
-    expect(recorded).toEqual([
-      {
-        pr: 591,
-        url,
-        head,
-        branch,
-        target: 'main',
-        checks: failed,
-        observedAfterRevision: 7,
-        observedAtRevision: 8,
-      },
-    ]);
-    if (superseded) {
-      e2e = 'SUCCESS';
-      ignored = [failed[0]];
-      savedIgnored = ignored;
-      for (audit of [undefined, 'FAILURE'] as const) {
-        revision = 7;
-        repairComparisons = [];
-        expect(await observe()).toMatchObject({
-          ready: false,
-          managedRebase: true,
-          ci: { failed: false },
-        });
-      }
-    }
-    failures = saved;
-    ignored = [];
-    e2e = 'SUCCESS';
-    audit = 'SKIPPED';
-    expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
-    audit = undefined;
-    expect(await observe()).toMatchObject({ ready: false });
-    ignored = [failed[0]];
-    expect(await observe()).toMatchObject({ ready: true });
-    ignored = [];
-    audit = 'SUCCESS';
-    expect(await observe()).toMatchObject({ ready: true });
-    if (!superseded) {
-      revision = 7;
-      failures = [];
-      failuresDuringLookup = [{ pr: 591, head, checks: failed, recordedRevision: 8 }];
-      expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
-      expect(await observe()).toMatchObject({ ready: true, ci: { failed: false } });
-      failures = [];
-      for (const comparison of [
-        { ...managed, retired: true as const, revision: 7 },
+      expect(await observe()).toMatchObject({
+        kind: 'found',
+        commit: head,
+        ready: false,
+        managedRebase: true,
+        ci: { failed: true, failingNames: failed },
+      });
+      expect(recorded).toEqual([
         {
-          ...managed,
-          retired: true as const,
-          revision: 8,
-          pr: 592,
-          url: 'https://github.com/rafaeltab/wallpaperdb/pull/592',
-          branch: 'other-topic',
+          pr: 591,
+          url,
+          head,
+          branch,
+          target: 'main',
+          checks: failed,
+          observedAfterRevision: 7,
+          observedAtRevision: 8,
         },
-        { ...managed, revision: 8 },
-      ]) {
-        revision = 7;
-        repairComparisons = [];
-        comparisonsDuringLookup = [comparison];
-        const failuresRecorded = recorded.length;
-        expect(await observe()).toMatchObject({
-          kind: 'found',
-          commit: head,
-          ready: true,
-          ci: { failed: false },
-        });
-        expect(recorded).toHaveLength(failuresRecorded);
+      ]);
+      if (superseded) {
+        e2e = 'SUCCESS';
+        ignored = [failed[0]];
+        savedIgnored = ignored;
+        for (audit of [undefined, 'FAILURE'] as const) {
+          revision = 7;
+          repairComparisons = [];
+          expect(await observe()).toMatchObject({
+            ready: false,
+            managedRebase: true,
+            ci: { failed: false },
+          });
+        }
       }
-    }
+      failures = saved;
+      ignored = [];
+      e2e = 'SUCCESS';
+      audit = 'SKIPPED';
+      expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
+      audit = undefined;
+      expect(await observe()).toMatchObject({ ready: false });
+      ignored = [failed[0]];
+      expect(await observe()).toMatchObject({ ready: true });
+      ignored = [];
+      audit = 'SUCCESS';
+      expect(await observe()).toMatchObject({ ready: true });
+      if (!superseded) {
+        revision = 7;
+        failures = [];
+        failuresDuringLookup = [{ pr: 591, head, checks: failed, recordedRevision: 8 }];
+        expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
+        expect(await observe()).toMatchObject({ ready: true, ci: { failed: false } });
+        failures = [];
+        for (const comparison of [
+          { ...managed, retired: true as const, revision: 7 },
+          {
+            ...managed,
+            retired: true as const,
+            revision: 8,
+            pr: 592,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/592',
+            branch: 'other-topic',
+          },
+          { ...managed, revision: 8 },
+        ]) {
+          revision = 7;
+          repairComparisons = [];
+          comparisonsDuringLookup = [comparison];
+          const failuresRecorded = recorded.length;
+          expect(await observe()).toMatchObject({
+            kind: 'found',
+            commit: head,
+            ready: true,
+            ci: { failed: false },
+          });
+          expect(recorded).toHaveLength(failuresRecorded);
+        }
+      }
+    });
   }
 );
 
@@ -682,26 +664,27 @@ it(
       target: 'base-a',
       head: 'a'.repeat(40),
     };
-    const current = {
-      number: expected.pr,
-      url: expected.url,
-      state: 'OPEN',
-      isCrossRepository: false,
-      headRefName: expected.branch,
-      baseRefName: expected.target,
-      headRefOid: expected.head,
-      baseRefOid: 'b'.repeat(40),
-      statusCheckRollup: [],
-    };
-    const verify = (overrides = {}) =>
-      Effect.runPromise(
-        verifyCiRepairComparison(async () => ({ ...current, ...overrides }), expected)
-      );
-    expect(await verify()).toBe(true);
-    expect(await verify({ state: 'CLOSED' })).toBe(false);
-    expect(await verify({ baseRefName: 'base-b' })).toBe(false);
-    expect(await verify({ headRefOid: 'c'.repeat(40) })).toBe(false);
-    expect(await verify({ isCrossRepository: true })).toBe(false);
+    const changes: readonly ((github: GitHubTester) => void)[] = [
+      (github) => github.closePullRequest(591),
+      (github) => github.updatePullRequest(591, { baseRefName: 'base-b' }),
+      (github) => github.updatePullRequest(591, { headRefOid: 'c'.repeat(40) }),
+      (github) => github.updatePullRequest(591, { isCrossRepository: true }),
+    ];
+    for (const change of changes) {
+      await withSimulatedGitHub('2026-12-01T00:00:00Z', async (github) => {
+        github.createPullRequest({
+          number: expected.pr,
+          headRefName: expected.branch,
+          headRefOid: expected.head,
+          baseRefName: expected.target,
+        });
+        const verify = () =>
+          Effect.runPromise(verifyCiRepairComparison(sendTo(github.github), expected));
+        expect(await verify()).toBe(true);
+        change(github);
+        expect(await verify()).toBe(false);
+      });
+    }
   }
 );
 
@@ -788,7 +771,7 @@ it(
           project: host.repository,
           base: commit,
           managedRebases: Effect.succeed(managedRebases),
-          read: host.readGitHub,
+          send: sendTo(host.github.github),
           synced: syncedEvidence({
             host,
             published: Effect.succeed([prerequisite]),
@@ -818,12 +801,10 @@ it(
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol({ origin: true });
-    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = `${host.directory}:${previous.path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
     const config: Parameters<typeof githubIssues>[0] = {
       project: host.repository,
       base: host.base,
+      send: sendTo(host.github.github),
       readyPrerequisites: (included) =>
         included?.length === 0
           ? Effect.succeed([])
@@ -871,9 +852,6 @@ it(
         )
       ).toBeUndefined();
     } finally {
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
       await host.cleanup();
     }
   }
@@ -884,9 +862,6 @@ it(
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol({ origin: true });
-    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = `${host.directory}:${previous.path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
     try {
       const issue = (number: number, body: string, labels = ['ready-for-agent']) => ({
         number,
@@ -924,7 +899,7 @@ it(
         },
       });
       const result = await Effect.runPromise(
-        githubObservations(readsOf(host), () => Effect.succeed([])).read()
+        githubObservations(sendTo(host.github.github), () => Effect.succeed([])).read()
       );
       expect(result.issues.map((i) => i.number)).toEqual([1, 2, 3, 4, 5]);
       const planning = await Effect.runPromise(
@@ -932,6 +907,7 @@ it(
           {
             project: host.repository,
             base: host.base,
+            send: sendTo(host.github.github),
             synced: syncedEvidence({ host }),
           },
           {
@@ -964,9 +940,6 @@ it(
         },
       ]);
     } finally {
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
       await host.cleanup();
     }
   }

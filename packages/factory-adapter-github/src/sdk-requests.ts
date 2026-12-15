@@ -43,6 +43,8 @@ const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true;
   readPullRequest: { resource: 'graphql' },
   readPullRequests: { resource: 'graphql' },
   listPullRequests: { resource: 'graphql', paged: true },
+  selectPullRequests: { resource: 'graphql', paged: true },
+  readPullRequestMerge: { resource: 'core' },
   readIssuesAndPullRequests: { resource: 'graphql' },
   selectIssuesAndPullRequests: { resource: 'graphql' },
   compareCommits: { resource: 'core' },

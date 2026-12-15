@@ -7,6 +7,7 @@ import { t3Execution } from '../src/index.js';
 import type { Intent, StageRequest } from '@wallpaperdb/factory-capabilities/job';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { mainTip } from './fixtures/main-tip.js';
 type Fixture = {
   host: Awaited<ReturnType<typeof protocol>>;
   adapter: ReturnType<typeof t3Execution>;
@@ -44,6 +45,7 @@ async function stageFixture(check: (fixture: Fixture) => Promise<void>) {
   process.env.FACTORY_FIXTURE = host.configFile;
   try {
     const adapter = t3Execution({
+      readMainTip: mainTip(host),
       binary: host.binary,
       project: host.repository,
       projectId: 'project-id',
@@ -510,6 +512,7 @@ function publicationFixture(check: (fixture: Fixture & { complete: object }) => 
     const { host, intent } = fixture;
     const request = { ...fixture.request, stage: 'publication' as const, index: 2 };
     const adapter = t3Execution({
+      readMainTip: mainTip(host),
       binary: host.binary,
       project: host.repository,
       projectId: 'project-id',
@@ -1570,6 +1573,29 @@ it(
       expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
         accepted: true,
       });
+    })
+);
+
+it(
+  'leaves a newer-main comparison undecided until GitHub tells the tip of main',
+  drivenAdapterIntegrationTests,
+  () =>
+    stageFixture(async (fixture) => {
+      const { host, adapter, intent, request } = fixture;
+      const { base, head } = await checkoutAheadOfMain(fixture);
+      const current = { ...request, stage: 'publication' as const };
+      await host.save({
+        overrides: { status: 'completed' },
+        messages: [
+          instruction(intent, current),
+          { role: 'assistant', text: JSON.stringify({ ...state(intent, head), base }) },
+        ],
+      });
+      host.github.failNextRequest({ kind: 'unavailable' }, { operation: 'readBranchRef' });
+      const inspected = () => Effect.runPromise(adapter.inspectStage(intent, current));
+
+      await expect(inspected()).rejects.toMatchObject({ operation: 'inspect-stage' });
+      expect(await inspected()).toMatchObject({ accepted: true, commit: head, base });
     })
 );
 

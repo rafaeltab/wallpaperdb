@@ -128,6 +128,7 @@ it(
       });
       expect(observer.inactive('owner', 'run')).toBe('busy');
       const execution = t3Execution({
+        readMainTip: () => Promise.reject(new Error('Unexpected read of main')),
         binary: 'unused',
         project: directory,
         projectId: 'project',

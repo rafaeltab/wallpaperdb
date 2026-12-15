@@ -15,6 +15,7 @@ import {
   executionProvider,
 } from '@wallpaperdb/factory-capabilities/job';
 import { command, type Executable } from '@wallpaperdb/factory-platform';
+import type { ReadMainTip } from './comparison.js';
 import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
 import { latestRunFields, type ObservedRun, readLatestRun } from './runs.js';
@@ -62,6 +63,7 @@ export function t3Execution(config: {
   project: string;
   projectId: string;
   prBase?: string;
+  readMainTip: ReadMainTip;
   ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
   ciPolicyUrl?: () => string | undefined;
   mcpEndpoint?: string;
@@ -254,6 +256,7 @@ ${receiptInstructions(intent, 'implementation')}`,
       (signal) => command(config.binary, ['thread', 'send', '--help'], config.project, signal),
       inactive,
       latestRun,
+      config.readMainTip,
       config.mcpEndpoint && config.mcpAuthorization
         ? (intent, request, prompt, signal) =>
             mcpCall(

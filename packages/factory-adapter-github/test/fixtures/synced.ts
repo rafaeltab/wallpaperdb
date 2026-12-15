@@ -1,9 +1,10 @@
-import { Effect } from 'effect';
-import { githubObservations, syncedAdmission } from '../../src/index.js';
-import type { VerifiedPrerequisite } from '../../src/index.js';
 import type { AdmissionCi } from '@wallpaperdb/factory-capabilities/admission';
 import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
-import { type Host, readsOf } from './github-reads.js';
+import { sendTo } from '@wallpaperdb/factory-test-fixtures';
+import { Effect } from 'effect';
+import type { VerifiedPrerequisite } from '../../src/index.js';
+import { githubObservations, syncedAdmission } from '../../src/index.js';
+import type { Host } from './github-reads.js';
 
 /**
  * Admission evidence for adapter tests: every read runs one complete general sync through
@@ -15,7 +16,7 @@ export function syncedEvidence(options: {
   published?: Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
   ci?: Effect.Effect<AdmissionCi, Unavailable>;
 }) {
-  const source = githubObservations(readsOf(options.host), () =>
+  const source = githubObservations(sendTo(options.host.github.github), () =>
     Effect.succeed(options.admitted ?? [])
   );
   return () =>

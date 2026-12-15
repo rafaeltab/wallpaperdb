@@ -13,7 +13,7 @@ import {
   Unavailable,
 } from '@wallpaperdb/factory-capabilities/job';
 import { command } from '@wallpaperdb/factory-platform';
-import { verifiedComparison } from './comparison.js';
+import { type ReadMainTip, verifiedComparison } from './comparison.js';
 import { receiptSchema, responseShape, latestStructured, responseValue } from './response.js';
 import { latestRunFields, type ObservedRun } from './runs.js';
 import { settledLineage, type LineageActivity } from './usage-limit.js';
@@ -67,6 +67,7 @@ export function stageExecution(
     thread: StageDetail['thread'],
     signal?: AbortSignal
   ) => Promise<ObservedRun | undefined>,
+  readMainTip: ReadMainTip,
   sendMcp?: (
     intent: Intent,
     request: StageRequest,
@@ -127,6 +128,7 @@ export function stageExecution(
       intent,
       result.base,
       checkout.commit,
+      readMainTip,
       signal
     );
     if (!comparison) {

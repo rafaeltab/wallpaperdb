@@ -685,9 +685,21 @@ test.each([
 		true,
 	],
 	[
-		"Effect.runPromise in Factory platform outside capabilities and adapters",
+		"Effect.runPromise in Factory platform shared adapter package",
 		staticMember(identifier("Effect"), "runPromise"),
 		"packages/factory-platform/src/process.ts",
+		true,
+	],
+	[
+		"Effect.runSync in Factory platform (Windows path)",
+		staticMember(identifier("Effect"), "runSync"),
+		"C:\\repo\\packages\\factory-platform\\src\\durable.ts",
+		true,
+	],
+	[
+		"Effect.runPromise in Factory platform package tests",
+		staticMember(identifier("Effect"), "runPromise"),
+		"packages/factory-platform/test/durable.test.ts",
 		false,
 	],
 	[

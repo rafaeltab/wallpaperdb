@@ -212,9 +212,20 @@ export type GitHubResult<Value> =
   | ({ readonly ok: true; readonly value: Value } & ResponseFacts)
   | ({ readonly ok: false; readonly failure: GitHubFailure } & ResponseFacts);
 
+export interface Access {
+  readonly readable: true;
+}
+
+export interface ProjectAccess extends Access {
+  readonly viewerCanUpdate: boolean;
+}
+
 export interface GitHub {
   readRepository(options?: CallOptions): Promise<GitHubResult<Repository>>;
   readRateLimit(options?: CallOptions): Promise<GitHubResult<RateLimit>>;
+  checkIssueAccess(options?: CallOptions): Promise<GitHubResult<Access>>;
+  checkPullRequestAccess(options?: CallOptions): Promise<GitHubResult<Access>>;
+  checkProjectAccess(options?: CallOptions): Promise<GitHubResult<ProjectAccess>>;
   readIssue(number: number, options?: IssueReadOptions): Promise<GitHubResult<Issue>>;
   /** Reads the issues in one request and reports each in the order its number was given. */
   readIssues(

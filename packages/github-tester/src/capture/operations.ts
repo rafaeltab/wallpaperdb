@@ -120,6 +120,9 @@ async function addToCapturedStack(github: GitHub) {
 export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = {
   readRepository: (github) => github.readRepository(),
   readRateLimit: (github) => github.readRateLimit(),
+  checkIssueAccess: (github) => github.checkIssueAccess(),
+  checkPullRequestAccess: (github) => github.checkPullRequestAccess(),
+  checkProjectAccess: (github) => github.checkProjectAccess(),
   readIssue: (github) => github.readIssue(capturedIssues.issue, { projectFields: ['Status'] }),
   readIssues: (github) =>
     github.readIssues([capturedIssues.issue, capturedIssues.closedBlocker, missingIssue]),

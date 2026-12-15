@@ -24,6 +24,9 @@ import type { UnsupportedByGitHubTester } from './unsupported.js';
 export type OperationName =
   | 'readRepository'
   | 'readRateLimit'
+  | 'checkIssueAccess'
+  | 'checkPullRequestAccess'
+  | 'checkProjectAccess'
   | 'readIssue'
   | 'readIssues'
   | 'listIssues'

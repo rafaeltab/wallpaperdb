@@ -10,7 +10,10 @@ import type { Requests } from './requests.js';
 
 type ProjectOperations = Pick<GitHub, 'readProject' | 'listProjectItems'>;
 
-function ofKnownOwner<Value>(read: GitHubResult<Value | null>, owner: string): GitHubResult<Value> {
+export function ofKnownOwner<Value>(
+  read: GitHubResult<Value | null>,
+  owner: string
+): GitHubResult<Value> {
   if (!read.ok) return read;
   const { value, quota, scopes } = read;
   if (value !== null) return { ok: true, value, quota, scopes };

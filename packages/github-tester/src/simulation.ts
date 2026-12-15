@@ -28,6 +28,9 @@ import { createWrites } from './writes.js';
 const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
   readRateLimit: { api: 'rest', resource: 'core', cost: 0 },
+  checkIssueAccess: { api: 'graphql', resource: 'graphql', cost: 1 },
+  checkPullRequestAccess: { api: 'graphql', resource: 'graphql', cost: 1 },
+  checkProjectAccess: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssue: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
   listIssues: { api: 'graphql', resource: 'graphql', cost: 1 },

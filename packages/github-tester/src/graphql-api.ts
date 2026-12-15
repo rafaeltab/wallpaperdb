@@ -57,6 +57,9 @@ interface GraphqlRequest {
 /** Query names the SDK sends, mapped to the SDK operation they serve. */
 const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadRepository', 'readRepository'],
+  ['CheckIssueAccess', 'checkIssueAccess'],
+  ['CheckPullRequestAccess', 'checkPullRequestAccess'],
+  ['CheckProjectAccess', 'checkProjectAccess'],
   ['ReadIssue', 'readIssue'],
   ['ReadIssues', 'readIssues'],
   ['ListIssues', 'listIssues'],
@@ -162,8 +165,8 @@ function listPage<Listed extends ReturnType<typeof connection>>(
 }
 
 interface IssuePage extends Page {
-  readonly after: string | null;
-  readonly states: readonly Issue['state'][] | null;
+  readonly after?: string | null;
+  readonly states?: readonly Issue['state'][] | null;
 }
 
 type IssueProjectItem = Issue['projectItems'][number];
@@ -191,10 +194,10 @@ function issueNode(issue: Issue) {
 }
 
 interface PullRequestPage extends Page {
-  readonly after: string | null;
-  readonly states: readonly PullRequest['state'][] | null;
-  readonly headRefName: string | null;
-  readonly baseRefName: string | null;
+  readonly after?: string | null;
+  readonly states?: readonly PullRequest['state'][] | null;
+  readonly headRefName?: string | null;
+  readonly baseRefName?: string | null;
 }
 
 function pullRequestNode(pullRequest: PullRequest) {
@@ -254,7 +257,7 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     return start;
   }
 
-  function issues({ first, after, states }: IssuePage, answered: Answered) {
+  function issues({ first, after = null, states = null }: IssuePage, answered: Answered) {
     const listed = simulation.issues().filter(({ state }) => states?.includes(state) ?? true);
     const page = listPage(connection(listed, first, startOf(after, 'issue')), answered);
     return { ...page, nodes: page.nodes.map(issueNode) };
@@ -267,7 +270,7 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
   }
 
   function pullRequests(
-    { first, after, states, headRefName, baseRefName }: PullRequestPage,
+    { first, after = null, states = null, headRefName = null, baseRefName = null }: PullRequestPage,
     answered: Answered
   ) {
     const listed = matchingPullRequests(simulation.pullRequests(), {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-export const characterLimit = 20_000;
+const characterLimit = 20_000;
 const baselinePath = "scripts/file-size-baseline.json";
 const shrinkCommand = "make run PACKAGE=root SCRIPT=file-size:shrink-baseline";
 
@@ -11,13 +11,13 @@ type Sizes = Map<string, number>;
 
 const authored = /\.(?:[cm]?[jt]sx?|mdx?|css|sh|py)$/;
 const excluded =
-	/(?:^|\/)(?:node_modules|dist|build|coverage|vendor|third_party|generated|__generated__|__snapshots__|drizzle|migrations)\/|\.(?:gen|generated)\.[^/]+$|\.d\.[cm]?ts$/;
+	/^packages\/istanbul-lib-coverage\/|(?:^|\/)(?:node_modules|dist|build|coverage|vendor|third_party|generated|__generated__|__snapshots__|drizzle|migrations)\/|\.(?:gen|generated)\.[^/]+$|\.d\.[cm]?ts$/;
 
-export function isChecked(path: string): boolean {
+function isChecked(path: string): boolean {
 	return authored.test(path) && !excluded.test(path);
 }
 
-export function measure(root: string): Sizes {
+function measure(root: string): Sizes {
 	const listing = execFileSync(
 		"git",
 		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -52,7 +52,7 @@ function sizeError(path: string, size: number, recorded?: number): string[] {
 	return size > allowance(recorded) ? [oversized(path, size, recorded)] : [];
 }
 
-export function sizeErrors(sizes: Sizes, baseline: Baseline): string[] {
+function sizeErrors(sizes: Sizes, baseline: Baseline): string[] {
 	const stale = Object.keys(baseline).filter(
 		(path) => currentSize(sizes, path) <= characterLimit,
 	);
@@ -62,12 +62,12 @@ export function sizeErrors(sizes: Sizes, baseline: Baseline): string[] {
 		),
 		...stale.map(
 			(path) =>
-				`${path}: stale ${baselinePath} entry; the file is now within the ${characterLimit}-character limit or gone. Run \`${shrinkCommand}\`.`,
+				`${path}: stale ${baselinePath} entry; the file is now within the ${characterLimit}-character limit, excluded, or gone. Run \`${shrinkCommand}\`.`,
 		),
 	];
 }
 
-export function shrinkBaseline(sizes: Sizes, baseline: Baseline): Baseline {
+function shrinkBaseline(sizes: Sizes, baseline: Baseline): Baseline {
 	return Object.fromEntries(
 		Object.entries(baseline)
 			.filter(([path]) => currentSize(sizes, path) > characterLimit)

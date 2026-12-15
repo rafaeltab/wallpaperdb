@@ -91,7 +91,6 @@ import {
   syncedAdmission,
   githubPlanning,
   githubObservations,
-  githubClient,
   githubRequests,
   scheduledStackRegistrations,
   githubPermissionObservations,
@@ -130,7 +129,7 @@ import { planningWorker } from './planning.js';
 import { observationWorker, inventoryWorker } from './refresh.js';
 import { compatibleState } from './state.js';
 import { availabilityObservation, retainedWorkAvailable } from './availability.js';
-import { githubLogin } from './github-login.js';
+import { githubAccess } from './github-login.js';
 
 const httpUrl = z
   .string()
@@ -230,19 +229,12 @@ export async function startFactory(
       )
     );
     startupCleanup.push(() => observerRuntime.dispose());
-    const login = await githubLogin(project, requests.signal);
-    if (login.kind === 'unavailable')
-      await observerRuntime.runPromise(
-        Effect.logWarning('GitHub login could not be read', { reason: login.reason })
-      );
+    const access = githubAccess(project, configuration.FACTORY_GITHUB_API_URL, requests.signal);
     const github = githubRequests({
       project,
       directory: configuration.FACTORY_STATE,
       signal: requests.signal,
-      github:
-        login.kind === 'token'
-          ? githubClient({ baseUrl: configuration.FACTORY_GITHUB_API_URL, token: login.token })
-          : login.kind,
+      github: await observerRuntime.runPromise(access),
     });
     startupCleanup.push(() => github.drain());
     const stackRegistrationScope = await Effect.runPromise(Scope.make());

@@ -367,6 +367,25 @@ it(
 );
 
 it(
+  'merges a pull request with the merge commit a scenario names',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const landed = 'd'.repeat(40);
+    const result = await runThroughEveryDriver(async (tester) => {
+      const number = openPullRequest(tester);
+      tester.mergePullRequest(number, { commit: landed });
+      const merged = await tester.github.readPullRequest(number);
+      return { merged, relation: await tester.github.readCommitRelation(landed, 'main') };
+    });
+
+    expect(result).toMatchObject({
+      merged: { value: { state: 'MERGED', mergeCommit: commit(landed) } },
+      relation: { value: { status: 'identical' } },
+    });
+  }
+);
+
+it(
   'shows the issues a pull request closes, as they are now',
   drivenAdapterIntegrationTests,
   async () => {

@@ -384,6 +384,13 @@ export interface NewCommit {
   readonly files?: readonly string[];
 }
 
+export interface NewMerge {
+  /** Login of the user who merges it. Defaults to the repository owner. */
+  readonly by?: string;
+  /** Id of the merge commit, which no commit of the repository has. */
+  readonly commit?: string;
+}
+
 export interface NewReview {
   /** Login of the reviewer. Defaults to the repository owner. */
   readonly author?: string;
@@ -485,8 +492,7 @@ export interface GitHubDsl {
   createPullRequest(pullRequest: NewPullRequest): number;
   updatePullRequest(number: number, changes: PullRequestChanges): void;
   closePullRequest(number: number): void;
-  /** `by` is the login of the user who merges it and defaults to the repository owner. */
-  mergePullRequest(number: number, merge?: { readonly by?: string }): void;
+  mergePullRequest(number: number, merge?: NewMerge): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
   createStack(pullRequests: readonly number[]): number;

@@ -8,7 +8,7 @@ import type {
   StatusCheckRollup,
 } from '@wallpaperdb/github-sdk';
 import { type BranchState, commitNamed } from './branch-state.js';
-import type { NewPullRequest, NewReview, PullRequestChanges } from './contract.js';
+import type { NewMerge, NewPullRequest, NewReview, PullRequestChanges } from './contract.js';
 import type { IssueLinks, IssueState } from './issue-state.js';
 import { rendered, type SharedObjects, type StoredLabel } from './shared-objects.js';
 
@@ -16,7 +16,7 @@ export interface PullRequestState {
   create(pullRequest: NewPullRequest): number;
   update(number: number, changes: PullRequestChanges): void;
   close(number: number): void;
-  merge(number: number, by: string | undefined): void;
+  merge(number: number, merge: NewMerge): void;
   addReview(number: number, review: NewReview): void;
   requestReview(number: number, reviewer: string): void;
   retarget(number: number, base: string): PullRequest;
@@ -431,10 +431,9 @@ export function createPullRequestState(
     },
     update: (number, changes) => change(number, (pullRequest) => apply(pullRequest, changes)),
     close: (number) => end(open(number), 'CLOSED'),
-    merge(number, by = owner) {
+    merge(number, { by = owner, commit = commitNamed(`merge of pull request ${number}`) }) {
       const pullRequest = open(number);
       const { baseRefName, headRefName, fields } = pullRequest;
-      const commit = commitNamed(`merge of pull request ${number}`);
       branches.merge(baseRefName, headOf(pullRequest), {
         oid: commit,
         message: `Merge pull request #${number} from ${owner}/${headRefName}\n\n${fields.title}`,

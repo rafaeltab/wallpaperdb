@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createGitHub } from '@wallpaperdb/github-sdk';
 import type {
@@ -123,16 +123,39 @@ function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest)
   };
 }
 
+export interface HttpDriverOptions {
+  /**
+   * Runs once a request has arrived and before the model answers it, so a scenario can hold the
+   * answer or change the model first. `gone` aborts when the client stops waiting. A rejection
+   * closes the connection and fails `stop`.
+   */
+  readonly beforeAnswer?: (request: RecordedHttpRequest, gone: AbortSignal) => Promise<void>;
+}
+
 /** Serves the model as GitHub's REST and GraphQL API and reaches it through the real SDK. */
-export function httpDriver(): ProtocolDriver {
+export function httpDriver({ beforeAnswer }: HttpDriverOptions = {}): ProtocolDriver {
   return {
     name: 'http',
     async connect(simulation) {
       const received: RecordedHttpRequest[] = [];
       const answer = createApi(simulation);
+      const failures: unknown[] = [];
+      async function prepared(request: RecordedHttpRequest, response: ServerResponse) {
+        if (!beforeAnswer) return true;
+        const gone = new AbortController();
+        response.on('close', () => gone.abort());
+        try {
+          await beforeAnswer(request, gone.signal);
+        } catch (error) {
+          if (!gone.signal.aborted) failures.push(error);
+          return false;
+        }
+        return !gone.signal.aborted;
+      }
       const server = createServer((request, response) => {
-        void receiveRequest(request).then((recorded) => {
+        void receiveRequest(request).then(async (recorded) => {
           received.push(recorded);
+          if (!(await prepared(recorded, response))) return void request.socket.destroy();
           const reply = answer(recorded);
           if (reply === 'hang') return;
           if (reply === 'drop') return void request.socket.destroy();
@@ -155,6 +178,8 @@ export function httpDriver(): ProtocolDriver {
         async close() {
           server.closeAllConnections();
           await new Promise<void>((resolve) => server.close(() => resolve()));
+          if (failures.length > 0)
+            throw new AggregateError(failures, 'A request failed before the tester answered it');
         },
       };
     },

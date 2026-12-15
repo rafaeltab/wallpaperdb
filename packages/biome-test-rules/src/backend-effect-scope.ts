@@ -2,19 +2,21 @@ import type { AnyJsAstNode, AnyJsExpression } from "@biomejs/runtime/plugin";
 
 // Backend code is each backend application's sources plus the Factory hexagon
 // packages split out of apps/factory. Every Factory adapter package is a driven
-// adapter as a whole; frontend, contract, fixture, and shared library packages
-// stay outside backend scope.
+// adapter as a whole. Factory platform holds the durable-state and process
+// infrastructure those adapters share, so it is driven-adapter code like an
+// application's shared adapter modules under src/adapters. Frontend, contract,
+// fixture, and shared library packages stay outside backend scope.
 const BACKEND_SOURCE_ROOTS = [
 	{
 		pattern: /(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))[^/]+\/src\/(.*)$/,
 		drivenAdapter: false,
 	},
 	{
-		pattern: /(?:^|\/)packages\/factory-(?:capabilities|platform)\/src\/(.*)$/,
+		pattern: /(?:^|\/)packages\/factory-capabilities\/src\/(.*)$/,
 		drivenAdapter: false,
 	},
 	{
-		pattern: /(?:^|\/)packages\/factory-adapter-[^/]+\/src\/(.*)$/,
+		pattern: /(?:^|\/)packages\/factory-(?:adapter-[^/]+|platform)\/src\/(.*)$/,
 		drivenAdapter: true,
 	},
 ] as const;

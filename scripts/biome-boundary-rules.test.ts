@@ -725,6 +725,14 @@ describe(
 				{ line: 1, column: 129 },
 			],
 			[
+				"Effect.runPromise in Factory platform shared adapter package",
+				"packages/factory-platform",
+				"src/example.ts",
+				runPromise,
+				"Effect.runPromise",
+				{ line: 1, column: 93 },
+			],
+			[
 				"Effect.runPromise value reference in Factory T3 driven adapter package",
 				"packages/factory-adapter-t3",
 				"src/example.ts",
@@ -830,9 +838,9 @@ describe(
 			["factory executable entry point", "apps/factory", "src/main.ts"],
 			["config loader", "apps/gateway", "src/config.ts"],
 			[
-				"Factory platform package outside capabilities and adapters",
+				"Factory platform package tests",
 				"packages/factory-platform",
-				"src/example.ts",
+				"test/example.test.ts",
 			],
 			[
 				"Factory HTTP contract package",

@@ -169,19 +169,15 @@ it.each([false, true])(
         output.mock.calls.filter((args) =>
           format(...args).includes('Controlled planning acceptance write failure')
         ).length;
-      const discoveryCount = async () =>
-        (await host.calls()).filter(
-          (call) => call.binary === 'gh' && call.args.join(' ').includes('projectV2(number:7)')
-        ).length;
       const faults = faultCount(),
-        discoveries = await discoveryCount();
+        discoveries = host.projectReads().length;
       // The adapter and scheduler each log a failed transaction. Two additional
       // outputs establish another retry while the same storage fault remains active.
       await vi.waitFor(() => expect(faultCount()).toBeGreaterThanOrEqual(faults + 2), {
         timeout: 6000,
         interval: 20,
       });
-      expect(await discoveryCount()).toBe(discoveries);
+      expect(host.projectReads()).toHaveLength(discoveries);
       expect((await starts()).filter((call) => !call.args.includes('--worktree'))).toHaveLength(2);
       if (changed) {
         const saved = JSON.parse(await readFile(host.configFile, 'utf8'));

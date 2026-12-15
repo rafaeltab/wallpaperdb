@@ -1,217 +1,81 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { IndexedProjectItem, ProjectIndex } from '@wallpaperdb/github-sdk';
+import type { GitHubTester, NewIssue } from '@wallpaperdb/github-tester';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { githubObservations } from '../src/index.js';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { githubObservations } from '../src/index.js';
+import {
+  type Interception,
+  intercepted,
+  missing,
+  sdkReadsOf,
+  withSimulatedGitHub,
+} from './fixtures/github-reads.js';
 
-const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
-const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/issues/${number}`;
 const timestamp = '2026-11-13T12:00:00Z';
-type Reference = { number: number; url: string };
-type ProjectEntry = {
-  project: { id: string; title: string; number: number; owner: { login: string } };
-  priority: { name: string; optionId: string } | null;
-  size: null;
-  fieldValueByName: null;
-};
 
-function issueFixture(number = 1) {
-  return {
-    number,
-    url: issueUrl(number),
+function addIssue(github: GitHubTester, issue: NewIssue = {}) {
+  const number = github.createIssue({
     title: 'First requirements',
-    updatedAt: timestamp,
     body: 'Requirements',
-    state: 'OPEN',
-    author: { login: 'rafaeltab' },
-    parent: null,
-    labels: connection([{ name: 'ready-for-agent' }]),
-    assignees: connection([]),
-    comments: { totalCount: 0 },
-    projectItems: connection<ProjectEntry>([]),
-    closedByPullRequestsReferences: connection([]),
-    timelineItems: connection([]),
-    blockedBy: connection<Reference>([]),
-  };
+    labels: ['ready-for-agent'],
+    ...issue,
+  });
+  github.addProjectItem(number);
+  return number;
 }
 
-function pullFixture() {
-  const head = 'a'.repeat(40);
-  return {
-    __typename: 'PullRequest',
-    number: 3,
-    url: 'https://github.com/rafaeltab/wallpaperdb/pull/3',
-    title: 'Published work',
-    isDraft: false,
-    updatedAt: timestamp,
-    labels: connection([]),
-    closingIssuesReferences: connection<Reference>([]),
-    mergeable: 'MERGEABLE',
-    reviewRequests: connection([]),
-    state: 'OPEN',
-    headRefOid: head,
-    headRefName: 'issue-3',
-    baseRefOid: 'b'.repeat(40),
-    baseRefName: 'main',
-    reviewDecision: 'REVIEW_REQUIRED',
-    reviews: connection<{ state: string; commit: { oid: string } }>([]),
-    commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { state: 'PENDING' } } }] },
+/**
+ * Project synchronizations of one GitHub, which holds issue #1 and stays at the second it was
+ * created in until a test advances its clock. Each collector has a clock of its own.
+ */
+function collector(github: GitHubTester, directory: string, interception: Interception = {}) {
+  const collected = {
+    now: Date.parse('2026-11-13T12:01:00Z'),
+    /** How many issues had their details read. */
+    details: 0,
+    filters: [] as string[],
+    interception,
+    sync: () => Effect.runPromise(source().read()),
   };
-}
-
-function projectMember(value: ReturnType<typeof issueFixture> | ReturnType<typeof pullFixture>) {
-  const kind = value.url.includes('/pull/') ? 'PullRequest' : 'Issue';
-  return {
-    id: `${kind}-${value.number}`,
-    updatedAt: value.updatedAt,
-    isArchived: false,
-    content: {
-      __typename: kind,
-      number: value.number,
-      url: value.url,
-      state: value.state,
-      updatedAt: value.updatedAt,
+  const observed: Interception = {
+    beforeIndex: (query) => {
+      collected.filters.push(query);
+      return collected.interception.beforeIndex?.(query);
+    },
+    beforeSelection: (selected) => {
+      const { numbers, fields } = selected.issues;
+      if (fields.includes('body')) collected.details += numbers.length;
+      return collected.interception.beforeSelection?.(selected);
     },
   };
+  const source = () =>
+    githubObservations(
+      sdkReadsOf(intercepted(github.github, { ...collected.interception, ...observed })),
+      () => Effect.succeed([]),
+      undefined,
+      { directory, now: () => collected.now }
+    );
+  return collected;
 }
 
-async function withSource(test: (fixture: ReturnType<typeof githubFixture>) => Promise<void>) {
+async function withProject(
+  test: (
+    fixture: { github: GitHubTester; directory: string } & ReturnType<typeof collector>
+  ) => Promise<void>
+) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-project-sync-'));
   try {
-    await test(githubFixture(directory));
+    await withSimulatedGitHub(timestamp, async (github) => {
+      addIssue(github);
+      await test(Object.assign(collector(github, directory), { github, directory }));
+    });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-}
-
-function githubFixture(directory: string) {
-  const first = issueFixture();
-  const filters: string[] = [];
-  const delta: { members?: ReturnType<typeof projectMember>[] } = {};
-  const projectPages: { nodes?: unknown[][] } = {};
-  const projectReadGate: { entered?: () => void; wait?: Promise<void> } = {};
-  const fixture = {
-    directory,
-    issues: new Map([[first.number, first]]),
-    pulls: new Map<number, ReturnType<typeof pullFixture>>(),
-    members: [projectMember(first)],
-    delta,
-    projectPages,
-    projectReadGate,
-    filters,
-    now: Date.parse('2026-11-13T12:01:00Z'),
-    details: 0,
-    failDetails: false,
-    nullDetails: new Set<number>(),
-    failRelationships: false,
-    pagination: 'complete',
-    sync: () => Effect.runPromise(source().read()),
-  };
-  const read = async (args: string[]) => {
-    const query = args.join(' ');
-    if (query.includes('projectV2(number:7)')) {
-      const filter = /query:("(?:[^"\\]|\\.)*")/.exec(query)?.[1];
-      if (filter === undefined) throw new Error('Missing project filter');
-      const decoded: string = JSON.parse(filter);
-      filters.push(decoded);
-      const nodes = decoded ? (delta.members ?? fixture.members) : fixture.members;
-      projectReadGate.entered?.();
-      if (projectReadGate.wait) await projectReadGate.wait;
-      const page = (hasNextPage: boolean, endCursor: string | null, items: unknown[] = nodes) => ({
-        data: {
-          user: {
-            projectV2: { id: 'P7', items: { nodes: items, pageInfo: { hasNextPage, endCursor } } },
-          },
-        },
-      });
-      if (fixture.pagination === 'truncated') return [page(true, 'next')];
-      if (fixture.pagination === 'broken-chain') return [page(false, null), page(false, null)];
-      if (projectPages.nodes)
-        return projectPages.nodes.map((items, index, pages) =>
-          page(
-            index < pages.length - 1,
-            index < pages.length - 1 ? `page-${index + 1}` : null,
-            items
-          )
-        );
-      return [page(false, null)];
-    }
-    const entries: [string, unknown][] = [];
-    for (const match of query.matchAll(/([ip])(\d+):(?:issue|pullRequest)\(number:(\d+)\)/g)) {
-      const number = Number(match[3]);
-      if (match[1] === 'i') {
-        const value = fixture.issues.get(number);
-        if (!value) throw new Error(`Missing controlled issue ${number}`);
-        if (query.includes('body state')) {
-          fixture.details++;
-          if (fixture.failDetails) throw new Error('Detail collection failed');
-          entries.push([`i${number}`, fixture.nullDetails.has(number) ? null : value]);
-        } else if (query.includes('blockedBy')) {
-          if (fixture.failRelationships) throw new Error('Relationship collection failed');
-          entries.push([
-            `i${number}`,
-            {
-              number,
-              url: value.url,
-              parent: value.parent,
-              comments: value.comments,
-              blockedBy: value.blockedBy,
-              timelineItems: value.timelineItems,
-              closedByPullRequestsReferences: value.closedByPullRequestsReferences,
-              ...(query.includes('projectItems(')
-                ? {
-                    author: value.author,
-                    labels: value.labels,
-                    assignees: value.assignees,
-                    projectItems: value.projectItems,
-                  }
-                : {}),
-            },
-          ]);
-        } else
-          entries.push([
-            `i${number}`,
-            {
-              number,
-              url: value.url,
-              author: value.author,
-              parent: value.parent,
-              labels: value.labels,
-              assignees: value.assignees,
-              comments: value.comments,
-              projectItems: value.projectItems,
-            },
-          ]);
-      } else {
-        const value = fixture.pulls.get(number);
-        if (!value) throw new Error(`Missing controlled PR ${number}`);
-        const { title, isDraft, updatedAt, ...runtime } = value;
-        entries.push([
-          `p${number}`,
-          query.includes('title isDraft')
-            ? {
-                number,
-                url: value.url,
-                __typename: value.__typename,
-                title,
-                isDraft,
-                updatedAt,
-              }
-            : runtime,
-        ]);
-      }
-    }
-    if (entries.length) return { data: { repository: Object.fromEntries(entries) } };
-    throw new Error(`Unexpected GitHub request ${query}`);
-  };
-  const source = () =>
-    githubObservations('/repository', () => Effect.succeed([]), undefined, read, {
-      directory,
-      now: () => fixture.now,
-    });
-  return fixture;
 }
 
 function gate() {
@@ -222,20 +86,26 @@ function gate() {
   return { wait, release: () => release() };
 }
 
+const withItems =
+  (change: (items: readonly IndexedProjectItem[]) => readonly IndexedProjectItem[]) =>
+  (index: ProjectIndex) => ({ ...index, items: change(index.items) });
+
 it(
   'collects distinct issues and PRs from multiple nonempty project pages',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      const laterIssue = { ...issueFixture(2), title: 'Issue on the second page' };
-      const laterPull = pullFixture();
-      fixture.issues.set(2, laterIssue);
-      fixture.pulls.set(3, laterPull);
-      fixture.projectPages.nodes = [
-        [projectMember(issueFixture())],
-        [projectMember(laterIssue), projectMember(laterPull)],
-      ];
-      const facts = await fixture.sync();
+    await withProject(async ({ github, sync, interception }) => {
+      addIssue(github, { title: 'Issue on the second page' });
+      github.addProjectItem(
+        github.createPullRequest({ headRefName: 'published', title: 'Published work' })
+      );
+      Object.assign(interception, { pageSize: 1 });
+
+      const facts = await sync();
+
+      expect(
+        github.requests().filter(({ operation }) => operation === 'readProjectIndex')
+      ).toHaveLength(3);
       expect(facts.issues.map(({ number, title }) => ({ number, title }))).toEqual([
         { number: 1, title: 'First requirements' },
         { number: 2, title: 'Issue on the second page' },
@@ -251,42 +121,37 @@ it(
   'rejects a stale overlapping SQLite publication and preserves the newer details and checkpoint across reopen',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (stale) => {
+    await withProject(async (stale) => {
+      const { github, directory } = stale;
       stale.now = Date.parse('2026-11-13T23:58:00Z');
       await stale.sync();
       stale.now = Date.parse('2026-11-13T23:59:00Z');
-      const staleIssue = {
-        ...issueFixture(),
-        title: 'Stale collector details',
-        updatedAt: '2026-11-13T12:00:05Z',
-      };
-      stale.issues.set(1, staleIssue);
-      stale.members = [projectMember(staleIssue)];
+      github.advanceTime(5000);
+      github.updateIssue(1, { title: 'Stale collector details' });
       const entered = gate();
       const resume = gate();
-      stale.projectReadGate.entered = entered.release;
-      stale.projectReadGate.wait = resume.wait;
+      stale.interception = {
+        afterSelection: async ({ issues }) => {
+          if (!issues.fields.includes('body')) return;
+          entered.release();
+          await resume.wait;
+        },
+      };
       const staleRead = stale.sync();
       void staleRead.catch(() => undefined);
       try {
         await entered.wait;
-        const winner = githubFixture(stale.directory);
+        github.advanceTime(5000);
+        github.updateIssue(1, { title: 'Newer collector details' });
+        const winner = collector(github, directory);
         winner.now = Date.parse('2026-11-14T00:01:00Z');
-        const winnerIssue = {
-          ...issueFixture(),
-          title: 'Newer collector details',
-          updatedAt: '2026-11-13T12:00:10Z',
-        };
-        winner.issues.set(1, winnerIssue);
-        winner.members = [projectMember(winnerIssue)];
         expect((await winner.sync()).issues[0]?.title).toBe('Newer collector details');
         resume.release();
         await expect(staleRead).rejects.toMatchObject({ _tag: 'Unavailable' });
 
-        const reopened = githubFixture(stale.directory);
+        const reopened = collector(github, directory);
         reopened.now = Date.parse('2026-11-14T00:02:00Z');
-        reopened.members = [projectMember(winnerIssue)];
-        reopened.issues.set(1, { ...winnerIssue, title: 'Unadvertised provider value' });
+        github.updateIssue(1, { title: 'Unadvertised provider value' });
         expect((await reopened.sync()).issues[0]?.title).toBe('Newer collector details');
         expect(reopened.details).toBe(0);
         expect(reopened.filters).toEqual(['updated:>=2026-11-13']);
@@ -302,13 +167,15 @@ it(
   'fails on previously readable project content becoming null without replacing its successful checkpoint or cache',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
       fixture.now = Date.parse('2026-11-13T23:59:00Z');
       await fixture.sync();
       fixture.now = Date.parse('2026-11-14T00:01:00Z');
-      fixture.projectPages.nodes = [[{ ...projectMember(issueFixture()), content: null }]];
+      fixture.interception = {
+        index: withItems((items) => items.map((item) => ({ ...item, content: null }))),
+      };
       await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
-      fixture.projectPages.nodes = undefined;
+      fixture.interception = {};
       fixture.now = Date.parse('2026-11-14T00:02:00Z');
       expect((await fixture.sync()).issues[0]?.title).toBe('First requirements');
       expect(fixture.details).toBe(1);
@@ -317,18 +184,55 @@ it(
   }
 );
 
+const listedItem = (id: string, content: IndexedProjectItem['content']): IndexedProjectItem => ({
+  id,
+  updatedAt: timestamp,
+  isArchived: false,
+  content,
+});
+
+const listedIssue = (number: number, id = `item-${number}`) =>
+  listedItem(id, {
+    __typename: 'Issue',
+    number,
+    url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+    state: 'OPEN',
+    updatedAt: timestamp,
+  });
+
+it.each<[string, (index: ProjectIndex) => ProjectIndex]>([
+  [
+    'holds an item that cannot be read',
+    withItems((items) => [...items, listedItem('unreadable-item', null)]),
+  ],
+  ['lists an item twice', withItems((items) => [...items, ...items])],
+  ['lists an issue in two items', withItems((items) => [...items, listedIssue(1, 'other-item')])],
+  [
+    'holds more than 5000 items',
+    withItems(() => Array.from({ length: 5001 }, (_, index) => listedIssue(index + 1))),
+  ],
+  [
+    'belongs to a repository without a readable default branch',
+    (index) => ({ ...index, defaultBranch: null }),
+  ],
+])('fails discovery when the Project %s', drivenAdapterIntegrationTests, async (_case, index) => {
+  await withProject(async (fixture) => {
+    fixture.interception = { index };
+    await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
+    expect(fixture.details).toBe(0);
+  });
+});
+
 it(
-  'fails on a new unreadable project item instead of claiming complete discovery',
+  'fails when another Project answers than the one synchronized before',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      fixture.projectPages.nodes = [
-        [
-          projectMember(issueFixture()),
-          { id: 'unreadable-item', updatedAt: timestamp, isArchived: false, content: null },
-        ],
-      ];
+    await withProject(async (fixture) => {
+      await fixture.sync();
+      fixture.interception = { index: (index) => ({ ...index, projectId: 'another-project' }) };
       await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
+      fixture.interception = {};
+      expect((await fixture.sync()).issues.map(({ number }) => number)).toEqual([1]);
     });
   }
 );
@@ -337,30 +241,14 @@ it(
   'ignores a readable draft item while preserving local issue discovery',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      fixture.projectPages.nodes = [
-        [
-          projectMember(issueFixture()),
-          {
-            id: 'draft-item',
-            updatedAt: timestamp,
-            isArchived: false,
-            content: { __typename: 'DraftIssue' },
-          },
-        ],
-      ];
+    await withProject(async (fixture) => {
+      fixture.interception = {
+        index: withItems((items) => [
+          ...items,
+          listedItem('draft-item', { __typename: 'DraftIssue' }),
+        ]),
+      };
       expect((await fixture.sync()).issues.map((item) => item.number)).toEqual([1]);
-    });
-  }
-);
-
-it(
-  'rejects an unknown project content state instead of silently removing an issue from discovery',
-  drivenAdapterIntegrationTests,
-  async () => {
-    await withSource(async (fixture) => {
-      fixture.members[0].content.state = 'UNRECOGNIZED';
-      await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
     });
   }
 );
@@ -369,44 +257,27 @@ it(
   'refreshes markerless shared presentation changes for cached closed dependency context after reopen',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      fixture.issues.set(1, {
-        ...issueFixture(),
-        blockedBy: connection([{ number: 2, url: issueUrl(2) }]),
-      });
-      const closed = {
-        ...issueFixture(2),
-        state: 'CLOSED',
-        labels: connection([{ id: 'L2', name: 'original-label', color: 'aaaaaa' }]),
-        projectItems: connection([
-          {
-            project: { id: 'P7', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
-            priority: { name: 'P1', optionId: 'priority-1' },
-            size: null,
-            fieldValueByName: null,
-          },
-        ]),
-      };
-      fixture.issues.set(2, closed);
-      fixture.members.push(projectMember(closed));
-      expect((await fixture.sync()).issues.find((value) => value.number === 2)).toMatchObject({
+    await withProject(async (fixture) => {
+      const { github } = fixture;
+      github.setLabel('original-label', { color: 'aaaaaa' });
+      github.setLabel('other-label', { color: 'bbbbbb' });
+      const closed = addIssue(github, { state: 'CLOSED', labels: ['original-label'] });
+      github.setProjectFieldValue(closed, 'Priority', 'P1');
+      github.addBlockedBy(1, closed);
+      expect((await fixture.sync()).issues.find(({ number }) => number === closed)).toMatchObject({
         open: false,
         labelDetails: [{ name: 'original-label', color: 'aaaaaa' }],
         projectPriority: 'P1',
       });
-      fixture.issues.set(2, {
-        ...closed,
-        labels: connection([{ id: 'L2', name: 'renamed-label', color: 'bbbbbb' }]),
-        projectItems: connection([
-          { ...closed.projectItems.nodes[0], priority: { name: 'P2', optionId: 'priority-1' } },
-        ]),
-      });
+      github.updateIssue(closed, { labels: ['other-label'] });
+      github.setProjectFieldValue(closed, 'Priority', 'P2');
       fixture.now += 300_001;
-      expect((await fixture.sync()).issues.find((value) => value.number === 2)).toMatchObject({
+      expect((await fixture.sync()).issues.find(({ number }) => number === closed)).toMatchObject({
         open: false,
-        labelDetails: [{ name: 'renamed-label', color: 'bbbbbb' }],
+        labelDetails: [{ name: 'other-label', color: 'bbbbbb' }],
         projectPriority: 'P2',
       });
+      expect(fixture.details).toBe(2);
     });
   }
 );
@@ -415,17 +286,12 @@ it(
   'reuses unchanged details across SQLite reopen and refreshes content changes independently of the project timestamp',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
       expect((await fixture.sync()).issues[0]?.title).toBe('First requirements');
       expect((await fixture.sync()).issues[0]?.title).toBe('First requirements');
       expect(fixture.details).toBe(1);
-      const changed = {
-        ...issueFixture(),
-        title: 'Changed requirements',
-        updatedAt: '2026-11-13T12:00:10Z',
-      };
-      fixture.issues.set(1, changed);
-      fixture.members[0] = { ...projectMember(changed), updatedAt: timestamp };
+      fixture.github.advanceTime(10_000);
+      fixture.github.updateIssue(1, { title: 'Changed requirements' });
       expect((await fixture.sync()).issues[0]?.title).toBe('Changed requirements');
       expect(fixture.details).toBe(2);
     });
@@ -436,20 +302,10 @@ it(
   'refreshes project fields when only the item timestamp changes',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
       expect((await fixture.sync()).issues[0]?.projectPriority).toBeNull();
-      fixture.issues.set(1, {
-        ...issueFixture(),
-        projectItems: connection([
-          {
-            project: { id: 'P7', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
-            priority: { name: 'P1', optionId: 'priority-1' },
-            size: null,
-            fieldValueByName: null,
-          },
-        ]),
-      });
-      fixture.members[0] = { ...projectMember(issueFixture()), updatedAt: '2026-11-13T12:00:10Z' };
+      fixture.github.advanceTime(10_000);
+      fixture.github.setProjectFieldValue(1, 'Priority', 'P1');
       expect((await fixture.sync()).issues[0]?.projectPriority).toBe('P1');
       expect(fixture.details).toBe(2);
     });
@@ -460,20 +316,10 @@ it(
   'refreshes shared label and project presentation when neither update timestamp changes',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
       await fixture.sync();
-      fixture.issues.set(1, {
-        ...issueFixture(),
-        labels: connection([{ name: 'agent-queue' }]),
-        projectItems: connection([
-          {
-            project: { id: 'P7', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
-            priority: { name: 'P2', optionId: 'priority-2' },
-            size: null,
-            fieldValueByName: null,
-          },
-        ]),
-      });
+      fixture.github.updateIssue(1, { labels: ['agent-queue'] });
+      fixture.github.setProjectFieldValue(1, 'Priority', 'P2');
       expect((await fixture.sync()).issues[0]).toMatchObject({
         candidate: false,
         labels: ['agent-queue'],
@@ -488,21 +334,19 @@ it.each(['item', 'content'])(
   'reuses details only after the later %s timestamp settles',
   drivenAdapterIntegrationTests,
   async (later) => {
-    await withSource(async (fixture) => {
-      const newer = '2026-11-13T12:00:30Z';
-      const initial = { ...issueFixture(), updatedAt: later === 'content' ? newer : timestamp };
-      fixture.issues.set(1, initial);
-      fixture.members = [
-        { ...projectMember(initial), updatedAt: later === 'item' ? newer : timestamp },
-      ];
+    await withProject(async (fixture) => {
+      const { github } = fixture;
+      github.advanceTime(30_000);
+      if (later === 'content') github.updateIssue(1, { body: 'Newer requirements' });
+      else github.setProjectFieldValue(1, 'Status', 'Planned');
       fixture.now = Date.parse('2026-11-13T12:01:00Z');
       expect((await fixture.sync()).issues[0]?.title).toBe('First requirements');
 
-      fixture.issues.set(1, { ...initial, title: 'Changed before the marker settled' });
+      github.updateIssue(1, { title: 'Changed before the marker settled' });
       fixture.now = Date.parse('2026-11-13T12:01:30Z');
       expect((await fixture.sync()).issues[0]?.title).toBe('Changed before the marker settled');
 
-      fixture.issues.set(1, { ...initial, title: 'Unadvertised provider value' });
+      github.updateIssue(1, { title: 'Unadvertised provider value' });
       fixture.now++;
       expect((await fixture.sync()).issues[0]?.title).toBe('Changed before the marker settled');
       expect(fixture.details).toBe(2);
@@ -511,27 +355,26 @@ it.each(['item', 'content'])(
 );
 
 it(
-  'discards earlier issue details when a later alias in the same response is null',
+  'discards earlier issue details when a later issue of the same read is missing',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      fixture.issues.set(2, issueFixture(2));
-      fixture.members.push(projectMember(issueFixture(2)));
-      expect((await fixture.sync()).issues.map(({ number }) => number)).toEqual([1, 2]);
+    await withProject(async (fixture) => {
+      const { github } = fixture;
+      const second = addIssue(github);
+      expect((await fixture.sync()).issues.map(({ number }) => number)).toEqual([1, second]);
 
-      const updatedAt = '2026-11-13T12:00:10Z';
-      const first = { ...issueFixture(), updatedAt, title: 'Detail from failed collection' };
-      const second = { ...issueFixture(2), updatedAt, title: 'Second issue changed' };
-      fixture.issues.set(1, first);
-      fixture.issues.set(2, second);
-      fixture.members = [projectMember(first), projectMember(second)];
+      github.advanceTime(10_000);
+      github.updateIssue(1, { title: 'Detail from failed collection' });
+      github.updateIssue(second, { title: 'Second issue changed' });
       fixture.now += 60_000;
-      fixture.nullDetails.add(2);
+      fixture.interception = {
+        issue: (number) => (number === second ? missing : undefined),
+      };
       await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
       expect(fixture.details).toBe(4);
 
-      fixture.nullDetails.clear();
-      fixture.issues.set(1, { ...first, title: 'Detail from successful retry' });
+      fixture.interception = {};
+      github.updateIssue(1, { title: 'Detail from successful retry' });
       expect((await fixture.sync()).issues.map(({ title }) => title)).toEqual([
         'Detail from successful retry',
         'Second issue changed',
@@ -545,20 +388,18 @@ it(
   'keeps the successful checkpoint and details when hydration fails across a UTC day boundary',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
+      const { github } = fixture;
       fixture.now = Date.parse('2026-11-13T23:59:00Z');
       await fixture.sync();
-      const changed = {
-        ...issueFixture(),
-        title: 'Updated scope',
-        updatedAt: '2026-11-14T00:00:00Z',
-      };
-      fixture.issues.set(1, changed);
-      fixture.members = [projectMember(changed)];
+      github.advanceTime(12 * 3_600_000);
+      github.updateIssue(1, { title: 'Updated scope' });
       fixture.now = Date.parse('2026-11-14T00:01:00Z');
-      fixture.failDetails = true;
+      github.failNextRequest(
+        { kind: 'http-status', status: 502 },
+        { operation: 'selectIssuesAndPullRequests' }
+      );
       await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
-      fixture.failDetails = false;
       fixture.now = Date.parse('2026-11-14T00:02:00Z');
       expect((await fixture.sync()).issues[0]?.title).toBe('Updated scope');
       expect(fixture.filters).toEqual(['', 'updated:>=2026-11-12', 'updated:>=2026-11-12']);
@@ -571,35 +412,35 @@ it(
   'does not publish hydrated details if later relationship collection fails',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
+      const { github } = fixture;
       await fixture.sync();
-      const changed = {
-        ...issueFixture(),
-        title: 'Updated scope',
-        updatedAt: '2026-11-13T12:00:10Z',
+      github.advanceTime(10_000);
+      github.updateIssue(1, { title: 'Updated scope' });
+      fixture.interception = {
+        beforeSelection: ({ issues }) => {
+          if (issues.fields.includes('blockedBy'))
+            github.failNextRequest({ kind: 'http-status', status: 502 });
+        },
       };
-      fixture.issues.set(1, changed);
-      fixture.members = [projectMember(changed)];
-      fixture.failRelationships = true;
       await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
-      fixture.failRelationships = false;
+      fixture.interception = {};
       expect((await fixture.sync()).issues[0]?.title).toBe('Updated scope');
       expect(fixture.details).toBe(3);
     });
   }
 );
 
-it.each(['truncated', 'broken-chain'])(
-  'rejects %s pagination without losing the last successful checkpoint',
+it.each([{ kind: 'page-claims-more-results' }, { kind: 'http-status', status: 502 }] as const)(
+  'rejects a Project read that ends with $kind without losing the last successful checkpoint',
   drivenAdapterIntegrationTests,
-  async (pagination) => {
-    await withSource(async (fixture) => {
+  async (failure) => {
+    await withProject(async (fixture) => {
       fixture.now = Date.parse('2026-11-13T23:59:00Z');
       await fixture.sync();
       fixture.now = Date.parse('2026-11-14T00:01:00Z');
-      fixture.pagination = pagination;
+      fixture.github.failNextRequest(failure, { operation: 'readProjectIndex' });
       await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
-      fixture.pagination = 'complete';
       expect((await fixture.sync()).issues[0]?.number).toBe(1);
       expect(fixture.filters).toEqual(['', 'updated:>=2026-11-12', 'updated:>=2026-11-12']);
       expect(fixture.details).toBe(1);
@@ -611,10 +452,9 @@ it(
   'keeps missing delta members until a complete membership reconciliation removes them',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
       expect((await fixture.sync()).issues.map((item) => item.number)).toEqual([1]);
-      fixture.members = [];
-      fixture.delta.members = [];
+      fixture.github.archiveProjectItem(1);
       fixture.now += 60_000;
       expect((await fixture.sync()).issues.map((item) => item.number)).toEqual([1]);
       fixture.now += 5 * 60_000;
@@ -628,23 +468,18 @@ it(
   'observes readiness-label removal and closure through changed members',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
+    await withProject(async (fixture) => {
+      const { github } = fixture;
       expect((await fixture.sync()).issues[0]?.candidate).toBe(true);
-      const noLabel = {
-        ...issueFixture(),
-        labels: connection<{ name: string }>([]),
-        updatedAt: '2026-11-13T12:00:10Z',
-      };
-      fixture.issues.set(1, noLabel);
-      fixture.members = [projectMember(noLabel)];
+      github.advanceTime(10_000);
+      github.updateIssue(1, { labels: [] });
       expect((await fixture.sync()).issues[0]).toMatchObject({
         open: true,
         candidate: false,
         labels: [],
       });
-      const closed = { ...noLabel, state: 'CLOSED', updatedAt: '2026-11-13T12:00:20Z' };
-      fixture.issues.set(1, closed);
-      fixture.members = [projectMember(closed)];
+      github.advanceTime(10_000);
+      github.updateIssue(1, { state: 'CLOSED' });
       expect((await fixture.sync()).issues).toEqual([]);
     });
   }
@@ -654,25 +489,16 @@ it(
   'refreshes native blockers even when neither update timestamp changes',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      expect((await fixture.sync()).issues[0]?.nativeBlockers).toEqual([]);
-      fixture.issues.set(2, {
-        ...issueFixture(2),
-        state: 'CLOSED',
-        labels: connection<{ name: string }>([]),
-      });
-      fixture.issues.set(1, {
-        ...issueFixture(),
-        blockedBy: connection([{ number: 2, url: issueUrl(2) }]),
-      });
-      expect((await fixture.sync()).issues.find((item) => item.number === 1)).toMatchObject({
-        nativeBlockers: [2],
-        blockers: [2],
-      });
-      fixture.issues.set(1, issueFixture());
-      expect(
-        (await fixture.sync()).issues.find((item) => item.number === 1)?.nativeBlockers
-      ).toEqual([]);
+    await withProject(async (fixture) => {
+      const { github } = fixture;
+      const firstIssue = async () =>
+        (await fixture.sync()).issues.find(({ number }) => number === 1);
+      expect((await firstIssue())?.nativeBlockers).toEqual([]);
+      const blocker = github.createIssue({ state: 'CLOSED' });
+      github.addBlockedBy(1, blocker);
+      expect(await firstIssue()).toMatchObject({ nativeBlockers: [blocker], blockers: [blocker] });
+      github.removeBlockedBy(1, blocker);
+      expect((await firstIssue())?.nativeBlockers).toEqual([]);
     });
   }
 );
@@ -681,24 +507,29 @@ it(
   'refreshes PR reviews, mergeability and CI independently of unchanged metadata markers',
   drivenAdapterIntegrationTests,
   async () => {
-    await withSource(async (fixture) => {
-      const initial = pullFixture();
-      fixture.pulls.set(3, initial);
-      fixture.members.push(projectMember(initial));
+    await withProject(async (fixture) => {
+      const { github } = fixture;
+      const head = 'a'.repeat(40);
+      const number = github.createPullRequest({
+        headRefName: 'issue-3',
+        headRefOid: head,
+        title: 'Published work',
+        mergeable: 'MERGEABLE',
+        reviewDecision: 'REVIEW_REQUIRED',
+      });
+      github.addProjectItem(number);
+      github.startCheck(head, 'E2E Tests');
       expect((await fixture.sync()).pullRequests[0]).toMatchObject({
         title: 'Published work',
         review: 'REVIEW_REQUIRED',
         ci: 'PENDING',
         mergeability: 'MERGEABLE',
       });
-      fixture.pulls.set(3, {
-        ...initial,
+      github.updatePullRequest(number, {
         mergeable: 'CONFLICTING',
         reviewDecision: 'CHANGES_REQUESTED',
-        commits: {
-          nodes: [{ commit: { oid: initial.headRefOid, statusCheckRollup: { state: 'FAILURE' } } }],
-        },
       });
+      github.completeCheck(head, 'E2E Tests', { conclusion: 'FAILURE' });
       expect((await fixture.sync()).pullRequests[0]).toMatchObject({
         title: 'Published work',
         review: 'CHANGES_REQUESTED',

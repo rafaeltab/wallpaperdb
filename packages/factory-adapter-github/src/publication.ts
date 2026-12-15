@@ -13,6 +13,9 @@ import {
   rebaseLineage,
   type PublishedRebase,
 } from '@wallpaperdb/factory-capabilities/rebase';
+import type { WorkflowJob } from '@wallpaperdb/github-sdk';
+import { answered } from './content-reads.js';
+import type { SdkSend } from './sdk-requests.js';
 import { observeLanding } from './landing.js';
 import { normalizeUnavailable, operationPromise } from './settled-promise.js';
 import type { RecordCiFailure } from './prerequisites.js';
@@ -72,7 +75,7 @@ const publicationSync = <A>(work: () => A) =>
   });
 
 export function publication(
-  gh: GitHubRead,
+  { read: gh, send }: { read: GitHubRead; send: SdkSend },
   base: string,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
   rebases: readonly PublishedRebase[] = [],
@@ -160,7 +163,7 @@ export function publication(
         observeWorkflowJobs(
           pr.headRefOid,
           eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
-          gh,
+          send,
           signal
         )
       );
@@ -355,56 +358,47 @@ function ready(pr: z.infer<typeof schema>, passed: boolean) {
   return pr.state === 'OPEN' && !pr.isDraft && pr.mergeable === 'MERGEABLE' && passed;
 }
 
-const workflowJobsPageSize = 100;
-const jobsSchema = z.object({
-  total_count: z.number().int(),
-  jobs: z.array(
-    z.object({
-      id: z.number().int(),
-      run_id: z.number().int(),
-      head_sha: z.string(),
-      status: z.string(),
-      conclusion: z.string().nullable(),
-      steps: z.array(
-        z.object({
-          number: z.number().int(),
-          status: z.string(),
-          conclusion: z.string().nullable(),
-          started_at: z.string().nullable(),
-          completed_at: z.string().nullable(),
-        })
-      ),
-    })
-  ),
-});
-type WorkflowJobs = z.infer<typeof jobsSchema>['jobs'];
+const workflowJobsLimit = 100;
+/** The facts of a CI job whose change counts as progress. */
+function jobFacts({ id, run_id, head_sha, status, conclusion, steps }: WorkflowJob) {
+  return {
+    id,
+    run_id,
+    head_sha,
+    status,
+    conclusion,
+    steps: steps.map((step) => ({
+      number: step.number,
+      status: step.status,
+      conclusion: step.conclusion,
+      started_at: step.started_at,
+      completed_at: step.completed_at,
+    })),
+  };
+}
+type ObservedJobs = ReturnType<typeof jobFacts>[];
 
 async function observeWorkflowJobs(
   head: string,
   checks: z.infer<typeof schema>['statusCheckRollup'],
-  gh: GitHubRead,
+  send: SdkSend,
   signal: AbortSignal
 ) {
-  const jobs = new Map<string, { jobs: WorkflowJobs } | { error: unknown }>();
+  const jobs = new Map<string, { jobs: ObservedJobs } | { error: unknown }>();
   for (const [run, { requiresProgress }] of workflowJobs(checks)) {
     if (!requiresProgress) continue;
     try {
-      const result = jobsSchema.parse(
-        await gh(
-          [
-            'api',
-            `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=${workflowJobsPageSize}&filter=latest`,
-          ],
-          signal
+      // The rollup owns eligibility. The first jobs supply supplementary step progress.
+      const result = answered(
+        await send(
+          'readWorkflowRunJobs',
+          (read, options) => read(Number(run), { ...options, limit: workflowJobsLimit }),
+          { signal, singlePage: true }
         )
       );
-      // The rollup owns eligibility. A full first page supplies supplementary step progress.
-      if (
-        Math.min(result.total_count, workflowJobsPageSize) !== result.jobs.length ||
-        result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
-      )
-        throw new GitHubAdapterError({ message: 'Incomplete or stale CI job observation' });
-      jobs.set(run, { jobs: result.jobs });
+      if (result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run))
+        throw new GitHubAdapterError({ message: 'Stale CI job observation' });
+      jobs.set(run, { jobs: result.jobs.map(jobFacts) });
     } catch (error) {
       signal.throwIfAborted();
       jobs.set(run, { error });

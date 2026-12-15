@@ -6,6 +6,7 @@ export type { VerifiedPrerequisite } from './prerequisites.js';
 export { githubObservations } from './observations.js';
 export { githubClient } from './client.js';
 export { githubRequests } from './requests.js';
+export type { SdkSend } from './sdk-requests.js';
 export { githubPermissionObservations } from './permissions.js';
 export { gitPermissionObservations } from './git-permissions.js';
 export { githubRebaseHosting, verifyCiRepairComparison } from './managed-rebase.js';

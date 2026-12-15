@@ -17,6 +17,19 @@ export type SdkCall<Name extends SdkOperation, Value> = (
   options: CallOptions
 ) => Promise<GitHubResult<Value>>;
 
+export interface SendOptions {
+  readonly signal?: AbortSignal;
+  readonly priority?: 'work' | 'background';
+  /** Reserves quota for one request of a list operation, whose call reads one page only. */
+  readonly singlePage?: boolean;
+}
+
+export type SdkSend = <Name extends SdkOperation, Value>(
+  name: Name,
+  call: SdkCall<Name, Value>,
+  options?: SendOptions
+) => Promise<GitHubResult<Value>>;
+
 /** `paged` marks an operation that sends a request for each page of a list. */
 const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true; paged?: true }> = {
   readRepository: { resource: 'graphql' },

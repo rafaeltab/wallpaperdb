@@ -5,6 +5,9 @@ import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import type { GitHub } from '@wallpaperdb/github-sdk';
+import { type NewWorkflowJob, sdkDriver } from '@wallpaperdb/github-tester';
+import type { Host } from './fixtures/github-reads.js';
 it(
   'requires a unique matching PR and mandatory current checks while applying exact-name rules',
   drivenAdapterIntegrationTests,
@@ -274,8 +277,26 @@ it.each([undefined, 'comparison', 'landing'] as const)(
   }
 );
 
-async function publicationScenario() {
-  const host = await protocol();
+/** Runs a workflow for the published commit and returns where GitHub shows its jobs. */
+async function workflowRun({ github, base }: Host, jobs: readonly NewWorkflowJob[]) {
+  github.setDefaultBranch({ name: 'main', tip: base });
+  const run = github.createWorkflowRun({ commit: base, jobs });
+  const read = await github.github.readWorkflowRunJobs(run);
+  if (!read.ok) throw new Error('Missing workflow run');
+  const job = (name: string) => {
+    const found = read.value.jobs.find((candidate) => candidate.name === name);
+    if (!found) throw new Error(`Missing job ${name}`);
+    return found;
+  };
+  return {
+    run,
+    jobId: (name: string) => job(name).id,
+    detailsUrl: (name: string) => job(name).html_url,
+  };
+}
+
+async function publicationScenario(readJobs?: (github: GitHub) => GitHub['readWorkflowRunJobs']) {
+  const host = await protocol({ github: { driver: sdkDriver() } });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
@@ -290,9 +311,10 @@ async function publicationScenario() {
     expectedStage: 'implementation',
   };
   const stop = new AbortController();
+  const { github } = host.github;
   const read = githubRequests({
     project: host.repository,
-    github: host.github.github,
+    github: readJobs ? { ...github, readWorkflowRunJobs: readJobs(github) } : github,
     directory: `${host.directory}/state`,
     signal: stop.signal,
   });
@@ -300,6 +322,7 @@ async function publicationScenario() {
     project: host.repository,
     base: host.base,
     read,
+    send: read.send,
   });
   const pr = {
     url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
@@ -371,70 +394,41 @@ it(
   'reports current CI step progress and rejects unrelated run or head observations',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, intent, adapter, pr, close } = await publicationScenario();
+    let patch: { head_sha?: string; run_id?: number } = {};
+    const { host, intent, adapter, pr, close } = await publicationScenario(
+      (github) =>
+        async (...read) => {
+          const result = await github.readWorkflowRunJobs(...read);
+          if (!result.ok) return result;
+          const jobs = result.value.jobs.map((job) => ({ ...job, ...patch }));
+          return { ...result, value: { ...result.value, jobs } };
+        }
+    );
     try {
+      const job = 'Build, Lint, and Test';
+      const { run, detailsUrl } = await workflowRun(host, [
+        { name: job, steps: [{ name: 'Build', status: 'in_progress' }] },
+      ]);
       const current = {
         ...pr,
         statusCheckRollup: pr.statusCheckRollup.map((check) => ({
           ...check,
-          detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456?pr=999',
+          detailsUrl: `${detailsUrl(job)}?pr=999`,
           status: 'IN_PROGRESS',
           conclusion: null,
         })),
       };
-      const jobs = {
-        total_count: 1,
-        jobs: [
-          {
-            id: 456,
-            run_id: 123,
-            head_sha: host.base,
-            status: 'in_progress',
-            conclusion: null,
-            steps: [
-              {
-                number: 1,
-                status: 'in_progress',
-                conclusion: null,
-                started_at: '2026-10-30T00:00:00Z',
-                completed_at: null,
-              },
-            ],
-          },
-        ],
-      };
-      await host.save({ prs: [current], jobs });
+      await host.save({ prs: [current] });
       const beforeStep = await Effect.runPromise(adapter.pullRequest(intent));
       expect(beforeStep).toMatchObject({ ready: false, ci: { failed: false } });
-      await host.save({
-        prs: [current],
-        jobs: {
-          ...jobs,
-          jobs: [
-            {
-              ...jobs.jobs[0],
-              steps: [
-                {
-                  number: 1,
-                  status: 'completed',
-                  conclusion: 'success',
-                  started_at: '2026-10-30T00:00:00Z',
-                  completed_at: '2026-10-30T00:20:00Z',
-                },
-              ],
-            },
-          ],
-        },
-      });
+      host.github.advanceTime(20 * 60_000);
+      host.github.updateWorkflowStep(run, job, { name: 'Build' });
       const afterStep = await Effect.runPromise(adapter.pullRequest(intent));
       if (beforeStep.kind !== 'found' || afterStep.kind !== 'found')
         throw new Error('Expected current CI');
       expect(afterStep.ci?.progress).not.toBe(beforeStep.ci?.progress);
-      for (const patch of [{ head_sha: 'f'.repeat(40) }, { run_id: 999 }]) {
-        await host.save({
-          prs: [current],
-          jobs: { ...jobs, jobs: [{ ...jobs.jobs[0], ...patch }] },
-        });
+      for (const unrelated of [{ head_sha: 'f'.repeat(40) }, { run_id: 999 }]) {
+        patch = unrelated;
         await expect(Effect.runPromise(adapter.pullRequest(intent))).rejects.toMatchObject({
           _tag: 'Unavailable',
         });
@@ -449,21 +443,26 @@ it(
   'uses the saved exclusions when they change during an in-flight workflow observation',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, intent, read, pr, close } = await publicationScenario();
     const required = 'Build, Lint, and Test';
     const name = 'Report diagnostics';
     let ignored: string[] = [];
+    const { host, intent, read, pr, close } = await publicationScenario(
+      (github) =>
+        async (...request) => {
+          const result = await github.readWorkflowRunJobs(...request);
+          ignored = [name];
+          return result;
+        }
+    );
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
       ignoredCiChecks: Effect.sync(() => ignored),
-      read: async (args, signal) => {
-        const result = await read(args, signal);
-        if (args[1]?.includes('/actions/runs/123/jobs')) ignored = [name];
-        return result;
-      },
+      read,
+      send: read.send,
     });
     try {
+      const { jobId, detailsUrl } = await workflowRun(host, [{ name }, { name: required }]);
       await host.save({
         prs: [
           {
@@ -474,46 +473,25 @@ it(
                 name: required,
                 status: 'COMPLETED',
                 conclusion: 'SUCCESS',
-                detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/457',
+                detailsUrl: detailsUrl(required),
               },
               {
                 name,
                 status: 'COMPLETED',
                 conclusion: 'FAILURE',
-                detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+                detailsUrl: detailsUrl(name),
               },
             ],
           },
         ],
-        jobs: {
-          total_count: 2,
-          jobs: [
-            {
-              id: 456,
-              run_id: 123,
-              head_sha: host.base,
-              status: 'completed',
-              conclusion: 'failure',
-              steps: [],
-            },
-            {
-              id: 457,
-              run_id: 123,
-              head_sha: host.base,
-              status: 'completed',
-              conclusion: 'success',
-              steps: [],
-            },
-          ],
-        },
       });
       const result = await Effect.runPromise(adapter.pullRequest(intent));
       expect(result).toMatchObject({ ready: true, ci: { failed: false } });
       if (result.kind !== 'found') throw new Error('Expected the current PR');
       expect(result.ci?.progress).toContain(required);
       expect(result.ci?.progress).not.toContain(name);
-      expect(result.ci?.progress).not.toContain('\\"id\\":456');
-      expect(result.ci?.progress).toContain('\\"id\\":457');
+      expect(result.ci?.progress).not.toContain(`\\"id\\":${jobId(name)}`);
+      expect(result.ci?.progress).toContain(`\\"id\\":${jobId(required)}`);
     } finally {
       await close();
     }
@@ -528,21 +506,20 @@ it.each([
   'uses the current rollup when $name job details are unavailable ($conclusion, excluded: $exclude)',
   drivenAdapterIntegrationTests,
   async ({ name, conclusion, exclude, ready }) => {
-    const { host, intent, read, pr, close } = await publicationScenario();
     let ignored: string[] = [];
-    let requestedJobs = false;
+    const { host, intent, read, pr, close } = await publicationScenario(
+      (github) =>
+        (...request) => {
+          if (exclude) ignored = [name];
+          return github.readWorkflowRunJobs(...request);
+        }
+    );
     const adapter = githubIssues({
       project: host.repository,
       base: host.base,
       ignoredCiChecks: Effect.sync(() => ignored),
-      read: async (args, signal) => {
-        if (args[1]?.includes('/actions/runs/123/jobs')) {
-          requestedJobs = true;
-          if (exclude) ignored = [name];
-          throw new Error('HTTP 404');
-        }
-        return read(args, signal);
-      },
+      read,
+      send: read.send,
     });
     try {
       await host.save({
@@ -566,7 +543,8 @@ it.each([
         ready,
         ci: { failed: !ready, failingNames: ready ? [] : [name] },
       });
-      expect(requestedJobs).toBe(exclude);
+      const operations = host.github.requests().map(({ operation }) => operation);
+      expect(operations.includes('readWorkflowRunJobs')).toBe(exclude);
     } finally {
       await close();
     }
@@ -577,18 +555,10 @@ it(
   'keeps progress stable when optional job details disappear and return',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, intent, read, pr, close } = await publicationScenario();
-    let detailsUnavailable = false;
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      read: (args, signal) => {
-        if (detailsUnavailable && args[1]?.includes('/actions/runs/123/jobs'))
-          return Promise.reject(new Error('HTTP 404'));
-        return read(args, signal);
-      },
-    });
+    const { host, intent, adapter, pr, close } = await publicationScenario();
+    const diagnostics = 'Report diagnostics';
     try {
+      const { detailsUrl } = await workflowRun(host, [{ name: diagnostics }]);
       await host.save({
         prs: [
           {
@@ -600,33 +570,19 @@ it(
                   : check
               ),
               {
-                name: 'Report diagnostics',
+                name: diagnostics,
                 status: 'COMPLETED',
                 conclusion: 'SUCCESS',
-                detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+                detailsUrl: detailsUrl(diagnostics),
               },
             ],
           },
         ],
-        jobs: {
-          total_count: 1,
-          jobs: [
-            {
-              id: 456,
-              run_id: 123,
-              head_sha: host.base,
-              status: 'completed',
-              conclusion: 'success',
-              steps: [],
-            },
-          ],
-        },
       });
       const before = await Effect.runPromise(adapter.pullRequest(intent));
       expect(before).toMatchObject({ kind: 'found', ready: false, ci: { failed: false } });
-      detailsUnavailable = true;
+      host.github.failNextRequest({ kind: 'http-status', status: 404 });
       expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual(before);
-      detailsUnavailable = false;
       expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual(before);
     } finally {
       await close();
@@ -645,6 +601,7 @@ it(
       project: host.repository,
       base: host.base,
       read,
+      send: read.send,
       ignoredCiChecks: Effect.sync(() => {
         const current = ignored;
         ignored = [];
@@ -652,6 +609,8 @@ it(
       }),
     });
     try {
+      const jobs = Array.from({ length: 101 }, (_, index) => ({ name: `Job ${index}` }));
+      const { jobId, detailsUrl } = await workflowRun(host, jobs);
       await host.save({
         prs: [
           {
@@ -660,23 +619,12 @@ it(
               check.name === required
                 ? {
                     ...check,
-                    detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+                    detailsUrl: detailsUrl('Job 99'),
                   }
                 : check
             ),
           },
         ],
-        jobs: {
-          total_count: 101,
-          jobs: Array.from({ length: 100 }, (_, index) => ({
-            id: 456 + index,
-            run_id: 123,
-            head_sha: host.base,
-            status: 'completed',
-            conclusion: 'success',
-            steps: [],
-          })),
-        },
       });
       const comparison = await Effect.runPromise(
         adapter.pullRequest({ ...intent, actionId: 'published-action' }, 'comparison')
@@ -693,7 +641,10 @@ it(
       });
       expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
         ready: true,
-        ci: { failed: false, progress: expect.stringContaining('\\"id\\":456') },
+        ci: {
+          failed: false,
+          progress: expect.stringContaining(`\\"id\\":${jobId('Job 99')}`),
+        },
       });
     } finally {
       await close();

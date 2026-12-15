@@ -12,6 +12,7 @@ import {
 import { rebaseHostingContract } from '@wallpaperdb/factory-test-fixtures';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 import { withGithub } from './fixtures/github-budget.js';
+import { readsOf } from './fixtures/github-reads.js';
 
 it.each([false, true])(
   'keeps queued mutations serialized and cancellable: cancel=%s',
@@ -804,70 +805,11 @@ it(
       };
       for (const resource of ['core', 'graphql'])
         host.github.setQuota(resource, { limit: 7200, remaining: 7199 });
-      await host.save({
-        githubRate: {
-          limit: 7200,
-          remaining: 7199,
-          reset: Math.ceil((startedAt + 3_600_000) / 1000),
-          cost: 3,
-        },
-        planning: {
-          candidates: [],
-          issues: [
-            {
-              number: 577,
-              title: 'Controlled issue',
-              body: '',
-              state: 'OPEN',
-              url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-              author: { login: 'rafaeltab' },
-              labels: [],
-              comments: [],
-            },
-          ],
-          projectPages: [
-            {
-              data: {
-                user: {
-                  projectV2: {
-                    id: 'P7',
-                    items: {
-                      nodes: [
-                        {
-                          id: 'I577',
-                          updatedAt: '2026-11-13T00:00:00Z',
-                          isArchived: false,
-                          content: {
-                            __typename: 'Issue',
-                            number: 577,
-                            state: 'OPEN',
-                            url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-                            updatedAt: '2026-11-13T00:00:00Z',
-                          },
-                        },
-                      ],
-                      pageInfo: { hasNextPage: true, endCursor: 'next' },
-                    },
-                  },
-                },
-              },
-            },
-            {
-              data: {
-                user: {
-                  projectV2: {
-                    id: 'P7',
-                    items: {
-                      nodes: [],
-                      pageInfo: { hasNextPage: false, endCursor: null },
-                    },
-                  },
-                },
-              },
-            },
-          ],
-        },
-      });
+      // One open issue on the second page of the Project.
+      for (let closed = 0; closed < 100; closed++)
+        host.github.addProjectItem(host.github.createIssue({ state: 'CLOSED' }));
+      const open = host.github.createIssue();
+      host.github.addProjectItem(open);
       const requests = githubRequests({
         project: host.repository,
         github: host.github.github,
@@ -875,31 +817,19 @@ it(
         signal: stop.signal,
         clock,
       });
-      let previousPaginated = false;
-      let waitAfterPages: number | undefined;
-      const metadata = async (args: string[], signal?: AbortSignal) => {
-        const before = clock.now();
-        const value = await requests(args, signal);
-        if (previousPaginated) waitAfterPages = clock.now() - before;
-        previousPaginated = args.includes('--paginate');
-        return value;
-      };
-      const source = githubObservations(
-        host.repository,
-        () => Effect.succeed([]),
-        undefined,
-        metadata
+      const source = githubObservations({ read: requests, send: requests.send }, () =>
+        Effect.succeed([])
       );
       expect(await Effect.runPromise(source.read())).toMatchObject({
-        issues: [{ number: 577 }],
+        issues: [{ number: open }],
         pullRequests: [],
       });
       // Reads within a collection do not wait. Both pages contribute to the
       // next cycle's budget, alongside subsequent metadata hydration.
-      expect(waitAfterPages).toBe(0);
+      expect(clock.now()).toBe(startedAt);
       await requests.waitForCycle(stop.signal);
       const afterMetadata = clock.now() - startedAt;
-      expect(afterMetadata).toBeGreaterThanOrEqual(3000);
+      expect(afterMetadata).toBeGreaterThanOrEqual(4000);
       const issues = githubIssues({ project: host.repository, base: host.base }, requests);
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
       await requests.waitForCycle(stop.signal);
@@ -1174,25 +1104,11 @@ it(
   drivenAdapterIntegrationTests,
   async () =>
     withGithub(async (host) => {
-      await host.save({
-        planning: {
-          candidates: [577, 578],
-          issues: [577, 578].map((number) => ({
-            number,
-            title: `Issue ${number}`,
-            body: '',
-            state: 'OPEN',
-            url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-            author: { login: 'rafaeltab' },
-            labels: [{ name: 'ready-for-agent' }],
-            comments: [],
-          })),
-          openPulls: [],
-        },
-      });
+      for (const title of ['First issue', 'Second issue'])
+        host.github.addProjectItem(host.github.createIssue({ title, labels: ['ready-for-agent'] }));
       let evaluations = 0;
       const source = githubObservations(
-        host.repository,
+        readsOf(host),
         () => Effect.succeed([]),
         (facts) =>
           Effect.sync(() => {

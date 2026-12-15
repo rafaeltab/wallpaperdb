@@ -22,7 +22,6 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
     const settlementRelease = `${host.directory}/release-planner-settle`;
     let pending: Promise<unknown> | undefined;
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
-    let heldPid: number | undefined;
     const configuration = {
       ...host.mcpEnvironment,
       ...host.githubEnvironment,
@@ -103,8 +102,6 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
             ),
           { timeout: 5000, interval: 20 }
         );
-        heldPid = Number(await readFile(`${host.directory}/held-planning-read.pid`, 'utf8'));
-        expect(heldPid).toBeGreaterThan(0);
       }
       if (scenario !== 'slow-settlement') {
         await vi.waitFor(
@@ -162,10 +159,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
       ).toHaveLength(1);
       await running.close();
       running = undefined;
-      if (heldPid) {
-        const pid = heldPid;
-        expect(() => process.kill(pid, 0)).toThrow();
-      }
+      if (scenario === 'blocked-discovery') expect(host.projectReads()).toEqual([]);
     } finally {
       controller.abort();
       await pending;

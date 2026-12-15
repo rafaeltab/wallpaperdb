@@ -7,6 +7,7 @@ export default defineNativeConfig({
     globals: true,
     environment: 'node',
     include: ['dist/test/**/*.test.js'],
+    setupFiles: ['@wallpaperdb/factory-test-fixtures/loopback-only'],
     testTimeout: 30000,
     hookTimeout: 30000,
     coverage: {

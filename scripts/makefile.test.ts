@@ -33,6 +33,10 @@ for (const selector of [
 	"COVERAGE_DOCKER_CONCURRENCY",
 	"COVERAGE_TURBO_CONCURRENCY",
 	"CRAP_THRESHOLD",
+	"COMPACT_OUTPUT",
+	"CI_OUTPUT_LOGS",
+	"TURBO_NO_UPDATE_NOTIFIER",
+	"MISE_QUIET",
 ]) {
 	delete env[selector];
 }
@@ -959,7 +963,7 @@ test(
 			).toBeTruthy();
 			expect(
 				focused.includes(
-					`pnpm --filter @wallpaperdb/${workspace} --fail-if-no-match exec vitest run --maxWorkers=1 --no-file-parallelism ${file}`,
+					`pnpm --filter @wallpaperdb/${workspace} --fail-if-no-match exec vitest run --maxWorkers=1 --no-file-parallelism --reporter=minimal ${file}`,
 				),
 			).toBeTruthy();
 			expect(
@@ -1078,6 +1082,107 @@ test(
 		);
 	},
 );
+
+test.each([
+	["build"],
+	["test"],
+	["test-unit"],
+	["test-integration"],
+	["test-mutation"],
+	["test-e2e"],
+	["test-focused", "PACKAGE=web"],
+	["lint"],
+	["lint-fix"],
+	["format"],
+	["check-types"],
+	["check"],
+	["coverage"],
+	["coverage-tasks"],
+])(
+	"%s shows only failed task logs unless COMPACT_OUTPUT=0",
+	serviceCompositionTests,
+	(target, ...selectors) => {
+		const turboRuns = (...args: string[]) =>
+			output(target, ...selectors, ...args)
+				.split("\n")
+				.filter((line) => line.includes("/.bin/turbo"));
+		expect(turboRuns()).not.toHaveLength(0);
+		for (const line of turboRuns()) {
+			expect(line).toMatch(/ --output-logs=errors-only(\s|$)/);
+		}
+		for (const line of turboRuns("COMPACT_OUTPUT=0")) {
+			expect(line).toMatch(/ --output-logs=full(\s|$)/);
+		}
+	},
+);
+
+test(
+	"focused tests report only failures unless COMPACT_OUTPUT=0 or ARGS selects a reporter",
+	serviceCompositionTests,
+	() => {
+		const vitest = (...args: string[]) =>
+			output("test-focused", "PACKAGE=web", ...args)
+				.split("\n")
+				.find((line) => line.includes("vitest run"));
+		expect(vitest()).toMatch(/ --reporter=minimal(\s|$)/);
+		expect(vitest("COMPACT_OUTPUT=0")).not.toMatch(/--reporter/);
+		const selected = vitest("ARGS=--reporter=verbose");
+		expect(selected).toMatch(/ --reporter=verbose$/);
+		expect(selected).not.toMatch(/--reporter=minimal/);
+	},
+);
+
+test(
+	"CI task logs follow COMPACT_OUTPUT unless CI_OUTPUT_LOGS is explicit",
+	serviceCompositionTests,
+	() => {
+		const ciLogs = (...args: string[]) =>
+			[...output("ci", ...args).matchAll(/--output-logs="([^"]*)"/g)].map(
+				([, mode]) => mode,
+			);
+		expect(ciLogs()).toEqual(["errors-only", "errors-only"]);
+		expect(ciLogs("COMPACT_OUTPUT=0")).toEqual(["full", "full"]);
+		expect(ciLogs("CI_OUTPUT_LOGS=new-only")).toEqual(["new-only", "new-only"]);
+		expect(ciLogs("COMPACT_OUTPUT=0", "CI_OUTPUT_LOGS=errors-only")).toEqual([
+			"errors-only",
+			"errors-only",
+		]);
+	},
+);
+
+test(
+	"recipes keep mise quiet and hide Turbo update notices in compact mode",
+	serviceCompositionTests,
+	() => {
+		const recipeEnvironment = (...args: string[]) => {
+			const result = spawnSync(
+				"make",
+				[
+					"--no-print-directory",
+					"--eval",
+					'print-output-env: ; @printf \'%s,%s\' "$$MISE_QUIET" "$$TURBO_NO_UPDATE_NOTIFIER"',
+					"print-output-env",
+					...args,
+				],
+				{ encoding: "utf8", env },
+			);
+			expect(result.status, result.stderr).toBe(0);
+			return result.stdout;
+		};
+		expect(recipeEnvironment()).toBe("1,1");
+		expect(recipeEnvironment("COMPACT_OUTPUT=0")).toBe("1,");
+	},
+);
+
+test("help explains how to restore full logs", serviceCompositionTests, () => {
+	const help = spawnSync("make", ["--no-print-directory", "help"], {
+		encoding: "utf8",
+		env,
+	});
+	expect(help.status, help.stderr).toBe(0);
+	expect(help.stdout).toMatch(/COMPACT_OUTPUT=0/);
+	expect(help.stdout).not.toMatch(/CI_OUTPUT_LOGS/);
+});
 
 test(
 	"default goal is help, even with worktree configuration",

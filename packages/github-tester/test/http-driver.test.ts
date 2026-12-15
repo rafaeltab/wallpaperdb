@@ -1,10 +1,18 @@
 import { createGitHub } from '@wallpaperdb/github-sdk';
 import { expect, it } from 'vitest';
-import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
+import {
+  type GitHubTester,
+  type HttpDriverOptions,
+  httpDriver,
+  startGitHubTester,
+} from '../src/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-async function withHttpTester(run: (tester: GitHubTester, baseUrl: string) => Promise<void>) {
-  const tester = await startGitHubTester({ driver: httpDriver() });
+async function withHttpTester(
+  run: (tester: GitHubTester, baseUrl: string) => Promise<void>,
+  options: HttpDriverOptions = {}
+) {
+  const tester = await startGitHubTester({ driver: httpDriver(options) });
   try {
     if (!tester.http) throw new Error('The HTTP driver has no endpoint');
     await run(tester, tester.http.baseUrl);
@@ -533,5 +541,70 @@ it(
         },
       });
     });
+  }
+);
+
+it(
+  'answers with what the model holds once the scenario has prepared the request',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const prepared: string[] = [];
+    let prepare = () => {};
+    await withHttpTester(
+      async (tester) => {
+        prepare = () => tester.updateRepository({ description: 'Prepared' });
+
+        const repository = await tester.github.readRepository();
+
+        expect(repository).toMatchObject({ ok: true, value: { description: 'Prepared' } });
+        expect(prepared).toEqual(['/graphql']);
+      },
+      {
+        beforeAnswer: async ({ path }) => {
+          prepared.push(path);
+          prepare();
+        },
+      }
+    );
+  }
+);
+
+it(
+  'does not answer or charge a request its caller stopped waiting for',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const stopped = new AbortController();
+    await withHttpTester(
+      async (tester) => {
+        const repository = await tester.github.readRepository({ signal: stopped.signal });
+
+        expect(repository).toMatchObject({ ok: false, failure: { kind: 'cancelled' } });
+        expect(tester.requests()).toEqual([]);
+      },
+      {
+        beforeAnswer: async (_request, gone) => {
+          stopped.abort();
+          await new Promise<void>((resolve) => gone.addEventListener('abort', () => resolve()));
+        },
+      }
+    );
+  }
+);
+
+it(
+  'leaves a request unanswered and fails the test when preparing it fails',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const run = withHttpTester(
+      async (tester) => {
+        expect(await tester.github.readRepository()).toMatchObject({
+          ok: false,
+          failure: { kind: 'unavailable' },
+        });
+      },
+      { beforeAnswer: () => Promise.reject(new Error('Nothing prepared')) }
+    );
+
+    await expect(run).rejects.toMatchObject({ errors: [{ message: 'Nothing prepared' }] });
   }
 );

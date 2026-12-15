@@ -239,7 +239,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       createPullRequest: pullRequests.create,
       updatePullRequest: pullRequests.update,
       closePullRequest: pullRequests.close,
-      mergePullRequest: (number, { by } = {}) => pullRequests.merge(number, by),
+      mergePullRequest: (number, merge = {}) => pullRequests.merge(number, merge),
       addReview: (number, review = {}) => pullRequests.addReview(number, review),
       requestReview: pullRequests.requestReview,
       createStack: stacks.create,

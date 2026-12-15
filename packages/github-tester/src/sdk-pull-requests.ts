@@ -1,20 +1,34 @@
-import type { GitHub, GraphqlErrorDetail, PullRequest } from '@wallpaperdb/github-sdk';
+import type {
+  GitHub,
+  GraphqlErrorDetail,
+  PullRequest,
+  PullRequestMerge,
+  PullRequestSelection,
+  SelectedPullRequest,
+} from '@wallpaperdb/github-sdk';
 import { named } from './commit-reads.js';
 import type { GitHubSimulation } from './contract.js';
 import {
   incompleteReads,
+  incompleteSelection,
   matchingPullRequests,
   missingPullRequestMessage,
   pageBounds,
   pullRequestNumber,
   queryCost,
+  selectionCost,
 } from './reads.js';
 import { restPullRequest } from './rest-pull-requests.js';
+import { pickFields, selectedPullRequest } from './selected-pull-requests.js';
 import { type Answer, answerPages, type Reading, written } from './sdk-answers.js';
 
 type PullRequestOperations = Pick<
   GitHub,
-  'readPullRequest' | 'listPullRequests' | 'changePullRequestBase'
+  | 'readPullRequest'
+  | 'listPullRequests'
+  | 'selectPullRequests'
+  | 'readPullRequestMerge'
+  | 'changePullRequestBase'
 >;
 
 /** GitHub's error for a pull request the repository does not have, as the SDK's document asks. */
@@ -25,6 +39,29 @@ function missingPullRequest(number: number): GraphqlErrorDetail {
     path: ['repository', 'pullRequest'],
     locations: [{ line: 3, column: 5 }],
     extensions: null,
+  };
+}
+
+function pullRequestMerge(
+  simulation: GitHubSimulation,
+  pullRequest: PullRequest
+): PullRequestMerge {
+  const { base, head, html_url, merge_commit_sha, merged, merged_at, number } = restPullRequest(
+    simulation,
+    pullRequest
+  );
+  const { defaultBranchRef, nameWithOwner } = simulation.repository();
+  return {
+    base: {
+      ref: base.ref,
+      repo: { default_branch: defaultBranchRef?.name ?? base.ref, full_name: nameWithOwner },
+    },
+    head: { sha: head.sha },
+    html_url,
+    merge_commit_sha,
+    merged,
+    merged_at,
+    number,
   };
 }
 
@@ -78,6 +115,49 @@ export function pullRequestOperations(
         ...listed,
         value: { pullRequests: listed.value.entries, totalCount: listed.value.total },
       };
+    },
+
+    async selectPullRequests<Field extends keyof SelectedPullRequest>({
+      fields,
+      states,
+      head,
+      base,
+      limit,
+      pageSize,
+      ...options
+    }: PullRequestSelection<Field>) {
+      if (fields.length === 0) {
+        throw new RangeError('Selecting pull requests needs at least one field.');
+      }
+      const listed = await answerPages(
+        answer,
+        'selectPullRequests',
+        options,
+        pageBounds(pageSize, limit),
+        (start, size) => {
+          const matching = matchingPullRequests(simulation.pullRequests(), { states, head, base });
+          const served = [...matching].reverse().slice(start, start + size);
+          const failure = incompleteSelection(served, fields, 'repository.pullRequests.nodes');
+          const entries = served.map((found) => pickFields(selectedPullRequest(found), fields));
+          return failure ? { failure } : { value: { entries, total: matching.length } };
+        },
+        (size) => selectionCost({ pullRequests: { count: size, fields }, lists: 1 })
+      );
+      if (!listed.ok) return listed;
+      return {
+        ...listed,
+        value: { pullRequests: listed.value.entries, totalCount: listed.value.total },
+      };
+    },
+
+    async readPullRequestMerge(number, options = {}) {
+      const wanted = pullRequestNumber(number);
+      return answer('readPullRequestMerge', options, (): Reading<PullRequestMerge> => {
+        const pullRequest = simulation.pullRequest(wanted);
+        return pullRequest
+          ? { value: pullRequestMerge(simulation, pullRequest) }
+          : { failure: { kind: 'not-found', status: 404, message: 'Not Found' } };
+      });
     },
   };
 }

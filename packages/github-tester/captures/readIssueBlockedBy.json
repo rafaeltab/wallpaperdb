@@ -23,10 +23,10 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4953",
-          "x-ratelimit-reset": "1797309740",
+          "x-ratelimit-remaining": "4892",
+          "x-ratelimit-reset": "1797327833",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "47"
+          "x-ratelimit-used": "108"
         },
         "body": [
           {
@@ -244,10 +244,10 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4952",
-          "x-ratelimit-reset": "1797309740",
+          "x-ratelimit-remaining": "4891",
+          "x-ratelimit-reset": "1797327833",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "48"
+          "x-ratelimit-used": "109"
         },
         "body": [
           {

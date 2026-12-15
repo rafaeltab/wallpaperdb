@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { branchTip, defaultBranch, defaultBranchSelection } from './branches.js';
 import type {
+  BranchLookup,
   FieldSelection,
   GitHub,
   GitHubConfig,
@@ -9,8 +11,10 @@ import type {
   IssueLookup,
   IssueReadOptions,
   ItemRead,
+  ItemSelection,
   PullRequestLookup,
 } from './contract.js';
+import { fieldsOf } from './field-selection.js';
 import {
   type Issue,
   issueFragments,
@@ -18,6 +22,7 @@ import {
   projectFieldDeclarations,
   projectFieldVariables,
 } from './issue.js';
+import { named } from './names.js';
 import { issueNumber, pullRequestNumber } from './numbers.js';
 import { pullRequestFragments, pullRequestSchema } from './pull-request.js';
 import { fragmentDefinitions } from './related-objects.js';
@@ -38,26 +43,49 @@ interface Wanted {
   readonly pullRequests: readonly number[];
 }
 
+interface WantedBranches {
+  readonly branches: readonly string[];
+  readonly defaultBranch: boolean;
+}
+
+const noBranches: WantedBranches = { branches: [], defaultBranch: false };
+
 const issueAlias = (index: number) => `issue${index}`;
 const pullRequestAlias = (index: number) => `pullRequest${index}`;
+
+const branchAlias = (index: number) => `branch${index}`;
 
 const selection = (alias: string, field: string, fragment: string) => `
     ${alias}: ${field}(number: $${alias}) {
       ...${fragment}
     }`;
 
+const branchSelection = (alias: string) => `
+    ${alias}: ref(qualifiedName: $${alias}) {
+      target {
+        oid
+      }
+    }`;
+
 function batchDocument(
   name: string,
   wanted: Wanted,
   projectFields: readonly string[],
-  definitions: readonly (readonly string[])[]
+  definitions: readonly (readonly string[])[],
+  { branches, defaultBranch: readsDefaultBranch }: WantedBranches = noBranches
 ): string {
   const issues = wanted.issues.map((_, index) => issueAlias(index));
   const pullRequests = wanted.pullRequests.map((_, index) => pullRequestAlias(index));
-  const declarations = [...issues, ...pullRequests].map((alias) => `, $${alias}: Int!`).join('');
+  const named = branches.map((_, index) => branchAlias(index));
+  const declarations = [
+    ...[...issues, ...pullRequests].map((alias) => `, $${alias}: Int!`),
+    ...named.map((alias) => `, $${alias}: String!`),
+  ].join('');
   const selections = [
     ...issues.map((alias) => selection(alias, 'issue', 'IssueFields')),
     ...pullRequests.map((alias) => selection(alias, 'pullRequest', 'PullRequestFields')),
+    ...named.map(branchSelection),
+    ...(readsDefaultBranch ? [`\n    ${defaultBranchSelection}`] : []),
   ].join('');
   return `query ${name}($owner: String!, $name: String!${declarations}${projectFieldDeclarations(projectFields)}) {
   repository(owner: $owner, name: $name) {${selections}
@@ -102,16 +130,6 @@ function lookupsSchema(wanted: Wanted, projectFields: readonly string[]) {
   );
 }
 
-/** Decodes only these fields of an object. A list of names does not tell the compiler which. */
-function fieldsOf<Whole, Field extends keyof Whole & string>(
-  shape: { readonly [Name in keyof Whole]: z.ZodTypeAny },
-  fields: readonly Field[]
-) {
-  const picked = Object.fromEntries(fields.map((field) => [field, shape[field]]));
-  // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the picked field names
-  return z.object(picked) as unknown as Decoder<Pick<Whole, Field>>;
-}
-
 function itemRead<Item>(number: number, subject: string, answered: unknown, item: Decoder<Item>) {
   if (answered === null) {
     const message = `The repository has no ${subject} ${number}.`;
@@ -146,6 +164,25 @@ function reportsMissingItem({ type, path }: GraphqlErrorDetail): boolean {
     /^(issue|pullRequest)\d+$/.test(String(path[1]))
   );
 }
+
+function branchReads({ branches, defaultBranch: readsDefaultBranch }: WantedBranches) {
+  const tips = Object.fromEntries(branches.map((_, index) => [branchAlias(index), branchTip]));
+  return z
+    .object({
+      repository: z
+        .object(tips)
+        .and(z.object({ defaultBranchRef: readsDefaultBranch ? defaultBranch : z.undefined() })),
+    })
+    .transform(({ repository }) => ({
+      branches: branches.map(
+        (name, index): BranchLookup => ({ name, oid: repository[branchAlias(index)] ?? null })
+      ),
+      defaultBranch: repository.defaultBranchRef ?? null,
+    }));
+}
+
+const branchVariables = (branches: readonly string[]) =>
+  Object.fromEntries(branches.map((name, index) => [branchAlias(index), `refs/heads/${name}`]));
 
 function variables(wanted: Wanted): Record<string, number> {
   return Object.fromEntries([
@@ -222,10 +259,7 @@ export function batchedReads(requests: Requests, config: GitHubConfig): BatchedR
       IssueField extends keyof Issue = never,
       PullRequestField extends keyof SelectedPullRequest = never,
     >(
-      selection: {
-        readonly issues?: FieldSelection<IssueField>;
-        readonly pullRequests?: FieldSelection<PullRequestField>;
-      },
+      selection: ItemSelection<IssueField, PullRequestField>,
       { projectFields = [], ...options }: IssueReadOptions = {}
     ) {
       const issues = chosen(selection.issues, 'issues');
@@ -238,10 +272,14 @@ export function batchedReads(requests: Requests, config: GitHubConfig): BatchedR
         issues: issues.numbers.map(issueNumber),
         pullRequests: pullRequests.numbers.map(pullRequestNumber),
       };
+      const wantedBranches = {
+        branches: (selection.branches ?? []).map((name) => named(name, 'A branch name')),
+        defaultBranch: selection.defaultBranch ?? false,
+      };
       const readsProjects =
         wanted.issues.length > 0 && issues.fields.some((field) => field === 'projectItems');
-      const named = readsProjects ? projectFields : [];
-      const issue = fieldsOf<Issue, IssueField>(issueSchema(named).shape, issues.fields);
+      const chosenFields = readsProjects ? projectFields : [];
+      const issue = fieldsOf<Issue, IssueField>(issueSchema(chosenFields).shape, issues.fields);
       const pullRequest = fieldsOf<SelectedPullRequest, PullRequestField>(
         selectedPullRequestSchema.shape,
         pullRequests.fields
@@ -255,12 +293,23 @@ export function batchedReads(requests: Requests, config: GitHubConfig): BatchedR
         )
       );
       return requests.graphql(
-        batchDocument('SelectIssuesAndPullRequests', wanted, named, [
-          wanted.issues.length > 0 ? issueFragments(named, issues.fields) : [],
-          wanted.pullRequests.length > 0 ? selectedPullRequestFragments(pullRequests.fields) : [],
-        ]),
-        { ...repository, ...variables(wanted), ...projectFieldVariables(named) },
-        schema,
+        batchDocument(
+          'SelectIssuesAndPullRequests',
+          wanted,
+          chosenFields,
+          [
+            wanted.issues.length > 0 ? issueFragments(chosenFields, issues.fields) : [],
+            wanted.pullRequests.length > 0 ? selectedPullRequestFragments(pullRequests.fields) : [],
+          ],
+          wantedBranches
+        ),
+        {
+          ...repository,
+          ...variables(wanted),
+          ...branchVariables(wantedBranches.branches),
+          ...projectFieldVariables(chosenFields),
+        },
+        z.intersection(schema, branchReads(wantedBranches)),
         options,
         reportsMissingItem
       );

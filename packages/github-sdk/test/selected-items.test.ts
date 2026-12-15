@@ -268,7 +268,108 @@ it(
   }
 );
 
+it(
+  'reads the named branches and the default branch in the request that reads the items',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () =>
+        answer({
+          pullRequest0: { number: 7 },
+          branch0: { target: { oid } },
+          branch1: null,
+          branch2: { target: null },
+          defaultBranchRef: { name: 'main', target: { oid } },
+        }),
+      async ({ github, requests }) => {
+        const result = await github.selectIssuesAndPullRequests({
+          pullRequests: { numbers: [7], fields: ['number'] },
+          branches: ['release', 'gone', 'empty'],
+          defaultBranch: true,
+        });
+
+        const { query, variables } = JSON.parse(requests[0].body);
+        expect(requests).toHaveLength(1);
+        expect(query).toContain('branch1: ref(qualifiedName: $branch1) {');
+        expect(variables).toMatchObject({
+          branch0: 'refs/heads/release',
+          branch1: 'refs/heads/gone',
+          branch2: 'refs/heads/empty',
+        });
+        expect(result).toMatchObject({
+          ok: true,
+          value: {
+            branches: [
+              { name: 'release', oid },
+              { name: 'gone', oid: null },
+              { name: 'empty', oid: null },
+            ],
+            defaultBranch: { name: 'main', oid },
+          },
+        });
+      }
+    );
+  }
+);
+
+it(
+  'reports the latest base-ref events of a chosen pull request and whether it has earlier ones',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const events = [
+      { __typename: 'BaseRefChangedEvent' },
+      null,
+      { __typename: 'BaseRefDeletedEvent', baseRefName: null },
+      {
+        __typename: 'BaseRefForcePushedEvent',
+        beforeCommit: { oid },
+        ref: { name: 'main', prefix: 'refs/heads/' },
+      },
+      { __typename: 'BaseRefForcePushedEvent', beforeCommit: null, ref: null },
+    ];
+    await withGitHubStub(
+      () =>
+        answer({
+          pullRequest0: {
+            latestBaseRefEvents: { nodes: events, pageInfo: { hasPreviousPage: true } },
+          },
+        }),
+      async ({ github, requests }) => {
+        const result = await github.selectIssuesAndPullRequests({
+          pullRequests: { numbers: [7], fields: ['latestBaseRefEvents'] },
+        });
+
+        expect(JSON.parse(requests[0].body).query).toContain('last: 100');
+        expect(result).toMatchObject({
+          ok: true,
+          value: {
+            pullRequests: [
+              { ok: true, item: { latestBaseRefEvents: { events, hasEarlier: true } } },
+            ],
+            branches: [],
+            defaultBranch: null,
+          },
+        });
+      }
+    );
+  }
+);
+
 it.each<[string, (github: GitHub) => Promise<unknown>, string]>([
+  [
+    'an empty branch name',
+    (github) =>
+      github.selectIssuesAndPullRequests({
+        issues: { numbers: [1], fields: ['number'] },
+        branches: [''],
+      }),
+    'A branch name is not empty.',
+  ],
+  [
+    'no field of the pull requests it lists',
+    (github) => github.selectPullRequests({ fields: [] }),
+    'Selecting pull requests needs at least one field.',
+  ],
   [
     'no number',
     (github) => github.selectIssuesAndPullRequests({ issues: { numbers: [], fields: ['number'] } }),

@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import type { Decoder } from './requests.js';
+
 const nameOf = (fragment: string) => /^fragment (\w+)/.exec(fragment)?.[1];
 
 function spreads(fragment: string, other: string): boolean {
@@ -21,4 +24,13 @@ export function selectFields(
     for (const other of shared) if (spreads(fragment, other)) needed.add(other);
   }
   return [...shared.filter((fragment) => needed.has(fragment)), selecting];
+}
+
+/** Decodes only these fields of an object. A list of names does not tell the compiler which. */
+export function fieldsOf<Whole, Field extends keyof Whole & string>(
+  shape: { readonly [Name in keyof Whole]: z.ZodTypeAny },
+  fields: readonly Field[]
+) {
+  const picked = Object.fromEntries(fields.map((field) => [field, shape[field]]));
+  return z.object(picked) as unknown as Decoder<Pick<Whole, Field>>;
 }

@@ -133,6 +133,7 @@ function reportsRateLimit({ type, message }: { type?: string; message: string })
 const cursorPagedLists: ReadonlySet<OperationName> = new Set([
   'listIssues',
   'listPullRequests',
+  'selectPullRequests',
   'listProjectItems',
   'readProjectIndex',
 ]);

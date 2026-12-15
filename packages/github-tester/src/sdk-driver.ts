@@ -115,6 +115,7 @@ function answered<Value>(
 const listPaths: Partial<Record<OperationName, string>> = {
   listIssues: 'repository.issues',
   listPullRequests: 'repository.pullRequests',
+  selectPullRequests: 'repository.pullRequests',
   listProjectItems: 'repositoryOwner.projectV2.items',
   readProjectIndex: 'repositoryOwner.projectV2.items',
 };

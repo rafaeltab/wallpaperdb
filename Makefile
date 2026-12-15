@@ -38,8 +38,8 @@ COMPACT = $(if $(filter 0,$(COMPACT_OUTPUT)),,1)
 OUTPUT_LOGS = $(if $(COMPACT),errors-only,full)
 CI_OUTPUT_LOGS ?= $(OUTPUT_LOGS)
 TURBO_OUTPUT = --output-logs=$(OUTPUT_LOGS)
-# Vitest's agent mode selects its minimal reporter and keeps configured reporters such as the tag policy.
-VITEST_OUTPUT = $(if $(COMPACT),AI_AGENT="$${AI_AGENT:-make}")
+# Vitest agent mode keeps configured reporters such as the tag policy; it prints minimal, uncoloured output.
+VITEST_COMPACT_ENV = $(if $(COMPACT),AI_AGENT="$${AI_AGENT:-make}")
 ifneq ($(COMPACT),)
 export TURBO_NO_UPDATE_NOTIFIER := 1
 endif
@@ -113,7 +113,7 @@ test: ## Run workspace test scripts (optional PACKAGE)
 test-focused: ## Build the workspace and run selected tests serially (requires PACKAGE; optional ARGS)
 	$(if $(PACKAGE),,$(error test-focused requires PACKAGE, e.g. make test-focused PACKAGE=web))
 	@$(TURBO) run $(if $(filter coverage-tools,$(PACKAGE)),build:tools,build) --filter="$(TURBO_PACKAGE)..." --concurrency=1 $(TURBO_OUTPUT)
-	@$(VITEST_OUTPUT) pnpm $(PNPM_PACKAGE) exec vitest run --maxWorkers=1 --no-file-parallelism $(ARGS)
+	@$(VITEST_COMPACT_ENV) pnpm $(PNPM_PACKAGE) exec vitest run --maxWorkers=1 --no-file-parallelism $(ARGS)
 
 test-unit: ## Run unit tests (no containers; optional PACKAGE)
 	@$(TURBO) run test:unit $(TURBO_FLAGS) $(TURBO_OUTPUT)

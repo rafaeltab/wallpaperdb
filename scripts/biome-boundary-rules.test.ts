@@ -4,13 +4,14 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { serviceCompositionTests } from "./test-tags.ts";
@@ -113,6 +114,7 @@ const workspaceConfigs = [
 	"apps/factory/biome.json",
 	"apps/gateway/biome.json",
 	"apps/ingestor/biome.json",
+	"apps/variant-generator/biome.json",
 	"apps/web/biome.json",
 	"apps/web-e2e/biome.json",
 	"packages/auth/biome.json",
@@ -132,6 +134,9 @@ const workspaceConfigs = [
 	"packages/openapi/biome.json",
 	"packages/react-muuri/biome.json",
 	"packages/telemetry/biome.json",
+	"packages/test-utils/biome.json",
+	"packages/testcontainers/biome.json",
+	"packages/url-ipv4-resolver/biome.json",
 ];
 
 function createFixtureWorkspace() {
@@ -1533,6 +1538,59 @@ describe(
 	},
 );
 
+describe("Biome test-file coverage", serviceCompositionTests, () => {
+	// Broader than any single rule's test classification on purpose: every
+	// file a test-hygiene rule checks, including test-fixture package sources.
+	const testFilePattern =
+		/(?:^|\/)(?:test|tests|specs|__tests__)\/.*\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$|^packages\/[^/]*test-fixtures\/src\/.*\.[cm]?[jt]sx?$/;
+
+	test("excludes no tracked test file through a biome.json negation except the documented vendored and fixture files", () => {
+		const tracked = execFileSync("git", ["ls-files"], {
+			cwd: repository,
+			encoding: "utf8",
+		})
+			.split("\n")
+			.filter(Boolean);
+		const testFiles = tracked.filter((file) => testFilePattern.test(file));
+		const excluded = new Set<string>();
+		for (const config of tracked.filter(
+			(file) => file === "biome.json" || file.endsWith("/biome.json"),
+		)) {
+			const directory = dirname(config);
+			const prefix = directory === "." ? "" : `${directory}/`;
+			const parsed: { files?: { includes?: string[] } } = JSON.parse(
+				readFileSync(join(repository, config), "utf8"),
+			);
+			const negations = (parsed.files?.includes ?? [])
+				.filter((pattern) => pattern.startsWith("!"))
+				.map((pattern) => pattern.replace(/^!+/, ""));
+			for (const file of testFiles) {
+				if (!file.startsWith(prefix)) continue;
+				const relative = file.slice(prefix.length);
+				if (
+					negations.some(
+						(pattern) =>
+							matchesGlob(relative, pattern) ||
+							matchesGlob(relative, `${pattern}/**`),
+					)
+				) {
+					excluded.add(file);
+				}
+			}
+		}
+
+		expect([...excluded].sort()).toStrictEqual([
+			"packages/istanbul-lib-coverage/test/coverage-map.test.ts",
+			"packages/istanbul-lib-coverage/test/file.test.ts",
+			"packages/istanbul-lib-coverage/test/foreign-instance.test.ts",
+			"packages/istanbul-lib-coverage/test/index.test.ts",
+			"packages/istanbul-lib-coverage/test/percent.test.ts",
+			"test/fixtures/crap/callbacks.test.ts",
+			"test/fixtures/crap/callbacks.ts",
+		]);
+	});
+});
+
 describe(
 	"test setTimeout sleep boundary rule (noTestSetTimeout)",
 	serviceCompositionTests,
@@ -1624,6 +1682,25 @@ describe(
 				rawSleep,
 				{ line: 1, column: 64 },
 			],
+			...(
+				[
+					["apps/web", "test"],
+					["apps/variant-generator", "test"],
+					["packages/crap-typescript-core", "test"],
+					["packages/test-utils", "tests"],
+					["packages/testcontainers", "test"],
+					["packages/url-ipv4-resolver", "test"],
+				] as const
+			).map(
+				([workspaceDir, testDirectory]) =>
+					[
+						`raw sleep in ${workspaceDir} ${testDirectory} directory despite files.includes without tests`,
+						workspaceDir,
+						`${testDirectory}/example.test.ts`,
+						rawSleep,
+						{ line: 1, column: 64 },
+					] as const,
+			),
 		] as const)(
 			"rejects %s with actionable diagnostic and location",
 			(_, workspaceDir, relativePath, source, start) => {

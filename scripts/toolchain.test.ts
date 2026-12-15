@@ -424,6 +424,8 @@ console.log('toolchain boundary passed for ' + process.argv[2]);
 					"test-integration",
 					`TURBO=${resolve("node_modules/.bin/turbo")}`,
 					"TURBO_FLAGS=--filter=@wallpaperdb/asset --filter=@wallpaperdb/control --env-mode=strict",
+					// The assertions read successful task logs.
+					"COMPACT_OUTPUT=0",
 				],
 				{
 					cwd: checkout,

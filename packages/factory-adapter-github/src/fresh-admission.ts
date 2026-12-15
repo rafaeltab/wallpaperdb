@@ -108,7 +108,9 @@ export async function readFreshAdmission(
         const observed = identified(pull.parse(values.get(key)), number, pullUrl, 'pull request');
         const commit = observed.commits.nodes[0]?.commit;
         if (commit && commit.oid !== observed.headRefOid)
-          throw new Error('Admission check results are for another commit');
+          throw new GitHubAdapterError({
+            message: 'Admission check results are for another commit',
+          });
         return {
           number,
           state: observed.state,

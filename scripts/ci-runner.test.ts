@@ -44,6 +44,7 @@ test "$stage" != "$CI_TEST_FAILURE"
 			MAKEFLAGS: "",
 			MFLAGS: "",
 			CI_OUTPUT_LOGS: undefined,
+			COMPACT_OUTPUT: undefined,
 			CI_TEST_LOG: log,
 			DOCKER_VALIDATION_LOCK_FILE: join(directory, "host.lock"),
 			DOCKER_VALIDATION_TIMEOUT: "5",

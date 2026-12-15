@@ -36,7 +36,6 @@ for (const selector of [
 	"COMPACT_OUTPUT",
 	"CI_OUTPUT_LOGS",
 	"TURBO_NO_UPDATE_NOTIFIER",
-	"MISE_QUIET",
 ]) {
 	delete env[selector];
 }
@@ -963,7 +962,7 @@ test(
 			).toBeTruthy();
 			expect(
 				focused.includes(
-					`pnpm --filter @wallpaperdb/${workspace} --fail-if-no-match exec vitest run --maxWorkers=1 --no-file-parallelism --reporter=minimal ${file}`,
+					`pnpm --filter @wallpaperdb/${workspace} --fail-if-no-match exec vitest run --maxWorkers=1 --no-file-parallelism ${file}`,
 				),
 			).toBeTruthy();
 			expect(
@@ -1106,29 +1105,31 @@ test.each([
 			output(target, ...selectors, ...args)
 				.split("\n")
 				.filter((line) => line.includes("/.bin/turbo"));
-		expect(turboRuns()).not.toHaveLength(0);
-		for (const line of turboRuns()) {
-			expect(line).toMatch(/ --output-logs=errors-only(\s|$)/);
-		}
-		for (const line of turboRuns("COMPACT_OUTPUT=0")) {
-			expect(line).toMatch(/ --output-logs=full(\s|$)/);
+		const outputLogs = (...args: string[]) => {
+			const runs = turboRuns(...args);
+			expect(runs).not.toHaveLength(0);
+			return runs.map((line) =>
+				[...line.matchAll(/ --output-logs=(\S+)/g)].map(([, mode]) => mode),
+			);
+		};
+		for (const modes of outputLogs()) expect(modes).toEqual(["errors-only"]);
+		for (const modes of outputLogs("COMPACT_OUTPUT=0")) {
+			expect(modes).toEqual(["full"]);
 		}
 	},
 );
 
 test(
-	"focused tests report only failures unless COMPACT_OUTPUT=0 or ARGS selects a reporter",
+	"focused tests use Vitest's terse agent reporting unless COMPACT_OUTPUT=0",
 	serviceCompositionTests,
 	() => {
 		const vitest = (...args: string[]) =>
 			output("test-focused", "PACKAGE=web", ...args)
 				.split("\n")
 				.find((line) => line.includes("vitest run"));
-		expect(vitest()).toMatch(/ --reporter=minimal(\s|$)/);
-		expect(vitest("COMPACT_OUTPUT=0")).not.toMatch(/--reporter/);
-		const selected = vitest("ARGS=--reporter=verbose");
-		expect(selected).toMatch(/ --reporter=verbose$/);
-		expect(selected).not.toMatch(/--reporter=minimal/);
+		expect(vitest()).toMatch(/^AI_AGENT="\$\{AI_AGENT:-make\}" pnpm /);
+		expect(vitest()).not.toMatch(/--reporter/);
+		expect(vitest("COMPACT_OUTPUT=0")).toMatch(/^pnpm /);
 	},
 );
 
@@ -1151,17 +1152,17 @@ test(
 );
 
 test(
-	"recipes keep mise quiet and hide Turbo update notices in compact mode",
+	"Turbo update notices are hidden unless COMPACT_OUTPUT=0",
 	serviceCompositionTests,
 	() => {
-		const recipeEnvironment = (...args: string[]) => {
+		const notifier = (...args: string[]) => {
 			const result = spawnSync(
 				"make",
 				[
 					"--no-print-directory",
 					"--eval",
-					'print-output-env: ; @printf \'%s,%s\' "$$MISE_QUIET" "$$TURBO_NO_UPDATE_NOTIFIER"',
-					"print-output-env",
+					"print-notifier: ; @printf '%s' \"$$TURBO_NO_UPDATE_NOTIFIER\"",
+					"print-notifier",
 					...args,
 				],
 				{ encoding: "utf8", env },
@@ -1169,8 +1170,8 @@ test(
 			expect(result.status, result.stderr).toBe(0);
 			return result.stdout;
 		};
-		expect(recipeEnvironment()).toBe("1,1");
-		expect(recipeEnvironment("COMPACT_OUTPUT=0")).toBe("1,");
+		expect(notifier()).toBe("1");
+		expect(notifier("COMPACT_OUTPUT=0")).toBe("");
 	},
 );
 

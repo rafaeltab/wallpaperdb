@@ -44,6 +44,7 @@ export interface PullRequestSurroundings {
 
 type Related =
   | 'baseRefName'
+  | 'baseRefOid'
   | 'closingIssues'
   | 'headRefOid'
   | 'labels'
@@ -236,6 +237,7 @@ export function createPullRequestState(
   function apply(pullRequest: StoredPullRequest, changes: PullRequestChanges): void {
     const {
       baseRefName,
+      baseRefOid,
       closingIssues,
       headRefOid,
       labels,
@@ -255,6 +257,7 @@ export function createPullRequestState(
       pullRequest.headRefOid = headRefOid;
     }
     if (baseRefName !== undefined) changeBase(pullRequest, baseRefName);
+    if (baseRefOid !== undefined) pullRequest.baseRefOid = baseRefOid;
     if (reviewDecision !== undefined) pullRequest.decided = reviewDecision;
   }
 

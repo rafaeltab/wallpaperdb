@@ -263,6 +263,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       addProjectItem: project.addItem,
       setProjectFieldValue: project.setFieldValue,
       archiveProjectItem: project.archiveItem,
+      restoreProjectItem: project.restoreItem,
       setLabel: shared.setLabel,
       setUser: shared.setUser,
       setTokenScopes(granted) {

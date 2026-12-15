@@ -183,6 +183,28 @@ it(
 );
 
 it(
+  'shows the base commit the DSL names until the base changes',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const earlier = 'b'.repeat(40);
+
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const newBase = tester.pushCommit('new-base');
+      tester.createPullRequest({ headRefName: 'topic', baseRefOid: earlier });
+      const opened = await tester.github.readPullRequest(1);
+      tester.updatePullRequest(1, { baseRefName: 'new-base' });
+      return { newBase, opened, changed: await tester.github.readPullRequest(1) };
+    });
+
+    expect(observed.opened).toMatchObject({
+      ok: true,
+      value: { baseRefOid: earlier, timelineItems: [] },
+    });
+    expect(observed.changed).toMatchObject({ ok: true, value: { baseRefOid: observed.newBase } });
+  }
+);
+
+it(
   'records a force push of the base on every open pull request with that base',
   drivenAdapterIntegrationTests,
   async () => {

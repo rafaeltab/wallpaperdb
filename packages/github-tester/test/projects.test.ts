@@ -108,13 +108,15 @@ it(
       tester.archiveProjectItem(2);
       const { github } = tester;
       const archived = await github.listProjectItems({ archivedStates: ['ARCHIVED'] });
-      return {
+      const observed = {
         byDefault: numbersOf(await github.listProjectItems()),
         archived: archived.ok && archived.value,
         both: numbersOf(
           await github.listProjectItems({ archivedStates: ['ARCHIVED', 'NOT_ARCHIVED'] })
         ),
       };
+      tester.restoreProjectItem(2);
+      return { ...observed, restored: numbersOf(await github.listProjectItems()) };
     });
 
     expect(observed.byDefault).toEqual([1, 3, 4, 5]);
@@ -123,6 +125,7 @@ it(
       totalCount: 1,
     });
     expect(observed.both).toEqual([1, 2, 3, 4, 5]);
+    expect(observed.restored).toEqual([1, 2, 3, 4, 5]);
   }
 );
 

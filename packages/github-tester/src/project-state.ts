@@ -24,6 +24,7 @@ export interface ProjectState {
   addItem(number: number): string;
   setFieldValue(number: number, field: string, option: string | null): void;
   archiveItem(number: number): void;
+  restoreItem(number: number): void;
   items(): readonly ListedProjectItem[];
   itemsOf(issue: IssueContent): IssueProjectItem[];
 }
@@ -390,6 +391,10 @@ export function createProjectState(
     archiveItem: (number) =>
       change(number, (item) => {
         item.archived = true;
+      }),
+    restoreItem: (number) =>
+      change(number, (item) => {
+        item.archived = false;
       }),
     items: () => [...items.values()].map(listed),
     itemsOf(content) {

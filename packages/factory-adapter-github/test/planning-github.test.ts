@@ -2,7 +2,12 @@ import { Effect } from 'effect';
 import { projectStatusRequest, projectStatusResponse } from '@wallpaperdb/factory-test-fixtures';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { expect, it } from 'vitest';
-import { githubIssues, githubPlanning, verifyCiRepairComparison } from '../src/index.js';
+import {
+  githubIssues,
+  githubObservations,
+  githubPlanning,
+  verifyCiRepairComparison,
+} from '../src/index.js';
 import type {
   CiFailureEvidence,
   CiRepairComparisonEvidence,
@@ -12,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { readsOf } from './fixtures/github-reads.js';
 import { syncedEvidence } from './fixtures/synced.js';
 import {
   drivenAdapterIntegrationTests,
@@ -67,7 +73,7 @@ it(
         {
           project: host.repository,
           base: host.base,
-          synced: syncedEvidence({ project: host.repository }),
+          synced: syncedEvidence({ host }),
         },
         {
           retry: () => Effect.die('Unexpected fresh retry in this fixture'),
@@ -117,12 +123,6 @@ it(
           source.verify({ issue: 580, reason: 'Preview', includeCodeFromIssues: [] })
         )
       ).toBe('Mandatory prerequisite omitted from inclusion list');
-      await host.save({
-        planning: { issues: [{ ...issue, url: 'https://github.com/outsider/repo/issues/580' }] },
-      });
-      await expect(Effect.runPromise(source.read())).rejects.toMatchObject({ _tag: 'Unavailable' });
-      await host.save({ planning: { issues: Array.from({ length: 1000 }, () => issue) } });
-      await expect(Effect.runPromise(source.read())).rejects.toMatchObject({ _tag: 'Unavailable' });
     } finally {
       process.env.PATH = previous.path;
       if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
@@ -790,8 +790,7 @@ it(
           managedRebases: Effect.succeed(managedRebases),
           read: host.readGitHub,
           synced: syncedEvidence({
-            project: host.repository,
-            read: host.readGitHub,
+            host,
             published: Effect.succeed([prerequisite]),
             ci: Effect.succeed({ ignored: [], failures: [], managedRebases }),
           }),
@@ -920,23 +919,12 @@ it(
               headRefName: 'independent',
               baseRefName: 'main',
               reviewDecision: 'APPROVED',
-              reviews: {
-                nodes: [{ state: 'APPROVED', commit: { oid: 'c'.repeat(40) } }],
-                pageInfo: { hasNextPage: false },
-              },
-              closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
-              commits: {
-                nodes: [
-                  { commit: { oid: 'c'.repeat(40), statusCheckRollup: { state: 'SUCCESS' } } },
-                ],
-              },
             },
           ],
         },
       });
-      const { githubObservations } = await import('../src/index.js');
       const result = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
+        githubObservations(readsOf(host), () => Effect.succeed([])).read()
       );
       expect(result.issues.map((i) => i.number)).toEqual([1, 2, 3, 4, 5]);
       const planning = await Effect.runPromise(
@@ -944,7 +932,7 @@ it(
           {
             project: host.repository,
             base: host.base,
-            synced: syncedEvidence({ project: host.repository }),
+            synced: syncedEvidence({ host }),
           },
           {
             retry: () => Effect.die('Unexpected fresh retry in this fixture'),

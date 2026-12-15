@@ -1,151 +1,202 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { githubObservations, githubPlanning } from '../src/index.js';
+import type { GitHub, Issue, IssueReference, SelectedPullRequest } from '@wallpaperdb/github-sdk';
+import {
+  type GitHubTester,
+  type NewIssue,
+  type NewPullRequest,
+  sdkDriver,
+} from '@wallpaperdb/github-tester';
 import { Time } from '@wallpaperdb/factory-capabilities/job';
 import {
+  type CollectedObservation,
   LocalSnapshot,
   ObservationSource,
   ObservationStore,
   Observations,
   ObservationsLive,
 } from '@wallpaperdb/factory-capabilities/observe';
-import { command } from '@wallpaperdb/factory-platform';
-import { controlledObservations } from '@wallpaperdb/factory-test-fixtures';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { syncedEvidence } from './fixtures/synced.js';
 import {
+  controlledObservations,
   drivenAdapterIntegrationTests,
-  drivenAdapterUnitTests,
+  protocol,
 } from '@wallpaperdb/factory-test-fixtures';
+import { githubObservations, githubPlanning } from '../src/index.js';
+import {
+  type Host,
+  type Interception,
+  intercepted,
+  missing,
+  readsOf,
+  sdkReadsOf,
+  type Selected,
+  withSimulatedGitHub,
+} from './fixtures/github-reads.js';
+import { syncedEvidence } from './fixtures/synced.js';
 
-const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
-const issue = {
-  number: 1,
-  url: 'https://github.com/rafaeltab/wallpaperdb/issues/1',
-  title: 'Complete requirements',
-  body: 'Full requirements',
-  state: 'OPEN',
-  author: { login: 'rafaeltab' },
-  labels: [{ name: 'ready-for-agent' }],
-  comments: [],
+const now = '2026-11-13T12:00:00Z';
+const head = 'a'.repeat(40);
+const pullRequestUrl = (number: number) =>
+  `https://github.com/rafaeltab/wallpaperdb/pull/${number}`;
+
+function addIssue(github: GitHubTester, issue: NewIssue = {}) {
+  const number = github.createIssue({ title: 'Complete requirements', ...issue });
+  github.addProjectItem(number);
+  return number;
+}
+
+function addPullRequest(github: GitHubTester, pullRequest: Partial<NewPullRequest> = {}) {
+  const number = github.createPullRequest({
+    headRefName: `branch-${pullRequest.number ?? 'of-the-pull-request'}`,
+    ...pullRequest,
+  });
+  github.addProjectItem(number);
+  return number;
+}
+
+async function withGitHub(work: (github: GitHubTester) => Promise<void>) {
+  await withSimulatedGitHub(now, work);
+}
+
+function observe(
+  github: GitHub,
+  {
+    admitted = [],
+    evaluate,
+    ...options
+  }: {
+    admitted?: readonly number[];
+    evaluate?: Parameters<typeof githubObservations>[2];
+    readIssues?: boolean;
+    readPullRequests?: boolean;
+  } = {}
+) {
+  return githubObservations(sdkReadsOf(github), () => Effect.succeed(admitted), evaluate, options);
+}
+
+const factsOf = (github: GitHub, options?: Parameters<typeof observe>[1]) =>
+  Effect.runPromise(observe(github, options).read());
+
+/** Runs one sync and keeps every observation it publishes, whether it succeeds or not. */
+function published(github: GitHub, options?: Parameters<typeof observe>[1]) {
+  const events: CollectedObservation[] = [];
+  const sync = Effect.runPromise(
+    observe(github, options).read((item) =>
+      Effect.sync(() => {
+        events.push(item);
+      })
+    )
+  );
+  return { events, sync };
+}
+
+/** The batched reads one sync sends. */
+function recordingSelections(github: GitHubTester, interception: Interception = {}) {
+  const selections: Selected[] = [];
+  return {
+    selections,
+    github: intercepted(github.github, {
+      ...interception,
+      beforeSelection: (selected) => {
+        selections.push(selected);
+        return interception.beforeSelection?.(selected);
+      },
+    }),
+  };
+}
+
+function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open: () => open() };
+}
+
+const job: Parameters<typeof githubPlanning>[1] = {
+  retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+  readPublication: () => Effect.succeed(undefined),
+  status: () => Effect.succeed({ kind: 'empty' }),
+  start: () => Effect.succeed({ kind: 'rejected' }),
+  resume: () => Effect.succeed({ kind: 'rejected' }),
+  cancel: () => Effect.succeed({ kind: 'rejected' }),
 };
-const pr = (number: number, state: 'OPEN' | 'CLOSED' | 'MERGED') => ({
-  __typename: 'PullRequest',
-  number,
-  url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
-  state,
-  headRefOid: 'a'.repeat(40),
-  baseRefOid: 'b'.repeat(40),
-  headRefName: `branch-${number}`,
-  baseRefName: 'main',
-  reviewDecision: null,
-  reviews: connection([]),
-  closingIssuesReferences: connection([]),
-  commits: { nodes: [] },
-});
-async function withGithub(work: (host: Awaited<ReturnType<typeof protocol>>) => Promise<void>) {
-  const host = await protocol();
-  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = `${host.directory}:${previous.path}`;
-  process.env.FACTORY_FIXTURE = host.configFile;
+
+const plannerInput = (host: Host) =>
+  Effect.runPromise(
+    githubPlanning(
+      { project: host.repository, base: host.base, synced: syncedEvidence({ host }) },
+      job
+    ).read()
+  );
+
+async function withHost(work: (host: Host) => Promise<void>) {
+  const host = await protocol({ github: { driver: sdkDriver(), now: Date.parse(now) } });
   try {
     await work(host);
   } finally {
-    process.env.PATH = previous.path;
-    if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-    else process.env.FACTORY_FIXTURE = previous.fixture;
     await host.cleanup();
   }
 }
+
 it(
-  'retains native merged PRs, open PRs without issues and owner-specific project fields in fresh planner input',
+  'retains native merged PRs, open PRs without issues and project fields in fresh planner input',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      await host.save({
-        planning: {
-          candidates: [1],
-          issues: [issue],
-          openPulls: [pr(43, 'OPEN')],
-          nativePulls: { 1: [pr(42, 'MERGED')] },
-          projectItems: [
-            {
-              project: { title: 'WallpaperDB', number: 7, owner: { login: 'other-owner' } },
-              fieldValueByName: { name: 'Wrong' },
-              priority: { name: 'P0' },
-              size: { name: 'XL' },
-            },
-            {
-              project: { title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
-              fieldValueByName: { name: 'Planned' },
-              priority: { name: 'P2' },
-              size: { name: 'M' },
-            },
-          ],
-        },
-      });
+    withHost(async (host) => {
+      const { github } = host;
+      const issue = addIssue(github, { labels: ['ready-for-agent'] });
+      github.setProjectFieldValue(issue, 'Status', 'Planned');
+      github.setProjectFieldValue(issue, 'Priority', 'P2');
+      github.setProjectFieldValue(issue, 'Size', 'M');
+      const merged = github.createPullRequest({ headRefName: 'merged', closingIssues: [issue] });
+      github.mergePullRequest(merged);
+      github.updateIssue(issue, { state: 'OPEN' });
+      const open = addPullRequest(github);
+
       const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
+        githubObservations(readsOf(host), () => Effect.succeed([])).read()
       );
+
       expect(facts.issues).toMatchObject([
         {
-          projectDetails: undefined,
           projectStatus: 'Planned',
           projectPriority: 'P2',
           projectSize: 'M',
-          pullRequests: [42],
+          pullRequests: [merged],
         },
       ]);
-      expect(facts.pullRequests.find((p) => p.number === 42)).toMatchObject({
+      expect(facts.pullRequests.find(({ number }) => number === merged)).toMatchObject({
         state: 'MERGED',
-        linkedIssues: [1],
-        crossReferencedIssues: [],
+        linkedIssues: [issue],
       });
-      expect(facts.pullRequests.find((p) => p.number === 43)).toMatchObject({
+      expect(facts.pullRequests.find(({ number }) => number === open)).toMatchObject({
         state: 'OPEN',
         linkedIssues: [],
         crossReferencedIssues: [],
       });
-      const job = {
-        retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-        readPublication: () => Effect.succeed(undefined),
-        status: () => Effect.succeed({ kind: 'empty' as const }),
-        start: () => Effect.succeed({ kind: 'rejected' as const }),
-        resume: () => Effect.succeed({ kind: 'rejected' as const }),
-        cancel: () => Effect.succeed({ kind: 'rejected' as const }),
-      };
-      const input = await Effect.runPromise(
-        githubPlanning(
-          {
-            project: host.repository,
-            base: host.base,
-            synced: syncedEvidence({ project: host.repository }),
-          },
-          job
-        ).read()
-      );
-      expect(input.issues[0]?.metadata).toMatchObject({
+      expect((await plannerInput(host)).issues[0]?.metadata).toMatchObject({
         projectPriority: 'P2',
         projectSize: 'M',
-        pullRequests: [{ number: 42, state: 'MERGED' }],
+        pullRequests: [{ number: merged, state: 'MERGED' }],
       });
     })
 );
+
 it(
   'preserves last-known facts on partial metadata and refuses a fresh planner result',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      const planning = { candidates: [1], issues: [issue] };
-      await host.save({ planning });
-      let now = 10;
+    withHost(async (host) => {
+      const issue = addIssue(host.github, { labels: ['ready-for-agent'] });
+      let observedAt = 10;
       const store = controlledObservations();
-      const source = githubObservations(host.repository, () => Effect.succeed([]));
+      const source = githubObservations(readsOf(host), () => Effect.succeed([]));
       const runtime = ManagedRuntime.make(
         ObservationsLive.pipe(
           Layer.provide(
             Layer.mergeAll(
-              Layer.succeed(Time, { now: () => Effect.succeed(now) }),
+              Layer.succeed(Time, { now: () => Effect.succeed(observedAt) }),
               Layer.succeed(ObservationStore, store),
               Layer.succeed(ObservationSource, source),
               Layer.succeed(LocalSnapshot, {
@@ -171,253 +222,155 @@ it(
         expect(await runtime.runPromise(observer.snapshot())).toMatchObject({
           state: 'current',
           observedAt: 10,
-          facts: { issues: [{ number: 1 }] },
+          facts: { issues: [{ number: issue }] },
         });
-        now = 20;
-        await host.save({ planning: { ...planning, incompleteMetadata: true } });
+        observedAt = 20;
+        // GitHub answers no more than 100 labels, so the issue is incomplete.
+        host.github.updateIssue(issue, {
+          labels: Array.from({ length: 101 }, (_, index) => `label-${index}`),
+        });
         await runtime.runPromise(observer.refresh());
         expect(await runtime.runPromise(observer.snapshot())).toMatchObject({
           state: 'error',
           observedAt: 10,
           failedAt: 20,
-          facts: { issues: [{ number: 1 }] },
+          facts: { issues: [{ number: issue }] },
         });
-        const job = {
-          retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-          readPublication: () => Effect.succeed(undefined),
-          status: () => Effect.succeed({ kind: 'empty' as const }),
-          start: () => Effect.succeed({ kind: 'rejected' as const }),
-          resume: () => Effect.succeed({ kind: 'rejected' as const }),
-          cancel: () => Effect.succeed({ kind: 'rejected' as const }),
-        };
-        await expect(
-          Effect.runPromise(
-            githubPlanning({ project: host.repository, base: host.base }, job).read()
-          )
-        ).rejects.toMatchObject({ _tag: 'Unavailable' });
+        await expect(plannerInput(host)).rejects.toMatchObject({ _tag: 'Unavailable' });
       } finally {
         await runtime.dispose();
       }
     })
 );
-it(
-  'collects open PRs from every project page and fails closed when the last page is incomplete',
-  drivenAdapterIntegrationTests,
-  async () =>
-    withGithub(async (host) => {
-      const page = (number: number, hasNextPage: boolean) => ({
-        data: {
-          user: {
-            projectV2: {
-              id: 'P7',
-              items: {
-                nodes: [
-                  {
-                    id: `PR${number}`,
-                    updatedAt: '2026-11-13T00:00:00Z',
-                    isArchived: false,
-                    content: {
-                      __typename: 'PullRequest',
-                      number,
-                      url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
-                      state: 'OPEN',
-                      updatedAt: '2026-11-13T00:00:00Z',
-                    },
-                  },
-                ],
-                pageInfo: { hasNextPage, endCursor: hasNextPage ? 'next' : null },
-              },
-            },
-          },
-        },
-      });
-      const planning = {
-        candidates: [],
-        issues: [],
-        openPulls: [pr(42, 'OPEN'), pr(43, 'OPEN')],
-        projectPages: [page(42, true), page(43, false)],
-      };
-      await host.save({ planning });
-      const source = githubObservations(host.repository, () => Effect.succeed([]));
-      expect((await Effect.runPromise(source.read())).pullRequests.map((p) => p.number)).toEqual([
-        42, 43,
-      ]);
-      await host.save({ planning: { ...planning, projectPages: [page(42, true)] } });
-      await expect(Effect.runPromise(source.read())).rejects.toMatchObject({ _tag: 'Unavailable' });
-    })
-);
-it.each(['parent', 'blocker'])(
+
+const foreignIssue: IssueReference = {
+  __typename: 'Issue',
+  id: 'I_other_repository',
+  number: 2,
+  state: 'OPEN',
+  title: 'Issue of another repository',
+  url: 'https://github.com/rafaeltab/other-repo/issues/2',
+};
+
+it.each<[string, Partial<Issue>]>([
+  ['parent', { parent: foreignIssue }],
+  ['blocker', { blockedBy: [foreignIssue] }],
+])(
   'rejects a foreign native %s without remapping its number to this repository',
   drivenAdapterIntegrationTests,
-  async (kind) =>
-    withGithub(async (host) => {
-      await host.save({
-        planning: {
-          candidates: [1],
-          issues: [issue],
-          ...(kind === 'parent'
-            ? {
-                foreignParent: {
-                  number: 2,
-                  url: 'https://github.com/rafaeltab/other-repo/issues/2',
-                },
-              }
-            : {
-                blockers: [
-                  { number: 2, html_url: 'https://github.com/rafaeltab/other-repo/issues/2' },
-                ],
-              }),
-        },
-      });
-      await expect(
-        Effect.runPromise(githubObservations(host.repository, () => Effect.succeed([])).read())
-      ).rejects.toMatchObject({ _tag: 'Unavailable' });
+  async (_relation, fields) =>
+    withGitHub(async (github) => {
+      const issue = addIssue(github);
+      const { events, sync } = published(intercepted(github.github, { issue: () => ({ fields }) }));
+      await expect(sync).rejects.toMatchObject({ _tag: 'Unavailable' });
+      expect(events).toEqual([
+        { kind: 'failure', key: `issue:${issue}`, error: 'github-observations' },
+      ]);
     })
 );
 
-it.each(['wallpaperdb', 'other-repo'])(
-  'validates the repository of a non-ready indexed issue parent in %s',
-  drivenAdapterIntegrationTests,
-  async (repository) =>
-    withGithub(async (host) => {
-      await host.save({
-        planning: {
-          candidates: [],
-          issues: [
-            {
-              ...issue,
-              labels: [],
-              parent: {
-                number: 2,
-                url: `https://github.com/rafaeltab/${repository}/issues/2`,
-              },
-            },
-            {
-              ...issue,
-              number: 2,
-              url: 'https://github.com/rafaeltab/wallpaperdb/issues/2',
-              labels: [],
-            },
-          ],
-        },
-      });
-      const result = Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
-      );
-      if (repository === 'wallpaperdb') {
-        expect((await result).issues.find((value) => value.number === 1)).toMatchObject({
-          candidate: false,
-          nativeParent: 2,
-          parents: [2],
-        });
-      } else {
-        await expect(result).rejects.toMatchObject({ _tag: 'Unavailable' });
-      }
-    })
+it('observes the parent of a non-ready indexed issue', drivenAdapterIntegrationTests, async () =>
+  withGitHub(async (github) => {
+    const parent = addIssue(github);
+    const issue = addIssue(github);
+    github.setIssueParent(issue, parent);
+    const { issues } = await factsOf(github.github);
+    expect(issues.find(({ number }) => number === issue)).toMatchObject({
+      candidate: false,
+      nativeParent: parent,
+      parents: [parent],
+    });
+  })
 );
 
 it(
   'collects comparison-bound PR titles, drafts, mergeability, checks and reviewer identities',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      const pull = {
-        ...pr(43, 'OPEN'),
+    withGitHub(async (github) => {
+      github.setLabel('backend', { color: 'abcdef' });
+      const number = addPullRequest(github, {
+        headRefOid: head,
         title: 'Public v2 board',
         isDraft: true,
-        updatedAt: '2026-11-06T12:00:00Z',
         mergeable: 'CONFLICTING',
-        labels: connection([{ id: 'L1', name: 'backend', color: 'abcdef' }]),
-        reviewRequests: connection([
-          {
-            requestedReviewer: {
-              __typename: 'User',
-              id: 'U1',
-              login: 'reviewer',
-              name: null,
-              avatarUrl: 'https://github.com/avatar.png',
-              url: 'https://github.com/reviewer',
-            },
-          },
-        ]),
-        commits: {
-          nodes: [
-            {
-              commit: {
-                oid: 'a'.repeat(40),
-                statusCheckRollup: {
-                  state: 'SUCCESS',
-                  contexts: connection([
-                    {
-                      __typename: 'CheckRun',
-                      id: 'C1',
-                      name: 'typecheck',
-                      status: 'COMPLETED',
-                      conclusion: 'SUCCESS',
-                      detailsUrl: 'https://github.com/check/1',
-                      startedAt: '2026-11-06T11:00:00Z',
-                      completedAt: '2026-11-06T11:01:00Z',
-                    },
-                    {
-                      __typename: 'CheckRun',
-                      id: 'C2',
-                      name: 'integration',
-                      status: 'COMPLETED',
-                      conclusion: 'TIMED_OUT',
-                    },
-                    {
-                      __typename: 'CheckRun',
-                      id: 'C3',
-                      name: 'browser',
-                      status: 'QUEUED',
-                      conclusion: null,
-                    },
-                    {
-                      __typename: 'StatusContext',
-                      id: 'C4',
-                      context: 'deploy/preview',
-                      state: 'PENDING',
-                      targetUrl: 'https://github.com/check/4',
-                    },
-                    { __typename: 'CheckRun', id: 'C5', name: 'docs', conclusion: 'SKIPPED' },
-                    { __typename: 'CheckRun', id: 'C6', name: 'advisory', conclusion: 'NEUTRAL' },
-                    { __typename: 'CheckRun', id: 'C7', name: 'custom', status: 'constructor' },
-                    { __typename: 'CheckRun', id: 'C8', name: 'missing state' },
-                  ]),
-                },
-              },
-            },
-          ],
-        },
-      };
-      await host.save({
-        planning: { candidates: [], issues: [], openPulls: [pull], requiredChecks: { C1: true } },
+        labels: ['backend'],
       });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
-      );
-      expect(facts.pullRequests[0]).toMatchObject({
+      github.requestReview(number, 'reviewer');
+      for (const [name, conclusion] of [
+        ['typecheck', 'SUCCESS'],
+        ['integration', 'TIMED_OUT'],
+        ['docs', 'SKIPPED'],
+        ['advisory', 'NEUTRAL'],
+      ] as const) {
+        github.startCheck(head, name);
+        github.completeCheck(head, name, { conclusion });
+      }
+      github.startCheck(head, 'browser', { status: 'QUEUED' });
+      github.setCommitStatus(head, 'deploy/preview', {
+        state: 'PENDING',
+        targetUrl: 'https://github.com/check/4',
+      });
+      github.requireCheck('main', 'typecheck');
+
+      const { pullRequests } = await factsOf(github.github);
+
+      expect(pullRequests[0]).toMatchObject({
         title: 'Public v2 board',
         draft: true,
         mergeability: 'CONFLICTING',
-        labelDetails: [{ id: 'L1', name: 'backend', color: 'abcdef' }],
+        labelDetails: [{ name: 'backend', color: 'abcdef' }],
         checkRuns: [
-          {
-            id: 'C1',
-            name: 'typecheck',
-            state: 'passed',
-            head: 'a'.repeat(40),
-            requirement: 'required',
-          },
-          { id: 'C2', name: 'integration', state: 'failed' },
-          { id: 'C3', name: 'browser', state: 'queued' },
-          { id: 'C4', name: 'deploy/preview', url: 'https://github.com/check/4', state: 'running' },
-          { id: 'C5', state: 'skipped' },
-          { id: 'C6', state: 'neutral' },
-          { id: 'C7', state: 'unknown' },
-          { id: 'C8', state: 'unknown' },
+          { name: 'typecheck', state: 'passed', head, requirement: 'required' },
+          { name: 'integration', state: 'failed', requirement: 'optional' },
+          { name: 'docs', state: 'skipped' },
+          { name: 'advisory', state: 'neutral' },
+          { name: 'browser', state: 'queued' },
+          { name: 'deploy/preview', url: 'https://github.com/check/4', state: 'running' },
         ],
         reviewers: [{ user: { login: 'reviewer' }, state: 'requested', head: null }],
+      });
+    })
+);
+
+type CheckContext = NonNullable<SelectedPullRequest['statusCheckRollup']>['contexts'][number];
+
+const unfamiliarCheck = (id: string, reported: Partial<CheckContext>) =>
+  ({
+    __typename: 'CheckRun',
+    id,
+    name: id,
+    status: 'COMPLETED',
+    conclusion: null,
+    detailsUrl: null,
+    startedAt: null,
+    completedAt: null,
+    ...reported,
+  }) as CheckContext;
+
+it(
+  'reports checks in a state it does not know and checks GitHub no longer has as unknown',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      addPullRequest(github, { headRefOid: head });
+      const statusCheckRollup = {
+        commit: { oid: head },
+        state: 'NEWLY_ADDED',
+        contexts: [
+          unfamiliarCheck('conclusion', { conclusion: 'NEWLY_ADDED' }),
+          unfamiliarCheck('status', { status: 'NEWLY_ADDED' }),
+        ],
+      };
+      const { pullRequests } = await factsOf(
+        intercepted(github.github, { pullRequest: () => ({ fields: { statusCheckRollup } }) })
+      );
+      expect(pullRequests[0]).toMatchObject({
+        ci: 'UNKNOWN',
+        checkRuns: [
+          { name: 'conclusion', state: 'unknown', requirement: 'unknown' },
+          { name: 'status', state: 'unknown', requirement: 'unknown' },
+        ],
       });
     })
 );
@@ -426,81 +379,44 @@ it(
   'indexes non-ready open issues locally from project metadata',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      await host.save({
-        planning: {
-          candidates: [],
-          issues: [
-            {
-              ...issue,
-              number: 91,
-              url: 'https://github.com/rafaeltab/wallpaperdb/issues/91',
-              labels: [],
-              updatedAt: '2026-11-06T12:00:00Z',
-            },
-          ],
-        },
-      });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
-      );
-      expect(facts.issues).toMatchObject([
-        { number: 91, candidate: false, title: 'Complete requirements' },
+    withGitHub(async (github) => {
+      const number = addIssue(github);
+      expect((await factsOf(github.github)).issues).toMatchObject([
+        { number, candidate: false, title: 'Complete requirements' },
       ]);
-      expect(
-        (await host.calls()).filter(
-          (c) => c.binary === 'gh' && c.args[0] === 'api' && c.args[1]?.includes('/issues/91/')
-        )
-      ).toHaveLength(0);
+      expect(github.requests().map(({ operation }) => operation)).toEqual([
+        'readProjectIndex',
+        'selectIssuesAndPullRequests',
+        'selectIssuesAndPullRequests',
+      ]);
     })
 );
 
 it(
-  'collects shared related PR checks and reviews once without nesting them in each issue query',
+  'collects the checks and reviews of a PR two issues share once',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      const second = {
-        ...issue,
-        number: 2,
-        url: 'https://github.com/rafaeltab/wallpaperdb/issues/2',
-      };
-      const related = {
-        ...pr(42, 'MERGED'),
+    withGitHub(async (github) => {
+      const issues = [addIssue(github), addIssue(github)];
+      const shared = addPullRequest(github, {
         title: 'Shared prerequisite',
-        isDraft: false,
-        updatedAt: '2026-11-06T12:00:00Z',
-      };
-      await host.save({
-        planning: {
-          candidates: [1, 2],
-          issues: [issue, second],
-          nativePulls: { 1: [related], 2: [related] },
-          openPulls: [pr(42, 'OPEN')],
-          hydratedPulls: { 42: related },
-        },
+        closingIssues: issues,
       });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
-      );
+      github.mergePullRequest(shared);
+      for (const issue of issues) github.updateIssue(issue, { state: 'OPEN' });
+      const recorded = recordingSelections(github);
+
+      const facts = await factsOf(recorded.github);
+
       expect(facts.pullRequests).toMatchObject([
-        { number: 42, state: 'MERGED', linkedIssues: [1, 2], title: 'Shared prerequisite' },
+        { number: shared, state: 'MERGED', linkedIssues: issues, title: 'Shared prerequisite' },
       ]);
-      const calls = (await host.calls()).filter(
-        (c) => c.binary === 'gh' && c.args[1] === 'graphql'
-      );
       expect(
-        calls.filter(
-          (c) =>
-            c.args.join(' ').includes('pullRequest(number:42)') &&
-            c.args.join(' ').includes('reviews(first:')
+        recorded.selections.filter(
+          ({ pullRequests: { numbers, fields } }) =>
+            numbers.includes(shared) && fields.includes('reviews')
         )
       ).toHaveLength(1);
-      expect(
-        calls
-          .filter((c) => /issue\(number:\d+\)/.test(c.args.join(' ')))
-          .every((c) => !c.args.join(' ').includes('reviews(first:'))
-      ).toBe(true);
     })
 );
 
@@ -508,16 +424,13 @@ it(
   'reports incomplete reviewer identities when GitHub requests review from a team',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      const pull = {
-        ...pr(43, 'OPEN'),
-        reviewRequests: connection([{ requestedReviewer: { __typename: 'Team', id: 'TEAM1' } }]),
-      };
-      await host.save({ planning: { candidates: [], issues: [], openPulls: [pull] } });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
+    withGitHub(async (github) => {
+      addPullRequest(github);
+      const reviewRequests = [{ requestedReviewer: { __typename: 'Team' } }];
+      const { pullRequests } = await factsOf(
+        intercepted(github.github, { pullRequest: () => ({ fields: { reviewRequests } }) })
       );
-      expect(facts.pullRequests[0]).toMatchObject({ reviewers: [], reviewersComplete: false });
+      expect(pullRequests[0]).toMatchObject({ reviewers: [], reviewersComplete: false });
     })
 );
 
@@ -525,28 +438,16 @@ it(
   'retains exact approval evidence when some reviewer identities are unavailable',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      const pull = {
-        ...pr(43, 'OPEN'),
-        reviewDecision: 'APPROVED',
-        reviews: connection([{ state: 'APPROVED', author: null, commit: { oid: 'a'.repeat(40) } }]),
-        reviewRequests: connection([
-          {
-            requestedReviewer: {
-              __typename: 'User',
-              id: 'U2',
-              login: 'requested',
-              avatarUrl: null,
-              url: 'https://github.com/requested',
-            },
-          },
-        ]),
-      };
-      await host.save({ planning: { candidates: [], issues: [], openPulls: [pull] } });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
+    withGitHub(async (github) => {
+      const number = addPullRequest(github, { headRefOid: head, reviewDecision: 'APPROVED' });
+      github.requestReview(number, 'requested');
+      const reviews = [
+        { author: null, commit: { oid: head }, state: 'APPROVED' as const, submittedAt: now },
+      ];
+      const { pullRequests } = await factsOf(
+        intercepted(github.github, { pullRequest: () => ({ fields: { reviews } }) })
       );
-      expect(facts.pullRequests[0]).toMatchObject({
+      expect(pullRequests[0]).toMatchObject({
         review: 'APPROVED',
         reviewersComplete: false,
         reviewers: [{ user: { login: 'requested' }, state: 'requested', head: null }],
@@ -554,47 +455,59 @@ it(
     })
 );
 
-const projectItem = {
-  project: { id: 'P7', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
-  fieldValueByName: { name: 'Planned', optionId: 'planned' },
-  priority: { name: 'P2', optionId: 'normal' },
-  size: { name: 'M', optionId: 'medium' },
-};
-
-it.each([
-  {
-    kind: 'owner project',
-    items: [projectItem],
-    details: {
-      projectId: 'P7',
-      status: { name: 'Planned', id: 'planned', rank: null },
-      priority: { name: 'P2', id: 'normal', rank: 2 },
-      size: { name: 'M', id: 'medium', rank: 2 },
-    },
-  },
-  {
-    kind: 'no membership',
-    items: [],
-    details: { projectId: null, status: null, priority: null, size: null },
-  },
-  {
-    kind: 'another owner',
-    items: [
-      { ...projectItem, project: { ...projectItem.project, owner: { login: 'other-owner' } } },
-    ],
-    details: undefined,
-  },
-])(
-  'translates structured project details for $kind',
+it(
+  'translates the chosen Project options with their rank',
   drivenAdapterIntegrationTests,
-  async ({ items, details }) =>
-    withGithub(async (host) => {
-      await host.save({ planning: { candidates: [1], issues: [issue], projectItems: items } });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
+  async () =>
+    withGitHub(async (github) => {
+      const issue = addIssue(github);
+      github.setProjectFieldValue(issue, 'Status', 'Planned');
+      github.setProjectFieldValue(issue, 'Priority', 'P2');
+      github.setProjectFieldValue(issue, 'Size', 'M');
+      const project = await github.github.readProject();
+      const { issues } = await factsOf(github.github);
+      expect(issues[0]?.projectDetails).toEqual({
+        projectId: project.ok && project.value.id,
+        status: { id: expect.any(String), name: 'Planned', rank: null },
+        priority: { id: expect.any(String), name: 'P2', rank: 2 },
+        size: { id: expect.any(String), name: 'M', rank: 2 },
+      });
+    })
+);
+
+it('reports that an issue has no Project membership', drivenAdapterIntegrationTests, async () =>
+  withGitHub(async (github) => {
+    const issue = github.createIssue();
+    const { issues } = await factsOf(github.github, { admitted: [issue] });
+    expect(issues).toMatchObject([
+      {
+        number: issue,
+        onProject: false,
+        projectDetails: { projectId: null, status: null, priority: null, size: null },
+      },
+    ]);
+  })
+);
+
+it(
+  'leaves the details of another Project of the issue out',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const number = addIssue(github);
+      github.setProjectFieldValue(number, 'Status', 'Planned');
+      const read = await github.github.readIssue(number);
+      if (!read.ok) throw new Error('Missing issue');
+      const projectItems = read.value.projectItems.map((item) => ({
+        ...item,
+        project: { ...item.project, owner: { ...item.project.owner, login: 'other-owner' } },
+      }));
+      const { issues } = await factsOf(
+        intercepted(github.github, { issue: () => ({ fields: { projectItems } }) })
       );
-      expect(facts.issues).toHaveLength(1);
-      expect(facts.issues[0].projectDetails).toEqual(details);
+      expect(issues).toMatchObject([
+        { onProject: false, projectStatus: null, projectDetails: undefined },
+      ]);
     })
 );
 
@@ -602,132 +515,102 @@ it(
   'retains submitted reviews while applying approvals and checks only to the current head',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      const head = 'a'.repeat(40);
-      const previous = 'c'.repeat(40);
-      const submittedAt = '2026-11-06T11:00:00Z';
-      const reviewers = [
+    withGitHub(async (github) => {
+      const states = [
         ['APPROVED', 'approved'],
         ['CHANGES_REQUESTED', 'changes-requested'],
         ['DISMISSED', 'dismissed'],
         ['COMMENTED', 'commented'],
       ] as const;
-      const observed = (number: number, reviewedHead: string) => ({
-        ...pr(number, 'OPEN'),
-        reviewDecision: 'APPROVED',
-        reviewRequests: connection([]),
-        reviews: connection(
-          reviewers.map(([state], index) => ({
-            state,
-            commit: { oid: reviewedHead },
-            author: {
-              id: `U${index}`,
-              login: `reviewer-${index}`,
-              avatarUrl: null,
-              url: `https://github.com/reviewer-${index}`,
-            },
-            submittedAt,
-          }))
-        ),
-        commits: {
-          nodes: [
-            {
-              commit: {
-                oid: reviewedHead,
-                statusCheckRollup: {
-                  state: 'SUCCESS',
-                  contexts: connection([
-                    { __typename: 'CheckRun', id: 'C1', name: 'CI', conclusion: 'SUCCESS' },
-                  ]),
-                },
-              },
-            },
-          ],
-        },
-      });
-      await host.save({
-        planning: {
-          candidates: [],
-          issues: [],
-          openPulls: [observed(43, head), observed(44, previous)],
-        },
-      });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
-      );
-      function expectedReviews(reviewedHead: string) {
-        return reviewers.map(([, state], index) => ({
+      const reviewed = (headRefName: string, headRefOid: string) => {
+        const number = addPullRequest(github, {
+          headRefName,
+          headRefOid,
+          reviewDecision: 'APPROVED',
+        });
+        for (const [index, [state]] of states.entries())
+          github.addReview(number, { author: `reviewer-${index}`, state });
+        github.startCheck(headRefOid, 'CI');
+        github.completeCheck(headRefOid, 'CI');
+        return number;
+      };
+      const previous = 'c'.repeat(40);
+      const current = reviewed('current', head);
+      const moved = reviewed('moved', previous);
+      const next = github.pushCommit('moved');
+
+      const { pullRequests } = await factsOf(github.github);
+
+      const reviewers = (reviewedHead: string) =>
+        states.map(([, state], index) => ({
           user: { login: `reviewer-${index}` },
           state,
-          submittedAt,
+          submittedAt: now,
           head: reviewedHead,
         }));
-      }
-      expect(facts.pullRequests.find((pull) => pull.number === 43)).toMatchObject({
+      expect(pullRequests.find(({ number }) => number === current)).toMatchObject({
         evidenceHead: head,
         review: 'APPROVED',
         ci: 'SUCCESS',
-        checkRuns: [{ id: 'C1', state: 'passed', head }],
+        checkRuns: [{ name: 'CI', state: 'passed', head }],
         reviewersComplete: true,
-        reviewers: expectedReviews(head),
+        reviewers: reviewers(head),
       });
-      const stale = facts.pullRequests.find((pull) => pull.number === 44);
+      const stale = pullRequests.find(({ number }) => number === moved);
       expect(stale).toMatchObject({
-        evidenceHead: head,
+        evidenceHead: next,
         review: 'UNKNOWN',
         ci: 'UNKNOWN',
         reviewersComplete: true,
-        reviewers: expectedReviews(previous),
+        reviewers: reviewers(previous),
       });
       expect(stale?.checkRuns).toBeUndefined();
     })
 );
 
-it.each([
-  { case: 'verified', status: 'ahead', mergeBase: 'a', ambiguous: false, accepted: true },
-  { case: 'wrong merge base', status: 'ahead', mergeBase: 'b', ambiguous: false, accepted: false },
-  { case: 'diverged', status: 'diverged', mergeBase: 'b', ambiguous: false, accepted: false },
-  { case: 'ambiguous', status: 'ahead', mergeBase: 'a', ambiguous: true, accepted: false },
-])(
-  'records only a verified open PR base ($case)',
+it(
+  'ignores a check rollup of another commit than the head',
   drivenAdapterIntegrationTests,
-  async ({ status, mergeBase, ambiguous, accepted }) =>
-    withGithub(async (host) => {
-      const parent = pr(43, 'OPEN');
-      const tip = {
-        ...pr(44, 'OPEN'),
-        headRefOid: 'd'.repeat(40),
-        baseRefName: parent.headRefName,
-        baseRefOid: parent.headRefOid,
+  async () =>
+    withGitHub(async (github) => {
+      addPullRequest(github, { headRefOid: head });
+      const statusCheckRollup = {
+        commit: { oid: 'c'.repeat(40) },
+        state: 'SUCCESS',
+        contexts: [unfamiliarCheck('CI', { conclusion: 'SUCCESS' })],
       };
-      const openPulls = ambiguous
-        ? [
-            parent,
-            tip,
-            { ...pr(45, 'OPEN'), headRefName: parent.headRefName, baseRefName: 'maintenance' },
-          ]
-        : [parent, tip];
-      await host.save({ planning: { candidates: [], issues: [], openPulls } });
-      const comparisons: string[] = [];
-      const source = githubObservations(
-        host.repository,
-        () => Effect.succeed([]),
-        undefined,
-        (args, signal) => {
-          if (args[0] === 'api' && args[1]?.includes('/compare/')) {
-            comparisons.push(args[1]);
-            return Promise.resolve({ status, merge_base_commit: { sha: mergeBase.repeat(40) } });
-          }
-          return command('gh', args, host.repository, signal).then(JSON.parse);
-        }
+      const { pullRequests } = await factsOf(
+        intercepted(github.github, { pullRequest: () => ({ fields: { statusCheckRollup } }) })
       );
-      const facts = await Effect.runPromise(source.read());
-      expect(comparisons).toEqual(
-        ambiguous
-          ? []
-          : [`repos/rafaeltab/wallpaperdb/compare/${parent.headRefOid}...${tip.headRefOid}`]
-      );
-      expect(facts.verifiedPrBases).toEqual(accepted ? [{ base: 43, tip: 44 }] : []);
+      expect(pullRequests[0]).toMatchObject({ ci: 'UNKNOWN' });
+      expect(pullRequests[0]?.checkRuns).toBeUndefined();
+    })
+);
+
+it.each(['verified', 'wrong merge base', 'diverged', 'ambiguous'])(
+  'records only a verified open PR base (%s)',
+  drivenAdapterIntegrationTests,
+  async (situation) =>
+    withGitHub(async (github) => {
+      const base = addPullRequest(github, { headRefName: 'parent', headRefOid: head });
+      if (situation !== 'diverged') github.forceMoveBranch('tip', head);
+      github.pushCommit('tip');
+      const tip = addPullRequest(github, { headRefName: 'tip', baseRefName: 'parent' });
+      if (situation === 'ambiguous')
+        addPullRequest(github, { headRefName: 'parent', baseRefName: 'maintenance' });
+      const readCommitRelation: GitHub['readCommitRelation'] = async (...read) => {
+        const result = await github.github.readCommitRelation(...read);
+        return result.ok && situation === 'wrong merge base'
+          ? { ...result, value: { ...result.value, merge_base_commit: { sha: 'b'.repeat(40) } } }
+          : result;
+      };
+
+      const facts = await factsOf({ ...github.github, readCommitRelation });
+
+      expect(facts.verifiedPrBases).toEqual(situation === 'verified' ? [{ base, tip }] : []);
+      expect(
+        github.requests().filter(({ operation }) => operation === 'readCommitRelation')
+      ).toHaveLength(situation === 'ambiguous' ? 0 : 1);
     })
 );
 
@@ -735,663 +618,414 @@ it(
   'collects local closing issue context while ignoring foreign repository references',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host) => {
-      await host.save({
-        planning: {
-          candidates: [],
-          issues: [{ ...issue, labels: [] }],
-          openPulls: [
-            {
-              ...pr(43, 'OPEN'),
-              closingIssuesReferences: connection([
-                { number: 1, url: issue.url },
-                { number: 9999, url: 'https://github.com/another/repository/issues/9999' },
-              ]),
-            },
-          ],
-        },
+    withGitHub(async (github) => {
+      const issue = github.createIssue();
+      addPullRequest(github, { closingIssues: [issue] });
+      const local = await github.github.readIssue(issue);
+      if (!local.ok) throw new Error('Missing issue');
+      const closingIssuesReferences = [
+        { ...foreignIssue, number: issue, url: local.value.url },
+        { ...foreignIssue, number: 9999 },
+      ];
+      const recorded = recordingSelections(github, {
+        pullRequest: () => ({ fields: { closingIssuesReferences } }),
       });
-      const facts = await Effect.runPromise(
-        githubObservations(host.repository, () => Effect.succeed([])).read()
-      );
-      expect(facts.pullRequests[0]?.linkedIssues).toEqual([1]);
-      const calls = (await host.calls()).filter((c) => c.binary === 'gh');
-      expect(calls.some((c) => c.args.join(' ').includes('issue(number:1)'))).toBe(true);
-      expect(calls.some((c) => c.args.join(' ').includes('issue(number:9999)'))).toBe(false);
+      const { pullRequests } = await factsOf(recorded.github);
+      expect(pullRequests[0]?.linkedIssues).toEqual([issue]);
+      const named = recorded.selections.flatMap(({ issues }) => issues.numbers);
+      expect(new Set(named)).toEqual(new Set([issue]));
     })
 );
 
-function incrementalTransport(options: {
-  issueState?: 'OPEN' | 'CLOSED';
-  failure?: 'issue' | 'pull';
-  includePull?: boolean;
-  crossReference?: boolean;
-  invalidSecondIssue?: boolean;
-}) {
-  const metadata = {
-    ...issue,
-    parent: null,
-    labels: connection([]),
-    assignees: connection([]),
-    comments: { totalCount: 0 },
-    projectItems: connection([]),
-    blockedBy: connection([]),
-    timelineItems: connection(
-      options.crossReference
-        ? [
-            {
-              source: {
-                __typename: 'PullRequest',
-                number: 42,
-                url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-                state: options.issueState ?? 'CLOSED',
-              },
-            },
-          ]
-        : []
-    ),
-    closedByPullRequestsReferences: connection(
-      options.issueState && !options.crossReference
-        ? [
-            {
-              __typename: 'PullRequest',
-              number: 42,
-              url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-              state: options.issueState,
-            },
-          ]
-        : []
-    ),
-  };
-  return async (args: string[]) => {
-    const query = args.join(' ');
-    if (query.includes('user(login:'))
-      return [
-        {
-          data: {
-            user: {
-              projectV2: {
-                id: 'P1',
-                items: {
-                  nodes: [
-                    {
-                      id: 'I1',
-                      updatedAt: '2026-11-01T00:00:00Z',
-                      isArchived: false,
-                      content: {
-                        __typename: 'Issue',
-                        number: 1,
-                        url: metadata.url,
-                        state: 'OPEN',
-                        updatedAt: '2026-11-01T00:00:00Z',
-                      },
-                    },
-                    ...(options.invalidSecondIssue
-                      ? [
-                          {
-                            id: 'I2',
-                            updatedAt: '2026-11-01T00:00:00Z',
-                            isArchived: false,
-                            content: {
-                              __typename: 'Issue',
-                              number: 2,
-                              state: 'OPEN',
-                              url: 'https://github.com/rafaeltab/wallpaperdb/issues/2',
-                              updatedAt: '2026-11-01T00:00:00Z',
-                            },
-                          },
-                        ]
-                      : []),
-                    ...(options.includePull
-                      ? [
-                          {
-                            id: 'P42',
-                            updatedAt: '2026-11-01T00:00:00Z',
-                            isArchived: false,
-                            content: {
-                              __typename: 'PullRequest',
-                              number: 42,
-                              url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-                              state: 'OPEN',
-                              updatedAt: '2026-11-01T00:00:00Z',
-                            },
-                          },
-                        ]
-                      : []),
-                  ],
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                },
-              },
-            },
-          },
-        },
-      ];
-    if (query.includes('i1:issue')) {
-      if (options.failure === 'issue') throw new Error('Issue hydration unavailable');
-      return {
-        data: {
-          repository: {
-            i1: metadata,
-            ...(options.invalidSecondIssue ? { i2: { ...metadata, number: 2 } } : {}),
-          },
-        },
-      };
-    }
-    if (query.includes('p42:pullRequest')) {
-      if (options.failure === 'pull') throw new Error('Pull hydration unavailable');
-      return { data: { repository: { p42: pr(42, 'CLOSED') } } };
-    }
-    throw new Error(`Unexpected controlled request ${query}`);
-  };
-}
 it(
   'rejects contradictory related-PR evidence before publishing an issue as complete',
-  drivenAdapterUnitTests,
-  async () => {
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      incrementalTransport({ issueState: 'OPEN' })
-    );
-    await expect(
-      Effect.runPromise(
-        source.read((item) =>
-          Effect.sync(() => {
-            events.push(item);
-          })
-        )
-      )
-    ).rejects.toMatchObject({ operation: 'github-observations' });
-    expect(events.filter((item) => item.kind === 'issue')).toEqual([]);
-    expect(events).toContainEqual({
-      kind: 'failure',
-      key: 'issue:1',
-      error: 'github-observations',
-    });
-  }
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const issue = addIssue(github);
+      const related = github.createPullRequest({ headRefName: 'related', closingIssues: [issue] });
+      const read = await github.github.readIssue(issue);
+      if (!read.ok) throw new Error('Missing issue');
+      const { closedByPullRequestsReferences } = read.value;
+      github.closePullRequest(related);
+      const { events, sync } = published(
+        intercepted(github.github, {
+          issue: () => ({ fields: { closedByPullRequestsReferences } }),
+        })
+      );
+      await expect(sync).rejects.toMatchObject({ operation: 'github-observations' });
+      expect(events.filter((item) => item.kind === 'issue')).toEqual([]);
+      expect(events).toContainEqual({
+        kind: 'failure',
+        key: `issue:${issue}`,
+        error: 'github-observations',
+      });
+    })
 );
+
+/** An issue on the Project and a closed pull request that closes it. */
+function closedAssociation(github: GitHubTester, link: 'closingIssues' | 'mentionedIssues') {
+  const issue = addIssue(github);
+  const related = github.createPullRequest({ headRefName: 'related', [link]: [issue] });
+  github.closePullRequest(related);
+  return { issue, related };
+}
+
 it.each([false, true])(
   'preserves valid associations when a related PR is also indexed: %s',
-  drivenAdapterUnitTests,
-  async (includePull) => {
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      incrementalTransport({ issueState: 'CLOSED', includePull })
-    );
-    await Effect.runPromise(
-      source.read((item) =>
-        Effect.sync(() => {
-          events.push(item);
+  drivenAdapterIntegrationTests,
+  async (indexed) =>
+    withGitHub(async (github) => {
+      const { issue, related } = closedAssociation(github, 'closingIssues');
+      if (indexed) github.addProjectItem(related);
+      const { events, sync } = published(github.github);
+      await sync;
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: 'issue',
+          value: expect.objectContaining({ number: issue, pullRequests: [related] }),
         })
-      )
-    );
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: 'issue',
-        value: expect.objectContaining({ number: 1, pullRequests: [42] }),
-      })
-    );
-    expect(events.filter((item) => item.kind === 'failure')).toEqual([]);
-  }
+      );
+      expect(events.filter((item) => item.kind === 'failure')).toEqual([]);
+    })
 );
+
 it.each(['issue', 'pull'] as const)(
   'reports failed %s hydration per item and preserves independent successes',
-  drivenAdapterUnitTests,
-  async (failure) => {
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      incrementalTransport({ failure, includePull: true })
-    );
-    await expect(
-      Effect.runPromise(
-        source.read((item) =>
-          Effect.sync(() => {
-            events.push(item);
-          })
-        )
-      )
-    ).rejects.toMatchObject({ operation: 'github-observations' });
-    expect(events).toContainEqual({
-      kind: 'failure',
-      key: failure === 'issue' ? 'issue:1' : 'pull:42',
-      error: 'github-observations',
-    });
-    expect(events).toContainEqual(
-      expect.objectContaining({ kind: failure === 'issue' ? 'pull' : 'issue' })
-    );
-  }
+  drivenAdapterIntegrationTests,
+  async (kind) =>
+    withGitHub(async (github) => {
+      const issues = [addIssue(github), addIssue(github)];
+      const pullRequests = [
+        addPullRequest(github, { headRefName: 'first' }),
+        addPullRequest(github, { headRefName: 'second' }),
+      ];
+      const [refused] = kind === 'issue' ? issues : pullRequests;
+      const change = (number: number) => (number === refused ? missing : undefined);
+      const { events, sync } = published(
+        intercepted(github.github, { issue: change, pullRequest: change })
+      );
+      await expect(sync).rejects.toMatchObject({ operation: 'github-observations' });
+      expect(events.filter((item) => item.kind === 'failure')).toEqual([
+        { kind: 'failure', key: `${kind}:${refused}`, error: 'github-observations' },
+      ]);
+      const observed = events.flatMap((item) =>
+        item.kind === 'failure' ? [] : [item.value.number]
+      );
+      expect(observed.sort()).toEqual(
+        [...issues, ...pullRequests].filter((number) => number !== refused)
+      );
+    })
+);
+
+it(
+  'reports every item of a batch GitHub refuses and reads the other batches',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const issues = [addIssue(github), addIssue(github)];
+      const pullRequest = addPullRequest(github);
+      const { events, sync } = published(
+        intercepted(github.github, {
+          beforeSelection: ({ issues: { numbers } }) => {
+            if (numbers.length > 0) github.failNextRequest({ kind: 'http-status', status: 502 });
+          },
+        })
+      );
+      await expect(sync).rejects.toMatchObject({ operation: 'github-observations' });
+      expect(events.filter((item) => item.kind === 'failure')).toEqual(
+        issues.map((number) => ({
+          kind: 'failure',
+          key: `issue:${number}`,
+          error: 'github-observations',
+        }))
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: 'pull',
+          value: expect.objectContaining({ number: pullRequest }),
+        })
+      );
+    })
 );
 
 it(
   'publishes a readable issue when PR access is denied and a different issue fails',
-  drivenAdapterUnitTests,
-  async () => {
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      incrementalTransport({ invalidSecondIssue: true }),
-      { readPullRequests: false }
-    );
-    await expect(
-      Effect.runPromise(
-        source.read((item) =>
-          Effect.sync(() => {
-            events.push(item);
-          })
-        )
-      )
-    ).rejects.toMatchObject({ operation: 'github-observations' });
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: 'issue',
-        value: expect.objectContaining({ number: 1 }),
-      })
-    );
-    expect(events).toContainEqual({
-      kind: 'failure',
-      key: 'issue:2',
-      error: 'github-observations',
-    });
-  }
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const { issue } = closedAssociation(github, 'closingIssues');
+      const refused = addIssue(github);
+      const recorded = recordingSelections(github, {
+        issue: (number) => (number === refused ? missing : undefined),
+      });
+      const { events, sync } = published(recorded.github, { readPullRequests: false });
+      await expect(sync).rejects.toMatchObject({ operation: 'github-observations' });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: 'issue',
+          pullRequestsUnobserved: true,
+          value: expect.objectContaining({ number: issue, pullRequests: [] }),
+        })
+      );
+      expect(events).toContainEqual({
+        kind: 'failure',
+        key: `issue:${refused}`,
+        error: 'github-observations',
+      });
+      const asked = recorded.selections.flatMap(({ issues }) => issues.fields);
+      expect(asked).not.toContain('closedByPullRequestsReferences');
+      expect(asked).not.toContain('timelineItems');
+      expect(recorded.selections.flatMap(({ pullRequests }) => pullRequests.numbers)).toEqual([]);
+    })
+);
+
+it(
+  'observes pull requests without asking for issues when issue access is denied',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const issue = addIssue(github);
+      const number = addPullRequest(github, { closingIssues: [issue] });
+      const recorded = recordingSelections(github);
+      const facts = await factsOf(recorded.github, { readIssues: false });
+      expect(facts).toMatchObject({
+        unobserved: 'issues',
+        issues: [],
+        pullRequests: [{ number, linkedIssues: [] }],
+      });
+      const asked = recorded.selections.flatMap(({ pullRequests }) => pullRequests.fields);
+      expect(asked).not.toContain('closingIssuesReferences');
+      expect(recorded.selections.flatMap(({ issues }) => issues.numbers)).toEqual([]);
+    })
 );
 
 it(
   'publishes a consistently associated issue while related PR runtime hydration remains blocked',
-  drivenAdapterUnitTests,
-  async () => {
-    const transport = incrementalTransport({ issueState: 'CLOSED' });
-    let release!: () => void, entered!: () => void;
-    const blocked = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      async (args) => {
-        if (args.join(' ').includes('reviewDecision')) {
-          entered();
-          await gate;
-        }
-        return transport(args);
-      }
-    );
-    const pending = Effect.runPromise(
-      source.read((item) =>
-        Effect.sync(() => {
-          events.push(item);
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const { issue, related } = closedAssociation(github, 'closingIssues');
+      const blocked = gate();
+      const released = gate();
+      const { events, sync } = published(
+        intercepted(github.github, {
+          beforeSelection: async ({ pullRequests }) => {
+            if (!pullRequests.fields.includes('reviewDecision')) return;
+            blocked.open();
+            await released.opened;
+          },
         })
-      )
-    );
-    try {
-      await blocked;
-      await vi.waitFor(
-        () =>
-          expect(events).toContainEqual(
-            expect.objectContaining({
-              kind: 'issue',
-              value: expect.objectContaining({ number: 1, pullRequests: [42] }),
-            })
-          ),
-        { timeout: 1000, interval: 10 }
       );
-    } finally {
-      release();
-      await pending;
-    }
-  }
+      try {
+        await blocked.opened;
+        await vi.waitFor(
+          () =>
+            expect(events).toContainEqual(
+              expect.objectContaining({
+                kind: 'issue',
+                value: expect.objectContaining({ number: issue, pullRequests: [related] }),
+              })
+            ),
+          { timeout: 1000, interval: 10 }
+        );
+      } finally {
+        released.open();
+        await sync;
+      }
+    })
 );
 
 it.each([
-  { failOther: false, crossReference: true, field: 'crossReferencedIssues' },
-  { failOther: true, crossReference: true, field: 'crossReferencedIssues' },
-  { failOther: false, crossReference: false, field: 'linkedIssues' },
-  { failOther: true, crossReference: false, field: 'linkedIssues' },
-])(
+  { failOther: false, link: 'mentionedIssues', field: 'crossReferencedIssues' },
+  { failOther: true, link: 'mentionedIssues', field: 'crossReferencedIssues' },
+  { failOther: false, link: 'closingIssues', field: 'linkedIssues' },
+  { failOther: true, link: 'closingIssues', field: 'linkedIssues' },
+] as const)(
   'publishes newly evidenced PR associations independently of collection success: $field/$failOther',
-  drivenAdapterUnitTests,
-  async ({ failOther, crossReference, field }) => {
-    const transport = incrementalTransport({ issueState: 'CLOSED', crossReference });
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      async (args) => {
-        const raw = await transport(args);
-        if (!failOther) return raw;
-        const query = args.join(' ');
-        if (query.includes('user(login:') && Array.isArray(raw)) {
-          const item = raw[0]?.data.user.projectV2.items.nodes[0];
-          if (!item) throw new Error('Missing index fixture');
-          raw[0]?.data.user.projectV2.items.nodes.push({
-            ...item,
-            id: 'I2',
-            content: {
-              ...item.content,
-              number: 2,
-              url: 'https://github.com/rafaeltab/wallpaperdb/issues/2',
-            },
-          });
-        } else if (query.includes('i1:issue') && !Array.isArray(raw)) {
-          if ('i1' in raw.data.repository)
-            return {
-              data: {
-                repository: {
-                  ...raw.data.repository,
-                  i2: {
-                    ...raw.data.repository.i1,
-                    number: 2,
-                    url: 'https://github.com/rafaeltab/wallpaperdb/issues/2',
-                    state: 'INVALID',
-                  },
-                },
-              },
-            };
-        }
-        return raw;
-      }
-    );
-    const result = await Effect.runPromise(
-      Effect.result(
-        source.read((item) =>
-          Effect.sync(() => {
-            events.push(item);
-          })
-        )
-      )
-    );
-    expect(result._tag).toBe(failOther ? 'Failure' : 'Success');
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: 'pull',
-        value: expect.objectContaining({ number: 42, [field]: [1] }),
-      })
-    );
-  }
+  drivenAdapterIntegrationTests,
+  async ({ failOther, link, field }) =>
+    withGitHub(async (github) => {
+      const { issue, related } = closedAssociation(github, link);
+      const other = addIssue(github);
+      const { events, sync } = published(
+        intercepted(github.github, {
+          issue: (number) => (failOther && number === other ? missing : undefined),
+        })
+      );
+      const outcome = await sync.then(
+        () => 'succeeded',
+        () => 'failed'
+      );
+      expect(outcome).toBe(failOther ? 'failed' : 'succeeded');
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: 'pull',
+          value: expect.objectContaining({ number: related, [field]: [issue] }),
+        })
+      );
+    })
 );
 
-it.each([42, 43])(
-  'publishes an enriched complete PR while PR %i required-check observation is blocked',
-  drivenAdapterUnitTests,
-  async (blockedNumber) => {
-    const readyNumber = blockedNumber === 42 ? 43 : 42;
-    const issueFor = (number: number, related: number) => ({
-      ...issue,
-      number,
-      url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-      parent: null,
-      labels: connection([]),
-      assignees: connection([]),
-      comments: { totalCount: 0 },
-      projectItems: connection([]),
-      blockedBy: connection([]),
-      closedByPullRequestsReferences: connection([]),
-      timelineItems: connection([
-        {
-          source: {
-            __typename: 'PullRequest',
-            number: related,
-            url: `https://github.com/rafaeltab/wallpaperdb/pull/${related}`,
-            state: 'OPEN',
-          },
-        },
-      ]),
-    });
-    let release!: () => void, entered!: () => void;
-    const blocked = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      undefined,
-      async (args) => {
-        const query = args.join(' ');
-        if (query.includes('user(login:'))
-          return [
-            {
-              data: {
-                user: {
-                  projectV2: {
-                    id: 'P1',
-                    items: {
-                      nodes: [1, 2].map((number) => ({
-                        id: `I${number}`,
-                        updatedAt: '2026-11-01T00:00:00Z',
-                        isArchived: false,
-                        content: {
-                          __typename: 'Issue',
-                          number,
-                          url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-                          state: 'OPEN',
-                          updatedAt: '2026-11-01T00:00:00Z',
-                        },
-                      })),
-                      pageInfo: { hasNextPage: false, endCursor: null },
-                    },
-                  },
-                },
-              },
-            },
-          ];
-        if (query.includes('i1:issue'))
-          return { data: { repository: { i1: issueFor(1, 42), i2: issueFor(2, 43) } } };
-        if (query.includes('p42:pullRequest') || query.includes('p43:pullRequest'))
-          return {
-            data: {
-              repository: {
-                ...Object.fromEntries(
-                  [42, 43].map((number) => [
-                    `p${number}`,
-                    number !== blockedNumber
-                      ? pr(number, 'OPEN')
-                      : {
-                          ...pr(number, 'OPEN'),
-                          commits: {
-                            nodes: [
-                              {
-                                commit: {
-                                  oid: 'a'.repeat(40),
-                                  statusCheckRollup: {
-                                    state: 'SUCCESS',
-                                    contexts: connection([
-                                      {
-                                        __typename: 'CheckRun',
-                                        id: `C${number}`,
-                                        name: 'check',
-                                        status: 'COMPLETED',
-                                        conclusion: 'SUCCESS',
-                                      },
-                                    ]),
-                                  },
-                                },
-                              },
-                            ],
-                          },
-                        },
-                  ])
-                ),
-              },
-            },
-          };
-        if (query.includes('node(id:')) {
-          entered();
-          await gate;
-          return { data: { c0: { isRequired: true } } };
+it.each([0, 1])(
+  'publishes an enriched complete PR while the required checks of PR %i are blocked',
+  drivenAdapterIntegrationTests,
+  async (blockedIndex) =>
+    withGitHub(async (github) => {
+      const related = [1, 2].map((index) => {
+        const issue = addIssue(github);
+        const headRefOid = String(index).repeat(40);
+        const number = github.createPullRequest({
+          headRefName: `related-${index}`,
+          headRefOid,
+          mentionedIssues: [issue],
+        });
+        github.startCheck(headRefOid, 'check');
+        return { issue, number };
+      });
+      const [blocked, ready] = [related[blockedIndex], related[1 - blockedIndex]];
+      const entered = gate();
+      const released = gate();
+      const readCheckRequirements: GitHub['readCheckRequirements'] = async (checks, options) => {
+        if (checks.some(({ pullRequest }) => pullRequest === blocked?.number)) {
+          entered.open();
+          await released.opened;
         }
-        throw new Error(`Unexpected controlled request ${query}`);
+        return github.github.readCheckRequirements(checks, options);
+      };
+      const { events, sync } = published({ ...github.github, readCheckRequirements });
+      const enriched = (pull: (typeof related)[number] | undefined) =>
+        expect.objectContaining({
+          kind: 'pull',
+          value: expect.objectContaining({
+            number: pull?.number,
+            crossReferencedIssues: [pull?.issue],
+          }),
+        });
+      try {
+        await entered.opened;
+        await vi.waitFor(() => expect(events).toContainEqual(enriched(ready)), {
+          timeout: 1000,
+          interval: 10,
+        });
+      } finally {
+        released.open();
+        await sync;
       }
-    );
-    const pending = Effect.runPromise(
-      source.read((item) =>
-        Effect.sync(() => {
-          events.push(item);
-        })
-      )
-    );
-    try {
-      await blocked;
-      await vi.waitFor(
-        () =>
-          expect(events).toContainEqual(
-            expect.objectContaining({
-              kind: 'pull',
-              value: expect.objectContaining({
-                number: readyNumber,
-                crossReferencedIssues: [readyNumber - 41],
-              }),
-            })
-          ),
-        { timeout: 1000, interval: 10 }
-      );
-    } finally {
-      release();
-      await pending;
-    }
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: 'pull',
-        value: expect.objectContaining({
-          number: blockedNumber,
-          crossReferencedIssues: [blockedNumber - 41],
+      expect(events).toContainEqual(enriched(blocked));
+    })
+);
+
+it(
+  'fails closed when the Project holds more than 1000 open issues',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      const recorded = recordingSelections(github, {
+        index: (index) => ({
+          ...index,
+          items: Array.from({ length: 1001 }, (_, position) => ({
+            id: `item-${position}`,
+            updatedAt: now,
+            isArchived: false,
+            content: {
+              __typename: 'Issue',
+              number: position + 1,
+              url: `https://github.com/rafaeltab/wallpaperdb/issues/${position + 1}`,
+              state: 'OPEN',
+              updatedAt: now,
+            },
+          })),
         }),
-      })
-    );
-  }
+      });
+      await expect(factsOf(recorded.github)).rejects.toMatchObject({ _tag: 'Unavailable' });
+      expect(recorded.selections).toEqual([]);
+    })
+);
+
+it.each([
+  ['issue', { issue: () => ({ fields: { number: 9 } }) }],
+  ['pull', { pullRequest: () => ({ fields: { url: pullRequestUrl(9) } }) }],
+] as const)(
+  'fails only the %s GitHub answers with another identity',
+  drivenAdapterIntegrationTests,
+  async (kind, interception) =>
+    withGitHub(async (github) => {
+      const number = kind === 'issue' ? addIssue(github) : addPullRequest(github);
+      const { events, sync } = published(intercepted(github.github, interception));
+      await expect(sync).rejects.toMatchObject({ _tag: 'Unavailable' });
+      expect(events).toEqual([
+        { kind: 'failure', key: `${kind}:${number}`, error: 'github-observations' },
+      ]);
+    })
 );
 
 it.each([
   { label: 'with pull requests observed', readPullRequests: true, expectedUnobserved: undefined },
-  {
-    label: 'with pull requests unobserved',
-    readPullRequests: false,
-    expectedUnobserved: true,
-  },
+  { label: 'with pull requests unobserved', readPullRequests: false, expectedUnobserved: true },
 ])(
   'runs the evaluate callback and publishes evaluated issues $label',
-  drivenAdapterUnitTests,
-  async ({ readPullRequests, expectedUnobserved }) => {
-    const events: import('@wallpaperdb/factory-capabilities/observe').CollectedObservation[] = [];
-    const issueNode = {
-      ...issue,
-      number: 10,
-      url: 'https://github.com/rafaeltab/wallpaperdb/issues/10',
-      title: 'Evaluated issue',
-      parent: null,
-      labels: connection([{ name: 'ready-for-agent', color: '0e8a16' }]),
-      assignees: connection([]),
-      comments: { totalCount: 0 },
-      projectItems: connection([]),
-      blockedBy: connection([]),
-      closedByPullRequestsReferences: connection([]),
-      timelineItems: connection([]),
-    };
-    const source = githubObservations(
-      '/tmp',
-      () => Effect.succeed([]),
-      (facts) =>
-        Effect.succeed({
-          ...facts,
-          issues: facts.issues.map((issue) => ({
-            ...issue,
-            evaluation: {
-              allowed: true,
-              blockersReady: true,
-              verifiedAt: 100,
-              prerequisites: [],
-            },
-          })),
-        }),
-      async (args) => {
-        const query = args.join(' ');
-        if (query.includes('user(login:'))
-          return [
-            {
-              data: {
-                user: {
-                  projectV2: {
-                    id: 'P1',
-                    items: {
-                      nodes: [
-                        {
-                          id: 'I10',
-                          updatedAt: '2026-11-01T00:00:00Z',
-                          isArchived: false,
-                          content: {
-                            __typename: 'Issue',
-                            number: 10,
-                            url: issueNode.url,
-                            state: 'OPEN',
-                            updatedAt: '2026-11-01T00:00:00Z',
-                          },
-                        },
-                      ],
-                      pageInfo: { hasNextPage: false, endCursor: null },
-                    },
-                  },
-                },
-              },
-            },
-          ];
-        if (query.includes('i10:issue')) return { data: { repository: { i10: issueNode } } };
-        throw new Error(`Unexpected controlled request ${query}`);
-      },
-      { readPullRequests }
-    );
-    const facts = await Effect.runPromise(
-      source.read((item) =>
-        Effect.sync(() => {
-          events.push(item);
-        })
-      )
-    );
-    expect(facts.issues).toEqual([
-      expect.objectContaining({
-        number: 10,
-        evaluation: {
-          allowed: true,
-          blockersReady: true,
-          verifiedAt: 100,
-          prerequisites: [],
+  drivenAdapterIntegrationTests,
+  async ({ readPullRequests, expectedUnobserved }) =>
+    withGitHub(async (github) => {
+      const number = addIssue(github, { labels: ['ready-for-agent'] });
+      const evaluation = {
+        allowed: true,
+        blockersReady: true,
+        verifiedAt: 100,
+        prerequisites: [],
+      };
+      const { events, sync } = published(github.github, {
+        readPullRequests,
+        evaluate: (facts) =>
+          Effect.succeed({
+            ...facts,
+            issues: facts.issues.map((issue) => ({ ...issue, evaluation })),
+          }),
+      });
+      expect((await sync).issues).toEqual([expect.objectContaining({ number, evaluation })]);
+      expect(
+        events.filter((item) => item.kind === 'issue' && item.value.evaluation !== undefined)
+      ).toEqual([
+        {
+          kind: 'issue',
+          ...(expectedUnobserved ? { pullRequestsUnobserved: true } : {}),
+          value: expect.objectContaining({ number, evaluation }),
         },
-      }),
-    ]);
-    const evaluatedEvents = events.filter(
-      (item) => item.kind === 'issue' && item.value.evaluation !== undefined
-    );
-    expect(evaluatedEvents).toEqual([
-      expect.objectContaining({
-        kind: 'issue',
-        ...(expectedUnobserved ? { pullRequestsUnobserved: true } : {}),
-        value: expect.objectContaining({
-          number: 10,
-          evaluation: {
-            allowed: true,
-            blockersReady: true,
-            verifiedAt: 100,
-            prerequisites: [],
-          },
-        }),
-      }),
-    ]);
-  }
+      ]);
+    })
+);
+
+it(
+  'spends one point on each Project page, batch of 20 items and pull request with checks',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGitHub(async (github) => {
+      for (let index = 0; index < 60; index++) addIssue(github);
+      for (let index = 0; index < 50; index++) addIssue(github, { state: 'CLOSED' });
+      const pullRequests = Array.from({ length: 25 }, (_, index) =>
+        addPullRequest(github, { headRefName: `topic-${index}` })
+      );
+      for (const branch of ['topic-0', 'topic-1']) {
+        const commit = github.pushCommit(branch);
+        github.startCheck(commit, 'E2E Tests');
+      }
+      const listed = 60 + 50 + pullRequests.length;
+
+      await factsOf(github.github);
+
+      const spent = new Map<string, { requests: number; points: number }>();
+      for (const { operation, cost } of github.requests()) {
+        const { requests, points } = spent.get(operation) ?? { requests: 0, points: 0 };
+        spent.set(operation, { requests: requests + 1, points: points + cost });
+      }
+      const pages = Math.ceil(listed / 100);
+      // Every item is named twice: for what only changes with its timestamps and for the rest.
+      const batches = 2 * (Math.ceil(60 / 20) + Math.ceil(pullRequests.length / 20));
+      expect(Object.fromEntries(spent)).toEqual({
+        readProjectIndex: { requests: pages, points: pages },
+        selectIssuesAndPullRequests: { requests: batches, points: batches },
+        readCheckRequirements: { requests: 2, points: 2 },
+      });
+    })
 );

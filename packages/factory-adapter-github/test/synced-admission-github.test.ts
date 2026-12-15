@@ -5,13 +5,14 @@ import { githubIssues, githubObservations, syncedAdmission } from '../src/index.
 import type { VerifiedPrerequisite } from '../src/index.js';
 import { admissionVerdict, prerequisiteVerdict } from '@wallpaperdb/factory-capabilities/admission';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { type Host, readsOf } from './fixtures/github-reads.js';
 import { syncedEvidence } from './fixtures/synced.js';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
-type Host = Awaited<ReturnType<typeof protocol>>;
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
 const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/issues/${number}`;
 const pullUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`;
+const mergedAt = '2026-11-01T00:00:00Z';
 const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
 
 function issue(number: number, overrides: Record<string, unknown> = {}) {
@@ -91,7 +92,8 @@ const failedCheck = (fixture: FixturePull, name: string) =>
   }));
 
 async function withGithub(work: (host: Host) => Promise<void>) {
-  const host = await protocol({ origin: true });
+  // A pull request merges at this time, which the stack records below repeat.
+  const host = await protocol({ origin: true, github: { now: Date.parse(mergedAt) } });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
@@ -148,7 +150,7 @@ function project(host: Host, head: string, extra: ReturnType<typeof issue>[] = [
           pull(30, 'c'.repeat(40), {
             state: 'MERGED',
             mergeable: 'UNKNOWN',
-            mergedAt: '2026-11-01T00:00:00Z',
+            mergedAt,
             mergeCommit: { oid: host.base },
           }),
         ],
@@ -158,7 +160,7 @@ function project(host: Host, head: string, extra: ReturnType<typeof issue>[] = [
 }
 
 const sync = (host: Host) =>
-  Effect.runPromise(githubObservations(host.repository, () => Effect.succeed([])).read());
+  Effect.runPromise(githubObservations(readsOf(host), () => Effect.succeed([])).read());
 
 function evidenceOf(host: Host, published: readonly VerifiedPrerequisite[]) {
   return async () => {
@@ -244,7 +246,7 @@ it(
       const head = 'a'.repeat(40);
       const published = [{ issue: 2, pr: 20, commit: head }];
       const evaluated = async () => {
-        const before = (await githubCalls(host)).length;
+        const before = host.github.requests().length;
         const admission = syncedAdmission({
           project: host.repository,
           facts: Effect.succeed({ complete: false }),
@@ -253,9 +255,10 @@ it(
           now: Effect.succeed(0),
         });
         const facts = await Effect.runPromise(
-          githubObservations(host.repository, () => Effect.succeed([]), admission.evaluate).read()
+          githubObservations(readsOf(host), () => Effect.succeed([]), admission.evaluate).read()
         );
-        return { facts, requests: (await githubCalls(host)).slice(before) };
+        const requests = host.github.requests().slice(before);
+        return { facts, operations: requests.map(({ operation }) => operation) };
       };
 
       await host.save(project(host, head));
@@ -279,11 +282,7 @@ it(
         large.facts.issues.filter((item) => item.evaluation?.allowed).map((item) => item.number)
       ).toEqual([1, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
       // The whole Project arrives in pages and batches; nothing asks about one issue.
-      expect(large.requests).toHaveLength(small.requests.length);
-      for (const { args } of large.requests) {
-        expect(args.slice(0, 2)).toEqual(['api', 'graphql']);
-        expect(args.join(' ')).not.toMatch(/repository\([^)]*\) \{ issue\(number:/);
-      }
+      expect(large.operations).toEqual(small.operations);
     })
 );
 
@@ -413,7 +412,7 @@ it(
         pull(30, 'c'.repeat(40), {
           state: 'MERGED',
           mergeable: 'UNKNOWN',
-          mergedAt: '2026-11-01T00:00:00Z',
+          mergedAt,
           mergeCommit: { oid: 'e'.repeat(40) },
         }),
       ];
@@ -644,7 +643,6 @@ it(
   () =>
     withGithub(async (host) => {
       const head = 'c'.repeat(40);
-      const mergedAt = '2026-11-01T00:00:00Z';
       const stacked = project(host, 'a'.repeat(40));
       stacked.planning.nativePulls[3] = [
         pull(30, head, {
@@ -664,7 +662,7 @@ it(
       });
       const stackReads = async () =>
         (await githubCalls(host)).filter(({ args }) => args.join(' ').includes('/stacks?')).length;
-      const observations = githubObservations(host.repository, () => Effect.succeed([]));
+      const observations = githubObservations(readsOf(host), () => Effect.succeed([]));
       const landing = async () =>
         (await Effect.runPromise(observations.read())).pullRequests.find(
           (item) => item.number === 30
@@ -681,7 +679,6 @@ it(
 it('remembers that a stack delivered a merged layer', drivenAdapterIntegrationTests, () =>
   withGithub(async (host) => {
     const head = 'c'.repeat(40);
-    const mergedAt = '2026-11-01T00:00:00Z';
     const stacked = project(host, 'a'.repeat(40));
     stacked.planning.nativePulls[3] = [
       pull(30, head, {
@@ -704,7 +701,7 @@ it('remembers that a stack delivered a merged layer', drivenAdapterIntegrationTe
         },
       ],
     });
-    const observations = githubObservations(host.repository, () => Effect.succeed([]));
+    const observations = githubObservations(readsOf(host), () => Effect.succeed([]));
 
     for (const _ of [1, 2]) {
       const facts = await Effect.runPromise(observations.read());
@@ -738,7 +735,7 @@ it(
         project: host.repository,
         base: host.base,
         synced: syncedEvidence({
-          project: host.repository,
+          host,
           published: Effect.succeed([{ issue: 2, pr: 20, commit: head }]),
         }),
       });
@@ -785,7 +782,7 @@ it(
       const issues = githubIssues({
         project: host.repository,
         base: host.base,
-        synced: syncedEvidence({ project: host.repository }),
+        synced: syncedEvidence({ host }),
       });
 
       expect(await Effect.runPromise(issues.inspect(1))).toMatchObject({

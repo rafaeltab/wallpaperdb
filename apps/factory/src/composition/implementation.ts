@@ -91,6 +91,7 @@ import {
   syncedAdmission,
   githubPlanning,
   githubObservations,
+  type SdkSend,
   githubRequests,
   scheduledStackRegistrations,
   githubPermissionObservations,
@@ -307,6 +308,8 @@ export async function startFactory(
       });
     const metadataGithub = (args: readonly string[], signal?: AbortSignal) =>
       github(args, signal, 'background');
+    const metadataSend: SdkSend = (name, call, options) =>
+      github.send(name, call, { ...options, priority: 'background' });
     let ciPolicyUrl: string | undefined;
     const scheduleStore = fileScheduleStore(configuration.FACTORY_STATE);
     const managedRebases = scheduleStore
@@ -375,6 +378,7 @@ export async function startFactory(
     ): Parameters<typeof githubIssues>[0] => ({
       project,
       read,
+      send: github.send,
       synced: admissionEvidence.current,
       registerStack: stackRegistrations.schedule,
       ignoredCiChecks,
@@ -693,11 +697,10 @@ export async function startFactory(
           Layer.succeed(
             ObservationSource,
             githubObservations(
-              project,
+              { read: metadataGithub, send: metadataSend },
               () =>
                 Effect.map(scheduleStore.read(), (state) => state.admissions.map((a) => a.issue)),
               permissions.automationBlocked ? undefined : admissionEvidence.evaluate,
-              metadataGithub,
               {
                 directory: configuration.FACTORY_STATE,
                 readIssues: !missing('issues-read'),

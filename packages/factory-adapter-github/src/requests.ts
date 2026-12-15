@@ -10,6 +10,7 @@ import {
   type GitHubAccess,
   type SdkCall,
   type SdkOperation,
+  type SendOptions,
 } from './sdk-requests.js';
 
 export interface MutationGuard {
@@ -218,16 +219,7 @@ export function githubRequests(config: {
     send: <Name extends SdkOperation, Value>(
       name: Name,
       call: SdkCall<Name, Value>,
-      {
-        signal,
-        priority = 'work',
-        singlePage,
-      }: {
-        signal?: AbortSignal;
-        priority?: Priority;
-        /** Reserves quota for one request of a list operation, whose call reads one page only. */
-        singlePage?: boolean;
-      } = {}
+      { signal, priority = 'work', singlePage }: SendOptions = {}
     ) => request(sdkRequest(config.github, name, call, singlePage), signal, priority),
     startupRead: <Name extends SdkOperation, Value>(
       name: Name,

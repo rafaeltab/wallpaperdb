@@ -1,6 +1,4 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readFile, writeFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
 import { format } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
@@ -56,34 +54,6 @@ it(
     };
     try {
       await host.save({ planning, planner: { status: 'running', proposal: deferred } });
-      const original = `${host.directory}/commands/original-protocol.mjs`;
-      await writeFile(original, await readFile(`${host.directory}/commands/gh.mjs`, 'utf8'));
-      const phaseFile = `${host.directory}/priority-phase`;
-      // Project choices can change independently of issue.updatedAt. The next
-      // model receives the poll's P0 input. The batch must survive the failed
-      // acceptance write without recollecting the restored P2 input or asking
-      // another model to replace this completed proposal.
-      await host.nodeCommand(
-        'gh',
-        `
-      import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-      import { runProtocol } from ${JSON.stringify(pathToFileURL(original).href)};
-      const args = process.argv.slice(2);
-      const phaseFile = ${JSON.stringify(phaseFile)};
-      const sync = args.join(' ').includes('projectV2(number:7)');
-      if (sync && existsSync(phaseFile)) {
-        const phase = Number(readFileSync(phaseFile, 'utf8'));
-        const config = JSON.parse(readFileSync(process.env.FACTORY_FIXTURE, 'utf8'));
-        config.planning.projectItems[0].priority = phase === 0
-          ? { name: 'P0', optionId: 'priority-P0' }
-          : { name: 'P2', optionId: 'priority-P2' };
-        writeFileSync(process.env.FACTORY_FIXTURE, JSON.stringify(config));
-        writeFileSync(phaseFile, String(phase + 1));
-      }
-      process.exitCode = await runProtocol(process.env, [process.argv[0], 'gh', ...args], console);
-    `,
-        { module: true }
-      );
       running = await startFactory({
         ...host.mcpEnvironment,
         ...host.githubEnvironment,
@@ -128,8 +98,7 @@ it(
       database.exec(`CREATE TRIGGER reject_retained_success BEFORE INSERT ON records
       WHEN NEW.name LIKE 'planning-accepted-%'
       BEGIN SELECT RAISE(FAIL, 'Controlled retained success write failure'); END;`);
-      await host.save({
-        planning,
+      const selecting = {
         planner: {
           status: 'completed',
           proposal: {
@@ -147,9 +116,20 @@ it(
             deferred: [],
           },
         },
-      });
-      await writeFile(phaseFile, '0');
+      };
+      // Project choices can change independently of issue.updatedAt. The next
+      // model receives the poll's P0 input. The batch must survive the failed
+      // acceptance write without recollecting the restored P2 input or asking
+      // another model to replace this completed proposal.
+      const [projectItem] = planning.projectItems;
+      const urgent = { ...projectItem, priority: { name: 'P0', optionId: 'priority-P0' } };
+      await host.save({ planning: { ...planning, projectItems: [urgent] }, ...selecting });
       vi.setSystemTime(Date.now() + 6 * 60_000);
+      await vi.waitFor(async () => expect(await starts()).toHaveLength(2), {
+        timeout: 6000,
+        interval: 20,
+      });
+      await host.save({ planning, ...selecting });
       await vi.waitFor(
         () =>
           expect(

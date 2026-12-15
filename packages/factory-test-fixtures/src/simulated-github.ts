@@ -21,3 +21,16 @@ export async function simulatedGitHub(
   for (const resource of ['core', 'graphql', 'search']) github.setQuota(resource, generousQuota);
   return github;
 }
+
+/** Charges the read of a small Project as GitHub charges that of a large one. */
+export function withProjectReadCost(driver: ProtocolDriver, cost: number): ProtocolDriver {
+  return {
+    name: driver.name,
+    connect: (simulation) =>
+      driver.connect({
+        ...simulation,
+        receive: (operation, usual) =>
+          simulation.receive(operation, operation === 'readProjectIndex' ? cost : usual),
+      }),
+  };
+}

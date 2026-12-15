@@ -34,6 +34,8 @@ export type OperationName =
   | 'readPullRequest'
   | 'readPullRequests'
   | 'listPullRequests'
+  | 'selectPullRequests'
+  | 'readPullRequestMerge'
   | 'readIssuesAndPullRequests'
   | 'selectIssuesAndPullRequests'
   | 'compareCommits'

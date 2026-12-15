@@ -15,6 +15,29 @@ import { user } from './related-objects.js';
  */
 const nestedSelections: Readonly<Record<string, string>> = {
   ...nestedPullRequestSelections,
+  latestBaseRefEvents: `latestBaseRefEvents: timelineItems(
+    last: 100
+    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]
+  ) {
+    nodes {
+      __typename
+      ... on BaseRefDeletedEvent {
+        baseRefName
+      }
+      ... on BaseRefForcePushedEvent {
+        beforeCommit {
+          oid
+        }
+        ref {
+          name
+          prefix
+        }
+      }
+    }
+    pageInfo {
+      hasPreviousPage
+    }
+  }`,
   reviewRequests: `reviewRequests(first: 100) {
     nodes {
       requestedReviewer {
@@ -109,7 +132,25 @@ const selectedCheck = z.discriminatedUnion('__typename', [
   }),
 ]);
 
+const selectedBaseRefEvent = z.discriminatedUnion('__typename', [
+  z.object({ __typename: z.literal('BaseRefChangedEvent') }),
+  z.object({ __typename: z.literal('BaseRefDeletedEvent'), baseRefName: z.string().nullable() }),
+  z.object({
+    __typename: z.literal('BaseRefForcePushedEvent'),
+    beforeCommit: commitId,
+    ref: z.object({ name: z.string(), prefix: z.string() }).nullable(),
+  }),
+]);
+
+const latestBaseRefEvents = z
+  .object({
+    nodes: z.array(selectedBaseRefEvent.nullable()),
+    pageInfo: z.object({ hasPreviousPage: z.boolean() }),
+  })
+  .transform(({ nodes, pageInfo }) => ({ events: nodes, hasEarlier: pageInfo.hasPreviousPage }));
+
 export const selectedPullRequestSchema = pullRequestSchema.extend({
+  latestBaseRefEvents,
   reviewRequests: completeConnection(z.object({ requestedReviewer: selectedReviewer.nullable() })),
   reviews: completeConnection(
     z.object({
@@ -135,6 +176,7 @@ export const selectedPullRequestFragments = (fields: readonly string[]) =>
 /**
  * A pull request as a read of chosen fields reports it. Its reviews, review requests and status
  * checks hold less than those of a `PullRequest`, and check states are GitHub's own words, so a
- * state GitHub adds later does not fail the read.
+ * state GitHub adds later does not fail the read. `latestBaseRefEvents` holds the last hundred
+ * events that changed, deleted or force-pushed the base branch, oldest first, whatever their number.
  */
 export type SelectedPullRequest = z.infer<typeof selectedPullRequestSchema>;

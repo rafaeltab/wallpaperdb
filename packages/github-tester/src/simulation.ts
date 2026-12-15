@@ -38,6 +38,8 @@ const operations = {
   readPullRequest: { api: 'graphql', resource: 'graphql', cost: 1 },
   readPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   listPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
+  selectPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readPullRequestMerge: { api: 'rest', resource: 'core', cost: 1 },
   readIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   selectIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   compareCommits: { api: 'rest', resource: 'core', cost: 1 },

@@ -153,6 +153,9 @@ export function queryCost({
   return Math.max(1, Math.round(needed / 100));
 }
 
+/** Lists a read of chosen fields can choose beside those every pull request is read with. */
+const selectablePullRequestLists = [...connections.pullRequest, 'latestBaseRefEvents'];
+
 interface SelectedItems {
   readonly count: number;
   readonly fields: readonly string[];
@@ -163,15 +166,18 @@ const selectedPaths = (paths: readonly string[], fields: readonly string[]) =>
 
 /** What GitHub charges a query that reads only these fields of each item. */
 export function selectionCost({
-  issues,
+  issues = { count: 0, fields: [] },
   pullRequests,
+  lists = 0,
 }: {
-  readonly issues: SelectedItems;
+  readonly issues?: SelectedItems;
   readonly pullRequests: SelectedItems;
+  readonly lists?: number;
 }): number {
   const needed =
     issues.count * selectedPaths(connections.issue, issues.fields).length +
-    pullRequests.count * selectedPaths(connections.pullRequest, pullRequests.fields).length;
+    pullRequests.count * selectedPaths(selectablePullRequestLists, pullRequests.fields).length +
+    lists;
   return Math.max(1, Math.round(needed / 100));
 }
 
@@ -181,10 +187,21 @@ export function incompleteItem(
   item: unknown,
   fields: readonly string[]
 ): GitHubFailure | null {
-  const messages = selectedPaths(connections[kind], fields)
-    .filter((path) => listAt(item, path).length > connectionSize)
-    .map((path) => `${path}: GitHub holds more entries than it returned`);
-  return messages.length > 0 ? { kind: 'incomplete-read', message: messages.join('; ') } : null;
+  return incompleteLists(truncated(item, selectedPaths(connections[kind], fields)));
+}
+
+/** What the SDK reports when one of these listed pull requests holds an incomplete chosen list. */
+export function incompleteSelection(
+  pullRequests: readonly PullRequest[],
+  fields: readonly string[],
+  list: string
+): GitHubFailure | null {
+  const chosen = selectedPaths(connections.pullRequest, fields);
+  return incompleteLists(
+    pullRequests.flatMap((pullRequest, index) =>
+      truncated(pullRequest, chosen, `${list}.${index}.`)
+    )
+  );
 }
 
 /** An issue or a pull request of an answer, with the path that leads to it there. */
@@ -204,11 +221,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function truncated(item: Issue | PullRequest | null, paths: readonly string[], path: string) {
+function truncated(item: unknown, paths: readonly string[], prefix = '') {
   return paths
     .filter((name) => listAt(item, name).length > connectionSize)
-    .map((name) => `${path}.${name}: GitHub holds more entries than it returned`);
+    .map((name) => `${prefix}${name}: GitHub holds more entries than it returned`);
 }
+
+const incompleteLists = (messages: readonly string[]): GitHubFailure | null =>
+  messages.length > 0 ? { kind: 'incomplete-read', message: messages.join('; ') } : null;
 
 /**
  * What the SDK reports when an answer holds an issue or a pull request with a list longer than
@@ -218,10 +238,10 @@ function truncated(item: Issue | PullRequest | null, paths: readonly string[], p
 export function incompleteReads(answered: readonly Answered[]): GitHubFailure | null {
   const messages = answered.flatMap((item) =>
     'issue' in item
-      ? truncated(item.issue, connections.issue, item.path)
-      : truncated(item.pullRequest, connections.pullRequest, item.path)
+      ? truncated(item.issue, connections.issue, `${item.path}.`)
+      : truncated(item.pullRequest, connections.pullRequest, `${item.path}.`)
   );
-  return messages.length > 0 ? { kind: 'incomplete-read', message: messages.join('; ') } : null;
+  return incompleteLists(messages);
 }
 
 export interface PullRequestFilter {

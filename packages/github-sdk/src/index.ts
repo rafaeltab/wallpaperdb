@@ -4,6 +4,7 @@ export type { CommitRelation } from './commit-relation.js';
 export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
 export type {
   Access,
+  BranchLookup,
   CallOptions,
   CheckReference,
   CheckRequirement,
@@ -21,6 +22,7 @@ export type {
   IssueLookup,
   IssueReadOptions,
   ItemRead,
+  ItemSelection,
   PagedOptions,
   ProjectAccess,
   ProjectIndex,
@@ -31,9 +33,11 @@ export type {
   PullRequestList,
   PullRequestListOptions,
   PullRequestLookup,
+  PullRequestSelection,
   QuotaFacts,
   ResponseFacts,
   SelectedIssuesAndPullRequests,
+  SelectedPullRequestList,
   TokenScopes,
   ValidationErrorDetail,
   WorkflowJobList,
@@ -57,6 +61,7 @@ export type {
   RequestedReviewer,
   ReviewRequest,
 } from './pull-request.js';
+export type { PullRequestMerge } from './pull-request-merge.js';
 export type { IndexedProjectItem } from './project-index.js';
 export type { RateLimit, ResourceQuota } from './rate-limit.js';
 export type {

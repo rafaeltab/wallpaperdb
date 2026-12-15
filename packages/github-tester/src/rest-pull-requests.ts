@@ -6,20 +6,23 @@ import { lockReasons, restLabel, restRepositoryUrl, restUser } from './rest-issu
 import { notFoundAt, rejectedAt } from './rest-pages.js';
 
 const pullRequestPath = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/;
+const readDocumentation = 'https://docs.github.com/rest/pulls/pulls#get-a-pull-request';
 const documentation = 'https://docs.github.com/rest/pulls/pulls#update-a-pull-request';
 const notFound = notFoundAt(documentation);
+const unreadable = notFoundAt(readDocumentation);
 
 const mergeability = { CONFLICTING: false, MERGEABLE: true, UNKNOWN: null } as const;
 
 function mergeFacts(pullRequest: PullRequest) {
-  const mergeable = mergeability[pullRequest.mergeable];
+  // GitHub stops working out whether a pull request merges once it is merged.
+  const mergeable = pullRequest.merged ? null : mergeability[pullRequest.mergeable];
   return {
     // GitHub keeps the commit of its last test merge until the pull request is merged.
     merge_commit_sha:
       pullRequest.mergeCommit?.oid ??
       commitNamed(`test merge of pull request ${pullRequest.number}`),
     mergeable,
-    mergeable_state: pullRequest.mergeStateStatus.toLowerCase(),
+    mergeable_state: pullRequest.merged ? 'unknown' : pullRequest.mergeStateStatus.toLowerCase(),
     merged: pullRequest.merged,
     merged_at: pullRequest.mergedAt,
     merged_by: pullRequest.mergedBy && restUser(pullRequest.mergedBy),
@@ -129,13 +132,24 @@ export function createPullRequestApi(
 
   return (method, url, body) => {
     const [, owner, name, number] = pullRequestPath.exec(url.pathname) ?? [];
-    if (method !== 'PATCH' || number === undefined) return null;
+    if (number === undefined) return null;
+    const { nameWithOwner } = simulation.repository();
+    const addressed = `${owner}/${name}`.toLowerCase() === nameWithOwner.toLowerCase();
+    if (method === 'GET') {
+      return {
+        operation: 'readPullRequestMerge',
+        answer() {
+          const pullRequest = addressed ? simulation.pullRequest(Number(number)) : null;
+          return pullRequest ? { body: answered(pullRequest) } : unreadable;
+        },
+      };
+    }
+    if (method !== 'PATCH') return null;
     const base = requestedBase(body);
     return {
       operation: 'changePullRequestBase',
       answer() {
-        const { nameWithOwner } = simulation.repository();
-        if (`${owner}/${name}`.toLowerCase() !== nameWithOwner.toLowerCase()) return notFound;
+        if (!addressed) return notFound;
         const written = simulation.changePullRequestBase(Number(number), base);
         return 'rejection' in written
           ? rejectedAt(documentation, written.rejection)

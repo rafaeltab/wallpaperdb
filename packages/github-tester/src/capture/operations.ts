@@ -85,10 +85,21 @@ const selectedPullRequestFields = [
   'state',
   'closingIssuesReferences',
   'labels',
+  'latestBaseRefEvents',
   'reviewRequests',
   'reviews',
   'statusCheckRollup',
 ] as const;
+
+export const selectedPullRequests = [
+  capturedPullRequests.open,
+  capturedPullRequests.draft,
+  capturedPullRequests.closed,
+  capturedPullRequests.checked,
+] as const;
+
+/** A branch the capture repository does not have. */
+export const missingBranch = 'capture/absent';
 
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
@@ -160,6 +171,15 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
     ]),
   listPullRequests: (github) =>
     github.listPullRequests({ base: 'main', states: ['OPEN', 'MERGED'], pageSize: 1 }),
+  selectPullRequests: (github) =>
+    github.selectPullRequests({
+      fields: ['number', 'state', 'headRefName', 'statusCheckRollup'],
+      base: 'main',
+      states: ['OPEN'],
+      pageSize: 1,
+      limit: 2,
+    }),
+  readPullRequestMerge: (github) => github.readPullRequestMerge(capturedPullRequests.merged),
   readIssuesAndPullRequests: (github) =>
     github.readIssuesAndPullRequests({
       issues: [capturedIssues.issue, capturedPullRequests.open],
@@ -173,9 +193,11 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
           fields: selectedIssueFields,
         },
         pullRequests: {
-          numbers: [capturedPullRequests.open, capturedPullRequests.checked],
+          numbers: selectedPullRequests,
           fields: selectedPullRequestFields,
         },
+        branches: ['main', missingBranch],
+        defaultBranch: true,
       },
       { projectFields: ['Status'] }
     ),

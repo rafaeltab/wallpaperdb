@@ -1,12 +1,14 @@
-import type { CommitComparison, GitHubFailure } from '@wallpaperdb/github-sdk';
+import type { CommitComparison, GitHubFailure, PullRequestMerge } from '@wallpaperdb/github-sdk';
 import { expect, it } from 'vitest';
 import type { CapturedOperation } from '../src/capture/index.js';
 import {
   capturedFailures,
   capturedIssues,
   capturedPullRequests,
+  missingBranch,
   missingCheck,
   missingIssue,
+  selectedPullRequests,
 } from '../src/capture/operations.js';
 import {
   operations,
@@ -141,13 +143,23 @@ function reportedPullRequest(answered: PullRequestAnswer) {
   };
 }
 
+type SelectedPullRequestAnswer = PullRequestAnswer & {
+  readonly latestBaseRefEvents: Connection & {
+    readonly pageInfo: { readonly hasPreviousPage: boolean };
+  };
+};
+
 /** The SDK reports each connection of the selected fields as the list of its nodes. */
-function reportedSelection(answered: PullRequestAnswer) {
+function reportedSelection(answered: SelectedPullRequestAnswer) {
   const { timelineItems: _unselected, ...reported } = reportedPullRequest({
     ...answered,
     timelineItems: { nodes: [] },
   });
-  return reported;
+  const { nodes, pageInfo } = answered.latestBaseRefEvents;
+  return {
+    ...reported,
+    latestBaseRefEvents: { events: nodes, hasEarlier: pageInfo.hasPreviousPage },
+  };
 }
 
 /** What the SDK reports for the numbered items of a read of many, each answered under its alias. */
@@ -299,6 +311,36 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       totalCount: pages[pages.length - 1].totalCount,
     };
   },
+  selectPullRequests: (answers) => {
+    const pages = (
+      answers as { data: { repository: { pullRequests: ListAnswer<PullRequestAnswer> } } }[]
+    ).map(({ data }) => data.repository.pullRequests);
+    return {
+      pullRequests: pages.flatMap(({ nodes }) =>
+        nodes.map(({ statusCheckRollup: rollup, ...pullRequest }) => ({
+          ...pullRequest,
+          statusCheckRollup: rollup && { ...rollup, contexts: rollup.contexts.nodes },
+        }))
+      ),
+      totalCount: pages[pages.length - 1].totalCount,
+    };
+  },
+  readPullRequestMerge: ([answer]) => {
+    const { base, head, html_url, merge_commit_sha, merged, merged_at, number } =
+      answer as PullRequestMerge & Record<string, unknown>;
+    return {
+      base: {
+        ref: base.ref,
+        repo: { default_branch: base.repo.default_branch, full_name: base.repo.full_name },
+      },
+      head: { sha: head.sha },
+      html_url,
+      merge_commit_sha,
+      merged,
+      merged_at,
+      number,
+    };
+  },
   readIssuesAndPullRequests: ([answer]) => ({
     issues: lookups(
       answer,
@@ -319,12 +361,21 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
     const { repository } = (
       answer as {
         data: {
-          repository: { issue0: IssueAnswer; issue1: null } & Record<string, PullRequestAnswer>;
+          repository: {
+            issue0: IssueAnswer;
+            branch0: { target: { oid: string } };
+            defaultBranchRef: { name: string; target: { oid: string } };
+          } & Record<string, SelectedPullRequestAnswer>;
         };
       }
     ).data;
-    const { open, checked } = capturedPullRequests;
+    const { name, target } = repository.defaultBranchRef;
     return {
+      branches: [
+        { name: 'main', oid: repository.branch0.target.oid },
+        { name: missingBranch, oid: null },
+      ],
+      defaultBranch: { name, oid: target.oid },
       issues: [
         {
           number: capturedIssues.issue,
@@ -341,7 +392,7 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
           },
         },
       ],
-      pullRequests: [open, checked].map((number, index) => ({
+      pullRequests: selectedPullRequests.map((number, index) => ({
         number,
         ok: true,
         item: reportedSelection(repository[`pullRequest${index}`]),

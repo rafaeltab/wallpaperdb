@@ -37,7 +37,7 @@ export const schema = buildSchema(`
   enum MergeCommitMessage { PR_TITLE PR_BODY BLANK }
   enum MergeStateStatus { DIRTY UNKNOWN BLOCKED BEHIND DRAFT UNSTABLE HAS_HOOKS CLEAN }
   enum MergeableState { MERGEABLE CONFLICTING UNKNOWN }
-  enum OrderDirection { ASC }
+  enum OrderDirection { ASC DESC }
   enum MergeCommitTitle { PR_TITLE MERGE_MESSAGE }
   enum PullRequestCreationPolicy { ALL COLLABORATORS_ONLY }
   enum PullRequestMergeMethod { MERGE SQUASH REBASE }
@@ -77,6 +77,7 @@ export const schema = buildSchema(`
   type PageInfo {
     endCursor: String
     hasNextPage: Boolean!
+    hasPreviousPage: Boolean!
   }
 
   input IssueOrder {
@@ -435,6 +436,7 @@ export const schema = buildSchema(`
     timelineItems(
       first: Int
       itemTypes: [PullRequestTimelineItemsItemType!]
+      last: Int
     ): PullRequestTimelineItemsConnection!
     title: String!
     titleHTML: HTML!

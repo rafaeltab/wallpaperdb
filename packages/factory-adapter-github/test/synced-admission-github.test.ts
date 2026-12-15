@@ -590,6 +590,29 @@ it.each<[string, Interception]>([
 );
 
 it(
+  'fails the fresh admission check closed on a blocker of another repository',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const foreign = {
+        __typename: 'Issue',
+        id: 'I_foreign',
+        number: 2,
+        state: 'OPEN',
+        title: 'Foreign',
+        url: 'https://github.com/outside/repository/issues/2',
+      } as const;
+      const interception: Interception = {
+        issue: (number) => (number === 1 ? { fields: { blockedBy: [foreign] } } : undefined),
+      };
+      await expect(freshCheck(host, interception)).rejects.toMatchObject({
+        operation: 'fresh-admission-check',
+        cause: { message: 'Unsupported foreign blocker' },
+      });
+    })
+);
+
+it(
   'rejects the admission when the candidate left the WallpaperDB Project since the sync',
   drivenAdapterIntegrationTests,
   () =>

@@ -1,4 +1,3 @@
-import type { GitHub } from '@wallpaperdb/github-sdk';
 import { cliRequest } from './cli-requests.js';
 import { requestBudget, type RequestClock } from './request-budget.js';
 import type { Dispatch, Refused } from './request-dispatch.js';
@@ -8,6 +7,7 @@ import {
   budgetResponses,
   sdkRequest,
   withLogin,
+  type GitHubAccess,
   type SdkCall,
   type SdkOperation,
 } from './sdk-requests.js';
@@ -31,7 +31,7 @@ export function githubRequests(config: {
   project: string;
   directory: string;
   signal: AbortSignal;
-  github: GitHub | undefined;
+  github: GitHubAccess;
   clock?: RequestClock;
 }) {
   const budget = requestBudget(config.directory, config.clock);

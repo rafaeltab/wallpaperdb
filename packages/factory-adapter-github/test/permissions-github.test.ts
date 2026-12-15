@@ -9,7 +9,7 @@ import { githubPermissionObservations, githubRequests } from '../src/index.js';
 
 async function observePermissions(
   arrange: (github: GitHubTester) => void,
-  login?: { loggedOut: true }
+  login?: 'logged-out' | 'unavailable'
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-permissions-'));
   const github = await simulatedGitHub({ driver: sdkDriver() });
@@ -18,7 +18,7 @@ async function observePermissions(
     project: directory,
     directory,
     signal: lifetime.signal,
-    github: login?.loggedOut ? undefined : github.github,
+    github: login ?? github.github,
   });
   try {
     arrange(github);
@@ -56,10 +56,10 @@ it(
         .map(({ operation, resource, cost, failure }) => ({ operation, resource, cost, failure }))
         .sort((left, right) => left.operation.localeCompare(right.operation))
     ).toEqual([
-      { operation: 'listIssues', resource: 'graphql', cost: 1, failure: null },
-      { operation: 'listPullRequests', resource: 'graphql', cost: 1, failure: null },
+      { operation: 'checkIssueAccess', resource: 'graphql', cost: 1, failure: null },
+      { operation: 'checkProjectAccess', resource: 'graphql', cost: 1, failure: null },
+      { operation: 'checkPullRequestAccess', resource: 'graphql', cost: 1, failure: null },
       { operation: 'listWorkflowRuns', resource: 'core', cost: 1, failure: null },
-      { operation: 'readProject', resource: 'graphql', cost: 1, failure: null },
       { operation: 'readRepository', resource: 'graphql', cost: 1, failure: null },
     ]);
   }
@@ -72,7 +72,7 @@ it(
     const { permissions } = await observePermissions((github) => {
       github.failNextRequest(
         { kind: 'http-status', status: 403 },
-        { operation: 'listPullRequests' }
+        { operation: 'checkPullRequestAccess' }
       );
       github.failNextRequest(
         { kind: 'http-status', status: 403 },
@@ -101,16 +101,19 @@ it(
     const { permissions } = await observePermissions((github) => {
       github.failNextRequest(
         { kind: 'secondary-rate-limit', retryAfterSeconds: 0 },
-        { operation: 'listPullRequests' }
+        { operation: 'checkPullRequestAccess' }
       );
-      github.failNextRequest({ kind: 'http-status', status: 404 }, { operation: 'listIssues' });
+      github.failNextRequest(
+        { kind: 'http-status', status: 404 },
+        { operation: 'checkIssueAccess' }
+      );
       github.failNextRequest({ kind: 'unavailable' }, { operation: 'listWorkflowRuns' });
       github.failNextRequest(
         {
           kind: 'graphql-errors',
           errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a ProjectV2.' }],
         },
-        { operation: 'readProject' }
+        { operation: 'checkProjectAccess' }
       );
       github.setTokenScopes(null);
     });
@@ -183,12 +186,44 @@ it(
   'reports every permission missing without a login and asks GitHub nothing',
   drivenAdapterIntegrationTests,
   async () => {
-    const { permissions, requests } = await observePermissions(() => undefined, {
-      loggedOut: true,
-    });
+    const { permissions, requests } = await observePermissions(() => undefined, 'logged-out');
 
     expect(permissions).toEqual(everyPermission('missing'));
     expect(requests).toEqual([]);
+  }
+);
+
+it(
+  'leaves every permission unverified when the login could not be read and asks GitHub nothing',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { permissions, requests } = await observePermissions(() => undefined, 'unavailable');
+
+    expect(permissions).toEqual(everyPermission('unverified'));
+    expect(requests).toEqual([]);
+  }
+);
+
+it(
+  'keeps repository permissions granted for a login without Project scope',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { permissions } = await observePermissions((github) => {
+      github.setTokenScopes(['gist', 'read:org', 'repo']);
+      github.failNextRequest(
+        {
+          kind: 'graphql-errors',
+          errors: [{ type: 'INSUFFICIENT_SCOPES', message: 'The read:project scope is missing.' }],
+        },
+        { operation: 'checkProjectAccess' }
+      );
+    });
+
+    expect(permissions).toEqual({
+      ...everyPermission('granted'),
+      'project-read': 'missing',
+      'project-write': 'missing',
+    });
   }
 );
 

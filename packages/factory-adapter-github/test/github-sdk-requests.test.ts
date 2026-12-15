@@ -16,7 +16,7 @@ interface Scenario {
   github: GitHubTester;
   stop: AbortController;
   elapsed(): number;
-  open(login?: { loggedOut: true }): ReturnType<typeof githubRequests>;
+  open(login?: 'logged-out'): ReturnType<typeof githubRequests>;
 }
 
 async function withRequestOwner(work: (scenario: Scenario) => Promise<void>) {
@@ -43,7 +43,7 @@ async function withRequestOwner(work: (scenario: Scenario) => Promise<void>) {
           project: directory,
           directory: join(directory, 'state'),
           signal: stop.signal,
-          github: login?.loggedOut ? undefined : github.github,
+          github: login ?? github.github,
           clock,
         });
         owners.push(owner);
@@ -467,7 +467,7 @@ it.each([
 
 it('refuses every request as unauthenticated without a login', drivenAdapterIntegrationTests, () =>
   withRequestOwner(async ({ github, open }) => {
-    const requests = open({ loggedOut: true });
+    const requests = open('logged-out');
 
     const refused = await requests.send('readRepository', (read, options) => read(options));
 

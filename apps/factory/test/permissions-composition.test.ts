@@ -80,7 +80,7 @@ it(
       );
       host.github.failNextRequest(
         { kind: 'http-status', status: 403 },
-        { operation: 'listPullRequests' }
+        { operation: 'checkPullRequestAccess' }
       );
       await host.save({
         planning: {

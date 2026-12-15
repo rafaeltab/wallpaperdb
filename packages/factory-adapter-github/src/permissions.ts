@@ -88,10 +88,10 @@ export function githubPermissionObservations(read: StartupRead) {
       );
     const { pulls, issues, access, project, actions } = yield* Effect.all(
       {
-        pulls: observe('listPullRequests', (list, options) => list({ ...options, limit: 1 })),
-        issues: observe('listIssues', (list, options) => list({ ...options, limit: 1 })),
+        pulls: observe('checkPullRequestAccess', (check, options) => check(options)),
+        issues: observe('checkIssueAccess', (check, options) => check(options)),
         access: observe('readRepository', (repository, options) => repository(options)),
-        project: observe('readProject', (project, options) => project(options)),
+        project: observe('checkProjectAccess', (check, options) => check(options)),
         actions: observe('listWorkflowRuns', (list, options) => list({ ...options, limit: 1 })),
       },
       { concurrency: 'unbounded' }

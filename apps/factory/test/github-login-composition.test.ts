@@ -58,10 +58,10 @@ it('checks its GitHub permissions with the token of the gh login', serviceCompos
       const startup = host.github.requests().map(({ operation }) => operation);
       expect(startup[0]).toBe('readRateLimit');
       expect(startup.slice(1).sort()).toEqual([
-        'listIssues',
-        'listPullRequests',
+        'checkIssueAccess',
+        'checkProjectAccess',
+        'checkPullRequestAccess',
         'listWorkflowRuns',
-        'readProject',
         'readRepository',
       ]);
       expect(host.github.http?.requests().map(({ headers }) => headers.authorization)).toEqual(
@@ -93,4 +93,30 @@ it(
         expect(await loginReads(host)).toEqual([{ binary: 'gh', args: ['auth', 'token'] }]);
       }
     )
+);
+
+it(
+  'leaves its GitHub permissions unverified when gh dies before answering with the login',
+  serviceCompositionTests,
+  async () => {
+    const logged = vi.spyOn(console, 'log');
+    try {
+      await startedFactory(
+        async (host) => {
+          await host.nodeCommand('gh', "process.kill(process.pid, 'SIGKILL');");
+        },
+        async (host, board) => {
+          expect(board.meta.factory.permissions?.checks).toEqual(
+            expect.arrayContaining(
+              hostingPermissions.map((permission) => ({ permission, state: 'unverified' }))
+            )
+          );
+          expect(host.github.http?.requests()).toEqual([]);
+          expect(logged.mock.calls.flat().join('\n')).toContain('GitHub login could not be read');
+        }
+      );
+    } finally {
+      logged.mockRestore();
+    }
+  }
 );

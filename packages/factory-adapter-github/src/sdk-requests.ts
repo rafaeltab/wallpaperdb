@@ -13,6 +13,9 @@ export type SdkCall<Name extends SdkOperation, Value> = (
 
 const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true }> = {
   readRepository: { resource: 'graphql' },
+  checkIssueAccess: { resource: 'graphql' },
+  checkPullRequestAccess: { resource: 'graphql' },
+  checkProjectAccess: { resource: 'graphql' },
   readIssue: { resource: 'graphql' },
   readIssues: { resource: 'graphql' },
   listIssues: { resource: 'graphql' },
@@ -36,9 +39,7 @@ const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true 
 
 const requestTimeoutMs = 30_000;
 
-const noLogin: Refused = {
-  ok: false,
-  failure: { kind: 'authentication', status: 401, message: 'No GitHub login' },
+const noFacts: Pick<Refused, 'quota' | 'scopes'> = {
   quota: {
     resource: null,
     limit: null,
@@ -51,12 +52,30 @@ const noLogin: Refused = {
   scopes: null,
 };
 
+const withoutClient = {
+  'logged-out': {
+    ok: false,
+    failure: { kind: 'authentication', status: 401, message: 'No GitHub login' },
+    ...noFacts,
+  },
+  unavailable: {
+    ok: false,
+    failure: { kind: 'unavailable', message: 'The GitHub login could not be read' },
+    ...noFacts,
+  },
+} satisfies Record<string, Refused>;
+
+/** The SDK client, or why the maintainer's login gave no token to build one with. */
+export type GitHubAccess = GitHub | keyof typeof withoutClient;
+
 export function withLogin<Value>(
-  github: GitHub | undefined,
+  github: GitHubAccess,
   call: (github: GitHub, options: CallOptions) => Promise<GitHubResult<Value>>,
   signal: AbortSignal
 ): Promise<GitHubResult<Value>> {
-  return github ? call(github, { signal, timeoutMs: requestTimeoutMs }) : Promise.resolve(noLogin);
+  return typeof github === 'string'
+    ? Promise.resolve(withoutClient[github])
+    : call(github, { signal, timeoutMs: requestTimeoutMs });
 }
 
 const rateLimits: ReadonlySet<GitHubFailure['kind']> = new Set([
@@ -133,7 +152,7 @@ export function refusalError(refused: Refused): Error {
 }
 
 export function sdkRequest<Name extends SdkOperation, Value>(
-  github: GitHub | undefined,
+  github: GitHubAccess,
   name: Name,
   call: SdkCall<Name, Value>
 ): Dispatch<GitHubResult<Value>> {

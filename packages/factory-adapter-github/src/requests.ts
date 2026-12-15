@@ -218,8 +218,17 @@ export function githubRequests(config: {
     send: <Name extends SdkOperation, Value>(
       name: Name,
       call: SdkCall<Name, Value>,
-      options: { signal?: AbortSignal; priority?: Priority } = {}
-    ) => request(sdkRequest(config.github, name, call), options.signal, options.priority ?? 'work'),
+      {
+        signal,
+        priority = 'work',
+        singlePage,
+      }: {
+        signal?: AbortSignal;
+        priority?: Priority;
+        /** Reserves quota for one request of a list operation, whose call reads one page only. */
+        singlePage?: boolean;
+      } = {}
+    ) => request(sdkRequest(config.github, name, call, singlePage), signal, priority),
     startupRead: <Name extends SdkOperation, Value>(
       name: Name,
       call: SdkCall<Name, Value>,

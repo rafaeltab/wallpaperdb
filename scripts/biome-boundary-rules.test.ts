@@ -1167,6 +1167,13 @@ describe(
 				throwPlain,
 				{ line: 1, column: 32 },
 			],
+			[
+				"throw new Error in Factory platform shared adapter package",
+				"packages/factory-platform",
+				"src/example.ts",
+				throwPlain,
+				{ line: 1, column: 32 },
+			],
 		] as const)(
 			"rejects %s with actionable diagnostic and location",
 			(_, workspaceDir, relativePath, source, start) => {
@@ -1279,9 +1286,9 @@ describe(
 			["factory executable entry point", "apps/factory", "src/main.ts"],
 			["config loader", "apps/gateway", "src/config.ts"],
 			[
-				"Factory platform package outside capabilities and adapters",
+				"Factory platform package tests",
 				"packages/factory-platform",
-				"src/example.ts",
+				"test/example.test.ts",
 			],
 			[
 				"Factory HTTP contract package",

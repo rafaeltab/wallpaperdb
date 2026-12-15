@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { and, eq, count } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { DurableStateError, MissingDurableRecordError } from './errors.js';
 import { records, metadata } from './schema.js';
 import {
   controlSchema,
@@ -47,7 +48,7 @@ function rootFor(directory: string) {
   }
 }
 function assertFilenameNumber(actual: number, expected: number, message: string): void {
-  if (actual !== expected) throw new Error(message);
+  if (actual !== expected) throw new DurableStateError({ message });
 }
 function validate(namespace: string, name: string, value: unknown) {
   const revision = /^(control|wait|schedule|planner)-(\d+)\.json$/.exec(name);
@@ -59,7 +60,7 @@ function validate(namespace: string, name: string, value: unknown) {
       planner: plannerSchema,
     };
     const schema = schemas[revision[1]];
-    if (!schema) throw new Error(`Invalid revision record: ${name}`);
+    if (!schema) throw new DurableStateError({ message: `Invalid revision record: ${name}` });
     const parsed = schema.parse(value);
     assertFilenameNumber(parsed.revision, Number(revision[2]), 'Invalid record revision');
   } else if (name === 'intent.json' && !retiredJoinNamespace(namespace)) intentSchema.parse(value);
@@ -74,7 +75,7 @@ function validate(namespace: string, name: string, value: unknown) {
     stageSchema.extend({ runId: z.string().min(1) }).parse(value);
   else if (/^writer-\d+\.json$/.test(name)) z.object({ key: z.string().min(1) }).parse(value);
   else if (value === null || typeof value !== 'object')
-    throw new Error(`Invalid legacy record: ${name}`);
+    throw new DurableStateError({ message: `Invalid legacy record: ${name}` });
 }
 // Retired join journals are imported as opaque legacy records and never read.
 function retiredJoinNamespace(namespace: string) {
@@ -96,9 +97,11 @@ function rejectNestedDatabases(root: string, namespace = ''): void {
   if (!existsSync(directory)) return;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.isSymbolicLink() && stateNamespace(namespace, entry.name))
-      throw new Error('Symlinks are not supported in durable namespaces');
+      throw new DurableStateError({ message: 'Symlinks are not supported in durable namespaces' });
     if (entry.name === filename && namespace)
-      throw new Error('Nested SQLite database requires explicit state-root reconciliation');
+      throw new DurableStateError({
+        message: 'Nested SQLite database requires explicit state-root reconciliation',
+      });
     if (entry.isDirectory() && stateNamespace(namespace, entry.name))
       rejectNestedDatabases(root, join(namespace, entry.name));
   }
@@ -122,10 +125,13 @@ function legacy(root: string, namespace = ''): LegacyRecord[] {
     if (entry.name.startsWith('.')) continue; // Unpublished crash debris has no authority.
     if (entry.name === filename) {
       if (namespace)
-        throw new Error('Nested SQLite database requires explicit state-root reconciliation');
+        throw new DurableStateError({
+          message: 'Nested SQLite database requires explicit state-root reconciliation',
+        });
       continue;
     }
-    if (entry.isSymbolicLink()) throw new Error('Symlinks are not supported in durable state');
+    if (entry.isSymbolicLink())
+      throw new DurableStateError({ message: 'Symlinks are not supported in durable state' });
     if (entry.isDirectory()) {
       // Git replay worktrees are scratch space, not journal namespaces.
       if (!stateNamespace(namespace, entry.name)) continue;
@@ -156,7 +162,7 @@ function validateLegacyRevisionHistory(namespace: string, records: readonly Lega
       .map((record) => Number(record.name.slice(kind.length + 1, -5)))
       .sort((a, b) => a - b);
     if (revisions.some((revision, index) => revision !== index))
-      throw new Error('Incomplete legacy revision history');
+      throw new DurableStateError({ message: 'Incomplete legacy revision history' });
   }
 }
 function syncStateDirectoryAndAncestors(root: string) {
@@ -178,7 +184,8 @@ function prepareStateSchema(client: Database.Database, root: string, migrateSche
   const format = hasMetadata
     ? db.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value
     : undefined;
-  if (format !== undefined && format !== '2') throw new Error('Unsupported SQLite state format');
+  if (format !== undefined && format !== '2')
+    throw new DurableStateError({ message: 'Unsupported SQLite state format' });
   if (format === undefined || migrateSchema) {
     // Persist the database name and any newly created state-directory ancestors.
     syncStateDirectoryAndAncestors(root);
@@ -200,14 +207,14 @@ export function stateConnection<A>(
   const root = rootFor(directory);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   if (lstatSync(join(root, filename), { throwIfNoEntry: false })?.isSymbolicLink())
-    throw new Error('SQLite database symlinks are not supported');
+    throw new DurableStateError({ message: 'SQLite database symlinks are not supported' });
   const client = new Database(join(root, filename));
   try {
     chmodSync(join(root, filename), 0o600);
     client.pragma('busy_timeout = 10000');
     client.pragma('synchronous = EXTRA');
     if (client.pragma('journal_mode', { simple: true }) !== 'delete')
-      throw new Error('Factory requires SQLite DELETE journal mode');
+      throw new DurableStateError({ message: 'Factory requires SQLite DELETE journal mode' });
     const { db, needsLegacyImport } = prepareStateSchema(client, root, migrateSchema);
     if (needsLegacyImport)
       db.transaction(
@@ -216,11 +223,11 @@ export function stateConnection<A>(
             return;
           const manifest = join(root, 'format.json');
           if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).format !== 1)
-            throw new Error('Unsupported legacy format');
+            throw new DurableStateError({ message: 'Unsupported legacy format' });
           const imported = legacy(root);
           for (const record of imported) tx.insert(records).values(record).run();
           if ((tx.select({ value: count() }).from(records).get()?.value ?? 0) !== imported.length)
-            throw new Error('Incomplete import');
+            throw new DurableStateError({ message: 'Incomplete import' });
           tx.insert(metadata).values({ key: 'format', value: '2' }).run();
         },
         { behavior: 'immediate' }
@@ -239,7 +246,9 @@ export function initializeState(directory: string, migrateSchema = true) {
     ancestor = dirname(ancestor)
   ) {
     if (existsSync(join(ancestor, filename)))
-      throw new Error('Explicit state root cannot inherit an ancestor SQLite database');
+      throw new DurableStateError({
+        message: 'Explicit state root cannot inherit an ancestor SQLite database',
+      });
     if (dirname(ancestor) === ancestor) break;
   }
   rejectNestedDatabases(explicitRoot);
@@ -306,7 +315,8 @@ export async function readRecord(directory: string, name: string): Promise<unkno
 }
 export async function requiredRecord(directory: string, name: string): Promise<unknown> {
   const value = await readRecord(directory, name);
-  if (value === null) throw Object.assign(new Error('Missing durable record'), { code: 'ENOENT' });
+  if (value === null)
+    throw new MissingDurableRecordError({ message: 'Missing durable record', code: 'ENOENT' });
   return value;
 }
 export async function recordNames(directory: string): Promise<string[]> {

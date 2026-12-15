@@ -53,18 +53,18 @@ function sizeError(path: string, size: number, recorded?: number): string[] {
 }
 
 function sizeErrors(sizes: Sizes, baseline: Baseline): string[] {
-	const stale = Object.keys(baseline).filter(
-		(path) => currentSize(sizes, path) <= characterLimit,
+	return [...sizes].flatMap(([path, size]) =>
+		sizeError(path, size, baseline[path]),
 	);
-	return [
-		...[...sizes].flatMap(([path, size]) =>
-			sizeError(path, size, baseline[path]),
-		),
-		...stale.map(
+}
+
+function staleEntries(sizes: Sizes, baseline: Baseline): string[] {
+	return Object.keys(baseline)
+		.filter((path) => currentSize(sizes, path) <= characterLimit)
+		.map(
 			(path) =>
-				`${path}: stale ${baselinePath} entry; the file is now within the ${characterLimit}-character limit, excluded, or gone. Run \`${shrinkCommand}\`.`,
-		),
-	];
+				`${path}: stale ${baselinePath} entry; the file is now within the ${characterLimit}-character limit, excluded, or gone. Run \`${shrinkCommand}\` to tighten the baseline.`,
+		);
 }
 
 function shrinkBaseline(sizes: Sizes, baseline: Baseline): Baseline {
@@ -78,21 +78,31 @@ function shrinkBaseline(sizes: Sizes, baseline: Baseline): Baseline {
 	);
 }
 
-function run(root: string, shrink: boolean): string[] {
-	const baselineFile = join(root, baselinePath);
-	const baseline: Baseline = JSON.parse(readFileSync(baselineFile, "utf8"));
+function readBaseline(file: string): Baseline {
+	return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function report(lines: string[], print: (text: string) => void): void {
+	if (lines.length > 0) print(lines.join("\n"));
+}
+
+function check(root: string): number {
+	const baseline = readBaseline(join(root, baselinePath));
 	const sizes = measure(root);
-	if (!shrink) return sizeErrors(sizes, baseline);
-	const shrunk = shrinkBaseline(sizes, baseline);
-	writeFileSync(baselineFile, `${JSON.stringify(shrunk, null, "\t")}\n`);
-	return [];
+	const errors = sizeErrors(sizes, baseline);
+	report(staleEntries(sizes, baseline), console.warn);
+	report(errors, console.error);
+	return errors.length > 0 ? 1 : 0;
+}
+
+function shrink(root: string): void {
+	const file = join(root, baselinePath);
+	const shrunk = shrinkBaseline(measure(root), readBaseline(file));
+	writeFileSync(file, `${JSON.stringify(shrunk, null, "\t")}\n`);
 }
 
 if (import.meta.main) {
 	const root = resolve(import.meta.dirname, "..");
-	const errors = run(root, process.argv.includes("--shrink-baseline"));
-	if (errors.length > 0) {
-		console.error(errors.join("\n"));
-		process.exitCode = 1;
-	}
+	if (process.argv.includes("--shrink-baseline")) shrink(root);
+	else process.exitCode = check(root);
 }

@@ -1,0 +1,189 @@
+{
+  "operation": "readProjectIndex",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ReadProjectIndex($owner: String!, $name: String!, $projectOwner: String!, $projectNumber: Int!, $first: Int!, $after: String, $query: String) {\n  repository(owner: $owner, name: $name) {\n    defaultBranchRef {\n      name\n      target {\n        oid\n      }\n    }\n  }\n  repositoryOwner(login: $projectOwner) {\n    ... on ProjectV2Owner {\n      projectV2(number: $projectNumber) {\n        id\n        items(first: $first, after: $after, query: $query) {\n          totalCount\n          nodes {\n            content {\n              __typename\n              ... on Issue {\n                issueState: state\n                number\n                updatedAt\n                url\n              }\n              ... on PullRequest {\n                number\n                pullRequestState: state\n                updatedAt\n                url\n              }\n            }\n            id\n            isArchived\n            updatedAt\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "name": "wallpaperdb-github-sdk-captures",
+            "projectOwner": "zero-two-rafaeltab",
+            "projectNumber": 2,
+            "first": 2,
+            "after": null,
+            "query": "updated:>=2026-01-01"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3006",
+          "x-ratelimit-reset": "1797308485",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1994"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "defaultBranchRef": {
+                "name": "main",
+                "target": {
+                  "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                }
+              }
+            },
+            "repositoryOwner": {
+              "projectV2": {
+                "id": "PVT_kwHOEUufmM4BvifK",
+                "items": {
+                  "totalCount": 4,
+                  "nodes": [
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "issueState": "OPEN",
+                        "number": 1,
+                        "updatedAt": "2026-12-11T12:03:32Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/1"
+                      },
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwMyA",
+                      "isArchived": false,
+                      "updatedAt": "2026-12-12T02:52:38Z"
+                    },
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "issueState": "OPEN",
+                        "number": 3,
+                        "updatedAt": "2026-12-11T12:07:46Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/3"
+                      },
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM0E",
+                      "isArchived": false,
+                      "updatedAt": "2026-12-12T02:52:40Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "Y3Vyc29yOnYyOpK5MDAwMDAwMDAuMzMzMzMzMzMzMzMzMzMzM84UMDNB"
+                  }
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "query": "query ReadProjectIndex($owner: String!, $name: String!, $projectOwner: String!, $projectNumber: Int!, $first: Int!, $after: String, $query: String) {\n  repository(owner: $owner, name: $name) {\n    defaultBranchRef {\n      name\n      target {\n        oid\n      }\n    }\n  }\n  repositoryOwner(login: $projectOwner) {\n    ... on ProjectV2Owner {\n      projectV2(number: $projectNumber) {\n        id\n        items(first: $first, after: $after, query: $query) {\n          totalCount\n          nodes {\n            content {\n              __typename\n              ... on Issue {\n                issueState: state\n                number\n                updatedAt\n                url\n              }\n              ... on PullRequest {\n                number\n                pullRequestState: state\n                updatedAt\n                url\n              }\n            }\n            id\n            isArchived\n            updatedAt\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}",
+          "variables": {
+            "owner": "zero-two-rafaeltab",
+            "name": "wallpaperdb-github-sdk-captures",
+            "projectOwner": "zero-two-rafaeltab",
+            "projectNumber": 2,
+            "first": 2,
+            "after": "Y3Vyc29yOnYyOpK5MDAwMDAwMDAuMzMzMzMzMzMzMzMzMzMzM84UMDNB",
+            "query": "updated:>=2026-01-01"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "repo",
+          "x-github-media-type": "github.v4; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "3005",
+          "x-ratelimit-reset": "1797308485",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1995"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "defaultBranchRef": {
+                "name": "main",
+                "target": {
+                  "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                }
+              }
+            },
+            "repositoryOwner": {
+              "projectV2": {
+                "id": "PVT_kwHOEUufmM4BvifK",
+                "items": {
+                  "totalCount": 4,
+                  "nodes": [
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "issueState": "OPEN",
+                        "number": 4,
+                        "updatedAt": "2026-12-11T16:49:12Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/issues/4"
+                      },
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM0U",
+                      "isArchived": false,
+                      "updatedAt": "2026-12-12T02:52:50Z"
+                    },
+                    {
+                      "content": {
+                        "__typename": "PullRequest",
+                        "number": 6,
+                        "pullRequestState": "OPEN",
+                        "updatedAt": "2026-12-11T16:49:25Z",
+                        "url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/6"
+                      },
+                      "id": "PVTI_lAHOEUufmM4BvifKzhQwM1g",
+                      "isArchived": false,
+                      "updatedAt": "2026-12-12T02:52:52Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": "Y3Vyc29yOnYyOpKqMDAwMDAwMDAuMs4UMDNY"
+                  }
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

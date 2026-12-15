@@ -1,7 +1,12 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GitHubFailure, GitHubResult, Repository } from '@wallpaperdb/github-sdk';
+import type {
+  CommitComparison,
+  GitHubFailure,
+  GitHubResult,
+  Repository,
+} from '@wallpaperdb/github-sdk';
 import { expect, it } from 'vitest';
 import {
   type Capture,
@@ -171,6 +176,15 @@ function reportedPullRequest(answered: PullRequestAnswer) {
   };
 }
 
+/** The SDK reports each connection of the selected fields as the list of its nodes. */
+function reportedSelection(answered: PullRequestAnswer) {
+  const { timelineItems: _unselected, ...reported } = reportedPullRequest({
+    ...answered,
+    timelineItems: { nodes: [] },
+  });
+  return reported;
+}
+
 /** What the SDK reports for the numbered items of a read of many, each answered under its alias. */
 function lookups<Node, Key extends string>(
   answer: unknown,
@@ -336,7 +350,44 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       reportedPullRequest
     ),
   }),
+  selectIssuesAndPullRequests: ([answer]) => {
+    const { repository } = (
+      answer as {
+        data: {
+          repository: { issue0: IssueAnswer; issue1: null } & Record<string, PullRequestAnswer>;
+        };
+      }
+    ).data;
+    const { open, checked } = capturedPullRequests;
+    return {
+      issues: [
+        {
+          number: capturedIssues.issue,
+          ok: true,
+          item: reportedIssue(repository.issue0, ['Status']),
+        },
+        {
+          number: missingIssue,
+          ok: false,
+          failure: {
+            kind: 'not-found',
+            status: 200,
+            message: `The repository has no issue ${missingIssue}.`,
+          },
+        },
+      ],
+      pullRequests: [open, checked].map((number, index) => ({
+        number,
+        ok: true,
+        item: reportedSelection(repository[`pullRequest${index}`]),
+      })),
+    };
+  },
   compareCommits: ([answer]) => answer,
+  readCommitRelation: ([answer]) => {
+    const { ahead_by, behind_by, merge_base_commit, status } = answer as CommitComparison;
+    return { ahead_by, behind_by, merge_base_commit: { sha: merge_base_commit.sha }, status };
+  },
   readBranchRef: ([answer]) => {
     const { ref } = (answer as BranchRefAnswer).data.repository;
     return { ...ref, target: { ...ref.target, parents: ref.target.parents.nodes } };
@@ -392,6 +443,28 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
     return {
       projectId: id,
       items: pages.flatMap((page) => page.items.nodes.map(reportedListedItem)),
+      totalCount: items.totalCount,
+    };
+  },
+  readProjectIndex: (answers) => {
+    const pages = (
+      answers as (ProjectAnswer<ItemsAnswer> & {
+        data: {
+          repository: { defaultBranchRef: { name: string; target: { oid: string } } };
+        };
+      })[]
+    ).map(({ data }) => data);
+    const { name, target } = pages[0].repository.defaultBranchRef;
+    const { id, items } = pages[pages.length - 1].repositoryOwner.projectV2;
+    return {
+      projectId: id,
+      defaultBranch: { name, oid: target.oid },
+      items: pages.flatMap(({ repositoryOwner }) =>
+        repositoryOwner.projectV2.items.nodes.map(({ content, ...item }) => {
+          const { issueState, pullRequestState, ...subject } = content;
+          return { ...item, content: { ...subject, state: issueState ?? pullRequestState } };
+        })
+      ),
       totalCount: items.totalCount,
     };
   },

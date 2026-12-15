@@ -30,6 +30,7 @@ import {
   missingIssueMessage,
   missingPullRequestMessage,
   queryCost,
+  selectionCost,
 } from './reads.js';
 
 export interface SupportedQuery {
@@ -67,10 +68,12 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadPullRequests', 'readPullRequests'],
   ['ListPullRequests', 'listPullRequests'],
   ['ReadIssuesAndPullRequests', 'readIssuesAndPullRequests'],
+  ['SelectIssuesAndPullRequests', 'selectIssuesAndPullRequests'],
   ['ReadBranchRef', 'readBranchRef'],
   ['ReadCheckRequirements', 'readCheckRequirements'],
   ['ReadProject', 'readProject'],
   ['ListProjectItems', 'listProjectItems'],
+  ['ReadProjectIndex', 'readProjectIndex'],
 ]);
 
 function isGraphqlRequest(body: object): body is GraphqlRequest {
@@ -109,12 +112,35 @@ function supportedOperation(operations: readonly OperationDefinitionNode[]) {
  * A query costs by how many issues and pull requests it asks for. The SDK names each item of a
  * batched read in a variable of its own, and the size of a page of a list in `first`.
  */
-function costOf(operation: OperationName, variables: Record<string, unknown> = {}) {
+function costOf(
+  operation: OperationName,
+  document: DocumentNode,
+  variables: Record<string, unknown> = {}
+) {
   const named = (name: RegExp) => Object.keys(variables).filter((key) => name.test(key)).length;
   const first = Number(variables.first);
   if (operation === 'listIssues') return queryCost({ issues: first, lists: 1 });
   if (operation === 'listPullRequests') return queryCost({ pullRequests: first, lists: 1 });
-  return queryCost({ issues: named(/^issue\d+$/), pullRequests: named(/^pullRequest\d+$/) });
+  const items = { issues: named(/^issue\d+$/), pullRequests: named(/^pullRequest\d+$/) };
+  if (operation !== 'selectIssuesAndPullRequests') return queryCost(items);
+  return selectionCost({
+    issues: { count: items.issues, fields: fragmentFields(document, 'IssueFields') },
+    pullRequests: {
+      count: items.pullRequests,
+      fields: fragmentFields(document, 'PullRequestFields'),
+    },
+  });
+}
+
+/** The names of the fields a fragment of the document selects. */
+function fragmentFields(document: DocumentNode, name: string): readonly string[] {
+  const fragment = document.definitions.find(
+    (definition) => definition.kind === Kind.FRAGMENT_DEFINITION && definition.name.value === name
+  );
+  if (fragment?.kind !== Kind.FRAGMENT_DEFINITION) return [];
+  return fragment.selectionSet.selections.flatMap((selected) =>
+    selected.kind === Kind.FIELD ? [selected.name.value] : []
+  );
 }
 
 const describeOperation = (operation: OperationDefinitionNode) =>
@@ -362,7 +388,7 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
     const [invalid] = validate(schema, document);
     if (invalid) throw simulation.unsupported(`the GraphQL selection (${invalid.message})`);
     const { variables } = request;
-    return { document, operation, variables, cost: costOf(operation, variables) };
+    return { document, operation, variables, cost: costOf(operation, document, variables) };
   }
 
   return {

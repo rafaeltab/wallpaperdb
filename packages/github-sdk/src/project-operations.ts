@@ -1,5 +1,6 @@
 import type { GitHub, GitHubConfig, GitHubResult } from './contract.js';
-import { pageBounds, readPages } from './pagination.js';
+import { type Page, type PageBounds, pageBounds, readPages } from './pagination.js';
+import { indexedContents, projectIndexDocument, projectIndexPage } from './project-index.js';
 import {
   listProjectItemsDocument,
   projectItemPage,
@@ -8,7 +9,7 @@ import {
 } from './project.js';
 import type { Requests } from './requests.js';
 
-type ProjectOperations = Pick<GitHub, 'readProject' | 'listProjectItems'>;
+type ProjectOperations = Pick<GitHub, 'readProject' | 'listProjectItems' | 'readProjectIndex'>;
 
 export function ofKnownOwner<Value>(
   read: GitHubResult<Value | null>,
@@ -23,6 +24,26 @@ export function ofKnownOwner<Value>(
 
 export function projectOperations(requests: Requests, config: GitHubConfig): ProjectOperations {
   const project = { owner: config.project.owner, number: config.project.number };
+
+  /** Reads the pages of one Project's items and fails when GitHub answers with another Project. */
+  async function readItems<Read extends Page<unknown, string> & { readonly projectId: string }>(
+    bounds: PageBounds,
+    readPage: (after: string | null, first: number) => Promise<GitHubResult<Read | null>>
+  ) {
+    let first: Read | undefined;
+    const read = await readPages(null as string | null, bounds, async (after, size) => {
+      const page = ofKnownOwner(await readPage(after, size), project.owner);
+      if (!page.ok) return page;
+      first ??= page.value;
+      if (page.value.projectId === first.projectId) return page;
+      const message = 'The pages GitHub answered belong to different Projects';
+      const { quota, scopes } = page;
+      return { ok: false, failure: { kind: 'incomplete-read', message }, quota, scopes };
+    });
+    if (!read.ok) return read;
+    return { ...read, value: { ...read.value, first: first ?? read.value.last } };
+  }
+
   return {
     async readProject(options = {}) {
       const read = await requests.graphql(readProjectDocument, project, readProjectData, options);
@@ -31,33 +52,55 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
 
     async listProjectItems({ query = '', archivedStates, limit, pageSize, ...options } = {}) {
       const filter = { query, archivedStates: archivedStates ?? null };
-      let listed: string | undefined;
-      const read = await readPages(
-        null,
-        pageBounds(pageSize, limit),
-        async (after: string | null, first) => {
-          const page = ofKnownOwner(
-            await requests.graphql(
-              listProjectItemsDocument,
-              { ...project, first, after, ...filter },
-              projectItemPage,
-              options
-            ),
-            project.owner
-          );
-          if (!page.ok) return page;
-          listed ??= page.value.projectId;
-          if (page.value.projectId === listed) return page;
-          const message = 'The pages GitHub answered belong to different Projects';
-          const { quota, scopes } = page;
-          return { ok: false, failure: { kind: 'incomplete-read', message }, quota, scopes };
-        }
+      const read = await readItems(pageBounds(pageSize, limit), (after, first) =>
+        requests.graphql(
+          listProjectItemsDocument,
+          { ...project, first, after, ...filter },
+          projectItemPage,
+          options
+        )
       );
       if (!read.ok) return read;
       const { entries, last } = read.value;
       return {
         ...read,
         value: { projectId: last.projectId, items: entries, totalCount: last.totalCount },
+      };
+    },
+
+    async readProjectIndex({
+      query = '',
+      contents = indexedContents,
+      limit,
+      pageSize,
+      ...options
+    } = {}) {
+      const read = await readItems(pageBounds(pageSize, limit), (after, first) =>
+        requests.graphql(
+          projectIndexDocument(contents),
+          {
+            owner: config.owner,
+            name: config.repository,
+            projectOwner: project.owner,
+            projectNumber: project.number,
+            first,
+            after,
+            query,
+          },
+          projectIndexPage(contents),
+          options
+        )
+      );
+      if (!read.ok) return read;
+      const { entries, first, last } = read.value;
+      return {
+        ...read,
+        value: {
+          projectId: last.projectId,
+          defaultBranch: first.defaultBranch,
+          items: entries,
+          totalCount: last.totalCount,
+        },
       };
     },
   };

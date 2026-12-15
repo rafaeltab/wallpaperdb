@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { completeConnection } from './connections.js';
+import { selectFields } from './field-selection.js';
 import { fieldValue, fieldValueFragment } from './project-field-values.js';
 import {
   actor,
@@ -34,13 +35,11 @@ function fieldValueSelections(projectFields: readonly string[]): string {
 }
 
 /**
- * Selects every scalar and enum field of GitHub's `Issue` and the related objects an issue is read
- * with. No connection is nested in another, so a query costs one point per hundred connections.
+ * Every field of GitHub's `Issue` that is read is selected as it is, except those named here. No
+ * connection is nested in another, so a query costs one point per hundred connections.
  */
-function issueFragment(projectFields: readonly string[]): string {
-  return `fragment IssueFields on Issue {
-  activeLockReason
-  assignees(first: 100) {
+const nestedSelections = (projectFields: readonly string[]): Readonly<Record<string, string>> => ({
+  assignees: `assignees(first: 100) {
     nodes {
       __typename
       avatarUrl
@@ -53,46 +52,30 @@ function issueFragment(projectFields: readonly string[]): string {
     pageInfo {
       hasNextPage
     }
-  }
-  author {
+  }`,
+  author: `author {
     ...ActorFields
-  }
-  authorAssociation
-  blockedBy(first: 100) {
+  }`,
+  blockedBy: `blockedBy(first: 100) {
     nodes {
       ...IssueReferenceFields
     }
     pageInfo {
       hasNextPage
     }
-  }
-  body
-  bodyHTML
-  bodyResourcePath
-  bodyText
-  bodyUrl
-  closed
-  closedAt
-  closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {
+  }`,
+  closedByPullRequestsReferences: `closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {
     nodes {
       ...PullRequestReferenceFields
     }
     pageInfo {
       hasNextPage
     }
-  }
-  comments {
+  }`,
+  comments: `comments {
     totalCount
-  }
-  createdAt
-  createdViaEmail
-  databaseId
-  fullDatabaseId
-  id
-  includesCreatedEdit
-  isPinned
-  isReadByViewer
-  labels(first: 100) {
+  }`,
+  labels: `labels(first: 100) {
     nodes {
       color
       createdAt
@@ -107,14 +90,11 @@ function issueFragment(projectFields: readonly string[]): string {
     pageInfo {
       hasNextPage
     }
-  }
-  lastEditedAt
-  locked
-  number
-  parent {
+  }`,
+  parent: `parent {
     ...IssueReferenceFields
-  }
-  projectItems(first: 100) {
+  }`,
+  projectItems: `projectItems(first: 100) {
     nodes {
       createdAt
       fullDatabaseId
@@ -143,12 +123,8 @@ function issueFragment(projectFields: readonly string[]): string {
     pageInfo {
       hasNextPage
     }
-  }
-  publishedAt
-  resourcePath
-  state
-  stateReason
-  timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
+  }`,
+  timelineItems: `timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
     nodes {
       __typename
       ... on CrossReferencedEvent {
@@ -184,43 +160,8 @@ function issueFragment(projectFields: readonly string[]): string {
     pageInfo {
       hasNextPage
     }
-  }
-  title
-  titleHTML
-  trackedIssuesCount
-  updatedAt
-  url
-  viewerCanAssign
-  viewerCanClose
-  viewerCanDelete
-  viewerCanLabel
-  viewerCanReact
-  viewerCanReopen
-  viewerCanSetFields
-  viewerCanSetMilestone
-  viewerCanSetStatus
-  viewerCanSubscribe
-  viewerCanType
-  viewerCanUpdate
-  viewerCanUpdateMetadata
-  viewerCannotUpdateReasons
-  viewerDidAuthor
-  viewerSubscription
-  viewerThreadSubscriptionFormAction
-  viewerThreadSubscriptionStatus
-}`;
-}
-
-/** The fragments an operation that selects `...IssueFields` needs after its query. */
-export function issueFragments(projectFields: readonly string[]): readonly string[] {
-  return [
-    actorFragment,
-    issueReferenceFragment,
-    pullRequestReferenceFragment,
-    issueFragment(projectFields),
-    ...(projectFields.length > 0 ? [fieldValueFragment] : []),
-  ];
-}
+  }`,
+});
 
 /** Declares the variables `issueFragments` uses, to follow an operation's own declarations. */
 export function projectFieldDeclarations(projectFields: readonly string[]): string {
@@ -383,6 +324,22 @@ export function issueSchema(projectFields: readonly string[]) {
     projectItems: completeConnection(projectItemSchema(projectFields)),
     timelineItems: completeConnection(crossReferencedEvent),
   });
+}
+
+const issueFields = Object.keys(issueSchema([]).shape) as (keyof Issue)[];
+
+/** The fragments an operation that selects `...IssueFields` needs after its query. */
+export function issueFragments(
+  projectFields: readonly string[],
+  fields: readonly (keyof Issue)[] = issueFields
+): readonly string[] {
+  const selected = selectFields(
+    { name: 'IssueFields', type: 'Issue' },
+    fields,
+    nestedSelections(projectFields),
+    [actorFragment, issueReferenceFragment, pullRequestReferenceFragment]
+  );
+  return projectFields.length > 0 ? [...selected, fieldValueFragment] : selected;
 }
 
 /**

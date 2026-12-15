@@ -233,18 +233,21 @@ export function createRestApi(simulation: GitHubSimulation): RestApi {
     return `${owner}/${name}`.toLowerCase() === simulation.repository().nameWithOwner.toLowerCase();
   }
 
-  function compared(owner: string, name: string, range: string): RestAnswer {
+  function compared(owner: string, name: string, range: string, commits?: number): RestAnswer {
     const [base, head, ...others] = (decoded(range) ?? '').split('...');
     const comparison =
       addressed(owner, name) && head !== undefined && others.length === 0
         ? simulation.comparison(base, head)
         : null;
-    return comparison ? { body: servedComparison(comparison) } : commitNotFound;
+    return comparison ? { body: servedComparison(comparison, commits) } : commitNotFound;
   }
 
   function comparison(method: string, url: URL): RestRequest | null {
     const [, owner, name, range] = comparePath.exec(url.pathname) ?? [];
     if (method !== 'GET' || range === undefined) return null;
+    if (url.search === '?per_page=1') {
+      return { operation: 'readCommitRelation', answer: () => compared(owner, name, range, 1) };
+    }
     return { operation: 'compareCommits', answer: () => compared(owner, name, range) };
   }
 

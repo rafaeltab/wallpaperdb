@@ -55,7 +55,7 @@ function describeIssues(error: z.ZodError): string {
     .join('; ');
 }
 
-function undecodable(error: z.ZodError): GitHubFailure {
+export function undecodable(error: z.ZodError): GitHubFailure {
   const kind = error.issues.every(reportsIncompleteRead) ? 'incomplete-read' : 'malformed-response';
   return { kind, message: describeIssues(error) };
 }
@@ -97,6 +97,25 @@ function decodeRest<Value>(answer: Answer, schema: Decoder<Value>): GitHubResult
   return decode(schema, body.value, facts);
 }
 
+function decodeGraphql<Value>(
+  answer: Answer,
+  schema: Decoder<Value>,
+  expects: (error: GraphqlErrorDetail) => boolean
+): GitHubResult<Value> {
+  const body = readBody(answer);
+  if ('failure' in body) return failed(body.failure, responseFacts(answer.headers));
+  const envelope = graphqlEnvelope.safeParse(body.value);
+  if (!envelope.success) {
+    return failed(malformed(describeIssues(envelope.error)), responseFacts(answer.headers));
+  }
+  const facts = responseFacts(answer.headers, graphqlCost(envelope.data.data));
+  const errors = envelope.data.errors ?? [];
+  if (errors.some((error) => !expects(error))) {
+    return failed(graphqlFailureOf(answer.status, answer.headers, errors), facts);
+  }
+  return decode(schema, envelope.data.data, facts);
+}
+
 export interface Requests {
   rest<Value>(
     request: TransportRequest,
@@ -123,10 +142,16 @@ export interface Requests {
 }
 
 export function createRequests(transport: Transport): Requests {
+  function report<Value>(options: CallOptions, result: GitHubResult<Value>): GitHubResult<Value> {
+    options.onAnswer?.({ quota: result.quota, scopes: result.scopes });
+    return result;
+  }
+
   return {
     async rest(request, schema, options) {
       const exchange = await transport(request, options);
-      return exchange.answered ? decodeRest(exchange, schema) : unanswered(exchange);
+      if (!exchange.answered) return unanswered(exchange);
+      return report(options, decodeRest(exchange, schema));
     },
 
     async restPage(path, { number, size }, schema, options) {
@@ -134,9 +159,12 @@ export function createRequests(transport: Transport): Requests {
       const exchange = await transport({ method: 'GET', path: paged }, options);
       if (!exchange.answered) return unanswered(exchange);
       const next = announcesNextPage(exchange.headers) ? number + 1 : null;
-      return decodeRest(
-        exchange,
-        schema.transform((read) => ({ ...read, next }))
+      return report(
+        options,
+        decodeRest(
+          exchange,
+          schema.transform((read) => ({ ...read, next }))
+        )
       );
     },
 
@@ -145,19 +173,9 @@ export function createRequests(transport: Transport): Requests {
         { method: 'POST', path: 'graphql', body: { query: document, variables } },
         options
       );
-      if (!exchange.answered) return unanswered(exchange);
-      const body = readBody(exchange);
-      if ('failure' in body) return failed(body.failure, responseFacts(exchange.headers));
-      const envelope = graphqlEnvelope.safeParse(body.value);
-      if (!envelope.success) {
-        return failed(malformed(describeIssues(envelope.error)), responseFacts(exchange.headers));
-      }
-      const facts = responseFacts(exchange.headers, graphqlCost(envelope.data.data));
-      const errors = envelope.data.errors ?? [];
-      if (errors.some((error) => !expects(error))) {
-        return failed(graphqlFailureOf(exchange.status, exchange.headers, errors), facts);
-      }
-      return decode(schema, envelope.data.data, facts);
+      return exchange.answered
+        ? report(options, decodeGraphql(exchange, schema, expects))
+        : unanswered(exchange);
     },
   };
 }

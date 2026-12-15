@@ -7,6 +7,7 @@ import { restRoot } from './rest-issues.js';
 
 export interface WorkflowState {
   create(run: NewWorkflowRun): number;
+  updateStep(run: number, job: string, step: NewWorkflowStep): void;
   list(): readonly WorkflowRun[];
   /** `null` when the repository has no such run. */
   jobs(run: number): readonly WorkflowJob[] | null;
@@ -14,7 +15,7 @@ export interface WorkflowState {
 
 interface StoredJob {
   readonly name: string;
-  readonly steps: readonly WorkflowStep[];
+  steps: readonly WorkflowStep[];
 }
 
 interface StoredRun {
@@ -172,6 +173,20 @@ export function createWorkflowState(
       });
       for (const { name: job, status } of jobs) checks.start(oid, job, { status }, id);
       return id;
+    },
+    updateStep(id, jobName, changed) {
+      const stored = runs
+        .find((run) => run.id === id)
+        ?.jobs.find((candidate) => candidate.name === jobName);
+      const step = stored?.steps.find(({ name }) => name === changed.name);
+      if (!stored || !step) {
+        throw new RangeError(
+          `The job ${jobName} of workflow run ${id} has no step ${changed.name}.`
+        );
+      }
+      const moved = stepAt(changed, step.number - 1, now());
+      const started_at = moved.started_at && (step.started_at ?? moved.started_at);
+      stored.steps = stored.steps.map((kept) => (kept === step ? { ...moved, started_at } : kept));
     },
     list: () => runs.map(view).reverse(),
     jobs(id) {

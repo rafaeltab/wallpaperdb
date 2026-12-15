@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { completeConnection } from './connections.js';
+import { selectFields } from './field-selection.js';
 import {
   actor,
   actorFragment,
@@ -21,58 +22,30 @@ import { count } from './scalars.js';
 import { statusCheckRollup, statusCheckRollupSelection } from './status-checks.js';
 
 /**
- * Selects every scalar and enum field of GitHub's `PullRequest` and the related objects a pull
- * request is read with. No connection is nested in another, so a query costs one point per hundred
+ * Every field of GitHub's `PullRequest` that is read is selected as it is, except those named here.
+ * No connection is nested in another, so a query costs one point per hundred
  * connections. A team's `name` is selected under another name because GraphQL cannot hold it beside
  * a user's, which may be `null`.
  */
-const pullRequestFragment = `fragment PullRequestFields on PullRequest {
-  activeLockReason
-  additions
-  author {
+export const nestedPullRequestSelections: Readonly<Record<string, string>> = {
+  author: `author {
     ...ActorFields
-  }
-  authorAssociation
-  baseRef {
+  }`,
+  baseRef: `baseRef {
     ...RefFields
-  }
-  baseRefName
-  baseRefOid
-  body
-  bodyHTML
-  bodyText
-  canBeRebased
-  changedFiles
-  checksResourcePath
-  checksUrl
-  closed
-  closedAt
-  closingIssuesReferences(first: 100) {
+  }`,
+  closingIssuesReferences: `closingIssuesReferences(first: 100) {
     nodes {
       ...IssueReferenceFields
     }
     pageInfo {
       hasNextPage
     }
-  }
-  createdAt
-  createdViaEmail
-  deletions
-  fullDatabaseId
-  headRef {
+  }`,
+  headRef: `headRef {
     ...RefFields
-  }
-  headRefName
-  headRefOid
-  id
-  includesCreatedEdit
-  isArchived
-  isCrossRepository
-  isDraft
-  isInMergeQueue
-  isMergeQueueEnabled
-  isReadByViewer
-  labels(first: 100) {
+  }`,
+  labels: `labels(first: 100) {
     nodes {
       color
       createdAt
@@ -87,28 +60,14 @@ const pullRequestFragment = `fragment PullRequestFields on PullRequest {
     pageInfo {
       hasNextPage
     }
-  }
-  lastEditedAt
-  locked
-  maintainerCanModify
-  mergeCommit {
+  }`,
+  mergeCommit: `mergeCommit {
     ...CommitFields
-  }
-  mergeStateStatus
-  mergeable
-  merged
-  mergedAt
-  mergedBy {
+  }`,
+  mergedBy: `mergedBy {
     ...ActorFields
-  }
-  number
-  permalink
-  publishedAt
-  resourcePath
-  revertResourcePath
-  revertUrl
-  reviewDecision
-  reviewRequests(first: 100) {
+  }`,
+  reviewRequests: `reviewRequests(first: 100) {
     nodes {
       asCodeOwner
       databaseId
@@ -151,8 +110,8 @@ const pullRequestFragment = `fragment PullRequestFields on PullRequest {
     pageInfo {
       hasNextPage
     }
-  }
-  reviews(first: 100) {
+  }`,
+  reviews: `reviews(first: 100) {
     nodes {
       author {
         ...ActorFields
@@ -195,10 +154,9 @@ const pullRequestFragment = `fragment PullRequestFields on PullRequest {
     pageInfo {
       hasNextPage
     }
-  }
-  state
-  statusCheckRollup ${statusCheckRollupSelection}
-  timelineItems(
+  }`,
+  statusCheckRollup: `statusCheckRollup ${statusCheckRollupSelection}`,
+  timelineItems: `timelineItems(
     first: 100
     itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]
   ) {
@@ -242,49 +200,13 @@ const pullRequestFragment = `fragment PullRequestFields on PullRequest {
     pageInfo {
       hasNextPage
     }
-  }
-  title
-  titleHTML
-  totalCommentsCount
-  updatedAt
-  url
-  viewerCanApplySuggestion
-  viewerCanAssign
-  viewerCanClose
-  viewerCanDeleteHeadRef
-  viewerCanDisableAgentMerge
-  viewerCanDisableAutoMerge
-  viewerCanEditFiles
-  viewerCanEnableAgentMerge
-  viewerCanEnableAutoMerge
-  viewerCanLabel
-  viewerCanMergeAsAdmin
-  viewerCanReact
-  viewerCanReopen
-  viewerCanSeeAgentMerge
-  viewerCanSubscribe
-  viewerCanUpdate
-  viewerCanUpdateBranch
-  viewerCannotUpdateReasons
-  viewerDidAuthor
-  viewerMergeBodyText
-  viewerMergeHeadlineText
-  viewerSubscription
-}`;
-
-/** The fragments an operation that selects `...PullRequestFields` needs after its query. */
-export const pullRequestFragments: readonly string[] = [
-  actorFragment,
-  issueReferenceFragment,
-  commitFragment,
-  refFragment,
-  pullRequestFragment,
-];
+  }`,
+};
 
 /** Only a user has a name, so a reviewer of another kind is reported without one. */
 const reviewAuthor = actor.extend({ name: z.string().nullable().default(null) });
 
-const review = z.object({
+export const review = z.object({
   author: reviewAuthor.nullable(),
   authorAssociation,
   authorCanPushToRepository: z.boolean(),
@@ -470,6 +392,22 @@ export const pullRequestSchema = z.object({
   viewerMergeHeadlineText: z.string(),
   viewerSubscription: subscriptionState.nullable(),
 });
+
+/** The fragments a selection of a pull request can use. */
+export const sharedPullRequestFragments = [
+  actorFragment,
+  issueReferenceFragment,
+  commitFragment,
+  refFragment,
+];
+
+/** The fragments an operation that selects `...PullRequestFields` needs after its query. */
+export const pullRequestFragments = selectFields(
+  { name: 'PullRequestFields', type: 'PullRequest' },
+  Object.keys(pullRequestSchema.shape),
+  nestedPullRequestSelections,
+  sharedPullRequestFragments
+);
 
 /**
  * Field names and values follow GitHub's GraphQL `PullRequest` object. A connection is the complete

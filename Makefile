@@ -138,7 +138,7 @@ format: ## Format workspace code (optional PACKAGE)
 	@$(TURBO) run format $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 lint: ## Lint workspace code (optional PACKAGE)
-	@$(TURBO) run lint $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+	@$(TURBO) run lint lint:file-size $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 lint-fix: ## Fix workspace lint issues (optional PACKAGE)
 	@$(TURBO) run lint:fix $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
@@ -147,7 +147,7 @@ check-types: ## Type-check workspaces and root tooling (optional PACKAGE)
 	@$(TURBO) run check-types $(TURBO_FLAGS) $(TURBO_OUTPUT)
 
 check: ## Build, lint, and type-check (optional PACKAGE)
-	@$(TURBO) run build lint check-types $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+	@$(TURBO) run build lint check-types lint:file-size $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 run: ## Run a package.json script (requires PACKAGE and SCRIPT; optional ARGS)
 	$(if $(PACKAGE),,$(error run requires PACKAGE, e.g. make run PACKAGE=web SCRIPT=preview))
@@ -267,7 +267,7 @@ ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packag
 	@echo "E2E excluded (browser and container). GitHub Actions enforces E2E; opt in locally with make test-e2e."
 	@set -e; \
 	start_time=$$(date +%s); \
-	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
+	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check lint:file-size --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
 	WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY) node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=$(COVERAGE_TURBO_CONCURRENCY) --output-logs="$(CI_OUTPUT_LOGS)"; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \

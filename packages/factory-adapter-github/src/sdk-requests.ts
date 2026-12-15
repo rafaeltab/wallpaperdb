@@ -208,6 +208,11 @@ export function refusalError(refused: Refused): Error {
   });
 }
 
+/** GitHub answers a write it refused with an error status, which is never a malformed response. */
+export function requireTaken(written: GitHubResult<unknown>): void {
+  if (!written.ok && written.failure.kind !== 'malformed-response') throw refusalError(written);
+}
+
 export function sdkRequest<Name extends SdkOperation, Value>(
   github: GitHubAccess,
   name: Name,

@@ -160,10 +160,7 @@ export async function startFactory(
     });
     startupCleanup.push(() => github.drain());
     const stackRegistrationScope = await Effect.runPromise(Scope.make());
-    const stackRegistrations = scheduledStackRegistrations(
-      { send: github.send, write: github },
-      stackRegistrationScope
-    );
+    const stackRegistrations = scheduledStackRegistrations(github.send, stackRegistrationScope);
     const closeStackRegistrations = () =>
       Effect.runPromise(Scope.close(stackRegistrationScope, Exit.void));
     startupCleanup.push(closeStackRegistrations);

@@ -1,11 +1,11 @@
 import { Effect } from 'effect';
 import { joinFixture } from './fixtures/join.js';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import type { ActionRecord } from '@wallpaperdb/factory-capabilities/plan';
+import { receivedWrites } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it.each([
@@ -151,8 +151,17 @@ it.each([
         f.git('ls-remote', '--heads', 'origin', `refs/heads/${topicBranch}`).split(/\s/)[0]
       ).toBe(result.head);
       expect(f.git('diff', '--name-only', f.host.base, result.head)).toBe(files);
-      const hosted = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
-      expect(hosted.prs[String(topicNumber)].base).toBe('main');
+      expect(await f.host.github.github.readPullRequest(topicNumber)).toMatchObject({
+        ok: true,
+        value: { baseRefName: 'main' },
+      });
+      expect(receivedWrites(f.host.github)).toEqual([
+        {
+          method: 'PATCH',
+          path: `/repos/rafaeltab/wallpaperdb/pulls/${topicNumber}`,
+          body: { base: 'main' },
+        },
+      ]);
     } finally {
       await service?.close();
       await f.close();

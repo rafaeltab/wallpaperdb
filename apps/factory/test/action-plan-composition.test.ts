@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import type { ImplementationAction, ProposedAction } from '@wallpaperdb/factory-capabilities/plan';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { protocol, receivedWrites } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 import { publishWorker, repairStackedCi } from './fixtures/action-plan.js';
 
@@ -33,6 +33,10 @@ async function exercise(
     FACTORY_STATE: state,
     FACTORY_PORT: '0',
     ...(classification === 'unclassified' && { FACTORY_AGENT_RECONCILIATION_LIMIT: '1' }),
+  };
+  const stackMembers = async () => {
+    const read = await host.github.github.readPullRequestStacks(102);
+    return read.ok && read.value.map((stack) => stack.pull_requests.map(({ number }) => number));
   };
   const git = (directory: string, ...args: string[]) =>
     execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim();
@@ -269,9 +273,9 @@ async function exercise(
           });
         }, options);
         expect(
-          (await host.calls()).some(({ args }) =>
-            args.includes('repos/rafaeltab/wallpaperdb/stacks?pull_request=103')
-          )
+          host.github.http
+            ?.requests()
+            .some(({ path }) => /\/stacks\?(?:.*&)?pull_request=103\b/.test(path))
         ).toBe(false);
         await vi.waitFor(async () => {
           const stopped = await Effect.runPromise(
@@ -288,10 +292,7 @@ async function exercise(
           );
           expect(Option.isSome(stopped)).toBe(true);
         }, options);
-        const closed = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
-        expect(closed.groups).toEqual([
-          { number: 900, pull_requests: [{ number: 101 }, { number: 102 }, { number: 103 }] },
-        ]);
+        expect(await stackMembers()).toEqual([[101, 102, 103]]);
         running = await startFactory(configuration);
         final = running;
       } finally {
@@ -345,19 +346,27 @@ async function exercise(
     const hostedPath = join(host.directory, 'join-live.json');
     const hosted = await vi.waitFor(async () => {
       const observed = JSON.parse(await readFile(hostedPath, 'utf8'));
-      expect(observed.prs['102'].base).toBe(publishedA.branch);
-      expect(observed.groups).toEqual([
-        {
-          number: 900,
-          pull_requests: [
-            { number: 101 },
-            { number: 102 },
-            ...(thirdHead ? [{ number: 103 }] : []),
-          ],
-        },
-      ]);
+      const read = await host.github.github.readPullRequest(102);
+      expect(read).toMatchObject({ ok: true, value: { baseRefName: publishedA.branch } });
+      expect(await stackMembers()).toEqual([[101, 102, ...(thirdHead ? [103] : [])]]);
       return observed;
     }, postRestartOptions);
+    const pulls = '/repos/rafaeltab/wallpaperdb/pulls';
+    const stacks = '/repos/rafaeltab/wallpaperdb/stacks';
+    expect(receivedWrites(host.github)).toEqual([
+      { method: 'PATCH', path: `${pulls}/102`, body: { base: publishedA.branch } },
+      { method: 'POST', path: stacks, body: { pull_requests: [101, 102] } },
+      ...(thirdHead
+        ? [
+            { method: 'PATCH', path: `${pulls}/103`, body: { base: publishedB.branch } },
+            {
+              method: 'POST',
+              path: expect.stringMatching(/\/stacks\/\d+\/add$/),
+              body: { pull_requests: [103] },
+            },
+          ]
+        : []),
+    ]);
 
     await vi.waitFor(async () => {
       expect((await final.schedule()).jobs).toEqual(

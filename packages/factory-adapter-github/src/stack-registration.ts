@@ -8,11 +8,6 @@ import { GitHubAdapterError } from './errors.js';
 import type { SdkSend } from './sdk-requests.js';
 import { readStackMembership, writeStack } from './stacks.js';
 
-/** How registration reaches GitHub. The stack itself is still written through `gh`. */
-export interface StackRegistrationAccess {
-  readonly send: SdkSend;
-  readonly write: Parameters<typeof writeStack>[0];
-}
 type StackMembership = Awaited<ReturnType<typeof readStackMembership>>;
 type Register = NonNullable<Issues['registerStack']>;
 type Publication = Parameters<Register>[0];
@@ -31,12 +26,9 @@ const pullFields = [
 ] as const;
 type PublishedPull = Pick<SelectedPullRequest, (typeof pullFields)[number]>;
 
-export function stackRegistration({
-  send,
-  write,
-}: StackRegistrationAccess): (
-  publication: Publication
-) => Effect.Effect<RegistrationResult, Unavailable> {
+export function stackRegistration(
+  send: SdkSend
+): (publication: Publication) => Effect.Effect<RegistrationResult, Unavailable> {
   return (publication) => {
     const fields = { parent: publication.parent.pr, topic: publication.topic.pr };
     return settledPromise({
@@ -47,7 +39,7 @@ export function stackRegistration({
         // Try once more only when a fresh comparison calls for a write.
         for (let attempt = 0; attempt < 2 && current.kind === 'write'; attempt++) {
           try {
-            await writeStack(write, current.members, signal, current.stack);
+            await writeStack(send, current.members, signal, current.stack);
           } catch (cause) {
             signal.throwIfAborted();
             failure = cause;
@@ -80,8 +72,8 @@ export function stackRegistration({
   };
 }
 
-export function scheduledStackRegistrations(access: StackRegistrationAccess, scope: Scope.Scope) {
-  const register = stackRegistration(access);
+export function scheduledStackRegistrations(send: SdkSend, scope: Scope.Scope) {
+  const register = stackRegistration(send);
   const pending = new Map<number, Deferred.Deferred<void>>();
   const schedule: Register = (publication) =>
     Effect.gen(function* () {

@@ -121,6 +121,82 @@ it('keeps one write in flight while reads continue', drivenAdapterIntegrationTes
   })
 );
 
+it('holds one slot for a guarded write and its guard', drivenAdapterIntegrationTests, () =>
+  withRequestOwner(async ({ github, stop, open }) => {
+    github.pushCommit('release');
+    const pullRequest = github.createPullRequest({ headRefName: 'topic' });
+    const requests = open();
+    const held = heldRequests();
+    const read = (id: string) =>
+      requests.send('readRepository', async (read, options) => {
+        await held.hold(id);
+        return read(options);
+      });
+
+    const reads = ['read-1', 'read-2', 'read-3'].map(read);
+    const write = requests.guardedMutation(
+      'changePullRequestBase',
+      async (change, options) => {
+        await held.hold('write');
+        return change(pullRequest, 'release', options);
+      },
+      stop.signal,
+      {
+        operation: 'readBranchRef',
+        call: async (read, options) => {
+          await held.hold('guard');
+          return read('release', options);
+        },
+        accepts: ({ value }) => value.name === 'release',
+      }
+    );
+    const waiting = read('waiting');
+
+    await vi.waitFor(() => expect(held.started).toContain('guard'));
+    expect(held.started).not.toContain('waiting');
+    held.release('guard');
+    await vi.waitFor(() => expect(held.started).toContain('write'));
+    expect(held.started).not.toContain('waiting');
+    held.release('write');
+    await vi.waitFor(() => expect(held.started).toContain('waiting'));
+    held.release('waiting', 'read-1', 'read-2', 'read-3');
+
+    expect(await write).toMatchObject({ ok: true, value: { number: pullRequest } });
+    expect((await Promise.all([...reads, waiting])).every((result) => result.ok)).toBe(true);
+  })
+);
+
+it.each([
+  { name: 'its guard refuses the observed state', accepts: false, limited: false },
+  { name: 'the budget closes while the guard is read', accepts: true, limited: true },
+])('skips a write when $name', drivenAdapterIntegrationTests, ({ accepts, limited }) =>
+  withRequestOwner(async ({ github, stop, open }) => {
+    const pullRequest = github.createPullRequest({ headRefName: 'topic' });
+    const requests = open();
+
+    const written = await requests.guardedMutation(
+      'changePullRequestBase',
+      (change, options) => change(pullRequest, 'release', options),
+      stop.signal,
+      {
+        operation: 'readBranchRef',
+        call: async (read, options) => {
+          const guard = await read('main', options);
+          if (limited) {
+            github.failNextRequest({ kind: 'secondary-rate-limit', retryAfterSeconds: 60 });
+            await requests.send('readRepository', (read, options) => read(options));
+          }
+          return guard;
+        },
+        accepts: () => accepts,
+      }
+    );
+
+    expect(written).toBeUndefined();
+    expect(sent(github)).not.toContain('changePullRequestBase');
+  })
+);
+
 it('cancels a queued write without sending it', drivenAdapterIntegrationTests, () =>
   withRequestOwner(async ({ github, open }) => {
     github.pushCommit('release');

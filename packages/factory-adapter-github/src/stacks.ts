@@ -1,9 +1,6 @@
 import type { Stack } from '@wallpaperdb/github-sdk';
 import { answered } from './content-reads.js';
-import type { SdkSend } from './sdk-requests.js';
-
-type Gh = (args: string[], signal?: AbortSignal) => Promise<unknown>;
-const endpoint = 'repos/rafaeltab/wallpaperdb/stacks';
+import { requireTaken, type SdkSend } from './sdk-requests.js';
 
 export async function readStackMembership(
   send: SdkSend,
@@ -48,21 +45,19 @@ function mergedPrefix(stack: Stack, merge: StackMerge) {
   );
 }
 
-export function writeStack(
-  gh: Gh,
+export async function writeStack(
+  send: SdkSend,
   members: readonly number[],
   signal?: AbortSignal,
   existingStack?: number
 ) {
-  const path = existingStack === undefined ? endpoint : `${endpoint}/${existingStack}/add`;
-  return gh(
-    [
-      'api',
-      '--method',
-      'POST',
-      path,
-      ...members.flatMap((number) => ['-F', `pull_requests[]=${number}`]),
-    ],
-    signal
+  requireTaken(
+    existingStack === undefined
+      ? await send('createStack', (create, options) => create(members, options), { signal })
+      : await send(
+          'addPullRequestsToStack',
+          (add, options) => add(existingStack, members, options),
+          { signal }
+        )
   );
 }

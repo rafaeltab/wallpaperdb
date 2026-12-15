@@ -192,6 +192,7 @@ export function statedGitHub(github: GitHubDsl, base: string) {
       else github.createStack(members, { number });
       stacks.set(number, members);
     },
+    knowStack: (number: number, members: readonly number[]) => void stacks.set(number, members),
     /** Records that the base of a pull request was rewritten from each of these commits. */
     stateRewrites(
       {

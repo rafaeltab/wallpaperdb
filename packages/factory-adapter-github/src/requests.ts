@@ -203,16 +203,21 @@ export function githubRequests(config: {
       pump();
     });
   }
-  const cli = (args: readonly string[]) => cliRequest(config.project, args);
   const read = async (args: readonly string[], signal?: AbortSignal, priority: Priority = 'work') =>
-    request(cli(args), signal, priority);
+    request(cliRequest(config.project, args), signal, priority);
   return Object.assign(read, {
-    guardedMutation: async <Name extends SdkOperation, Value>(
-      args: readonly string[],
+    guardedMutation: async <
+      Write extends SdkOperation,
+      Written,
+      Read extends SdkOperation,
+      Observed,
+    >(
+      name: Write,
+      call: SdkCall<Write, Written>,
       signal: AbortSignal,
-      guard: MutationGuard<Name, Value>
+      guard: MutationGuard<Read, Observed>
     ) => {
-      const mutation = cli(args);
+      const mutation = sdkRequest(config.github, name, call);
       const observation = sdkRequest(config.github, guard.operation, guard.call);
       if (!mutation.mutation || observation.mutation)
         throw new GitHubAdapterError({ message: 'Expected a mutation guarded by a read' });
@@ -220,7 +225,7 @@ export function githubRequests(config: {
         read: observation,
         accepts: (observed) => guard.accepts(answer(observed)),
       });
-      return outcome !== skipped;
+      return outcome === skipped ? undefined : outcome;
     },
     send: <Name extends SdkOperation, Value>(
       name: Name,

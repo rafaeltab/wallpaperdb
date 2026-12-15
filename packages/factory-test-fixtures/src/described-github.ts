@@ -18,6 +18,7 @@ import {
   type Wanted,
 } from './described-answers.js';
 import { described, type IssueFacts, type PullRequestFacts } from './described-facts.js';
+import type { AppliedWrites } from './simulated-github.js';
 import { statedGitHub } from './stated-github.js';
 
 const repository = 'rafaeltab/wallpaperdb';
@@ -49,12 +50,25 @@ const viewedPullRequestFields: Readonly<Record<string, string>> = {
 const landingFields = 'closedByPullRequestsReferences state url';
 const statusFields = 'projectItems url';
 
+export interface JoinedPullRequests {
+  readonly prs: Record<number, { base: string }>;
+  groups?: { number: number; pull_requests: { number: number }[] }[];
+}
+
+export type ChangeScript = (change: (state: JoinedPullRequests) => void) => void;
+
 /**
  * Keeps the simulated GitHub equal to what the scripted `gh` describes. Before the simulated
  * GitHub answers a read, the script is asked for the same facts, so that its holds apply, and the
- * answer is stated to the tester.
+ * answer is stated to the tester. Writes go the other way: the simulated GitHub judges them, and
+ * the script describes what they changed from then on.
  */
-export function describedGitHub(github: GitHubDsl, ask: AskScript, base: string) {
+export function describedGitHub(
+  github: GitHubDsl,
+  ask: AskScript,
+  changeScript: ChangeScript,
+  base: string
+) {
   const stated = statedGitHub(github, base);
   let defaultBranchStated = false;
 
@@ -405,7 +419,10 @@ export function describedGitHub(github: GitHubDsl, ask: AskScript, base: string)
     signal: AbortSignal
   ): Promise<void> {
     if (path === '/graphql') return beforeGraphql(body, signal);
-    if (method !== 'GET') return;
+    if (method !== 'GET') {
+      if (path.includes('/stacks')) await ask(['hold', 'group'], signal);
+      return;
+    }
     const [, pullRequest] = /\/pulls\/(\d+)$/.exec(path) ?? [];
     if (pullRequest) return stateMerge(Number(pullRequest), signal);
     const [, blocked] = /\/issues\/(\d+)\/dependencies\/blocked_by/.exec(path) ?? [];
@@ -414,10 +431,27 @@ export function describedGitHub(github: GitHubDsl, ask: AskScript, base: string)
     if (stacked) return stateStacks(Number(stacked), signal);
   }
 
-  return async (request: RecordedHttpRequest, signal: AbortSignal): Promise<void> => {
-    await beforeRequest(request, signal);
-    // A merge the script describes can have made the tip, so it is stated after the merge.
-    if (!defaultBranchStated) stated.stateDefaultBranch({});
-    defaultBranchStated = true;
+  return {
+    async beforeAnswer(request: RecordedHttpRequest, signal: AbortSignal): Promise<void> {
+      await beforeRequest(request, signal);
+      // A merge the script describes can have made the tip, so it is stated after the merge.
+      if (!defaultBranchStated) stated.stateDefaultBranch({});
+      defaultBranchStated = true;
+    },
+    applied: {
+      retargeted: (pullRequest, target) =>
+        changeScript(({ prs }) => {
+          prs[pullRequest].base = target;
+        }),
+      stacked: (stack, members) =>
+        changeScript((state) => {
+          const others = (state.groups ?? []).filter(({ number }) => number !== stack);
+          state.groups = [
+            ...others,
+            { number: stack, pull_requests: members.map((number) => ({ number })) },
+          ];
+          stated.knowStack(stack, members);
+        }),
+    } satisfies AppliedWrites,
   };
 }

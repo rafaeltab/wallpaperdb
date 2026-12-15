@@ -20,7 +20,7 @@ import {
   selectedContents,
 } from './content-reads.js';
 import type { githubRequests } from './requests.js';
-import type { SdkSend } from './sdk-requests.js';
+import { requireTaken, type SdkSend } from './sdk-requests.js';
 
 const branchName = z.string().refine(validBranchName);
 const comparedFields = [
@@ -236,16 +236,10 @@ export function githubRebaseHosting(
       }).pipe(Effect.withSpan('factory.github.observe-rebase-target-history')),
     retarget: ({ pr, branch, head, previousTarget, target, destinationHead, destinationPr }) =>
       settledPromise({
-        try: (signal) =>
-          gh.guardedMutation(
-            [
-              'api',
-              `repos/rafaeltab/wallpaperdb/pulls/${pr}`,
-              '--method',
-              'PATCH',
-              '-f',
-              `base=${target}`,
-            ],
+        try: async (signal) => {
+          const written = await gh.guardedMutation(
+            'changePullRequestBase',
+            (change, options) => change(pr, target, options),
             signal,
             {
               operation: 'selectIssuesAndPullRequests',
@@ -268,7 +262,11 @@ export function githubRebaseHosting(
                 );
               },
             }
-          ),
+          );
+          if (!written) return false;
+          requireTaken(written);
+          return true;
+        },
         catch: (cause) => new Unavailable({ operation: 'retarget-rebase-pull', cause }),
       }).pipe(Effect.withSpan('factory.github.retarget-rebase-pull')),
   };

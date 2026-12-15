@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
+import { githubClient } from '@wallpaperdb/factory-adapter-github';
 import { initializeState } from '@wallpaperdb/factory-platform';
 // classification/uncertain: driven-adapter/integration — every test here tests the fake gh/t3 CLI protocol fixture itself rather than a driven adapter; no glossary scope fits fixture self-tests.
 import {
@@ -13,6 +14,12 @@ import {
 } from '@wallpaperdb/factory-test-fixtures';
 
 const run = promisify(execFile);
+
+// The request fails either way, so only the guard can fail this test.
+it.fails('fails a test that reaches the real GitHub', drivenAdapterIntegrationTests, async () => {
+  const github = githubClient({ baseUrl: 'https://api.github.com', token: 'unused' });
+  expect(await github.readRateLimit()).toMatchObject({ ok: false });
+});
 
 async function recordedSources(directory: string) {
   const files = (await readdir(directory)).filter((name) => name.endsWith('.json'));

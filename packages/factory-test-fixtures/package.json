@@ -12,6 +12,11 @@
       "workspace-source": "./src/index.ts",
       "import": "./dist/src/index.js"
     },
+    "./loopback-only": {
+      "types": "./src/loopback-only.ts",
+      "workspace-source": "./src/loopback-only.ts",
+      "import": "./dist/src/loopback-only.js"
+    },
     "./tags": {
       "types": "./src/tags.ts",
       "workspace-source": "./src/tags.ts",

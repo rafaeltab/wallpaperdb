@@ -10,6 +10,8 @@ Register native membership with [gh stack link](https://github.com/github/gh-sta
 
 ## Restacking
 
-Record old parent boundaries before changing refs. Wait for active work to finish and require clean owning worktrees. Rebase each layer in its ticket's worktree, bottom to top, using [rebase --onto](https://git-scm.com/docs/git-rebase#_transplanting_a_topic_branch_with_onto) to move only that layer's commits onto its new parent.
+Restack only on the user's explicit instruction. Restacking covers rebasing layers onto an updated `main`, rebasing upper layers onto changed lower layers, and refreshing upper layers after a lower-layer repair. Until instructed, report conflicts with `main` and stale layers, naming each affected layer, and continue other work. The expected pattern is one restack at the end of the spec.
+
+For an instructed restack, record old parent boundaries before changing refs. Wait for active work to finish and require clean owning worktrees. Rebase each layer in its ticket's worktree, bottom to top, using [rebase --onto](https://git-scm.com/docs/git-rebase#_transplanting_a_topic_branch_with_onto) to move only that layer's commits onto its new parent.
 
 Refresh issue evidence after rewrites. Keep required validation for the resulting tree; reuse validation only when the tested tree and required context remain identical. Assess layer and complete-spec review applicability before dispatching fresh reviews. Retain equivalent evidence with its original provenance, and review material or unresolved changes and their interactions through the affected $do-work and complete-spec reviewers. Republish with explicit leases and verify targets and native membership.

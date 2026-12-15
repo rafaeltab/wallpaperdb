@@ -114,7 +114,6 @@ export type ItemRead<Item> =
 
 export interface BranchLookup {
   readonly name: string;
-  /** The commit at the tip. `null` when the repository has no branch by this name. */
   readonly oid: string | null;
 }
 
@@ -135,27 +134,21 @@ export interface SelectedIssuesAndPullRequests<
 > {
   readonly issues: readonly ItemRead<Pick<Issue, IssueField>>[];
   readonly pullRequests: readonly ItemRead<Pick<SelectedPullRequest, PullRequestField>>[];
-  /** In the order the branches were named. */
   readonly branches: readonly BranchLookup[];
-  /** `null` when it was not asked for or the repository has no commits. */
   readonly defaultBranch: { readonly name: string; readonly oid: string } | null;
 }
 
 export interface PullRequestSelection<Field extends keyof SelectedPullRequest>
   extends PagedOptions {
   readonly fields: readonly Field[];
-  /** Selects only pull requests in one of these states. Defaults to every state. */
   readonly states?: readonly PullRequest['state'][];
   readonly head?: string;
   readonly base?: string;
-  /** The most pull requests to read, newest first. Defaults to all of them. */
   readonly limit?: number;
 }
 
 export interface SelectedPullRequestList<Field extends keyof SelectedPullRequest> {
-  /** Newest first. */
   readonly pullRequests: readonly Pick<SelectedPullRequest, Field>[];
-  /** How many pull requests GitHub holds that match, which `limit` can keep the list below. */
   readonly totalCount: number;
 }
 
@@ -329,11 +322,9 @@ export interface GitHub {
     options?: CallOptions
   ): Promise<GitHubResult<readonly PullRequestLookup[]>>;
   listPullRequests(options?: PullRequestListOptions): Promise<GitHubResult<PullRequestList>>;
-  /** Reads only the named fields of the matching pull requests, or fails as a whole. */
   selectPullRequests<Field extends keyof SelectedPullRequest>(
     selection: PullRequestSelection<Field>
   ): Promise<GitHubResult<SelectedPullRequestList<Field>>>;
-  /** Reads where a pull request was merged through the REST API, with the base's repository. */
   readPullRequestMerge(
     number: number,
     options?: CallOptions

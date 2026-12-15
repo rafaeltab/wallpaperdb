@@ -184,15 +184,23 @@ it(
       openChain(tester);
       const stack = tester.createStack([1, 2]);
       const issue = tester.createIssue();
+      const numbered = tester.createStack([4], { number: 900 });
       tester.addToStack(stack, [3]);
       const extended = await tester.github.readPullRequestStacks(3);
       tester.dissolveStack(stack);
-      return { stack, issue, extended, dissolved: await tester.github.readPullRequestStacks(3) };
+      return {
+        stack,
+        issue,
+        numbered,
+        extended,
+        dissolved: await tester.github.readPullRequestStacks(3),
+      };
     });
 
     expect(observed).toMatchObject({
       stack: 5,
       issue: 6,
+      numbered: 900,
       extended: {
         ok: true,
         value: [{ number: 5, pull_requests: [{ number: 1 }, { number: 2 }, { number: 3 }] }],

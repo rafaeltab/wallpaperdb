@@ -137,7 +137,6 @@ function costOf(
   });
 }
 
-/** The names a fragment of the document gives the fields it selects. */
 function fragmentFields(document: DocumentNode, name: string): readonly string[] {
   const fragment = document.definitions.find(
     (definition) => definition.kind === Kind.FRAGMENT_DEFINITION && definition.name.value === name

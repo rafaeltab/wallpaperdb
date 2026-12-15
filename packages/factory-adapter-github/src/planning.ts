@@ -7,7 +7,6 @@ import {
   type PlanningIssue,
 } from '@wallpaperdb/factory-capabilities/plan';
 import type { Facts } from '@wallpaperdb/factory-capabilities/observe';
-import { command } from '@wallpaperdb/factory-platform';
 import { prerequisiteReadiness } from './prerequisites.js';
 import { githubIssues } from './implementation.js';
 type InspectedIssue = Effect.Success<ReturnType<Issues['inspect']>>;
@@ -38,10 +37,6 @@ export function githubPlanning(
   job: Job,
   contextIssues?: () => Effect.Effect<readonly number[], Unavailable>
 ): PlanningSource {
-  const gh =
-    config.read ??
-    (async (args: string[], signal?: AbortSignal) =>
-      JSON.parse(await command('gh', args, config.project, signal)));
   return {
     verify: (selection, action) =>
       Effect.map(
@@ -109,7 +104,7 @@ export function githubPlanning(
                     syncedEvidence: synced,
                   },
                   [assertion.issue],
-                  gh
+                  config.send
                 ).pipe(
                   Effect.map((verified) =>
                     verified.prerequisite?.pullRequest === assertion.pr

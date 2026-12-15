@@ -1,13 +1,24 @@
 import { execFileSync } from 'node:child_process';
+import { admissionVerdict, prerequisiteVerdict } from '@wallpaperdb/factory-capabilities/admission';
+import {
+  drivenAdapterIntegrationTests,
+  protocol,
+  sendTo,
+} from '@wallpaperdb/factory-test-fixtures';
+import type { SelectedPullRequest } from '@wallpaperdb/github-sdk';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { githubIssues, githubObservations, syncedAdmission } from '../src/index.js';
 import type { VerifiedPrerequisite } from '../src/index.js';
-import { admissionVerdict, prerequisiteVerdict } from '@wallpaperdb/factory-capabilities/admission';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { type Host, readsOf } from './fixtures/github-reads.js';
+import { githubIssues, githubObservations, syncedAdmission } from '../src/index.js';
+import { completedChecks } from './fixtures/check-runs.js';
+import {
+  type Change,
+  type Host,
+  type Interception,
+  intercepted,
+  type Selected,
+} from './fixtures/github-reads.js';
 import { syncedEvidence } from './fixtures/synced.js';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
 const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/issues/${number}`;
@@ -160,7 +171,9 @@ function project(host: Host, head: string, extra: ReturnType<typeof issue>[] = [
 }
 
 const sync = (host: Host) =>
-  Effect.runPromise(githubObservations(readsOf(host), () => Effect.succeed([])).read());
+  Effect.runPromise(
+    githubObservations(sendTo(host.github.github), () => Effect.succeed([])).read()
+  );
 
 function evidenceOf(host: Host, published: readonly VerifiedPrerequisite[]) {
   return async () => {
@@ -177,9 +190,37 @@ function evidenceOf(host: Host, published: readonly VerifiedPrerequisite[]) {
   };
 }
 
-// The trace file exists once the first controlled command has run.
-const githubCalls = async (host: Host) =>
-  (await host.calls().catch(() => [])).filter(({ binary }) => binary === 'gh');
+/** The fresh check of candidate #1 on the facts it was synced with, under this interception. */
+async function freshCheck(host: Host, interception: Interception) {
+  const head = 'a'.repeat(40);
+  await host.save(project(host, head));
+  const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
+  const issues = githubIssues({
+    send: sendTo(intercepted(host.github.github, interception)),
+    project: host.repository,
+    base: host.base,
+    synced: () => Effect.succeed(evidence),
+  });
+  return Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'));
+}
+
+const stackReads = (host: Host) =>
+  host.github.requests().filter(({ operation }) => operation === 'readPullRequestStacks');
+
+/** A stack of merged #30 on a lower layer that merged into main at this time, if it did. */
+const landingStack = (head: string, landedAt: string | null) => ({
+  number: 5,
+  base: { ref: 'main' },
+  pull_requests: [
+    {
+      number: 29,
+      state: landedAt ? 'closed' : 'open',
+      merged_at: landedAt,
+      head: { sha: 'd'.repeat(40) },
+    },
+    { number: 30, state: 'closed', merged_at: mergedAt, head: { sha: head } },
+  ],
+});
 
 it(
   'collects every fact the admission verdict needs in one general sync',
@@ -255,7 +296,11 @@ it(
           now: Effect.succeed(0),
         });
         const facts = await Effect.runPromise(
-          githubObservations(readsOf(host), () => Effect.succeed([]), admission.evaluate).read()
+          githubObservations(
+            sendTo(host.github.github),
+            () => Effect.succeed([]),
+            admission.evaluate
+          ).read()
         );
         const requests = host.github.requests().slice(before);
         return { facts, operations: requests.map(({ operation }) => operation) };
@@ -294,31 +339,39 @@ it(
       const head = 'a'.repeat(40);
       await host.save(project(host, head));
       const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
+      const selections: Selected[] = [];
       const issues = githubIssues({
+        send: sendTo(
+          intercepted(host.github.github, {
+            beforeSelection: (selected) => {
+              selections.push(selected);
+            },
+          })
+        ),
         project: host.repository,
         base: host.base,
         synced: () => Effect.succeed(evidence),
       });
       const check = async () => {
-        const before = (await githubCalls(host)).length;
+        const before = host.github.requests().length;
         const decision = await Effect.runPromise(
           issues.checkAdmission?.(1) ?? Effect.die('Missing fresh admission check')
         );
-        return { decision, requests: (await githubCalls(host)).slice(before) };
+        return { decision, requests: host.github.requests().slice(before) };
       };
 
       const unchanged = await check();
       expect(unchanged.decision).toEqual({ kind: 'admitted' });
       expect(unchanged.requests).toHaveLength(1);
-      const [request] = unchanged.requests;
-      for (const alias of [
-        'i1:issue(number:1)',
-        'i2:issue(number:2)',
-        'i3:issue(number:3)',
-        'p20:pullRequest(number:20)',
-        'p30:pullRequest(number:30)',
-      ])
-        expect(request?.args.join(' ')).toContain(alias);
+      expect(selections).toEqual([
+        {
+          issues: { numbers: [1, 2, 3], fields: expect.arrayContaining(['blockedBy', 'labels']) },
+          pullRequests: {
+            numbers: [20, 30],
+            fields: expect.arrayContaining(['headRefOid', 'statusCheckRollup']),
+          },
+        },
+      ]);
 
       // A new comment and an unrelated label change nothing the admission rules read.
       const relabelled = project(host, head);
@@ -329,11 +382,6 @@ it(
       });
       await host.save(relabelled);
       expect((await check()).decision).toEqual({ kind: 'admitted' });
-
-      // The head's check results are part of that same request.
-      expect(request?.args.join(' ')).toMatch(
-        /p20:pullRequest\(number:20\) \{[^}]*headRefOid commits\(last:1\) \{ nodes \{ commit \{ oid statusCheckRollup/
-      );
 
       // CI failed on the blocker's unchanged head after the sync.
       const failing = project(host, head);
@@ -376,6 +424,7 @@ it(
       const published = [{ issue: 2, pr: 20, commit: head }];
       let evidence = await evidenceOf(host, published)();
       const issues = githubIssues({
+        send: sendTo(host.github.github),
         project: host.repository,
         base: host.base,
         synced: () => Effect.succeed(evidence),
@@ -479,11 +528,13 @@ it(
       await host.save(project(host, head));
       const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
       const issues = githubIssues({
+        send: sendTo(host.github.github),
         project: host.repository,
         base: host.base,
         synced: () => Effect.succeed(evidence),
-        read: () => Promise.reject(new Error('GitHub is unreachable')),
       });
+
+      host.github.failNextRequest({ kind: 'unavailable' });
 
       await expect(
         Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
@@ -491,93 +542,47 @@ it(
     })
 );
 
+const checkedPull = (change: Change<SelectedPullRequest>): Interception => ({
+  pullRequest: (number) => (number === 20 ? change : undefined),
+});
+
 it.each([
   [
     'are incomplete',
-    (commit: FixtureCommit) => ({
-      ...commit,
-      statusCheckRollup: {
-        ...commit.statusCheckRollup,
-        contexts: { ...commit.statusCheckRollup.contexts, pageInfo: { hasNextPage: true } },
-      },
-    }),
+    { failure: { kind: 'incomplete-read', status: 200, message: 'Controlled truncation' } },
   ],
-  ['belong to another commit', (commit: FixtureCommit) => ({ ...commit, oid: 'f'.repeat(40) })],
+  [
+    'belong to another commit',
+    {
+      fields: {
+        statusCheckRollup: {
+          ...completedChecks([['Build, Lint, and Test', 'SUCCESS']]),
+          commit: { oid: 'f'.repeat(40) },
+        },
+      },
+    },
+  ],
 ] as const)(
   'fails the fresh admission check closed when the head check results %s',
   drivenAdapterIntegrationTests,
   (_, change) =>
     withGithub(async (host) => {
-      const head = 'a'.repeat(40);
-      await host.save(project(host, head));
-      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
-      const issues = githubIssues({
-        project: host.repository,
-        base: host.base,
-        synced: () => Effect.succeed(evidence),
+      await expect(freshCheck(host, checkedPull(change))).rejects.toMatchObject({
+        operation: 'fresh-admission-check',
       });
-      const unreadable = project(host, head);
-      unreadable.planning.nativePulls[2] = [withRollup(pull(20, head), change)];
-      await host.save(unreadable);
-
-      await expect(
-        Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
-      ).rejects.toMatchObject({ operation: 'fresh-admission-check' });
     })
 );
 
-it.each([
-  ['candidate', { i1: { number: 9 } }],
-  ['blocker', { i2: { url: issueUrl(9) } }],
-  ['pull request', { p20: { url: pullUrl(9) } }],
-] as const)(
+it.each<[string, Interception]>([
+  ['candidate', { issue: (number) => (number === 1 ? { fields: { number: 9 } } : undefined) }],
+  ['blocker', { issue: (number) => (number === 2 ? { fields: { url: issueUrl(9) } } : undefined) }],
+  ['pull request', checkedPull({ fields: { url: pullUrl(9) } })],
+])(
   'fails the fresh admission check closed when GitHub answers for another %s',
   drivenAdapterIntegrationTests,
-  (subject, mismatch) =>
+  (subject, interception) =>
     withGithub(async (host) => {
-      const head = 'a'.repeat(40);
-      await host.save(project(host, head));
-      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
-      const answered: Record<string, Record<string, unknown>> = {
-        i1: {
-          number: 1,
-          url: issueUrl(1),
-          state: 'OPEN',
-          body: 'Blocked by: #2\nBlocked by: #3',
-          author: { login: 'rafaeltab' },
-          labels: connection([{ name: 'ready-for-agent' }]),
-          projectItems: connection([]),
-          blockedBy: connection([]),
-        },
-        i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
-        i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
-        p20: {
-          number: 20,
-          url: pullUrl(20),
-          state: 'OPEN',
-          headRefOid: head,
-          commits: pull(20, head).commits,
-        },
-        p30: {
-          number: 30,
-          url: pullUrl(30),
-          state: 'MERGED',
-          headRefOid: 'c'.repeat(40),
-          commits: pull(30, 'c'.repeat(40)).commits,
-        },
-      };
-      for (const [alias, fields] of Object.entries(mismatch))
-        answered[alias] = { ...answered[alias], ...fields };
-      const issues = githubIssues({
-        project: host.repository,
-        base: host.base,
-        synced: () => Effect.succeed(evidence),
-        read: () => Promise.resolve({ data: { repository: answered } }),
-      });
-
-      await expect(
-        Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
-      ).rejects.toMatchObject({
+      await expect(freshCheck(host, interception)).rejects.toMatchObject({
         operation: 'fresh-admission-check',
         cause: { message: `Mismatched admission ${subject}` },
       });
@@ -589,51 +594,13 @@ it(
   drivenAdapterIntegrationTests,
   () =>
     withGithub(async (host) => {
-      const head = 'a'.repeat(40);
-      await host.save(project(host, head));
-      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
-      const issues = githubIssues({
-        project: host.repository,
-        base: host.base,
-        synced: () => Effect.succeed(evidence),
-        read: () =>
-          Promise.resolve({
-            data: {
-              repository: {
-                i1: {
-                  number: 1,
-                  url: issueUrl(1),
-                  state: 'OPEN',
-                  body: 'Blocked by: #2\nBlocked by: #3',
-                  author: { login: 'rafaeltab' },
-                  labels: connection([{ name: 'ready-for-agent' }]),
-                  projectItems: connection([]),
-                  blockedBy: connection([]),
-                },
-                i2: { number: 2, url: issueUrl(2), state: 'OPEN' },
-                i3: { number: 3, url: issueUrl(3), state: 'CLOSED' },
-                p20: {
-                  number: 20,
-                  url: pullUrl(20),
-                  state: 'OPEN',
-                  headRefOid: head,
-                  commits: pull(20, head).commits,
-                },
-                p30: {
-                  number: 30,
-                  url: pullUrl(30),
-                  state: 'MERGED',
-                  headRefOid: 'c'.repeat(40),
-                  commits: pull(30, 'c'.repeat(40)).commits,
-                },
-              },
-            },
-          }),
+      const left: Interception = {
+        issue: (number) => (number === 1 ? { fields: { projectItems: [] } } : undefined),
+      };
+      expect(await freshCheck(host, left)).toEqual({
+        kind: 'rejected',
+        reason: 'Project status must be Planned for admission.',
       });
-
-      expect(
-        await Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
-      ).toEqual({ kind: 'rejected', reason: 'Project status must be Planned for admission.' });
     })
 );
 
@@ -653,26 +620,17 @@ it(
           mergeCommit: { oid: host.base },
         }),
       ];
-      const stack = (merged_at: string | null) => ({
-        number: 5,
-        base: { ref: 'main' },
-        pull_requests: [
-          { number: 30, state: merged_at ? 'closed' : 'open', merged_at, head: { sha: head } },
-        ],
-      });
-      const stackReads = async () =>
-        (await githubCalls(host)).filter(({ args }) => args.join(' ').includes('/stacks?')).length;
-      const observations = githubObservations(readsOf(host), () => Effect.succeed([]));
+      const observations = githubObservations(sendTo(host.github.github), () => Effect.succeed([]));
       const landing = async () =>
         (await Effect.runPromise(observations.read())).pullRequests.find(
           (item) => item.number === 30
         )?.landing;
 
       // The stack has not delivered the layer yet, and the answer is not asked for again at once.
-      await host.save({ ...stacked, nativeLandingStacks: [stack(null)] });
+      await host.save({ ...stacked, nativeLandingStacks: [landingStack(head, null)] });
       expect(await landing()).toBeUndefined();
       expect(await landing()).toBeUndefined();
-      expect(await stackReads()).toBe(1);
+      expect(stackReads(host)).toHaveLength(1);
     })
 );
 
@@ -691,17 +649,9 @@ it('remembers that a stack delivered a merged layer', drivenAdapterIntegrationTe
     ];
     await host.save({
       ...stacked,
-      nativeLandingStacks: [
-        {
-          number: 5,
-          base: { ref: 'main' },
-          pull_requests: [
-            { number: 30, state: 'closed', merged_at: mergedAt, head: { sha: head } },
-          ],
-        },
-      ],
+      nativeLandingStacks: [landingStack(head, mergedAt)],
     });
-    const observations = githubObservations(readsOf(host), () => Effect.succeed([]));
+    const observations = githubObservations(sendTo(host.github.github), () => Effect.succeed([]));
 
     for (const _ of [1, 2]) {
       const facts = await Effect.runPromise(observations.read());
@@ -710,9 +660,7 @@ it('remembers that a stack delivered a merged layer', drivenAdapterIntegrationTe
         landing: { commit: host.base },
       });
     }
-    expect(
-      (await githubCalls(host)).filter(({ args }) => args.join(' ').includes('/stacks?'))
-    ).toHaveLength(1);
+    expect(stackReads(host)).toHaveLength(1);
   })
 );
 
@@ -731,15 +679,14 @@ it(
           nativePulls: { 2: [pull(20, head, { baseRefOid: host.base })] },
         },
       });
+      const evidence = await evidenceOf(host, [{ issue: 2, pr: 20, commit: head }])();
       const issues = githubIssues({
+        send: sendTo(host.github.github),
         project: host.repository,
         base: host.base,
-        synced: syncedEvidence({
-          host,
-          published: Effect.succeed([{ issue: 2, pr: 20, commit: head }]),
-        }),
+        synced: () => Effect.succeed(evidence),
       });
-      const before = (await githubCalls(host)).length;
+      const before = host.github.requests().length;
 
       const inspected = await Effect.runPromise(issues.inspect(1));
 
@@ -750,10 +697,7 @@ it(
         blockersReady: true,
         prerequisite: { base: head, pullRequest: 20, prBase: 'factory/issue-20' },
       });
-      // Inspection decides from the sync it was given: nothing asks about the issue or its blocker.
-      expect(
-        (await githubCalls(host)).slice(before).filter(({ args }) => args[0] !== 'api')
-      ).toEqual([]);
+      expect(host.github.requests().slice(before)).toEqual([]);
     })
 );
 
@@ -780,6 +724,7 @@ it(
         },
       });
       const issues = githubIssues({
+        send: sendTo(host.github.github),
         project: host.repository,
         base: host.base,
         synced: syncedEvidence({ host }),

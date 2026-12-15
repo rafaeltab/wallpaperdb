@@ -19,7 +19,6 @@ export {
   scheduleSchema,
   plannerSchema,
 } from './record-schemas.js';
-export { journalGroup } from './record-schemas.js';
 export { records } from './schema.js';
 
 export { stateConnection } from './durable.js';

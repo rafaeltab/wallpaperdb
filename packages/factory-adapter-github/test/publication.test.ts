@@ -1,206 +1,249 @@
-import { Effect } from 'effect';
-import { expect, it } from 'vitest';
-import { githubIssues, githubRequests } from '../src/index.js';
 import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests, sendTo } from '@wallpaperdb/factory-test-fixtures';
 import type { GitHub } from '@wallpaperdb/github-sdk';
-import { type NewWorkflowJob, sdkDriver } from '@wallpaperdb/github-tester';
-import type { Host } from './fixtures/github-reads.js';
+import type { CheckCompletion, GitHubTester, NewPullRequest } from '@wallpaperdb/github-tester';
+import { Effect } from 'effect';
+import { expect, it } from 'vitest';
+import { githubIssues } from '../src/index.js';
+import { completedChecks } from './fixtures/check-runs.js';
+import {
+  type Interception,
+  intercepted,
+  type Search,
+  withSimulatedGitHub,
+} from './fixtures/github-reads.js';
+
+type Configuration = Parameters<typeof githubIssues>[0];
+
+const head = 'a'.repeat(40);
+const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+const mandatory = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+const [build] = mandatory;
+const intent: Intent = {
+  id: '1',
+  issue: 577,
+  issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+  base: head,
+  context: '',
+  branch: 'factory/job-1',
+  createdAt: 1,
+  expectedStage: 'implementation',
+};
+
+/** GitHub as the publication of issue #577 sees it, and the adapter that observes it. */
+async function withPublication(
+  work: (fixture: ReturnType<typeof publicationOf>) => Promise<void>,
+  replaced: (github: GitHub) => Partial<GitHub> = () => ({})
+) {
+  await withSimulatedGitHub('2026-12-01T00:00:00Z', async (github) => {
+    github.createIssue({ number: 577 });
+    github.addProjectItem(577);
+    github.setProjectFieldValue(577, 'Status', 'In Review');
+    await work(publicationOf(github, replaced));
+  });
+}
+
+function publicationOf(github: GitHubTester, replaced: (github: GitHub) => Partial<GitHub>) {
+  const interception: Interception = {};
+  const read = { ...github.github, ...replaced(github.github) };
+  const issues = (config: Partial<Configuration> = {}) =>
+    githubIssues({
+      project: '/unused',
+      base: head,
+      send: sendTo(intercepted(read, interception)),
+      ...config,
+    });
+  type Observe = ReturnType<typeof issues>['pullRequest'];
+  return {
+    github,
+    interception,
+    issues,
+    observe: (...request: Parameters<Observe>) =>
+      Effect.runPromise(issues().pullRequest(...request)),
+    publish: (changes: Partial<NewPullRequest> = {}) =>
+      github.createPullRequest({
+        number: 999,
+        headRefName: intent.branch,
+        headRefOid: head,
+        ...changes,
+      }),
+    check: (name: string, conclusion: CheckCompletion['conclusion'] | null = 'SUCCESS') => {
+      github.startCheck(head, name);
+      if (conclusion) github.completeCheck(head, name, { conclusion });
+    },
+    pass: (names: readonly string[] = mandatory) => {
+      for (const name of names) {
+        github.startCheck(head, name);
+        github.completeCheck(head, name);
+      }
+    },
+  };
+}
+
+type Publication = ReturnType<typeof publicationOf>;
+
 it(
-  'requires a unique matching PR and mandatory current checks while applying exact-name rules',
+  'finds the only pull request of the branch once there is one',
   drivenAdapterIntegrationTests,
   async () => {
-    const host = await protocol();
-    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = `${host.directory}:${previous.path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
-    const intent: Intent = {
-      actionId: 'published-implementation',
-      id: '1',
-      issue: 577,
-      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-      base: host.base,
-      context: '',
-      branch: 'factory/job-1',
-      createdAt: 1,
-      expectedStage: 'implementation',
-    };
-    let ignoredCiChecks: string[] = [];
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      ignoredCiChecks: Effect.sync(() => ignoredCiChecks),
-    });
-    const checks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map((name) => ({
-      name,
-      status: 'COMPLETED',
-      conclusion: 'SUCCESS',
-    }));
-    const pr = {
-      url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-      headRefName: intent.branch,
-      baseRefName: 'main',
-      headRefOid: host.base,
-      baseRefOid: host.base,
-      state: 'OPEN',
-      isDraft: false,
-      mergeable: 'MERGEABLE',
-      statusCheckRollup: checks,
-    };
-    try {
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual({ kind: 'absent' });
-      await host.save({ prs: [pr] });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+    await withPublication(async ({ github, observe, publish, pass }) => {
+      expect(await observe(intent)).toEqual({ kind: 'absent' });
+      publish();
+      pass();
+      expect(await observe({ ...intent, actionId: 'published-implementation' })).toMatchObject({
         kind: 'found',
         number: 999,
+        url,
+        commit: head,
         ready: true,
         landed: false,
         mergeability: 'clean',
-      });
-      await host.save({ prs: [{ ...pr, state: 'CLOSED' }] });
-      expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toEqual({
-        kind: 'ambiguous',
-      });
-      await host.save({
-        prs: [
-          {
-            ...pr,
-            statusCheckRollup: [
-              ...checks,
-              { name: 'Documentation lint', status: 'COMPLETED', conclusion: 'SKIPPED' },
-            ],
-          },
-        ],
-      });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-        ready: true,
         ci: { failed: false },
       });
-      await host.save({ prs: [{ ...pr, mergeable: 'CONFLICTING' }] });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-        kind: 'found',
-        ready: false,
-        mergeability: 'conflicting',
-      });
-      for (const patch of [
-        {
-          statusCheckRollup: [
-            ...checks,
-            { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'FAILURE' },
-          ],
-        },
-        { isDraft: true },
-        { state: 'MERGED' },
-        { mergeable: 'CONFLICTING' },
-        { statusCheckRollup: [] },
-        { statusCheckRollup: checks.slice(1) },
-        { statusCheckRollup: checks.map((check) => ({ ...check, conclusion: 'FAILURE' })) },
-        { statusCheckRollup: [...checks, { context: 'codecov/patch', state: 'FAILURE' }] },
-        {
-          statusCheckRollup: [
-            ...checks,
-            { name: 'codecov/patch', status: 'COMPLETED', conclusion: 'NEUTRAL' },
-          ],
-        },
-      ]) {
-        await host.save({ prs: [{ ...pr, ...patch }] });
-        expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-          ready: false,
-          landed: false,
-        });
-      }
-      await host.save({
-        prs: [
-          {
-            ...pr,
-            statusCheckRollup: [
-              ...checks,
-              { name: 'Report diagnostics', status: 'COMPLETED', conclusion: 'FAILURE' },
-            ],
-          },
-        ],
-      });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-        ready: false,
-        ci: { failed: true },
-      });
-      ignoredCiChecks = ['Report diagnostics'];
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-        ready: true,
-        ci: { failed: false },
-      });
-      const diagnostic = { name: 'Report diagnostics', status: 'COMPLETED', conclusion: 'FAILURE' };
-      for (const [eligible, failed] of [
-        [[], false],
-        [[...checks, { ...diagnostic, name: 'Report Diagnostics' }], true],
-        [[...checks, { ...checks[0], conclusion: 'FAILURE' }], true],
-        [[...checks, { name: 'Package scan', status: 'IN_PROGRESS', conclusion: null }], false],
-      ] as const) {
-        await host.save({ prs: [{ ...pr, statusCheckRollup: [...eligible, diagnostic] }] });
-        expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-          ready: false,
-          ci: { failed },
-        });
-      }
-      for (const prs of [
-        [pr, pr],
-        [{ ...pr, baseRefName: 'wrong' }],
-        [{ ...pr, headRefName: 'wrong' }],
-      ]) {
-        await host.save({ prs });
-        expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual({ kind: 'ambiguous' });
-      }
-    } finally {
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
-      await host.cleanup();
-    }
+
+      github.closePullRequest(999);
+      expect(await observe(intent, 'comparison')).toEqual({ kind: 'ambiguous' });
+    });
   }
 );
+
+it.each<{ name: string; arrange: (fixture: Publication) => void; expected: object }>([
+  {
+    name: 'an additional check was skipped',
+    arrange: ({ check }) => check('Documentation lint', 'SKIPPED'),
+    expected: { ready: true, ci: { failed: false } },
+  },
+  {
+    name: 'it conflicts with its target',
+    arrange: ({ github }) => github.updatePullRequest(999, { mergeable: 'CONFLICTING' }),
+    expected: { ready: false, landed: false, mergeability: 'conflicting' },
+  },
+  {
+    name: 'it is a draft',
+    arrange: ({ github }) => github.updatePullRequest(999, { isDraft: true }),
+    expected: { ready: false, landed: false },
+  },
+  {
+    name: 'a mandatory check failed',
+    arrange: ({ check }) => check(build, 'FAILURE'),
+    expected: { ready: false, landed: false, ci: { failed: true } },
+  },
+  {
+    name: 'an additional status failed',
+    arrange: ({ github }) => github.setCommitStatus(head, 'codecov/patch', { state: 'FAILURE' }),
+    expected: { ready: false, landed: false, ci: { failed: true } },
+  },
+  {
+    name: 'an additional check is neutral',
+    arrange: ({ check }) => check('codecov/patch', 'NEUTRAL'),
+    expected: { ready: false, landed: false },
+  },
+  {
+    name: 'an additional check failed',
+    arrange: ({ check }) => check('Report diagnostics', 'FAILURE'),
+    expected: { ready: false, ci: { failed: true, failingNames: ['Report diagnostics'] } },
+  },
+])('observes a passing publication when $name', drivenAdapterIntegrationTests, async (scenario) => {
+  await withPublication(async (fixture) => {
+    fixture.publish();
+    fixture.pass();
+    scenario.arrange(fixture);
+    expect(await fixture.observe(intent)).toMatchObject({ kind: 'found', ...scenario.expected });
+  });
+});
+
+it.each([[[]], [mandatory.slice(1)]])(
+  'is not ready while only these mandatory checks passed: %j',
+  drivenAdapterIntegrationTests,
+  async (passed) => {
+    await withPublication(async ({ observe, publish, pass }) => {
+      publish();
+      pass(passed);
+      expect(await observe(intent)).toMatchObject({ ready: false, ci: { failed: false } });
+    });
+  }
+);
+
+it.each<{ name: string; arrange: (fixture: Publication) => void; expected: object }>([
+  {
+    name: 'the rest passed',
+    arrange: ({ pass }) => pass(),
+    expected: { ready: true, ci: { failed: false } },
+  },
+  {
+    name: 'nothing else ran',
+    arrange: () => {},
+    expected: { ready: false, ci: { failed: false } },
+  },
+  {
+    name: 'a check of almost the same name failed',
+    arrange({ pass, check }) {
+      pass();
+      check('Report Diagnostics', 'FAILURE');
+    },
+    expected: { ready: false, ci: { failed: true, failingNames: ['Report Diagnostics'] } },
+  },
+  {
+    name: 'another check is running',
+    arrange({ pass, check }) {
+      pass();
+      check('Package scan', null);
+    },
+    expected: { ready: false, ci: { failed: false } },
+  },
+  {
+    name: 'another workflow failed a check of the same name as one that passed',
+    arrange({ pass, interception }) {
+      pass();
+      interception.pullRequest = () => ({ fields: { statusCheckRollup: failedTwin } });
+    },
+    expected: { ready: false, ci: { failed: true, failingNames: [build] } },
+  },
+])(
+  'leaves out a failed check by its exact name when $name',
+  drivenAdapterIntegrationTests,
+  async ({ arrange, expected }) => {
+    await withPublication(async (fixture) => {
+      fixture.publish();
+      fixture.check('Report diagnostics', 'FAILURE');
+      arrange(fixture);
+      const adapter = fixture.issues({ ignoredCiChecks: Effect.succeed(['Report diagnostics']) });
+      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject(expected);
+    });
+  }
+);
+
+const failedTwin = completedChecks([
+  ...mandatory.map((name) => [name, 'SUCCESS'] as const),
+  [build, 'FAILURE'],
+]);
+
+it.each<{ name: string; publications: readonly Partial<NewPullRequest>[] }>([
+  { name: 'two pull requests share the branch', publications: [{}, { number: 998 }] },
+  { name: 'it has another target', publications: [{ baseRefName: 'wrong' }] },
+])('is ambiguous when $name', drivenAdapterIntegrationTests, async ({ publications }) => {
+  await withPublication(async ({ observe, publish, pass }) => {
+    for (const changes of publications) publish(changes);
+    pass();
+    expect(await observe(intent)).toEqual({ kind: 'ambiguous' });
+  });
+});
+
 it.each([undefined, 'comparison', 'landing'] as const)(
   'checks a retargeted publication found by the unfiltered lookup (purpose: %s)',
   drivenAdapterIntegrationTests,
   async (purpose) => {
-    const head = 'a'.repeat(40);
-    const intent: Intent = {
-      id: 'retargeted',
-      issue: 577,
-      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-      base: head,
-      context: '',
-      branch: 'factory/job-retargeted',
-      createdAt: 1,
-      expectedStage: 'implementation',
-    };
-    const target = {
-      url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-      headRefName: intent.branch,
-      baseRefName: 'other-target',
-      headRefOid: head,
-      state: 'OPEN',
-    };
-    const check = {
-      name: 'E2E Tests',
-      status: 'COMPLETED',
-      conclusion: 'FAILURE',
-      detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/50/job/60',
-    };
-    const fields = 'url,headRefName,baseRefName,headRefOid';
-    const expectedFields = purpose
-      ? `${fields},state`
-      : `${fields},baseRefOid,state,mergeable,isDraft,statusCheckRollup`;
-    const commands: string[][] = [];
-    const revisions: number[] = [];
-    const recorded: ObservedCiFailure[] = [];
-    const adapter = githubIssues(
-      {
-        project: '/unused',
-        base: head,
+    await withPublication(async ({ interception, issues, publish, check }) => {
+      publish({ baseRefName: 'other-target' });
+      check('E2E Tests', 'FAILURE');
+      const searches: Search[] = [];
+      interception.beforeSearch = (search) => void searches.push(search);
+      const revisions: number[] = [];
+      const recorded: ObservedCiFailure[] = [];
+      const adapter = issues({
         ciRevision: Effect.sync(() => {
-          const revision = 10 + commands.length;
+          const revision = 10 + searches.length;
           revisions.push(revision);
           return revision;
         }),
@@ -211,231 +254,134 @@ it.each([undefined, 'comparison', 'landing'] as const)(
             recorded.push(failure);
             return { ignored: [], failures: [] };
           }),
-      },
-      async (args) => {
-        commands.push(args);
-        if (args.includes('--base')) return [];
-        return [
-          purpose
-            ? target
-            : {
-                ...target,
-                baseRefOid: head,
-                mergeable: 'MERGEABLE',
-                isDraft: false,
-                statusCheckRollup: [check],
-              },
-        ];
-      }
-    );
+      });
 
-    expect(await Effect.runPromise(adapter.pullRequest(intent, purpose))).toEqual({
-      kind: 'ambiguous',
+      expect(await Effect.runPromise(adapter.pullRequest(intent, purpose))).toEqual({
+        kind: 'ambiguous',
+      });
+
+      const compared = ['baseRefName', 'headRefName', 'headRefOid', 'state', 'url'];
+      const fields = purpose
+        ? compared
+        : [...compared, 'baseRefOid', 'isDraft', 'mergeable', 'statusCheckRollup'];
+      expect(searches).toEqual([
+        { head: intent.branch, base: 'main', fields },
+        { head: intent.branch, base: undefined, fields },
+      ]);
+      expect(revisions).toEqual(purpose ? [] : [10, 11, 12]);
+      expect(recorded).toEqual(
+        purpose
+          ? []
+          : [
+              {
+                pr: 999,
+                url,
+                head,
+                branch: intent.branch,
+                target: 'other-target',
+                checks: ['E2E Tests'],
+                observedAfterRevision: 10,
+                observedAtRevision: 12,
+              },
+            ]
+      );
     });
-    const lookups = commands.map((args) => {
-      const option = (flag: string) => {
-        const index = args.indexOf(flag);
-        return index === -1 ? undefined : args[index + 1];
-      };
-      return {
-        command: args.slice(0, 2),
-        repo: option('--repo'),
-        state: option('--state'),
-        head: option('--head'),
-        base: option('--base'),
-        fields: new Set(option('--json')?.split(',')),
-      };
-    });
-    const lookup = {
-      command: ['pr', 'list'],
-      repo: 'rafaeltab/wallpaperdb',
-      state: 'all',
-      head: intent.branch,
-      fields: new Set(expectedFields.split(',')),
-    };
-    expect(lookups).toEqual([
-      { ...lookup, base: 'main' },
-      { ...lookup, base: undefined },
-    ]);
-    expect(revisions).toEqual(purpose ? [] : [10, 11, 12]);
-    expect(recorded).toEqual(
-      purpose
-        ? []
-        : [
-            {
-              pr: 999,
-              url: target.url,
-              head,
-              branch: intent.branch,
-              target: target.baseRefName,
-              checks: [check.name],
-              observedAfterRevision: 10,
-              observedAtRevision: 12,
-            },
-          ]
-    );
   }
 );
 
-/** Runs a workflow for the published commit and returns where GitHub shows its jobs. */
-async function workflowRun({ github, base }: Host, jobs: readonly NewWorkflowJob[]) {
-  github.setDefaultBranch({ name: 'main', tip: base });
-  const run = github.createWorkflowRun({ commit: base, jobs });
-  const read = await github.github.readWorkflowRunJobs(run);
-  if (!read.ok) throw new Error('Missing workflow run');
-  const job = (name: string) => {
-    const found = read.value.jobs.find((candidate) => candidate.name === name);
-    if (!found) throw new Error(`Missing job ${name}`);
-    return found;
-  };
-  return {
-    run,
-    jobId: (name: string) => job(name).id,
-    detailsUrl: (name: string) => job(name).html_url,
-  };
-}
-
-async function publicationScenario(readJobs?: (github: GitHub) => GitHub['readWorkflowRunJobs']) {
-  const host = await protocol({ github: { driver: sdkDriver() } });
-  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = `${host.directory}:${previous.path}`;
-  process.env.FACTORY_FIXTURE = host.configFile;
-  const intent: Intent = {
-    id: 'base-advance',
-    issue: 577,
-    issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-    base: host.base,
-    context: '',
-    branch: 'factory/job-base-advance',
-    createdAt: 1,
-    expectedStage: 'implementation',
-  };
-  const stop = new AbortController();
-  const { github } = host.github;
-  const read = githubRequests({
-    project: host.repository,
-    github: readJobs ? { ...github, readWorkflowRunJobs: readJobs(github) } : github,
-    directory: `${host.directory}/state`,
-    signal: stop.signal,
-  });
-  const adapter = githubIssues({
-    project: host.repository,
-    base: host.base,
-    read,
-    send: read.send,
-  });
-  const pr = {
-    url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-    headRefName: intent.branch,
-    baseRefName: 'main',
-    headRefOid: host.base,
-    baseRefOid: host.base,
-    state: 'OPEN',
-    isDraft: false,
-    mergeable: 'MERGEABLE',
-    statusCheckRollup: ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map(
-      (name) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' })
-    ),
-  };
-  return {
-    host,
-    read,
-    intent,
-    adapter,
-    pr,
-    close: async () => {
-      stop.abort();
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
-      await host.cleanup();
-    },
-  };
-}
 it(
-  'preserves current-head readiness after an independent target-branch advance',
+  'finds the publication among the newest of more pull requests than it reads',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, intent, adapter, pr, close } = await publicationScenario();
-    try {
-      await host.save({ prs: [pr] });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+    await withPublication(async ({ github, interception, observe, publish, pass }) => {
+      for (let index = 0; index < 31; index++) {
+        github.closePullRequest(
+          github.createPullRequest({ headRefName: intent.branch, headRefOid: head })
+        );
+      }
+      publish({ baseRefName: 'factory/parent' });
+      pass();
+      const searches: Search[] = [];
+      interception.beforeSearch = (search) => void searches.push(search);
+
+      expect(await observe({ ...intent, prBase: 'factory/parent' })).toMatchObject({
         kind: 'found',
-        commit: host.base,
+        url,
         ready: true,
-        landed: false,
       });
-      const liveBase = 'c'.repeat(40);
-      await host.save({ prs: [{ ...pr, baseRefOid: liveBase }] });
-      const observed = await Effect.runPromise(adapter.pullRequest(intent));
-      process.stdout.write(
-        'Independent base advance: ' +
-          JSON.stringify({ pinnedComparison: intent.base, liveBase, observed }) +
-          '\n'
-      );
-      expect(observed).toMatchObject({
-        kind: 'found',
-        url: pr.url,
-        commit: host.base,
-        ready: true,
-        landed: false,
-      });
-      await host.save({ prs: [{ ...pr, baseRefOid: liveBase, mergeable: 'CONFLICTING' }] });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-        kind: 'found',
-        ready: false,
-      });
-    } finally {
-      await close();
-    }
+      expect(searches.map(({ base }) => base)).toEqual(['factory/parent']);
+
+      expect(await observe(intent)).toEqual({ kind: 'ambiguous' });
+      expect(
+        github.requests().filter(({ operation }) => operation === 'selectPullRequests')
+      ).toHaveLength(2);
+    });
   }
 );
+
+it(
+  'stays ready when the target branch advances, until that makes it conflict',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withPublication(async ({ github, observe, publish, pass }) => {
+      publish();
+      pass();
+      github.pushCommit('main');
+      github.updatePullRequest(999, { baseRefOid: 'c'.repeat(40) });
+      expect(await observe(intent)).toMatchObject({
+        kind: 'found',
+        url,
+        commit: head,
+        ready: true,
+        landed: false,
+      });
+      github.updatePullRequest(999, { mergeable: 'CONFLICTING' });
+      expect(await observe(intent)).toMatchObject({ kind: 'found', ready: false });
+    });
+  }
+);
+
+async function jobNamed(github: GitHubTester, run: number, name: string) {
+  const read = await github.github.readWorkflowRunJobs(run);
+  const job = read.ok && read.value.jobs.find((candidate) => candidate.name === name);
+  if (!job) throw new Error(`Missing job ${name}`);
+  return job;
+}
+
 it(
   'reports current CI step progress and rejects unrelated run or head observations',
   drivenAdapterIntegrationTests,
   async () => {
     let patch: { head_sha?: string; run_id?: number } = {};
-    const { host, intent, adapter, pr, close } = await publicationScenario(
-      (github) =>
-        async (...read) => {
+    await withPublication(
+      async ({ github, observe, publish }) => {
+        publish();
+        const run = github.createWorkflowRun({
+          commit: head,
+          jobs: [{ name: build, steps: [{ name: 'Build', status: 'in_progress' }] }],
+        });
+        const beforeStep = await observe(intent);
+        expect(beforeStep).toMatchObject({ ready: false, ci: { failed: false } });
+        github.advanceTime(20 * 60_000);
+        github.updateWorkflowStep(run, build, { name: 'Build' });
+        const afterStep = await observe(intent);
+        if (beforeStep.kind !== 'found' || afterStep.kind !== 'found')
+          throw new Error('Expected current CI');
+        expect(afterStep.ci?.progress).not.toBe(beforeStep.ci?.progress);
+        for (const unrelated of [{ head_sha: 'f'.repeat(40) }, { run_id: 999 }]) {
+          patch = unrelated;
+          await expect(observe(intent)).rejects.toMatchObject({ _tag: 'Unavailable' });
+        }
+      },
+      (github) => ({
+        async readWorkflowRunJobs(...read) {
           const result = await github.readWorkflowRunJobs(...read);
           if (!result.ok) return result;
           const jobs = result.value.jobs.map((job) => ({ ...job, ...patch }));
           return { ...result, value: { ...result.value, jobs } };
-        }
+        },
+      })
     );
-    try {
-      const job = 'Build, Lint, and Test';
-      const { run, detailsUrl } = await workflowRun(host, [
-        { name: job, steps: [{ name: 'Build', status: 'in_progress' }] },
-      ]);
-      const current = {
-        ...pr,
-        statusCheckRollup: pr.statusCheckRollup.map((check) => ({
-          ...check,
-          detailsUrl: `${detailsUrl(job)}?pr=999`,
-          status: 'IN_PROGRESS',
-          conclusion: null,
-        })),
-      };
-      await host.save({ prs: [current] });
-      const beforeStep = await Effect.runPromise(adapter.pullRequest(intent));
-      expect(beforeStep).toMatchObject({ ready: false, ci: { failed: false } });
-      host.github.advanceTime(20 * 60_000);
-      host.github.updateWorkflowStep(run, job, { name: 'Build' });
-      const afterStep = await Effect.runPromise(adapter.pullRequest(intent));
-      if (beforeStep.kind !== 'found' || afterStep.kind !== 'found')
-        throw new Error('Expected current CI');
-      expect(afterStep.ci?.progress).not.toBe(beforeStep.ci?.progress);
-      for (const unrelated of [{ head_sha: 'f'.repeat(40) }, { run_id: 999 }]) {
-        patch = unrelated;
-        await expect(Effect.runPromise(adapter.pullRequest(intent))).rejects.toMatchObject({
-          _tag: 'Unavailable',
-        });
-      }
-    } finally {
-      await close();
-    }
   }
 );
 
@@ -443,111 +389,69 @@ it(
   'uses the saved exclusions when they change during an in-flight workflow observation',
   drivenAdapterIntegrationTests,
   async () => {
-    const required = 'Build, Lint, and Test';
     const name = 'Report diagnostics';
     let ignored: string[] = [];
-    const { host, intent, read, pr, close } = await publicationScenario(
-      (github) =>
-        async (...request) => {
+    await withPublication(
+      async ({ github, issues, publish, pass }) => {
+        publish();
+        const run = github.createWorkflowRun({ commit: head, jobs: [{ name }, { name: build }] });
+        pass();
+        github.completeCheck(head, name, { conclusion: 'FAILURE' });
+        const adapter = issues({ ignoredCiChecks: Effect.sync(() => ignored) });
+        const result = await Effect.runPromise(adapter.pullRequest(intent));
+        expect(result).toMatchObject({ ready: true, ci: { failed: false } });
+        if (result.kind !== 'found') throw new Error('Expected the current PR');
+        const excluded = await jobNamed(github, run, name);
+        const included = await jobNamed(github, run, build);
+        expect(result.ci?.progress).toContain(build);
+        expect(result.ci?.progress).not.toContain(name);
+        expect(result.ci?.progress).not.toContain(`\\"id\\":${excluded.id}`);
+        expect(result.ci?.progress).toContain(`\\"id\\":${included.id}`);
+      },
+      (github) => ({
+        async readWorkflowRunJobs(...request) {
           const result = await github.readWorkflowRunJobs(...request);
           ignored = [name];
           return result;
-        }
+        },
+      })
     );
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      ignoredCiChecks: Effect.sync(() => ignored),
-      read,
-      send: read.send,
-    });
-    try {
-      const { jobId, detailsUrl } = await workflowRun(host, [{ name }, { name: required }]);
-      await host.save({
-        prs: [
-          {
-            ...pr,
-            statusCheckRollup: [
-              ...pr.statusCheckRollup.filter((check) => check.name !== required),
-              {
-                name: required,
-                status: 'COMPLETED',
-                conclusion: 'SUCCESS',
-                detailsUrl: detailsUrl(required),
-              },
-              {
-                name,
-                status: 'COMPLETED',
-                conclusion: 'FAILURE',
-                detailsUrl: detailsUrl(name),
-              },
-            ],
-          },
-        ],
-      });
-      const result = await Effect.runPromise(adapter.pullRequest(intent));
-      expect(result).toMatchObject({ ready: true, ci: { failed: false } });
-      if (result.kind !== 'found') throw new Error('Expected the current PR');
-      expect(result.ci?.progress).toContain(required);
-      expect(result.ci?.progress).not.toContain(name);
-      expect(result.ci?.progress).not.toContain(`\\"id\\":${jobId(name)}`);
-      expect(result.ci?.progress).toContain(`\\"id\\":${jobId(required)}`);
-    } finally {
-      await close();
-    }
   }
 );
 
 it.each([
   { name: 'Report diagnostics', conclusion: 'SUCCESS', exclude: false, ready: true },
   { name: 'Report diagnostics', conclusion: 'FAILURE', exclude: false, ready: false },
-  { name: 'Build, Lint, and Test', conclusion: 'FAILURE', exclude: true, ready: true },
-])(
+  { name: build, conclusion: 'FAILURE', exclude: true, ready: true },
+] as const)(
   'uses the current rollup when $name job details are unavailable ($conclusion, excluded: $exclude)',
   drivenAdapterIntegrationTests,
   async ({ name, conclusion, exclude, ready }) => {
     let ignored: string[] = [];
-    const { host, intent, read, pr, close } = await publicationScenario(
-      (github) =>
-        (...request) => {
+    await withPublication(
+      async ({ github, issues, publish, pass }) => {
+        publish();
+        pass();
+        github.startCheck(head, name, {
+          detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+        });
+        github.completeCheck(head, name, { conclusion });
+        const adapter = issues({ ignoredCiChecks: Effect.sync(() => ignored) });
+        expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+          kind: 'found',
+          ready,
+          ci: { failed: !ready, failingNames: ready ? [] : [name] },
+        });
+        const operations = github.requests().map(({ operation }) => operation);
+        expect(operations.includes('readWorkflowRunJobs')).toBe(exclude);
+      },
+      (github) => ({
+        readWorkflowRunJobs(...request) {
           if (exclude) ignored = [name];
           return github.readWorkflowRunJobs(...request);
-        }
+        },
+      })
     );
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      ignoredCiChecks: Effect.sync(() => ignored),
-      read,
-      send: read.send,
-    });
-    try {
-      await host.save({
-        prs: [
-          {
-            ...pr,
-            statusCheckRollup: [
-              ...pr.statusCheckRollup.filter((check) => check.name !== name),
-              {
-                name,
-                status: 'COMPLETED',
-                conclusion,
-                detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
-              },
-            ],
-          },
-        ],
-      });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
-        kind: 'found',
-        ready,
-        ci: { failed: !ready, failingNames: ready ? [] : [name] },
-      });
-      const operations = host.github.requests().map(({ operation }) => operation);
-      expect(operations.includes('readWorkflowRunJobs')).toBe(exclude);
-    } finally {
-      await close();
-    }
   }
 );
 
@@ -555,38 +459,22 @@ it(
   'keeps progress stable when optional job details disappear and return',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, intent, adapter, pr, close } = await publicationScenario();
     const diagnostics = 'Report diagnostics';
-    try {
-      const { detailsUrl } = await workflowRun(host, [{ name: diagnostics }]);
-      await host.save({
-        prs: [
-          {
-            ...pr,
-            statusCheckRollup: [
-              ...pr.statusCheckRollup.map((check) =>
-                check.name === 'Build, Lint, and Test'
-                  ? { ...check, status: 'IN_PROGRESS', conclusion: null }
-                  : check
-              ),
-              {
-                name: diagnostics,
-                status: 'COMPLETED',
-                conclusion: 'SUCCESS',
-                detailsUrl: detailsUrl(diagnostics),
-              },
-            ],
-          },
-        ],
-      });
-      const before = await Effect.runPromise(adapter.pullRequest(intent));
+    await withPublication(async ({ github, observe, publish, pass, check }) => {
+      publish();
+      github.createWorkflowRun({ commit: head, jobs: [{ name: diagnostics }] });
+      github.completeCheck(head, diagnostics);
+      pass();
+      check(build, null);
+      const before = await observe(intent);
       expect(before).toMatchObject({ kind: 'found', ready: false, ci: { failed: false } });
-      host.github.failNextRequest({ kind: 'http-status', status: 404 });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual(before);
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual(before);
-    } finally {
-      await close();
-    }
+      github.failNextRequest(
+        { kind: 'http-status', status: 404 },
+        { operation: 'readWorkflowRunJobs' }
+      );
+      expect(await observe(intent)).toEqual(before);
+      expect(await observe(intent)).toEqual(before);
+    });
   }
 );
 
@@ -594,37 +482,17 @@ it(
   'verifies a newly applicable required run on the next observation',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, intent, read, pr, close } = await publicationScenario();
-    const required = 'Build, Lint, and Test';
-    let ignored: string[] = [required];
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      read,
-      send: read.send,
-      ignoredCiChecks: Effect.sync(() => {
-        const current = ignored;
-        ignored = [];
-        return current;
-      }),
-    });
-    try {
-      const jobs = Array.from({ length: 101 }, (_, index) => ({ name: `Job ${index}` }));
-      const { jobId, detailsUrl } = await workflowRun(host, jobs);
-      await host.save({
-        prs: [
-          {
-            ...pr,
-            statusCheckRollup: pr.statusCheckRollup.map((check) =>
-              check.name === required
-                ? {
-                    ...check,
-                    detailsUrl: detailsUrl('Job 99'),
-                  }
-                : check
-            ),
-          },
-        ],
+    let ignored: string[] = [build];
+    await withPublication(async ({ github, issues, publish, pass }) => {
+      publish();
+      const run = github.createWorkflowRun({ commit: head, jobs: [{ name: build }] });
+      pass();
+      const adapter = issues({
+        ignoredCiChecks: Effect.sync(() => {
+          const current = ignored;
+          ignored = [];
+          return current;
+        }),
       });
       const comparison = await Effect.runPromise(
         adapter.pullRequest({ ...intent, actionId: 'published-action' }, 'comparison')
@@ -632,23 +500,19 @@ it(
       expect(comparison).toMatchObject({
         kind: 'found',
         number: 999,
-        commit: host.base,
+        commit: head,
         ready: false,
         landed: false,
       });
       await expect(Effect.runPromise(adapter.pullRequest(intent))).rejects.toMatchObject({
         _tag: 'Unavailable',
       });
+      const { id } = await jobNamed(github, run, build);
       expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
         ready: true,
-        ci: {
-          failed: false,
-          progress: expect.stringContaining(`\\"id\\":${jobId('Job 99')}`),
-        },
+        ci: { failed: false, progress: expect.stringContaining(`\\"id\\":${id}`) },
       });
-    } finally {
-      await close();
-    }
+    });
   }
 );
 
@@ -656,240 +520,229 @@ it(
   'observes the exact PR identity and branch for a pinned implementation base',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, read, pr, close } = await publicationScenario();
-    let current = pr;
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      read: (args, signal) =>
-        args[0] === 'pr' && args[1] === 'view' && args[2] === '999'
-          ? Promise.resolve(current)
-          : read(args, signal),
-    });
-    const observe = adapter.observeImplementationBase;
-    if (!observe) throw new Error('GitHub adapter must observe implementation base identity');
-    try {
+    await withPublication(async ({ github, interception, issues, publish }) => {
+      publish();
+      const observe = issues().observeImplementationBase;
+      if (!observe) throw new Error('GitHub adapter must observe implementation base identity');
       expect(await Effect.runPromise(observe(999))).toEqual({
         open: true,
-        head: host.base,
-        branch: pr.headRefName,
+        head,
+        branch: intent.branch,
       });
-      current = { ...pr, state: 'CLOSED' };
-      expect(await Effect.runPromise(observe(999))).toMatchObject({ open: false, head: host.base });
-      current = { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998' };
+      github.closePullRequest(999);
+      expect(await Effect.runPromise(observe(999))).toMatchObject({ open: false, head });
+      interception.pullRequest = () => ({
+        fields: { url: 'https://github.com/rafaeltab/wallpaperdb/pull/998' },
+      });
       await expect(Effect.runPromise(observe(999))).rejects.toMatchObject({
         operation: 'observe-implementation-base',
       });
-    } finally {
-      await close();
-    }
+    });
   }
 );
 
+const itemStatus = (github: GitHubTester, state: 'CLOSED' | 'OPEN', status: string) => {
+  github.updateIssue(577, { state });
+  github.setProjectFieldValue(577, 'Status', status);
+};
+
 it(
-  'verifies authenticated default landing and exposes missing lifecycle automation without regressing release states',
+  'verifies a landing on the default branch and shows what the issue automation did since',
   drivenAdapterIntegrationTests,
   async () => {
-    const f = await publicationScenario();
-    try {
-      const merged = { ...f.pr, state: 'MERGED' };
-      const landing = { pr: 999, merge: 'd'.repeat(40), head: f.pr.headRefOid };
-      await f.host.save({ prs: [merged], landing });
-      expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
+    await withPublication(async ({ github, observe, publish, pass }) => {
+      publish();
+      pass();
+      github.mergePullRequest(999);
+      itemStatus(github, 'CLOSED', 'Done');
+      expect(await observe(intent)).toMatchObject({
         ready: false,
         landed: true,
         lifecycle: 'Linked issue closed; project Done',
       });
-      expect(await Effect.runPromise(f.adapter.pullRequest(f.intent, 'landing'))).toMatchObject({
+      expect(await observe(intent, 'landing')).toMatchObject({
         landed: true,
         ready: false,
         number: 999,
-        commit: f.pr.headRefOid,
+        commit: head,
         comparisonTargetMatched: true,
       });
-      await f.host.save({ prs: [merged], landing: { ...landing, status: 'Released' } });
-      expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
+      itemStatus(github, 'CLOSED', 'Released');
+      expect(await observe(intent)).toMatchObject({
         landed: true,
         lifecycle: 'Linked issue closed; project Released',
       });
-      await f.host.save({
-        prs: [merged],
-        landing: { ...landing, issueState: 'OPEN', status: 'In Review' },
-      });
-      expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
+      itemStatus(github, 'OPEN', 'In Review');
+      expect(await observe(intent)).toMatchObject({
         landed: true,
-        lifecycle: expect.stringContaining('automation pending'),
+        lifecycle: 'Landing verified; lifecycle automation pending: issue OPEN, project In Review',
       });
-      for (const patch of [{ head: 'e'.repeat(40) }, { base: 'feature' }]) {
-        await f.host.save({ prs: [merged], landing: { ...landing, ...patch } });
-        expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
-          landed: false,
-        });
-      }
-      await f.host.save({ prs: [{ ...merged, state: 'CLOSED' }], landing });
-      expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
-        ready: false,
-        landed: false,
-      });
-      expect(
-        (await f.host.calls()).some(
-          (call) => call.args.includes('item-edit') || call.args.includes('close')
-        )
-      ).toBe(false);
-    } finally {
-      await f.close();
-    }
+    });
   }
 );
 
 it(
-  'observes actual default landing after external retarget while keeping feature merges unlanded',
+  'shows an issue that is not on the WallpaperDB project as missing its status',
   drivenAdapterIntegrationTests,
   async () => {
-    const f = await publicationScenario();
-    try {
-      const intent = { ...f.intent, prBase: 'feature' };
-      const landing = { pr: 999, merge: 'd'.repeat(40), head: f.pr.headRefOid };
-      await f.host.save({ respectPRFilters: true, prs: [{ ...f.pr, state: 'MERGED' }], landing });
-      expect(await Effect.runPromise(f.adapter.pullRequest(intent))).toMatchObject({
-        ready: false,
+    await withPublication(async ({ github, interception, observe, publish }) => {
+      publish();
+      github.mergePullRequest(999);
+      interception.issue = () => ({ fields: { projectItems: [] } });
+      expect(await observe(intent)).toMatchObject({
         landed: true,
+        lifecycle: 'Landing verified; lifecycle automation pending: issue OPEN, project missing',
       });
-      expect(await Effect.runPromise(f.adapter.pullRequest(intent, 'landing'))).toMatchObject({
+    });
+  }
+);
+
+it(
+  'does not judge a pull request by part of its checks',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withPublication(async ({ observe, publish, pass }) => {
+      publish();
+      pass([...mandatory, ...Array.from({ length: 98 }, (_, index) => `Additional ${index}`)]);
+      await expect(observe(intent)).rejects.toMatchObject({ _tag: 'Unavailable' });
+    });
+  }
+);
+
+it('does not take a closed pull request for a landing', drivenAdapterIntegrationTests, async () => {
+  await withPublication(async ({ github, observe, publish, pass }) => {
+    publish();
+    pass();
+    github.closePullRequest(999);
+    expect(await observe(intent)).toMatchObject({
+      ready: false,
+      landed: false,
+      lifecycle: 'Closed without merge; manual recovery required',
+    });
+  });
+});
+
+type Merge = Extract<Awaited<ReturnType<GitHub['readPullRequestMerge']>>, { ok: true }>['value'];
+
+it.each<{ name: string; change: (merge: Merge) => Partial<Merge> }>([
+  { name: 'another head', change: () => ({ head: { sha: 'e'.repeat(40) } }) },
+  { name: 'another target', change: ({ base }) => ({ base: { ...base, ref: 'feature' } }) },
+  {
+    name: 'another repository',
+    change: ({ base }) => ({
+      base: { ...base, repo: { ...base.repo, full_name: 'outside/repository' } },
+    }),
+  },
+  { name: 'no merge', change: () => ({ merged: false }) },
+  { name: 'no merge commit', change: () => ({ merge_commit_sha: null }) },
+])(
+  'leaves a landing unverified when GitHub reports $name for the merge',
+  drivenAdapterIntegrationTests,
+  async ({ change }) => {
+    await withPublication(
+      async ({ github, observe, publish }) => {
+        publish();
+        github.mergePullRequest(999);
+        expect(await observe(intent)).toMatchObject({
+          landed: false,
+          lifecycle: 'Default-branch landing unverified',
+        });
+      },
+      (github) => ({
+        async readPullRequestMerge(...request) {
+          const result = await github.readPullRequestMerge(...request);
+          return result.ok
+            ? { ...result, value: { ...result.value, ...change(result.value) } }
+            : result;
+        },
+      })
+    );
+  }
+);
+
+it(
+  'observes a landing on the default branch after a retarget, and not one on a feature branch',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const planned = { ...intent, prBase: 'feature' };
+    await withPublication(async ({ github, observe, publish }) => {
+      publish();
+      github.mergePullRequest(999);
+      expect(await observe(planned)).toMatchObject({ ready: false, landed: true });
+      expect(await observe(planned, 'landing')).toMatchObject({
         landed: true,
         comparisonTargetMatched: false,
       });
-      await f.host.save({
-        respectPRFilters: true,
-        prs: [{ ...f.pr, baseRefName: 'feature', state: 'MERGED' }],
-        landing: { ...landing, base: 'feature', mergedAt: '2026-12-03T12:46:08Z' },
-        nativeLandingStacks: [],
-      });
-      expect(await Effect.runPromise(f.adapter.pullRequest(intent))).toMatchObject({
-        ready: false,
-        landed: false,
-      });
-    } finally {
-      await f.close();
-    }
+    });
+    await withPublication(async ({ github, observe, publish }) => {
+      publish({ baseRefName: 'feature' });
+      github.mergePullRequest(999);
+      expect(await observe(planned)).toMatchObject({ ready: false, landed: false });
+    });
   }
 );
 
-it(
-  'recognizes a non-bottom native stack merge even while higher layers remain open',
+it.each([
+  { name: 'the default branch', bottomBase: 'main', landBottom: true, landed: true },
+  { name: 'a feature branch', bottomBase: 'feature', landBottom: true, landed: false },
+  {
+    name: 'the default branch but its bottom is still open',
+    bottomBase: 'main',
+    landBottom: false,
+    landed: false,
+  },
+])(
+  'recognizes the landing of a middle layer of a stack on $name: $landed',
   drivenAdapterIntegrationTests,
-  async () => {
-    const f = await publicationScenario();
-    try {
+  async ({ bottomBase, landBottom, landed }) => {
+    await withPublication(async ({ github, observe, publish }) => {
       const base = 'middle-parent';
-      const merged = { ...f.pr, state: 'MERGED', baseRefName: base };
-      const mergedAt = '2026-12-03T12:46:08Z';
-      const landing = {
-        pr: 999,
-        merge: 'd'.repeat(40),
-        head: f.pr.headRefOid,
-        base,
-        mergedAt,
-      };
-      const bottom = {
-        number: 998,
-        state: 'closed',
-        merged_at: '2026-12-03T12:46:06Z',
-        head: { sha: 'b'.repeat(40) },
-      };
-      const middle = {
-        number: 999,
-        state: 'closed',
-        merged_at: mergedAt,
-        head: { sha: f.pr.headRefOid },
-      };
-      const top = { number: 1000, state: 'open', merged_at: null, head: { sha: 'c'.repeat(40) } };
-      const stack = { number: 7, base: { ref: 'main' }, pull_requests: [bottom, middle, top] };
-      const observe = async (group: typeof stack) => {
-        await f.host.save({ prs: [merged], landing, nativeLandingStacks: [group] });
-        return Effect.runPromise(f.adapter.pullRequest({ ...f.intent, prBase: base }, 'landing'));
-      };
-      expect(await observe(stack)).toMatchObject({ landed: true, comparisonTargetMatched: true });
-      expect(await observe({ ...stack, base: { ref: 'feature' } })).toMatchObject({
-        landed: false,
+      github.createPullRequest({ number: 998, headRefName: base, baseRefName: bottomBase });
+      publish({ baseRefName: base });
+      github.createPullRequest({
+        number: 1000,
+        headRefName: 'factory/top',
+        baseRefName: intent.branch,
       });
-      expect(
-        await observe({
-          ...stack,
-          pull_requests: [{ ...bottom, state: 'open', merged_at: null }, middle, top],
-        })
-      ).toMatchObject({ landed: false });
-    } finally {
-      await f.close();
-    }
+      github.createStack([998, 999, 1000]);
+      if (landBottom) github.mergePullRequest(998);
+      github.advanceTime(2000);
+      github.mergePullRequest(999);
+
+      expect(await observe({ ...intent, prBase: base }, 'landing')).toMatchObject({
+        landed,
+        ...(landed && { comparisonTargetMatched: true }),
+      });
+    });
   }
 );
+
+const rebase = {
+  pr: 999,
+  url,
+  head,
+  branch: intent.branch,
+  previousHead: head,
+  previousTarget: 'main',
+  target: 'main',
+  onto: head,
+  previousChecks: [],
+};
 
 it.each(['main', 'factory/parent'])(
   'classifies unchanged-head CI repair for target %s',
   drivenAdapterIntegrationTests,
   async (target) => {
-    const host = await protocol();
-    const branch = 'factory/job-1';
-    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
-    try {
-      await host.save({
-        prs: [
-          {
-            url,
-            headRefName: branch,
-            baseRefName: target,
-            headRefOid: host.base,
-            baseRefOid: host.base,
-            state: 'OPEN',
-            isDraft: false,
-            mergeable: 'MERGEABLE',
-            statusCheckRollup: [
-              { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'FAILURE' },
-            ],
-          },
-        ],
-      });
-      const issues = githubIssues({
-        project: host.repository,
-        base: host.base,
-        read: host.readGitHub,
-        managedRebases: Effect.succeed([
-          {
-            pr: 999,
-            url,
-            head: host.base,
-            branch,
-            previousHead: host.base,
-            previousTarget: 'main',
-            target,
-            onto: host.base,
-            previousChecks: [],
-          },
-        ]),
-      });
-      const intent = {
-        id: 'job-1',
-        issue: 577,
-        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-        createdAt: 0,
-        expectedStage: 'implementation' as const,
-        base: host.base,
-        branch,
-        context: '',
-      };
-      const observed = await Effect.runPromise(issues.pullRequest(intent));
-      expect(observed).toMatchObject({ kind: 'found', commit: host.base, ci: { failed: true } });
+    await withPublication(async ({ issues, publish, check }) => {
+      publish({ baseRefName: target });
+      check(build, 'FAILURE');
+      const adapter = issues({ managedRebases: Effect.succeed([{ ...rebase, target }]) });
+      const observed = await Effect.runPromise(adapter.pullRequest(intent));
+      expect(observed).toMatchObject({ kind: 'found', commit: head, ci: { failed: true } });
       if (target === 'main') expect(observed).not.toHaveProperty('reviewedCommit');
       else
-        expect(observed).toMatchObject({
-          reviewedCommit: host.base,
-          previousHead: host.base,
-          parent: host.base,
-        });
-    } finally {
-      await host.cleanup();
-    }
+        expect(observed).toMatchObject({ reviewedCommit: head, previousHead: head, parent: head });
+    });
   }
 );
 
@@ -897,79 +750,48 @@ it(
   'keeps the owning publication when separate pull requests share a head branch',
   drivenAdapterIntegrationTests,
   async () => {
-    const { host, read, intent, pr, close } = await publicationScenario();
     const rewritten = 'c'.repeat(40);
-    const rebases = [
-      {
-        pr: 999,
-        url: pr.url,
-        head: rewritten,
-        branch: intent.branch,
-        previousHead: host.base,
-        previousTarget: 'main',
-        target: 'factory/parent',
-        onto: 'd'.repeat(40),
-        previousChecks: [],
-      },
-    ];
-    const adapter = githubIssues({
-      project: host.repository,
-      base: host.base,
-      read,
-      managedRebases: Effect.succeed(rebases),
-    });
-    const other = { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998' };
-    const moved = {
-      ...pr,
-      headRefOid: rewritten,
-      baseRefName: 'factory/parent',
-      statusCheckRollup: [
-        { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
-      ],
-    };
-    try {
-      await host.save({
-        respectPRFilters: true,
-        prs: [{ ...other, state: 'CLOSED' }, moved],
+    await withPublication(async ({ github, issues, publish }) => {
+      publish({ number: 998 });
+      github.closePullRequest(998);
+      publish({ baseRefName: 'factory/parent' });
+      github.updatePullRequest(999, { headRefOid: rewritten });
+      github.startCheck(rewritten, build);
+      const adapter = issues({
+        managedRebases: Effect.succeed([
+          { ...rebase, head: rewritten, target: 'factory/parent', onto: 'd'.repeat(40) },
+        ]),
       });
-      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      const observe = (...request: Parameters<typeof adapter.pullRequest>) =>
+        Effect.runPromise(adapter.pullRequest(...request));
+      expect(await observe(intent)).toMatchObject({
         kind: 'found',
-        url: pr.url,
+        url,
         commit: rewritten,
         base: 'factory/parent',
-        reviewedCommit: host.base,
+        reviewedCommit: head,
         ready: false,
         ci: { failed: false },
       });
-      expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toMatchObject({
+      expect(await observe(intent, 'comparison')).toMatchObject({
         kind: 'found',
         number: 999,
-        url: pr.url,
+        url,
         commit: rewritten,
       });
 
-      // Both open comparisons now see the same branch head. The planned target
-      // identifies the unbound comparison and a recorded owner takes precedence.
-      await host.save({
-        respectPRFilters: true,
-        prs: [{ ...other, headRefOid: rewritten }, moved],
-      });
-      expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toMatchObject({
+      const other = github.createPullRequest({ headRefName: intent.branch });
+      expect(await observe(intent, 'comparison')).toMatchObject({
         kind: 'found',
-        number: 998,
-        url: other.url,
+        number: other,
         base: 'main',
       });
-      expect(
-        await Effect.runPromise(adapter.pullRequest(intent, 'comparison', pr.url))
-      ).toMatchObject({
+      expect(await observe(intent, 'comparison', url)).toMatchObject({
         kind: 'found',
         number: 999,
-        url: pr.url,
+        url,
         base: 'factory/parent',
       });
-    } finally {
-      await close();
-    }
+    });
   }
 );

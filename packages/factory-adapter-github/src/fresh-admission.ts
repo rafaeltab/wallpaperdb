@@ -1,98 +1,30 @@
-import { z } from 'zod';
-import { GitHubAdapterError } from './errors.js';
 import type {
   FreshAdmissionFacts,
   FreshAdmissionScope,
 } from '@wallpaperdb/factory-capabilities/admission';
-import { headCheckFacts, headCommitFields, headCheckRollup, latestRollup } from './check-rollup.js';
-import { contentBatchSize } from './content-reads.js';
+import type { Issue, SelectedPullRequest } from '@wallpaperdb/github-sdk';
+import { headCheckFacts } from './check-rollup.js';
+import { contentBatchSize, contentOf, readSelection } from './content-reads.js';
+import { chosenOption, onProject } from './project-status.js';
+import type { SdkSend } from './sdk-requests.js';
+import { GitHubAdapterError } from './errors.js';
 
-type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
-const complete = z.object({ hasNextPage: z.literal(false) });
-const candidate = z.object({
-  number: z.number().int().positive(),
-  url: z.string(),
-  state: z.enum(['OPEN', 'CLOSED']),
-  body: z.string(),
-  author: z.object({ login: z.string() }),
-  labels: z.object({ nodes: z.array(z.object({ name: z.string() })), pageInfo: complete }),
-  projectItems: z.object({
-    nodes: z.array(
-      z.object({
-        project: z.object({ number: z.number(), owner: z.object({ login: z.string() }) }),
-        fieldValueByName: z.object({ name: z.string() }).nullable(),
-      })
-    ),
-    pageInfo: complete,
-  }),
-  blockedBy: z.object({
-    nodes: z.array(z.object({ number: z.number().int().positive(), url: z.string() })),
-    pageInfo: complete,
-  }),
-});
-const blocker = z.object({
-  number: z.number().int().positive(),
-  url: z.string(),
-  state: z.enum(['OPEN', 'CLOSED']),
-});
-const pull = z.object({
-  number: z.number().int().positive(),
-  url: z.string(),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-  commits: headCheckRollup,
-});
-const candidateFields =
-  'number url state body author { login } labels(first:100) { nodes { name } pageInfo { hasNextPage } } projectItems(first:100) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } pageInfo { hasNextPage } } blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } }';
+const issueFields = [
+  'author',
+  'blockedBy',
+  'body',
+  'labels',
+  'number',
+  'projectItems',
+  'state',
+  'url',
+] as const;
+const pullRequestFields = ['headRefOid', 'number', 'state', 'statusCheckRollup', 'url'] as const;
 const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/issues/${number}`;
 const pullUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`;
 
-interface ContentRequest {
-  readonly kind: 'Issue' | 'PullRequest';
-  readonly number: number;
-  readonly fields: string;
-}
-
-/**
- * Read up to one batch of issues and pull requests in a single uncached request.
- * Results are keyed by `Issue/<number>` or `PullRequest/<number>`; absent content fails.
- */
-async function fetchContentBatch(
-  read: Read,
-  requests: readonly ContentRequest[],
-  signal?: AbortSignal
-): Promise<Map<string, unknown>> {
-  if (requests.length > contentBatchSize)
-    throw new GitHubAdapterError({ message: 'Content batch exceeds supported bound' });
-  const result = new Map<string, unknown>();
-  if (!requests.length) return result;
-  const alias = ({ kind, number }: ContentRequest) => `${kind === 'Issue' ? 'i' : 'p'}${number}`;
-  const selection = requests
-    .map(
-      (request) =>
-        `${alias(request)}:${request.kind === 'Issue' ? 'issue' : 'pullRequest'}(number:${request.number}) { ${request.fields} }`
-    )
-    .join(' ');
-  const raw = z
-    .object({ data: z.object({ repository: z.record(z.unknown()) }) })
-    .parse(
-      await read(
-        [
-          'api',
-          'graphql',
-          '-f',
-          `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { ${selection} } }`,
-        ],
-        signal
-      )
-    );
-  for (const request of requests) {
-    const value = raw.data.repository[alias(request)];
-    if (!value) throw new GitHubAdapterError({ message: 'Missing project content' });
-    result.set(`${request.kind}/${request.number}`, value);
-  }
-  return result;
-}
+type AdmissionIssue = Pick<Issue, (typeof issueFields)[number]>;
+type AdmissionPull = Pick<SelectedPullRequest, (typeof pullRequestFields)[number]>;
 
 /**
  * Read the candidate, its direct blockers and their proof pull requests with their
@@ -100,71 +32,62 @@ async function fetchContentBatch(
  * size; incomplete or mismatched content throws.
  */
 export async function readFreshAdmission(
-  read: Read,
+  send: SdkSend,
   scope: FreshAdmissionScope,
   blockerNumbers: (native: readonly { number: number }[], body: string) => number[],
   signal?: AbortSignal
 ): Promise<FreshAdmissionFacts> {
-  const requests: ContentRequest[] = [
-    { kind: 'Issue', number: scope.issue, fields: candidateFields },
-    ...[...new Set(scope.blockers)]
-      .filter((number) => number !== scope.issue)
-      .map((number) => ({ kind: 'Issue' as const, number, fields: 'number url state' })),
-    ...[...new Set(scope.pullRequests)].map((number) => ({
-      kind: 'PullRequest' as const,
-      number,
-      fields: `number url state headRefOid ${headCommitFields}`,
-    })),
-  ];
-  const values = new Map<string, unknown>();
-  for (let offset = 0; offset < requests.length; offset += contentBatchSize)
-    for (const [key, value] of await fetchContentBatch(
-      read,
-      requests.slice(offset, offset + contentBatchSize),
-      signal
-    ))
-      values.set(key, value);
-  const issue = identified(
-    candidate.parse(values.get(`Issue/${scope.issue}`)),
-    scope.issue,
-    issueUrl,
-    'candidate'
-  );
-  if (issue.blockedBy.nodes.some((item) => item.url !== issueUrl(item.number)))
+  const blockers = [...new Set(scope.blockers)].filter((number) => number !== scope.issue);
+  const wantedIssues = [scope.issue, ...blockers];
+  const wantedPulls = [...new Set(scope.pullRequests)];
+  const issues = new Map<number, AdmissionIssue | Error>();
+  const pulls = new Map<number, AdmissionPull | Error>();
+  const total = wantedIssues.length + wantedPulls.length;
+  for (let offset = 0; offset < total; offset += contentBatchSize) {
+    const end = offset + contentBatchSize;
+    const found = await readSelection(
+      send,
+      {
+        issues: { numbers: wantedIssues.slice(offset, end), fields: issueFields },
+        pullRequests: {
+          numbers: wantedPulls.slice(
+            Math.max(0, offset - wantedIssues.length),
+            Math.max(0, end - wantedIssues.length)
+          ),
+          fields: pullRequestFields,
+        },
+      },
+      signal,
+      ['Status']
+    );
+    for (const [number, issue] of found.issues) issues.set(number, issue);
+    for (const [number, pull] of found.pullRequests) pulls.set(number, pull);
+  }
+  const observedIssue = (number: number, subject: string) =>
+    identified(contentOf(issues, number), number, issueUrl, subject);
+  const issue = observedIssue(scope.issue, 'candidate');
+  if (issue.blockedBy.some((item) => item.url !== issueUrl(item.number)))
     throw new GitHubAdapterError({ message: 'Unsupported foreign blocker' });
   return {
     issue: {
       number: issue.number,
       open: issue.state === 'OPEN',
-      author: issue.author.login,
-      labels: issue.labels.nodes.map((label) => label.name),
+      author: issue.author?.login ?? '',
+      labels: issue.labels.map((label) => label.name),
       projectStatus: projectStatus(issue),
-      blockers: blockerNumbers(issue.blockedBy.nodes, issue.body),
+      blockers: blockerNumbers(issue.blockedBy, issue.body),
     },
-    blockers: requests
-      .filter((request) => request.kind === 'Issue' && request.number !== scope.issue)
-      .map(({ number }) => {
-        const key = `Issue/${number}`;
-        const observed = identified(blocker.parse(values.get(key)), number, issueUrl, 'blocker');
-        return { number, open: observed.state === 'OPEN' };
-      }),
-    pullRequests: requests
-      .filter((request) => request.kind === 'PullRequest')
-      .map(({ number }) => {
-        const key = `PullRequest/${number}`;
-        const observed = identified(pull.parse(values.get(key)), number, pullUrl, 'pull request');
-        const commit = observed.commits.nodes[0]?.commit;
-        if (commit && commit.oid !== observed.headRefOid)
-          throw new GitHubAdapterError({
-            message: 'Admission check results are for another commit',
-          });
-        return {
-          number,
-          state: observed.state,
-          head: observed.headRefOid,
-          checkRuns: headCheckFacts(observed.headRefOid, latestRollup(observed.commits)).checkRuns,
-        };
-      }),
+    blockers: blockers.map((number) => ({
+      number,
+      open: observedIssue(number, 'blocker').state === 'OPEN',
+    })),
+    pullRequests: wantedPulls.map((number) => {
+      const observed = identified(contentOf(pulls, number), number, pullUrl, 'pull request');
+      const { headRefOid: head, state, statusCheckRollup: rollup } = observed;
+      if (rollup?.commit && rollup.commit.oid !== head)
+        throw new GitHubAdapterError({ message: 'Admission check results are for another commit' });
+      return { number, state, head, checkRuns: headCheckFacts(head, rollup).checkRuns };
+    }),
   };
 }
 
@@ -180,9 +103,7 @@ function identified<T extends { number: number; url: string }>(
   return observed;
 }
 
-function projectStatus(issue: z.infer<typeof candidate>) {
-  const item = issue.projectItems.nodes.find(
-    ({ project }) => project.number === 7 && project.owner.login === 'rafaeltab'
-  );
-  return item?.fieldValueByName?.name ?? null;
+function projectStatus(issue: AdmissionIssue) {
+  const item = issue.projectItems.find(onProject);
+  return item ? (chosenOption(item, 'Status')?.name ?? null) : null;
 }

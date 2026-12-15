@@ -301,10 +301,10 @@ it(
         { timeout: 5000, interval: 20 }
       );
       expect((await running.schedule()).state.admissions).toEqual([]);
-      // Planning reads the sync; it asks GitHub about no single issue.
-      expect(
-        (await host.calls()).filter((call) => call.binary === 'gh' && call.args[0] === 'issue')
-      ).toEqual([]);
+      // Planning reads the sync; it inspects no single issue.
+      expect(host.github.requests().map(({ operation }) => operation)).not.toContain(
+        'readIssueBlockedBy'
+      );
       vi.setSystemTime(Date.now() + 11 * 60_000);
       await running.close();
       running = await startFactory(configuration);

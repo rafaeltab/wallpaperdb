@@ -15,7 +15,8 @@ import {
   type Intent,
   type StageRequest,
 } from '@wallpaperdb/factory-capabilities/job';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { mainTip } from '@wallpaperdb/factory-adapter-github';
+import { protocol, sendTo } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
@@ -39,6 +40,7 @@ it(
         expectedStage: 'implementation',
       };
       const adapter = t3Execution({
+        readMainTip: mainTip(sendTo(host.github.github)),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,

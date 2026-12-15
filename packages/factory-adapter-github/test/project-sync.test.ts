@@ -1,17 +1,16 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { drivenAdapterIntegrationTests, sendTo } from '@wallpaperdb/factory-test-fixtures';
 import type { IndexedProjectItem, ProjectIndex } from '@wallpaperdb/github-sdk';
 import type { GitHubTester, NewIssue } from '@wallpaperdb/github-tester';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 import { githubObservations } from '../src/index.js';
 import {
   type Interception,
   intercepted,
   missing,
-  sdkReadsOf,
   withSimulatedGitHub,
 } from './fixtures/github-reads.js';
 
@@ -54,7 +53,7 @@ function collector(github: GitHubTester, directory: string, interception: Interc
   };
   const source = () =>
     githubObservations(
-      sdkReadsOf(intercepted(github.github, { ...collected.interception, ...observed })),
+      sendTo(intercepted(github.github, { ...collected.interception, ...observed })),
       () => Effect.succeed([]),
       undefined,
       { directory, now: () => collected.now }

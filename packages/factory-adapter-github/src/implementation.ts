@@ -14,6 +14,8 @@ import {
   freshAdmissionCheck,
   freshAdmissionScope,
 } from '@wallpaperdb/factory-capabilities/admission';
+import type { Issue } from '@wallpaperdb/github-sdk';
+import { blockerIsOpen, issueContent, pullRequestContent } from './content-reads.js';
 import { readFreshAdmission } from './fresh-admission.js';
 import {
   prerequisiteReadiness,
@@ -24,55 +26,32 @@ import { dependencyHandback, readNativeBlockers } from './handback.js';
 import { readProjectStatus } from './project-status.js';
 import { publication } from './publication.js';
 import type { SdkSend } from './sdk-requests.js';
-import { stackRegistration } from './stack-registration.js';
 
-const issueSchema = z.object({
-  number: z.number().int(),
-  state: z.enum(['OPEN', 'CLOSED']),
-  author: z.object({ login: z.string() }),
-  url: z.string().url(),
-  body: z.string(),
-  title: z.string().optional(),
-  labels: z.array(z.object({ name: z.string() })),
-});
+const issueFields = ['author', 'body', 'labels', 'state', 'title', 'url'] as const;
+type ReadIssue = Pick<Issue, (typeof issueFields)[number]>;
 /** Open prerequisites come only from the factory's own record of the pull requests it
  * published. Live PR head and ancestry are checked before using them. */
-export function githubIssues(
-  config: {
-    project: string;
-    read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
-    /** Sends the reads that no longer go through `gh`: the jobs behind a pull request's checks. */
-    send?: SdkSend;
-    registerStack?: Issues['registerStack'];
-    base: string;
-    ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
-    ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
-    ciRevision?: Effect.Effect<number, Unavailable>;
-    recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
-    selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
-    prBase?: string;
-    managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
-    readyPrerequisites?: (
-      issues?: readonly number[],
-      observeAdmission?: ObserveAdmission
-    ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
-    /** Admission evidence over the latest complete sync. When supplied, every inspection
-     * except a continuation decides from it and reads nothing per issue from GitHub. */
-    synced?: () => Effect.Effect<SyncedEvidence | undefined, Unavailable>;
-  },
-  read?: (args: string[], signal?: AbortSignal) => Promise<unknown>
-): Issues {
-  const gh =
-    read ??
-    config.read ??
-    ((args: string[], signal?: AbortSignal) =>
-      command('gh', args, config.project, signal).then((text) =>
-        ['edit', 'comment'].includes(args[1]) ? null : text.trim() ? JSON.parse(text) : null
-      ));
-  const send: SdkSend =
-    config.send ??
-    (() =>
-      Promise.reject(new GitHubAdapterError({ message: 'GitHub SDK access is not configured' })));
+export function githubIssues(config: {
+  project: string;
+  send: SdkSend;
+  registerStack?: Issues['registerStack'];
+  base: string;
+  ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+  ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
+  ciRevision?: Effect.Effect<number, Unavailable>;
+  recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
+  selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
+  prBase?: string;
+  managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
+  readyPrerequisites?: (
+    issues?: readonly number[],
+    observeAdmission?: ObserveAdmission
+  ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
+  /** Admission evidence over the latest complete sync. When supplied, every inspection
+   * except a continuation decides from it and reads nothing per issue from GitHub. */
+  synced?: () => Effect.Effect<SyncedEvidence | undefined, Unavailable>;
+}): Issues {
+  const { send } = config;
   const managedRebases = (config.managedRebases ?? Effect.succeed([])).pipe(
     Effect.map((rebases) => rebases.filter(comparisonChanged))
   );
@@ -123,16 +102,13 @@ export function githubIssues(
           return resolved;
         });
       }
-      const selected = githubIssues(
-        {
-          ...config,
-          base,
-          prBase: 'main',
-          selection: { included, explicit: candidate.explicit },
-          synced: synced ? () => Effect.succeed(synced) : undefined,
-        },
-        gh
-      );
+      const selected = githubIssues({
+        ...config,
+        base,
+        prBase: 'main',
+        selection: { included, explicit: candidate.explicit },
+        synced: synced ? () => Effect.succeed(synced) : undefined,
+      });
       const comparison = selectionComparison(candidate);
       return {
         ...(yield* selected.inspect(number, comparison)),
@@ -194,7 +170,7 @@ export function githubIssues(
           syncedEvidence: synced,
         },
         numbers,
-        gh,
+        send,
         candidate?.base ? { base: candidate.base, prBase: candidate.prBase } : undefined
       );
       // An explicit proposal cannot become executable again without new rebase actions.
@@ -229,18 +205,19 @@ export function githubIssues(
   // Only an otherwise authorized issue can be admitted, so only it pays for the status read.
   // Continuing an existing admission never needs it.
   async function admissionProjectStatus(
-    issue: z.infer<typeof issueSchema>,
+    number: number,
+    issue: ReadIssue,
     candidate: Parameters<Issues['inspect']>[1],
     signal: AbortSignal
   ) {
     if (candidate?.continuation) return null;
     const admissible = eligible({
       open: issue.state === 'OPEN',
-      author: issue.author.login,
+      author: issue.author?.login ?? '',
       labels: issue.labels.map((label) => label.name),
       blockersReady: true,
     });
-    return admissible ? await readProjectStatus(gh, issue.number, issue.url, signal) : null;
+    return admissible ? await readProjectStatus(send, number, issue.url, signal) : null;
   }
   interface InspectedIssue {
     readonly open: boolean;
@@ -256,30 +233,14 @@ export function githubIssues(
     candidate: Parameters<Issues['inspect']>[1],
     signal: AbortSignal
   ): Promise<InspectedIssue> {
-    const issue = issueSchema.parse(
-      await gh(
-        [
-          'issue',
-          'view',
-          String(number),
-          '--repo',
-          'rafaeltab/wallpaperdb',
-          '--json',
-          'number,state,author,url,body,labels,title',
-        ],
-        signal
-      )
-    );
-    if (
-      issue.number !== number ||
-      issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`
-    )
+    const issue = await issueContent(send, number, issueFields, signal);
+    if (issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`)
       throw new GitHubAdapterError({ message: 'Mismatched issue' });
-    const projectStatus = await admissionProjectStatus(issue, candidate, signal);
-    const native = await readNativeBlockers(gh, number, signal);
+    const projectStatus = await admissionProjectStatus(number, issue, candidate, signal);
+    const native = await readNativeBlockers(send, number, signal);
     return {
       open: issue.state === 'OPEN',
-      author: issue.author.login,
+      author: issue.author?.login ?? '',
       labels: issue.labels.map((label) => label.name),
       projectStatus,
       url: issue.url,
@@ -317,25 +278,7 @@ export function githubIssues(
         });
       return observed.open;
     }
-    const observed = z
-      .object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED']) })
-      .parse(
-        await gh(
-          [
-            'issue',
-            'view',
-            String(blocker),
-            '--repo',
-            'rafaeltab/wallpaperdb',
-            '--json',
-            'number,state',
-          ],
-          signal
-        )
-      );
-    if (observed.number !== blocker)
-      throw new GitHubAdapterError({ message: 'Mismatched explicit blocker' });
-    return observed.state === 'OPEN';
+    return blockerIsOpen(send, blocker, signal);
   }
   // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
   function omittedReadiness(
@@ -352,7 +295,7 @@ export function githubIssues(
       const landing = yield* prerequisiteReadiness(
         { ...config, prerequisites: [], syncedEvidence: synced },
         omitted,
-        gh,
+        send,
         { base: config.base, prBase: 'main' }
       );
       return omittedLandingBlock(landing);
@@ -406,7 +349,7 @@ export function githubIssues(
         );
       decided.delete(number);
       const fresh = yield* operationPromise('fresh-admission-check', (signal) =>
-        readFreshAdmission(gh, freshAdmissionScope(number, synced), blockerNumbers, signal)
+        readFreshAdmission(send, freshAdmissionScope(number, synced), blockerNumbers, signal)
       );
       return freshAdmissionCheck(synced, fresh);
     }).pipe(
@@ -421,27 +364,12 @@ export function githubIssues(
   return {
     observeImplementationBase: (pr) =>
       operationPromise('observe-implementation-base', async (signal) => {
-        const observed = z
-          .object({
-            url: z.string().url(),
-            headRefName: z.string().min(1),
-            state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-            headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-          })
-          .parse(
-            await gh(
-              [
-                'pr',
-                'view',
-                String(pr),
-                '--repo',
-                'rafaeltab/wallpaperdb',
-                '--json',
-                'url,state,headRefOid,headRefName',
-              ],
-              signal
-            )
-          );
+        const observed = await pullRequestContent(
+          send,
+          pr,
+          ['headRefName', 'headRefOid', 'state', 'url'],
+          signal
+        );
         if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
           throw new GitHubAdapterError({ message: 'Mismatched implementation base PR' });
         return {
@@ -454,13 +382,13 @@ export function githubIssues(
         Effect.withSpan('factory.github.implementation-base')
       ),
     ciRepairApplicable,
-    ...dependencyHandback(gh, blockerNumbers),
-    registerStack: config.registerStack ?? stackRegistration(gh),
+    ...dependencyHandback(send, blockerNumbers),
+    registerStack: config.registerStack,
     pullRequest: (intent, purpose, owningUrl) =>
       Effect.gen(function* () {
         const rebases = yield* managedRebases;
         return yield* publication(
-          { read: gh, send },
+          send,
           targetBase(intent.prBase, config.prBase),
           config.ignoredCiChecks,
           rebases,

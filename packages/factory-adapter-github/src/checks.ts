@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { SelectedPullRequest } from '@wallpaperdb/github-sdk';
 import type {
   CiFailureEvidence,
   CiRepairComparisonEvidence,
@@ -103,16 +103,17 @@ export function eligibleChecks<T extends { name: string } | { context: string }>
   );
 }
 
-export function normalizeChecks(
-  checks: readonly (
-    | { name: string; status: string; conclusion: string | null }
-    | { context: string; state: string }
-  )[]
-) {
+export function normalizeChecks(checks: readonly Check[]) {
   return checks.map(normalizeCheck);
 }
 
-type Check = z.infer<typeof checkRollup>[number];
+type Check =
+  | { name: string; status: string; conclusion: string | null }
+  | { context: string; state: string };
+
+export const headChecks = ({ statusCheckRollup }: Pick<SelectedPullRequest, 'statusCheckRollup'>) =>
+  statusCheckRollup?.contexts ?? [];
+
 export function ciFailed(check: Check) {
   return 'name' in check
     ? check.status === 'COMPLETED' &&
@@ -134,13 +135,7 @@ function normalizeCheck(check: Check) {
     : { name: check.context, success: check.state === 'SUCCESS', skipped: false };
 }
 
-export const checkRollup = z.array(
-  z.union([
-    z.object({ name: z.string(), status: z.string(), conclusion: z.string().nullable() }),
-    z.object({ context: z.string(), state: z.string() }),
-  ])
-);
-export function rebaseChecks(checks: z.infer<typeof checkRollup>): readonly CheckEvidence[] {
+export function rebaseChecks(checks: readonly Check[]): readonly CheckEvidence[] {
   return checks.map((check) => {
     const normalized = normalizeCheck(check);
     return {

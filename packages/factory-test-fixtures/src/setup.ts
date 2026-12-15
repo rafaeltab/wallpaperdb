@@ -63,6 +63,7 @@ export async function protocol(
   const authorizationFile = join(directory, 'mcp-authorization');
   await writeFile(authorizationFile, 'Bearer controlled-fixture', { mode: 0o600 });
   await writeFile(join(directory, 'github-requests.jsonl'), '');
+  await writeFile(join(directory, 'calls.jsonl'), '');
   const askScript = async (
     args: string[],
     signal: AbortSignal | undefined,

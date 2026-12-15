@@ -10,9 +10,14 @@ import {
   githubRequests,
 } from '../src/index.js';
 import { rebaseHostingContract } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests, sendTo } from '@wallpaperdb/factory-test-fixtures';
 import { withGithub } from './fixtures/github-budget.js';
-import { readsOf } from './fixtures/github-reads.js';
+
+const refused = { message: 'GitHub request failed' };
+
+/** One read with `gh`, whose quota and backoff the controlled protocol reports. */
+const viewed = (requests: ReturnType<typeof githubRequests>, issue: number) =>
+  requests(['issue', 'view', String(issue), '--json', 'number']);
 
 it.each([false, true])(
   'keeps queued mutations serialized and cancellable: cancel=%s',
@@ -412,6 +417,11 @@ it.each([false, true])(
   async (unavailableResource) =>
     withGithub(async (host, stop, startedAt) => {
       if (unavailableResource) host.github.setQuota('code_search', { limit: 0 });
+      host.github.createIssue({
+        number: 577,
+        title: 'Controlled issue',
+        labels: ['ready-for-agent'],
+      });
       let now = startedAt;
       const clock = {
         now: () => now,
@@ -427,19 +437,17 @@ it.each([false, true])(
         signal: stop.signal,
         clock,
       });
-      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        send: requests.send,
+      });
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({
         open: true,
         title: 'Controlled issue',
         blockers: [],
         blockersReady: true,
       });
-      expect(await host.calls()).toContainEqual(
-        expect.objectContaining({
-          binary: 'gh',
-          args: expect.arrayContaining(['issue', 'view', '577']),
-        })
-      );
       await requests.waitForCycle(stop.signal);
       expect(now - startedAt).toBeLessThan(1000);
       expect(requests.cycleReady()).toBe(true);
@@ -515,25 +523,18 @@ it(
           now += milliseconds;
         },
       };
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        githubRequests({
-          project: host.repository,
-          github: host.github.github,
-          directory: `${host.directory}/state`,
-          signal: stop.signal,
-          clock,
-        })
-      );
+      const requests = githubRequests({
+        project: host.repository,
+        github: host.github.github,
+        directory: `${host.directory}/state`,
+        signal: stop.signal,
+        clock,
+      });
       await host.save({ githubRate: { limited: true } });
-      await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
-        _tag: 'Unavailable',
-      });
-      await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
-        _tag: 'Unavailable',
-      });
+      await expect(viewed(requests, 577)).rejects.toMatchObject(refused);
+      await expect(viewed(requests, 577)).rejects.toMatchObject(refused);
       await host.save({ githubRate: { limited: false } });
-      expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
+      expect(await viewed(requests, 577)).toBeDefined();
       expect(clock.now() - startedAt).toBe(180_000);
     })
 );
@@ -550,15 +551,9 @@ it.each([429, 503])(
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
-      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
-      await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
-        _tag: 'Unavailable',
-      });
+      await expect(viewed(requests, 577)).rejects.toMatchObject(refused);
       await host.save({ githubRate: { status: 200 } });
-      expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({
-        open: true,
-        blockersReady: true,
-      });
+      expect(await viewed(requests, 577)).toBeDefined();
       const received = await host.githubRequests();
       expect(received[1].at - received[0].at).toBeGreaterThanOrEqual(2000);
     })
@@ -582,16 +577,13 @@ it.each([
         },
       };
       const reopen = () =>
-        githubIssues(
-          { project: host.repository, base: host.base },
-          githubRequests({
-            project: host.repository,
-            github: host.github.github,
-            directory: `${host.directory}/state`,
-            signal: stop.signal,
-            clock,
-          })
-        );
+        githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+          clock,
+        });
       await host.save({
         githubRate: {
           status: 429,
@@ -601,13 +593,11 @@ it.each([
           reset: startedAt / 1000 + resetSeconds,
         },
       });
-      await expect(Effect.runPromise(reopen().inspect(577))).rejects.toMatchObject({
-        _tag: 'Unavailable',
-      });
+      await expect(viewed(reopen(), 577)).rejects.toMatchObject(refused);
       await host.save({
         githubRate: { limit: 7200, remaining: 7199, reset: startedAt / 1000 + 3600 },
       });
-      expect(await Effect.runPromise(reopen().inspect(577))).toMatchObject({ open: true });
+      expect(await viewed(reopen(), 577)).toBeDefined();
       expect(clock.now() - startedAt).toBeGreaterThanOrEqual(120_000);
     })
 );
@@ -627,16 +617,13 @@ it(
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
-      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
-      await expect(Effect.runPromise(issues.inspect(577))).rejects.toMatchObject({
-        _tag: 'Unavailable',
-      });
+      await expect(viewed(requests, 577)).rejects.toMatchObject(refused);
       const count = (await host.calls()).filter((call) => call.binary === 'gh').length;
       await host.save({ githubRate: { status: 200 } });
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
       vi.setSystemTime(now);
       let settled = false;
-      const pending = Effect.runPromise(issues.inspect(577));
+      const pending = viewed(requests, 577);
       const observed = pending.then(
         () => {
           settled = true;
@@ -649,15 +636,14 @@ it(
       expect(settled).toBe(false);
       expect((await host.calls()).filter((call) => call.binary === 'gh')).toHaveLength(count);
       stop.abort();
-      await expect(pending).rejects.toMatchObject({ _tag: 'Unavailable' });
+      await expect(pending).rejects.toBeDefined();
       await observed;
     })
 );
 
 it.each([
-  // One inspection issues the issue view, native dependencies and the project status read.
-  { name: 'half of the reported quota', remaining: 7199, gap: 3000, virtualTime: false },
-  { name: 'additional shared-account pressure', remaining: 3600, gap: 6000, virtualTime: true },
+  { name: 'half of the reported quota', remaining: 7199, gap: 2000, virtualTime: false },
+  { name: 'additional shared-account pressure', remaining: 3600, gap: 4000, virtualTime: true },
 ])(
   'paces the next cycle for $name',
   drivenAdapterIntegrationTests,
@@ -683,12 +669,11 @@ it.each([
           directory: `${host.directory}/state`,
           signal: stop.signal,
         });
-        const issues = githubIssues({ project: host.repository, base: host.base }, requests);
         const issueViews = async () =>
           (await host.githubRequests()).filter(
             (call) => call.args[0] === 'issue' && call.args[1] === 'view'
           );
-        await Effect.runPromise(issues.inspect(577));
+        await viewed(requests, 577);
         if (virtualTime) {
           // Drive only the quota wait. Both gh requests keep their real timeout.
           vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -708,7 +693,7 @@ it.each([
         } else {
           await requests.waitForCycle(stop.signal);
         }
-        await Effect.runPromise(issues.inspect(578));
+        await viewed(requests, 578);
         const views = await issueViews();
         expect(views.map((call) => call.args[2])).toEqual(['577', '578']);
         if (!virtualTime) expect(views[1].at - views[0].at).toBeGreaterThanOrEqual(gap);
@@ -730,19 +715,14 @@ it(
           { kind: 'secondary-rate-limit', retryAfterSeconds: 2 },
           { operation: 'readRateLimit' }
         );
-        const first = githubIssues(
-          { project: host.repository, base: host.base },
-          githubRequests({
-            project: host.repository,
-            github: host.github.github,
-            directory: `${host.directory}/state`,
-            signal: firstStop.signal,
-          })
-        );
+        const first = githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: firstStop.signal,
+        });
         try {
-          await expect(Effect.runPromise(first.inspect(577))).rejects.toMatchObject({
-            _tag: 'Unavailable',
-          });
+          await expect(viewed(first, 577)).rejects.toMatchObject(refused);
         } finally {
           firstStop.abort();
         }
@@ -752,14 +732,13 @@ it(
           directory: `${host.directory}/state`,
           signal: stop.signal,
         });
-        const reopened = githubIssues({ project: host.repository, base: host.base }, requests);
         const discoveries = () =>
           host.github.requests().filter(({ operation }) => operation === 'readRateLimit');
         const spawn = vi.spyOn(childProcess, 'spawn');
         syncBuiltinESMExports();
         try {
           vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-          const pending = Effect.runPromise(reopened.inspect(577));
+          const pending = viewed(requests, 577);
           void pending.catch(() => undefined);
           await vi.advanceTimersByTimeAsync(1999);
           expect(requests.cycleReady()).toBe(false);
@@ -771,7 +750,7 @@ it(
           vi.useFakeTimers({ toFake: ['Date'] });
           expect(Date.now()).toBe(startedAt + 2000);
           expect(requests.cycleReady()).toBe(true);
-          expect(await pending).toMatchObject({ open: true });
+          expect(await pending).toBeDefined();
           expect(discoveries().map(({ failure }) => failure?.kind ?? null)).toEqual([
             'secondary-rate-limit',
             null,
@@ -809,6 +788,7 @@ it(
       for (let closed = 0; closed < 100; closed++)
         host.github.addProjectItem(host.github.createIssue({ state: 'CLOSED' }));
       const open = host.github.createIssue();
+      host.github.createIssue({ number: 577, labels: ['ready-for-agent'] });
       host.github.addProjectItem(open);
       const requests = githubRequests({
         project: host.repository,
@@ -817,9 +797,7 @@ it(
         signal: stop.signal,
         clock,
       });
-      const source = githubObservations({ read: requests, send: requests.send }, () =>
-        Effect.succeed([])
-      );
+      const source = githubObservations(requests.send, () => Effect.succeed([]));
       expect(await Effect.runPromise(source.read())).toMatchObject({
         issues: [{ number: open }],
         pullRequests: [],
@@ -830,7 +808,11 @@ it(
       await requests.waitForCycle(stop.signal);
       const afterMetadata = clock.now() - startedAt;
       expect(afterMetadata).toBeGreaterThanOrEqual(4000);
-      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        send: requests.send,
+      });
       expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
       await requests.waitForCycle(stop.signal);
       expect(clock.now() - startedAt - afterMetadata).toBeGreaterThanOrEqual(2000);
@@ -864,17 +846,14 @@ it(
         await host.save({ githubRate: { limit: 7200, remaining: 0, reset } });
         for (const resource of ['core', 'graphql'])
           host.github.setQuota(resource, { limit: 7200, remaining: 0, windowSeconds: 2 });
-        const issues = githubIssues(
-          { project: host.repository, base: host.base },
-          githubRequests({
-            project: host.repository,
-            github: host.github.github,
-            directory: `${host.directory}/state`,
-            signal: stop.signal,
-            clock,
-          })
-        );
-        expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
+        const requests = githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+          clock,
+        });
+        expect(await viewed(requests, 577)).toBeDefined();
         expect(clock.now()).toBeGreaterThanOrEqual(reset * 1000 + 1000);
       },
       Math.ceil(Date.now() / 1000) * 1000
@@ -904,25 +883,20 @@ it.each([
           for (const resource of ['core', 'graphql'])
             host.github.setQuota(resource, { limit: 7200, remaining });
         };
-        const open = () => {
-          const requests = githubRequests({
+        const open = () =>
+          githubRequests({
             project: host.repository,
             github: host.github.github,
             directory: `${host.directory}/state`,
             signal: stop.signal,
             clock,
           });
-          return {
-            requests,
-            issues: githubIssues({ project: host.repository, base: host.base }, requests),
-          };
-        };
         await host.save({
           githubRate: { limit: 7200, remaining: 7199, reset: reset / 1000 },
         });
         reportQuota(7199);
         const first = open();
-        expect(await Effect.runPromise(first.issues.inspect(577))).toMatchObject({ open: true });
+        expect(await viewed(first, 577)).toBeDefined();
         await host.save({
           githubRate: {
             limit: 7200,
@@ -933,14 +907,12 @@ it.each([
           },
         });
         reportQuota(response.remaining);
-        const completed = Effect.runPromise(first.issues.inspect(578));
-        // Exhausting the window mid-inspection defers its project status read past the reset.
-        if (response.status === 200 && response.remaining > 0)
-          expect(await completed).toMatchObject({ open: true });
-        else await expect(completed).rejects.toMatchObject({ _tag: 'Unavailable' });
+        const completed = viewed(first, 578);
+        if (response.status === 200) expect(await completed).toBeDefined();
+        else await expect(completed).rejects.toMatchObject(refused);
         const expectedAt = response.retryAfter ? now + 7_200_000 : reset + 1000;
         const reopened = open();
-        await reopened.requests.waitForCycle(stop.signal);
+        await reopened.waitForCycle(stop.signal);
         expect(clock.now()).toBeGreaterThanOrEqual(expectedAt);
         expect(clock.now()).toBeLessThanOrEqual(expectedAt + 1000);
         if (now >= reset) {
@@ -953,11 +925,10 @@ it.each([
           });
           host.github.advanceTime(now - startedAt);
         }
-        expect(await Effect.runPromise(reopened.issues.inspect(579))).toMatchObject({ open: true });
+        expect(await viewed(reopened, 579)).toBeDefined();
         expect(
           host.github.requests().filter(({ operation }) => operation === 'readRateLimit')
-          // The deferred project status read rediscovers quota once after the exhausted window.
-        ).toHaveLength(response.status === 200 && response.remaining === 0 ? 3 : 2);
+        ).toHaveLength(2);
       },
       Date.UTC(2026, 10, 7, 12)
     )
@@ -988,17 +959,14 @@ it(
       `
         );
         host.github.setQuota('graphql', { limit: 7200, remaining: 1 });
-        const first = githubIssues(
-          { project: host.repository, base: host.base },
-          githubRequests({
-            project: host.repository,
-            github: host.github.github,
-            directory: `${host.directory}/state`,
-            signal: AbortSignal.any([firstStop.signal, stop.signal]),
-            clock,
-          })
-        );
-        const interrupted = Effect.runPromise(first.inspect(577));
+        const first = githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: AbortSignal.any([firstStop.signal, stop.signal]),
+          clock,
+        });
+        const interrupted = viewed(first, 577);
         void interrupted.catch(() => undefined);
         try {
           await vi.waitFor(
@@ -1008,7 +976,7 @@ it(
           );
         } finally {
           firstStop.abort();
-          await expect(interrupted).rejects.toMatchObject({ _tag: 'Unavailable' });
+          await expect(interrupted).rejects.toBeDefined();
         }
         await host.nodeCommand('gh', originalProtocol, { module: true });
         const reopenedRequests = githubRequests({
@@ -1028,11 +996,7 @@ it(
           },
         });
         host.github.advanceTime(now - startedAt);
-        const reopened = githubIssues(
-          { project: host.repository, base: host.base },
-          reopenedRequests
-        );
-        expect(await Effect.runPromise(reopened.inspect(578))).toMatchObject({ open: true });
+        expect(await viewed(reopenedRequests, 578)).toBeDefined();
       },
       Date.UTC(2026, 10, 7, 12)
     )
@@ -1108,7 +1072,7 @@ it(
         host.github.addProjectItem(host.github.createIssue({ title, labels: ['ready-for-agent'] }));
       let evaluations = 0;
       const source = githubObservations(
-        readsOf(host),
+        sendTo(host.github.github),
         () => Effect.succeed([]),
         (facts) =>
           Effect.sync(() => {
@@ -1130,6 +1094,8 @@ it(
     })
 );
 
+const rebaseOriginalTarget = 'release/2.0+hotfix';
+
 function withRebaseHosting(
   exercise: (
     hosting: ReturnType<typeof githubRebaseHosting>,
@@ -1137,94 +1103,60 @@ function withRebaseHosting(
   ) => Promise<void>
 ) {
   return withGithub(async (host, stop) => {
-    const incompleteHistory = host.directory + '/incomplete-target-history';
-    await host.nodeCommand(
-      'gh',
-      `
-      const fs = require('node:fs');
-      const target = ${JSON.stringify(host.directory + '/rebase-target')};
-      const incomplete = ${JSON.stringify(incompleteHistory)};
-      const [, , noun, operation, number, ...args] = process.argv;
-      const baseRefName = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'release/2.0+hotfix';
-      if (noun === 'api' && operation === 'repos/rafaeltab/wallpaperdb/pulls/42' &&
-          number === '--method' && args.includes('PATCH')) {
-        fs.writeFileSync(target, args.find(arg => arg.startsWith('base=')).slice(5));
-        console.log('{}');
-      } else if (noun === 'api' && operation === 'graphql' &&
-          args.some(arg => arg.includes('query FactoryRebaseWrite'))) {
-        const prefix = 'qualified=refs/heads/';
-        const target = args.find(arg => arg.startsWith(prefix)).slice(prefix.length);
-        const topic = args.includes('topic=42') ? {
-          number: 42, state: 'OPEN', isCrossRepository: false,
-          headRefName: 'topic+checks', headRefOid: 'a'.repeat(40), baseRefName,
-        } : null;
-        const missingDestination = args.includes('destination=1042');
-        console.log(JSON.stringify({ data: { repository: {
-          topic,
-          target: ['release/2.0+hotfix', 'main'].includes(target) ? { target: { oid: 'b'.repeat(40) } } : null,
-          ...(args.includes('withDestination=true') ? { destination: missingDestination ? null : {
-            number: 43, state: 'OPEN', isCrossRepository: false,
-            headRefName: baseRefName, headRefOid: 'b'.repeat(40),
-          } } : {}),
-        } }, ...(topic === null || missingDestination
-          ? { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve pull request' }] } : {}) }));
-        if (topic === null || missingDestination) process.exitCode = 1;
-      } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
-        const hasPreviousPage = fs.existsSync(incomplete);
-        const forcePush = (digit) => ({
-          __typename: 'BaseRefForcePushedEvent',
-          ref: { prefix: 'refs/heads/', name: 'release/2.0+hotfix' },
-          beforeCommit: { oid: digit.repeat(40) },
-        });
-        console.log(JSON.stringify({ data: { repository: { pullRequest: {
-          number: 42, state: 'OPEN', headRefOid: 'a'.repeat(40),
-          baseRefName, baseRefOid: 'b'.repeat(40),
-          timelineItems: {
-            pageInfo: { hasPreviousPage },
-            nodes: [
-              forcePush('e'),
-              ...(hasPreviousPage ? [] : [{ __typename: 'BaseRefChangedEvent' }]),
-              forcePush('f'),
-            ],
-          },
-        } } } }));
-      } else if (noun === 'pr' && operation === 'view' && number === '42' &&
-        args[args.indexOf('--repo') + 1] === 'rafaeltab/wallpaperdb') {
-          const values = {
-            number: 42, url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-            state: 'OPEN', isCrossRepository: false, headRefName: 'topic+checks',
-            headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
-            baseRefName,
-            statusCheckRollup: [],
-          };
-          const fields = args[args.indexOf('--json') + 1].split(',');
-          console.log(JSON.stringify(Object.fromEntries(fields.map(field => [field, values[field]]))));
-      } else if (noun === 'pr' && operation === 'view' && number === '1042') {
-        process.exitCode = 1;
-      } else {
-        process.exitCode = 1;
-      }
-    `
-    );
-    for (const resource of ['core', 'graphql']) host.github.setQuota(resource, { limit: 7200 });
+    const { github } = host;
+    const pushTarget = (digit: string) =>
+      github.forceMoveBranch(rebaseOriginalTarget, digit.repeat(40));
+    const retarget = (baseRefName: string) => github.updatePullRequest(42, { baseRefName });
+    pushTarget('e');
+    github.createPullRequest({
+      number: 42,
+      headRefName: 'topic+checks',
+      headRefOid: 'a'.repeat(40),
+      baseRefName: rebaseOriginalTarget,
+    });
+    pushTarget('f');
+    retarget('main');
+    retarget(rebaseOriginalTarget);
+    pushTarget('b');
+    github.setDefaultBranch({ name: 'main', tip: 'b'.repeat(40) });
+    github.createPullRequest({
+      number: 43,
+      headRefName: rebaseOriginalTarget,
+      headRefOid: 'b'.repeat(40),
+      baseRefName: 'main',
+    });
+    github.createPullRequest({ number: 44, headRefName: 'other', baseRefName: 'main' });
+    await host.nodeCommand('gh', "console.log('{}');");
+    for (const resource of ['core', 'graphql']) github.setQuota(resource, { limit: 7200 });
     let now = Date.now();
     let retargetDuringPacing = false;
     const requests = githubRequests({
       project: host.repository,
-      github: host.github.github,
+      github: github.github,
       directory: host.directory + '/state',
       signal: stop.signal,
       clock: {
         now: () => now,
         wait: async (delay) => {
           now += delay;
-          if (retargetDuringPacing) await writeFile(host.directory + '/rebase-target', 'external');
+          if (retargetDuringPacing) retarget('external');
         },
       },
     });
+    const guardedMutation: typeof requests.guardedMutation = async (args, signal, guard) => {
+      const written = await requests.guardedMutation(args, signal, guard);
+      const base = args.find((arg) => arg.startsWith('base='));
+      if (written && base) retarget(base.slice('base='.length));
+      return written;
+    };
     try {
-      await exercise(githubRebaseHosting(requests), {
-        hideEarlierHistory: () => writeFile(incompleteHistory, ''),
+      await exercise(githubRebaseHosting({ send: requests.send, guardedMutation }), {
+        hideEarlierHistory: async () => {
+          for (let pushed = 0; pushed < 50; pushed++) {
+            pushTarget('f');
+            pushTarget('b');
+          }
+        },
         retargetDuringPacing: () => {
           retargetDuringPacing = true;
         },
@@ -1234,8 +1166,6 @@ function withRebaseHosting(
     }
   });
 }
-
-const rebaseOriginalTarget = 'release/2.0+hotfix';
 
 describe('GitHub rebase hosting contract', drivenAdapterIntegrationTests, () => {
   rebaseHostingContract((exercise) =>

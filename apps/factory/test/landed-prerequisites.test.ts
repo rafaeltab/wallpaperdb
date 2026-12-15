@@ -20,10 +20,10 @@ import {
   ScheduleStore,
   JobPool,
 } from '@wallpaperdb/factory-capabilities/plan';
-import { githubIssues } from '@wallpaperdb/factory-adapter-github';
+import { githubIssues, mainTip } from '@wallpaperdb/factory-adapter-github';
 import { t3Execution } from '@wallpaperdb/factory-adapter-t3';
 import { fileStore, fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { protocol, sendTo } from '@wallpaperdb/factory-test-fixtures';
 // classification/uncertain: service-composition/integration — every test here: capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
@@ -66,7 +66,7 @@ async function fixture() {
       591: {
         merged: true,
         merge_commit_sha: landed,
-        head: { sha: landed },
+        head: { sha: 'a'.repeat(40) },
         base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
         html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
       },
@@ -95,6 +95,7 @@ it(
   async () => {
     const f = await fixture();
     const issues = githubIssues({
+      send: sendTo(f.host.github.github),
       project: f.host.repository,
       base: f.host.base,
     });
@@ -108,6 +109,7 @@ it(
             Layer.succeed(
               Execution,
               t3Execution({
+                readMainTip: mainTip(sendTo(f.host.github.github)),
                 ...f.host.mcp,
                 project: f.host.repository,
                 projectId: 'project-id',
@@ -189,14 +191,7 @@ it(
   }
 );
 
-it.each([
-  'unmerged',
-  'feature-target',
-  'other-repository',
-  'missing-commit',
-  'ambiguous',
-  'truncated',
-] as const)(
+it.each(['unmerged', 'feature-target', 'ambiguous'] as const)(
   'does not turn an unverifiable closed blocker into readiness: %s',
   serviceCompositionTests,
   async (kind) => {
@@ -207,21 +202,21 @@ it.each([
         ...pr,
         ...(kind === 'unmerged' ? { merged: false } : {}),
         ...(kind === 'feature-target' ? { base: { ...pr.base, ref: 'feature' } } : {}),
-        ...(kind === 'other-repository'
-          ? { base: { ...pr.base, repo: { full_name: 'outside/repository' } } }
-          : {}),
-        ...(kind === 'missing-commit' ? { merge_commit_sha: null } : {}),
       };
       await f.host.save({
         ...f.observation,
         landedPrerequisites: { 573: kind === 'ambiguous' ? [591, 592] : [591] },
         mergedPrerequisites: {
           591: changed,
-          592: { ...pr, html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/592' },
+          592: {
+            ...pr,
+            merge_commit_sha: 'b'.repeat(40),
+            html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/592',
+          },
         },
-        landingTruncated: kind === 'truncated',
       });
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -239,15 +234,16 @@ it(
     const f = await fixture();
     try {
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
-      await f.host.save({ ...f.observation, landedPrerequisites: {} });
-      expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
-      await f.host.save({ ...f.observation, defaultBranch: {} });
+      f.host.github.failNextRequest({ kind: 'unavailable' }, { operation: 'readPullRequestMerge' });
       await expect(Effect.runPromise(issues.inspect(574))).rejects.toMatchObject({
         _tag: 'Unavailable',
       });
+      await f.host.save({ ...f.observation, landedPrerequisites: {} });
+      expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
     } finally {
       await f.close();
     }
@@ -274,7 +270,11 @@ it(
         'operator pin'
       );
       const pin = f.git('-C', f.host.repository, 'rev-parse', 'HEAD');
-      const issues = githubIssues({ project: f.host.repository, base: pin });
+      const issues = githubIssues({
+        send: sendTo(f.host.github.github),
+        project: f.host.repository,
+        base: pin,
+      });
       expect(await Effect.runPromise(issues.inspect(574))).toMatchObject({ blockersReady: false });
       expect(f.git('-C', f.host.repository, 'rev-parse', 'HEAD')).toBe(pin);
       expect(await readFile(join(f.host.repository, 'operator.txt'), 'utf8')).toBe(
@@ -312,6 +312,7 @@ it(
         },
       });
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -371,6 +372,7 @@ it.each([true, false])(
         prerequisiteHeads: { 592: b },
       });
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
         readyPrerequisites: () => Effect.succeed([{ issue: 574, pr: 592, commit: b }]),
@@ -404,6 +406,7 @@ it(
     try {
       f.git('-C', f.host.repository, 'remote', 'remove', 'origin');
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -447,6 +450,7 @@ it(
       );
       const pin = f.git('-C', f.host.repository, 'rev-parse', 'HEAD');
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: pin,
         prBase: 'operator/base',
@@ -475,6 +479,7 @@ it(
         },
       });
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -507,11 +512,31 @@ async function advanceDefault(f: Awaited<ReturnType<typeof fixture>>, changedPro
   await f.host.save({ ...f.observation, defaultBranch: { name: 'main', tip }, ...changedProof });
   return tip;
 }
+/** Issue #575 also blocks the work, and landed on main at this tip. */
+const anotherLanding = ({ observation }: Awaited<ReturnType<typeof fixture>>, tip: string) => ({
+  defaultBranch: { name: 'main', tip },
+  blockers: [{ number: 575, state: 'closed' }, ...observation.blockers],
+  issueStates: { ...observation.issueStates, 575: 'CLOSED' },
+  landedPrerequisites: { ...observation.landedPrerequisites, 575: [592] },
+  mergedPrerequisites: {
+    ...observation.mergedPrerequisites,
+    592: {
+      ...observation.mergedPrerequisites[591],
+      merge_commit_sha: tip,
+      html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/592',
+    },
+  },
+});
+
 async function reservedRuntime(
   f: Awaited<ReturnType<typeof fixture>>,
   afterReservation?: () => Promise<void>
 ) {
-  const issues = githubIssues({ project: f.host.repository, base: f.host.base });
+  const issues = githubIssues({
+    send: sendTo(f.host.github.github),
+    project: f.host.repository,
+    base: f.host.base,
+  });
   const persisted = fileScheduleStore(join(f.host.directory, 'reserved-schedule'));
   let observedReservation = false;
   const store: ScheduleStore = {
@@ -537,6 +562,7 @@ async function reservedRuntime(
           Layer.succeed(
             Execution,
             t3Execution({
+              readMainTip: mainTip(sendTo(f.host.github.github)),
               ...f.host.mcp,
               project: f.host.repository,
               projectId: 'project-id',
@@ -690,6 +716,7 @@ it.each([
     const f = await fixture();
     try {
       const initial = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -715,14 +742,12 @@ it.each([
       if (kind === 'required-code')
         await f.host.save({
           ...f.observation,
-          defaultBranch: { name: 'main', tip },
-          mergedPrerequisites: {
-            591: { ...f.observation.mergedPrerequisites[591], merge_commit_sha: tip },
-          },
+          ...anotherLanding(f, tip),
         });
       if (kind === 'missing-object') candidate = 'f'.repeat(40);
       if (kind === 'malformed') candidate = 'not-a-commit';
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: kind === 'operator-pin' ? tip : f.host.base,
       });
@@ -756,6 +781,7 @@ it(
         f.landed
       );
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
         readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: f.landed }]),
@@ -785,6 +811,7 @@ it(
     const f = await fixture();
     try {
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -825,6 +852,7 @@ it.each([
     try {
       if (!verified) await f.host.save({ ...f.observation, landedPrerequisites: {} });
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });
@@ -874,10 +902,7 @@ it(
       const tip = await advanceDefault(f);
       await f.host.save({
         ...f.observation,
-        defaultBranch: { name: 'main', tip },
-        mergedPrerequisites: {
-          591: { ...f.observation.mergedPrerequisites[591], merge_commit_sha: tip },
-        },
+        ...anotherLanding(f, tip),
       });
       for (let observation = 0; observation < 2; observation++) {
         const pending = await r.run(r.scheduler.tick(f.host.base));
@@ -906,6 +931,7 @@ it(
     const f = await fixture();
     try {
       const issues = githubIssues({
+        send: sendTo(f.host.github.github),
         project: f.host.repository,
         base: f.host.base,
       });

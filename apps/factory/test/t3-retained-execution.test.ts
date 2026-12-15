@@ -150,6 +150,7 @@ it(
       run: Effect.runPromise,
     });
     const execution = t3Execution({
+      readMainTip: () => Promise.reject(new Error('Unexpected read of main')),
       observations,
       binary: '/must-not-run-t3',
       project: directory,
@@ -289,6 +290,7 @@ async function retainedWorkerDuringOutage(
     run: Effect.runPromise,
   });
   const execution = t3Execution({
+    readMainTip: () => Promise.reject(new Error('Unexpected read of main')),
     observations,
     binary: '/must-not-run-t3',
     project: git.repository,

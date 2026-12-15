@@ -1,10 +1,12 @@
-import { z } from 'zod';
 import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import { command } from '@wallpaperdb/factory-platform';
 
 function hasGitExitCode(cause: unknown, code: number) {
   return cause instanceof Error && 'code' in cause && cause.code === code;
 }
+
+/** Reads the commit GitHub has at the tip of `main`, which a local remote cannot vouch for. */
+export type ReadMainTip = (signal?: AbortSignal) => Promise<string>;
 
 /** Remote main authenticates advancement. A prepared feature boundary cannot
  * be replaced by main while its required code remains unmerged. */
@@ -14,6 +16,7 @@ export async function verifiedComparison(
   expected: Intent,
   reported: string,
   head: string,
+  readMainTip: ReadMainTip,
   signal?: AbortSignal
 ): Promise<boolean> {
   const git = async (args: string[]) => (await command('git', args, worktree, signal)).trim();
@@ -51,19 +54,8 @@ export async function verifiedComparison(
     /\s/
   )[0];
   if (unchanged && !localMain) return true;
-  const authority = z
-    .object({ object: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }) })
-    .parse(
-      JSON.parse(
-        await command(
-          'gh',
-          ['api', 'repos/rafaeltab/wallpaperdb/git/ref/heads/main', '--hostname', 'github.com'],
-          worktree,
-          signal
-        )
-      )
-    );
-  const main = authority.object.sha;
+  const main = await readMainTip(signal);
+  if (!/^[a-f0-9]{40}$/.test(main)) throw new Error('GitHub reported no commit for main');
   await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', main]);
   return verifyComparisonHistory(main);
 }

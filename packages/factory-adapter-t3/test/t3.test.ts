@@ -5,6 +5,7 @@ import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { mainTip } from './fixtures/main-tip.js';
 it(
   'preserves inherited effort, mode and permissions on a configured model launch',
   drivenAdapterIntegrationTests,
@@ -15,6 +16,7 @@ it(
     try {
       await host.save({ lost: false });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -108,6 +110,7 @@ it.each(['standard', 'fast'] as const)(
     try {
       await host.save({ lost: false });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -253,6 +256,7 @@ it(
     try {
       await host.save({ lost: false });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -296,6 +300,7 @@ it.each(['standard', 'fast'] as const)(
     try {
       await host.save({ lost: false, executionCatalog: claudeCatalog });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -388,6 +393,7 @@ it.each(['claudeAgent', 'antigravity'] as const)(
     try {
       await host.save({ lost: false });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -559,6 +565,7 @@ it.each(['xhigh', null] as const)(
     try {
       await host.save({ lost: false, executionCatalog: antigravityCatalog });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -764,6 +771,7 @@ it(
     try {
       await host.save({ lost: false });
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -799,6 +807,7 @@ it(
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -931,6 +940,7 @@ it(
       const authorizationFile = `${host.directory}/authorization`;
       await writeFile(authorizationFile, 'Bearer controlled-protocol');
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -1000,6 +1010,7 @@ it(
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,
@@ -1056,6 +1067,7 @@ async function questionProtocol(
     const authorization = `${host.directory}/authorization`;
     await writeFile(authorization, 'Bearer controlled-protocol');
     const adapter = t3Execution({
+      readMainTip: mainTip(host),
       ...host.mcp,
       binary: host.binary,
       project: host.repository,
@@ -1330,6 +1342,7 @@ it(
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
       const adapter = t3Execution({
+        readMainTip: mainTip(host),
         ...host.mcp,
         binary: host.binary,
         project: host.repository,

@@ -1,10 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import {
+  drivenAdapterIntegrationTests,
+  protocol,
+  sendTo,
+} from '@wallpaperdb/factory-test-fixtures';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/index.js';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
   'uses freshly fetched origin/main for empty inclusion despite an unrelated configured pin',
@@ -30,7 +33,7 @@ it(
         project: host.repository,
         base: 'f'.repeat(40),
         prBase: 'historical/pin',
-        read: host.readGitHub,
+        send: sendTo(host.github.github),
       });
       expect(
         await Effect.runPromise(issues.inspect(580, { includeCodeFromIssues: [] }))
@@ -80,7 +83,7 @@ it(
             { issue: 573, pr: 591, commit: first },
             { issue: 574, pr: 592, commit: second },
           ]),
-        read: host.readGitHub,
+        send: sendTo(host.github.github),
       });
       const includeCodeFromIssues = [573, 574];
       expect(await Effect.runPromise(issues.inspect(580, { includeCodeFromIssues }))).toMatchObject(
@@ -128,7 +131,7 @@ it(
         project: host.repository,
         base: 'f'.repeat(40),
         readyPrerequisites: () => Effect.succeed(published),
-        read: host.readGitHub,
+        send: sendTo(host.github.github),
       };
       const issues = githubIssues(configuration);
       expect(
@@ -185,7 +188,7 @@ it(
         project: consumer,
         base: host.base,
         readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: included }]),
-        read: host.readGitHub,
+        send: sendTo(host.github.github),
       });
       expect(
         await Effect.runPromise(issues.inspect(580, { includeCodeFromIssues: [573] }))
@@ -226,8 +229,6 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
       git('reset', '--keep', host.base);
       const head = commit('cleanly replayed prerequisite');
       const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
-      await host.save({ prerequisiteHeads: { 591: previousHead } });
-
       const names = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
       let ignored: readonly string[] = [];
       let failure = false;
@@ -250,33 +251,33 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
         readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: previousHead }]),
         ignoredCiChecks: Effect.sync(() => ignored),
         managedRebases: Effect.succeed([clean]),
-        read: (args: string[]) =>
-          args[0] === 'pr' &&
-          args[1] === 'view' &&
-          args[2] === '591' &&
-          args.at(-1)?.includes('statusCheckRollup')
-            ? Promise.resolve({
-                url,
-                state: 'OPEN',
-                headRefOid: head,
-                headRefName: clean.branch,
-                baseRefName: target,
-                baseRefOid: host.base,
-                mergeable: 'MERGEABLE',
-                statusCheckRollup: [
-                  ...(passed
-                    ? names.map((name) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' }))
-                    : [{ name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null }]),
-                  ...(failure
-                    ? [{ name: 'Advisory check', status: 'COMPLETED', conclusion: 'FAILURE' }]
-                    : []),
-                ],
-              })
-            : host.readGitHub(args),
+        send: sendTo(host.github.github),
       };
       const candidate = { includeCodeFromIssues: [573], explicit: true };
-      const read = (config = configuration) =>
-        Effect.runPromise(githubIssues(config).inspect(580, candidate));
+      const read = async (config = configuration) => {
+        await host.save({
+          prs: [
+            {
+              url,
+              state: 'OPEN',
+              headRefOid: head,
+              headRefName: clean.branch,
+              baseRefName: target,
+              baseRefOid: host.base,
+              mergeable: 'MERGEABLE',
+              statusCheckRollup: [
+                ...(passed
+                  ? names.map((name) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' }))
+                  : [{ name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null }]),
+                ...(failure
+                  ? [{ name: 'Advisory check', status: 'COMPLETED', conclusion: 'FAILURE' }]
+                  : []),
+              ],
+            },
+          ],
+        });
+        return Effect.runPromise(githubIssues(config).inspect(580, candidate));
+      };
       expect(await read()).toMatchObject({
         blockersReady: true,
         prerequisite: { base: head, prBase: clean.branch, pullRequest: 591 },

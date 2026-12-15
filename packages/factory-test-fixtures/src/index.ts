@@ -15,7 +15,7 @@ export {
   runProtocol,
 } from './protocol.js';
 export { protocol } from './setup.js';
-export { simulatedGitHub } from './simulated-github.js';
+export { sendTo, simulatedGitHub } from './simulated-github.js';
 export {
   capabilityTests,
   componentTests,

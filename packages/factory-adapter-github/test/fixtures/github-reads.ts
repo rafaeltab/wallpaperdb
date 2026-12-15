@@ -1,3 +1,4 @@
+import { type protocol, simulatedGitHub } from '@wallpaperdb/factory-test-fixtures';
 import type {
   GitHub,
   GitHubFailure,
@@ -6,35 +7,17 @@ import type {
   ProjectIndex,
   SelectedPullRequest,
 } from '@wallpaperdb/github-sdk';
-import { type GitHubTester, sdkDriver } from '@wallpaperdb/github-tester';
-import { type protocol, simulatedGitHub } from '@wallpaperdb/factory-test-fixtures';
-import type { SdkSend } from '../../src/index.js';
+import { type GitHubTester, type ProtocolDriver, sdkDriver } from '@wallpaperdb/github-tester';
 
 export type Host = Awaited<ReturnType<typeof protocol>>;
-
-/** Sends each call to GitHub at once, without a budget. */
-function sendTo(github: GitHub): SdkSend {
-  return (name, call, { signal } = {}) => call(github[name], { signal });
-}
-
-/** Reads the host's simulated GitHub through the SDK and what is left through its `gh`. */
-export const readsOf = ({ github, readGitHub }: Host) => ({
-  read: readGitHub,
-  send: sendTo(github.github),
-});
-
-/** Reads GitHub through the SDK only. */
-export const sdkReadsOf = (github: GitHub) => ({
-  read: (args: string[]) => Promise.reject(new Error(`Unexpected gh request ${args.join(' ')}`)),
-  send: sendTo(github),
-});
 
 /** A simulated GitHub of this project, whose clock moves only when a scenario advances it. */
 export async function withSimulatedGitHub(
   now: string,
-  work: (github: GitHubTester) => Promise<void>
+  work: (github: GitHubTester) => Promise<void>,
+  driver: ProtocolDriver = sdkDriver()
 ) {
-  const github = await simulatedGitHub({ driver: sdkDriver(), now: Date.parse(now) });
+  const github = await simulatedGitHub({ driver, now: Date.parse(now) });
   try {
     await work(github);
   } finally {
@@ -49,7 +32,7 @@ export interface Selected {
 }
 
 /** Why an item cannot be read, or fields the simulated GitHub cannot hold. */
-type Change<Item> = { readonly failure: GitHubFailure } | { readonly fields: Partial<Item> };
+export type Change<Item> = { readonly failure: GitHubFailure } | { readonly fields: Partial<Item> };
 
 export const missing: Change<never> = {
   failure: { kind: 'not-found', status: 200, message: 'Could not resolve to an item' },
@@ -65,6 +48,12 @@ function changed<Item, Field extends keyof Item>(
     : { ...read, item: { ...read.item, ...change.fields } };
 }
 
+export interface Search {
+  readonly head?: string;
+  readonly base?: string;
+  readonly fields: readonly string[];
+}
+
 export interface Interception {
   /** Runs before GitHub receives a batched read. */
   beforeSelection?(selected: Selected): Promise<void> | void;
@@ -72,7 +61,9 @@ export interface Interception {
   afterSelection?(selected: Selected): Promise<void> | void;
   /** What GitHub answers differently about one issue of a batched read. */
   issue?(number: number): Change<Issue> | undefined;
+  /** What GitHub answers differently about one pull request of a batched read or a search. */
   pullRequest?(number: number): Change<SelectedPullRequest> | undefined;
+  beforeSearch?(search: Search): void;
   beforeIndex?(query: string): Promise<void> | void;
   /** Changes what GitHub answers as the Project's items. */
   index?(index: ProjectIndex): ProjectIndex;
@@ -94,6 +85,19 @@ export function intercepted(github: GitHub, interception: Interception): GitHub 
         ? { ...result, value: interception.index(result.value) }
         : result;
     },
+    async selectPullRequests(search) {
+      const { head, base, fields } = search;
+      interception.beforeSearch?.({ head, base, fields });
+      const result = await github.selectPullRequests(search);
+      if (!result.ok) return result;
+      const pullRequests = result.value.pullRequests.map((item) => {
+        const { url } = item as Partial<SelectedPullRequest>;
+        const number = Number(url?.split('/').at(-1));
+        const change = interception.pullRequest?.(number);
+        return change && 'fields' in change ? { ...item, ...change.fields } : item;
+      });
+      return { ...result, value: { ...result.value, pullRequests } };
+    },
     async selectIssuesAndPullRequests(selection, options) {
       const selected = {
         issues: selection.issues ?? nothing,
@@ -106,6 +110,7 @@ export function intercepted(github: GitHub, interception: Interception): GitHub 
       return {
         ...result,
         value: {
+          ...result.value,
           issues: result.value.issues.map((read) =>
             changed(read, interception.issue?.(read.number))
           ),

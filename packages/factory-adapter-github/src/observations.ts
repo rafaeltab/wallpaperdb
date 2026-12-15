@@ -18,12 +18,11 @@ import {
   pullRequestContents,
 } from './content-reads.js';
 import { blockerNumbers } from './implementation.js';
+import { chosenOption, onProject } from './project-status.js';
 import { type ProjectSynchronizationOptions, projectSynchronization } from './project-sync.js';
 import type { SdkSend } from './sdk-requests.js';
 import { readStackLanding } from './stacks.js';
 import { headCheckFacts } from './check-rollup.js';
-
-type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 
 type PullAssociationState = Pick<SelectedPullRequest, 'number' | 'state' | 'url'>;
 type AssociatedPull = PullAssociationState & {
@@ -95,26 +94,13 @@ const userFacts = ({ id, login, name, avatarUrl, url }: Pick<User, 'name'> & Act
   url,
 });
 
-type ProjectFieldName = (typeof projectFields)[number];
-
-/** The option a Project item has chosen. A field that offers no options cannot be planned with. */
-function chosenOption(item: Issue['projectItems'][number], field: ProjectFieldName) {
-  const value = item.fieldValues[field];
-  if (!value) return null;
-  if (!('optionId' in value) || value.optionId === null || value.name === null)
-    throw new GitHubAdapterError({ message: `Project field ${field} is not a single selection` });
-  return { optionId: value.optionId, name: value.name };
-}
-
 function projectFacts(
   items: Issue['projectItems']
 ): Pick<
   IssueObservation,
   'onProject' | 'projectDetails' | 'projectStatus' | 'projectPriority' | 'projectSize'
 > {
-  const projectItem = items.find(
-    (item) => item.project.number === 7 && item.project.owner.login === 'rafaeltab'
-  );
+  const projectItem = items.find(onProject);
   if (!projectItem)
     return {
       onProject: false,
@@ -349,7 +335,7 @@ async function publishStackLandings(
  * A stack merge delivers a layer whose own target is another layer. Delivery never
  * reverts, so remember it; an absent record can still appear shortly after the merge.
  */
-function stackLandingReader(gh: GitHubRead, now: () => number) {
+function stackLandingReader(send: SdkSend, now: () => number) {
   const read = new Map<number, { landed: boolean; readAt: number }>();
   return async ({ pr, merge }: MergedLayer, branch: string | undefined, signal: AbortSignal) => {
     if (!branch) return false;
@@ -358,7 +344,7 @@ function stackLandingReader(gh: GitHubRead, now: () => number) {
     if (known && (known.landed || at - known.readAt < negativeLandingRetentionMs))
       return known.landed;
     const landed = await readStackLanding(
-      gh,
+      send,
       { number: pr.number, branch, head: pr.head, mergedAt: merge.mergedAt },
       signal
     );
@@ -370,14 +356,9 @@ function stackLandingReader(gh: GitHubRead, now: () => number) {
 /** Decorate one complete collection from its own facts. It must not read GitHub. */
 type EvaluateFacts = (facts: Facts) => Effect.Effect<Facts, Unavailable>;
 const negativeLandingRetentionMs = 15 * 60_000;
-/** How an observation reads GitHub. Stack landings are still read through `gh`. */
-export interface ObservationReads {
-  readonly read: GitHubRead;
-  readonly send: SdkSend;
-}
 
 export function githubObservations(
-  { read: gh, send }: ObservationReads,
+  send: SdkSend,
   admitted: () => Effect.Effect<readonly number[], Unavailable>,
   evaluate?: EvaluateFacts,
   synchronization: ProjectSynchronizationOptions & {
@@ -398,7 +379,7 @@ export function githubObservations(
           ? 'pull-requests'
           : undefined,
   });
-  const readStackLandingOnce = stackLandingReader(gh, synchronization.now ?? Date.now);
+  const readStackLandingOnce = stackLandingReader(send, synchronization.now ?? Date.now);
   const issueFields = readPullRequests
     ? [...issueContextFields, ...issuePullRequestFields]
     : issueContextFields;

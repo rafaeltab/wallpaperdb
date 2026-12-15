@@ -1608,9 +1608,9 @@ it(
         expect(replay.statusCode).toBe(200);
         expect(replay.json()).toEqual(result);
         const calls = await host.calls();
-        // Planning reads the sync; it asks GitHub about no single issue.
-        expect(calls.filter((call) => call.binary === 'gh' && call.args[0] === 'issue')).toEqual(
-          []
+        // Planning reads the sync; it inspects no single issue.
+        expect(host.github.requests().map(({ operation }) => operation)).not.toContain(
+          'readIssueBlockedBy'
         );
         expect(
           calls.filter(

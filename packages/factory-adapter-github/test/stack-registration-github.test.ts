@@ -1,16 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import {
+  drivenAdapterIntegrationTests,
+  protocol,
+  sendTo,
+} from '@wallpaperdb/factory-test-fixtures';
 import { Deferred, Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
-import { githubIssues, scheduledStackRegistrations } from '../src/index.js';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { scheduledStackRegistrations, stackRegistration } from '../src/index.js';
 
 const group = (number: number, members: readonly number[]) => ({
   number,
   pull_requests: members.map((number) => ({ number })),
 });
 type Registration = ReturnType<typeof scheduledStackRegistrations>;
+type Access = Parameters<typeof stackRegistration>[0];
 type Publication = Parameters<Registration['schedule']>[0];
 
 async function withPublication(
@@ -25,22 +29,20 @@ async function withPublication(
     register: (
       publication?: Publication
     ) => Promise<'registered' | 'standalone' | 'unregistered' | 'scheduled'>;
-    writes: () => Promise<number>;
+    writes: () => number;
     hostedGroups: () => Promise<unknown>;
     publication: Publication;
-    readGitHub: Awaited<ReturnType<typeof protocol>>['readGitHub'];
+    access: Access;
   }) => Promise<void>
 ) {
   const host = await protocol();
-  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = `${host.directory}:${previous.path}`;
-  process.env.FACTORY_FIXTURE = host.configFile;
+  const parentHead = 'c'.repeat(40);
   try {
     await host.save({
       landing: {
         pr: 101,
-        head: host.base,
-        merge: host.base,
+        head: parentHead,
+        merge: 'd'.repeat(40),
         ...(options.nativeParent && { base: 'bottom', mergedAt: '2026-12-03T12:46:08Z' }),
       },
       ...(options.nativeParent && {
@@ -59,7 +61,7 @@ async function withPublication(
                 number: 101,
                 state: 'closed',
                 merged_at: '2026-12-03T12:46:08Z',
-                head: { sha: host.base },
+                head: { sha: parentHead },
               },
             ],
           },
@@ -75,37 +77,34 @@ async function withPublication(
           101: {
             branch: 'parent',
             base: options.nativeParent ? 'bottom' : 'main',
-            head: host.base,
+            head: parentHead,
           },
           102: { branch: 'topic', base: 'parent', head: 'a'.repeat(40) },
         },
       },
     });
-    const adapter = githubIssues({ project: host.repository, base: host.base });
-    const registerStack = adapter.registerStack;
-    if (!registerStack) throw new Error('GitHub stack registration is unavailable');
+    let writes = 0;
+    const access: Access = {
+      send: sendTo(host.github.github),
+      write(args, signal) {
+        writes += 1;
+        return host.readGitHub(args, signal);
+      },
+    };
+    const registerStack = stackRegistration(access);
     const publication = {
       parent: { pr: 101, branch: 'parent' },
       topic: { pr: 102, branch: 'topic', head: 'a'.repeat(40) },
     };
     await verify({
       publication,
-      readGitHub: host.readGitHub,
+      access,
       register: (expected = publication) => Effect.runPromise(registerStack(expected)),
-      writes: async () =>
-        (await host.calls()).filter(
-          ({ binary, args }: { binary: string; args: string[] }) =>
-            binary === 'gh' &&
-            args.includes('POST') &&
-            args.some((arg) => arg.startsWith('repos/rafaeltab/wallpaperdb/stacks'))
-        ).length,
+      writes: () => writes,
       hostedGroups: async () =>
         JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8')).groups,
     });
   } finally {
-    process.env.PATH = previous.path;
-    if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-    else process.env.FACTORY_FIXTURE = previous.fixture;
     await host.cleanup();
   }
 }
@@ -114,20 +113,24 @@ it(
   'drains active registration when the write settles during shutdown',
   drivenAdapterIntegrationTests,
   async () => {
-    await withPublication({}, async ({ publication, readGitHub, hostedGroups }) => {
+    await withPublication({}, async ({ publication, access, hostedGroups }) => {
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
             const entered = yield* Deferred.make<void>();
             const release = yield* Deferred.make<void>();
             const scope = yield* Effect.scope;
-            const registrations = scheduledStackRegistrations(async (args, signal) => {
-              if (args.includes('POST')) {
-                await Effect.runPromise(Deferred.succeed(entered, undefined));
-                await Effect.runPromise(Deferred.await(release), { signal });
-              }
-              return readGitHub(args, signal);
-            }, scope);
+            const registrations = scheduledStackRegistrations(
+              {
+                ...access,
+                write: async (args, signal) => {
+                  await Effect.runPromise(Deferred.succeed(entered, undefined));
+                  await Effect.runPromise(Deferred.await(release), { signal });
+                  return access.write(args, signal);
+                },
+              },
+              scope
+            );
             expect(yield* registrations.schedule(publication)).toBe('scheduled');
             yield* Deferred.await(entered);
             const draining = yield* Effect.forkChild(registrations.drain, {
@@ -166,7 +169,7 @@ it(
       { groups: [group(42, [100, 101, 102, 103])] },
       async ({ register, writes }) => {
         expect(await register()).toBe('registered');
-        expect(await writes()).toBe(0);
+        expect(writes()).toBe(0);
       }
     );
   }
@@ -180,7 +183,7 @@ it(
       { groups: [group(42, [101, 103, 102])] },
       async ({ register, writes }) => {
         expect(await register()).toBe('unregistered');
-        expect(await writes()).toBe(0);
+        expect(writes()).toBe(0);
       }
     );
   }
@@ -195,7 +198,7 @@ it.each([
 ])('does not append when $reason', drivenAdapterIntegrationTests, async ({ groups }) => {
   await withPublication({ groups }, async ({ register, writes }) => {
     expect(await register()).toBe('unregistered');
-    expect(await writes()).toBe(0);
+    expect(writes()).toBe(0);
   });
 });
 
@@ -208,7 +211,7 @@ it(
       async ({ register, publication, writes }) => {
         const expected = { ...publication, topic: { ...publication.topic, branch: 'other-topic' } };
         expect(await register(expected)).toBe('unregistered');
-        expect(await writes()).toBe(0);
+        expect(writes()).toBe(0);
       }
     );
   }
@@ -223,7 +226,7 @@ it(
       async ({ register, hostedGroups, writes }) => {
         expect(await register()).toBe('registered');
         expect(await hostedGroups()).toEqual([group(900, [101, 102])]);
-        expect(await writes()).toBe(1);
+        expect(writes()).toBe(1);
       }
     );
   }
@@ -236,7 +239,7 @@ it(
     await withPublication({}, async ({ register, publication, writes }) => {
       const expected = { ...publication, topic: { ...publication.topic, head: 'b'.repeat(40) } };
       expect(await register(expected)).toBe('unregistered');
-      expect(await writes()).toBe(0);
+      expect(writes()).toBe(0);
     });
   }
 );
@@ -248,7 +251,7 @@ it(
     await withPublication({ failure: 'once' }, async ({ register, hostedGroups, writes }) => {
       expect(await register()).toBe('registered');
       expect(await hostedGroups()).toEqual([group(900, [101, 102])]);
-      expect(await writes()).toBe(2);
+      expect(writes()).toBe(2);
     });
   }
 );
@@ -261,7 +264,7 @@ it.each([false, true])(
       { failure: 'land-parent', nativeParent },
       async ({ register, writes }) => {
         expect(await register()).toBe('standalone');
-        expect(await writes()).toBe(1);
+        expect(writes()).toBe(1);
       }
     );
   }
@@ -275,7 +278,7 @@ it(
       { groups: [group(42, [100, 101])], failure: 'concurrent-append' },
       async ({ register, hostedGroups, writes }) => {
         expect(await register()).toBe('registered');
-        expect(await writes()).toBe(1);
+        expect(writes()).toBe(1);
         expect(await hostedGroups()).toEqual([group(42, [100, 101, 102])]);
       }
     );
@@ -288,7 +291,7 @@ it(
   async () => {
     await withPublication({ failure: 'retarget-topic' }, async ({ register, writes }) => {
       expect(await register()).toBe('unregistered');
-      expect(await writes()).toBe(1);
+      expect(writes()).toBe(1);
     });
   }
 );
@@ -300,7 +303,7 @@ it(
     await withPublication({ failure: 'always' }, async ({ register, hostedGroups, writes }) => {
       await expect(register()).rejects.toMatchObject({ operation: 'register-native-stack' });
       expect(await hostedGroups()).toEqual([]);
-      expect(await writes()).toBe(2);
+      expect(writes()).toBe(2);
     });
   }
 );

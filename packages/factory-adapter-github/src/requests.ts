@@ -1,3 +1,4 @@
+import { answer, type Answered } from './content-reads.js';
 import { cliRequest } from './cli-requests.js';
 import { requestBudget, type RequestClock } from './request-budget.js';
 import type { Dispatch, Refused } from './request-dispatch.js';
@@ -13,9 +14,10 @@ import {
   type SendOptions,
 } from './sdk-requests.js';
 
-export interface MutationGuard {
-  readonly read: readonly string[];
-  accepts(value: unknown): boolean;
+export interface MutationGuard<Name extends SdkOperation, Value> {
+  readonly operation: Name;
+  readonly call: SdkCall<Name, Value>;
+  accepts(answer: Answered<Value>): boolean;
 }
 
 interface Guard<Observed> {
@@ -205,14 +207,18 @@ export function githubRequests(config: {
   const read = async (args: readonly string[], signal?: AbortSignal, priority: Priority = 'work') =>
     request(cli(args), signal, priority);
   return Object.assign(read, {
-    guardedMutation: async (args: readonly string[], signal: AbortSignal, guard: MutationGuard) => {
+    guardedMutation: async <Name extends SdkOperation, Value>(
+      args: readonly string[],
+      signal: AbortSignal,
+      guard: MutationGuard<Name, Value>
+    ) => {
       const mutation = cli(args);
-      const observation = cli(guard.read);
+      const observation = sdkRequest(config.github, guard.operation, guard.call);
       if (!mutation.mutation || observation.mutation)
         throw new GitHubAdapterError({ message: 'Expected a mutation guarded by a read' });
       const outcome = await request(mutation, signal, 'work', false, {
         read: observation,
-        accepts: (observed) => guard.accepts(observed),
+        accepts: (observed) => guard.accepts(answer(observed)),
       });
       return outcome !== skipped;
     },

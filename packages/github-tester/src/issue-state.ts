@@ -74,8 +74,8 @@ export type IssueLinks = (
 
 export interface IssueSurroundings {
   readonly shared: SharedObjects;
-  /** The next number GitHub gives an issue or a pull request, which share their numbers. */
-  takeNumber(): number;
+  /** Issues and pull requests share their numbers. Gives the next one unless one is wanted. */
+  takeNumber(wanted?: number): number;
   readonly links: IssueLinks;
   projectItems(issue: Omit<Issue, 'projectItems'>): Issue['projectItems'];
 }
@@ -163,8 +163,8 @@ export function createIssueState(
   }
 
   return {
-    create({ author = owner, ...changes }) {
-      const number = takeNumber();
+    create({ author = owner, number: wanted, ...changes }) {
+      const number = takeNumber(wanted);
       const issue: StoredIssue = {
         fields: { ...newIssueFields, title: `Issue ${number}` },
         number,

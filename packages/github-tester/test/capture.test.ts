@@ -23,17 +23,20 @@ const storedFiles = [
   'listWorkflowRuns.json',
   'readBranchRef.json',
   'readCheckRequirements.json',
+  'readCommitRelation.json',
   'readIssue.json',
   'readIssueBlockedBy.json',
   'readIssues.json',
   'readIssuesAndPullRequests.json',
   'readProject.json',
+  'readProjectIndex.json',
   'readPullRequest.json',
   'readPullRequestStacks.json',
   'readPullRequests.json',
   'readRateLimit.json',
   'readRepository.json',
   'readWorkflowRunJobs.json',
+  'selectIssuesAndPullRequests.json',
 ];
 
 it(
@@ -100,7 +103,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        2, 1, 1, 1, 1, 1, 1, 3, 3, 4, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        2, 1, 1, 1, 1, 1, 1, 3, 3, 4, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }
@@ -279,7 +282,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 24 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 27 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

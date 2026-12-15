@@ -134,6 +134,7 @@ const cursorPagedLists: ReadonlySet<OperationName> = new Set([
   'listIssues',
   'listPullRequests',
   'listProjectItems',
+  'readProjectIndex',
 ]);
 
 export function createFailureScript(

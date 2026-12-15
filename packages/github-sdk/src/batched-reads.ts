@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type {
+  FieldSelection,
   GitHub,
   GitHubConfig,
   GitHubResult,
@@ -7,9 +8,11 @@ import type {
   IssueAndPullRequestLookups,
   IssueLookup,
   IssueReadOptions,
+  ItemRead,
   PullRequestLookup,
 } from './contract.js';
 import {
+  type Issue,
   issueFragments,
   issueSchema,
   projectFieldDeclarations,
@@ -18,9 +21,17 @@ import {
 import { issueNumber, pullRequestNumber } from './numbers.js';
 import { pullRequestFragments, pullRequestSchema } from './pull-request.js';
 import { fragmentDefinitions } from './related-objects.js';
-import type { Requests } from './requests.js';
+import { type Decoder, type Requests, undecodable } from './requests.js';
+import {
+  type SelectedPullRequest,
+  selectedPullRequestFragments,
+  selectedPullRequestSchema,
+} from './selected-pull-request.js';
 
-type BatchedReads = Pick<GitHub, 'readIssues' | 'readPullRequests' | 'readIssuesAndPullRequests'>;
+type BatchedReads = Pick<
+  GitHub,
+  'readIssues' | 'readPullRequests' | 'readIssuesAndPullRequests' | 'selectIssuesAndPullRequests'
+>;
 
 interface Wanted {
   readonly issues: readonly number[];
@@ -35,7 +46,12 @@ const selection = (alias: string, field: string, fragment: string) => `
       ...${fragment}
     }`;
 
-function batchDocument(name: string, wanted: Wanted, projectFields: readonly string[]): string {
+function batchDocument(
+  name: string,
+  wanted: Wanted,
+  projectFields: readonly string[],
+  definitions: readonly (readonly string[])[]
+): string {
   const issues = wanted.issues.map((_, index) => issueAlias(index));
   const pullRequests = wanted.pullRequests.map((_, index) => pullRequestAlias(index));
   const declarations = [...issues, ...pullRequests].map((alias) => `, $${alias}: Int!`).join('');
@@ -43,10 +59,6 @@ function batchDocument(name: string, wanted: Wanted, projectFields: readonly str
     ...issues.map((alias) => selection(alias, 'issue', 'IssueFields')),
     ...pullRequests.map((alias) => selection(alias, 'pullRequest', 'PullRequestFields')),
   ].join('');
-  const fragments = fragmentDefinitions(
-    issues.length > 0 ? issueFragments(projectFields) : [],
-    pullRequests.length > 0 ? pullRequestFragments : []
-  );
   return `query ${name}($owner: String!, $name: String!${declarations}${projectFieldDeclarations(projectFields)}) {
   repository(owner: $owner, name: $name) {${selections}
   }
@@ -55,7 +67,7 @@ function batchDocument(name: string, wanted: Wanted, projectFields: readonly str
   }
 }
 
-${fragments}`;
+${fragmentDefinitions(...definitions)}`;
 }
 
 function aliased<Item extends z.ZodTypeAny>(
@@ -90,6 +102,40 @@ function lookupsSchema(wanted: Wanted, projectFields: readonly string[]) {
   );
 }
 
+/** Decodes only these fields of an object. A list of names does not tell the compiler which. */
+function fieldsOf<Whole, Field extends keyof Whole & string>(
+  shape: { readonly [Name in keyof Whole]: z.ZodTypeAny },
+  fields: readonly Field[]
+) {
+  const picked = Object.fromEntries(fields.map((field) => [field, shape[field]]));
+  return z.object(picked) as unknown as Decoder<Pick<Whole, Field>>;
+}
+
+function itemRead<Item>(number: number, subject: string, answered: unknown, item: Decoder<Item>) {
+  if (answered === null) {
+    const message = `The repository has no ${subject} ${number}.`;
+    return { number, ok: false, failure: { kind: 'not-found', status: 200, message } } as const;
+  }
+  const decoded = item.safeParse(answered);
+  return decoded.success
+    ? ({ number, ok: true, item: decoded.data } as const)
+    : ({ number, ok: false, failure: undecodable(decoded.error) } as const);
+}
+
+/** Decodes each item by itself, so one that cannot be read leaves the others readable. */
+function itemReads<Item>(
+  numbers: readonly number[],
+  alias: (index: number) => string,
+  subject: string,
+  item: Decoder<Item>
+) {
+  return aliased(numbers, alias, z.record(z.unknown())).transform(({ repository }) =>
+    numbers.map(
+      (number, index): ItemRead<Item> => itemRead(number, subject, repository[alias(index)], item)
+    )
+  );
+}
+
 /** GitHub answers `null` for an item it does not have and names it in a `NOT_FOUND` error. */
 function reportsMissingItem({ type, path }: GraphqlErrorDetail): boolean {
   return (
@@ -107,6 +153,17 @@ function variables(wanted: Wanted): Record<string, number> {
   ]);
 }
 
+function chosen<Field extends string>(
+  selection: FieldSelection<Field> | undefined,
+  subject: string
+): FieldSelection<Field> {
+  const { numbers, fields } = selection ?? { numbers: [], fields: [] };
+  if (numbers.length > 0 && fields.length === 0) {
+    throw new RangeError(`Selecting ${subject} needs at least one field.`);
+  }
+  return { numbers, fields };
+}
+
 function atLeastOne(numbers: readonly number[], message: string): readonly number[] {
   if (numbers.length === 0) throw new RangeError(message);
   return numbers;
@@ -122,7 +179,10 @@ export function batchedReads(requests: Requests, config: GitHubConfig): BatchedR
   ): Promise<GitHubResult<IssueAndPullRequestLookups>> {
     const selected = wanted.issues.length > 0 ? projectFields : [];
     return requests.graphql(
-      batchDocument(name, wanted, selected),
+      batchDocument(name, wanted, selected, [
+        wanted.issues.length > 0 ? issueFragments(selected) : [],
+        wanted.pullRequests.length > 0 ? pullRequestFragments : [],
+      ]),
       { ...repository, ...variables(wanted), ...projectFieldVariables(selected) },
       lookupsSchema(wanted, selected),
       options,
@@ -155,6 +215,54 @@ export function batchedReads(requests: Requests, config: GitHubConfig): BatchedR
         pullRequests: pullRequests.map(pullRequestNumber),
       };
       return read('ReadIssuesAndPullRequests', wanted, options);
+    },
+
+    async selectIssuesAndPullRequests<
+      IssueField extends keyof Issue = never,
+      PullRequestField extends keyof SelectedPullRequest = never,
+    >(
+      selection: {
+        readonly issues?: FieldSelection<IssueField>;
+        readonly pullRequests?: FieldSelection<PullRequestField>;
+      },
+      { projectFields = [], ...options }: IssueReadOptions = {}
+    ) {
+      const issues = chosen(selection.issues, 'issues');
+      const pullRequests = chosen(selection.pullRequests, 'pull requests');
+      atLeastOne(
+        [...issues.numbers, ...pullRequests.numbers],
+        'Reading issues and pull requests needs at least one number.'
+      );
+      const wanted = {
+        issues: issues.numbers.map(issueNumber),
+        pullRequests: pullRequests.numbers.map(pullRequestNumber),
+      };
+      const readsProjects =
+        wanted.issues.length > 0 && issues.fields.some((field) => field === 'projectItems');
+      const named = readsProjects ? projectFields : [];
+      const issue = fieldsOf<Issue, IssueField>(issueSchema(named).shape, issues.fields);
+      const pullRequest = fieldsOf<SelectedPullRequest, PullRequestField>(
+        selectedPullRequestSchema.shape,
+        pullRequests.fields
+      );
+      const schema = z.intersection(
+        itemReads(wanted.issues, issueAlias, 'issue', issue).transform((found) => ({
+          issues: found,
+        })),
+        itemReads(wanted.pullRequests, pullRequestAlias, 'pull request', pullRequest).transform(
+          (found) => ({ pullRequests: found })
+        )
+      );
+      return requests.graphql(
+        batchDocument('SelectIssuesAndPullRequests', wanted, named, [
+          wanted.issues.length > 0 ? issueFragments(named, issues.fields) : [],
+          wanted.pullRequests.length > 0 ? selectedPullRequestFragments(pullRequests.fields) : [],
+        ]),
+        { ...repository, ...variables(wanted), ...projectFieldVariables(named) },
+        schema,
+        options,
+        reportsMissingItem
+      );
     },
   };
 }

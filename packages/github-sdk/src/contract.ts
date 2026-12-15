@@ -1,12 +1,15 @@
 import type { BranchRef } from './branch-ref.js';
+import type { CommitRelation } from './commit-relation.js';
 import type { CommitComparison } from './comparison.js';
 import type { Issue } from './issue.js';
 import type { ListedProjectItem, Project } from './project.js';
+import type { IndexedProjectItem } from './project-index.js';
 import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
 import type { RestPullRequest } from './rest-pull-request.js';
 import type { Repository } from './repository.js';
+import type { SelectedPullRequest } from './selected-pull-request.js';
 import type { Stack, StackDetails } from './stack.js';
 import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
 
@@ -28,6 +31,11 @@ export interface CallOptions {
   readonly signal?: AbortSignal;
   /** Applies to each request of a call that makes several. */
   readonly timeoutMs?: number;
+  /**
+   * Called with the facts of each answer GitHub gives, also one that refuses the request, so the
+   * cost of a call that makes several requests is known request by request.
+   */
+  readonly onAnswer?: (facts: ResponseFacts) => void;
 }
 
 export interface IssueReadOptions extends CallOptions {
@@ -93,6 +101,24 @@ export interface IssueAndPullRequestLookups {
   readonly pullRequests: readonly PullRequestLookup[];
 }
 
+export interface FieldSelection<Field extends string> {
+  readonly numbers: readonly number[];
+  readonly fields: readonly Field[];
+}
+
+/** One item of a read that reports each item by itself. */
+export type ItemRead<Item> =
+  | { readonly number: number; readonly ok: true; readonly item: Item }
+  | { readonly number: number; readonly ok: false; readonly failure: GitHubFailure };
+
+export interface SelectedIssuesAndPullRequests<
+  IssueField extends keyof Issue,
+  PullRequestField extends keyof SelectedPullRequest,
+> {
+  readonly issues: readonly ItemRead<Pick<Issue, IssueField>>[];
+  readonly pullRequests: readonly ItemRead<Pick<SelectedPullRequest, PullRequestField>>[];
+}
+
 export interface WorkflowRunListOptions extends PagedOptions {
   /** The most workflow runs to read, newest first. Defaults to all of them. */
   readonly limit?: number;
@@ -126,6 +152,21 @@ export interface ProjectItemListOptions extends PagedOptions {
 export interface ProjectItemList {
   readonly projectId: string;
   readonly items: readonly ListedProjectItem[];
+  readonly totalCount: number;
+}
+
+export interface ProjectIndexOptions extends PagedOptions {
+  readonly query?: string;
+  /** The content to read of an item. Defaults to issues and pull requests. */
+  readonly contents?: readonly ('Issue' | 'PullRequest')[];
+  readonly limit?: number;
+}
+
+export interface ProjectIndex {
+  readonly projectId: string;
+  /** Read with the first page of items. `null` when the repository has no commits. */
+  readonly defaultBranch: { readonly name: string; readonly oid: string } | null;
+  readonly items: readonly IndexedProjectItem[];
   readonly totalCount: number;
 }
 
@@ -253,6 +294,20 @@ export interface GitHub {
     options?: IssueReadOptions
   ): Promise<GitHubResult<IssueAndPullRequestLookups>>;
   /**
+   * Reads only the named fields, with the token access those fields need, in one request. An item
+   * that is missing or cannot be read fails by itself.
+   */
+  selectIssuesAndPullRequests<
+    IssueField extends keyof Issue = never,
+    PullRequestField extends keyof SelectedPullRequest = never,
+  >(
+    selection: {
+      readonly issues?: FieldSelection<IssueField>;
+      readonly pullRequests?: FieldSelection<PullRequestField>;
+    },
+    options?: IssueReadOptions
+  ): Promise<GitHubResult<SelectedIssuesAndPullRequests<IssueField, PullRequestField>>>;
+  /**
    * Compares the head with the base, each a branch name or a commit SHA, in one request. Fails as
    * an incomplete read when GitHub leaves out commits or may leave out changed files.
    */
@@ -261,6 +316,12 @@ export interface GitHub {
     head: string,
     options?: CallOptions
   ): Promise<GitHubResult<CommitComparison>>;
+  /** Compares two commits or branches of any distance, without their commits and changed files. */
+  readCommitRelation(
+    base: string,
+    head: string,
+    options?: CallOptions
+  ): Promise<GitHubResult<CommitRelation>>;
   /** A repository without the branch is a `not-found` failure. */
   readBranchRef(name: string, options?: CallOptions): Promise<GitHubResult<BranchRef>>;
   readCheckRequirements(
@@ -292,4 +353,9 @@ export interface GitHub {
   ): Promise<GitHubResult<StackDetails>>;
   readProject(options?: CallOptions): Promise<GitHubResult<Project>>;
   listProjectItems(options?: ProjectItemListOptions): Promise<GitHubResult<ProjectItemList>>;
+  /**
+   * Reads which issues and pull requests the Project holds and when they last changed, with the
+   * repository's default branch. Takes one request for each page of items.
+   */
+  readProjectIndex(options?: ProjectIndexOptions): Promise<GitHubResult<ProjectIndex>>;
 }

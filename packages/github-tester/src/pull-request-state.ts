@@ -38,8 +38,8 @@ export interface PullRequestSurroundings {
   readonly branches: BranchState;
   readonly issues: IssueState;
   rollupOf(oid: string): StatusCheckRollup | null;
-  /** The next number GitHub gives an issue or a pull request, which share their numbers. */
-  takeNumber(): number;
+  /** Issues and pull requests share their numbers. Gives the next one unless one is wanted. */
+  takeNumber(wanted?: number): number;
 }
 
 type Related =
@@ -397,8 +397,14 @@ export function createPullRequestState(
   }
 
   return {
-    create({ author = owner, headRefName, baseRefName = branches.defaultBranch(), ...changes }) {
-      const number = takeNumber();
+    create({
+      author = owner,
+      headRefName,
+      baseRefName = branches.defaultBranch(),
+      number: wanted,
+      ...changes
+    }) {
+      const number = takeNumber(wanted);
       const pullRequest: StoredPullRequest = {
         fields: { ...newPullRequestFields, title: `Pull request ${number}` },
         number,

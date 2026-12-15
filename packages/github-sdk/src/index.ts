@@ -1,11 +1,13 @@
 export type { BranchRef, CommitDetails, GitActor, GitSignature } from './branch-ref.js';
 export { createGitHub } from './client.js';
+export type { CommitRelation } from './commit-relation.js';
 export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
 export type {
   Access,
   CallOptions,
   CheckReference,
   CheckRequirement,
+  FieldSelection,
   GitHub,
   GitHubConfig,
   GitHubFailure,
@@ -18,8 +20,11 @@ export type {
   IssueListOptions,
   IssueLookup,
   IssueReadOptions,
+  ItemRead,
   PagedOptions,
   ProjectAccess,
+  ProjectIndex,
+  ProjectIndexOptions,
   ProjectItemList,
   ProjectItemListOptions,
   ProjectReference,
@@ -28,6 +33,7 @@ export type {
   PullRequestLookup,
   QuotaFacts,
   ResponseFacts,
+  SelectedIssuesAndPullRequests,
   TokenScopes,
   ValidationErrorDetail,
   WorkflowJobList,
@@ -51,6 +57,7 @@ export type {
   RequestedReviewer,
   ReviewRequest,
 } from './pull-request.js';
+export type { IndexedProjectItem } from './project-index.js';
 export type { RateLimit, ResourceQuota } from './rate-limit.js';
 export type {
   Actor,
@@ -64,6 +71,7 @@ export type {
 export type { Repository } from './repository.js';
 export type { RestLabel, RestUser } from './rest-objects.js';
 export type { RestPullRequest } from './rest-pull-request.js';
+export type { SelectedPullRequest } from './selected-pull-request.js';
 export type {
   Stack,
   StackDetails,

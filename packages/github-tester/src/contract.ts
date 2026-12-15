@@ -35,13 +35,16 @@ export type OperationName =
   | 'readPullRequests'
   | 'listPullRequests'
   | 'readIssuesAndPullRequests'
+  | 'selectIssuesAndPullRequests'
   | 'compareCommits'
+  | 'readCommitRelation'
   | 'readBranchRef'
   | 'readCheckRequirements'
   | 'listWorkflowRuns'
   | 'readWorkflowRunJobs'
   | 'readProject'
   | 'listProjectItems'
+  | 'readProjectIndex'
   | 'changePullRequestBase'
   | 'readPullRequestStacks'
   | 'createStack'
@@ -295,6 +298,8 @@ export type IssueChanges = Partial<Omit<Issue, DerivedIssueField | RelatedIssueF
 };
 
 export interface NewIssue extends IssueChanges {
+  /** Defaults to the next number GitHub gives. */
+  readonly number?: number;
   /** Login of the author. Defaults to the repository owner. */
   readonly author?: string;
 }
@@ -359,6 +364,8 @@ export type PullRequestChanges = Partial<
 };
 
 export interface NewPullRequest extends PullRequestChanges {
+  /** Defaults to the next number GitHub gives. */
+  readonly number?: number;
   /**
    * Name of the branch the pull request is opened from. A branch the repository does not have yet
    * is created. The base defaults to the default branch.
@@ -503,6 +510,8 @@ export interface GitHubDsl {
   setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
   requireCheck(branch: string, name: string): void;
   createWorkflowRun(run: NewWorkflowRun): number;
+  /** Moves the named step of a job on. Its times follow the statuses it passes through. */
+  updateWorkflowStep(run: number, job: string, step: NewWorkflowStep): void;
   updateProject(changes: ProjectChanges): void;
   addProjectItem(number: number): string;
   setProjectFieldValue(number: number, field: string, option: string | null): void;

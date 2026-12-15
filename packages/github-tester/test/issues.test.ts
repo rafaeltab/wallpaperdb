@@ -396,3 +396,38 @@ it.each([
     expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: [] });
   }
 );
+
+it(
+  'gives an issue and a pull request the numbers a scenario names and counts on from the highest',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const numbers = [
+        tester.createIssue({ number: 577 }),
+        tester.createPullRequest({ number: 12, headRefName: 'numbered' }),
+        tester.createIssue(),
+      ];
+      const read = await tester.github.readIssues([577, 578]);
+      const rejections = [12, 0, 1.5].map((number) => {
+        try {
+          return tester.createIssue({ number });
+        } catch (error) {
+          return String(error);
+        }
+      });
+      return {
+        numbers,
+        titles: read.ok && read.value.map(({ issue }) => issue?.title),
+        rejections,
+      };
+    });
+
+    expect(observed).toEqual({
+      numbers: [577, 12, 578],
+      titles: ['Issue 577', 'Issue 578'],
+      rejections: [12, 0, 1.5].map(
+        (number) => `RangeError: GitHub cannot give an issue or pull request the number ${number}.`
+      ),
+    });
+  }
+);

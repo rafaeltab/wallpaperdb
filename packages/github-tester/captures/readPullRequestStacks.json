@@ -22,22 +22,22 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4443",
-          "x-ratelimit-reset": "1797064064",
+          "x-ratelimit-remaining": "4947",
+          "x-ratelimit-reset": "1797309740",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "557"
+          "x-ratelimit-used": "53"
         },
         "body": [
           {
-            "id": 5065529,
-            "number": 24,
-            "node_id": "PRS_kwDOWPN16c4ATUs5",
-            "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/stacks/24",
+            "id": 5184521,
+            "number": 26,
+            "node_id": "PRS_kwDOWPN16c4ATxwJ",
+            "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/stacks/26",
             "base": {
               "ref": "main"
             },
             "open": true,
-            "created_at": "2026-12-12T08:01:29Z",
+            "created_at": "2026-12-15T04:11:56Z",
             "pull_requests": [
               {
                 "number": 11,

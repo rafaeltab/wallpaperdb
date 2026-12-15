@@ -1,4 +1,4 @@
-import type { CommitComparison, GitHubFailure } from '@wallpaperdb/github-sdk';
+import type { CommitComparison, CommitRelation, GitHubFailure } from '@wallpaperdb/github-sdk';
 
 /** GitHub lists at most this many commits of a comparison in one answer. */
 const comparedCommitsLimit = 250;
@@ -13,11 +13,23 @@ export function named(name: string, subject: string): string {
   throw new RangeError(`${subject} is not empty.`);
 }
 
-/** The comparison as GitHub serves it in one answer. */
-export function servedComparison(comparison: CommitComparison): CommitComparison {
+export function commitRelation({
+  ahead_by,
+  behind_by,
+  merge_base_commit: { sha },
+  status,
+}: CommitComparison): CommitRelation {
+  return { ahead_by, behind_by, merge_base_commit: { sha }, status };
+}
+
+/** The comparison as GitHub serves it in one answer, with at most `commits` of its commits. */
+export function servedComparison(
+  comparison: CommitComparison,
+  commits = comparedCommitsLimit
+): CommitComparison {
   return {
     ...comparison,
-    commits: comparison.commits.slice(0, comparedCommitsLimit),
+    commits: comparison.commits.slice(0, commits),
     files: comparison.files.slice(0, comparedFilesLimit),
   };
 }

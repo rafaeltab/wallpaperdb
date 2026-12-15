@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -20,6 +21,15 @@ import {
   stateDirectory,
 } from '../src/index.js';
 import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
+
+function thrownBy(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Expected the operation to throw');
+}
 
 const commit = 'a'.repeat(40);
 const job = {
@@ -98,7 +108,14 @@ it(
         cancelled: false,
         claimed: [],
       });
-      await expect(requiredRecord(ns, 'missing.json')).rejects.toMatchObject({ code: 'ENOENT' });
+      const missing = await requiredRecord(ns, 'missing.json').catch((error: unknown) => error);
+      expect(missing).toBeInstanceOf(Error);
+      expect(missing).toMatchObject({
+        _tag: 'MissingDurableRecordError',
+        name: 'MissingDurableRecordError',
+        message: 'Missing durable record',
+        code: 'ENOENT',
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -187,7 +204,13 @@ it('rejects unsupported legacy format.json', drivenAdapterIntegrationTests, asyn
   const root = await mkdtemp(join(tmpdir(), 'factory-platform-bad-format-'));
   try {
     await writeFile(join(root, 'format.json'), '{"format":99}');
-    expect(() => initializeState(root)).toThrow('Unsupported legacy format');
+    const failure = thrownBy(() => initializeState(root));
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({
+      _tag: 'DurableStateError',
+      name: 'DurableStateError',
+      message: 'Unsupported legacy format',
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -362,6 +385,52 @@ it(
       const aborted = new AbortController();
       aborted.abort(new Error('already-aborted'));
       await expect(acquireCycle(dir, aborted.signal)).rejects.toThrow('already-aborted');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+);
+
+it(
+  'rejects the lost promise with a tagged execution-cycle lock error when flock exits while owned',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'factory-platform-lock-lost-'));
+    try {
+      const owned = await acquireCycle(dir, new AbortController().signal);
+      expect(owned).toBeDefined();
+      const lockFile = join(dir, '.execution-cycle.lock');
+      const killed = spawnSync('pkill', ['-f', `flock --exclusive --nonblock ${lockFile}`]);
+      expect(killed.status).toBe(0);
+      const lost = await owned?.lost.catch((error: unknown) => error);
+      expect(lost).toBeInstanceOf(Error);
+      expect(lost).toMatchObject({
+        _tag: 'ExecutionCycleLockError',
+        name: 'ExecutionCycleLockError',
+        message: 'Execution cycle ownership was lost',
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+);
+
+it(
+  'rejects with a tagged execution-cycle lock error when flock cannot open the lock file',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'factory-platform-lock-failure-'));
+    try {
+      await symlink(join(dir, 'missing', 'lock'), join(dir, '.execution-cycle.lock'));
+      const failure = await acquireCycle(dir, new AbortController().signal).catch(
+        (error: unknown) => error
+      );
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toMatchObject({
+        _tag: 'ExecutionCycleLockError',
+        name: 'ExecutionCycleLockError',
+        message: expect.stringMatching(/^Execution cycle lock failed: /),
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

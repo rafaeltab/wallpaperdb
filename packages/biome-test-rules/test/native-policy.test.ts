@@ -1491,9 +1491,15 @@ test.each([
 		false,
 	],
 	[
-		"new Error in Factory platform package",
+		"new Error in Factory platform shared adapter package",
 		newExpr(identifier("Error")),
 		"packages/factory-platform/src/durable.ts",
+		true,
+	],
+	[
+		"new Error in Factory platform package tests",
+		newExpr(identifier("Error")),
+		"packages/factory-platform/test/durable.test.ts",
 		false,
 	],
 	[

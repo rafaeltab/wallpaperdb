@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ExecutionCycleLockError } from './errors.js';
 
 /** Advisory ownership survives a caller crash only as long as its stdin remains open.
  * The kernel releases flock when the child exits, including parent process death. */
@@ -23,7 +24,8 @@ export async function acquireCycle(directory: string, signal: AbortSignal) {
   let announced = false;
   const lost = new Promise<never>((_resolve, reject) =>
     child.once('close', () => {
-      if (announced && !released) reject(new Error('Execution cycle ownership was lost'));
+      if (announced && !released)
+        reject(new ExecutionCycleLockError({ message: 'Execution cycle ownership was lost' }));
     })
   );
   void lost.catch(() => undefined);
@@ -64,8 +66,13 @@ export async function acquireCycle(directory: string, signal: AbortSignal) {
         signal.removeEventListener('abort', abort);
         if (code === 1 && !announced) resolve(undefined);
         else if (!announced && code === 0)
-          reject(new Error('Execution cycle ownership was not established'));
-        else if (code !== 0) reject(new Error(`Execution cycle lock failed: ${error}`));
+          reject(
+            new ExecutionCycleLockError({
+              message: 'Execution cycle ownership was not established',
+            })
+          );
+        else if (code !== 0)
+          reject(new ExecutionCycleLockError({ message: `Execution cycle lock failed: ${error}` }));
       });
     }
   );

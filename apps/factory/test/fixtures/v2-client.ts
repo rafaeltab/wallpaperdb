@@ -77,17 +77,27 @@ export function factoryClient(origin: string) {
     /** Start and settle, retrying while an automatic planning cycle occupies the scheduler. */
     startWhenFree: async (issue: number, context = '') => {
       const deadline = Date.now() + 15000;
-      for (;;) {
-        const settled = await finish(
-          await submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`)
-        );
-        const occupied = (settled.reasons ?? []).some(({ code }) => code === 'occupied');
-        if (!occupied || Date.now() >= deadline) {
-          expect(occupied, 'Start remained occupied').toBe(false);
-          return settled;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      const outcome = await vi.waitFor(
+        async () => {
+          let settled: FactoryV2CommandReceipt;
+          try {
+            settled = await finish(
+              await submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`)
+            );
+          } catch (failure) {
+            return { failure };
+          }
+          const occupied = (settled.reasons ?? []).some(({ code }) => code === 'occupied');
+          if (occupied && Date.now() < deadline) throw new Error('Start occupied; retrying');
+          return { settled, occupied };
+        },
+        // Exceeds the deadline plus one full attempt (readyAction 8 s, finish 10 s), so the
+        // attempt in flight at the deadline settles and decides the outcome.
+        { timeout: 40000, interval: 100 }
+      );
+      if ('failure' in outcome) throw outcome.failure;
+      expect(outcome.occupied, 'Start remained occupied').toBe(false);
+      return outcome.settled;
     },
   };
 }

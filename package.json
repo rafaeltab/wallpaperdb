@@ -10,6 +10,8 @@
         "postinstall": "test -f scripts/setup-worktree.ts && node scripts/setup-worktree.ts || true",
         "test": "vitest",
         "architecture:workspaces": "node scripts/check-architecture-workspaces.ts",
+        "lint:file-size": "node scripts/check-file-size.ts",
+        "file-size:shrink-baseline": "node scripts/check-file-size.ts --shrink-baseline",
         "test:coverage": "vitest run --coverage",
         "test:ui": "vitest --ui",
         "coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage --workspaces",

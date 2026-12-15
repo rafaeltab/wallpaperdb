@@ -387,7 +387,13 @@
             ],
             "outputs": []
         },
+        "//#lint:file-size": {
+            "cache": false
+        },
         "//#lint": {
+            "dependsOn": [
+                "//#lint:file-size"
+            ],
             "inputs": [
                 "test/**",
                 "vitest*.config*",

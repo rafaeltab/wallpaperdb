@@ -6,7 +6,7 @@ Require [GitHub CLI 2.13 or newer](https://github.com/cli/cli/releases/tag/v2.13
 
 For multiple tickets, require native stack access and [github/gh-stack v0.2.1](https://github.com/github/gh-stack/releases/tag/v0.2.1). Check its installation requirements and local help; if missing, use [pinned installation](https://cli.github.com/manual/gh_extension_install). A single ticket uses an ordinary PR and skips stack commands.
 
-Use the [T3 launch contract](https://github.com/pingdotgg/t3code/blob/main/docs/orchestration-v2/orchestrator-mcp-server.md#t3_thread_launch) and live schemas. Launch with a new ticket branch, `workspaceStrategy.type:"worktree"`, the verified parent SHA as `baseRef`, and `startFromOrigin:false`. Inherit project, model, and modes. Verify the resulting binding before implementation.
+Use the [T3 launch contract](https://github.com/pingdotgg/t3code/blob/main/docs/orchestration-v2/orchestrator-mcp-server.md#t3_thread_launch) and live schemas. Launch with a new ticket branch, `workspaceStrategy.type:"worktree"`, the verified parent SHA as `baseRef`, `startFromOrigin:false`, and `notifyOnCompletion:true`. Inherit project, model, and modes. Verify the resulting binding before implementation.
 
 Ensure [`make install`](../../../../../Makefile) succeeds and generates worktree configuration before $do-work, through verified T3 preparation or as the ticket thread's first action.
 

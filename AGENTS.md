@@ -17,7 +17,7 @@ Run repository tasks through [Make](Makefile).
 
 ## Waiting
 
-Keep each tool call to a few minutes at most. Hand GitHub check waits to T3's PR watch and end the turn. Run long local commands in the background and let the harness wake you when they exit. Write no sleep or poll loops.
+Keep each tool call to a few minutes at most. Hand GitHub check waits to T3's PR watch and end the turn. Run long local commands in the background and let the harness wake you when they exit. Wait only through harness tools and wakes, never sleep or poll loops.
 
 ## Agent skills
 

@@ -15,6 +15,10 @@ If coverage or CRAP score fails due to a bug in measurement, you're allowed to s
 
 Run repository tasks through [Make](Makefile).
 
+## Waiting
+
+Keep each tool call to a few minutes at most. Hand GitHub check waits to T3's PR watch and end the turn. Run long local commands in the background and let the harness wake you when they exit. Write no sleep or poll loops.
+
 ## Agent skills
 
 For skill installation, updates, or moves, follow the [skill layout](.agents/skills/README.md) and update the [Claude Code links](docs/agents/claude-code.md).

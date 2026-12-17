@@ -240,10 +240,12 @@ async function samples16(content: Content) {
  * background colors, in the Source encoding. */
 async function buildRaw16(content: Content, sourceMeta: Metadata): Promise<Content> {
   const raw = await samples16(content);
+  // biome-ignore lint/plugin/noTypeAssertion: sharp types raw info channels as number; grey16/rgb16 raw output always has 1-4 bands
   let channels = raw.info.channels as 1 | 2 | 3 | 4;
   let pixels = raw.pixels;
   const colorChannels = content.grey ? 1 : 3;
   if (compositeColor && channels > colorChannels) {
+    // biome-ignore lint/plugin/noTypeAssertion: more bands than color channels means grey+alpha (2) or RGB+alpha (4)
     pixels = composite16(pixels, channels as 2 | 4, color16(compositeColor, content.grey));
     channels = colorChannels;
   }

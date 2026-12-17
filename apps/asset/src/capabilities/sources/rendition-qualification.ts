@@ -52,7 +52,7 @@ const outputDepths: Readonly<Record<Format, readonly OutputBits[]>> = {
   avif: [8],
   gif: [8],
 };
-const renditionFormats = Object.keys(outputDepths) as Format[];
+const renditionFormats = ['jpg', 'png', 'webp', 'avif', 'gif'] as const satisfies readonly Format[];
 const renditionGamuts: readonly RenditionGamut[] = ['srgb', 'p3', 'rec2020'];
 
 interface ConversionSource {

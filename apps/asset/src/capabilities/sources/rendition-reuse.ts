@@ -15,6 +15,8 @@ export const materializationProfiles: ReadonlySet<string> = new Set([sdrHq1Profi
 
 export type ReuseGeometry = 'same-size' | 'downscale';
 type ReusableFormat = 'jpg' | 'png' | 'webp';
+const reusableFormat = (format: string): ReusableFormat | undefined =>
+  format === 'jpg' || format === 'png' || format === 'webp' ? format : undefined;
 
 /** Worst fidelity measured by scripts/measure-reuse.ts across its fixtures for one stored-input
  * processing combination, against direct Source processing of the same request. */
@@ -407,11 +409,13 @@ export function storedInputPlan(
 ): ProcessingPlan | undefined {
   if (!reusableInput(stored, plan, sourceSup)) return undefined;
   const { facts } = stored;
+  const input = reusableFormat(facts.format);
+  if (!input) return undefined;
   const geometry: ReuseGeometry =
     facts.width === plan.width && facts.height === plan.height ? 'same-size' : 'downscale';
   const combination = {
     profileRevision: stored.profileRevision,
-    input: facts.format as ReusableFormat,
+    input,
     output: plan.format,
     geometry,
   };

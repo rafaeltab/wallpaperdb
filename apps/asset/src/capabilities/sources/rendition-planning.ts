@@ -8,22 +8,22 @@ import type {
   RenditionAlpha,
   RenditionFraming,
   RenditionGamut,
+  RenditionLimits,
   RenditionMotion,
   RenditionQualification,
   RenditionRange,
   RenditionRead,
   RenditionRequest,
   ResolvedRenditionGeometry,
+  ReuseQualityGate,
   SourceDepth,
   SourceFacts,
   SourceInspection,
   SourceState,
   SupplementaryFacts,
 } from './contract.js';
-import type { RenditionLimits, ReuseQualityGate } from './policy.js';
 import { processingFactsMatch } from './processing-facts.js';
 import type { ProcessingPlan } from './processing-plan.js';
-import { materializationProfiles, reusablePlan, storedInputPlan } from './rendition-reuse.js';
 import {
   alphaFormats,
   alphaPreserved,
@@ -32,6 +32,7 @@ import {
   effectiveAlpha,
   effectivePreserveRefDepth,
   exactFormatAllowsDepth,
+  type Format,
   formatByMimeType,
   formatSupportsAlpha,
   intakeRange,
@@ -42,9 +43,9 @@ import {
   resolveRenditionGeometry,
   sameDepth,
   withinLimits,
-  type Format,
 } from './proportional-geometry.js';
 import { animationWithinLimits, motionOf, requestedMotion } from './rendition-motion.js';
+import { materializationProfiles, reusablePlan, storedInputPlan } from './rendition-reuse.js';
 
 export type { ProcessingPlan } from './processing-plan.js';
 

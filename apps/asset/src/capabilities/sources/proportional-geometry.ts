@@ -1,13 +1,13 @@
 import type {
   RenditionAlpha,
   RenditionFormat,
+  RenditionLimits,
   RenditionRequest,
   ResolvedRenditionGeometry,
   SourceDepth,
   SourceFacts,
   SupplementaryFacts,
 } from './contract.js';
-import type { RenditionLimits } from './policy.js';
 
 export type Format = RenditionFormat;
 

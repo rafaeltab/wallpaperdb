@@ -1,5 +1,9 @@
-import type { RenditionMotion, RenditionRequest, SourceFacts } from './contract.js';
-import type { RenditionLimits } from './policy.js';
+import type {
+  RenditionLimits,
+  RenditionMotion,
+  RenditionRequest,
+  SourceFacts,
+} from './contract.js';
 import { animated, type Format } from './proportional-geometry.js';
 
 export type Animation = NonNullable<SourceFacts['animation']>;

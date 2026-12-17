@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   centeredPadding,
   composite16,
+  inspectSharpFacts,
   convertSrgbPadding,
   createWebpAnimationWriter,
   pad16BitCanvas,
@@ -18,7 +19,6 @@ import {
   stripPngMetadataTransform,
   wrapTiff16,
 } from '../native/index.js';
-import { inspectSharpFacts } from '../native/sharp-facts.js';
 import { workerExitFor, workerExits } from './worker-exits.js';
 
 class RenditionWorkerError extends Error {

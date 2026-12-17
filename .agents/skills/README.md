@@ -4,8 +4,6 @@ Skills live in category folders, following [Matt Pocock's organization](https://
 
 - [Engineering](engineering/): code, design, reviews, and implementation planning.
 - [Productivity](productivity/): interviews, writing, and other workflows.
-- [Misc](misc/): specialized tools from Matt Pocock's collection.
-- [In progress](in-progress/): experimental skills from that collection.
 - [WallpaperDB](wallpaperdb/): workflows maintained for this repository.
 
 These are the actual skill directories. Codex discovers their nested `SKILL.md` files, and Antigravity discovers each category folder through [`../skills.json`](../skills.json) (update that manifest when adding or removing a category folder). Keep names unique across categories and update relative links when moving a skill. Matt Pocock skills use the category in their upstream `skillPath` in [`skills-lock.json`](../../skills-lock.json); repository-specific workflows belong in `wallpaperdb/`.

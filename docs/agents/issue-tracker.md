@@ -4,7 +4,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## Conventions
 
-Use the [GitHub CLI manual](https://cli.github.com/manual/gh_issue) for issue operations and $github-markdown-bodies for published Markdown. Infer the repository from the checkout's Git remote.
+Use the [GitHub CLI manual](https://cli.github.com/manual/gh_issue) for issue operations. Infer the repository from the checkout's Git remote.
 
 When reopening an issue, explain the recurrence in a comment and verify `OPEN` with `gh issue view --json state,url` before relying on it as active tracking. Report a failed mutation or verification.
 

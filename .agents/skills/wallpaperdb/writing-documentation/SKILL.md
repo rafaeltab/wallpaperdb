@@ -21,6 +21,7 @@ Don't describe how the code works. The code is the source. Document only what a 
 3. Say what to do. Leave out edge cases the reader would handle anyway.
 4. Use the terms the code and glossary use.
 5. Link to the source instead of copying it.
+6. Know how readers reach this document and what they have already read on the way. Don't repeat or re-link it. For example, every agent reads `AGENTS.md`, so don't restate or link what it already covers.
 
 ## Edit
 

@@ -12,7 +12,6 @@ import {
   InspectionStore,
   type InspectionStorePort,
   type InspectionWork,
-  type SourceInspection,
 } from '../../capabilities/inspection/index.js';
 import {
   assetSourceState,
@@ -20,6 +19,7 @@ import {
   ownedAssets,
   sourceInspections,
 } from '../../db/schema.js';
+import { sourceInspectionOfRow } from '../inspection-rows/index.js';
 
 interface Options {
   readonly databaseUrl: string;
@@ -29,7 +29,6 @@ interface Options {
 }
 type Database = ReturnType<typeof drizzle>;
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
-type Row = typeof sourceInspections.$inferSelect;
 
 /** Locks the Asset serialization boundary shared with Source membership changes. */
 async function lockActiveSource(tx: Transaction, assetId: string, sourceId: string) {
@@ -81,18 +80,6 @@ async function advanceDeliveryRevision(
     .update(assetSourceState)
     .set({ state })
     .where(eq(assetSourceState.assetId, record.assetId));
-}
-export function sourceInspectionOfRow(row: Row | undefined): SourceInspection {
-  if (!row) return { status: 'pending', facts: null };
-  switch (row.status) {
-    case 'inspected':
-    case 'uninspectable':
-      return { status: row.status, facts: row.facts };
-    case 'quarantined':
-      return { status: 'failed', facts: row.facts };
-    default:
-      return { status: 'pending', retryAt: row.availableAt.getTime(), facts: row.facts };
-  }
 }
 
 export function inspectionPostgresLayer(options: Options) {

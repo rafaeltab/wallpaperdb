@@ -9,7 +9,13 @@
     "adapters/authors",
     "adapters/nats",
     "adapters/telemetry",
-    "adapters/native"
+    "adapters/native",
+    "adapters/inspection-rows"
   ],
-  "sharedAdapterModules": ["adapters/nats", "adapters/telemetry", "adapters/native"]
+  "sharedAdapterModules": [
+    "adapters/nats",
+    "adapters/telemetry",
+    "adapters/native",
+    "adapters/inspection-rows"
+  ]
 }

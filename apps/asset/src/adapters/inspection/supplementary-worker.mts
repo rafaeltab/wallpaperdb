@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { encodingSignals } from '../native/index.js';
-import { inspectSharpFacts } from '../native/sharp-facts.js';
+import { encodingSignals, inspectSharpFacts } from '../native/index.js';
 class SupplementaryWorkerError extends Error {
   readonly _tag = 'SupplementaryWorkerError';
 }

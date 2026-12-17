@@ -6,7 +6,7 @@ import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../telemetry/index.js';
-import { sourceInspectionOfRow } from '../inspection/index.js';
+import { sourceInspectionOfRow } from '../inspection-rows/index.js';
 import {
   isMaterializedId,
   MaterializedRecords,

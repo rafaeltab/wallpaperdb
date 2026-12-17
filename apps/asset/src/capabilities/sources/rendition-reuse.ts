@@ -1,11 +1,11 @@
 import type {
   MaterializedRendition,
   RenditionFormat,
+  ReuseQualityGate,
   SourceFacts,
   SupplementaryFacts,
 } from './contract.js';
 import type { ProcessingPlan } from './processing-plan.js';
-import type { ReuseQualityGate } from './policy.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
 
 /** The stored encoding profile; see `encodeSdrHq1` in the native adapter. */

@@ -3,6 +3,10 @@ import { endianness } from 'node:os';
 import { Transform } from 'node:stream';
 import { crc32, deflateSync } from 'node:zlib';
 
+class PngStreamError extends Error {
+  readonly _tag = 'PngStreamError';
+}
+
 const gamuts = ['srgb', 'p3', 'rec2020'] as const;
 type Gamut = (typeof gamuts)[number];
 /** D50-adapted ICC colorants (Bradford) of each named set of primaries. */
@@ -640,7 +644,7 @@ function stepPngFilter(
   }
   const head = data.subarray(0, 8);
   if (state.stage === 'signature') {
-    if (!head.equals(pngSignature)) throw new Error('Invalid PNG stream');
+    if (!head.equals(pngSignature)) throw new PngStreamError('Invalid PNG stream');
     emit(head);
     state.stage = 'header';
     return data.subarray(8);
@@ -687,13 +691,13 @@ function pngFilterTransform(options: { preserveCicp?: Buffer; iccp?: Buffer }): 
         while (data && data.length > 0) data = stepPngFilter(state, data, (out) => this.push(out));
         callback();
       } catch (error) {
-        callback(error instanceof Error ? error : new Error('Invalid PNG stream'));
+        callback(error instanceof Error ? error : new PngStreamError('Invalid PNG stream'));
       }
     },
     flush(callback) {
       callback(
         state.pending.length > 0 || state.remaining > 0
-          ? new Error('Truncated PNG stream')
+          ? new PngStreamError('Truncated PNG stream')
           : undefined
       );
     },

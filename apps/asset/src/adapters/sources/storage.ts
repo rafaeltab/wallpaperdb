@@ -65,7 +65,8 @@ const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/in
 const sourceKey = (asset: string, source: string) =>
   `asset-layout-1/assets/${asset}/sources/${source}/original`;
 function materializedKey(asset: string, materializedId: string) {
-  if (!isMaterializedId(materializedId)) throw new Error('Invalid Materialized identity');
+  if (!isMaterializedId(materializedId))
+    throw new SourceStorageError({ message: 'Invalid Materialized identity' });
   return `asset-layout-1/assets/${asset}/materialized/${materializedId}/output`;
 }
 
@@ -267,7 +268,9 @@ export function sourceStorageLayer(options: Options) {
             try {
               const body = await get(key, AbortSignal.any([signal, deadline]));
               if (!(await stageVerified(body, join(dir, 'output'), rendition)))
-                throw new Error('Stored rendition bytes differ from their facts');
+                throw new SourceStorageError({
+                  message: 'Stored rendition bytes differ from their facts',
+                });
             } catch (cause) {
               await removeStaged(dir);
               if (closing) throw new Bounded('shutdown', cause);

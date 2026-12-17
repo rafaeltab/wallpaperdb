@@ -4,6 +4,10 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { Effect } from 'effect';
 
+class NativeWorkerError extends Error {
+  readonly _tag = 'NativeWorkerError';
+}
+
 export interface NativeChild {
   readonly process: ChildProcessByStdio<Writable, Readable, null>;
   /** Exit code, or null after a signal. Rejects only when the process cannot start. */
@@ -80,7 +84,7 @@ export function runNativeChild<A, E>(options: RunNativeChildOptions<A, E>): Effe
               child.exited,
             ]);
             if (code !== 0 || signal.aborted || size > options.maxStdoutBytes)
-              throw new Error('Native worker did not finish', {
+              throw new NativeWorkerError('Native worker did not finish', {
                 cause: { code, aborted: signal.aborted, oversize: size > options.maxStdoutBytes },
               });
             return options.parse(Buffer.concat(output));

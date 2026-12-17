@@ -110,6 +110,10 @@ describe("glossary test tag policy", detail, () => {
 			["scope/command does not permit boundary/unit"],
 		],
 		[
+			["scope/command", "boundary/e2e", "type/functional"],
+			["scope/command does not permit boundary/e2e"],
+		],
+		[
 			["scope/command", "boundary/integration", "type/contract"],
 			["scope/command does not permit type/contract"],
 		],

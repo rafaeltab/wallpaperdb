@@ -9,7 +9,6 @@ export {
   nativeWorkerPath,
   runNativeChild,
   type NativeChild,
-  type RunNativeChildOptions,
 } from './child.js';
 export {
   alphaCoverage,
@@ -19,7 +18,6 @@ export {
   readPngCicpFile,
   replacePngIccTransform,
   stripPngMetadataTransform,
-  type EncodingSignals,
 } from './encoding.js';
 export {
   centeredPadding,
@@ -29,6 +27,6 @@ export {
   wrapTiff16,
   type Padding16,
 } from './padding.js';
-export { createWebpAnimationWriter, type WebpAnimationWriter } from './webp-animation.js';
+export { createWebpAnimationWriter } from './webp-animation.js';
 export { encodeSdrHq1 } from './materialization-profile.js';
 export { inspectSharpFacts } from './sharp-facts.js';

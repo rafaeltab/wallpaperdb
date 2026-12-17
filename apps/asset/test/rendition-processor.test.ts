@@ -7,7 +7,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   encodeSdrHq1,
   encodingSignals,
@@ -506,11 +506,14 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       const pendingExit = timeoutEnv.runtime.runPromiseExit(
         RenditionProcessor.use((p) => p.process(job))
       );
-      let seenChildren: number[] = [];
-      for (let attempt = 0; attempt < 200 && seenChildren.length === 0; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        seenChildren = workerChildren();
-      }
+      const seenChildren = await vi.waitFor(
+        () => {
+          const children = workerChildren();
+          expect(children.length).toBeGreaterThan(0);
+          return children;
+        },
+        { timeout: 2000, interval: 10 }
+      );
       expect(seenChildren).toHaveLength(1);
       const exit = await pendingExit;
       expect(Exit.isFailure(exit)).toBe(true);
@@ -554,11 +557,14 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       const inflight = shutdownEnv.runtime.runPromiseExit(
         RenditionProcessor.use((p) => p.process(inflightJob))
       );
-      let runningPids: number[] = [];
-      for (let attempt = 0; attempt < 500 && runningPids.length === 0; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        runningPids = workerChildren();
-      }
+      const runningPids = await vi.waitFor(
+        () => {
+          const children = workerChildren();
+          expect(children.length).toBeGreaterThan(0);
+          return children;
+        },
+        { timeout: 5000, interval: 10 }
+      );
       expect(runningPids).toHaveLength(1);
       // Dispose mid-flight — shutdown finalizer must kill & reap the active worker and remove all staged dirs.
       await shutdownEnv.runtime.dispose();
@@ -580,11 +586,14 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       // A caller fiber outside the runtime is not interrupted by its disposal.
       const processor = await env.runtime.runPromise(RenditionProcessor);
       const pending = Effect.runPromiseExit(processor.process(job));
-      let running: number[] = [];
-      for (let attempt = 0; attempt < 500 && running.length === 0; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        running = workerChildren();
-      }
+      const running = await vi.waitFor(
+        () => {
+          const children = workerChildren();
+          expect(children.length).toBeGreaterThan(0);
+          return children;
+        },
+        { timeout: 5000, interval: 10 }
+      );
       expect(running).toHaveLength(1);
       await env.runtime.dispose();
       // The killed child no longer consumes its held input; ending it lets the job settle.

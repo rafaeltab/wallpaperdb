@@ -52,6 +52,17 @@ const scopes: Record<string, ScopeRule> = {
 		boundaries: ["unit"],
 		types: ["functional", "contract"],
 	},
+	"package-interface": {
+		description:
+			"Shared package or repository tool through its exported interface",
+		boundaries: ["unit", "integration"],
+		types: ["functional"],
+	},
+	command: {
+		description: "Package or tool executable run as a real process",
+		boundaries: ["integration"],
+		types: ["functional"],
+	},
 };
 
 const descriptions: Record<string, string> = {

@@ -75,6 +75,9 @@ describe("glossary test tag policy", detail, () => {
 		[["scope/driven-adapter", "boundary/integration", "type/contract"]],
 		[["scope/detail", "boundary/unit", "type/contract", "type/functional"]],
 		[["scope/journey", "boundary/e2e", "status/flaky", "purpose/regression"]],
+		[["scope/package-interface", "boundary/unit", "type/functional"]],
+		[["scope/package-interface", "boundary/integration", "type/functional"]],
+		[["scope/command", "boundary/integration", "type/functional"]],
 	])("accepts a permitted classification %j", (tags) => {
 		expect(testTagViolations(tags)).toEqual([]);
 	});
@@ -101,6 +104,22 @@ describe("glossary test tag policy", detail, () => {
 		[
 			["scope/driving-adapter", "boundary/unit", "type/functional"],
 			["scope/driving-adapter does not permit type/functional"],
+		],
+		[
+			["scope/command", "boundary/unit", "type/functional"],
+			["scope/command does not permit boundary/unit"],
+		],
+		[
+			["scope/command", "boundary/integration", "type/contract"],
+			["scope/command does not permit type/contract"],
+		],
+		[
+			["scope/package-interface", "boundary/e2e", "type/functional"],
+			["scope/package-interface does not permit boundary/e2e"],
+		],
+		[
+			["scope/package-interface", "boundary/unit", "type/contract"],
+			["scope/package-interface does not permit type/contract"],
 		],
 		[["scope/typo", "boundary/unit"], ["scope/typo is not a glossary scope"]],
 		[

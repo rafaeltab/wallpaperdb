@@ -24,7 +24,10 @@ export function stagedFile(path: string, cleanup: () => Promise<void>) {
       if (done) return;
       stream = createReadStream(path);
       try {
-        for await (const chunk of stream) yield chunk as Buffer;
+        for await (const chunk of stream) {
+          const buffer: Buffer = chunk;
+          yield buffer;
+        }
       } finally {
         await close();
       }

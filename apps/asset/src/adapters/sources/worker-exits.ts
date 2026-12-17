@@ -19,7 +19,9 @@ export const persistentWorkerExits: ReadonlySet<unknown> = new Set([
  * and libvips host errors are recognisable only by message. Other errors come from decoding or
  * encoding the bytes. */
 export function workerExitFor(error: unknown) {
-  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  const fields = typeof error === 'object' && error !== null ? error : {};
+  const code = Reflect.get(fields, 'code');
+  const message = Reflect.get(fields, 'message');
   const host =
     (typeof code === 'string' && /^(E[A-Z]+|ERR_MEMORY_ALLOCATION_FAILED)$/.test(code)) ||
     (typeof message === 'string' && /unix error:|out of memory|allocation failed/i.test(message));

@@ -60,7 +60,9 @@ const maxStdoutBytes = (job: RenditionProcessingJob) =>
 const failure = (operation: string) => (cause: unknown) => new SourceFailure({ operation, cause });
 const workerFailure = (cause: unknown) => {
   const exit =
-    cause instanceof Error ? (cause.cause as { code?: unknown; aborted?: unknown }) : undefined;
+    cause instanceof Error && typeof cause.cause === 'object' && cause.cause !== null
+      ? { code: Reflect.get(cause.cause, 'code'), aborted: Reflect.get(cause.cause, 'aborted') }
+      : undefined;
   return new SourceFailure({
     operation: 'resize-rendition',
     cause,

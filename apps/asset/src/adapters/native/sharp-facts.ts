@@ -22,6 +22,7 @@ async function scanAlpha(input: Buffer | string, metadata: Metadata, options: Sh
     ? reader.toColourspace(String(metadata.space) === 'grey16' ? 'grey16' : 'rgb16')
     : reader;
   const decoded = prepared
+    // biome-ignore lint/plugin/noTypeAssertion: sharp types extractChannel as 0-3 but its runtime validates any band index 0-4; alpha is the last band
     .extractChannel((metadata.channels - 1) as 0 | 1 | 2 | 3)
     .raw(wide ? { depth: 'ushort' } : {});
   for await (const chunk of decoded) coverage.add(chunk);

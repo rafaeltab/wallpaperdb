@@ -225,7 +225,8 @@ export function resolveRenditionGeometry(
     return resolveSingleAxisGeometry(width, source.width, source.height, true);
   if (width === 'inherit' && typeof height === 'number')
     return resolveSingleAxisGeometry(height, source.height, source.width, false);
-  return resolveConcretePairGeometry(width as number, height as number, source, request.fit);
+  if (typeof width !== 'number' || typeof height !== 'number') return undefined;
+  return resolveConcretePairGeometry(width, height, source, request.fit);
 }
 
 /** Ahead-of-time materialization only admits full-frame matching-ratio targets (including the

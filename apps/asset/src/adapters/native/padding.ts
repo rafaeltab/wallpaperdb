@@ -97,9 +97,8 @@ export function pad16BitCanvas(options: {
 }): { readonly channels: SampleCount; readonly pixels: Uint16Array } {
   const colorChannels = options.padding.color.length;
   const srcAlpha = options.srcChannels > colorChannels;
-  const channels = (
-    srcAlpha || options.padding.alpha < 65535 ? colorChannels + 1 : colorChannels
-  ) as SampleCount;
+  const withAlpha = srcAlpha || options.padding.alpha < 65535;
+  const channels: SampleCount = colorChannels === 1 ? (withAlpha ? 2 : 1) : withAlpha ? 4 : 3;
   const pixels = new Uint16Array(options.width * options.height * channels);
   fill16BitCanvas(pixels, channels, options.padding);
   const { left, top } = centeredPadding(

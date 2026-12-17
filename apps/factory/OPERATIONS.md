@@ -2,106 +2,104 @@
 
 ## Host prerequisites
 
-The host's user manager must remain available after logout. Verify that lingering is enabled before activation; changes to host policy belong to the supervising operator.
-
-Retain the active release's pinned Node installation, private configuration and dedicated user unit until recovery has been verified. The [installer](scripts/install.ts) records the executable path; moving or removing that installation can break an otherwise intact release.
-
-Completion verification requires the structured T3 MCP connection configured in the [composition root](src/composition/implementation.ts). CLI transcript output alone cannot establish descendant inactivity or registered waits. Missing connection or activity evidence leaves completion unverified.
+1. Enable systemd lingering for the service user, so its user manager keeps running after logout. The supervising operator owns host policy.
+2. Keep the active release's pinned Node installation, private configuration and user unit until recovery is verified. The [installer](scripts/install.ts) records the Node path, so moving that installation breaks the release.
+3. Keep the WallpaperDB project's auto-add workflow adding every repository issue and PR. Factory reads issue metadata through project membership.
 
 ## T3 MCP credential
 
-Factory calls the T3 MCP endpoint at `FACTORY_T3_MCP_ENDPOINT` with its own MCP client session. The [credential adapter](../../packages/factory-adapter-t3/src/mcp-credential.ts) stores it at `mcp/session` below `FACTORY_STATE`, in a mode 0700 directory with a mode 0600 file. Include it in stopped-state backups and never publish it. Factory issues the session at startup when none is valid, reissues it a day before its 30-day expiry and revokes the replaced session. After the endpoint returns 401, Factory reissues once and retries the call. Issuing failures back off for a minute instead of retrying on every call, and a failed renewal keeps using the unexpired session. Issuing and revocation are traced as `factory.t3.mcp-session.issue` and `factory.t3.mcp-session.revoke`.
+Factory stores its T3 MCP and observer sessions in `mcp/session` and `observer/session` below `FACTORY_STATE`. Include them in stopped-state backups. Never publish them in logs or issues.
 
-T3's `auth session issue` command cannot grant the full-access runtime ceiling that full-access workers need. The [session issuer](../../packages/factory-adapter-t3/src/mcp-session.ts) therefore completes T3's MCP OAuth approval itself: it registers a client and reuses its id, registering again only when T3 reports the client unknown, mints a one-minute pairing code with `t3 auth pairing create`, approves full access with it, and exchanges the code with PKCE. It then checks that `orchestrator_capabilities` reports `full-access` and revokes any session that does not. A failed approval revokes its unused pairing code. Credentials, codes and CLI output never enter logs, errors or telemetry. When T3 adds a CLI command for a full-access MCP session, replace this issuer.
+If `/health` returns 503 with a `t3Mcp` entry, Factory can't authenticate to T3. Check T3 at `FACTORY_T3_MCP_ENDPOINT`. The entry clears after the next authenticated call.
 
-Persistent authentication failure makes `/health` return 503 with `status: degraded` and a `t3Mcp` entry. It clears after the next authenticated call.
-
-Set `FACTORY_T3_MCP_AUTHORIZATION_FILE` only as an explicit operator override, for example when T3 changes its OAuth flow. The file holds a complete `Bearer ...` header, Factory never renews it, and a 401 fails without a reissue.
+Set `FACTORY_T3_MCP_AUTHORIZATION_FILE` only when Factory can't issue its own session, for example after T3 changes its OAuth flow. Factory never renews that header.
 
 ## T3 runtime
 
-The [runtime resolver](../../packages/factory-adapter-t3/src/runtime.ts) runs the T3 version that T3 marks active. Before every CLI call it reads `activeVersion` from `runtime/service-state.json` below `FACTORY_T3_HOME`, default `~/.t3`, and runs `runtime/versions/<activeVersion>/t3`. A T3 update therefore takes effect at Factory's next CLI call, without a restart or configuration change. Factory reads no other field of this internal launcher state. The MCP session issuer and the observer credential use the same resolved runtime, so credential renewal also follows T3 updates. Before first using a runtime, Factory checks that it supports the headless thread interface.
+A T3 update that deletes the `FACTORY_T3_BINARY` binary stops Factory until you change or remove the override.
 
-`FACTORY_T3_BINARY` is an operator override. When set, Factory runs that binary and ignores the active runtime, so a T3 update that removes it breaks Factory until the override is changed or removed. Startup logs a warning when it points into `runtime/versions/`. When upgrading from a release that required `FACTORY_T3_BINARY`, remove that version-specific value from the private configuration before activation so Factory follows T3 updates.
-
-`/health` reports the runtime Factory will use. A runtime that has not been used yet is reported available until its first interface check fails. When the state file is missing, unreadable or has no valid active version, the binary is missing, its interface check could not run, or it lacks the headless thread interface, `/health` responds `503` with `status: "degraded"`, the reason and the path involved. Factory starts in that state instead of exiting, and recovers once T3 or the operator restores the runtime; CLI operations fail with that reason and path until then. The stored observer session remains in use during the outage; when reissuing it through a newly activated runtime fails, Factory keeps the valid session and retries a minute later. A runtime outage does not mark MCP authentication failing. An interface check that could not run is retried on the next call. A planner or CI-repair launch that fails because the runtime is unavailable never reached T3, so Factory records it as not started instead of uncertain: the planner attempt fails and a fresh one may start, and the repair attempt stops.
-
-## Background T3 observation
-
-The [composition configuration](src/composition/implementation.ts) derives the WebSocket origin from `FACTORY_T3_MCP_ENDPOINT`. Set `FACTORY_T3_OBSERVER_ORIGIN` when it differs. `FACTORY_T3_AUTH_BASE_DIR` selects the configured CLI's authentication directory when its default is unsuitable. Keep the MCP-only credential separate from the normal read-only bearer session used by WebSocket observation.
-
-The [credential adapter](../../packages/factory-adapter-t3/src/observer-credential.ts) issues a dedicated `orchestration:read` session through the supported T3 CLI. It stores the session privately at `observer/session` below `FACTORY_STATE`, reuses it after restart, replaces it before expiration, after authentication rejection or when the T3 runtime changes, and reconnects subscriptions on replacement. The directory is mode 0700 and the session is mode 0600. Preserve these permissions and include the private session in stopped-state backups. Do not publish it in logs or issue evidence. Provisioning failures retain observations and claims and retry in the background.
-
-The [observer](../../packages/factory-adapter-t3/src/observations.ts) maintains shared thread metadata and detailed managed-thread activity. The installed runtime must support authenticated protocol-v2 shell/thread subscriptions, cursor replay, synchronization markers, archived shell snapshots and thread-family metadata. Bounded-history recovery uses the supported full managed-thread HTTP snapshot endpoint through the [snapshot adapter](../../packages/factory-adapter-t3/src/complete-snapshot.ts), then resumes from its cursor and waits for synchronization. When unchanged shell updates are suppressed, background family confirmation must cover the current detail cursors and match retained membership and safety facts before proving inactivity. Initial synchronization and recovery may read full managed snapshots. Routine decisions use retained local facts; disconnects do not release occupied capacity, and unavailable completion evidence remains unverified. The separate [inventory worker](src/composition/refresh.ts) refreshes lightweight link metadata immediately and every 15 minutes, independently of planning.
+If `/health` returns 503 with a `t3Runtime` entry, Factory can't use T3. The entry gives the reason and path. Restore the runtime or fix the override. Factory recovers on its own once the runtime works.
 
 ## Execution settings
 
-Use the Project canvas Settings panel to save the factory-wide provider, model, reasoning effort, Standard/Fast mode, Claude ultracode and permission level without restarting. The provider is Codex, Claude or Antigravity, as enabled in the configured T3 installation; records saved before provider selection keep using Codex. Fast requests Codex priority service or Claude fast mode independently of effort; Antigravity maps reasoning effort to `thought_level` and has no mode switch. Permission choices respect the MCP client's ceiling and provider restrictions. Supervised permission modes can leave unattended work waiting for a human. Inherited/default values preserve T3 defaults, whose effective values may be unknown. See the [Settings controls](../../packages/factory-frontend/src/canvas/execution-controls.tsx) and [T3 translation](../../packages/factory-adapter-t3/src/execution-settings.ts).
+Change the provider, model, effort, mode and permission level in the Settings panel. Saved settings apply to new jobs, planner runs and recovery runs. Existing jobs and their retries keep the settings they started with. To change an existing job's permissions, start a separate execution.
 
-The scheduler captures execution settings at admission. Planner attempts and recovery operations capture them before claiming a launch. Later stages, uncertain-launch reconciliation, continuations and implementation retries retain the captured settings, including permissions. A new admission or new planner/recovery operation uses the latest saved settings; changing settings never restarts an existing worker or consumes another admission. Changing an existing execution's permissions requires a separate execution context, not a factory configuration edit. Job and planner details distinguish captured settings from observed T3 selections, inherited defaults and unknown values. See the [scheduler](../../packages/factory-capabilities/src/capabilities/plan/scheduler.ts), [planner](../../packages/factory-adapter-t3/src/planner.ts) and [recovery adapter](../../packages/factory-adapter-t3/src/restack.ts).
-
-Existing records without execution settings retain the legacy model and inherited options and permissions. Saving unrelated scheduling controls preserves the current execution settings. Configured launches require the authenticated MCP connection described above and use structured launch controls; unavailable combinations fail without substitution. Model validation searches for an exact requested model when T3 omits it from the default list. Capability preflight completes before durable launch claims for planners, workers, fresh implementation retries and recovery. A discovery failure without a launch request leaves preparation retryable; uncertain outcomes after sending retain their claims for reconciliation. See the [job launch ordering](../../packages/factory-capabilities/src/capabilities/job/implementation.ts). Settings persist in the existing revisioned [JSON records](../../packages/factory-platform/src/record-schemas.ts) in SQLite, so rollback needs a reader compatible with those additional fields.
+Supervised permission levels, such as approval-required, can leave unattended work waiting for a human.
 
 ### Startup permissions
 
-Settings reports what Factory could verify with its configured GitHub CLI credentials for the repository and GitHub Project, its Git transport credentials for `origin`, and its configured T3 MCP credential. The [T3 probe](../../packages/factory-adapter-t3/src/execution-settings.ts) reads orchestration capabilities. T3 reports a runtime ceiling above approval-required only to a session that may launch and control threads, so such a read is reported as granted. An approval-required ceiling is also what a read-only session sees and stays unverified. The [GitHub probes](../../packages/factory-adapter-github/src/permissions.ts) read provider data. The [Git probes](../../packages/factory-adapter-github/src/git-permissions.ts) inspect the base branch and open the push transport in dry-run mode so they send no ref updates or commits. A granted push transport does not establish whether a branch rule will allow a specific update. GitHub may also omit evidence of individual token grants. Settings shows those results as **Could not verify**.
+Settings shows whether Factory's GitHub, Git and T3 credentials have the access it needs. A confirmed denial blocks automatic work. **Could not verify** means the provider gave no evidence.
 
-A confirmed denial blocks automatic work, including advancement of retained work. Readable board data and local Settings remain available. When Factory cannot read PRs, the board reports unavailable coverage. Correct the credential or repository access and restart Factory to check again.
+To fix a denial:
 
-### Action plans
-
-The planner proposes explicit implementation and rebase actions. Preview is advisory. The [scheduler](../../packages/factory-capabilities/src/capabilities/plan/scheduler.ts) persists accepted actions and the corresponding job reservations. Publication records the reviewed PR head for the action. The existing job continues to track hosted CI and determine whether that head can be used as a base. Factory discards selections, join operations and maintenance claims retained from before the cutover; replan affected issues.
+1. Correct the credential or repository access.
+2. Restart Factory so it checks again.
 
 ## Upgrade and recovery
 
-Stop all writers and back up the entire state directory, including database journals, before migration or restoration. Retain the previous release, unit and private configuration. Verify copied production state through the [migration-only entry point](src/main.ts). Starting a full factory against that copy can contact retained external workers even while admissions are paused. Development and demonstrations need isolated state and controlled external endpoints.
+To upgrade:
 
-The state-response protocol preserves existing stage records, claims and provider observations. An idle old-format agent receives one migration instruction to verify current state using the versioned contract. The factory never accepts legacy success. A failed migration requires maintainer intervention. Reconciliation claims retain attempts and the pending instruction atomically in the existing SQLite journal. These additive [record fields](../../packages/factory-platform/src/record-schemas.ts) require a compatible release for rollback. Never remove records or restore stale JSON to make an older release start.
+1. Stop all writers. The service lock does not stop direct development launches, so keep those away from the service state.
+2. Back up the whole state directory, including database journals and private sessions.
+3. Keep the previous release, unit and private configuration.
+4. If the old release needed `FACTORY_T3_BINARY`, remove it from the private configuration.
+5. Check the new release against a copy of the state with the `--migrate-only` mode of the [entry point](src/main.ts). Never start a full factory on copied production state. It can contact live workers even with admissions paused.
+6. Activate the release and check `/health` and the service journal.
+7. Replan issues that still show work selected before the action-plan cutover.
 
-Configure the per-job Agent reconciliation attempt limit with `FACTORY_AGENT_RECONCILIATION_LIMIT`, default three, in the [composition configuration](src/composition/implementation.ts). Changing stages or restarting the service preserves consumed attempts. A lost send response retains its claim and is not resent. Exhausted budgets, failed migrations and dependency-cycle decisions appear as durable manual recovery. Dependency recovery survives restart and invalidates older handback authority.
+To roll back:
 
-After correcting the blocker, use [the V2 reconciliation reset endpoint](src/http/v2/reconciliation-reset.ts) on the private factory origin. GET `/api/v2/reconciliation-resets/{issue}` for the current job, stage index, owning run and control revision. POST that JSON unchanged to the same URL with `Content-Type: application/json`. A `204` confirms the reset. A `404` on GET means there is no verified reset target. After a `409` on POST, refresh the target and check that the corrected state still applies before retrying. Reset preserves claims and history and rechecks current state. A cancelled job cannot be reset. Deployment and live operator recovery remain supervisor actions.
+1. Use a release that can read the current state.
+2. Never delete records or fields to make an older release start.
+3. Restore an older backup only after the supervising operator reconciles every external effect since that backup. Otherwise the restore can drop claims for work that still exists.
 
-After the factory performs external work newer than a backup, restoring that backup can discard claims for work that still exists. Preserve the current state and use a compatible release. Restore an older backup only after the supervising operator reconciles every subsequent external effect. After JSON-to-SQLite migration, legacy JSON files are historical originals, not a current backup. Do not delete records or fields to make an older release accept newer state.
+Legacy JSON files left after the SQLite migration are historical originals, not a backup. Never restore them over SQLite state.
 
-The [planner journal reader](../../packages/factory-adapter-t3/src/planner-state.ts) validates appended immutable revisions once per reader lifetime and retains their revision indexes. Each lookup rereads and validates its selected record; it retains no historical context payloads in memory. Restart validates the history again. Replacing or editing existing journal revisions while a writer is running violates the immutable journal contract; stop writers before recovery.
+### Manual recovery
 
-The installed service's lock does not protect against direct development launches. Keep those launches away from the service's state directory.
+Exhausted reconciliation attempts, failed migrations and dependency cycles show as manual recovery on the board. `FACTORY_AGENT_RECONCILIATION_LIMIT` sets the attempt budget per job.
 
-An authorized live branch trial against retained execution state must stop the main writer completely and acquire its exact service lock. Preserve the pinned installation, unit and private configuration, back up the entire stopped state, and first verify the exact returning release against isolated copies using migration-only and read validation. Do not run a full factory on a copied production journal. At handback, stop the branch writer and resume the unchanged pinned service against the newest authoritative state. Verify retained claims and launches; never restore a pre-trial backup over external work created during the trial.
+To reset reconciliation after fixing the cause:
 
-## Stage reconciliation
+1. GET `/api/v2/reconciliation-resets/{issue}` on the private factory origin. A `404` means there is nothing to reset.
+2. POST the returned JSON unchanged to the same URL with `Content-Type: application/json`.
+3. A `204` confirms the reset. On a `409`, check that your fix still applies, then start again from step 1.
 
-A supported state response can report incomplete work. False required checks keep implementation pending; they do not mean the response format is obsolete or that review or publication has happened. The [receipt adapter](../../packages/factory-adapter-t3/src/stages.ts) distinguishes incomplete checks, unsupported or mismatched responses, checkout/comparison failures and missing review/publication evidence. The [reconciliation policy](../../packages/factory-capabilities/src/capabilities/job/reconciliation.ts) retains that reason with the bounded same-stage instruction across restart.
+A cancelled job can't be reset. During any recovery, keep every job generation's threads, worktrees and branches.
 
-Implementation reconciliation continues the existing $implement workflow and local validation. No PR or independent-review completion is expected at that stage. Accepted implementation advances to $review-loop, and accepted reviewed state advances to $publish-pr. Review workflows may use their required independent read-only reviewers; the prohibition on replacement implementation workers and worktrees does not prohibit those reviewers. Publication reuses an intended PR when present and may create the first PR when publication prerequisites are satisfied. A genuine unrelated validation or scope blocker requires an accurate maintainer question, not a fabricated successful state or an invented PR requirement.
+### Branch trials
 
-The existing cancellation, parked-question, uncertainty and reconciliation-budget guards still apply. Reconciliation does not resume cancelled work, change admission controls, release admission, or merge work. New instructions carry an optional reason in the existing journal records; rollback requires a compatible reader as described above.
+To trial a branch against live state:
 
-A stage is provider-limited when the latest run of its owning thread, or of any descendant in its lineage, failed with T3's `Usage limit reached` error item. The [usage-limit reader](../../packages/factory-adapter-t3/src/usage-limit.ts) reports it from both inactivity paths. The Factory then sends nothing automatically: no reconciliation, dependency handback, CI watchdog continuation or CI repair, and no reconciliation attempt is spent. T3's automatic limit resume, a maintainer's message or the board's explicit Retry, question Resume or fresh restart continues the work. Retry and question Resume carry a `maintainerResume` marker in the stage journal that later requests never inherit; rollback requires a reader that accepts it. While a GitHub wait is also registered in the lineage, Retry is not offered and marked sends are refused. A valid receipt after the Factory instruction then advances the stage as usual. A newer run gets ordinary handling, including reconciliation if it ends without a receipt. If nobody resumes the thread, the job keeps its slot and stays held without spending attempts. The board shows `provider-limited`, with the reset time when T3's usage-limit notice id includes it. That time is display-only.
+1. Stop the main service completely. The trial must hold its service lock.
+2. Back up the stopped state. Keep the pinned installation, unit and private configuration.
+3. Check the returning release against a copy of the state with `--migrate-only`.
+4. Run the trial.
+5. At handback, stop the trial and restart the unchanged pinned service on the newest state.
+6. Check retained claims and launches. Never restore a pre-trial backup over work the trial created.
+
+## Provider limits
+
+A job shows `provider-limited` when T3 reports a usage limit. Factory sends it nothing until someone resumes it. The job keeps its slot. Any of these resumes it:
+
+- T3's automatic resume after the limit resets.
+- A message to the thread in T3.
+- Retry, question Resume or a fresh restart on the board.
 
 ## Operator-attested recovery
 
-A missing thread search result cannot prove that a launch failed. Planner and CI repair launches retire their own claim when the [request outcome](../../packages/factory-adapter-t3/src/request-outcome.ts) proves T3 never acted: the runtime or CLI could not start, the connection was refused, or T3 answered with an authentication, protocol or explicit launch rejection. Timeouts, lost replies and server errors stay uncertain. Retiring an uncertain planner claim requires explicit server evidence of non-launch. For the supported T3 `-32602` rejection recovery, the supervising operator must stop the service, retain a complete backup and supply the evidence reference and timestamp to the [reconciliation command](src/main.ts). Deployment and this attestation remain supervisor actions.
+A planner launch that T3 rejected with error `-32602` can stay uncertain. To retire it:
 
-## Monitoring
-
-Provision the [factory alert rules](../../infra/grafana/provisioning/alerting/factory.yaml) in the actual monitoring installation and verify its notification routing. Repository configuration alone does not prove deployment or delivery. Use controlled checks without real notifications unless authorized, and preserve unrelated monitoring services.
-
-An intentionally unmonitored factory needs its missing-signal alert disabled in that installation. Missing data cannot distinguish that choice from process loss.
-
-## GitHub project membership
-
-The WallpaperDB project's auto-add workflow must continue adding every repository issue and PR. This external workflow is a prerequisite for [project-based metadata discovery](../../packages/factory-adapter-github/src/project-sync.ts).
-
-Dependency responses use the shared versioned agent protocol. The [job handback transition](../../packages/factory-capabilities/src/capabilities/job/handback.ts) validates prerequisites before instructing the existing idle agent to record GitHub blockers, close its abandoned PR and restore the open issue to Planned. Invalid identities use the reconciliation budget; cycles require manual recovery. Missing authoritative verification retains ownership rather than assuming an uncertain write failed. The [scheduler](../../packages/factory-capabilities/src/capabilities/plan/scheduler.ts) releases admission and allowance together only after verified handback, retaining abandoned admission evidence. The [guarded persistence operation](../../packages/factory-adapter-store/src/handback.ts) checks the exact owning job identity and the uncancelled revision that verified handback in the same SQLite transaction as release. The transaction also marks the old journal terminal, so cancellation or supersession invalidates stale observations and old in-flight work cannot authorize another instruction after refund. Informational status rereads cannot replace the verified revision. Future ordinary pickup obeys dependencies and capacity and uses a fresh job and journal generation. Cancellation alone does not refund allowance. Preserve all generations and their threads, worktrees and branches during recovery.
+1. Stop the service.
+2. Back up the state.
+3. Run the [entry point](src/main.ts) with `--reconcile-planner-rejection` and the arguments it parses.
 
 ## Rebase comparisons
 
-A reported newer main SHA is not authority. The [comparison verifier](../../packages/factory-adapter-t3/src/comparison.ts) checks GitHub's authenticated main containment, the original allowed boundary and the actual issue-only comparison. Unexpected feature bases and omitted prepared prerequisites require manual recovery. Preserve the original owning worktree, PR identities, immutable stage records and review evidence when investigating; do not change the retained base to make a response pass.
+Unexpected feature bases, omitted prerequisites and replaced recovery workers need manual recovery. Keep the original worktree, PR identities, stage records and review evidence. Don't change the retained base to make a response pass. New rebase actions follow the [managed rebase policy](docs/adr/0013-publish-managed-rebases-without-waiting-for-ci.md).
 
-New rebase actions use the [managed rebase policy](docs/adr/0013-publish-managed-rebases-without-waiting-for-ci.md).
+## Monitoring
 
-Idle inconsistent restack responses enter durable reconciliation in the same owning recovery worker. The [recovery journal](../../packages/factory-adapter-t3/src/restack-reconciliation.ts) reserves attempts before delivery, using the existing agent reconciliation limit from the [composition configuration](src/composition/implementation.ts). The budget spans resolution and independent review; old-format responses receive one separate migration. Exhaustion or failed migration requires manual intervention. Recursive inactivity and the actual instruction boundary gate every acceptance and continuation. Unknown sends retain their claims across restart, and cancelled workers cannot resume automatically. This correction does not relax base, clean-head, checks or independent-review evidence requirements.
-
-The owning worker identity is retained across restart and recovered from existing journal evidence during upgrade. A replacement worker requires manual recovery. An accepted classification remains visible while independent review descendants are busy, but it does not satisfy review evidence or grant readiness.
+1. Provision the [factory alert rules](../../infra/grafana/provisioning/alerting/factory.yaml) in the real monitoring installation.
+2. Check its notification routing. Don't send real notifications unless authorized.
+3. If the factory is deliberately unmonitored, disable the missing-signal alert there. Missing data looks the same as a lost process.

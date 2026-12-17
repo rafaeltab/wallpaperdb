@@ -62,7 +62,8 @@ function plannedTasks(target: string, workspace: string) {
 			`PACKAGE=${workspace}`,
 			`TURBO_FLAGS=--filter=${packageName} --dry=json`,
 		],
-		{ encoding: "utf8", env },
+		// Turbo dry-run plans include whole-checkout inputs and exceed the 1 MiB default.
+		{ encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 },
 	);
 	expect(result.status, result.stderr).toBe(0);
 	return JSON.parse(result.stdout).tasks;

@@ -1,0 +1,33 @@
+---
+name: writing-documentation
+description: Rules for writing and editing documentation. Use before changing any Markdown doc, README, glossary, ADR, skill, or AGENTS.md.
+---
+
+# Writing documentation
+
+## Decide whether to write
+
+Most changes need no documentation. Write or edit docs only when:
+
+1. The task asks for it.
+2. Your change makes an existing line wrong. Fix or delete that line.
+
+Don't describe how the code works. The code is the source. Document only what a reader can't learn from the code, config, or `make help`: the reason behind a decision, a constraint from outside the repository, or a step only a human can do.
+
+## Write
+
+1. Use plain words and short sentences. One idea per sentence.
+2. Write steps as a numbered list, in the order they happen.
+3. Say what to do. Leave out edge cases the reader would handle anyway.
+4. Use the terms the code and glossary use.
+5. Link to the source instead of copying it.
+
+## Edit
+
+1. To fix a step, rewrite it. Don't append a clause or an exception.
+2. Delete lines that are wrong, stale, or repeated elsewhere.
+3. Re-read the whole section after editing. It should be no longer than before, unless the task asked for more.
+
+## Check
+
+Read the result as someone new to the task. Rewrite any sentence that needs a second read.

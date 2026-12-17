@@ -37,4 +37,4 @@ When changing domain behavior or recording decisions, read [domain documentation
 
 ### Documentation
 
-Follow the [documentation guidelines](docs/coding-standards/project-organization.md#documentation). Edit the authoritative guide and link to source. Track unfinished work in issues. Keep temporary handoffs and investigation notes outside the repository.
+Most changes need no documentation. Edit docs only when the task asks for it or a change makes a line wrong; then fix or delete that line. Don't describe how the code works; the code is the source. Load $writing-documentation before changing any documentation. Track unfinished work in issues. Keep temporary handoffs and investigation notes outside the repository.

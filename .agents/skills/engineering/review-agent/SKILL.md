@@ -36,11 +36,9 @@ Flag an issue only when all of these are true:
 Do not flag speculative concerns, pre-existing problems, intentional behavior changes, or style
 nits that do not obscure the code.
 
-Apply the [minimal-comments policy](../../../../docs/coding-standards/project-organization.md#documentation) and [port-contract guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions):
+Apply [port-contract guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions): verify observable port guarantees through TypeScript types and shared port-contract tests—flag real behavioral parity gaps between capabilities, controlled test adapters, and production adapters, not missing JSDoc or prose comments on a port interface.
 
-- Request new code comments, JSDoc, or documentation only when required by the originating issue/spec or needed for a genuinely non-obvious invariant that types and tests cannot express.
-- Verify observable port guarantees through TypeScript types and shared port-contract tests—flag real behavioral parity gaps between capabilities, controlled test adapters, and production adapters, not missing JSDoc or prose comments on a port interface.
-- When an existing comment or doc line is wrong, stale, or contradictory, recommend deleting it rather than expanding prose unless the doc is spec-required or operationally necessary (still flag genuinely false or misleading spec-required operational docs). Treat comment or prose wording polish as non-blocking and skip it.
+For documentation, follow $writing-documentation. Flag documentation, comments, or JSDoc the change adds that the task didn't ask for and no changed line made necessary. Never propose new documentation as the fix for a finding.
 
 Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
 and port-contract parity gaps. Skip the mechanical categories listed in the

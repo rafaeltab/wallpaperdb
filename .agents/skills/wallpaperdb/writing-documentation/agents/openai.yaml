@@ -1,0 +1,3 @@
+interface:
+  display_name: "Writing Documentation"
+  short_description: "Decide whether to document, then write it plainly"

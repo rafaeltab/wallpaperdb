@@ -9,7 +9,7 @@ import type { ProcessingPlan } from './processing-plan.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
 
 /** The stored encoding profile; see `encodeSdrHq1` in the native adapter. */
-export const sdrHq1Profile = 'sdr-hq-1';
+const sdrHq1Profile = 'sdr-hq-1';
 /** Encoding profiles whose stored outputs this service can reuse. */
 export const materializationProfiles: ReadonlySet<string> = new Set([sdrHq1Profile]);
 
@@ -313,7 +313,7 @@ const measured: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
   },
 ];
 
-export const reuseEvidence: readonly ReuseEvidence[] = measured.map((item) => ({
+const reuseEvidence: readonly ReuseEvidence[] = measured.map((item) => ({
   profileRevision: sdrHq1Profile,
   ...item,
 }));
@@ -325,7 +325,7 @@ const passes = (evidence: ReuseEvidence, gate: ReuseQualityGate) =>
     : evidence.psnrLossDb <= gate.lossyMaxPsnrLossDb &&
       evidence.p999IncreaseLevels <= gate.lossyMaxP999IncreaseLevels;
 
-export function reuseQualified(
+function reuseQualified(
   gate: ReuseQualityGate,
   combination: Pick<ReuseEvidence, 'profileRevision' | 'input' | 'output' | 'geometry'>
 ) {

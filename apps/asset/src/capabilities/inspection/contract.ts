@@ -1,13 +1,8 @@
 import { Context, Data, type Effect } from 'effect';
 import type { CommandContext } from '../lifecycle/index.js';
-import type {
-  SourceDepth,
-  SourceFacts,
-  SourceInspection,
-  SupplementaryFacts,
-} from '../sources/index.js';
+import type { SourceFacts, SourceInspection, SupplementaryFacts } from '../sources/index.js';
 
-export type { SourceDepth, SourceInspection, SupplementaryFacts };
+export type { SourceInspection, SupplementaryFacts };
 
 export class InspectionFailure extends Data.TaggedError('InspectionFailure')<{
   readonly operation: string;

@@ -21,6 +21,10 @@ import {
 import { inspectSharpFacts } from '../native/sharp-facts.js';
 import { workerExitFor, workerExits } from './worker-exits.js';
 
+class RenditionWorkerError extends Error {
+  readonly _tag = 'RenditionWorkerError';
+}
+
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/);
 const input = z
   .object({
@@ -310,7 +314,8 @@ function finish(content: Content) {
 
 function framePadding() {
   if (input.framing !== 'contain') return undefined;
-  if (input.padding === undefined) throw new Error('Contain framing requires padding');
+  if (input.padding === undefined)
+    throw new RenditionWorkerError('Contain framing requires padding');
   return input.padding;
 }
 
@@ -352,7 +357,7 @@ async function decodeFrames() {
   const timing = await sharp(input.inputPath, animationOptions(total)).metadata();
   const delays = timing.delay ?? [];
   if (timing.loop === undefined || delays.length !== input.sourceFrames)
-    throw new Error('Source timing missing');
+    throw new RenditionWorkerError('Source timing missing');
   await stageProfile(sharp(input.inputPath, animationOptions(total)).ensureAlpha()).toFile(
     input.framesPath
   );
@@ -369,7 +374,7 @@ async function readFrame(index: number, width: number, height: number) {
   )
     .raw()
     .toBuffer({ resolveWithObject: true });
-  if (info.channels !== 4) throw new Error('Unexpected frame channels');
+  if (info.channels !== 4) throw new RenditionWorkerError('Unexpected frame channels');
   return data;
 }
 
@@ -462,7 +467,7 @@ function assertValidOutputMetadata(outMeta: Metadata) {
     Boolean(outMeta.channels) &&
     outMeta.width === input.width &&
     (outMeta.pageHeight ?? outMeta.height) === input.height;
-  if (!upright || !clean || !matched) throw new Error('Output verification failed');
+  if (!upright || !clean || !matched) throw new RenditionWorkerError('Output verification failed');
 }
 
 /** The encoded frame count, loop count and delays of an animated output; the parent checks
@@ -471,7 +476,7 @@ function outputAnimation(outMeta: Metadata) {
   const frames = outMeta.pages ?? 1;
   if (frames < 2) return undefined;
   if (outMeta.loop === undefined || outMeta.delay?.length !== frames)
-    throw new Error('Output timing missing');
+    throw new RenditionWorkerError('Output timing missing');
   return { frames, loop: outMeta.loop, delaysMs: outMeta.delay };
 }
 
@@ -534,7 +539,7 @@ async function builtInSrgbProfile() {
     .png()
     .toBuffer();
   const { icc } = await sharp(tagged).metadata();
-  if (!icc) throw new Error('Missing built-in profile');
+  if (!icc) throw new RenditionWorkerError('Missing built-in profile');
   return icc;
 }
 

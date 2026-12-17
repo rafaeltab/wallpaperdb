@@ -1,5 +1,9 @@
 import { open } from 'node:fs/promises';
 
+class WebpAnimationError extends Error {
+  readonly _tag = 'WebpAnimationError';
+}
+
 const maxDelayMs = 0xffffff;
 const frameChunks = new Set(['ALPH', 'VP8 ', 'VP8L']);
 
@@ -14,17 +18,17 @@ function chunk(tag: string, body: Buffer) {
 /** The image data chunks of a still WebP, which an animation frame carries unchanged. */
 function frameData(still: Buffer) {
   if (still.toString('ascii', 0, 4) !== 'RIFF' || still.toString('ascii', 8, 12) !== 'WEBP')
-    throw new Error('Not a WebP still');
+    throw new WebpAnimationError('Not a WebP still');
   const chunks: Buffer[] = [];
   for (let offset = 12; offset + 8 <= still.length; ) {
     const size = still.readUInt32LE(offset + 4);
     const end = offset + 8 + size + (size % 2);
-    if (end > still.length) throw new Error('Truncated WebP still');
+    if (end > still.length) throw new WebpAnimationError('Truncated WebP still');
     if (frameChunks.has(still.toString('ascii', offset, offset + 4)))
       chunks.push(still.subarray(offset, end));
     offset = end;
   }
-  if (chunks.length === 0) throw new Error('WebP still without image data');
+  if (chunks.length === 0) throw new WebpAnimationError('WebP still without image data');
   return Buffer.concat(chunks);
 }
 
@@ -70,14 +74,15 @@ export async function createWebpAnimationWriter(
   return {
     add: async (still, delayMs) => {
       if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > maxDelayMs)
-        throw new Error('Unencodable frame delay');
+        throw new WebpAnimationError('Unencodable frame delay');
       const frame = Buffer.alloc(16);
       frame.writeUIntLE(canvas.width - 1, 6, 3);
       frame.writeUIntLE(canvas.height - 1, 9, 3);
       frame.writeUIntLE(delayMs, 12, 3);
       frame[15] = 0x02; // Replace the canvas rather than blending; no disposal.
       const bytes = chunk('ANMF', Buffer.concat([frame, frameData(still)]));
-      if (length + bytes.length - 8 > 0xffffffff) throw new Error('Animation exceeds RIFF size');
+      if (length + bytes.length - 8 > 0xffffffff)
+        throw new WebpAnimationError('Animation exceeds RIFF size');
       await handle.write(bytes);
       length += bytes.length;
     },

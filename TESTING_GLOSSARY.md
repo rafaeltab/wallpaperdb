@@ -55,6 +55,22 @@ Backend or Frontend.
 
 Focused tests of a hook's supported interface through a minimal host are Detail tests when no more specific scope applies. Tests of a driven-port implementation are Driven adapter tests; tests through a consuming component are Component tests.
 
+**Package interface test:** Tests of the *functional test type* that exercise a shared package or repository tool through its exported interface, in-process, using the *node test runtime*, at either the *unit test boundary* or the *integration test boundary*. Use the integration boundary when real infrastructure such as Git or the filesystem participates.
+
+Tag: `scope/package-interface`
+
+Shared packages and repository tooling.
+
+A Detail test covers a small subject's focused calculations or decision tables at the unit boundary; a Package interface test covers the package's supported entry points and their behavior.
+
+**Command test:** Tests of the *functional test type* that run a package's or tool's executable as a real process and verify its arguments, exit codes, and output, with the *integration test boundary* and the *node test runtime*.
+
+Tag: `scope/command`
+
+Shared packages and repository tooling.
+
+Unlike a Detail test or a Package interface test, a Command test exercises the executable rather than an in-process interface.
+
 ## Types
 
 **Functional test type:** A type of test that verifies that a subject produces required behavior.

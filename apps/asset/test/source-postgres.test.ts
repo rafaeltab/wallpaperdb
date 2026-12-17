@@ -7,7 +7,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Cause, Effect, Exit, ManagedRuntime } from 'effect';
 import { Pool } from 'pg';
-import { beforeAll, afterAll, expect, it } from 'vitest';
+import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
@@ -1496,14 +1496,18 @@ it(
         }
       );
       let waiting = false;
-      for (let attempt = 0; attempt < 500 && !settled && !waiting; attempt++) {
-        const blocked = await pool.query(
-          // Row locks wait on the holder's transaction; this file's container serves one test at a time.
-          `SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted`
-        );
-        waiting = blocked.rows[0].count > 0;
-        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await vi.waitFor(
+        async () => {
+          if (settled) return;
+          const blocked = await pool.query(
+            // Row locks wait on the holder's transaction; this file's container serves one test at a time.
+            `SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted`
+          );
+          waiting = blocked.rows[0].count > 0;
+          expect(waiting).toBe(true);
+        },
+        { timeout: 5000, interval: 10 }
+      );
       // A record that neither waits nor finishes would prove nothing.
       expect(waiting || settled).toBe(true);
       await withdrawal.query('COMMIT');

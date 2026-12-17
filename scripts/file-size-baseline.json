@@ -137,6 +137,6 @@
 	"scripts/docker-validation.test.ts": 23318,
 	"scripts/local-e2e.test.ts": 65178,
 	"scripts/local-e2e.ts": 26572,
-	"scripts/makefile.test.ts": 48358,
+	"scripts/makefile.test.ts": 50429,
 	"scripts/setup-worktree.ts": 22909
 }

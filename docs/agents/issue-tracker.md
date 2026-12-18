@@ -1,26 +1,17 @@
 # Issue tracker: GitHub
 
-Use the [`gh` CLI](https://cli.github.com/manual/gh_issue) for every operation, and infer the repository from the checkout's Git remote.
+Use the [`gh` CLI](https://cli.github.com/manual/gh_issue) for every operation.
 
 ## Conventions
 
 - To publish to the issue tracker, create a GitHub issue.
 - To fetch a ticket, read its body, comments, and labels.
-- To reopen an issue, comment on why the problem came back. Then check `gh issue view --json state,url` shows `OPEN` before tracking work on it.
-- Report any write or read-back that fails. Never claim a change you haven't read back.
-
-### Flaky-test labels
-
-Every issue that tracks a flaky test gets the `flaky` label, plus any other required labels. Pass `--label flaky` to [gh issue create](https://cli.github.com/manual/gh_issue_create). Check `gh issue view --json labels` shows it before reporting the issue created.
+- To reopen an issue, comment on why the problem came back.
+- Give every issue that tracks a flaky test the `flaky` label.
 
 ## Claiming an issue
 
-Assign the issue to your authenticated account before planning or implementing it:
-
-1. Run [gh issue edit](https://cli.github.com/manual/gh_issue_edit) `<number-or-url> --add-assignee @me`. Keep existing assignees.
-2. Check that [gh issue view](https://cli.github.com/manual/gh_issue_view) `<number-or-url> --json assignees` lists you.
-
-If either step fails, stop and report it.
+Before planning or implementing an issue, assign it to yourself with `gh issue edit <issue> --add-assignee @me`, keeping existing assignees.
 
 ## Project lifecycle
 
@@ -35,8 +26,6 @@ Issues are tracked in [WallpaperDB, project 7](https://github.com/users/rafaelta
 | `In Progress` | Work is underway; its PR, if any, is a draft |
 | `In Review` | Its PR is ready to merge once a human approves |
 | `Done` | Landed on the default branch |
-| `Canary` | Available to some users |
-| `Released` | Available to all users |
 | `Cancelled` | Will not be picked up |
 
 ### Planning
@@ -48,51 +37,28 @@ Issues are tracked in [WallpaperDB, project 7](https://github.com/users/rafaelta
 
 ### Work
 
-1. Before setting `Planning`, `Planned`, `In Progress`, or `In Review`, read the issue's `state`. If it is closed, reopen it under the [conventions](#conventions), but only if the user wants that work resumed. Ask if unclear. Talking about past work doesn't change its state or status.
-2. Implementation starts at `In Progress`, even for an issue in `Backlog` or `Todo` that the user asked you to do. Check [dependency readiness](#relationships) first.
+1. If the issue is closed, reopen it only if the user wants that work resumed. Ask if unclear. Talking about past work doesn't change its state or status.
+2. Implementation starts at `In Progress`, even for an issue in `Backlog` or `Todo` that the user asked you to do. Check that its blockers are ready first.
 3. A PR stays a draft, and its issue `In Progress`, while work on it continues. Once its CI passes and only a human approval stands between it and merging, mark it ready and move the issue to `In Review`. If new work starts on the PR, convert it back to a draft and move the issue back to `In Progress`.
 
-Update only the selected issue. Creating child tickets doesn't change the parent's status. In a stack, update each ticket as its own work starts and reaches review, and leave unstarted siblings alone.
-
-### Selecting issues for PR fixes
-
-1. If the user named an issue, use it.
-2. Otherwise, read the PR's `closingIssuesReferences` and body with [gh pr view](https://cli.github.com/manual/gh_pr_view). Closing references are linked tickets. For a stack PR that targets another branch, issues mentioned in the body are candidates too.
-3. Read each candidate with [gh issue view](https://cli.github.com/manual/gh_issue_view). Check its repository and full URL, and match its acceptance criteria to the PR diff and the requested fixes.
-4. Pick the issue that owns the fixes before editing code or status. If several fit or the references conflict, ask the user, and keep investigating feedback meanwhile.
+A PR's issue is the one its body closes or, for a stack PR, the one its body names. Ask if that's unclear. Update only that issue. In a stack, update each ticket as its own work starts and reaches review, and leave the others alone.
 
 ### Setting status
 
-Set `ISSUE_URL` to the selected issue's verified URL, then use [gh project item-edit](https://cli.github.com/manual/gh_project_item-edit) and read the result back:
-
 ```sh
 gh project item-edit 7 --owner rafaeltab --url "$ISSUE_URL" --field Status --value 'In Progress'
-gh issue view "$ISSUE_URL" --json state,projectItems
 ```
 
-Use the status names exactly as in the table.
+Use the status names exactly as in the table. A new issue or sub-issue joins the project automatically, but not instantly. If it's still missing from `gh issue view --json projectItems`, add it with `gh project item-add 7 --owner rafaeltab --url "$ISSUE_URL"`.
 
-Check project membership with `projectItems` before the first status change, and after creating an issue or linking a sub-issue. Give the auto-add workflow time and read again. If the item is still missing, add it with [gh project item-add](https://cli.github.com/manual/gh_project_item-add) `7 --owner rafaeltab --url "$ISSUE_URL"` and verify before editing fields.
+### Finishing
 
-If `gh` rejects the named-field flags, check `gh --version` and `gh project item-edit --help`. Then use the ID-based form, taking project, item, field, and option IDs from [field-list](https://cli.github.com/manual/gh_project_field-list), [item-list](https://cli.github.com/manual/gh_project_item-list), or the [Projects API](https://docs.github.com/en/graphql/reference/projects). Don't guess IDs.
-
-### Automation and terminal states
-
-The project runs these GitHub Projects workflows (not GitHub Actions): `Auto-add to project`, `Auto-add sub-issues to project`, `Item added to project`, `Pull request linked to issue`, `Code changes requested`, `Pull request merged`, `Item closed`, and `Auto-close issue`. The [Projects GraphQL API](https://docs.github.com/en/graphql/reference/projects#projectv2workflow) shows only names and whether each is enabled. Their filters and target statuses are in the project's Workflows settings, so check those when investigating automation.
-
-- Let a workflow run and check its result before setting the same status yourself. Fix a missing intermediate status only after rereading the issue. Never overwrite a later release status.
-- Work completes when it lands on the default branch, the linked issue closes, and `Item closed` sets `Done`. Verify closure and status after landing, and report either one missing with the landing evidence. Don't set `Done` early: `Auto-close issue` closes an issue when its status becomes terminal.
-- [Closing keywords only link issues when the PR targets the default branch](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue). In a stack, verify the links as each layer is retargeted to the default branch, and verify closure after it lands.
-- After reopening, set the status that fits the resumed work.
-- Cancelling needs an explicit decision. Close the issue as `not planned` and verify `Cancelled`.
-- Set `Canary` or `Released` only with evidence of that deployment. A merge or approval is not a release.
+- Don't set `Done`. When the PR lands, closing the issue sets it. Setting `Done` yourself closes the issue early.
+- Closing keywords only link a PR that targets the default branch. In a stack, a PR's issue links once its PR is retargeted there.
+- Cancel an issue only on an explicit decision: close it as `not planned`.
 
 ## Relationships
 
-- Use GitHub sub-issues for parent and child issues, and native issue dependencies for blockers. If either is unavailable, write `Parent: #<number>` or `Blocked by: #<number>` in the issue body.
-- A ticket is ready when every blocker is closed.
-- Inside a PR stack, an open blocker also counts as ready when:
-  - its changes are in an ancestor layer of the same stack,
-  - its acceptance criteria, validation, and review have passed, and
-  - its PR URL and validated commit are recorded in the blocker issue.
-- Keep tickets open until their changes reach the default branch, and verify the landing before closing them. Close a parent spec only after every ticket has landed and the complete spec is validated.
+- Use GitHub sub-issues for parent and child issues, and native issue dependencies for blockers.
+- A ticket is ready when every blocker is closed. Inside a stack, a blocker already on the trunk also counts as ready.
+- Close a parent spec only after every ticket has landed.

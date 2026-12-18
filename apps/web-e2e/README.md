@@ -1,26 +1,29 @@
 # Browser journeys
 
-This workspace tests complete user journeys in the WallpaperDB web application. Playwright drives a real browser through the same ingress used for local development, checking that the web UI and backend services work together.
+This workspace tests complete user journeys in the WallpaperDB web application. Playwright drives Chromium through the local ingress against real services, so it catches breaks between the web UI and the backend.
 
 ## Core coverage
 
-- Verifies that the seeded user can sign in through the web UI and reuses saved authentication state after a dedicated setup step.
-- Uploads committed image fixtures through the authenticated UI and checks that every file completes successfully.
-- Follows fresh uploads through the catalogue and colour and format filters, and compares a selected variant's declared dimensions with the browser's decoded pixels.
-- Returns from an upload notification to the same queue and opens accessible wallpaper details with the keyboard.
-- Replaces a picture through the Asset Source API and checks with browser caching enabled that a new document revalidates the same Asset URL: `304` before replacement and the new pixels after it. See the [revalidation journey](specs/asset-url-revalidation.spec.ts).
-- Downloads an Asset URL's exact Source and a converted Rendition through a client link with its own suggested name, with browser caching enabled. Chromium must suggest `<assetId>.<actual extension>` from the response for each. See the [download filename journey](specs/asset-download-filenames.spec.ts).
-- Uploads and removes Profile pictures, with a separate anonymous browser checking public delivery, the restored generated avatar, and `404` with `Cache-Control: no-store` for the retired URL.
-- Checks service readiness before browser tests start and reports health diagnostics when the application stack is unavailable.
+- Sign-in as the seeded user, with saved authentication state reused across specs.
+- Upload of committed image fixtures, with every file completing.
+- Fresh uploads found in the catalogue through colour and format filters, with a variant's declared dimensions matching its decoded pixels.
+- Return from an upload notification to its queue, and keyboard access to wallpaper details.
+- Asset URL revalidation after a picture is replaced, and download filenames for a Source and a converted Rendition, both with browser caching enabled.
+- Upload and removal of Profile pictures, checked from a separate anonymous browser.
+- Service readiness before any browser test, with health diagnostics when the stack is down.
 
-Development uploads support non-secure HTTP origins, including remote Tailscale hostnames. HTTPS is not required for this development access path. Browser identifiers use the shared [cryptographic UUID helper](../web/src/lib/browser-uuid.ts), which falls back to `crypto.getRandomValues()` when secure-context-only `crypto.randomUUID()` is unavailable.
+The upload journey also runs on a non-secure HTTP origin, `wallpaperdb-http.test`, where `crypto.randomUUID()` is unavailable. This guards development access from remote hostnames such as Tailscale.
 
-The [Chromium configuration](src/playwright-config.ts) runs the [upload/create/replace journey](specs/upload.spec.ts) both on the existing localhost origin and on `wallpaperdb-http.test` over HTTP through the same ingress. Chromium resolves that CI-local hostname to the ingress listener; this changes name resolution only, without disabling browser security. The journey asserts an insecure context and absent native UUID API before opening upload. The [local runner](../../scripts/local-e2e.ts) and [CI workflow](../../.github/workflows/e2e.yml) provision that exact HTTP origin using the [development authority setup](../asset/scripts/development-authority.ts) before services start. Each origin signs in through the [existing setup](specs/base-user.setup.ts) and saves its own authentication state, without rewriting cookies or injecting a UUID polyfill. Tailscale and Firefox are not required. Known Clerk cookie warnings are outside this regression's scope.
+## Running
 
-GitHub Actions runs the complete suite by default. Ordinary local `make ci` excludes E2E. Explicit local `make test-e2e PACKAGE=web-e2e` provisions and releases an isolated application stack automatically, using configured development Clerk credentials and a seeded test account. `ARGS` selects specs or Playwright options. E2E results are never cached because services, infrastructure state, and credentials can change independently of this workspace.
+GitHub Actions runs the suite on pull requests and on pushes to `main`. `make ci` skips it. To run it locally:
 
-The [Profile picture journey](specs/profile-picture-journey.spec.ts) creates a disposable Clerk test owner for each attempt and signs in through the application. It leaves the seeded user's picture and Profile fields unchanged. The [owner fixture](src/disposable-owner.ts) requires a `sk_test_` development key, rejects production keys before any request, and fails missing configuration instead of skipping the test. Cleanup targets only its own returned Clerk user ID, including after login or assertion failures. Cleanup errors fail the test. See the [authentication configuration resolver](src/auth-state.ts) and Clerk's [backend user creation](https://clerk.com/docs/reference/backend/user/create-user) and [test email guidance](https://clerk.com/docs/guides/development/testing/playwright/test-sign-up-flows).
+1. Set `E2E_BASE_TEST_EMAIL` and `E2E_BASE_TEST_PASSWORD` in `apps/web-e2e/.env` to a test account in the development Clerk instance.
+2. Make sure `CLERK_SECRET_KEY` is a development `sk_test_` key, either in the environment or in `apps/user/.env`.
+3. Run `make test-e2e PACKAGE=web-e2e`. It starts and tears down its own application stack. Pass specs or Playwright options in `ARGS`.
 
-The [catalogue journey](specs/catalogue-journey.spec.ts) uploads unique pixels on every attempt and locates that uploaded ID in public search results. Existing images cannot hide a broken processing path. Uploaded wallpapers remain as isolated test data because the public application has no deletion flow.
+## Constraints
 
-Assertions wait for observable HTTP, projection, and DOM changes with deadlines. They use real application services and no fixed delays. Failed attempts retain screenshots, traces, and videos. Authentication state and browser reports are local artifacts and must stay out of Git.
+- The Profile picture journey creates a throwaway Clerk user for each attempt and deletes only that user. It refuses production keys and fails, rather than skips, when configuration is missing.
+- The catalogue journey uploads unique pixels each time, so existing images can't hide a broken processing path. Those wallpapers stay behind because the application has no deletion flow.
+- Results are never cached. Services, infrastructure, and credentials change independently of this workspace.

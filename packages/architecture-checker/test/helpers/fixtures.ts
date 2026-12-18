@@ -40,8 +40,6 @@ export function fixture(
 	};
 }
 
-export type Fixture = ReturnType<typeof fixture>;
-
 export function validGraph(
 	project: Pick<ReturnType<typeof fixture>, "write" | "source">,
 ) {

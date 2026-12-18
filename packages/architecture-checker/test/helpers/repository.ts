@@ -52,5 +52,3 @@ export function temporaryRepository(t: TestContext & object, prefix: string) {
 		runWorkspaces: () => check(root, "--workspaces"),
 	};
 }
-
-export type TemporaryRepository = ReturnType<typeof temporaryRepository>;

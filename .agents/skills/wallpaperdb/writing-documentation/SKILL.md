@@ -24,6 +24,12 @@ Don't describe how the code works. The code is the source. Document only what a 
 6. Know how readers reach this document and what they have already read on the way. Don't repeat or re-link it. For example, every agent reads `AGENTS.md` and a skill's description, so don't restate or link what they already cover.
 7. Delete no-ops: sentences that don't change what the reader does. Listing the caller's inputs is a common one, and it makes optional inputs look required.
 
+## Skills and AGENTS.md
+
+1. Refer to skills as `$<skillname>`, not Markdown links.
+2. Put in `AGENTS.md` only what at least 90% of agents working in its scope need. Put specialized guidance in a skill or a linked document with a clear reading trigger.
+3. These rules cover our own skills and our edits to upstream skills. Leave untouched upstream content as it is.
+
 ## Edit
 
 1. To fix a step, rewrite it. Don't append a clause or an exception.

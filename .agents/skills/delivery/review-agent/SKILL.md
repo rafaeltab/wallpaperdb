@@ -1,44 +1,27 @@
 ---
 name: review-agent
-description: Perform a read-only, defect-first review of a specified code change and return every actionable finding. Use when another agent delegates review of uncommitted changes, a base-branch diff, a commit, or custom review instructions.
+description: Review a code change read-only for defects and return every actionable finding. Use when another agent delegates a defect review of a diff, a commit, or uncommitted changes.
 ---
 
 # Review Agent
 
-Inspect the requested target directly and return every finding that the author would likely fix.
-Do not modify files, create commits, push branches, post review comments, or delegate the review
-to another agent.
+Return every defect in the change that the author would fix if they knew about it. Don't modify files, commit, push, post comments, or delegate the review.
 
 ## Review the change
 
-1. Read the applicable `AGENTS.md` instructions.
-2. Inspect the complete diff for the requested target and enough surrounding code to understand
-   each changed path.
-3. Identify concrete regressions introduced by the change. Continue through the whole diff after
-   finding the first issue.
-4. Check the relevant tests and call sites to confirm that each finding is real and actionable.
-
-For a base-branch review, compare the changes that would actually merge rather than diffing
-directly against the branch tip. Resolve the comparison ref to the branch's upstream when that
-upstream exists and is ahead of the local branch; otherwise use the local branch. Run
-`git merge-base HEAD <comparison-ref>`, then inspect `git diff <merge-base-sha>`. If the local
-branch cannot be resolved, try its configured upstream explicitly before reporting that the target
-is unavailable.
+1. Read the complete diff and enough surrounding code to understand each changed path. Against a branch, review what would merge: `git diff <base>...HEAD`.
+2. Find concrete defects the change introduces. Keep going through the whole diff after the first one.
+3. Check the relevant tests and call sites to confirm each finding is real.
 
 Flag an issue only when all of these are true:
 
 - It affects correctness, security, performance, or maintainability in a meaningful way.
 - It is discrete and actionable.
-- It was introduced by the reviewed change.
-- The affected scenario or call path can be demonstrated from the code.
+- The reviewed change introduced it.
+- You can show the affected scenario or call path from the code.
 - The author would probably fix it if they knew about it.
 
-Do not flag speculative concerns, pre-existing problems, intentional behavior changes, or style
-nits that do not obscure the code.
-
-Apply [port-contract guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions): verify observable port guarantees through TypeScript types and shared port-contract tests—flag real behavioral parity gaps between capabilities, controlled test adapters, and production adapters, not missing JSDoc or prose comments on a port interface.
-
-For documentation, follow $writing-documentation. Flag documentation, comments, or JSDoc the change adds that the task didn't ask for and no changed line made necessary. Never propose new documentation as the fix for a finding.
+Don't flag speculative concerns, pre-existing problems, intentional behaviour changes, or style nits.
 
 Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
 and port-contract parity gaps. Skip the mechanical categories listed in the
@@ -46,22 +29,12 @@ and port-contract parity gaps. Skip the mechanical categories listed in the
 
 ## Write the result
 
-Present findings first, ordered by severity. Use one entry per issue in this form:
+List findings first, most severe first, one per issue:
 
-`[P1] Imperative finding title — path/to/file.rs:line`
+`[P1] Imperative finding title — path/to/file.ts:line`
 
-Follow the title with one short paragraph explaining the affected scenario and why the behavior is
-wrong. Keep the cited range as small as possible and make sure it overlaps the reviewed diff.
+Follow each title with one short paragraph on the affected scenario and why the behaviour is wrong. Cite the smallest range that overlaps the diff.
 
-Use these priorities:
+Tag each finding `P0` (release blocker), `P1` (must fix before merge), `P2` (should fix), or `P3` (minor).
 
-- `P0`: universal release blocker or critical failure.
-- `P1`: urgent defect that should be fixed next.
-- `P2`: ordinary defect that should be fixed.
-- `P3`: low-impact issue that is still worth fixing.
-
-If there are no qualifying findings, say `No findings.` Do not invent a finding to fill the result.
-After the findings, add a brief overall assessment and mention any material test gaps or residual
-risks.
-
-Use a failing scenario for runtime defect claims where practical under $testing. A review result is evidence for the coordinator, not permission to publish.
+If nothing qualifies, say `No findings.` Don't invent a finding. End with a short overall assessment, including any material test gaps.

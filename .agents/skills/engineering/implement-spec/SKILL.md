@@ -15,7 +15,7 @@ Run each ticket in its own worker: a T3 thread in a new worktree, or a subagent 
 3. Start a worker for each ticket on the frontier. Branch it from the top of the trunk, or the stack's base branch while the trunk is empty. Have it run $do-work, publishing a ready PR that targets the top of the trunk.
 4. Join finished tickets to the trunk one at a time. Join tickets that other tickets wait on first, then the rest in the order they finished. To join a ticket, have its worker:
    1. Rebase onto the top of the trunk, retarget its PR there, and add it to the stack with `gh stack link`.
-   2. Run `make ci` if resolving conflicts changed code. Get the change re-reviewed only if those changes are substantial.
+   2. Run `make ci` if resolving conflicts changed code. If those changes are substantial, run $review-loop for one round on them.
    3. Run $babysit-pr until CI is green.
 5. After each join, start workers for the new frontier, as in step 3.
 6. When a fix lands on a trunk PR and its CI is green, rebase the PRs above it in stack order. Don't re-review or run `make ci` for this; $babysit-pr keeps them green.

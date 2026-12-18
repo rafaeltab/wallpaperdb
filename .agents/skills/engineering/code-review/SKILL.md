@@ -28,7 +28,7 @@ Before going further, confirm the fixed point resolves (`git rev-parse <fixed-po
 
 ### 2. Identify the spec source
 
-Use originating requirements supplied by the invoking workflow or established in the current conversation as the spec source. When $do-work invokes this review, use its recorded requirements and starting comparison. Follow their issue or document references for supporting context.
+Use originating requirements supplied by the invoking workflow or established in the current conversation as the spec source. Follow their issue or document references for supporting context.
 
 If requirements are not already available, look for the originating spec in this order:
 
@@ -43,29 +43,7 @@ When production behavior, tests, or test helpers change, gather the full affecte
 
 Use the repository root's [coding guidelines index](../../../../CODING_STANDARDS.md) to select all guidelines applicable to the changes under review. Follow contextual links when the change touches their stated scope. Skills and contribution guides govern their respective workflows; existing implementation examples and historical plans do not add coding standards.
 
-For defect-fixing diffs, include the defect verification section of $testing in the workflow sources supplied to both reviewers.
-
-**Tool-enforced boundary:** Both axes skip the mechanical categories that automated checks own, as listed in the [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md).
-
-On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
-
-- **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
-- **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
-
-Each smell reads *what it is* → *how to fix*; match it against the diff:
-
-- **Mysterious Name**: a function, variable, or type whose name doesn't reveal what it does or holds. → rename it; if no honest name comes, the design's murky.
-- **Duplicated Code**: the same logic shape appears in more than one hunk or file in the change. → extract the shared shape, call it from both.
-- **Feature Envy**: a method that reaches into another object's data more than its own. → move the method onto the data it envies.
-- **Data Clumps**: the same few fields or params keep travelling together (a type wanting to be born). → bundle them into one type, pass that.
-- **Primitive Obsession**: a primitive or string standing in for a domain concept that deserves its own type. → give the concept its own small type.
-- **Repeated Switches**: the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
-- **Shotgun Surgery**: one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
-- **Divergent Change**: one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
-- **Speculative Generality**: abstraction, parameters, or hooks added for needs the spec doesn't have. → delete it; inline back until a real need shows.
-- **Message Chains**: long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
-- **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
-- **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
+For defect-fixing diffs, include [defect verification](../../wallpaperdb/testing/SKILL.md#verify-defect-fixes) in the workflow sources supplied to both reviewers.
 
 ### 4. Dispatch axes requiring fresh review
 
@@ -74,20 +52,22 @@ Use the applicability decisions from step 1. Spawn one sub-agent per axis requir
 **Standards sub-agent prompt** should include:
 
 - The full diff command and commit list.
-- The list of standards-source files you found in step 3, **plus the [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md) and the smell baseline from step 3** pasted in full (the sub-agent has no other access to them).
-- The brief: "Focus on semantic standards, architectural modeling trade-offs, port-contract parity, and baseline smells; skip the tool-enforced mechanical categories listed above. Report, per file/hunk where relevant, (a) every place the diff violates a documented semantic standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Under 400 words."
+- The list of standards-source files you found in step 3.
+- The brief: "Report every place the diff violates a documented standard. Cite the standard's file and rule for each finding; drop any finding you can't cite. Skip anything tooling enforces. Under 400 words."
 
 **Spec sub-agent prompt** should include:
 
 - The diff command and commit list.
-- The path or fetched contents of the spec, plus the [tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md).
-- The brief: "Focus on behavioral spec conformance and scope; skip the tool-enforced mechanical categories listed in the tool-enforced boundary. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+- The path or fetched contents of the spec.
+- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
 - For affected behavior, also assess the owning tests against the shared and subject-specific testing principles. For a test-quality finding, cite its assertion or missing case, the supporting requirement, and a plausible incorrect outcome the suite would accept or an unnecessary implementation dependency. Check surrounding independent encode/decode cases before criticizing a round trip. Distinguish explicit stability, idempotency, and input-preservation comparisons from circular expectations. Source text, serialized output and interactions may themselves be public contracts. Report supported defects and unresolved evidence gaps separately; a clean result is valid, and numerical readability limits or a finding quota are not review goals.
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
 **Include in both sub-agent prompts** (applying the [minimal-comments policy](../../../../docs/coding-standards/project-organization.md#documentation) and [port-contract guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions)):
+
+- **Priority**: Tag each finding `P0` (release blocker), `P1` (must fix before merge), `P2` (should fix), or `P3` (minor).
 
 - **Comments and docs**: Follow $writing-documentation. Flag documentation, comments, or JSDoc the diff adds that the task didn't ask for and no changed line made necessary; recommend removing it. Flag prose that describes how the code works. Fix a wrong or stale doc line by correcting or deleting that line. Never propose new documentation as the fix for a finding. Skip wording polish.
 - **Port contracts**: Verify observable port guarantees through TypeScript types and shared port-contract tests—flag real behavioral parity gaps between capabilities, controlled test adapters, and production adapters, not missing JSDoc or prose comments on a port interface.

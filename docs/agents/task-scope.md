@@ -1,9 +1,9 @@
 # Task scope
 
-The request, selected issue or spec, and existing user decisions define the work. Automatic pickup and review findings carry the same limits. Make routine implementation choices and repair failures of agreed requirements without seeking approval again.
+The request, the selected issue or spec, and the user's earlier decisions define the work. This also holds for automatic pickup and review findings. Make routine choices and fix failures against agreed requirements without asking.
 
-Get explicit approval before changing requirements, observable behavior, supported environments, dependencies, architecture or guarantees beyond that agreement. Judge the effect regardless of diff size. Investigate uncertain boundaries, explain the proposed change, reason, tradeoffs and work that depends on it, then ask. Continue independent work while the decision is pending.
+Ask before changing requirements, observable behavior, supported environments, dependencies, architecture, or guarantees. Judge by effect, not diff size. Investigate unclear boundaries first. Then explain the change, reason, tradeoffs, and dependent work, and ask. Continue independent work meanwhile.
 
-Keep approvals, exclusions, proposals and dependent work in the existing session record, following the [documentation policy](../../AGENTS.md#documentation). Restore them before acting on resume, monitoring wakes and new review rounds. Apply each answer only to its proposal. Silence and repeated feedback confer no approval. If evidence changes, explain what changed and seek a new decision. Report deferred concerns and unmet gates accurately.
+Keep approvals, exclusions, proposals, and dependent work in the session record, outside the repository. Restore it on resume, monitoring wakes, and new review rounds. Apply each answer only to the proposal it answers. Silence and repeated feedback are not approval. If the evidence changes, explain what changed and ask again. Report deferred concerns and unmet gates as they are.
 
-Give workers and reviewers, including replacements, the scope, decisions, open proposals and affected work. Return new proposals to the coordinator for the user's decision. A reviewer can identify a valid concern outside scope. Record its merit separately from its disposition and reconcile it with prior decisions before assigning fixes.
+Give workers and reviewers, including replacements, the scope, decisions, open proposals, and affected work. They return new proposals to the coordinator, who asks the user. A reviewer may raise a valid concern outside scope. Record its merit separately from its disposition, and check earlier decisions before assigning a fix.

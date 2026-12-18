@@ -1,5 +1,5 @@
 interface:
   display_name: "Implement Spec"
-  short_description: "Implement spec tickets in worktrees and review the PR stack."
+  short_description: "Turn a spec's tickets into a stack of ready PRs with green CI."
 policy:
   allow_implicit_invocation: false

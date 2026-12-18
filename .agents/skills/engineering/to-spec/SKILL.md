@@ -12,7 +12,7 @@ The issue tracker and triage label vocabulary should have been provided to you.
 
 1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
-2. Before proposing test seams, load $testing and the applicable guidelines from [CODING_STANDARDS.md](../../../../CODING_STANDARDS.md). Use WallpaperDB's test vocabulary and choose the narrowest public boundary that owns each behavior. Add a wider test only for a distinct risk.
+2. Before proposing test seams, load $testing.
 
 Check with the user that the proposed seams match their expectations after applying that guidance.
 

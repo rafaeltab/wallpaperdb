@@ -43,7 +43,7 @@ When production behavior, tests, or test helpers change, gather the full affecte
 
 Use the repository root's [coding guidelines index](../../../../CODING_STANDARDS.md) to select all guidelines applicable to the changes under review. Follow contextual links when the change touches their stated scope. Skills and contribution guides govern their respective workflows; existing implementation examples and historical plans do not add coding standards.
 
-For defect-fixing diffs, include [defect verification](../../wallpaperdb/testing/SKILL.md#verify-defect-fixes) in the workflow sources supplied to both reviewers.
+For defect-fixing diffs, include [defect verification](../../delivery/testing/SKILL.md#fix-a-defect) in the workflow sources supplied to both reviewers.
 
 ### 4. Dispatch axes requiring fresh review
 
@@ -61,7 +61,7 @@ Use the applicability decisions from step 1. Spawn one sub-agent per axis requir
 - The path or fetched contents of the spec.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
-- For affected behavior, also assess the owning tests against the shared and subject-specific testing principles. For a test-quality finding, cite its assertion or missing case, the supporting requirement, and a plausible incorrect outcome the suite would accept or an unnecessary implementation dependency. Check surrounding independent encode/decode cases before criticizing a round trip. Distinguish explicit stability, idempotency, and input-preservation comparisons from circular expectations. Source text, serialized output and interactions may themselves be public contracts. Report supported defects and unresolved evidence gaps separately; a clean result is valid, and numerical readability limits or a finding quota are not review goals.
+- Check that each requirement has a test, and that the tests follow $testing.
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 

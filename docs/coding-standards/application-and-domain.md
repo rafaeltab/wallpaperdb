@@ -1,6 +1,6 @@
 # Backend application and domain
 
-Scope: backend capabilities, their application-owned ports, domain policy, and tests.
+Scope: backend capabilities, their application-owned ports, and domain policy.
 
 ## Effect and dependencies
 
@@ -21,7 +21,7 @@ For translation of external failures and safe responses, follow [adapter boundar
 ## Ports and transactions
 
 - Create application-owned ports only at genuine external-effect or technology boundaries. A port describes purposeful operations in the consuming capability's language and must not expose infrastructure or another bounded context's types. Opaque diagnostic causes follow the [failure policy](#outcomes-and-failures).
-- Express every observable port guarantee on which the application relies through TypeScript types, clear operation and type names, and executable [port-contract tests](adapters.md#testing)—not prose JSDoc comments (permit a brief comment only when a port invariant cannot be encoded in types or tests, per the [minimal-comments policy](project-organization.md#documentation)). Production and controlled test adapters must satisfy the same contract, verified by shared port-contract tests run against both.
+- Express every observable port guarantee on which the application relies through TypeScript types, clear operation and type names, and executable port-contract tests—not prose JSDoc comments (permit a brief comment only when a port invariant cannot be encoded in types or tests, per the [minimal-comments policy](project-organization.md#documentation)). Production and controlled test adapters must satisfy the same contract, verified by shared port-contract tests run against both.
 - The application declares atomicity; adapters own transaction mechanics. Work that must commit together crosses one capability-scoped transactional port, expressed as a deep semantic operation or a scoped unit of work when decisions must occur inside the transaction.
 - Raw transactions must not enter application code, transaction-scoped collaborators must not escape their scope, and separate ports must never be assumed to share a transaction. Independently transactional resources remain separate and external effects do not run as part of a database transaction.
 
@@ -37,10 +37,3 @@ For concurrent writes and persistence enforcement, follow [persistence adapters]
 - Bound caller-controlled quantities that determine resource consumption. Enforce limits at the boundary that owns the constrained work; defaults and cost estimates do not replace those limits. For example, a capability owns its maximum page size, while a GraphQL adapter owns protocol-specific query limits.
 
 For capability/context placement and language ownership, follow [backend architecture](project-organization.md#backend-architecture).
-
-## Testing
-
-- Capability tests call a driving port and assert its result and declared driven-port effects using controlled adapters. They test the whole capability as the unit, not its internal classes. Test business outcomes at this boundary.
-- Focused tests of complex pure domain logic are appropriate when they improve diagnosis or cheaply cover a substantial decision table; they need not duplicate capability tests.
-
-Apply the [shared testing principles](project-organization.md#shared-testing-principles) and the [port guarantees above](#ports-and-transactions) when constructing controlled adapters. If the behavior belongs to a transport or external system, use [adapter tests](adapters.md#testing).

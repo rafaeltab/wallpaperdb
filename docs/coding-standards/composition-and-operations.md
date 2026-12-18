@@ -1,6 +1,6 @@
 # Backend composition and operations
 
-Scope: backend configuration, dependency composition, running resources and tasks, telemetry, and composition/deployment tests.
+Scope: backend configuration, dependency composition, running resources and tasks, and telemetry.
 
 ## Configuration and lifecycle
 
@@ -23,11 +23,3 @@ For ambiguous effects spanning independent resources, follow [delivery reliabili
 - When changing metrics consumed by dashboards or alerts, preserve compatibility or update those consumers together. Changes to what a metric measures must also be reflected in affected queries, descriptions, and alert conditions.
 
 For opaque diagnostic causes and application decisions, follow [outcomes and failures](application-and-domain.md#outcomes-and-failures). Public responses follow [adapter disclosure rules](adapters.md#public-http-apis).
-
-## Testing
-
-- Integration tests prove that the composition root and real adapters work together through a small representative path; they do not repeat the capability's full behavioral matrix. Test wiring at this boundary.
-- End-to-end tests prove only crucial flows through deployed artifacts and real application boundaries. Test deployment risk at this boundary.
-- Test that the telemetry mechanism works. Avoid tests asserting individual traces or logs. Metrics may be tested where useful, but metric tests are not required. This is an explicit qualification of the general requirement to test observable guarantees.
-
-Apply the [shared testing principles](project-organization.md#shared-testing-principles). Capability decisions belong in [capability tests](application-and-domain.md#testing); protocol and infrastructure semantics belong in [adapter tests](adapters.md#testing).

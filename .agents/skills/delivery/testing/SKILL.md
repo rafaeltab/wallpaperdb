@@ -1,0 +1,58 @@
+---
+name: testing
+description: How to choose, write, and run tests. Use before writing or changing tests, when fixing a defect, or when tests won't run.
+---
+
+# Testing
+
+The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boundaries, and tags. Make targets such as `test-unit` select workspace scripts. They don't set a test's boundary.
+
+## Choose a scope
+
+1. Pick the narrowest scope that owns the behaviour. Repeat a scenario in a wider scope only for a risk that scope adds.
+2. Use the browser runtime only for behaviour that needs real focus, measurement, or animation.
+
+## Every test
+
+1. Make each assertion tell the right outcome from a plausible wrong one. Derive expected values from requirements or independent examples, not from the production calculation. Add round trips to independent encode and decode examples, not in place of them.
+2. Test through public interfaces. Don't test private methods, and don't check a result through a side channel, such as querying the database instead of calling the interface.
+3. Test one behaviour per test, and name the test after what it verifies, not how. Keep the important inputs and expected outcomes in the test, not in helpers.
+4. Make tests deterministic, independently runnable, and parallel-safe. Control nondeterministic inputs. Isolate data and state. Wait for an observable condition with a deadline, not a fixed sleep.
+5. Put tags that a whole suite shares on the suite.
+
+## By scope
+
+- **Capability tests:** Prefer controlled driven adapters over mocks, and use mocks sparingly. Assert observable port effects. Assert an interaction only when the port contract specifies it.
+- **Capability and driven adapter tests:** For a stateful port, run the same contract cases against the controlled and the production adapter. Keep those cases with the capability's tests. Give each adapter its own state, and check effects through public interfaces. Keep production-only failure checks in the driven adapter tests.
+- **Driving adapter tests:** Cover each declared outcome and typed failure. Use the unit boundary unless the contract needs real transport or infrastructure.
+- **Journey tests:** Keep them to a few crucial flows. The [browser workspace README](../../../../apps/web-e2e/README.md) covers setup.
+
+## By subject
+
+- **Telemetry:** Test that it works, not individual traces or logs. Metric tests are optional.
+- **Complex frontend editors:** In component or UI composition tests, cover dirty-draft preservation, captured confirmations, competing commands, navigation, and session replacement.
+
+## Fix a defect
+
+1. Write a failing test that reproduces the defect before you change the code.
+2. When the fix adds a restriction, also test a closely related valid case that must keep working. If the restriction rejects a supported caller, fix the restriction, not the caller.
+
+## Flaky tests
+
+- Fix a test that your change made flaky in that same change.
+- Don't hide flakiness with retries.
+- Quarantine a flaky test only with an issue that tracks its repair. Remove `status/quarantined` once the repair is verified. Remove `status/flaky` once the evidence shows the test is stable.
+
+## Run tests
+
+- Run selected tests with `make test-focused PACKAGE=<workspace> ARGS='<file or filter>'`.
+- Run the tests that produce coverage before `make coverage-summary`.
+- Local `make ci` skips E2E tests. Run them with `make test-e2e`. It starts the browser stack and its dependencies, so don't start them yourself.
+
+## Container failures
+
+- Integration and E2E suites start their own containers. Make sure Docker is running.
+- Use the endpoints the tester supplies. Host test code needs the published host address and mapped port. A service on the test Docker network needs the network alias and internal port.
+- Await tester setup before using resources, and await cleanup. When teardown hangs, look for live clients, consumers, and application lifetimes before you raise timeouts.
+- When you diagnose resource exhaustion, run container tests serially. More concurrency or retries can hide the cause.
+- For the builder API, read the [test-utils source](../../../../packages/test-utils/src/) and existing test setups.

@@ -1,7 +1,6 @@
 ## GitHub publication
 
-
-Refer to [change publication](docs/agents/change-publication.md) for github publication guidance.
+Refer to [change publication](docs/agents/change-publication.md) for GitHub publication guidance.
 
 ## Coding standards
 

@@ -1,19 +1,23 @@
 ---
 name: implement-spec
-description: "Implement a spec's tickets sequentially in T3 worktrees, stack their PRs, and verify the complete spec."
+description: Implement a spec's tickets as a stack of ready PRs with green CI.
 disable-model-invocation: true
 ---
 
-The coordinator dispatches each ticket manually through T3 and owns the PR stack through complete-spec review and validation.
+Spec in, stack of ready PRs with green CI out.
 
-Apply [task scope](../../../../docs/agents/task-scope.md) throughout coordination and complete-spec review. Include its scope and decision context in ticket-thread and reviewer briefs and the existing progress record.
+The stack is the trunk. It starts on the stack's base branch: the branch the user names, or `main`. Tickets join it one at a time and stay on it. The frontier is the tickets whose blockers are all on the trunk.
 
-Keep long-running non-review work (implementation, CI repair, and requested restacks) in the owning ticket thread, a main session that [project settings](../../../../.claude/settings.json) cache for 1 hour. The coordinator uses subagents only for reviews. Review subagents, here and in $do-work, keep the default 5-minute cache, so leave `subagentPromptCacheTtl` unset. Restack only under the [restacking rule](references/stack-recovery.md#restacking).
+Run each ticket in its own worker: a T3 thread in a new worktree, or a subagent if the user asks for one. Use the same worker for everything on its ticket. Brief workers with links to the spec, ticket, and notes instead of restating them. You coordinate and don't implement tickets yourself.
 
-1. Read the full spec, tickets, comments, and dependencies through the [issue tracker](../../../../docs/agents/issue-tracker.md). Order unfinished tickets by dependency. Verify already-landed requirements before excluding them.
-2. Follow [setup](references/setup.md). For each ticket, launch one ordinary T3 thread with `t3_thread_launch` in a separate worktree. Base the first on fetched `main`, and each later ticket on the preceding PR's verified published head. The coordinator owns branch and worktree setup.
-3. Give the thread the issue, full spec, predecessor PR, current workflow instructions, the [restacking rule](references/stack-recovery.md#restacking), and [publication constraints](references/stack-recovery.md#publishing), including its expected remote tip or absence. Tell it to use $do-work through publication, keeping its PR draft. Wait on each of its runs, including later sends (answers, repairs, continuation, restacks), with `t3_thread_wait` and `untilDelegatedWorkSettled:true` under the [waiting rule](../../../../AGENTS.md#waiting): on a timeout, end the turn on its `next` wake, or call again when it gives none. While the launch is still preparing without a run, end the turn and resume on its completion wake, which covers only the first run. A PR watch you set on its published PR adds wakes for failed checks, comments, reviews and conflicts but not for a green push. Report a manual-resume gap naming the pending threads only when no wait or wake is available. Then verify the published PR, passing reviews, validation, and issue evidence before starting the next ticket; a reported base conflict alone does not block it.
-4. Keep one PR per ticket: the first targets `main`, each later PR targets the preceding PR. Follow [stack publication and recovery](references/stack-recovery.md). Record ticket threads, worktrees, PRs, and passing commits outside the repository. Reuse existing threads for repairs and [continuation](references/continuation.md).
-5. After every ticket is published, run separate $code-review and $review-agent subagents in parallel on the complete stack against current `main`. Give them the full spec and all tickets. Require the Spec review to account for every requirement with implementation and validation evidence, including cross-ticket behavior and requirements missing from tickets. Record comparisons and results. Assess existing evidence before repeating reviews after implementation or base branch changes; retain applicable evidence and review affected or unresolved work with its interactions.
-6. Fix every confirmed in-scope gap in its owning ticket thread with new commits. For authorized required work without an owner, add a ticket and run it through steps 2–4 in dependency order. Apply task scope to proposed expansions before assigning implementation. Refresh validation and reviews for repaired layers, and report upper layers that lack a repair. Then repeat the complete-spec review, judging each repaired requirement at its owning layer's verified head, until no required work or scope decisions remain pending. Report user-deferred proposals separately.
-7. Report merge conflicts and layers that lack lower-layer repairs, and continue to readiness only after an instructed restack resolves them. Validate the completed top branch with $testing, then verify published heads and PR targets match the validated work covered by direct or carried-forward review evidence. Mark PRs ready, recheck complete native membership, order, and readiness for multi-ticket stacks, verify tickets are `In Review`, and report PRs, thread links, validation, and the final spec verdict. Keep worktrees for repairs. Leave issues open until landing; merge only when explicitly requested, following [landing rules](references/landing.md).
+1. Read the spec and its tickets, and work out which tickets block which.
+2. If the tickets need exploration, have a subagent explore the relevant code and docs and save notes outside the repository. Link the notes in every worker brief.
+3. Start a worker for each ticket on the frontier. Branch it from the top of the trunk, or the stack's base branch while the trunk is empty. Have it run $do-work, publishing a ready PR that targets the top of the trunk.
+4. Join finished tickets to the trunk one at a time. Join tickets that other tickets wait on first, then the rest in the order they finished. To join a ticket, have its worker:
+   1. Rebase onto the top of the trunk, retarget its PR there, and add it to the stack with `gh stack link`.
+   2. Run `make ci` if resolving conflicts changed code. Get the change re-reviewed only if those changes are substantial.
+   3. Run $babysit-pr until CI is green.
+5. After each join, start workers for the new frontier, as in step 3.
+6. When a fix lands on a trunk PR and its CI is green, rebase the PRs above it in stack order. Don't re-review or run `make ci` for this; $babysit-pr keeps them green.
+7. When every ticket is on the trunk with green CI, run $code-review on the whole stack against the spec. Have a new worker fix its findings on a branch from the top of the trunk, publish them as one more PR on top of the stack, and run $babysit-pr until CI is green.
+8. Report the PR links in stack order.

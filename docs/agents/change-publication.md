@@ -8,3 +8,10 @@ All rules here only apply to WallpaperDB. Unless the user specified otherwise yo
 - Mark a draft PR as ready for review
 
 Use the $pr skill for creating PRs.
+
+## Pull request history
+
+- PRs merge by rebase.
+- Fix review findings with new commits.
+- Resolve conflicts with the base by rebasing, never by merging the base into the PR.
+- If only the base moved, existing reviews and CI still count.

@@ -228,7 +228,9 @@ test(
 		const result = project.run();
 		expect(result.stderr).toMatch(/RelayedError.*contract\.ts/);
 		expect(result.stderr).toMatch(/RelayedPort.*contract\.ts/);
-		expect(result.stderr).not.toMatch(/relayedHelper|relayedNamespace|relayedSearch/);
+		expect(result.stderr).not.toMatch(
+			/relayedHelper|relayedNamespace|relayedSearch/,
+		);
 	},
 );
 

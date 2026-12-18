@@ -2,7 +2,8 @@
 
 Skills live in category folders, following [Matt Pocock's organization](https://github.com/mattpocock/skills/tree/main/skills):
 
-- [Engineering](engineering/): code, design, reviews, and implementation planning.
+- [Delivery](delivery/): implementing, reviewing, and publishing changes.
+- [Engineering](engineering/): code, design, and implementation planning.
 - [Productivity](productivity/): interviews, writing, and other workflows.
 - [WallpaperDB](wallpaperdb/): workflows maintained for this repository.
 

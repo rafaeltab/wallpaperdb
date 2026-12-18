@@ -22,10 +22,6 @@ Keep each tool call to a few minutes at most. Hand GitHub check waits to T3's PR
 
 For skill installation, updates, or moves, follow the [skill layout](.agents/skills/README.md) and update the [Claude Code links](docs/agents/claude-code.md).
 
-### Task scope
-
-Read [task scope](docs/agents/task-scope.md) when planning, implementing, reviewing, delegating, monitoring, or automatically picking up work, and when resuming any of those workflows.
-
 ### Issue tracker
 
 Issues and specs are tracked in GitHub Issues, with membership and lifecycle status in the WallpaperDB GitHub Project. Read `docs/agents/issue-tracker.md` when creating, planning, implementing, reopening, or reviewing issue work, and when changing a PR for an issue. External pull requests are not a triage surface.

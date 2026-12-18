@@ -144,7 +144,7 @@ it.each([
 		expect(result.calls).toEqual([
 			{
 				stage: "workspace",
-				args: `run build lint check-types format:check lint:file-size //#lint:markdown //#lint:dead-code --concurrency=4 --output-logs=${mode}`,
+				args: `run build lint check-types format:check lint:file-size //#lint:markdown //#lint:dead-code lint:architecture //#architecture:workspaces --concurrency=4 --output-logs=${mode}`,
 				suiteSlots: "",
 				dockerSlots: "",
 			},
@@ -167,7 +167,7 @@ it(
 		expect(result.calls).toEqual([
 			{
 				stage: "workspace",
-				args: "run build lint check-types format:check lint:file-size //#lint:markdown //#lint:dead-code --concurrency=1 --output-logs=errors-only",
+				args: "run build lint check-types format:check lint:file-size //#lint:markdown //#lint:dead-code lint:architecture //#architecture:workspaces --concurrency=1 --output-logs=errors-only",
 				suiteSlots: "",
 				dockerSlots: "",
 			},
@@ -190,7 +190,7 @@ it(
 		expect(result.calls).toEqual([
 			{
 				stage: "workspace",
-				args: "run build lint check-types format:check lint:file-size //#lint:markdown //#lint:dead-code --concurrency=4 --output-logs=errors-only",
+				args: "run build lint check-types format:check lint:file-size //#lint:markdown //#lint:dead-code lint:architecture //#architecture:workspaces --concurrency=4 --output-logs=errors-only",
 				suiteSlots: "",
 				dockerSlots: "",
 			},

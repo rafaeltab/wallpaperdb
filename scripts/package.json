@@ -9,9 +9,6 @@
 			"import": "./dist/operator-inbox.js"
 		}
 	},
-	"bin": {
-		"wallpaperdb-check-architecture": "./check-architecture.ts"
-	},
 	"scripts": {
 		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
 		"format": "biome format --write .",

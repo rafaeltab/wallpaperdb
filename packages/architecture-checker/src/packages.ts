@@ -1,12 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-	files,
-	importPaths,
-	isInsideDirectory,
-} from "./architecture-exports.ts";
-
-type TypeScript = typeof import("typescript");
+import ts from "typescript";
+import { files, importPaths, isInsideDirectory } from "./exports.ts";
 
 export interface WorkspacePackage {
 	readonly directory: string;
@@ -92,10 +87,7 @@ export function isDelegatingComposition(
 		);
 }
 
-function isSymbolGlobalExpression(
-	ts: TypeScript,
-	node: import("typescript").Expression,
-) {
+function isSymbolGlobalExpression(node: ts.Expression) {
 	if (ts.isIdentifier(node)) return node.text === "Symbol";
 	return (
 		ts.isPropertyAccessExpression(node) &&
@@ -105,27 +97,24 @@ function isSymbolGlobalExpression(
 	);
 }
 
-function isSymbolForAccess(ts: TypeScript, node: import("typescript").Node) {
+function isSymbolForAccess(node: ts.Node) {
 	if (ts.isPropertyAccessExpression(node)) {
 		return (
-			isSymbolGlobalExpression(ts, node.expression) && node.name.text === "for"
+			isSymbolGlobalExpression(node.expression) && node.name.text === "for"
 		);
 	}
 	return (
 		ts.isElementAccessExpression(node) &&
-		isSymbolGlobalExpression(ts, node.expression) &&
+		isSymbolGlobalExpression(node.expression) &&
 		ts.isStringLiteralLike(node.argumentExpression) &&
 		node.argumentExpression.text === "for"
 	);
 }
 
-export function symbolForNodes(
-	ts: TypeScript,
-	source: import("typescript").SourceFile,
-): import("typescript").Node[] {
-	const matches: import("typescript").Node[] = [];
-	function visit(node: import("typescript").Node) {
-		if (isSymbolForAccess(ts, node)) matches.push(node);
+export function symbolForNodes(source: ts.SourceFile): ts.Node[] {
+	const matches: ts.Node[] = [];
+	function visit(node: ts.Node) {
+		if (isSymbolForAccess(node)) matches.push(node);
 		ts.forEachChild(node, visit);
 	}
 	visit(source);
@@ -247,7 +236,6 @@ function crossPackageImportError(
 }
 
 function checkPackageSource(
-	ts: TypeScript,
 	repo: string,
 	owner: DelegatedPackage,
 	packages: readonly DelegatedPackage[],
@@ -262,12 +250,12 @@ function checkPackageSource(
 			ts.ScriptTarget.Latest,
 			true,
 		);
-		const locate = (node: import("typescript").Node) =>
+		const locate = (node: ts.Node) =>
 			`${path.relative(repo, filename)}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
-		for (const node of symbolForNodes(ts, source)) {
+		for (const node of symbolForNodes(source)) {
 			errors.push(symbolForMessage(locate(node), owner.name));
 		}
-		for (const { specifier, node } of importPaths(ts, source)) {
+		for (const { specifier, node } of importPaths(source)) {
 			const target = importedPackage(filename, specifier, packages);
 			const error = target
 				? crossPackageImportError(owner, target, locate(node))
@@ -277,15 +265,12 @@ function checkPackageSource(
 	}
 }
 
-export function checkDelegatedLayout(
-	ts: TypeScript,
-	layout: DelegatedLayout,
-): string[] {
+export function checkDelegatedLayout(layout: DelegatedLayout): string[] {
 	const errors: string[] = [];
 	const packages = resolveDelegatedPackages(layout, errors);
 	errors.push(...undeclaredHexagonPackages(layout));
 	for (const owner of packages) {
-		checkPackageSource(ts, layout.repo, owner, packages, errors);
+		checkPackageSource(layout.repo, owner, packages, errors);
 	}
 	return errors;
 }

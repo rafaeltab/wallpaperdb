@@ -128,8 +128,6 @@
 	"packages/factory-http-contract/test/v2-http.test.ts": 23325,
 	"packages/factory-test-fixtures/src/protocol.ts": 90719,
 	"packages/vitest-config/test/coverage-slots.test.ts": 33894,
-	"scripts/check-architecture.test.ts": 77542,
-	"scripts/check-architecture.ts": 24050,
 	"scripts/ci-performance.test.ts": 36852,
 	"scripts/docker-validation.test.ts": 23318,
 	"scripts/local-e2e.test.ts": 65178,

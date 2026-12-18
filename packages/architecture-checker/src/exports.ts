@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 export interface SharedPackageSpec {
 	name: string;
@@ -22,11 +23,10 @@ export function files(directory: string): string[] {
 }
 
 export function importPaths(
-	ts: typeof import("typescript"),
-	source: import("typescript").SourceFile,
-): { specifier: string; node: import("typescript").Node }[] {
-	const imports: { specifier: string; node: import("typescript").Node }[] = [];
-	function visit(node: import("typescript").Node) {
+	source: ts.SourceFile,
+): { specifier: string; node: ts.Node }[] {
+	const imports: { specifier: string; node: ts.Node }[] = [];
+	function visit(node: ts.Node) {
 		if (
 			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
 			node.moduleSpecifier &&
@@ -79,6 +79,10 @@ function hasAllowedExportTarget(value: unknown): boolean {
 	return false;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isDeclaredPackageExport(
 	exportsField: unknown,
 	pkgName: string,
@@ -89,23 +93,15 @@ function isDeclaredPackageExport(
 	if (typeof exportsField === "string") {
 		return subpath === "." && exportsField.length > 0;
 	}
-	if (
-		exportsField &&
-		typeof exportsField === "object" &&
-		!Array.isArray(exportsField)
-	) {
-		const entries = Object.entries(exportsField);
-		if (entries.length === 0) return false;
-		const isSubpathMap = entries.some(([key]) => key.startsWith("."));
-		if (!isSubpathMap) {
-			return subpath === "." && hasAllowedExportTarget(exportsField);
-		}
-		if (!Object.hasOwn(exportsField, subpath)) return false;
-		return hasAllowedExportTarget(
-			entries.find(([key]) => key === subpath)?.[1],
-		);
+	if (!isRecord(exportsField)) return false;
+	// Without subpath keys, the whole object holds the conditions of ".".
+	if (!Object.keys(exportsField).some((key) => key.startsWith("."))) {
+		return subpath === "." && hasAllowedExportTarget(exportsField);
 	}
-	return false;
+	return (
+		Object.hasOwn(exportsField, subpath) &&
+		hasAllowedExportTarget(exportsField[subpath])
+	);
 }
 
 function targetsCapabilities(normalized: string): boolean {
@@ -127,53 +123,52 @@ function wildcardCanReachCapabilities(normalized: string): boolean {
 	);
 }
 
+function exportTargetError(
+	applicationName: string,
+	exportKey: string,
+	value: string,
+) {
+	const normalized = path.posix
+		.normalize(value.replace(/\\/g, "/"))
+		.replace(/^\.\//, "");
+	if (
+		(value.includes("*") || exportKey.includes("*")) &&
+		(targetsCapabilities(normalized) ||
+			wildcardCanReachCapabilities(normalized))
+	) {
+		return `${applicationName}: package.json export "${exportKey}" must not use wildcards targeting capabilities (${value})`;
+	}
+	return targetsCapabilities(normalized) &&
+		!capabilityEntryPattern.test(normalized)
+		? `${applicationName}: package.json export "${exportKey}" must target capabilities/<name>/index.ts or capabilities/<name>/index.js (${value})`
+		: undefined;
+}
+
+/** Export targets, each with the subpath key that exposes it. */
+function exportTargets(
+	value: unknown,
+	exportKey: string,
+): { exportKey: string; target: string }[] {
+	if (typeof value === "string") return [{ exportKey, target: value }];
+	if (Array.isArray(value)) {
+		return value.flatMap((item) => exportTargets(item, exportKey));
+	}
+	if (!isRecord(value)) return [];
+	const entries = Object.entries(value);
+	const isSubpathMap = entries.some(([key]) => key.startsWith("."));
+	return entries.flatMap(([key, nested]) =>
+		exportTargets(nested, isSubpathMap ? key : exportKey),
+	);
+}
+
 export function validateCapabilityPackageExports(
 	applicationName: string,
 	exportsField: unknown,
 ): string[] {
-	const errors: string[] = [];
-
-	function visit(value: unknown, exportKey: string) {
-		if (value === null || value === undefined) return;
-		if (typeof value === "string") {
-			const normalized = path.posix
-				.normalize(value.replace(/\\/g, "/"))
-				.replace(/^\.\//, "");
-			if (
-				(value.includes("*") || exportKey.includes("*")) &&
-				(targetsCapabilities(normalized) ||
-					wildcardCanReachCapabilities(normalized))
-			) {
-				errors.push(
-					`${applicationName}: package.json export "${exportKey}" must not use wildcards targeting capabilities (${value})`,
-				);
-				return;
-			}
-			if (
-				targetsCapabilities(normalized) &&
-				!capabilityEntryPattern.test(normalized)
-			) {
-				errors.push(
-					`${applicationName}: package.json export "${exportKey}" must target capabilities/<name>/index.ts or capabilities/<name>/index.js (${value})`,
-				);
-			}
-			return;
-		}
-		if (Array.isArray(value)) {
-			for (const item of value) visit(item, exportKey);
-			return;
-		}
-		if (typeof value === "object") {
-			const entries = Object.entries(value);
-			const isSubpathMap = entries.some(([key]) => key.startsWith("."));
-			for (const [key, nested] of entries) {
-				visit(nested, isSubpathMap ? key : exportKey);
-			}
-		}
-	}
-
-	visit(exportsField, ".");
-	return errors;
+	return exportTargets(exportsField, ".").flatMap(({ exportKey, target }) => {
+		const error = exportTargetError(applicationName, exportKey, target);
+		return error ? [error] : [];
+	});
 }
 
 export function checkSharedPackageImport(

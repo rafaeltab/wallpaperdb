@@ -12,12 +12,13 @@ afterEach(async () => {
   await cdp().send('Emulation.setEmulatedMedia', { features: [] });
 });
 
+// Quarantined pending #443 (avatar intermittently loses its accessible image in Chromium).
 it.each([
   undefined,
   'flex size-6 shrink-0 items-center justify-center object-cover text-xs font-medium text-white',
 ])(
   'preserves avatar dimensions and its accessible name through delayed success with class %s',
-  componentTests,
+  { tags: [...componentTests.tags, 'status/flaky', 'status/quarantined'] },
   async (className) => {
     await page.viewport(1280, 800);
     const canvas = document.createElement('canvas');

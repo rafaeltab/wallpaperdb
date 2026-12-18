@@ -4,7 +4,7 @@ Scope: backend driving adapters, driven adapters, and external input/output tran
 
 ## Boundary translation
 
-- Parse external input into application-owned types before it crosses a driving port, and translate local concepts after they cross a driven port. Don't bypass validation with type or non-null assertions.
+- Parse external input into application-owned types before it crosses a driving port, and translate local concepts after they cross a driven port. Don't bypass validation with type or non-null assertions. [no-type-assertion.ts](../../packages/biome-test-rules/src/no-type-assertion.ts) and Biome's `noNonNullAssertion` reject them outside tests.
 - Translate validation and vendor failures into declared outcomes or application-owned typed errors. Keep library errors only as opaque diagnostic causes.
 
 ## Driving adapters
@@ -16,7 +16,7 @@ Scope: backend driving adapters, driven adapters, and external input/output tran
 
 ## Public HTTP APIs
 
-- REST error bodies and HTTP transport error bodies outside GraphQL responses use RFC 9457 Problem Details with a correct status code and an explicit, stable problem-type URI; `about:blank` is prohibited. WallpaperDB-specific types use `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`, whether or not the documentation file exists yet.
+- REST error bodies and HTTP transport error bodies outside GraphQL responses use RFC 9457 Problem Details with a correct status code and an explicit, stable problem-type URI; [no-about-blank-problem-type.ts](../../packages/biome-test-rules/src/no-about-blank-problem-type.ts) rejects `about:blank`. WallpaperDB-specific types use `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`, whether or not the documentation file exists yet.
 - Unexpected defects use the `generic-server` problem type and never expose stack traces, vendor failures, secrets, or implementation details.
 - GraphQL errors, including syntax and validation failures returned with an HTTP error status, keep GraphQL's response format: the required `errors`, applicable `data`, and application metadata in `extensions`. The same disclosure rules apply.
 - HTTP and GraphQL schemas are adapter contracts, separate from application and domain types. Until WallpaperDB has external consumers, a breaking change updates the contract and all its usages together. Don't add versioning.

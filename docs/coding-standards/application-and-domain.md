@@ -5,15 +5,15 @@ Scope: backend capabilities, their application-owned ports, and domain policy.
 ## Effect and dependencies
 
 - Use Effect for effectful operations, dependency composition, and resource lifecycles. Pure values and calculations stay plain TypeScript.
-- Each injected port is an application-owned interface with a colocated `Context.Service` key named `wallpaperdb.<app>.<capability>.<Name>`, such as `wallpaperdb.asset.delivery.AssetDelivery`. Don't use `Symbol.for(...)` tokens, TSyringe, or property injection.
+- Each injected port is an application-owned interface with a colocated `Context.Service` key named `wallpaperdb.<app>.<capability>.<Name>`, such as `wallpaperdb.asset.delivery.AssetDelivery`. Don't use property injection. The [architecture checker](../../scripts/check-architecture.ts) rejects `Symbol.for(...)` tokens, TSyringe, and `reflect-metadata`, and requires service keys in the contract module.
 - Build a port implementation with its key's `.of(...)`, or as a class that `implements` the port when it holds state or several private helpers.
 - Build services with Layers. Resolve an implementation's dependencies when the layer is built, not as requirements of port operations.
-- Application and domain code don't use global service locators or create or run runtimes.
+- Application and domain code don't use global service locators or create or run runtimes. [no-effect-runtime-execution.ts](../../packages/biome-test-rules/src/no-effect-runtime-execution.ts) rejects running effects in capabilities and driven adapters.
 
 ## Outcomes and failures
 
 - Return normal decisions, such as absence, validation rejection, quota denial, and no-ops, as values. Use a discriminated union when callers must tell outcomes apart. Don't wrap a value that already states the outcome.
-- Technical failures that stop an operation are application-owned tagged errors in Effect's error channel. Violated assumptions stay defects.
+- Technical failures that stop an operation are application-owned tagged errors in Effect's error channel. [no-plain-error.ts](../../packages/biome-test-rules/src/no-plain-error.ts) rejects plain `Error` in capabilities and driven adapters. Violated assumptions stay defects.
 - Errors may keep the underlying cause as opaque diagnostic context. Never branch on vendor errors, library validation details, or error-message text.
 - Keep a capability's user-facing text, such as rejection messages and display labels, in its `messages.ts`. Messages only insert the values they are given. Choosing a message, plurals, and date and number formatting stay with the caller.
 

@@ -7,7 +7,7 @@ description: Test-driven development. Use when the user wants to build features 
 
 TDD is the red → green loop. This skill covers where tests go and the rules of the loop; $testing covers how to write each test.
 
-When fixing a defect, apply [defect verification](../../delivery/testing/SKILL.md#fix-a-defect) throughout the loop.
+When fixing a defect, apply the "Fix a defect" section of $testing throughout the loop.
 
 When exploring the codebase, read `GLOSSARY.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
 

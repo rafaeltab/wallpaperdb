@@ -21,11 +21,7 @@ Flag an issue only when all of these are true:
 - You can show the affected scenario or call path from the code.
 - The author would probably fix it if they knew about it.
 
-Don't flag speculative concerns, pre-existing problems, intentional behaviour changes, or style nits.
-
-Focus on behavioral defects, concurrency and durability races, security or correctness regressions,
-and port-contract parity gaps. Skip the mechanical categories listed in the
-[tool-enforced boundary](../../wallpaperdb/review-loop/references/tool-enforced-boundary.md).
+Don't flag speculative concerns, pre-existing problems, intentional behaviour changes, style nits, or anything in the categories the [tool-enforced boundary](../review-loop/references/tool-enforced-boundary.md) lists.
 
 ## Write the result
 

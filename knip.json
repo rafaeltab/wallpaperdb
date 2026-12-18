@@ -22,7 +22,6 @@
 		"type": true
 	},
 	"ignore": [
-		".agents/**",
 		"test/fixtures/crap/**",
 		"packages/vitest-config/test/fixtures/**"
 	],

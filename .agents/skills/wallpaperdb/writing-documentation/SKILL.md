@@ -26,7 +26,7 @@ Don't describe how the code works. The code is the source. Document only what a 
 
 ## Skills and AGENTS.md
 
-1. Refer to skills as `$<skillname>`, not Markdown links.
+1. Refer to skills as `$<skillname>`, not Markdown links. The [Markdown link checker](../../../../scripts/check-markdown-links.ts) rejects links to a skill and links to missing files.
 2. Put in `AGENTS.md` only what at least 90% of agents working in its scope need. Put specialized guidance in a skill or a linked document with a clear reading trigger.
 3. These rules cover our own skills and our edits to upstream skills. Leave untouched upstream content as it is.
 

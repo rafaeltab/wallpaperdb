@@ -1,5 +1,9 @@
 import fs from "node:fs";
 
+/** The lint:architecture script every checked workspace declares. */
+export const checkScript =
+	'pnpm --filter @wallpaperdb/architecture-checker --fail-if-no-match run check "$PWD"';
+
 export interface ArchitectureConfig {
 	readonly capabilitiesPackage?: string;
 	readonly adapterPackages: readonly string[];

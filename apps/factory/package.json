@@ -15,7 +15,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings .",
-    "lint:architecture": "wallpaperdb-check-architecture apps/factory",
+    "lint:architecture": "pnpm --filter @wallpaperdb/architecture-checker --fail-if-no-match run check \"$PWD\"",
     "lint:fix": "biome lint --write .",
     "check-types": "tsc --noEmit",
     "check": "biome check --write .",

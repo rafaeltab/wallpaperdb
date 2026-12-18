@@ -21,7 +21,7 @@ export function findRepositoryRoot(start: string): string | undefined {
 }
 
 const usage =
-	"Usage: wallpaperdb-check-architecture <apps/<application>|packages/<package>>\n       wallpaperdb-check-architecture --workspaces";
+	"Usage: check-architecture <workspace directory>\n       check-architecture --workspaces";
 
 function result(errors: readonly string[], success: string): CliResult {
 	return errors.length > 0

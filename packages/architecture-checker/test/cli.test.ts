@@ -29,7 +29,7 @@ test(
 		for (const args of [[], ["apps/example", "--workspaces"]]) {
 			const result = runCli(args, project.root);
 			expect(result.exitCode).toBe(1);
-			expect(result.stderr).toMatch(/^Usage: wallpaperdb-check-architecture/);
+			expect(result.stderr).toMatch(/^Usage: check-architecture/);
 		}
 	},
 );

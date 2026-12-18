@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type ts from "typescript";
-import { type ArchitectureConfig, parseArchitectureConfig } from "./config.ts";
+import {
+	type ArchitectureConfig,
+	checkScript,
+	parseArchitectureConfig,
+} from "./config.ts";
 import {
 	checkEntryPoint,
 	checkImport,
@@ -99,15 +103,14 @@ function checkLinkedPackage(
 	matched: WorkspacePackage,
 	errors: string[],
 ): SharedPackageSpec {
-	const expectedScript = `wallpaperdb-check-architecture packages/${path.basename(matched.directory)}`;
 	if (!fs.existsSync(path.join(matched.directory, "quality.config.json"))) {
 		errors.push(
 			`${name}: capabilitiesPackage ${targetName} requires quality.config.json`,
 		);
 	}
-	if (lintArchitectureScript(matched.manifest) !== expectedScript) {
+	if (lintArchitectureScript(matched.manifest) !== checkScript) {
 		errors.push(
-			`${name}: capabilitiesPackage ${targetName} requires lint:architecture set to "${expectedScript}"`,
+			`${name}: capabilitiesPackage ${targetName} requires lint:architecture set to ${JSON.stringify(checkScript)}`,
 		);
 	}
 	return {

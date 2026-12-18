@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { fixture, validGraph } from "./helpers/fixtures.ts";
 import { sharedPackageFixture } from "./helpers/packages.ts";
 import { serviceCompositionTests } from "./helpers/tags.ts";
+import { checkScript } from "../src/config.ts";
 
 test(
 	"architecture workspace check rejects a deployable backend without opt-in",
@@ -19,7 +20,7 @@ test(
 			JSON.stringify({
 				name: "@wallpaperdb/example",
 				scripts: {
-					"lint:architecture": "wallpaperdb-check-architecture apps/example",
+					"lint:architecture": checkScript,
 				},
 			}),
 		);
@@ -63,7 +64,7 @@ test(
 			JSON.stringify({
 				name: "@wallpaperdb/worker",
 				scripts: {
-					"lint:architecture": "wallpaperdb-check-architecture apps/worker",
+					"lint:architecture": checkScript,
 				},
 			}),
 		);
@@ -83,7 +84,7 @@ test(
 			JSON.stringify({
 				name: "@wallpaperdb/example",
 				scripts: {
-					"lint:architecture": "wallpaperdb-check-architecture apps/example",
+					"lint:architecture": checkScript,
 				},
 			}),
 		);
@@ -114,7 +115,7 @@ for (const invalidPath of [
 				JSON.stringify({
 					name: "@wallpaperdb/example",
 					scripts: {
-						"lint:architecture": "wallpaperdb-check-architecture apps/example",
+						"lint:architecture": checkScript,
 					},
 				}),
 			);

@@ -11,7 +11,7 @@ Tag: `scope/capability`
 Capabilities use *controlled driven adapters* and have no real browser or infrastructure dependencies. Tests call the capability's driving port directly.
 Backend or Frontend.
 
-**Driving adapter test:** Tests of the *contract test type* that exercise *driving adapters* using the *node test runtime*, at either the *unit test boundary* or the *integration test boundary*. Prefer the unit boundary for input and outcome translation; use the integration boundary when verifying the contract requires real transport or infrastructure behavior.
+**Driving adapter test:** Tests of the *contract test type* that exercise *driving adapters* using the *node test runtime*, at either the *unit test boundary* or the *integration test boundary*.
 
 Tag: `scope/driving-adapter`
 
@@ -91,9 +91,9 @@ Tag: `purpose/regression`
 
 **Test tag:** A machine-readable classification of a test using this glossary's vocabulary, used for selection and reporting. Tags declare the intended classification; they do not prove that the implementation respects its scope or boundary.
 
-Each test has exactly one effective scope tag and one effective boundary tag permitted by that scope. Type, purpose, technique, and status tags are optional; multiple values may apply within those dimensions. Flakiness alone does not authorize exclusion from the merge gate.
+Each test has exactly one effective scope tag and one effective boundary tag permitted by that scope. Type, purpose, technique, and status tags are optional; multiple values may apply within those dimensions.
 
-**Effective tags:** The tags applying to a test after suite-level inheritance and test-level declarations are combined. Common classifications belong on a suite; tests with different scopes or boundaries belong in separately classified suites or carry their classification individually without inheriting a conflicting one.
+**Effective tags:** The tags applying to a test after suite-level inheritance and test-level declarations are combined.
 
 Scope constraints remain binding: for example, `scope/capability` with `boundary/integration` is invalid. Runtimes and runners are selected by execution configuration; tags do not replace that configuration or isolate infrastructure setup.
 
@@ -101,13 +101,13 @@ Scope constraints remain binding: for example, `scope/capability` with `boundary
 
 Tag: `status/flaky`
 
-**Quarantined test:** A flaky test temporarily excluded from default runs while a linked issue tracks its repair. Tests that become flaky due to the current change must be fixed as part of that change.
+**Quarantined test:** A flaky test temporarily excluded from default runs while a linked issue tracks its repair.
 
 Tag: `status/quarantined`
 
 **Quarantine suite:** The selection of tests tagged `status/quarantined`.
 
-The quarantine tag is removed after the repair is verified; the flaky tag is removed when the evidence supports that the inconsistency has been resolved. Neither tag changes the test's scope, boundary, type, or purpose.
+Neither the flaky nor the quarantine tag changes the test's scope, boundary, type, or purpose.
 
 For runner syntax and filtering behavior, see the [Vitest tag documentation](https://vitest.dev/guide/test-tags).
 

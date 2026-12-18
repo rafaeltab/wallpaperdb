@@ -53,7 +53,7 @@ Use a faster test command if it gives the same CRAP report as the full suite. Ru
 
 1. Use 3 subagents to prepare a code design that would be better suited
 2. Use an independent review subagent to review the prepared designs, and choose the best one, or request the creation of a new one (for example, combining good elements from 2 designs).
-3. Implement the design using TDD and the Choose test seams section of $testing. Use existing tests where they cover the behavior. Follow [Writing tests](#writing-tests) for gaps.
+3. Implement the design using TDD and the Choose a scope and By scope sections of $testing. Use existing tests where they cover the behavior. Follow [Writing tests](#writing-tests) for gaps.
 
 ### Lack of coverage
 

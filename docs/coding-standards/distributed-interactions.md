@@ -26,7 +26,3 @@ For translation into local models and ownership of persistence/assets, follow [b
 - Broker deduplication is supplementary. Do not claim exactly-once behavior unless the complete observable effect is protected by one genuine transactional boundary.
 
 For event diagnostic fields, follow [observability](composition-and-operations.md#observability). For timeouts, in-flight work, and shutdown, follow [resource lifecycle](composition-and-operations.md#configuration-and-lifecycle). For NATS consumer selection, partitioning, acknowledgements, and retention, follow [NATS and JetStream](nats.md).
-
-## Testing
-
-Use [capability tests](application-and-domain.md#testing) for application decisions and declared effects, [adapter contract tests](adapters.md#testing) for broker/storage guarantees and message translation, and [composition tests](composition-and-operations.md#testing) for wiring. The [shared testing principles](project-organization.md#shared-testing-principles) determine which scenarios belong at each boundary without repeating the full matrix at every level.

@@ -5,7 +5,7 @@ description: Integrate a new service or shared package into the repository. Use 
 
 # Create a workspace
 
-Use the [coding guidelines index](../../../../CODING_STANDARDS.md) for architecture and testing requirements. An existing workspace is a wiring reference, not an architectural standard.
+Use the [coding guidelines index](../../../../CODING_STANDARDS.md) for architecture requirements, and $testing for tests. An existing workspace is a wiring reference, not an architectural standard.
 
 1. Define the workspace's purpose, owning context, and public interface. Keep context-specific policy out of shared packages.
 2. Follow an existing workspace's package scripts and configuration. Use `make help` for shared commands and `make run PACKAGE=<workspace> SCRIPT=<script>` for workspace scripts. Do not add per-service aliases. New repository-wide Make targets need `.PHONY` declarations and `##` help descriptions.

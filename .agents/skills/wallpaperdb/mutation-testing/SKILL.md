@@ -5,7 +5,7 @@ description: Capability-scoped mutation testing. Use when running it, reading a 
 
 # Mutation testing
 
-Mutation testing changes a service's capability code and checks that a [capability test](../../../../docs/coding-standards/application-and-domain.md#testing) notices. The [testing glossary](../../../../TESTING_GLOSSARY.md#mutation-testing) defines the vocabulary, and the [shared setup](../../../../packages/mutation-testing/README.md) says what is mutated and which tests take part.
+Mutation testing changes a service's capability code and checks that a capability test notices. The [testing glossary](../../../../TESTING_GLOSSARY.md#mutation-testing) defines the vocabulary, and the [shared setup](../../../../packages/mutation-testing/README.md) says what is mutated and which tests take part.
 
 ## Run it
 

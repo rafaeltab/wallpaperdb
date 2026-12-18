@@ -32,8 +32,6 @@ Scope: backend NATS adapters and their JetStream publishers, consumers, subjects
 - Use `InterestPolicy` only when retaining messages for the currently interested consumers meets the contract; messages without matching consumer interest are removed. Use `WorkQueuePolicy` for work assigned to one processing responsibility: overlapping consumer filters are prohibited, so it does not provide independent fan-out over the same subjects. [Interest and work-queue retention](https://docs.nats.io/learn/jetstream/retention-policies).
 - Account for retention limits under every policy, including removal of unprocessed messages. Choose overflow behavior deliberately: `DiscardOld` evicts older messages; `DiscardNew` rejects new publications when the applicable capacity limit is reached. [Retention limits](https://docs.nats.io/learn/jetstream/retention-policies), [stream limits and discard behavior](https://github.com/nats-io/nats.docs/blob/master/nats-concepts/jetstream/streams.md).
 
-## Shutdown and testing
+## Shutdown
 
 - Apply [bounded lifecycle ownership](composition-and-operations.md#configuration-and-lifecycle) to pull loops, handlers, and the connection. During graceful shutdown, stop taking new work, allow in-flight handlers to finish within that bound, send their required acknowledgements, and await publication results before closing. Drain does not acknowledge JetStream work for the application; flush does not confirm JetStream storage. [NATS drain and shutdown](https://docs.nats.io/learn/resilient-clients/drain-and-shutdown).
-
-Use the existing [adapter contract tests](adapters.md#testing) with real NATS for broker-dependent guarantees. Application decisions stay in [capability tests](application-and-domain.md#testing), and telemetry follows its [separate testing policy](composition-and-operations.md#testing).

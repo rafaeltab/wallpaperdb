@@ -18,7 +18,8 @@ The JSON report follows the [mutation testing report schema](https://github.com/
 
 A mutant deserves a test when a scenario through the capability's driving port, with controlled adapters, detects it by asserting logic: an outcome, a decision or a declared driven-port effect (including events on a declared telemetry port).
 
-The driving port's interface decides what a scenario is, whoever calls it today. An input the port's types accept deserves a test even when every current adapter validates it away first: the capability owns its rules, and a future caller that gets them wrong must be caught. Use the interface as it stands. A mutant that needs a wider type, a new export or another port to be reached stays.
+- Test any input the port's types accept, even if every current caller filters it out first.
+- Don't widen a type, add an export, or add a port to reach a mutant.
 
 Leave a mutant, with no test, disable comment or exclusion, when it falls in one of these classes:
 
@@ -35,7 +36,7 @@ User-facing text that survives is in the wrong file: move it to `messages.ts`.
 
 ## Kill a mutant
 
-1. Describe the scenario in the capability's terms, as a test worth keeping without mutation testing. Give each rejection rule its own case with otherwise valid input, so one rule cannot hide another.
+1. Give each rejection rule its own case with otherwise valid input, so one rule cannot hide another.
 2. Tag it with `capabilityTests` from the service's `test/helpers/tags.ts`. Only test files that mention `capabilityTests` or `scope/capability` take part.
 3. Compare effects whose order is unstated as a set.
 4. Rerun both commands. The mutant is killed and the killed total has not dropped elsewhere.

@@ -17,7 +17,7 @@ The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boun
 1. Make each assertion tell the right outcome from a plausible wrong one. Derive expected values from requirements or independent examples, not from the production calculation. Add round trips to independent encode and decode examples, not in place of them.
 2. Test through public interfaces. Don't test private methods, and don't check a result through a side channel, such as querying the database instead of calling the interface.
 3. Test one behaviour per test, and name the test after what it verifies, not how. Keep the important inputs and expected outcomes in the test, not in helpers.
-4. Make tests deterministic, independently runnable, and parallel-safe. Control nondeterministic inputs. Isolate data and state. Wait for an observable condition with a deadline, not a fixed sleep.
+4. Make tests deterministic, independently runnable, and parallel-safe. Control nondeterministic inputs. Isolate data and state. Wait for an observable condition with a deadline, not a fixed sleep. `noTestSetTimeout` rejects `setTimeout` sleeps; suppress it only for timer, deadline, or watchdog behaviour under test, process-kill grace deadlines, deliberate latency, standalone child CLI fixtures, or real-clock polling under fake timers.
 5. Put tags that a whole suite shares on the suite.
 
 ## By scope

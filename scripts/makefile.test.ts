@@ -546,10 +546,10 @@ test(
 			"AGENTS.md",
 			"README.md",
 			"apps/asset/src/authority.ts",
-			"apps/factory/OPERATIONS.md",
+			"apps/factory/README.md",
 			"docs/coding-standards/project-organization.md",
 			".agents/skills/README.md",
-			".agents/skills/wallpaperdb/testing/SKILL.md",
+			".agents/skills/delivery/testing/SKILL.md",
 			".github/ISSUE_TEMPLATE/scaffold-new-service.md",
 			".github/workflows/ci.yml",
 		]) {

@@ -30,6 +30,7 @@ The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boun
 ## By subject
 
 - **Telemetry:** Test that it works, not individual traces or logs. Metric tests are optional.
+- **Repository tooling:** Don't copy large parts of the repository into a test workspace, such as every workspace's config. Give the tool the smallest fixture that shows the behaviour. This holds even when an issue or spec asks for it. Make an exception only when the user tells you directly that they accept the cost.
 - **Complex frontend editors:** In component or UI composition tests, cover dirty-draft preservation, captured confirmations, competing commands, navigation, and session replacement.
 
 ## Fix a defect

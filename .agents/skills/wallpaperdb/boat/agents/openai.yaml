@@ -1,0 +1,5 @@
+interface:
+  display_name: "Boat"
+  short_description: "Run checks, the application, E2E and mutation tests in a boat.dev sandbox"
+policy:
+  allow_implicit_invocation: false

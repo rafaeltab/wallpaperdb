@@ -1,18 +1,5 @@
-# Domain Docs
+# Domain docs
 
-WallpaperDB uses a multi-context domain documentation layout.
+Before exploring, read `GLOSSARY-MAP.md`, the `GLOSSARY.md` of each context the task touches, and the relevant ADRs in `docs/adr/` and in the context's own `docs/adr/`.
 
-## Before exploring
-
-- Read `GLOSSARY-MAP.md` at the repository root.
-- Read each context `GLOSSARY.md` relevant to the task.
-- Read relevant system-wide decisions in `docs/adr/`.
-- Read context-local ADRs when the context has a `docs/adr/` directory.
-
-If a context glossary or ADR directory does not exist, proceed silently. Domain documentation is created lazily when terms or decisions are resolved.
-
-## Vocabulary
-
-Use each context glossary's canonical terms in issue titles, specifications, tests, and code. Avoid synonyms explicitly listed by the glossary.
-
-If an implementation proposal conflicts with an ADR, surface the conflict rather than silently overriding it.
+Use each glossary's terms in issues, specs, tests, and code, and avoid the synonyms it lists. If a proposal conflicts with an ADR, say so instead of overriding it.

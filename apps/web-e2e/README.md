@@ -17,7 +17,6 @@ The upload journey also runs on a non-secure HTTP origin, `wallpaperdb-http.test
 ## Running
 
 GitHub Actions runs the suite on pull requests and on pushes to `main`. `make ci` skips it. To run it locally:
-
 1. Set `E2E_BASE_TEST_EMAIL` and `E2E_BASE_TEST_PASSWORD` in `apps/web-e2e/.env` to a test account in the development Clerk instance.
 2. Make sure `CLERK_SECRET_KEY` is a development `sk_test_` key, either in the environment or in `apps/user/.env`.
 3. Run `make test-e2e PACKAGE=web-e2e`. It starts and tears down its own application stack. Pass specs or Playwright options in `ARGS`.

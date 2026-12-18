@@ -1,5 +1,6 @@
 import type { TestContext } from "vitest";
 import { temporaryRepository } from "./repository.ts";
+import { checkScript } from "../../src/config.ts";
 
 /**
  * A repository holding a shared capability package,
@@ -26,8 +27,7 @@ export function sharedPackageFixture(
 				},
 			},
 			scripts: {
-				"lint:architecture":
-					"wallpaperdb-check-architecture packages/example-capabilities",
+				"lint:architecture": checkScript,
 			},
 		}),
 	);
@@ -52,7 +52,7 @@ export function sharedPackageFixture(
 				"@wallpaperdb/example-capabilities": "workspace:*",
 			},
 			scripts: {
-				"lint:architecture": "wallpaperdb-check-architecture apps/example",
+				"lint:architecture": checkScript,
 			},
 		}),
 	);
@@ -117,7 +117,7 @@ export function delegatedLayoutFixture(
 			type: "module",
 			dependencies,
 			scripts: {
-				"lint:architecture": "wallpaperdb-check-architecture apps/example",
+				"lint:architecture": checkScript,
 			},
 		}),
 	);

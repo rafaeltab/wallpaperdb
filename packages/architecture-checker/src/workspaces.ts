@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { parseArchitectureConfig, readPackageScripts } from "./config.ts";
+import {
+	checkScript,
+	parseArchitectureConfig,
+	readPackageScripts,
+} from "./config.ts";
 import {
 	checkSharedPackageImport,
 	files,
@@ -143,10 +147,7 @@ function checkApplicationOptIn(
 		errors.push(
 			`${name}: package.json must be a valid JSON object with a scripts map`,
 		);
-	} else if (
-		packageInfo.scripts?.["lint:architecture"] !==
-		`wallpaperdb-check-architecture apps/${name}`
-	) {
+	} else if (packageInfo.scripts?.["lint:architecture"] !== checkScript) {
 		errors.push(
 			`${name}: backend application requires lint:architecture using the shared checker`,
 		);
@@ -175,10 +176,7 @@ function discoverCapabilityPackages(repo: string, discovery: Discovery) {
 			fs.readFileSync(packageFile, "utf8"),
 		);
 		const scripts = readPackageScripts(packageFile).scripts ?? {};
-		if (
-			scripts["lint:architecture"] !==
-			`wallpaperdb-check-architecture packages/${name}`
-		) {
+		if (scripts["lint:architecture"] !== checkScript) {
 			discovery.errors.push(
 				`${name}: capability package requires lint:architecture using the shared checker`,
 			);

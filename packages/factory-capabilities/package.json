@@ -58,7 +58,7 @@
     "format:files": "biome format --write",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings .",
-    "lint:architecture": "wallpaperdb-check-architecture packages/factory-capabilities",
+    "lint:architecture": "pnpm --filter @wallpaperdb/architecture-checker --fail-if-no-match run check \"$PWD\"",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
     "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",

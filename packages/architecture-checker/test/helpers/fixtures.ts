@@ -1,5 +1,6 @@
 import type { TestContext } from "vitest";
 import { temporaryRepository } from "./repository.ts";
+import { checkScript } from "../../src/config.ts";
 
 /** A repository holding one backend application, apps/example. */
 export function fixture(
@@ -33,7 +34,7 @@ export function fixture(
 				JSON.stringify({
 					name: "@wallpaperdb/example",
 					scripts: {
-						"lint:architecture": "wallpaperdb-check-architecture apps/example",
+						"lint:architecture": checkScript,
 					},
 				}),
 			),

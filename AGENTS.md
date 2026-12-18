@@ -28,7 +28,7 @@ Read [task scope](docs/agents/task-scope.md) when planning, implementing, review
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues, with membership and lifecycle status in the WallpaperDB GitHub Project. Read `docs/agents/issue-tracker.md` when creating, planning, implementing, reopening, or reviewing issue work. External pull requests are not a triage surface.
+Issues and specs are tracked in GitHub Issues, with membership and lifecycle status in the WallpaperDB GitHub Project. Read `docs/agents/issue-tracker.md` when creating, planning, implementing, reopening, or reviewing issue work, and when changing a PR for an issue. External pull requests are not a triage surface.
 
 ### Domain docs
 

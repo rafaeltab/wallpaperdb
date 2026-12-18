@@ -7,6 +7,6 @@ description: Publish a change as a PR. Use for the publication stage or from do-
 2. Target the predecessor PR's branch if there is one, otherwise the default branch.
 3. Write the body with $pr. Close the issue if there is one, and show the change working, with a recording for visible UI changes ($pr-video-attachment).
 4. Check that the PR has no conflicts with its base.
-5. Link the PR in T3. If there is an issue and the PR is ready, set the issue to `In Review`.
+5. Link the PR in T3.
 
 Report the PR link.

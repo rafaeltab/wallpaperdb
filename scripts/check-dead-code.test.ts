@@ -333,7 +333,7 @@ test(
 );
 
 test(
-	"production Knip config limits suppressions to reviewed vendored, agent, and fixture paths",
+	"production Knip config limits suppressions to reviewed vendored and fixture paths",
 	functionalDetailTests,
 	() => {
 		const productionKnip = JSON.parse(
@@ -349,7 +349,6 @@ test(
 			"workspaces",
 		]);
 		expect(productionKnip.ignore).toEqual([
-			".agents/**",
 			"test/fixtures/crap/**",
 			"packages/vitest-config/test/fixtures/**",
 		]);

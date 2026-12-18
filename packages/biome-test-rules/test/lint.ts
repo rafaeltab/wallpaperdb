@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+	copyFileSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -32,6 +33,7 @@ export interface LintCase {
 
 const require = createRequire(import.meta.url);
 const workspace = fileURLToPath(new URL("../", import.meta.url));
+export const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const biomePackageJson = require.resolve("@biomejs/biome/package.json");
 const biomeWrapper = join(dirname(biomePackageJson), "bin/biome");
 
@@ -211,6 +213,96 @@ export function lint(
 			group.push(diagnostic);
 		}
 		return filenames.map((name) => grouped.get(name) ?? []);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+export interface RepositoryLint {
+	checked: number;
+	diagnostics: ReadonlyMap<string, Diagnostic[]>;
+}
+
+// Lints repository-relative fixture files in one Biome run against copies of
+// every tracked biome.json, so root overrides and workspace files.includes apply.
+export function lintRepository(
+	files: Readonly<Record<string, string>>,
+): RepositoryLint {
+	const directory = mkdtempSync(join(tmpdir(), "biome-repository-"));
+	try {
+		const configs = execFileSync(
+			"git",
+			["ls-files", "--", "biome.json", "*/biome.json"],
+			{ cwd: repository, encoding: "utf8" },
+		)
+			.split("\n")
+			.filter(Boolean);
+		for (const file of [
+			".gitignore",
+			"packages/biome-test-rules/test-correctness.json",
+			...configs,
+		]) {
+			mkdirSync(dirname(join(directory, file)), { recursive: true });
+			copyFileSync(join(repository, file), join(directory, file));
+		}
+		symlinkSync(
+			join(workspace, "src"),
+			join(directory, "packages/biome-test-rules/src"),
+		);
+		symlinkSync(
+			join(repository, "node_modules"),
+			join(directory, "node_modules"),
+		);
+		const paths = Object.keys(files);
+		expect(paths.length).toBeGreaterThan(0);
+		for (const [path, source] of Object.entries(files)) {
+			mkdirSync(dirname(join(directory, path)), { recursive: true });
+			writeFileSync(join(directory, path), source);
+		}
+		const result = spawnSync(
+			biomeCommand.command,
+			[
+				...biomeCommand.prefixArgs,
+				"lint",
+				"--reporter=json",
+				"--max-diagnostics=none",
+				"--no-errors-on-unmatched",
+				...paths,
+			],
+			{
+				cwd: directory,
+				encoding: "utf8",
+				timeout: 60_000,
+				maxBuffer: 64 * 1024 * 1024,
+			},
+		);
+		expect(result.error).toBe(undefined);
+		expect(
+			result.status === 0 || result.status === 1,
+			result.stderr,
+		).toBeTruthy();
+		const report: {
+			diagnostics: Diagnostic[];
+			summary: {
+				changed: number;
+				unchanged: number;
+				diagnosticsNotPrinted: number;
+			};
+		} = JSON.parse(result.stdout);
+		expect(report.summary.diagnosticsNotPrinted).toBe(0);
+		const grouped = new Map<string, Diagnostic[]>(
+			paths.map((path) => [path, []]),
+		);
+		for (const diagnostic of report.diagnostics) {
+			const group = grouped.get(diagnostic.location?.path ?? "");
+			if (!group)
+				throw new Error(`Unmapped diagnostic: ${JSON.stringify(diagnostic)}`);
+			group.push(diagnostic);
+		}
+		return {
+			checked: report.summary.changed + report.summary.unchanged,
+			diagnostics: grouped,
+		};
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

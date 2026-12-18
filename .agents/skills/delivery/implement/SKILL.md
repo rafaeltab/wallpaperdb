@@ -5,7 +5,7 @@ description: Implement and validate a change, stopping before independent review
 
 ## Build context
 
-1. If there is an issue, read it, its parent spec, and its blockers. Check that it is open and its blockers are ready, then claim it and set it to `In Progress` before you edit code.
+1. If there is an issue, read it, its parent spec, and its blockers. Check that it is open and its blockers are ready, then claim it before you edit code.
 2. Read the relevant code. Ask about missing requirements. Write a checklist.
 
 ## Implement

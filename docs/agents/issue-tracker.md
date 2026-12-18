@@ -32,8 +32,8 @@ Issues are tracked in [WallpaperDB, project 7](https://github.com/users/rafaelta
 | `Todo` | Ready for planning with an agent |
 | `Planning` | Planning is underway |
 | `Planned` | Has an agreed plan; can start once dependencies allow |
-| `In Progress` | Implementation or substantive review fixes are underway |
-| `In Review` | Published and ready for review |
+| `In Progress` | Work is underway; its PR, if any, is a draft |
+| `In Review` | Its PR is ready to merge once a human approves |
 | `Done` | Landed on the default branch |
 | `Canary` | Available to some users |
 | `Released` | Available to all users |
@@ -50,8 +50,7 @@ Issues are tracked in [WallpaperDB, project 7](https://github.com/users/rafaelta
 
 1. Before setting `Planning`, `Planned`, `In Progress`, or `In Review`, read the issue's `state`. If it is closed, reopen it under the [conventions](#conventions), but only if the user wants that work resumed. Ask if unclear. Talking about past work doesn't change its state or status.
 2. Implementation starts at `In Progress`, even for an issue in `Backlog` or `Todo` that the user asked you to do. Check [dependency readiness](#relationships) first.
-3. When the PR is pushed and ready for review, set `In Review`. A draft PR keeps its ticket `In Progress`. Stack tickets reach `In Review` only after the complete-spec review and final checks pass and their PRs are marked ready.
-4. Substantive review fixes move the issue back to `In Progress`. Restore `In Review` once the tested fixes are pushed and the PR is ready.
+3. A PR stays a draft, and its issue `In Progress`, while work on it continues. Once its CI passes and only a human approval stands between it and merging, mark it ready and move the issue to `In Review`. If new work starts on the PR, convert it back to a draft and move the issue back to `In Progress`.
 
 Update only the selected issue. Creating child tickets doesn't change the parent's status. In a stack, update each ticket as its own work starts and reaches review, and leave unstarted siblings alone.
 
@@ -62,8 +61,6 @@ Update only the selected issue. Creating child tickets doesn't change the parent
 3. Read each candidate with [gh issue view](https://cli.github.com/manual/gh_issue_view). Check its repository and full URL, and match its acceptance criteria to the PR diff and the requested fixes.
 4. Pick the issue that owns the fixes before editing code or status. If several fit or the references conflict, ask the user, and keep investigating feedback meanwhile.
 
-Record the selected URL in the review or babysitting ledger, and use it for both the `In Progress` and `In Review` changes. On resume, check the selection against the PR's current links and the issue's state, and resolve any change before continuing.
-
 ### Setting status
 
 Set `ISSUE_URL` to the selected issue's verified URL, then use [gh project item-edit](https://cli.github.com/manual/gh_project_item-edit) and read the result back:
@@ -73,7 +70,7 @@ gh project item-edit 7 --owner rafaeltab --url "$ISSUE_URL" --field Status --val
 gh issue view "$ISSUE_URL" --json state,projectItems
 ```
 
-Use the status names exactly as in the table. Verify `In Progress` before editing code and `In Review` before handing work back.
+Use the status names exactly as in the table.
 
 Check project membership with `projectItems` before the first status change, and after creating an issue or linking a sub-issue. Give the auto-add workflow time and read again. If the item is still missing, add it with [gh project item-add](https://cli.github.com/manual/gh_project_item-add) `7 --owner rafaeltab --url "$ISSUE_URL"` and verify before editing fields.
 

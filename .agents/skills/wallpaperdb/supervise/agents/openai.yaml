@@ -1,5 +1,5 @@
 interface:
   display_name: "Supervise"
-  short_description: "Supervise T3 conversations through verified results"
+  short_description: "Keep T3 threads working until their assignments are done"
 policy:
   allow_implicit_invocation: false

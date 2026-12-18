@@ -70,6 +70,7 @@
                 "@wallpaperdb/wallpaper#coverage",
                 "@wallpaperdb/web#coverage",
                 "@wallpaperdb/web-e2e#coverage",
+                "@wallpaperdb/architecture-checker#coverage",
                 "@wallpaperdb/asset-core#coverage",
                 "@wallpaperdb/auth#coverage",
                 "@wallpaperdb/biome-test-rules#coverage",
@@ -165,7 +166,6 @@
         "lint": {
             "dependsOn": [
                 "^build",
-                "lint:architecture",
                 "//#lint"
             ],
             "inputs": [
@@ -176,24 +176,16 @@
             ]
         },
         "lint:architecture": {
-            "dependsOn": [
-                "//#architecture:workspaces"
-            ],
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/scripts/check-architecture.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-exports.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-config.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-packages.ts"
+                "$TURBO_ROOT$/packages/architecture-checker/bin/**",
+                "$TURBO_ROOT$/packages/architecture-checker/src/**"
             ]
         },
         "//#architecture:workspaces": {
             "inputs": [
-                "$TURBO_ROOT$/scripts/check-architecture-workspaces.ts",
-                "$TURBO_ROOT$/scripts/check-architecture.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-exports.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-config.ts",
-                "$TURBO_ROOT$/scripts/lib/architecture-packages.ts",
+                "$TURBO_ROOT$/packages/architecture-checker/bin/**",
+                "$TURBO_ROOT$/packages/architecture-checker/src/**",
                 "$TURBO_ROOT$/apps/*/package.json",
                 "$TURBO_ROOT$/apps/*/Dockerfile",
                 "$TURBO_ROOT$/apps/*/quality.config.json",

@@ -450,38 +450,29 @@ test(
 );
 
 test(
-	"shared tooling is invoked through the scripts workspace",
+	"make lint and make check plan architecture checks beside lint, not as its dependencies",
 	serviceCompositionTests,
 	() => {
-		const scripts = JSON.parse(readFileSync("scripts/package.json", "utf8"));
-		expect(scripts.bin["wallpaperdb-check-architecture"]).toBeTruthy();
-
-		for (const app of [
-			"ingestor",
-			"asset",
-			"factory",
-			"tags",
-			"wallpaper",
-			"user",
-			"gateway",
-			"color-extractor",
-			"variant-generator",
-		]) {
-			const manifest = JSON.parse(
-				readFileSync(`apps/${app}/package.json`, "utf8"),
+		for (const target of ["lint", "check"]) {
+			const tasks = plannedTasks(target, "gateway");
+			const ids = tasks.map((task: { taskId: string }) => task.taskId);
+			expect(ids, `make ${target} must plan the application check`).toContain(
+				"@wallpaperdb/gateway#lint:architecture",
 			);
-			expect(manifest.devDependencies["@wallpaperdb/scripts"]).toBe(
-				"workspace:*",
+			expect(ids, `make ${target} must plan the workspace check`).toContain(
+				"//#architecture:workspaces",
 			);
-			expect(manifest.scripts["lint:architecture"]).toMatch(
-				/wallpaperdb-check-architecture/,
+			expect(
+				tasks.flatMap((task: { dependencies: string[] }) => task.dependencies),
+				`make ${target} must not make any task depend on an architecture check`,
+			).not.toEqual(
+				expect.arrayContaining([
+					expect.stringMatching(
+						/#(lint:architecture|architecture:workspaces)$/,
+					),
+				]),
 			);
 		}
-		expect(
-			plannedTask("lint", "gateway", "lint").dependencies.includes(
-				"@wallpaperdb/gateway#lint:architecture",
-			),
-		).toBeTruthy();
 		expect(output("crap")).toMatch(/run crap .*--concurrency=1/);
 	},
 );

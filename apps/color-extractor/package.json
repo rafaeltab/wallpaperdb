@@ -60,7 +60,6 @@
   },
   "devDependencies": {
     "@wallpaperdb/coverage-tools": "workspace:*",
-    "@wallpaperdb/scripts": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@types/node": "^22.10.2",
     "@wallpaperdb/test-logger": "workspace:*",

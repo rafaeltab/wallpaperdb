@@ -63,7 +63,6 @@
   },
   "devDependencies": {
     "@wallpaperdb/coverage-tools": "workspace:*",
-    "@wallpaperdb/scripts": "workspace:*",
     "@effect/vitest": "4.0.0-rc.115",
     "@vitest/coverage-v8": "5.0.2",
     "@vitest/ui": "5.0.2",

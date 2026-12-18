@@ -1,6 +1,16 @@
 {
   "extends": ["//"],
   "tasks": {
+    "lint:architecture": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/architecture-checker/bin/**",
+        "$TURBO_ROOT$/packages/architecture-checker/src/**",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/factory-*/quality.config.json",
+        "$TURBO_ROOT$/packages/factory-*/src/**"
+      ]
+    },
     "test:integration": {
       "dependsOn": ["^build", "build"],
       "outputs": ["coverage/integration/**"]

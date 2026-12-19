@@ -151,6 +151,7 @@ describe("the shrink-only baseline", packageInterfaceTests, () => {
 		).toEqual({
 			changes: [{ path: "b.ts", metric: "characters", from: null, to: 8 }],
 			written: true,
+			warnings: [],
 		});
 		expect(check({ ...on(repository), maxCharacters: 5 }).ok).toBe(true);
 	});
@@ -176,6 +177,7 @@ describe("the shrink-only baseline", packageInterfaceTests, () => {
 				{ path: "wide.ts", metric: "characters", from: null, to: 30 },
 			],
 			written: true,
+			warnings: [],
 		});
 		expect(baselineText(repository)).toBe(
 			[
@@ -227,6 +229,7 @@ describe("the shrink-only baseline", packageInterfaceTests, () => {
 		).toEqual({
 			changes: [{ path: "large.ts", metric: "characters", from: 15, to: 20 }],
 			written: true,
+			warnings: [],
 		});
 		expect(baselineText(repository)).toBe(
 			prettyBaseline(packageVersion, ["characters"], [["large.ts", [20]]]),
@@ -240,6 +243,7 @@ describe("the shrink-only baseline", packageInterfaceTests, () => {
 		expect(baseline({ ...on(repository), maxCharacters: 10 })).toEqual({
 			changes: [],
 			written: true,
+			warnings: [],
 		});
 		expect(baselineText(repository)).toBe(
 			prettyBaseline(packageVersion, ["characters"], []),

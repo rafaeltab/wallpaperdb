@@ -8,6 +8,7 @@
     },
     "scripts": {
         "postinstall": "test -f scripts/setup-worktree.ts && node scripts/setup-worktree.ts || true",
+        "prepare": "husky",
         "test": "vitest",
         "architecture:workspaces": "pnpm --filter @wallpaperdb/architecture-checker --fail-if-no-match run check --workspaces",
         "lint:file-size": "node packages/limit-file-size/bin/limit-file-size.ts",
@@ -33,6 +34,7 @@
         "@vitest/ui": "5.0.2",
         "@wallpaperdb/vitest-config": "workspace:*",
         "graphql": "16.12.0",
+        "husky": "9.1.7",
         "knip": "6.55.0",
         "turbo": "2.11.10",
         "typescript": "^5.7.2",

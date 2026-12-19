@@ -1,0 +1,6 @@
+# Git runs hooks outside the mise shell, so use the pinned toolchain when mise is installed.
+if command -v mise >/dev/null 2>&1; then
+	mise exec -- pnpm --workspace-root run lint:file-size --staged --write
+else
+	pnpm --workspace-root run lint:file-size --staged --write
+fi

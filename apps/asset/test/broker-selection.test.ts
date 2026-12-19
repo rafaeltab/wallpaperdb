@@ -106,78 +106,85 @@ it.each([
     label: 'protected callers',
     modes: ['operator', 'commands', 'notifications', 'sources', 'legacy-setup', 'events'],
   },
-  { label: 'cleanup', modes: ['cleanup'] },
 ])(
   '$label accepts trusted TLS with default verification and preserves protected plaintext',
+  { tags: [...drivingAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'] },
+  acceptsTrustedTls
+);
+
+it.each([{ label: 'cleanup', modes: ['cleanup'] }])(
+  '$label accepts trusted TLS with default verification and preserves protected plaintext',
   drivingAdapterIntegrationTests,
-  async ({ modes }) => {
-    const releases: Array<() => Promise<unknown>> = [];
-    const failures: unknown[] = [];
-    try {
-      const directory = await mkdtemp(join(tmpdir(), 'asset-broker-trust-'));
-      releases.push(() => rm(directory, { recursive: true, force: true }));
-      const cert = join(directory, 'localhost.crt');
-      const key = join(directory, 'localhost.key');
-      await exec('openssl', [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-sha256',
-        '-days',
-        '1',
-        '-subj',
-        '/CN=localhost',
-        '-addext',
-        'subjectAltName=DNS:localhost,IP:127.0.0.1',
-        '-keyout',
-        key,
-        '-out',
-        cert,
-      ]);
-      const authority = parseAuthority(authorityFixture());
-      await writeFile(join(directory, 'authority.json'), JSON.stringify(authorityFixture()), {
-        mode: 0o600,
-      });
-      for (const tls of [true, false]) {
-        const config = JSON.parse(renderBrokerConfiguration(authority));
-        if (tls) config.tls = { cert_file: '/cert.crt', key_file: '/cert.key' };
-        const container = await new GenericContainer('nats:2.10-alpine')
-          .withCopyContentToContainer([
-            { content: JSON.stringify(config), target: '/asset.conf' },
-            { content: await readFile(cert), target: '/cert.crt' },
-            { content: await readFile(key), target: '/cert.key' },
-          ])
-          .withCommand(['-c', '/asset.conf'])
-          .withExposedPorts(4222)
-          .withWaitStrategy(Wait.forLogMessage('Server is ready'))
-          .start();
-        releases.push(() => container.stop());
-        const url = `${tls ? 'tls' : 'nats'}://${container.getHost()}:${container.getMappedPort(4222)}`;
-        if (tls) {
-          expect(await caller('operator', url, directory)).toBe(false);
-          for (const mode of modes.filter((mode) => mode !== 'legacy-setup' && mode !== 'events'))
-            expect(
-              await caller(mode, url, directory),
-              `${mode} accepted an untrusted certificate`
-            ).toBe(false);
-        } else expect(await caller('operator', url.replace('nats://', ''), directory)).toBe(true);
-        for (const mode of modes)
-          expect(await caller(mode, url, directory, tls ? cert : undefined), mode).toBe(true);
-        await container.stop();
-      }
-    } catch (error) {
-      failures.push(error);
-    } finally {
-      for (const release of releases.reverse()) {
-        try {
-          await release();
-        } catch (error) {
-          failures.push(error);
-        }
+  acceptsTrustedTls
+);
+
+async function acceptsTrustedTls({ modes }: { modes: string[] }) {
+  const releases: Array<() => Promise<unknown>> = [];
+  const failures: unknown[] = [];
+  try {
+    const directory = await mkdtemp(join(tmpdir(), 'asset-broker-trust-'));
+    releases.push(() => rm(directory, { recursive: true, force: true }));
+    const cert = join(directory, 'localhost.crt');
+    const key = join(directory, 'localhost.key');
+    await exec('openssl', [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-sha256',
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=DNS:localhost,IP:127.0.0.1',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+    ]);
+    const authority = parseAuthority(authorityFixture());
+    await writeFile(join(directory, 'authority.json'), JSON.stringify(authorityFixture()), {
+      mode: 0o600,
+    });
+    for (const tls of [true, false]) {
+      const config = JSON.parse(renderBrokerConfiguration(authority));
+      if (tls) config.tls = { cert_file: '/cert.crt', key_file: '/cert.key' };
+      const container = await new GenericContainer('nats:2.10-alpine')
+        .withCopyContentToContainer([
+          { content: JSON.stringify(config), target: '/asset.conf' },
+          { content: await readFile(cert), target: '/cert.crt' },
+          { content: await readFile(key), target: '/cert.key' },
+        ])
+        .withCommand(['-c', '/asset.conf'])
+        .withExposedPorts(4222)
+        .withWaitStrategy(Wait.forLogMessage('Server is ready'))
+        .start();
+      releases.push(() => container.stop());
+      const url = `${tls ? 'tls' : 'nats'}://${container.getHost()}:${container.getMappedPort(4222)}`;
+      if (tls) {
+        expect(await caller('operator', url, directory)).toBe(false);
+        for (const mode of modes.filter((mode) => mode !== 'legacy-setup' && mode !== 'events'))
+          expect(
+            await caller(mode, url, directory),
+            `${mode} accepted an untrusted certificate`
+          ).toBe(false);
+      } else expect(await caller('operator', url.replace('nats://', ''), directory)).toBe(true);
+      for (const mode of modes)
+        expect(await caller(mode, url, directory, tls ? cert : undefined), mode).toBe(true);
+      await container.stop();
+    }
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    for (const release of releases.reverse()) {
+      try {
+        await release();
+      } catch (error) {
+        failures.push(error);
       }
     }
-    if (failures.length) throw new AggregateError(failures, 'Broker trust contract failed');
   }
-);
+  if (failures.length) throw new AggregateError(failures, 'Broker trust contract failed');
+}

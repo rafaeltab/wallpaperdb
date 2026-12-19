@@ -1,7 +1,10 @@
 import path from "node:path";
-import { type BaselineResult, baseline } from "./baseline.ts";
-import { type CheckResult, check } from "./check.ts";
+import { baseline } from "./baseline.ts";
+import { check } from "./check.ts";
 import { LimitFileSizeError } from "./error.ts";
+import { help } from "./help.ts";
+import { reporters, useColour } from "./reporters.ts";
+import { packageVersion } from "./version.ts";
 
 export interface CliResult {
 	readonly exitCode: 0 | 1 | 2;
@@ -18,63 +21,65 @@ const valueOptions = {
 } as const;
 type ValueOption = (typeof valueOptions)[keyof typeof valueOptions];
 
-const selectionSwitches = {
+const shared = {
+	"--quiet": "quiet",
+	"-q": "quiet",
 	"--include-ignored": "includeIgnored",
 	"--ignore-invalid-paths": "ignoreInvalidPaths",
 } as const;
 const commands = {
-	check: { "--write": "write", ...selectionSwitches },
-	baseline: { "--force": "force", ...selectionSwitches },
+	check: { ...shared, "--write": "write" },
+	baseline: { ...shared, "--force": "force" },
 } as const;
 type Command = keyof typeof commands;
 type Switch = {
 	[C in Command]: (typeof commands)[C][keyof (typeof commands)[C]];
 }[Command];
 
-interface Reporter {
-	check(result: CheckResult): string;
-	baseline(result: BaselineResult, baselineFile: string): string;
+/** Where the output goes, which decides whether it's coloured. */
+export interface Terminal {
+	readonly env: Readonly<Record<string, string | undefined>>;
+	readonly isTerminal: boolean;
 }
-
-const json = (indent?: number): Reporter => ({
-	check: (result) => `${JSON.stringify(result, null, indent)}\n`,
-	baseline: (result) => `${JSON.stringify(result, null, indent)}\n`,
-});
-const readable: Reporter = { check: describe, baseline: describeBaseline };
-const reporters: Record<string, Reporter> = {
-	json: json(),
-	"json-pretty": json(2),
-	pretty: readable,
-	text: readable,
-};
 
 /**
  * Runs `limit-file-size [check] [options] [files...]` or `limit-file-size
  * baseline create [options] [files...]`. Exits 1 for violations and 2 for
  * usage, configuration, Git or baseline-format errors.
  */
-export function runCli(argv: readonly string[], cwd: string): CliResult {
+export function runCli(
+	argv: readonly string[],
+	cwd: string,
+	terminal: Terminal = { env: {}, isTerminal: false },
+): CliResult {
+	const information = informationFlag(argv);
+	if (information !== undefined) {
+		return {
+			exitCode: 0,
+			stdout: information === "help" ? help : `${packageVersion}\n`,
+			stderr: "",
+		};
+	}
 	try {
 		const invocation = parse(argv, cwd);
+		const context = {
+			writeCommand: writeCommand(argv),
+			baselineFile:
+				invocation.options.baselineFile ?? ".limit-file-size/baseline.json",
+			quiet: invocation.quiet === true,
+			colour: useColour(terminal.env, terminal.isTerminal),
+		};
 		if (invocation.command === "baseline") {
 			const result = baseline({
 				...invocation.options,
 				force: invocation.force,
 			});
-			return {
-				exitCode: 0,
-				stdout: invocation.reporter.baseline(
-					result,
-					invocation.options.baselineFile ?? ".limit-file-size/baseline.json",
-				),
-				stderr: "",
-			};
+			return { exitCode: 0, ...invocation.reporter.baseline(result, context) };
 		}
 		const result = check({ ...invocation.options, write: invocation.write });
 		return {
 			exitCode: result.ok ? 0 : 1,
-			stdout: invocation.reporter.check(result),
-			stderr: "",
+			...invocation.reporter.check(result, context),
 		};
 	} catch (error) {
 		// Any failure exits 2, so it can't be mistaken for violations.
@@ -128,8 +133,37 @@ function parse(argv: readonly string[], cwd: string) {
 		},
 		write: switches.write,
 		force: switches.force,
+		quiet: switches.quiet,
 		reporter: reporter(values.reporter ?? "pretty"),
 	};
+}
+
+/** `--help` or `--version` anywhere before `--`, which skip everything else. */
+function informationFlag(argv: readonly string[]) {
+	const end = argv.indexOf("--");
+	for (const argument of end === -1 ? argv : argv.slice(0, end)) {
+		if (argument === "--help" || argument === "-h") return "help";
+		if (argument === "--version" || argument === "-v") return "version";
+	}
+	return undefined;
+}
+
+/** The invocation with `--write` added after the command, quoted for a shell. */
+function writeCommand(argv: readonly string[]) {
+	const command = argv[0] === "check" ? 1 : 0;
+	const words = [
+		"limit-file-size",
+		...argv.slice(0, command),
+		"--write",
+		...argv.slice(command),
+	];
+	return words.map(shellWord).join(" ");
+}
+
+function shellWord(word: string) {
+	return /^[\w@%+=:,./-]+$/.test(word)
+		? word
+		: `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 function splitCommand(argv: readonly string[]): {
@@ -185,43 +219,4 @@ function reporter(name: string) {
 		);
 	}
 	return report;
-}
-
-function describe(result: CheckResult) {
-	const lines = result.warnings.map((warning) => `Warning: ${warning}`);
-	for (const violation of result.violations) {
-		const { path, metric, size } = violation;
-		lines.push(
-			violation.reason === "baseline"
-				? `${path}: ${size} ${metric}, over its baseline of ${violation.recorded}`
-				: `${path}: ${size} ${metric}, over the limit of ${violation.limit}`,
-		);
-	}
-	const tightenable = plural(result.tightenable.length, "baseline value");
-	if (result.written) {
-		lines.push(`Wrote the baseline, tightening ${tightenable}.`);
-	} else if (result.tightenable.length > 0) {
-		lines.push(`${tightenable} can be tightened; run again with --write.`);
-	}
-	const files = plural(result.checked, "file");
-	lines.push(
-		result.ok
-			? `Checked ${files}: no violations.`
-			: `Checked ${files}: ${result.violations.length} over a limit.`,
-	);
-	return `${lines.join("\n")}\n`;
-}
-
-function describeBaseline(result: BaselineResult, baselineFile: string) {
-	const lines = result.warnings.map((warning) => `Warning: ${warning}`);
-	lines.push(
-		result.written
-			? `Wrote ${baselineFile} with ${plural(result.changes.length, "changed value")}.`
-			: `${baselineFile} is already up to date.`,
-	);
-	return `${lines.join("\n")}\n`;
-}
-
-function plural(count: number, noun: string) {
-	return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }

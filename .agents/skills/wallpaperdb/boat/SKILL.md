@@ -8,6 +8,8 @@ disable-model-invocation: true
 
 A boat.dev sandbox is a disposable VM with its own Docker host, so the Docker queue lock never waits there. If `boat status` reports `signed out` or `boat` is missing, follow the [setup](references/setup.md) first.
 
+Use it for resource-expensive tasks, for example `make ci`, `make test-integration`, `make test-e2e`, `make test-mutation`, `make docker-run` and coverage.
+
 ## Green path
 
 1. `make boat-start`, in the background. It creates this worktree's sandbox, or reuses the one recorded in `.boat/default`. It then copies your secrets, mirrors the checkout and runs `make install`.
@@ -21,6 +23,6 @@ The sandbox stops and is erased after `BOAT_HOURS` (default 2), even if you neve
 - Checks: `make boat-run ARGS='make ci'`.
 - Mutation testing: `make boat-run ARGS='make test-mutation PACKAGE=<service>'`.
 - E2E: `make boat-run ARGS='make test-e2e'`. It needs the sandbox's ports free, so stop the application stack first.
-- Application: `make boat-run ARGS='make infra-start apps-start'`. Then run `make boat-forward` in the background and open `http://localhost:8000/web/` in the preview browser.
+- Application: `make boat-run ARGS='make infra-start apps-start'`. Then run `make boat-forward` in the background and open the URL it prints in the preview browser.
 
-To run more than one sandbox for a worktree, add `BOAT=<name>` to every target.
+To run more than one sandbox for a worktree, add `BOAT=<name>` to every target. They share the worktree's ports, so forward one at a time.

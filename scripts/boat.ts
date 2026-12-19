@@ -31,13 +31,20 @@ const liveStates = new Set([
 	"idle",
 	"running",
 ]);
-const remotePath = "export PATH=$HOME/.local/bin:$PATH";
+// The sandbox takes this worktree's slot, so its ports match the ones forwarded here.
+const localWorktree = existsSync(".worktree")
+	? readFileSync(".worktree", "utf8")
+	: "";
+const worktreeValue = (worktree: string, key: string, fallback: string) =>
+	new RegExp(`^${key}=(\\d+)$`, "m").exec(worktree)?.[1] ?? fallback;
+const remotePath = `export PATH=$HOME/.local/bin:$PATH WALLPAPERDB_WORKTREE_SLOT=${worktreeValue(localWorktree, "WORKTREE_SLOT", "0")}`;
 const bootstrap = [
 	"set -e",
 	remotePath,
 	"command -v mise >/dev/null || curl -fsSL https://mise.run | sh",
 	"mise trust -q mise.toml",
 	"make install",
+	"mise exec -- node scripts/setup-worktree.ts",
 	"make run PACKAGE=factory-frontend SCRIPT=test:browser:install",
 ].join("\n");
 
@@ -198,8 +205,12 @@ function syncSecrets(id: string) {
 			"set -e",
 			"umask 077",
 			"mkdir -p .config/wallpaperdb",
-			"touch .config/wallpaperdb/turbo.env",
-			"cat > .config/wallpaperdb/secrets.env",
+			"cd .config/wallpaperdb",
+			"cat > secrets.env",
+			// mise loads turbo.env into every Make command. Sandboxes only read the
+			// remote cache, so a run on uncommitted changes never feeds CI.
+			"grep -E '^TURBO_(TEAM|TOKEN)=' secrets.env > turbo.env || true",
+			'[ "$(wc -l < turbo.env)" = 2 ] && echo TURBO_CACHE=local:rw,remote:r >> turbo.env || true',
 		].join("\n"),
 		{ input: existsSync(secrets) ? readFileSync(secrets) : "" },
 	);
@@ -247,6 +258,7 @@ async function start() {
 	if (existing && isLive(existing)) {
 		check("boat", ["extend", existing, "--hours", String(hours), "--json"]);
 		console.log(`Reusing ${existing}; it now stops in ${hours}h.`);
+		syncSecrets(existing);
 		sync(existing);
 		return exec(existing, bootstrap);
 	}
@@ -271,7 +283,13 @@ function forward() {
 		id,
 		`cat ${checkout}/.worktree 2>/dev/null || true`,
 	]).stdout;
-	const port = /^INGRESS_PORT=(\d+)$/m.exec(worktree)?.[1] ?? "8000";
+	const port = worktreeValue(localWorktree, "INGRESS_PORT", "8000");
+	const remote = worktreeValue(worktree, "INGRESS_PORT", "8000");
+	if (remote !== port) {
+		throw new BoatError(
+			`${id} serves port ${remote}, but this worktree uses ${port}. Run make boat-start, then restart the stack there.`,
+		);
+	}
 	console.log(`Forwarding http://localhost:${port}/web/ to ${id}.`);
 	return capture("boat", ["forward", id, "--remote", port, "--local", port], {
 		stdio: "inherit",

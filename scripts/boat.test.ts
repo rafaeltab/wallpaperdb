@@ -42,7 +42,10 @@ if (command === "new") {
 	mkdirSync(home, { recursive: true });
 	const result = spawnSync("sh", ["-c", rest.join(" ")], { cwd: home, env: { ...process.env, HOME: home }, stdio: "inherit" });
 	process.exit(result.status ?? 1);
+} else if (command === "forward") {
+	process.exit(0);
 } else if (command === "exec") {
+	appendFileSync(join(state, "scripts"), rest[rest.length - 1] + "\\n");
 	const body = rest[rest.length - 1].trim().split("\\n");
 	print({ type: "attached" });
 	print({ data: "ran " + body[body.length - 1] + "\\n" });
@@ -66,7 +69,7 @@ function fixture(t: TestContext) {
 	const git = (...args: string[]) =>
 		spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" }).stdout;
 	git("init", "-q", "-b", "main");
-	writeFileSync(join(checkout, ".gitignore"), "*.log\n.boat/\n");
+	writeFileSync(join(checkout, ".gitignore"), "*.log\n.boat/\n.worktree\n");
 	writeFileSync(join(checkout, "tracked.txt"), "committed\n");
 	git("add", "-A");
 	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
@@ -89,11 +92,13 @@ function fixture(t: TestContext) {
 		});
 	const sandbox = join(state, "home");
 	return {
+		root,
 		checkout,
 		sandbox,
 		git,
 		boat,
 		calls: () => readFileSync(join(state, "calls"), "utf8"),
+		scripts: () => readFileSync(join(state, "scripts"), "utf8"),
 		remoteStatus: () =>
 			spawnSync(
 				"git",
@@ -214,5 +219,58 @@ describe("boat sandbox", serviceCompositionTests, () => {
 		expect(result.status, result.stderr).toBe(0);
 		expect(f.calls()).toContain("delete bx_fake1 --yes");
 		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(false);
+	});
+	test("sandbox commands take this worktree's slot", (t) => {
+		const f = fixture(t);
+		writeFileSync(
+			join(f.checkout, ".worktree"),
+			"WORKTREE_SLOT=7\nINGRESS_PORT=8070\n",
+		);
+
+		expect(f.boat("start").status).toBe(0);
+		expect(f.boat("run", { ARGS: "make ci" }).status).toBe(0);
+
+		const scripts = f.scripts().split("export PATH=").slice(1);
+		expect(scripts).toHaveLength(2);
+		for (const body of scripts)
+			expect(body).toContain("WALLPAPERDB_WORKTREE_SLOT=7");
+	});
+
+	test("forward uses this worktree's ingress port and refuses a sandbox on another", (t) => {
+		const f = fixture(t);
+		writeFileSync(
+			join(f.checkout, ".worktree"),
+			"WORKTREE_SLOT=7\nINGRESS_PORT=8070\n",
+		);
+		expect(f.boat("start").status).toBe(0);
+		const remote = join(f.sandbox, "wallpaperdb", ".worktree");
+
+		writeFileSync(remote, "WORKTREE_SLOT=0\nINGRESS_PORT=8000\n");
+		const stale = f.boat("forward");
+		expect(stale.status).toBe(1);
+		expect(stale.stderr).toContain(
+			"serves port 8000, but this worktree uses 8070",
+		);
+
+		writeFileSync(remote, "WORKTREE_SLOT=7\nINGRESS_PORT=8070\n");
+		expect(f.boat("forward").status).toBe(0);
+		expect(f.calls()).toContain("forward bx_fake1 --remote 8070 --local 8070");
+	});
+	test("start lets the sandbox read the Turbo remote cache when the user has a token", (t) => {
+		const f = fixture(t);
+		const turbo = join(f.sandbox, ".config", "wallpaperdb", "turbo.env");
+
+		expect(f.boat("start").status).toBe(0);
+		expect(readFileSync(turbo, "utf8")).toBe("");
+
+		writeFileSync(
+			join(f.root, "config", "wallpaperdb", "secrets.env"),
+			"CLERK_SECRET_KEY=sk_test_x\nTURBO_TEAM=team\nTURBO_TOKEN=token\n",
+		);
+		expect(f.boat("start").status).toBe(0);
+		expect(readFileSync(turbo, "utf8")).toBe(
+			"TURBO_TEAM=team\nTURBO_TOKEN=token\nTURBO_CACHE=local:rw,remote:r\n",
+		);
+		expect(statSync(turbo).mode & 0o777).toBe(0o600);
 	});
 });

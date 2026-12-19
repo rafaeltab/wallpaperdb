@@ -113,7 +113,7 @@ function fixture(t: TestContext & object) {
 		return result.stdout + result.stderr;
 	}
 
-	return { main, addWorktree, git, prepare, run, dockerLog };
+	return { main, addWorktree, env, git, prepare, run, dockerLog };
 }
 
 function readValues(path: string) {
@@ -205,6 +205,18 @@ test(
 		git(main, "switch", "-c", "other-branch");
 		run("setup-worktree.ts", main);
 		expect(assertGenerated(main, "wallpaperdb", 0)).toBe(generated);
+	},
+);
+
+test(
+	"setup gives a checkout the slot it is told to mirror",
+	serviceCompositionTests,
+	(t) => {
+		const { main, env, prepare, run } = fixture(t);
+		prepare(main);
+		env.WALLPAPERDB_WORKTREE_SLOT = "7";
+		run("setup-worktree.ts", main);
+		assertGenerated(main, "wallpaperdb", 7);
 	},
 );
 

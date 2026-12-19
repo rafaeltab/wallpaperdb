@@ -25,5 +25,18 @@
   "disableClaudeAiConnectors": true,
   "disableWorkflows": true,
   "disableBundledSkills": true,
-  "disableArtifact": true
+  "disableArtifact": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(SendMessage|Agent|mcp__.+__(t3_thread_send|t3_thread_launch|create_threads|delegate_task))$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/skill-reference-hook.ts\""
+          }
+        ]
+      }
+    ]
+  }
 }

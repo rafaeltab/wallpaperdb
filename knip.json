@@ -182,6 +182,7 @@
 				"coverage-summary.ts",
 				"docker-config.ts",
 				"local-e2e.ts",
+				"skill-reference-hook.ts",
 				"teardown-worktree.ts",
 				"toolchain.ts"
 			]

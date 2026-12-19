@@ -175,4 +175,13 @@ describe("loading the config", packageInterfaceTests, () => {
 			loadConfig({ cwd: repository.root, path: "missing.json" }),
 		).rejects.toThrow(/missing\.json doesn't exist/);
 	});
+
+	test("an unreadable config is a configuration error", async (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("limit-file-size.config.json/inside", "");
+
+		await expect(loadConfig({ cwd: repository.root })).rejects.toThrow(
+			/Cannot read the config .*limit-file-size\.config\.json/,
+		);
+	});
 });

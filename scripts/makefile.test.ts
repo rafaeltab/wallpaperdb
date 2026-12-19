@@ -506,26 +506,43 @@ function expectNoGitIgnoredInputs(
 	).toEqual([]);
 }
 
+function expectPlannedBesideLint(taskId: string) {
+	expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
+		taskId,
+	);
+	for (const target of ["lint", "check"]) {
+		const workspaceTasks = plannedTasks(target, "factory-http-contract");
+		expect(
+			workspaceTasks.map((task: { taskId: string }) => task.taskId),
+			`make ${target} must plan ${taskId}`,
+		).toContain(taskId);
+		expect(
+			workspaceTasks.flatMap(
+				(task: { dependencies: string[] }) => task.dependencies,
+			),
+			`make ${target} must not make any task depend on ${taskId}`,
+		).not.toContain(taskId);
+	}
+}
+
+test(
+	"make lint and make check plan the uncached full file-size check beside lint",
+	serviceCompositionTests,
+	() => {
+		expectPlannedBesideLint("//#lint:file-size");
+		const fileSizeTask = plannedTask("lint", "root", "lint:file-size");
+		expect(fileSizeTask.command).toBe(
+			"node packages/limit-file-size/bin/limit-file-size.ts",
+		);
+		expect(fileSizeTask.resolvedTaskDefinition.cache).toBe(false);
+	},
+);
+
 test(
 	"make lint and make check plan Markdown link checking beside lint, with maintained doc, lockfile, and checker inputs",
 	serviceCompositionTests,
 	() => {
-		expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
-			"//#lint:markdown",
-		);
-		for (const target of ["lint", "check"]) {
-			const workspaceTasks = plannedTasks(target, "factory-http-contract");
-			expect(
-				workspaceTasks.map((task: { taskId: string }) => task.taskId),
-				`make ${target} must plan //#lint:markdown`,
-			).toContain("//#lint:markdown");
-			expect(
-				workspaceTasks.flatMap(
-					(task: { dependencies: string[] }) => task.dependencies,
-				),
-				`make ${target} must not make any task depend on //#lint:markdown`,
-			).not.toContain("//#lint:markdown");
-		}
+		expectPlannedBesideLint("//#lint:markdown");
 		const markdownTask = plannedTask("lint", "root", "lint:markdown");
 		expect(markdownTask.command).toBe("node scripts/check-markdown-links.ts");
 		for (const input of [
@@ -557,22 +574,7 @@ test(
 	"make lint and make check plan dead-code checking beside lint, with Vitest config build, Knip config, lockfile, and source inputs",
 	serviceCompositionTests,
 	() => {
-		expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
-			"//#lint:dead-code",
-		);
-		for (const target of ["lint", "check"]) {
-			const workspaceTasks = plannedTasks(target, "factory-http-contract");
-			expect(
-				workspaceTasks.map((task: { taskId: string }) => task.taskId),
-				`make ${target} must plan //#lint:dead-code`,
-			).toContain("//#lint:dead-code");
-			expect(
-				workspaceTasks.flatMap(
-					(task: { dependencies: string[] }) => task.dependencies,
-				),
-				`make ${target} must not make any task depend on //#lint:dead-code`,
-			).not.toContain("//#lint:dead-code");
-		}
+		expectPlannedBesideLint("//#lint:dead-code");
 		const deadCodeTask = plannedTask("lint", "root", "lint:dead-code");
 		expect(deadCodeTask.command).toBe(
 			"knip --no-progress --treat-config-hints-as-errors",

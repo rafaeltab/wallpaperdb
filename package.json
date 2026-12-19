@@ -10,19 +10,18 @@
         "postinstall": "test -f scripts/setup-worktree.ts && node scripts/setup-worktree.ts || true",
         "test": "vitest",
         "architecture:workspaces": "pnpm --filter @wallpaperdb/architecture-checker --fail-if-no-match run check --workspaces",
-        "lint:file-size": "node scripts/check-file-size.ts",
-        "file-size:shrink-baseline": "node scripts/check-file-size.ts --shrink-baseline",
+        "lint:file-size": "node packages/limit-file-size/bin/limit-file-size.ts",
         "test:coverage": "vitest run --coverage",
         "test:ui": "vitest --ui",
         "coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage --workspaces",
         "crap:validate": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" validate",
         "test:integration": "vitest run --config vitest.integration.config.ts --tags-filter=boundary/integration",
         "check-types": "tsc --project tsconfig.tooling.json",
-        "lint": "biome lint --error-on-warnings test vitest*.config* turbo.json* knip.json",
+        "lint": "biome lint --error-on-warnings test vitest*.config* limit-file-size.config.ts turbo.json* knip.json",
         "lint:markdown": "node scripts/check-markdown-links.ts",
         "lint:dead-code": "knip --no-progress --treat-config-hints-as-errors",
-        "format": "biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json knip.json",
-        "format:check": "biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json knip.json"
+        "format": "biome format --write test/integration/*.ts vitest*.ts limit-file-size.config.ts tsconfig.tooling.json knip.json",
+        "format:check": "biome format test/integration/*.ts vitest*.ts limit-file-size.config.ts tsconfig.tooling.json knip.json"
     },
     "peerDependencies": {
         "graphql": "16.12.0"

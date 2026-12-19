@@ -29,7 +29,7 @@ export const functionalDetailTests = {
   tags: ['scope/detail', 'boundary/unit', 'type/functional', examples],
 };
 
-export const quarantinedDrivenAdapterIntegrationTests = {
+export const flakyAdapterTests = {
   tags: [...drivenAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'],
 };
 

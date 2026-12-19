@@ -78,7 +78,7 @@ const minimalRepository = {
 };
 
 /** The run as GitHub answers it, with the objects the SDK does not report. */
-export function workflowRunAnswer(run: WorkflowRun) {
+function workflowRunAnswer(run: WorkflowRun) {
   return {
     ...run,
     pull_requests: [

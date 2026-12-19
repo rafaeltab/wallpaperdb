@@ -148,8 +148,12 @@ export type Answered =
 function listAt(item: unknown, path: string): readonly unknown[] {
   const found = path
     .split('.')
-    .reduce<unknown>((held, name) => (held as Record<string, unknown> | null)?.[name], item);
+    .reduce<unknown>((held, name) => (isRecord(held) ? held[name] : undefined), item);
   return Array.isArray(found) ? found : [];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
 function truncated(item: Issue | PullRequest | null, paths: readonly string[], path: string) {

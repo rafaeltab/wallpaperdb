@@ -84,8 +84,8 @@ describe("the shrink-only baseline", packageInterfaceTests, () => {
 			tightenable: [
 				{ path: "shrunk.ts", metric: "characters", from: 15, to: 12 },
 			],
-			warnings: [],
 			written: false,
+			warnings: [],
 		});
 		expect(baselineText(repository)).toBe(before);
 		expect(

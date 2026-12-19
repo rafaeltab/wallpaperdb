@@ -52,9 +52,8 @@ export async function joinFixture(
     replayFailingCheck?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[]>;
     managedRebases?: Parameters<typeof githubIssues>[0]['managedRebases'];
-    lose?: 'base' | 'group' | 'evidence';
+    lose?: 'base' | 'evidence';
     staleHead?: boolean;
-    corruptGrouping?: boolean;
   } = {}
 ) {
   const host = await protocol({ persistentT3Reads: options.persistentT3Reads });
@@ -182,7 +181,6 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
         : undefined,
       newCI: options.ciFails ? 'FAILURE' : 'SUCCESS',
       failingCheck: options.replayFailingCheck,
-      corruptGrouping: options.corruptGrouping,
       evidence: `${options.independentMain === 'with-prerequisite' ? `https://github.com/rafaeltab/wallpaperdb/pull/101 ${a}\n` : ''}https://github.com/rafaeltab/wallpaperdb/pull/103 ${d}\nhttps://github.com/rafaeltab/wallpaperdb/pull/104 ${c}`,
       prs: {
         101: { branch: 'A', base: rootBranch },

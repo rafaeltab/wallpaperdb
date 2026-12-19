@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -5,12 +6,12 @@ import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileMcpAuthorization } from '@wallpaperdb/factory-platform';
 import { type GitHubTester, httpDriver, type ProtocolDriver } from '@wallpaperdb/github-tester';
-import { describedGitHub } from './described-github.js';
+import { type ChangeScript, describedGitHub } from './described-github.js';
 import { runProtocol } from './protocol.js';
 import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
 import { persistentT3Reads } from './persistent-protocol.js';
-import { simulatedGitHub, withProjectReadCost } from './simulated-github.js';
+import { simulatedGitHub, withAppliedWrites, withProjectReadCost } from './simulated-github.js';
 
 interface TraceFiles {
   readFile(path: string, encoding: 'utf8'): Promise<string>;
@@ -86,15 +87,32 @@ export async function protocol(
   const { projectReadCost, now } = options.github ?? {};
   const driver =
     options.github?.driver ??
-    httpDriver({ beforeAnswer: (request, gone) => describe(request, gone) });
+    withAppliedWrites(
+      httpDriver({ beforeAnswer: (request, gone) => script.beforeAnswer(request, gone) }),
+      {
+        retargeted: (...write) => script.applied.retargeted(...write),
+        stacked: (...write) => script.applied.stacked(...write),
+      }
+    );
   const github: GitHubTester = await simulatedGitHub({
     now,
     driver: projectReadCost ? withProjectReadCost(driver, projectReadCost) : driver,
   });
-  const describe = describedGitHub(
+  const changeScript: ChangeScript = (change) => {
+    const live = join(directory, 'join-live.json');
+    const state = existsSync(live)
+      ? JSON.parse(readFileSync(live, 'utf8'))
+      : JSON.parse(readFileSync(configFile, 'utf8')).join;
+    if (!state) return;
+    change(state);
+    writeFileSync(`${live}.written`, JSON.stringify(state));
+    renameSync(`${live}.written`, live);
+  };
+  const script = describedGitHub(
     github,
     // The test's record of calls holds only what the code under test asked.
     (args, signal) => askScript(args, signal, { FACTORY_WS_FIXTURE: '1' }),
+    changeScript,
     base
   );
   const config = {

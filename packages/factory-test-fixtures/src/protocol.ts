@@ -123,10 +123,6 @@ export async function runProtocol(
     };
     const args = process.argv.slice(2);
     const apiResource = args[1]?.slice(args[1].lastIndexOf('/') + 1) ?? '';
-    const managedEdit =
-      args[0] === 'api' && args.includes('PATCH')
-        ? /^repos\/rafaeltab\/wallpaperdb\/pulls\/(\d+)$/.exec(args[1])
-        : null;
     const planningFixture = Boolean(config.planning);
     // The Project these fixtures sync also feeds the planner. Unless a test scripts
     // its planner, it proposes nothing and leaves the work to the test.
@@ -403,6 +399,11 @@ export async function runProtocol(
         join(config.directory, 'calls.jsonl'),
         `${JSON.stringify({ binary: basename(process.argv[1]), args })}\n`
       );
+    if (args[0] === 'hold') {
+      await hold(args[1]);
+      console.log('null');
+      process.exit(0);
+    }
     if (basename(process.argv[1]) === 'gh' && args[0] === 'auth' && args[1] === 'token') {
       if (!config.githubToken) {
         console.error('no oauth token found for github.com');
@@ -1164,7 +1165,6 @@ export async function runProtocol(
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
       args[1].includes('/pulls/') &&
-      !managedEdit &&
       (!config.landing ||
         (Number(apiResource) !== config.landing.pr &&
           !Object.hasOwn(config.landing.merges ?? {}, apiResource)))
@@ -1199,7 +1199,6 @@ export async function runProtocol(
       config.landing &&
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
-      !managedEdit &&
       (args[1] === 'repos/rafaeltab/wallpaperdb' ||
         args[1].includes('/compare/') ||
         (args[1].includes('/pulls/') &&
@@ -1303,9 +1302,8 @@ export async function runProtocol(
     if (config.join && basename(process.argv[1]) === 'gh' && !syncQuery) {
       const statePath = joinStatePath;
       const state = readJoinState();
-      const number = managedEdit
-        ? Number(managedEdit[1])
-        : args[0] === 'pr' && args[1] === 'list'
+      const number =
+        args[0] === 'pr' && args[1] === 'list'
           ? Number(
               Object.entries(state.prs).find(
                 ([, value]) =>
@@ -1324,25 +1322,6 @@ export async function runProtocol(
         writeFileSync(next, JSON.stringify(state));
         renameSync(next, statePath);
       };
-      const stackAppend = args.find((arg) =>
-        /^repos\/rafaeltab\/wallpaperdb\/stacks\/\d+\/add$/.test(arg)
-      );
-      const stackWrite =
-        args.includes('POST') &&
-        (args.includes('repos/rafaeltab/wallpaperdb/stacks') || stackAppend !== undefined);
-      if (stackWrite && state.stackWriteFailure) {
-        const failure = state.stackWriteFailure;
-        if (failure !== 'always') delete state.stackWriteFailure;
-        if (failure === 'land-parent') {
-          state.prs['101'].state = 'MERGED';
-          state.prs['102'].head = 'b'.repeat(40);
-        }
-        if (failure === 'concurrent-append') state.appendOnTopicStackRead = true;
-        if (failure === 'land-parent' || failure === 'retarget-topic')
-          state.prs['102'].base = 'main';
-        save();
-        process.exit(1);
-      }
       let result: unknown = {};
       if (args[0] === 'issue' && args[1] === 'view')
         result = {
@@ -1442,53 +1421,10 @@ export async function runProtocol(
           : undefined;
         const viewed = fields ? Object.fromEntries(fields) : null;
         result = args[1] === 'view' ? viewed : viewed ? [viewed] : [];
-      } else if (managedEdit)
-        state.prs[String(number)].base = args.find((value) => value.startsWith('base='))?.slice(5);
-      else if (args[0] === 'pr' && args[1] === 'edit')
+      } else if (args[0] === 'pr' && args[1] === 'edit')
         state.prs[String(number)].base = flag('--base');
-      else if (stackWrite && stackAppend) {
-        const number = Number(stackAppend.split('/').at(-2));
-        const existing = state.groups?.find((group: { number: number }) => group.number === number);
-        if (!existing) throw new Error('Missing native stack to extend');
-        existing.pull_requests.push(
-          ...args
-            .filter((value) => value.startsWith('pull_requests[]='))
-            .map((value) => ({ number: Number(value.split('=')[1]) }))
-        );
-      } else if (stackWrite) {
-        state.members = state.corruptGrouping
-          ? []
-          : args
-              .filter((value) => value.startsWith('pull_requests[]='))
-              .map(
-                (value) => `https://github.com/rafaeltab/wallpaperdb/pull/${value.split('=')[1]}`
-              );
-        state.groups = state.members.length
-          ? [
-              {
-                number: 900,
-                pull_requests: state.members.map((url: string) => ({
-                  number: Number(url.split('/').at(-1)),
-                })),
-              },
-            ]
-          : [];
-      } else if (args[0] === 'api' && args.includes('POST')) {
-        const path = args.find((value) => value.includes('/unstack'));
-        const number = Number(requireProtocolInput(path, 'unstack request path').split('/').at(-2));
-        if (state.groups)
-          state.groups = state.groups.filter(
-            (group: { number: number; pull_requests: { number: number }[] }) =>
-              group.number !== number
-          );
-        else state.members = [];
-      } else if (args[0] === 'api' && args[1].includes('/stacks')) {
+      else if (args[0] === 'api' && args[1].includes('/stacks')) {
         const requested = Number(args[1].match(/pull_request=(\d+)/)?.[1]);
-        if (requested === 102 && state.appendOnTopicStackRead) {
-          delete state.appendOnTopicStackRead;
-          state.groups[0].pull_requests.push({ number: 102 });
-          save();
-        }
         const groups =
           state.groups ??
           (state.members.length
@@ -1509,23 +1445,20 @@ export async function runProtocol(
           await hold('confirm-group');
         result = membership;
       }
-      const boundary = stackWrite
-        ? 'group'
-        : managedEdit || (args[0] === 'pr' && args[1] === 'edit')
+      const boundary =
+        args[0] === 'pr' && args[1] === 'edit'
           ? 'base'
           : args[0] === 'issue' && args[1] === 'comment'
             ? 'evidence'
             : null;
       if (state.lose === boundary && boundary) {
         state.lose = null;
-        if (boundary === 'group' && state.advancedTopicHead)
-          state.prs['102'].head = state.advancedTopicHead;
         save();
         process.exit(1);
       }
       // Queries can overlap each other and metadata edits. They must not publish
       // their old snapshots over a completed edit or expose a truncated JSON file.
-      if (boundary || (args[0] === 'api' && args.includes('POST'))) save();
+      if (boundary) save();
       await hold(boundary);
       console.log(JSON.stringify(result));
       process.exit(0);

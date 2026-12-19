@@ -113,6 +113,7 @@ export const configuration = {
     globals: true,
     environment: 'node',
     include: ['dist/compiled/test/**/*.test.js'],
+    setupFiles: ['@wallpaperdb/factory-test-fixtures/loopback-only'],
     testTimeout: 60000,
     hookTimeout: 60000,
     maxConcurrency: 5,

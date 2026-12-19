@@ -324,9 +324,6 @@ importers:
       '@wallpaperdb/mutation-testing':
         specifier: workspace:*
         version: link:../../packages/mutation-testing
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/test-logger':
         specifier: workspace:*
         version: link:../../packages/test-logger
@@ -442,9 +439,6 @@ importers:
       '@wallpaperdb/factory-test-fixtures':
         specifier: workspace:*
         version: link:../../packages/factory-test-fixtures
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../../packages/vitest-config
@@ -581,9 +575,6 @@ importers:
       '@wallpaperdb/mutation-testing':
         specifier: workspace:*
         version: link:../../packages/mutation-testing
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/test-logger':
         specifier: workspace:*
         version: link:../../packages/test-logger
@@ -768,9 +759,6 @@ importers:
       '@wallpaperdb/mutation-testing':
         specifier: workspace:*
         version: link:../../packages/mutation-testing
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/test-logger':
         specifier: workspace:*
         version: link:../../packages/test-logger
@@ -919,9 +907,6 @@ importers:
       '@wallpaperdb/mutation-testing':
         specifier: workspace:*
         version: link:../../packages/mutation-testing
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/test-logger':
         specifier: workspace:*
         version: link:../../packages/test-logger
@@ -1248,9 +1233,6 @@ importers:
       '@wallpaperdb/mutation-testing':
         specifier: workspace:*
         version: link:../../packages/mutation-testing
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/test-logger':
         specifier: workspace:*
         version: link:../../packages/test-logger
@@ -1622,6 +1604,28 @@ importers:
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
+      vitest:
+        specifier: 5.0.2
+        version: 5.0.2(@opentelemetry/api@1.9.0)(@types/node@26.0.1)(@vitest/browser-playwright@5.0.2)(@vitest/coverage-v8@5.0.2)(@vitest/ui@5.0.2)(jsdom@25.0.1(bufferutil@4.1.0)(utf-8-validate@6.0.6))(msw@2.12.7(@types/node@26.0.1)(typescript@5.9.3))(vite@7.3.0(@types/node@26.0.1)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.46.2)(tsx@4.22.4)(yaml@2.9.1))
+
+  packages/architecture-checker:
+    dependencies:
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.2
+        version: 2.6.2
+      '@types/node':
+        specifier: ^26.0.1
+        version: 26.0.1
+      '@vitest/coverage-v8':
+        specifier: 5.0.2
+        version: 5.0.2(@vitest/browser@5.0.2)(vitest@5.0.2)
+      '@wallpaperdb/vitest-config':
+        specifier: workspace:*
+        version: link:../vitest-config
       vitest:
         specifier: 5.0.2
         version: 5.0.2(@opentelemetry/api@1.9.0)(@types/node@26.0.1)(@vitest/browser-playwright@5.0.2)(@vitest/coverage-v8@5.0.2)(@vitest/ui@5.0.2)(jsdom@25.0.1(bufferutil@4.1.0)(utf-8-validate@6.0.6))(msw@2.12.7(@types/node@26.0.1)(typescript@5.9.3))(vite@7.3.0(@types/node@26.0.1)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.46.2)(tsx@4.22.4)(yaml@2.9.1))
@@ -2099,9 +2103,6 @@ importers:
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../coverage-tools
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:../../scripts
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config

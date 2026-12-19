@@ -1,4 +1,4 @@
-import type { CommitComparison, GitHubResult } from '@wallpaperdb/github-sdk';
+import type { CommitComparison, GitHubFailure, GitHubResult } from '@wallpaperdb/github-sdk';
 
 export const web = 'https://github.com/octocat/demo';
 
@@ -18,8 +18,17 @@ export const coreFacts = {
 export const describeRejection = (error: unknown) =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
+interface ComparisonSummary {
+  readonly status: CommitComparison['status'];
+  readonly ahead_by: number;
+  readonly behind_by: number;
+  readonly mergeBase: string;
+  readonly commits: readonly string[];
+  readonly files: readonly string[];
+}
+
 /** What a test needs to tell comparisons apart. */
-export function summary(result: GitHubResult<CommitComparison>) {
+export function summary(result: GitHubResult<CommitComparison>): GitHubFailure | ComparisonSummary {
   if (!result.ok) return result.failure;
   const { status, ahead_by, behind_by, merge_base_commit, commits, files } = result.value;
   return {

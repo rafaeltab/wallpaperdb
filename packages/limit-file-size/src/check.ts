@@ -4,15 +4,24 @@ import {
 	type Entry,
 	emptyEntry,
 	hasException,
+	isSaved,
 	readBaseline,
+	type StoredBaseline,
 	saveBaseline,
 } from "./baseline-file.ts";
+import { LimitFileSizeError } from "./error.ts";
+import { hasUnstagedChanges, readStaged, stage } from "./git.ts";
 import { type Metric, metrics } from "./measure.ts";
-import type { SelectionOptions } from "./options.ts";
+import type { Scope, SelectionOptions } from "./options.ts";
 import { type MeasuredFile, measureFiles } from "./selection.ts";
 
 export interface CheckOptions extends SelectionOptions {
-	/** Applies the tightenable baseline changes. */
+	/** The files to check. Defaults to `"all"`. */
+	readonly scope?: Scope;
+	/**
+	 * Applies the tightenable baseline changes. In the staged scope it also
+	 * stages the baseline, and refuses when the baseline has unstaged changes.
+	 */
 	readonly write?: boolean;
 }
 
@@ -46,30 +55,31 @@ export interface CheckResult {
 }
 
 /**
- * Measures the files Git lists under the root that the patterns select, and
- * reports each one over its allowance: the larger of the limit and its
- * baseline entry. Throws a `LimitFileSizeError` for invalid options, a Git
- * failure or an unreadable baseline, never for violations.
+ * Measures the files in the scope that the patterns select, and reports each
+ * one over its allowance: the larger of the limit and its baseline entry.
+ * Entries for files outside the scope are kept as they are. Throws a
+ * `LimitFileSizeError` for invalid options, a Git failure or an unreadable
+ * baseline, never for violations.
  */
 export function check(options: CheckOptions = {}): CheckResult {
-	const { files, limits, baselineFile, warnings } = measureFiles(options);
-	const stored = readBaseline(baselineFile);
+	const measured = measureFiles(options);
+	const { files, limits, inScope, warnings } = measured;
+	const stored = readScopedBaseline(options, measured);
 	const violations: Violation[] = [];
-	const next: Entries = new Map();
+	const next: Entries = new Map(
+		[...stored.entries].filter(([path]) => !inScope(path)),
+	);
 	for (const file of files) {
 		const recorded = stored.entries.get(file.path) ?? emptyEntry();
 		const entry = ratchet(file, recorded, limits, violations);
 		if (hasException(entry)) next.set(file.path, entry);
 	}
+	const columns = limits.map(({ metric }) => metric);
 	const written =
 		options.write === true &&
 		stored.exists &&
-		saveBaseline(
-			baselineFile,
-			stored,
-			limits.map(({ metric }) => metric),
-			next,
-		);
+		!isSaved(stored, columns, next) &&
+		write({ ...measured, scope: options.scope, stored, columns, next });
 	return {
 		ok: violations.length === 0,
 		checked: files.length,
@@ -79,6 +89,42 @@ export function check(options: CheckOptions = {}): CheckResult {
 		written,
 		warnings: [...warnings, ...stored.warnings],
 	};
+}
+
+/**
+ * The staged scope judges the staged files against the staged baseline. Its
+ * write refuses a baseline with unstaged changes, which staging it would
+ * otherwise commit.
+ */
+function readScopedBaseline(
+	options: CheckOptions,
+	target: { root: string; baselineFile: string; baselinePath: string },
+) {
+	const { root, baselineFile, baselinePath } = target;
+	if (options.scope !== "staged") return readBaseline(baselineFile);
+	if (options.write === true && hasUnstagedChanges(root, baselinePath)) {
+		throw new LimitFileSizeError(
+			`The baseline ${baselineFile} has unstaged changes; stage or discard them before writing it`,
+		);
+	}
+	return readBaseline(baselineFile, {
+		read: () => readStaged(root, baselinePath)?.toString("utf8"),
+	});
+}
+
+function write(target: {
+	root: string;
+	baselineFile: string;
+	baselinePath: string;
+	scope: Scope | undefined;
+	stored: StoredBaseline;
+	columns: readonly Metric[];
+	next: Entries;
+}) {
+	const { root, baselineFile, baselinePath, stored, columns, next } = target;
+	saveBaseline(baselineFile, stored, columns, next);
+	if (target.scope === "staged") stage(root, baselinePath);
+	return true;
 }
 
 /**

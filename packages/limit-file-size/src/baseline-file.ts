@@ -39,9 +39,16 @@ class BaselineFormatError extends LimitFileSizeError {}
  */
 export function readBaseline(
 	filename: string,
-	{ replace = false } = {},
+	{
+		replace = false,
+		read = readText,
+	}: {
+		readonly replace?: boolean;
+		/** Reads the file's text, or undefined when it is missing. */
+		readonly read?: (filename: string) => string | undefined;
+	} = {},
 ): StoredBaseline {
-	const text = readText(filename);
+	const text = read(filename);
 	if (text === undefined) {
 		return { exists: false, entries: new Map(), warnings: [] };
 	}
@@ -126,14 +133,23 @@ export function saveBaseline(
 	columns: readonly Metric[],
 	entries: Entries,
 ): boolean {
+	if (isSaved(stored, columns, entries)) return false;
+	fs.mkdirSync(path.dirname(filename), { recursive: true });
+	fs.writeFileSync(filename, formatPretty(packageVersion, columns, entries));
+	return true;
+}
+
+/** Whether the file already holds the same columns, count and entries. */
+export function isSaved(
+	stored: StoredBaseline,
+	columns: readonly Metric[],
+	entries: Entries,
+) {
 	const rows = [...entries].map(
 		([entryPath, entry]) =>
 			[entryPath, columns.map((metric) => entry[metric])] as const,
 	);
-	if (stored.content === canonical(columns, entries.size, rows)) return false;
-	fs.mkdirSync(path.dirname(filename), { recursive: true });
-	fs.writeFileSync(filename, formatPretty(packageVersion, columns, entries));
-	return true;
+	return stored.content === canonical(columns, entries.size, rows);
 }
 
 function canonical(

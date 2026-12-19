@@ -48,22 +48,43 @@ function isSymlinkWithoutNoFollow(filename: string) {
 }
 
 function count(descriptor: number): Measurement {
-	let characters = 0;
-	let lines = 0;
-	let last = newline;
+	const counter = new Counter();
 	for (
 		let read = fs.readSync(descriptor, buffer);
 		read > 0;
 		read = fs.readSync(descriptor, buffer)
 	) {
-		for (let index = 0; index < read; index++) {
-			const byte = buffer[index];
-			if ((byte & 0xc0) !== 0x80) characters++;
-			if (byte === newline) lines++;
-		}
-		last = buffer[read - 1];
+		counter.add(buffer, read);
 	}
-	return { characters, lines: last === newline ? lines : lines + 1 };
+	return counter.measurement();
+}
+
+/** Measures content already in memory, such as a staged blob. */
+export function measureBytes(bytes: Uint8Array): Measurement {
+	const counter = new Counter();
+	counter.add(bytes, bytes.length);
+	return counter.measurement();
+}
+
+class Counter {
+	#characters = 0;
+	#lines = 0;
+	#last = newline;
+
+	add(bytes: Uint8Array, length: number) {
+		if (length === 0) return;
+		for (let index = 0; index < length; index++) {
+			const byte = bytes[index];
+			if ((byte & 0xc0) !== 0x80) this.#characters++;
+			if (byte === newline) this.#lines++;
+		}
+		this.#last = bytes[length - 1];
+	}
+
+	measurement(): Measurement {
+		const unterminated = this.#last === newline ? 0 : 1;
+		return { characters: this.#characters, lines: this.#lines + unterminated };
+	}
 }
 
 function readFailure(filename: string, error: unknown) {

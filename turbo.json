@@ -89,6 +89,7 @@
                 "@wallpaperdb/factory-http-contract#coverage",
                 "@wallpaperdb/factory-platform#coverage",
                 "@wallpaperdb/istanbul-lib-coverage#test:unit",
+                "@wallpaperdb/limit-file-size#coverage",
                 "@wallpaperdb/mutation-testing#coverage",
                 "@wallpaperdb/openapi#coverage",
                 "@wallpaperdb/profile-markdown#coverage",

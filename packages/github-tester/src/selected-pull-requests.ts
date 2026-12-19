@@ -17,13 +17,14 @@ export function pickFields<Item extends object, Field extends keyof Item & strin
   fields: readonly Field[]
 ): Pick<Item, Field> {
   const picked = Object.fromEntries(fields.map((field) => [field, item[field]]));
+  // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the picked field names
   return picked as Pick<Item, Field>;
 }
 
 function selectedReviewer(
   reviewer: RequestedReviewer | null
 ): SelectedPullRequest['reviewRequests'][number]['requestedReviewer'] {
-  if (reviewer === null || reviewer.__typename === 'User') return reviewer as User | null;
+  if (reviewer === null || isUserReviewer(reviewer)) return reviewer;
   return { __typename: reviewer.__typename };
 }
 
@@ -79,4 +80,8 @@ export function selectedPullRequest(pullRequest: PullRequest): SelectedPullReque
       state: rollup.state,
     },
   };
+}
+
+function isUserReviewer(reviewer: RequestedReviewer): reviewer is User {
+  return reviewer.__typename === 'User';
 }

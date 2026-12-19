@@ -7,7 +7,7 @@ import type {
 } from '@wallpaperdb/github-sdk';
 
 /** GitHub serves at most this many entries of a list in one answer. */
-const connectionSize = 100;
+export const connectionSize = 100;
 
 /**
  * Where the SDK reads a list with each issue and each pull request, in the order it decodes them.

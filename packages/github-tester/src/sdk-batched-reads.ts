@@ -234,7 +234,3 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
     },
   };
 }
-
-function isUserReviewer(reviewer: RequestedReviewer): reviewer is User {
-  return reviewer.__typename === 'User';
-}

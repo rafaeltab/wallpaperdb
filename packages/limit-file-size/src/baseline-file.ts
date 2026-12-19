@@ -7,56 +7,74 @@ import { type Metric, metrics } from "./measure.ts";
 export interface Baseline {
 	/** The package version that last wrote the file. */
 	readonly version: string;
-	/** The column names, in canonical order. */
+	/** The metrics with a limit, in canonical order. */
 	readonly metrics: readonly Metric[];
-	/** The number of entries. */
 	readonly count: number;
-	/** Each path's recorded size per column, or null for no exception. */
+	/** Each path's recorded size per metric, or null for no exception. */
 	readonly baseline: Readonly<Record<string, readonly (number | null)[]>>;
 }
 
-/** One recorded value, or null, per metric. */
 export type Entry = Record<Metric, number | null>;
 export type Entries = Map<string, Entry>;
 
 export interface StoredBaseline {
+	readonly exists: boolean;
 	readonly entries: Entries;
-	/** The file's text, or undefined when there is no file. */
-	readonly text?: string;
 	readonly version?: string;
+	/** The file's columns, count and entries in a canonical form. */
+	readonly content?: string;
 	readonly warnings: string[];
 }
 
-export const packageVersion: string = JSON.parse(
+const packageVersion: string = JSON.parse(
 	fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version;
 
 const semanticVersion = /^(\d+)\.\d+\.\d+(?:[-+].*)?$/;
 
+/** A baseline that can't be read as one, as opposed to a newer one. */
+class BaselineFormatError extends LimitFileSizeError {}
+
 /**
  * Reads the baseline, or no entries when the file is missing. Throws a
- * `LimitFileSizeError` when it isn't a baseline this version can read.
+ * `LimitFileSizeError` when it isn't a baseline this version can read. With
+ * `replace`, a malformed file reads as no entries, since it will be replaced.
  */
-export function readBaseline(filename: string): StoredBaseline {
+export function readBaseline(
+	filename: string,
+	{ replace = false } = {},
+): StoredBaseline {
 	const text = readText(filename);
-	if (text === undefined) return { entries: new Map(), warnings: [] };
+	if (text === undefined) {
+		return { exists: false, entries: new Map(), warnings: [] };
+	}
+	try {
+		return parseBaseline(filename, text);
+	} catch (error) {
+		if (!(replace && error instanceof BaselineFormatError)) throw error;
+		return { exists: true, entries: new Map(), warnings: [] };
+	}
+}
+
+function parseBaseline(filename: string, text: string): StoredBaseline {
 	const invalid = (problem: string) =>
-		new LimitFileSizeError(`The baseline ${filename} ${problem}`);
+		new BaselineFormatError(`The baseline ${filename} ${problem}`);
 	const file = parseJson(text);
 	if (!isRecord(file)) throw invalid("must be a JSON object");
 	const version = readVersion(file.version);
 	if (version === undefined) throw invalid("needs a version such as 1.0.0");
 	if (version.major > currentMajor()) {
-		throw invalid(
-			`was written by limit-file-size ${version.text}; upgrade limit-file-size to read it`,
+		throw new LimitFileSizeError(
+			`The baseline ${filename} was written by limit-file-size ${version.text}; upgrade limit-file-size to read it`,
 		);
 	}
 	const { metrics: columns, baseline } = file;
 	if (!isList(columns) || !columns.every((name) => typeof name === "string")) {
 		throw invalid("needs metrics, a list of metric names");
 	}
-	if (!isRecord(baseline))
+	if (!isRecord(baseline)) {
 		throw invalid("needs baseline, an object of entries");
+	}
 	const entries: Entries = new Map();
 	for (const [entryPath, values] of Object.entries(baseline)) {
 		if (!isList(values) || !values.every(isRecordedValue)) {
@@ -70,9 +88,15 @@ export function readBaseline(filename: string): StoredBaseline {
 		file.count === entries.size
 			? []
 			: [
-					`The baseline ${filename} count is ${JSON.stringify(file.count)} but it has ${describeCount(entries.size)}; the next write fixes it.`,
+					`The baseline ${filename} count is ${JSON.stringify(file.count ?? null)} but it has ${describeCount(entries.size)}; the next write fixes it.`,
 				];
-	return { entries, text, version: version.text, warnings };
+	return {
+		exists: true,
+		entries,
+		version: version.text,
+		content: canonical(columns, file.count, Object.entries(baseline)),
+		warnings,
+	};
 }
 
 function readText(filename: string) {
@@ -87,8 +111,8 @@ function readText(filename: string) {
 }
 
 /**
- * Writes the entries when the file's content would change, stamping the
- * current version. Otherwise leaves the file, and its version, alone.
+ * Writes the entries, stamped with the current version, unless the file
+ * already holds the same columns, count and entries in any formatting.
  */
 export function saveBaseline(
 	filename: string,
@@ -96,14 +120,25 @@ export function saveBaseline(
 	columns: readonly Metric[],
 	entries: Entries,
 ): boolean {
-	const unchanged =
-		stored.text !== undefined &&
-		formatPretty(stored.version ?? packageVersion, columns, entries) ===
-			stored.text;
-	if (unchanged) return false;
+	const rows = [...entries].map(
+		([entryPath, entry]) =>
+			[entryPath, columns.map((metric) => entry[metric])] as const,
+	);
+	if (stored.content === canonical(columns, entries.size, rows)) return false;
 	fs.mkdirSync(path.dirname(filename), { recursive: true });
 	fs.writeFileSync(filename, formatPretty(packageVersion, columns, entries));
 	return true;
+}
+
+function canonical(
+	columns: readonly unknown[],
+	count: unknown,
+	rows: readonly (readonly [string, unknown])[],
+) {
+	const sorted = [...rows].sort(([left], [right]) =>
+		compareCodeUnits(left, right),
+	);
+	return JSON.stringify([columns, count ?? null, sorted]);
 }
 
 /**

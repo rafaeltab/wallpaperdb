@@ -11,7 +11,8 @@ import { packageInterfaceTests } from "./helpers/tags.ts";
 
 type Repository = ReturnType<typeof temporaryRepository>;
 
-function checkWith(repository: Repository, recorded: unknown) {
+/** Checks the TypeScript files against limits of ten characters and ten lines. */
+function checkAtTen(repository: Repository, recorded: unknown) {
 	repository.write(
 		defaultBaselineFile,
 		typeof recorded === "string" ? recorded : JSON.stringify(recorded),
@@ -31,7 +32,7 @@ describe("reading the baseline", packageInterfaceTests, () => {
 		const repository = temporaryRepository(t);
 		repository.write("large.ts", sized(20, 20));
 
-		const result = checkWith(repository, {
+		const result = checkAtTen(repository, {
 			version: packageVersion,
 			metrics: ["lines", "characters"],
 			count: 1,
@@ -46,7 +47,7 @@ describe("reading the baseline", packageInterfaceTests, () => {
 		repository.write("a.ts", sized(20, 20));
 		repository.write("b.ts", sized(20, 20));
 
-		const result = checkWith(repository, {
+		const result = checkAtTen(repository, {
 			version: packageVersion,
 			metrics: ["characters"],
 			count: 2,
@@ -70,7 +71,7 @@ describe("reading the baseline", packageInterfaceTests, () => {
 		const repository = temporaryRepository(t);
 		repository.write("large.ts", sized(20, 20));
 
-		const result = checkWith(
+		const result = checkAtTen(
 			repository,
 			prettyBaseline(
 				packageVersion,
@@ -89,7 +90,7 @@ describe("reading the baseline", packageInterfaceTests, () => {
 		const repository = temporaryRepository(t);
 		repository.write("large.ts", sized(20, 20));
 
-		const result = checkWith(
+		const result = checkAtTen(
 			repository,
 			prettyBaseline(
 				"0.0.0",
@@ -142,7 +143,7 @@ describe("reading the baseline", packageInterfaceTests, () => {
 	])("%s is a baseline-format error", ([, recorded, message], t) => {
 		const repository = temporaryRepository(t);
 
-		expect(() => checkWith(repository, recorded)).toThrow(LimitFileSizeError);
-		expect(() => checkWith(repository, recorded)).toThrow(message);
+		expect(() => checkAtTen(repository, recorded)).toThrow(LimitFileSizeError);
+		expect(() => checkAtTen(repository, recorded)).toThrow(message);
 	});
 });

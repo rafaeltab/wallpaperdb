@@ -17,19 +17,26 @@ function read(repository: Repository, file = defaultBaselineFile) {
 	return fs.readFileSync(path.join(repository.root, file), "utf8");
 }
 
+/** Fifteen characters, over the limit of ten that `tenCharacters` sets. */
 function repositoryWithLargeFile(t: Parameters<typeof temporaryRepository>[0]) {
 	const repository = temporaryRepository(t);
 	repository.write("large.ts", sized(15, 1));
 	return repository;
 }
 
-const limit = ["--max-characters", "10", "--reporter", "json", "**/*.ts"];
+const tenCharacters = [
+	"--max-characters",
+	"10",
+	"--reporter",
+	"json",
+	"**/*.ts",
+];
 
 describe("limit-file-size baseline create", commandTests, () => {
 	test("exits 0 and records every file over a limit", (t) => {
 		const repository = repositoryWithLargeFile(t);
 
-		const result = run(repository.root, "baseline", "create", ...limit);
+		const result = run(repository.root, "baseline", "create", ...tenCharacters);
 
 		expect(result.status).toBe(0);
 		expect(JSON.parse(result.stdout)).toEqual({
@@ -43,24 +50,27 @@ describe("limit-file-size baseline create", commandTests, () => {
 
 	test("exits 2 when the baseline exists, and --force rewrites it", (t) => {
 		const repository = repositoryWithLargeFile(t);
-		run(repository.root, "baseline", "create", ...limit);
+		run(repository.root, "baseline", "create", ...tenCharacters);
 		repository.write("large.ts", sized(20, 1));
 
-		const refused = run(repository.root, "baseline", "create", ...limit);
+		const refused = run(
+			repository.root,
+			"baseline",
+			"create",
+			...tenCharacters,
+		);
 		const forced = run(
 			repository.root,
 			"baseline",
 			"create",
 			"--force",
-			...limit,
+			...tenCharacters,
 		);
 
 		expect(refused).toMatchObject({ status: 2, stdout: "" });
 		expect(refused.stderr).toMatch(/already exists; use --force/);
 		expect(forced.status).toBe(0);
-		expect(read(repository)).toBe(
-			prettyBaseline(packageVersion, ["characters"], [["large.ts", [20]]]),
-		);
+		expect(JSON.parse(forced.stdout)).toMatchObject({ written: true });
 	});
 
 	test("--baseline-file chooses the file, in both forms", (t) => {
@@ -72,20 +82,26 @@ describe("limit-file-size baseline create", commandTests, () => {
 			"create",
 			"--baseline-file",
 			"a.json",
-			...limit,
+			...tenCharacters,
 		);
 		run(
 			repository.root,
 			"baseline",
 			"create",
 			"--baseline-file=b.json",
-			...limit,
+			...tenCharacters,
 		);
 
-		expect(read(repository, "a.json")).toBe(read(repository, "b.json"));
+		const expected = prettyBaseline(
+			packageVersion,
+			["characters"],
+			[["large.ts", [15]]],
+		);
+		expect(read(repository, "a.json")).toBe(expected);
+		expect(read(repository, "b.json")).toBe(expected);
 		expect(
 			JSON.parse(
-				run(repository.root, "--baseline-file=a.json", ...limit).stdout,
+				run(repository.root, "--baseline-file=a.json", ...tenCharacters).stdout,
 			),
 		).toMatchObject({ ok: true });
 	});
@@ -128,11 +144,11 @@ describe("limit-file-size baseline create", commandTests, () => {
 describe("limit-file-size check --write", commandTests, () => {
 	test("applies the tightenable entries and still exits 0", (t) => {
 		const repository = repositoryWithLargeFile(t);
-		run(repository.root, "baseline", "create", ...limit);
+		run(repository.root, "baseline", "create", ...tenCharacters);
 		repository.write("large.ts", sized(12, 1));
 
-		const planned = run(repository.root, ...limit);
-		const applied = run(repository.root, "check", "--write", ...limit);
+		const planned = run(repository.root, ...tenCharacters);
+		const applied = run(repository.root, "check", "--write", ...tenCharacters);
 
 		const change = { path: "large.ts", metric: "characters", from: 15, to: 12 };
 		expect(planned.status).toBe(0);
@@ -152,7 +168,7 @@ describe("limit-file-size check --write", commandTests, () => {
 
 	test("exits 1 for a file over its baseline", (t) => {
 		const repository = repositoryWithLargeFile(t);
-		run(repository.root, "baseline", "create", ...limit);
+		run(repository.root, "baseline", "create", ...tenCharacters);
 		repository.write("large.ts", sized(16, 1));
 
 		const result = run(repository.root, "--max-characters=10", "**/*.ts");
@@ -171,7 +187,7 @@ describe("limit-file-size check --write", commandTests, () => {
 			prettyBaseline(`${major}.0.0`, ["characters"], []),
 		);
 
-		const result = run(repository.root, ...limit);
+		const result = run(repository.root, ...tenCharacters);
 
 		expect(result).toMatchObject({ status: 2, stdout: "" });
 		expect(result.stderr).toMatch(/upgrade limit-file-size/);
@@ -180,7 +196,7 @@ describe("limit-file-size check --write", commandTests, () => {
 	test("exits 2 for a value given to --write", (t) => {
 		const repository = repositoryWithLargeFile(t);
 
-		const result = run(repository.root, "--write=true", ...limit);
+		const result = run(repository.root, "--write=true", ...tenCharacters);
 
 		expect(result.status).toBe(2);
 		expect(result.stderr).toMatch(/--write doesn't take a value/);

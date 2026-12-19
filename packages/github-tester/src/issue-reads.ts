@@ -1,7 +1,7 @@
 import type { GitHubFailure, Issue } from '@wallpaperdb/github-sdk';
 
 /** GitHub serves at most this many entries of a list in one answer. */
-export const connectionSize = 100;
+const connectionSize = 100;
 
 const connections = [
   'assignees',

@@ -161,9 +161,9 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
       const page = issuePageSchema(projectFields);
       const filter = { states: states ?? null, ...projectFieldVariables(projectFields) };
       const read = await readPages(
-        null as string | null,
+        null,
         pageBounds(pageSize, limit),
-        (after, first) =>
+        (after: string | null, first) =>
           requests.graphql(document, { ...repository, first, after, ...filter }, page, options)
       );
       if (!read.ok) return read;

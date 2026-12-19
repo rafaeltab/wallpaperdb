@@ -2,7 +2,7 @@ import type { Actor, Issue, Label, RestIssue, RestLabel, RestUser } from '@wallp
 import type { GitHubSimulation } from './contract.js';
 
 /** The REST root every URL of an issue object leads to, whichever address serves the object. */
-export const restRoot = 'https://api.github.com';
+const restRoot = 'https://api.github.com';
 
 const lockReasons = {
   OFF_TOPIC: 'off-topic',

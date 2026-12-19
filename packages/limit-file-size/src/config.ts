@@ -12,7 +12,6 @@ export interface LoadConfigOptions {
 }
 
 export interface LoadedConfig {
-	/** The config file. */
 	readonly path: string;
 	/** The config's `root`, resolved against the config's directory. */
 	readonly root: string;
@@ -24,7 +23,6 @@ const configNames = extensions.map(
 	(extension) => `limit-file-size.config.${extension}`,
 );
 
-/** Types a config file's default export. */
 export function defineConfig(config: Config): Config {
 	return config;
 }
@@ -122,7 +120,6 @@ const string = /"(?:[^"\\]|\\.)*"/.source;
 const comments = new RegExp(`${string}|//[^\\n]*|/\\*[\\s\\S]*?\\*/`, "g");
 const trailingCommas = new RegExp(`${string}|,(?=\\s*[}\\]])`, "g");
 
-/** Drops comments, then trailing commas, outside strings. */
 function stripJsonc(text: string) {
 	return text
 		.replace(comments, (token) => (token.startsWith('"') ? token : " "))

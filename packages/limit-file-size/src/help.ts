@@ -1,4 +1,3 @@
-/** The `--help` text: every command and option the CLI documents. */
 export const help = `Usage: limit-file-size [check] [options] [patterns...]
        limit-file-size baseline create [--force] [options] [patterns...]
 

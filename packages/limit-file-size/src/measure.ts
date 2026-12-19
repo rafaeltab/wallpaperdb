@@ -59,7 +59,6 @@ function count(descriptor: number): Measurement {
 	return counter.measurement();
 }
 
-/** Counts characters and lines over content passed in chunks. */
 export class Counter {
 	#characters = 0;
 	#lines = 0;

@@ -84,7 +84,6 @@ function splitBrace(pattern: string, open: number) {
 	throw new SyntaxError("unmatched `{`");
 }
 
-/** The index of the `]` that closes the class opened at `open`. */
 function classEnd(pattern: string, open: number) {
 	let index = open + 1;
 	if (pattern[index] === "!" || pattern[index] === "^") index++;

@@ -75,15 +75,7 @@ function parseBaseline(filename: string, text: string): StoredBaseline {
 	if (!isRecord(baseline)) {
 		throw invalid("needs baseline, an object of entries");
 	}
-	const entries: Entries = new Map();
-	for (const [entryPath, values] of Object.entries(baseline)) {
-		if (!isList(values) || !values.every(isRecordedValue)) {
-			throw invalid(
-				`entry ${JSON.stringify(entryPath)} must be a list of sizes or nulls`,
-			);
-		}
-		entries.set(entryPath, readEntry(columns, values));
-	}
+	const entries = readEntries(baseline, columns, invalid);
 	const warnings =
 		file.count === entries.size
 			? []
@@ -97,6 +89,23 @@ function parseBaseline(filename: string, text: string): StoredBaseline {
 		content: canonical(columns, file.count, Object.entries(baseline)),
 		warnings,
 	};
+}
+
+function readEntries(
+	baseline: Record<string, unknown>,
+	columns: readonly string[],
+	invalid: (problem: string) => Error,
+) {
+	const entries: Entries = new Map();
+	for (const [entryPath, values] of Object.entries(baseline)) {
+		if (!isList(values) || !values.every(isRecordedValue)) {
+			throw invalid(
+				`entry ${JSON.stringify(entryPath)} must be a list of sizes or nulls`,
+			);
+		}
+		entries.set(entryPath, readEntry(columns, values));
+	}
+	return entries;
 }
 
 function readText(filename: string) {
@@ -186,6 +195,10 @@ function readEntry(columns: readonly string[], values: readonly unknown[]) {
 
 export function emptyEntry(): Entry {
 	return { characters: null, lines: null };
+}
+
+export function hasException(entry: Entry) {
+	return metrics.some((metric) => entry[metric] !== null);
 }
 
 function readVersion(value: unknown) {

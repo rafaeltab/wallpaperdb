@@ -1,7 +1,9 @@
 import {
 	compareCodeUnits,
 	type Entries,
+	type Entry,
 	emptyEntry,
+	hasException,
 	readBaseline,
 	saveBaseline,
 } from "./baseline-file.ts";
@@ -55,21 +57,8 @@ export function check(options: CheckOptions = {}): CheckResult {
 	const next: Entries = new Map();
 	for (const file of files) {
 		const recorded = stored.entries.get(file.path) ?? emptyEntry();
-		const entry = emptyEntry();
-		for (const { metric, limit } of limits) {
-			const size = file.measurement[metric];
-			const value = recorded[metric];
-			const exception = value !== null && value > limit ? value : undefined;
-			if (size > (exception ?? limit)) {
-				violations.push(violation(file, metric, limit, exception));
-			}
-			if (exception !== undefined && size > limit) {
-				entry[metric] = Math.min(size, exception);
-			}
-		}
-		if (limits.some(({ metric }) => entry[metric] !== null)) {
-			next.set(file.path, entry);
-		}
+		const entry = ratchet(file, recorded, limits, violations);
+		if (hasException(entry)) next.set(file.path, entry);
 	}
 	const written =
 		options.write === true &&
@@ -89,6 +78,31 @@ export function check(options: CheckOptions = {}): CheckResult {
 		written,
 		warnings: stored.warnings,
 	};
+}
+
+/**
+ * Adds the file's violations and returns its tightened entry: each recorded
+ * value lowered to the current size while that is over the limit, else null.
+ */
+function ratchet(
+	file: MeasuredFile,
+	recorded: Entry,
+	limits: readonly { metric: Metric; limit: number }[],
+	violations: Violation[],
+) {
+	const entry = emptyEntry();
+	for (const { metric, limit } of limits) {
+		const size = file.measurement[metric];
+		const value = recorded[metric];
+		const exception = value !== null && value > limit ? value : undefined;
+		if (size > (exception ?? limit)) {
+			violations.push(violation(file, metric, limit, exception));
+		}
+		if (exception !== undefined && size > limit) {
+			entry[metric] = Math.min(size, exception);
+		}
+	}
+	return entry;
 }
 
 function violation(

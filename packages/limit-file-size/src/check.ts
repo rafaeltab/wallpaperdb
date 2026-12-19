@@ -41,6 +41,7 @@ export interface CheckResult {
 	/** The baseline changes `write` applies, or applied. */
 	readonly tightenable: BaselineChange[];
 	readonly written: boolean;
+	/** Problems that don't fail the check, such as patterns matching no file. */
 	readonly warnings: string[];
 }
 
@@ -51,7 +52,7 @@ export interface CheckResult {
  * failure or an unreadable baseline, never for violations.
  */
 export function check(options: CheckOptions = {}): CheckResult {
-	const { files, limits, baselineFile } = measureFiles(options);
+	const { files, limits, baselineFile, warnings } = measureFiles(options);
 	const stored = readBaseline(baselineFile);
 	const violations: Violation[] = [];
 	const next: Entries = new Map();
@@ -76,7 +77,7 @@ export function check(options: CheckOptions = {}): CheckResult {
 		violations: violations.sort(byPath),
 		tightenable: changes(stored.entries, next),
 		written,
-		warnings: stored.warnings,
+		warnings: [...warnings, ...stored.warnings],
 	};
 }
 

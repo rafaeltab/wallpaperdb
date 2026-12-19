@@ -5,42 +5,77 @@ import { LimitFileSizeError } from "./error.ts";
 // name and stage. It lists untracked entries without them.
 const stagedEntry = /^(\d{6}) [0-9a-f]+ \d\t/;
 const regularFileModes = new Set(["100644", "100755"]);
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export interface ListedFile {
+	/** The path, with any bytes that aren't valid UTF-8 replaced by U+FFFD. */
+	readonly path: string;
+	/** The path with bytes outside printable ASCII escaped, when it isn't valid UTF-8. */
+	readonly invalid?: string;
+	/** The raw path bytes, when it isn't valid UTF-8. */
+	readonly bytes?: Buffer;
+}
 
 /**
- * Lists the cached and untracked, not ignored, files under `root` with one
- * Git call. Skips symlinks and submodules that Git tracks, and the untracked
- * directories that hold nested repositories. Untracked symlinks are left to
- * the measurement, which doesn't follow them.
+ * Lists the cached and untracked files under `root` with one Git call,
+ * leaving out ignored files unless `includeIgnored` is set. Skips symlinks
+ * and submodules that Git tracks, and the untracked directories that hold
+ * nested repositories. Untracked symlinks are left to the measurement, which
+ * doesn't follow them.
  */
-export function listFiles(root: string): string[] {
+export function listFiles(root: string, includeIgnored = false): ListedFile[] {
 	const output = git(root, [
 		"ls-files",
 		"-z",
 		"--stage",
 		"--cached",
 		"--others",
-		"--exclude-standard",
+		...(includeIgnored ? [] : ["--exclude-standard"]),
 	]);
-	const files = new Set<string>();
+	const files = new Map<string, ListedFile>();
 	for (const record of splitRecords(output)) {
-		const entry = stagedEntry.exec(record);
-		const path = entry ? record.slice(entry[0].length) : record;
+		const entry = stagedEntry.exec(record.toString("latin1"));
+		const bytes = entry ? record.subarray(entry[0].length) : record;
 		if (entry && !regularFileModes.has(entry[1])) continue;
-		if (path.endsWith("/")) continue;
-		files.add(path);
+		if (bytes.at(-1) === 0x2f) continue;
+		// Latin-1 maps each byte to one character, so the key is lossless.
+		files.set(bytes.toString("latin1"), decodePath(bytes));
 	}
 	return [...files.values()];
 }
 
 function splitRecords(output: Buffer) {
-	const records: string[] = [];
+	const records: Buffer[] = [];
 	for (let start = 0; start < output.length; ) {
 		const terminator = output.indexOf(0, start);
 		const end = terminator === -1 ? output.length : terminator;
-		records.push(output.toString("utf8", start, end));
+		records.push(output.subarray(start, end));
 		start = end + 1;
 	}
 	return records;
+}
+
+function decodePath(bytes: Buffer): ListedFile {
+	try {
+		return { path: strictUtf8.decode(bytes) };
+	} catch {
+		return {
+			path: bytes.toString("utf8"),
+			invalid: escapeBytes(bytes),
+			bytes,
+		};
+	}
+}
+
+function escapeBytes(bytes: Buffer) {
+	let escaped = "";
+	for (const byte of bytes) {
+		escaped +=
+			byte >= 0x20 && byte < 0x7f && byte !== 0x5c
+				? String.fromCharCode(byte)
+				: `\\x${byte.toString(16).padStart(2, "0")}`;
+	}
+	return escaped;
 }
 
 function git(root: string, args: string[]) {

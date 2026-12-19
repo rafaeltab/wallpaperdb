@@ -42,6 +42,7 @@ describe("limit-file-size baseline create", commandTests, () => {
 		expect(JSON.parse(result.stdout)).toEqual({
 			changes: [{ path: "large.ts", metric: "characters", from: null, to: 15 }],
 			written: true,
+			warnings: [],
 		});
 		expect(read(repository)).toBe(
 			prettyBaseline(packageVersion, ["characters"], [["large.ts", [15]]]),
@@ -235,5 +236,25 @@ describe("limit-file-size check --write", commandTests, () => {
 
 		expect(result.status).toBe(2);
 		expect(result.stderr).toMatch(/--write doesn't take a value/);
+	});
+
+	test("prints warnings before the result", (t) => {
+		const repository = repositoryWithLargeFile(t);
+
+		const result = run(
+			repository.root,
+			"baseline",
+			"create",
+			"--max-characters",
+			"10",
+			"--include-ignored",
+			"*.tss",
+		);
+
+		expect(result).toMatchObject({
+			status: 0,
+			stdout:
+				'Warning: No files match the patterns ["*.tss"]\nWrote .limit-file-size/baseline.json with 0 changed values.\n',
+		});
 	});
 });

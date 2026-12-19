@@ -1,6 +1,7 @@
 import {
 	type Entries,
 	emptyEntry,
+	hasException,
 	readBaseline,
 	saveBaseline,
 } from "./baseline-file.ts";
@@ -39,9 +40,7 @@ export function baseline(options: BaselineOptions = {}): BaselineResult {
 			const size = file.measurement[metric];
 			if (size > limit) entry[metric] = size;
 		}
-		if (limits.some(({ metric }) => entry[metric] !== null)) {
-			next.set(file.path, entry);
-		}
+		if (hasException(entry)) next.set(file.path, entry);
 	}
 	const columns = limits.map(({ metric }) => metric);
 	return {

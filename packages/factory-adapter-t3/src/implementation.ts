@@ -16,7 +16,8 @@ import {
 } from '@wallpaperdb/factory-capabilities/job';
 import { command, type Executable } from '@wallpaperdb/factory-platform';
 import type { ReadMainTip } from './comparison.js';
-import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
+import { factoryCiInstructions, receiptInstructions } from './stage-prompts.js';
+import { stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
 import { latestRunFields, type ObservedRun, readLatestRun } from './runs.js';
 const associations = z.object({

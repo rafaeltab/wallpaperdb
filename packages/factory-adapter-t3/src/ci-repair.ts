@@ -8,7 +8,7 @@ import { command, publisher, readRecord } from '@wallpaperdb/factory-platform';
 import { requestNotAccepted } from './request-outcome.js';
 import { executionInstructions, prepareExecution } from './execution-settings.js';
 import type { T3Observations } from './observations.js';
-import { factoryCiInstructions } from './stages.js';
+import { factoryCiInstructions } from './stage-prompts.js';
 
 const workerThread = z.object({
   branch: z.string().nullable(),

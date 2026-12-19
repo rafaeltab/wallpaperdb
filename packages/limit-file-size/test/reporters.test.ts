@@ -80,7 +80,8 @@ describe("limit-file-size reporters", commandTests, () => {
 	});
 
 	test.for<[string, Record<string, string>]>([
-		["FORCE_COLOR is set", { FORCE_COLOR: "1" }],
+		["FORCE_COLOR is 1", { FORCE_COLOR: "1" }],
+		["FORCE_COLOR is empty", { FORCE_COLOR: "" }],
 		["FORCE_COLOR overrides NO_COLOR", { FORCE_COLOR: "1", NO_COLOR: "1" }],
 	])("pretty colours its output when %s", ([, env], t) => {
 		const repository = repositoryWithEverything(t);
@@ -96,6 +97,7 @@ describe("limit-file-size reporters", commandTests, () => {
 	test.for<[string, Record<string, string>]>([
 		["output isn't a terminal", {}],
 		["FORCE_COLOR is 0", { FORCE_COLOR: "0" }],
+		["FORCE_COLOR is false", { FORCE_COLOR: "false" }],
 	])("pretty has no colour when %s", ([, env], t) => {
 		const repository = repositoryWithEverything(t);
 

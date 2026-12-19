@@ -12,6 +12,8 @@ export interface ListedFile {
 	readonly path: string;
 	/** The path with bytes outside printable ASCII escaped, when it isn't valid UTF-8. */
 	readonly invalid?: string;
+	/** The raw path bytes, when it isn't valid UTF-8. */
+	readonly bytes?: Buffer;
 }
 
 /**
@@ -57,7 +59,11 @@ function decodePath(bytes: Buffer): ListedFile {
 	try {
 		return { path: strictUtf8.decode(bytes) };
 	} catch {
-		return { path: bytes.toString("utf8"), invalid: escapeBytes(bytes) };
+		return {
+			path: bytes.toString("utf8"),
+			invalid: escapeBytes(bytes),
+			bytes,
+		};
 	}
 }
 

@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { LimitFileSizeError } from "./error.ts";
 import { type ListedFile, listFiles } from "./git.ts";
@@ -51,7 +52,12 @@ export function measureFiles(options: SelectionOptions) {
 		warnings.push(`No files match the patterns ${JSON.stringify(patterns)}`);
 	}
 	const files: MeasuredFile[] = [];
-	for (const file of validPaths(listed, warnings, options.ignoreInvalidPaths)) {
+	for (const file of validPaths(
+		root,
+		listed,
+		warnings,
+		options.ignoreInvalidPaths,
+	)) {
 		const measurement = measure(path.join(root, file));
 		if (measurement !== undefined) files.push({ path: file, measurement });
 	}
@@ -66,18 +72,28 @@ export function measureFiles(options: SelectionOptions) {
 	};
 }
 
-/** Throws for a path that isn't valid UTF-8, or skips it with a warning. */
+/**
+ * Throws for a regular file whose path isn't valid UTF-8, or skips it with a
+ * warning. Other entries with such paths, like symlinks, are always skipped.
+ */
 function validPaths(
+	root: string,
 	files: ListedFile[],
 	warnings: string[],
 	ignoreInvalidPaths = false,
 ) {
-	return files.flatMap(({ path, invalid }) => {
-		if (invalid === undefined) return [path];
+	return files.flatMap((file) => {
+		if (file.invalid === undefined) return [file.path];
+		if (!isRegularFile(root, file.bytes)) return [];
 		if (!ignoreInvalidPaths) {
-			throw new LimitFileSizeError(`${invalid} is not a valid UTF-8 path`);
+			throw new LimitFileSizeError(`${file.invalid} is not a valid UTF-8 path`);
 		}
-		warnings.push(`Skipped ${invalid}, which is not a valid UTF-8 path`);
+		warnings.push(`Skipped ${file.invalid}, which is not a valid UTF-8 path`);
 		return [];
 	});
+}
+
+function isRegularFile(root: string, relative: Buffer = Buffer.alloc(0)) {
+	const filename = Buffer.concat([Buffer.from(root + path.sep), relative]);
+	return fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile() === true;
 }

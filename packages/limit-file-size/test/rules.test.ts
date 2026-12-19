@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { baseline, check, LimitFileSizeError } from "../src/index.ts";
+import {
+	baseline,
+	check,
+	LimitFileSizeError,
+	type Scope,
+} from "../src/index.ts";
 import {
 	defaultBaselineFile,
 	packageVersion,
@@ -73,6 +78,31 @@ describe("rules", packageInterfaceTests, () => {
 		expect(result.violations).toEqual([
 			{ path: "a.ts", metric: "lines", size: 4, limit: 3, reason: "limit" },
 		]);
+	});
+
+	test.for<[string, Scope]>([
+		["staged", "staged"],
+		["since", { since: "HEAD" }],
+	])("rules set the limits in the %s scope", ([, scope], t) => {
+		const repository = temporaryRepository(t);
+		repository.write("committed.ts", sized(4, 4));
+		repository.git("add", "--all");
+		repository.git("commit", "--quiet", "-m", "initial");
+		repository.write("a.md", sized(4, 4));
+		repository.write("a.ts", sized(4, 4));
+		repository.git("add", "a.md", "a.ts");
+
+		const result = check({
+			root: repository.root,
+			maxLines: 1,
+			rules: [{ files: ["*.md"], maxLines: 5 }],
+			scope,
+		});
+
+		expect(result).toMatchObject({
+			checked: 2,
+			violations: [{ path: "a.ts", metric: "lines", size: 4, limit: 1 }],
+		});
 	});
 
 	test("rules only set limits for files the top-level patterns select", (t) => {

@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
@@ -120,6 +121,42 @@ describe("loading the config", packageInterfaceTests, () => {
 		});
 	});
 
+	test("a config can include ignored files and skip invalid paths", async (t) => {
+		const repository = temporaryRepository(t);
+		repository.write(
+			"limit-file-size.config.json",
+			'{ "maxLines": 1, "files": ["*.ts"], "includeIgnored": true, "ignoreInvalidPaths": true }',
+		);
+		repository.write(".gitignore", "ignored.ts\n");
+		repository.write("ignored.ts", "1\n2\n");
+		fs.writeFileSync(
+			Buffer.concat([
+				Buffer.from(`${repository.root}/bad-`),
+				Buffer.from([0xff]),
+				Buffer.from(".ts"),
+			]),
+			"1\n",
+		);
+
+		const loaded = await loadConfig({ cwd: repository.root });
+		const result = check({ ...loaded?.config, root: loaded?.root });
+
+		expect(result.violations).toEqual([
+			{
+				path: "ignored.ts",
+				metric: "lines",
+				size: 2,
+				limit: 1,
+				reason: "limit",
+			},
+		]);
+		expect(result.warnings).toEqual([
+			expect.stringMatching(
+				/^Skipped bad-.*\.ts, which is not a valid UTF-8 path$/,
+			),
+		]);
+	});
+
 	test("root is resolved against the config's directory", async (t) => {
 		const repository = temporaryRepository(t);
 		repository.write(
@@ -176,6 +213,12 @@ describe("loading the config", packageInterfaceTests, () => {
 			"limit-file-size.config.mjs",
 			"export default { rules: [{ maxLines: 1 }] };",
 			/rules\[0\] needs files/,
+		],
+		[
+			"a switch that isn't a boolean",
+			"limit-file-size.config.json",
+			'{ "includeIgnored": "yes" }',
+			/includeIgnored must be true or false/,
 		],
 	])("%s is a configuration error", async ([, name, content, message], t) => {
 		const repository = temporaryRepository(t);

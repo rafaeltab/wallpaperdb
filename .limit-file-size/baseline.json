@@ -64,13 +64,13 @@
     "apps/variant-generator/test/containers/events-consumer.test.ts": [43472],
     "apps/wallpaper/src/adapters/workflow/index.ts": [24528],
     "apps/wallpaper/test/asset-workflow.test.ts": [34971],
-    "apps/wallpaper/test/dependencies.test.ts": [25774],
+    "apps/wallpaper/test/dependencies.test.ts": [25773],
     "apps/wallpaper/test/workflow-store.test.ts": [42224],
     "apps/web-e2e/specs/profile-picture-journey.spec.ts": [21145],
     "apps/web-e2e/test/playwright-config.test.ts": [21300],
     "apps/web/src/components/profile/profile-inline-field.tsx": [20741],
     "apps/web/src/components/profile/profile-picture-settings.tsx": [20729],
-    "apps/web/test/browser/profile-picture-editor.spec.tsx": [28537],
+    "apps/web/test/browser/profile-picture-editor.spec.tsx": [28522],
     "apps/web/test/components/profile/profile-inline-field.dom.test.tsx": [21062],
     "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [53312],
     "apps/web/test/components/profile/profile-settings-page.dom.test.tsx": [48614],
@@ -136,7 +136,7 @@
     "scripts/docker-validation.test.ts": [23318],
     "scripts/local-e2e.test.ts": [65178],
     "scripts/local-e2e.ts": [26572],
-    "scripts/makefile.test.ts": [52280],
-    "scripts/setup-worktree.ts": [22909]
+    "scripts/makefile.test.ts": [52165],
+    "scripts/setup-worktree.ts": [22895]
   }
 }

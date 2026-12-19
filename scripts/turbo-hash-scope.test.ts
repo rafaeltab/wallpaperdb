@@ -10,7 +10,11 @@ const repository = resolve(import.meta.dirname, "..");
 // Turbo adds every workspace the root manifest depends on to the global hash,
 // so a root dependency on a tooling workspace invalidates every task on each
 // edit to it.
-test.each(["@wallpaperdb/scripts", "@wallpaperdb/biome-test-rules"])(
+test.each([
+	"@wallpaperdb/scripts",
+	"@wallpaperdb/biome-test-rules",
+	"@wallpaperdb/architecture-checker",
+])(
 	"root manifest does not depend on %s",
 	functionalDetailTests,
 	(workspace) => {

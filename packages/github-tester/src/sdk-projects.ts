@@ -22,8 +22,12 @@ function indexedContent(
   if (content.__typename === 'DraftIssue' || !contents.includes(content.__typename)) {
     return { __typename: content.__typename };
   }
-  const { __typename, number, state, updatedAt, url } = content;
-  return { __typename, number, state, updatedAt, url } as IndexedProjectItem['content'];
+  if (content.__typename === 'Issue') {
+    const { number, state, updatedAt, url } = content;
+    return { __typename: 'Issue', number, state, updatedAt, url };
+  }
+  const { number, state, updatedAt, url } = content;
+  return { __typename: 'PullRequest', number, state, updatedAt, url };
 }
 
 export function projectOperations(simulation: GitHubSimulation, answer: Answer): ProjectOperations {

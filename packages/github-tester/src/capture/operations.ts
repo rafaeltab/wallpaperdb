@@ -69,7 +69,7 @@ export const capturedProject = {
   archived: capturedIssues.closedBlocker,
 } as const;
 
-export const selectedIssueFields = [
+const selectedIssueFields = [
   'number',
   'state',
   'assignees',
@@ -80,7 +80,7 @@ export const selectedIssueFields = [
   'timelineItems',
 ] as const;
 
-export const selectedPullRequestFields = [
+const selectedPullRequestFields = [
   'number',
   'state',
   'closingIssuesReferences',

@@ -1,0 +1,149 @@
+{
+  "operation": "createStack",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/stacks",
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <redacted>",
+          "content-type": "application/json",
+          "user-agent": "wallpaperdb-github-sdk",
+          "x-github-api-version": "2022-11-28"
+        },
+        "body": {
+          "pull_requests": [11, 12]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-accepted-oauth-scopes": "",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-media-type": "github.v3; format=json",
+          "x-oauth-scopes": "gist, project, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4444",
+          "x-ratelimit-reset": "1797064064",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "556"
+        },
+        "body": {
+          "id": 5065529,
+          "number": 24,
+          "node_id": "PRS_kwDOWPN16c4ATUs5",
+          "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/stacks/24",
+          "base": {
+            "ref": "main"
+          },
+          "open": true,
+          "created_at": "2026-12-12T08:01:29Z",
+          "pull_requests": [
+            {
+              "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pulls/11",
+              "id": 5789327845,
+              "number": 11,
+              "head": {
+                "ref": "capture/stack-a",
+                "sha": "b7c04e1bf3ed0080db23660a5ad152884e9be17e",
+                "repo": {
+                  "id": 1492350441,
+                  "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures",
+                  "name": "wallpaperdb-github-sdk-captures"
+                }
+              },
+              "base": {
+                "ref": "main",
+                "sha": "47e671e215dfea4b152696ae53e020bb852cc73f",
+                "repo": {
+                  "id": 1492350441,
+                  "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures",
+                  "name": "wallpaperdb-github-sdk-captures"
+                }
+              },
+              "node_id": "PR_kwDOWPN16c8AAAABWRIh5Q",
+              "title": "Capture: bottom of the stack the capture creates",
+              "state": "open",
+              "merged_at": null,
+              "draft": false,
+              "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/11",
+              "user": {
+                "login": "zero-two-rafaeltab",
+                "id": 290168728,
+                "node_id": "U_kgDOEUufmA",
+                "avatar_url": "https://avatars.githubusercontent.com/u/290168728?v=4",
+                "gravatar_id": "",
+                "url": "https://api.github.com/users/zero-two-rafaeltab",
+                "html_url": "https://github.com/zero-two-rafaeltab",
+                "followers_url": "https://api.github.com/users/zero-two-rafaeltab/followers",
+                "following_url": "https://api.github.com/users/zero-two-rafaeltab/following{/other_user}",
+                "gists_url": "https://api.github.com/users/zero-two-rafaeltab/gists{/gist_id}",
+                "starred_url": "https://api.github.com/users/zero-two-rafaeltab/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/zero-two-rafaeltab/subscriptions",
+                "organizations_url": "https://api.github.com/users/zero-two-rafaeltab/orgs",
+                "repos_url": "https://api.github.com/users/zero-two-rafaeltab/repos",
+                "events_url": "https://api.github.com/users/zero-two-rafaeltab/events{/privacy}",
+                "received_events_url": "https://api.github.com/users/zero-two-rafaeltab/received_events",
+                "type": "User",
+                "user_view_type": "public",
+                "site_admin": false
+              }
+            },
+            {
+              "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pulls/12",
+              "id": 5789327968,
+              "number": 12,
+              "head": {
+                "ref": "capture/stack-b",
+                "sha": "8521b7c7c957dacf50ed888e9263e75905b2bf3d",
+                "repo": {
+                  "id": 1492350441,
+                  "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures",
+                  "name": "wallpaperdb-github-sdk-captures"
+                }
+              },
+              "base": {
+                "ref": "capture/stack-a",
+                "sha": "b7c04e1bf3ed0080db23660a5ad152884e9be17e",
+                "repo": {
+                  "id": 1492350441,
+                  "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures",
+                  "name": "wallpaperdb-github-sdk-captures"
+                }
+              },
+              "node_id": "PR_kwDOWPN16c8AAAABWRIiYA",
+              "title": "Capture: second pull request of the stack the capture creates",
+              "state": "open",
+              "merged_at": null,
+              "draft": false,
+              "html_url": "https://github.com/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/pull/12",
+              "user": {
+                "login": "zero-two-rafaeltab",
+                "id": 290168728,
+                "node_id": "U_kgDOEUufmA",
+                "avatar_url": "https://avatars.githubusercontent.com/u/290168728?v=4",
+                "gravatar_id": "",
+                "url": "https://api.github.com/users/zero-two-rafaeltab",
+                "html_url": "https://github.com/zero-two-rafaeltab",
+                "followers_url": "https://api.github.com/users/zero-two-rafaeltab/followers",
+                "following_url": "https://api.github.com/users/zero-two-rafaeltab/following{/other_user}",
+                "gists_url": "https://api.github.com/users/zero-two-rafaeltab/gists{/gist_id}",
+                "starred_url": "https://api.github.com/users/zero-two-rafaeltab/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/zero-two-rafaeltab/subscriptions",
+                "organizations_url": "https://api.github.com/users/zero-two-rafaeltab/orgs",
+                "repos_url": "https://api.github.com/users/zero-two-rafaeltab/repos",
+                "events_url": "https://api.github.com/users/zero-two-rafaeltab/events{/privacy}",
+                "received_events_url": "https://api.github.com/users/zero-two-rafaeltab/received_events",
+                "type": "User",
+                "user_view_type": "public",
+                "site_admin": false
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

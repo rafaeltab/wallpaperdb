@@ -13,6 +13,7 @@ import type {
   OperationName,
   ProtocolDriver,
   QuotaSnapshot,
+  Refusal,
 } from './contract.js';
 import type { Answer, Reading } from './sdk-answers.js';
 import { batchedReads } from './sdk-batched-reads.js';
@@ -21,6 +22,7 @@ import { commitOperations } from './sdk-commits.js';
 import { issueOperations } from './sdk-issues.js';
 import { projectOperations } from './sdk-projects.js';
 import { pullRequestOperations } from './sdk-pull-requests.js';
+import { stackOperations } from './sdk-stacks.js';
 import { workflowOperations } from './sdk-workflows.js';
 
 const noResponseFacts: ResponseFacts = {
@@ -74,6 +76,12 @@ const connectionClosed: GitHubFailure = {
   kind: 'unavailable',
   message: 'fetch failed: other side closed',
 };
+
+function refused({ failure: kind, status, message, errors }: Refusal): GitHubFailure {
+  return kind === 'validation-rejected'
+    ? { kind, status, message, errors }
+    : { kind, status, message };
+}
 
 function failed<Value>(
   failure: GitHubFailure,
@@ -150,9 +158,9 @@ export function sdkDriver(): ProtocolDriver {
           case 'timing-out':
             return failed(await abandoned(options.signal, deadline));
           case 'refused': {
-            const { failure, status, message, facts, retryAfterSeconds } = outcome.refusal;
+            const { facts, retryAfterSeconds } = outcome.refusal;
             return failed(
-              { kind: failure, status, message },
+              refused(outcome.refusal),
               facts ? responseFacts(facts, retryAfterSeconds) : noResponseFacts
             );
           }
@@ -170,6 +178,7 @@ export function sdkDriver(): ProtocolDriver {
           answer('readRateLimit', options, () => ({ value: rateLimit(simulation.rateLimit()) })),
         ...issueOperations(simulation, answer),
         ...pullRequestOperations(simulation, answer),
+        ...stackOperations(simulation, answer),
         ...batchedReads(simulation, answer),
         ...commitOperations(simulation, answer),
         ...checkOperations(simulation, answer),

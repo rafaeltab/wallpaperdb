@@ -19,6 +19,7 @@ export interface PullRequestState {
   merge(number: number, by: string | undefined): void;
   addReview(number: number, review: NewReview): void;
   requestReview(number: number, reviewer: string): void;
+  retarget(number: number, base: string): PullRequest;
   /** Records the force push of a base branch on every open pull request based on it. */
   forcePushBase(branch: string, before: string, after: string): void;
   /**
@@ -455,6 +456,14 @@ export function createPullRequestState(
         if (pullRequest.reviewRequests.some(({ login }) => login === reviewer)) return;
         pullRequest.reviewRequests.push({ id: takeId(), login: reviewer });
       }),
+    retarget(number, base) {
+      const pullRequest = existing(number);
+      if (base !== pullRequest.baseRefName) {
+        changeBase(pullRequest, base);
+        pullRequest.updatedAt = now();
+      }
+      return view(pullRequest);
+    },
     forcePushBase(branch, before, after) {
       for (const based of openOn(branch)) {
         based.events.push({

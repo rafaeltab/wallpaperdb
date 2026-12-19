@@ -5,7 +5,9 @@ import type { ListedProjectItem, Project } from './project.js';
 import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
+import type { RestPullRequest } from './rest-pull-request.js';
 import type { Repository } from './repository.js';
+import type { Stack, StackDetails } from './stack.js';
 import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
 
 export interface ProjectReference {
@@ -162,22 +164,34 @@ export interface GraphqlErrorDetail {
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
 
+export interface ValidationErrorDetail {
+  readonly resource: string | null;
+  readonly field: string | null;
+  readonly code: string | null;
+  readonly message: string | null;
+  readonly value: unknown;
+}
+
+interface Refused<Kind extends string> {
+  readonly kind: Kind;
+  readonly status: number;
+  readonly message: string;
+}
+
 /**
  * GitHub answered and refused the request. `status` is the HTTP status of that answer, which is 200
  * when a GraphQL response reports a rate limit as an error entry.
  */
-export interface GitHubRefusal {
-  readonly kind:
-    | 'authentication'
-    | 'permission'
-    | 'not-found'
-    | 'validation-rejected'
-    | 'primary-quota-exhausted'
-    | 'secondary-rate-limit'
-    | 'server-error';
-  readonly status: number;
-  readonly message: string;
-}
+export type GitHubRefusal =
+  | Refused<
+      | 'authentication'
+      | 'permission'
+      | 'not-found'
+      | 'primary-quota-exhausted'
+      | 'secondary-rate-limit'
+      | 'server-error'
+    >
+  | (Refused<'validation-rejected'> & { readonly errors: readonly ValidationErrorDetail[] });
 
 export type GitHubFailure =
   | { readonly kind: 'unavailable'; readonly message: string }
@@ -247,6 +261,24 @@ export interface GitHub {
     run: number,
     options?: WorkflowJobListOptions
   ): Promise<GitHubResult<WorkflowJobList>>;
+  changePullRequestBase(
+    number: number,
+    base: string,
+    options?: CallOptions
+  ): Promise<GitHubResult<RestPullRequest>>;
+  readPullRequestStacks(
+    pullRequest: number,
+    options?: PagedOptions
+  ): Promise<GitHubResult<readonly Stack[]>>;
+  createStack(
+    pullRequests: readonly number[],
+    options?: CallOptions
+  ): Promise<GitHubResult<StackDetails>>;
+  addPullRequestsToStack(
+    stack: number,
+    pullRequests: readonly number[],
+    options?: CallOptions
+  ): Promise<GitHubResult<StackDetails>>;
   readProject(options?: CallOptions): Promise<GitHubResult<Project>>;
   listProjectItems(options?: ProjectItemListOptions): Promise<GitHubResult<ProjectItemList>>;
 }

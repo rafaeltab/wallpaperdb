@@ -19,6 +19,7 @@ import {
   missingIssue,
 } from '../src/capture/operations.js';
 import {
+  type GitHubDsl,
   type GitHubTester,
   httpDriver,
   runThroughEveryDriver,
@@ -183,6 +184,24 @@ function lookups<Node, Key extends string>(
     const answered = repository[`${alias}${index}`];
     return { number, [key]: answered && reported(answered) };
   });
+}
+
+const unreportedPullRequestFields = [
+  '_links',
+  'assignee',
+  'auto_merge',
+  'milestone',
+  'requested_teams',
+];
+
+interface RestPullRequestAnswer extends Record<string, unknown> {
+  readonly base: Record<string, unknown>;
+  readonly head: Record<string, unknown>;
+  readonly labels: readonly Record<string, unknown>[];
+}
+
+function without(answered: Record<string, unknown>, fields: readonly string[]) {
+  return Object.fromEntries(Object.entries(answered).filter(([field]) => !fields.includes(field)));
 }
 
 /** Objects of GitHub's REST workflow run object that the SDK leaves out. */
@@ -369,13 +388,36 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       totalCount: items.totalCount,
     };
   },
+  changePullRequestBase: ([answer]) => {
+    const { base, head, labels, ...pullRequest } = answer as RestPullRequestAnswer;
+    return {
+      ...without(pullRequest, unreportedPullRequestFields),
+      base: without(base, ['repo']),
+      head: without(head, ['repo']),
+      labels: labels.map((label) => without(label, ['archived_by'])),
+    };
+  },
+  createStack: ([answer]) => answer,
+  readPullRequestStacks: ([answer]) => answer,
+  addPullRequestsToStack: ([, answer]) => answer,
 };
 
 /**
  * How many answers of a capture come before the call the capture is of, because that call asks
  * about something GitHub names anew each time and so has to be read first.
  */
-const preparingAnswers: Partial<Record<CapturedOperation, number>> = { readCheckRequirements: 1 };
+const preparingAnswers: Partial<Record<CapturedOperation, number>> = {
+  readCheckRequirements: 1,
+  addPullRequestsToStack: 1,
+};
+
+const stackTheCaptureCreates = (tester: GitHubDsl) =>
+  tester.createStack([capturedPullRequests.stackBottom, capturedPullRequests.stackSecond]);
+
+const writtenBefore: Partial<Record<CapturedOperation, (tester: GitHubDsl) => void>> = {
+  readPullRequestStacks: stackTheCaptureCreates,
+  addPullRequestsToStack: stackTheCaptureCreates,
+};
 
 async function stored(operation: CapturedOperation): Promise<Capture> {
   const capture = (await readCaptures()).find((candidate) => candidate.operation === operation);
@@ -477,6 +519,7 @@ it.each(operations)(
 
     const simulated = await runThroughEveryDriver(async (tester) => {
       resemble(tester, target.owner, scopes);
+      writtenBefore[operation]?.(tester);
       return capturedCalls[operation](tester.github);
     }, target);
 

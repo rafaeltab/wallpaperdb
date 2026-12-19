@@ -14,6 +14,7 @@ import type {
   PullRequestReview,
   Repository,
   StatusContext,
+  ValidationErrorDetail,
   WorkflowJob,
   WorkflowRun,
   WorkflowStep,
@@ -37,7 +38,11 @@ export type OperationName =
   | 'listWorkflowRuns'
   | 'readWorkflowRunJobs'
   | 'readProject'
-  | 'listProjectItems';
+  | 'listProjectItems'
+  | 'changePullRequestBase'
+  | 'readPullRequestStacks'
+  | 'createStack'
+  | 'addPullRequestsToStack';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -57,7 +62,8 @@ export type ScriptedFailure =
   | { readonly kind: 'http-status'; readonly status: number }
   /** Answers a GraphQL request with its data and these errors. */
   | { readonly kind: 'graphql-errors'; readonly errors: readonly ScriptedGraphqlError[] }
-  | { readonly kind: 'page-claims-more-results' };
+  | { readonly kind: 'page-claims-more-results' }
+  | { readonly kind: 'state-changed' };
 
 export interface FailureScope {
   /** Limits the script to requests for this operation. */
@@ -112,6 +118,7 @@ export interface Refusal {
   readonly failure: GitHubRefusal['kind'];
   readonly status: number;
   readonly message: string;
+  readonly errors: readonly ValidationErrorDetail[];
   /** `null` when the answer carries no quota facts or token scopes. */
   readonly facts: Admission | null;
   readonly retryAfterSeconds: number | null;
@@ -130,6 +137,20 @@ export type RequestOutcome =
   | { readonly kind: 'refused'; readonly refusal: Refusal }
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'timing-out' };
+
+export interface WriteRejection {
+  readonly status: number;
+  readonly message: string;
+  readonly errors: readonly ValidationErrorDetail[];
+}
+
+export type Written<Value> = { readonly value: Value } | { readonly rejection: WriteRejection };
+
+export interface SimulatedStack {
+  readonly number: number;
+  readonly createdAt: string;
+  readonly pullRequests: readonly PullRequest[];
+}
 
 export interface SimulatedCheck {
   readonly __typename: 'CheckRun' | 'StatusContext';
@@ -187,6 +208,10 @@ export interface GitHubSimulation {
   workflowRunJobs(run: number): readonly WorkflowJob[] | null;
   project(): Project;
   projectItems(filter: ProjectItemFilter): readonly ListedProjectItem[];
+  changePullRequestBase(number: number, base: string): Written<PullRequest>;
+  stacksOf(pullRequest: number): readonly SimulatedStack[];
+  createStack(pullRequests: readonly number[]): Written<SimulatedStack>;
+  addPullRequestsToStack(stack: number, pullRequests: readonly number[]): Written<SimulatedStack>;
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -454,6 +479,9 @@ export interface GitHubDsl {
   mergePullRequest(number: number, merge?: { readonly by?: string }): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
+  createStack(pullRequests: readonly number[]): number;
+  addToStack(stack: number, pullRequests: readonly number[]): void;
+  dissolveStack(stack: number): void;
   /**
    * Adds a commit to the branch and returns its id. A branch the repository does not have yet is
    * started from the default branch.

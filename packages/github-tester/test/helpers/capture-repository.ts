@@ -119,5 +119,37 @@ function openPullRequests(tester: GitHubDsl, issues: Record<keyof typeof capture
     description: 'A status the capture reads.',
     targetUrl: 'https://example.com/capture/status',
   });
-  return { open, draft, closed, merged, checked };
+  return { open, draft, closed, merged, checked, ...openWrittenPullRequests(tester) };
+}
+
+/** The pull requests the capture writes to, as the capture's preparation leaves them. */
+function openWrittenPullRequests(tester: GitHubDsl) {
+  const stackBottom = tester.createPullRequest({
+    headRefName: 'capture/stack-a',
+    title: 'Capture: bottom of the stack the capture creates',
+    body: 'The capture stacks this pull request.',
+  });
+  const stackSecond = tester.createPullRequest({
+    headRefName: 'capture/stack-b',
+    baseRefName: 'capture/stack-a',
+    title: 'Capture: second pull request of the stack the capture creates',
+    body: 'The capture stacks this pull request on the one below it.',
+  });
+  const stackAdded = tester.createPullRequest({
+    headRefName: 'capture/stack-c',
+    baseRefName: 'capture/stack-b',
+    title: 'Capture: pull request the capture adds to the stack',
+    body: 'The capture adds this pull request to the stack.',
+  });
+  // GitHub answers a change of base before it has worked out again whether the pull request merges.
+  const retargeted = tester.createPullRequest({
+    headRefName: 'capture/retarget',
+    baseRefName: 'capture/base-a',
+    title: 'Capture: pull request whose base the capture changes',
+    body: 'The capture changes the base of this pull request.',
+    labels: ['enhancement'],
+    mergeable: 'UNKNOWN',
+    mergeStateStatus: 'UNKNOWN',
+  });
+  return { stackBottom, stackSecond, stackAdded, retargeted };
 }

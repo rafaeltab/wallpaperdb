@@ -1,3 +1,5 @@
+import type { ValidationErrorDetail } from '@wallpaperdb/github-sdk';
+import type { WriteRejection } from './contract.js';
 import type { RestAnswer } from './rest-api.js';
 
 /** GitHub serves this many entries of a list when the request does not say how many. */
@@ -9,6 +11,28 @@ export const notFoundAt = (documentation: string): RestAnswer => ({
   status: 404,
   body: { message: 'Not Found', documentation_url: documentation, status: '404' },
 });
+
+const withoutAbsentFacts = (error: ValidationErrorDetail) =>
+  Object.fromEntries(Object.entries(error).filter(([, fact]) => fact !== null));
+
+export function refusalBody(
+  status: number,
+  message: string,
+  errors: readonly ValidationErrorDetail[],
+  documentation: string
+) {
+  return {
+    message,
+    ...(errors.length > 0 ? { errors: errors.map(withoutAbsentFacts) } : {}),
+    documentation_url: documentation,
+    status: String(status),
+  };
+}
+
+export const rejectedAt = (
+  documentation: string,
+  { status, message, errors }: WriteRejection
+): RestAnswer => ({ status, body: refusalBody(status, message, errors, documentation) });
 
 function positive(text: string | null, otherwise: number): number {
   const number = Number(text ?? otherwise);
@@ -29,16 +53,16 @@ function pageLinks(
     ...(page > 1 ? [['first', 1] as const] : []),
   ];
   if (announced.length === 0) return undefined;
+  const address = `${list}${list.includes('?') ? '&' : '?'}per_page=${size}${query}`;
   return announced
-    .map(
-      ([relation, number]) => `<${list}?per_page=${size}${query}&page=${number}>; rel="${relation}"`
-    )
+    .map(([relation, number]) => `<${address}&page=${number}>; rel="${relation}"`)
     .join(', ');
 }
 
 /**
  * The page of a list of `total` entries that the request at `url` asks for. `list` is the address
- * GitHub announces the other pages at and `query` what those addresses carry beside the page.
+ * GitHub announces the other pages at, with what it carries before the page size, and `query`
+ * what those addresses carry after it.
  */
 export function pageOf(url: URL, list: string, total: number, query = '') {
   const size = Math.min(

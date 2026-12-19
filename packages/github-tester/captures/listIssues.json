@@ -31,10 +31,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "3969",
-          "x-ratelimit-reset": "1797059675",
+          "x-ratelimit-remaining": "4995",
+          "x-ratelimit-reset": "1797066061",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "1031"
+          "x-ratelimit-used": "5"
         },
         "body": {
           "data": {
@@ -322,10 +322,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4472",
-          "x-ratelimit-reset": "1797058839",
+          "x-ratelimit-remaining": "3850",
+          "x-ratelimit-reset": "1797063291",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "528"
+          "x-ratelimit-used": "1150"
         },
         "body": {
           "data": {
@@ -780,10 +780,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4471",
-          "x-ratelimit-reset": "1797058839",
+          "x-ratelimit-remaining": "3849",
+          "x-ratelimit-reset": "1797063291",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "529"
+          "x-ratelimit-used": "1151"
         },
         "body": {
           "data": {

@@ -195,7 +195,7 @@ describe("limit-file-size check --write", commandTests, () => {
 		const applied = run(repository.root, "--write", ...args);
 
 		expect(planned.stdout).toBe(
-			"1 baseline value can be tightened; run again with --write.\nChecked 1 file: no violations.\n",
+			"1 baseline value can be tightened; run again with --write: limit-file-size --write --max-characters=10 '**/*.ts'\nChecked 1 file: no violations.\n",
 		);
 		expect(applied.stdout).toBe(
 			"Wrote the baseline, tightening 1 baseline value.\nChecked 1 file: no violations.\n",
@@ -211,7 +211,7 @@ describe("limit-file-size check --write", commandTests, () => {
 
 		expect(result.status).toBe(1);
 		expect(result.stdout).toBe(
-			"large.ts: 16 characters, over its baseline of 15\nChecked 1 file: 1 over a limit.\n",
+			"large.ts\n  16 characters, over its baseline of 15\n\nChecked 1 file: 1 violation in 1 file.\n",
 		);
 	});
 

@@ -7,10 +7,27 @@ const executable = path.join(
 	"../../bin/limit-file-size.ts",
 );
 
+/** The Git environment without inherited colour settings. */
+const environment = Object.fromEntries(
+	Object.entries(gitEnvironment).filter(
+		([name]) => name !== "NO_COLOR" && name !== "FORCE_COLOR",
+	),
+);
+
+/** Runs the executable with its output piped, so not to a terminal. */
 export function run(cwd: string, ...args: string[]) {
+	return runWith({}, cwd, ...args);
+}
+
+/** Runs the executable with extra environment variables. */
+export function runWith(
+	env: Record<string, string>,
+	cwd: string,
+	...args: string[]
+) {
 	const result = spawnSync(process.execPath, [executable, ...args], {
 		cwd,
-		env: gitEnvironment,
+		env: { ...environment, ...env },
 		encoding: "utf8",
 		timeout: 30_000,
 	});

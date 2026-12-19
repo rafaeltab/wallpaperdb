@@ -174,7 +174,7 @@ describe("limit-file-size", commandTests, () => {
 
 		expect(result.status).toBe(1);
 		expect(result.stdout).toBe(
-			"data.json: 4 lines, over the limit of 3\nChecked 3 files: 1 over a limit.\n",
+			"data.json\n  4 lines, over the limit of 3\n\nChecked 3 files: 1 violation in 1 file.\n",
 		);
 	});
 
@@ -195,7 +195,7 @@ describe("limit-file-size", commandTests, () => {
 		expect(failing).toMatchObject({
 			status: 1,
 			stdout:
-				"ignored.ts: 5 lines, over the limit of 4\nChecked 5 files: 1 over a limit.\n",
+				"ignored.ts\n  5 lines, over the limit of 4\n\nChecked 5 files: 1 violation in 1 file.\n",
 		});
 	});
 

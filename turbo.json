@@ -122,6 +122,7 @@
             "inputs": [
                 "test/integration/*.ts",
                 "vitest*.ts",
+                "limit-file-size.config.ts",
                 "tsconfig.tooling.json",
                 "biome.json",
                 "package.json"
@@ -369,6 +370,8 @@
                 "pnpm-lock.yaml",
                 "tsconfig.tooling.json",
                 "vitest.config.ts",
+                "limit-file-size.config.ts",
+                "packages/limit-file-size/src/**",
                 "apps/*/vitest*.ts",
                 "packages/*/vitest*.ts",
                 "apps/*/package.json",
@@ -386,6 +389,7 @@
             "inputs": [
                 "test/**",
                 "vitest*.config*",
+                "limit-file-size.config.ts",
                 "turbo.json",
                 "turbo.jsonc",
                 "knip.json",

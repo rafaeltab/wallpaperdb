@@ -77,13 +77,14 @@ export interface IssueSurroundings {
   /** The next number GitHub gives an issue or a pull request, which share their numbers. */
   takeNumber(): number;
   readonly links: IssueLinks;
+  projectItems(issue: Omit<Issue, 'projectItems'>): Issue['projectItems'];
 }
 
 export function createIssueState(
   owner: string,
   repository: string,
   now: () => string,
-  { shared, takeNumber, links }: IssueSurroundings
+  { shared, takeNumber, links, projectItems }: IssueSurroundings
 ): IssueState {
   const repositoryPath = `/${owner}/${repository}`;
   const issues = new Map<number, StoredIssue>();
@@ -127,39 +128,38 @@ export function createIssueState(
     };
   }
 
-  function view(issue: StoredIssue): Issue {
-    const { number, fields } = issue;
+  function view(stored: StoredIssue): Issue {
+    const { number, fields } = stored;
     const databaseId = 1000 + number;
     const path = `${repositoryPath}/issues/${number}`;
-    return {
+    const issue = {
       ...structuredClone(fields),
       ...links(number),
-      assignees: issue.assignees.map(shared.user),
-      author: shared.actor(issue.author),
+      assignees: stored.assignees.map(shared.user),
+      author: shared.actor(stored.author),
       // GitHub lists the dependency added last first.
-      blockedBy: issue.blockedBy.map(reference).reverse(),
+      blockedBy: stored.blockedBy.map(reference).reverse(),
       bodyHTML: rendered.body(fields.body),
       bodyResourcePath: `${path}#issue-${databaseId}`,
       bodyText: fields.body,
       bodyUrl: `https://github.com${path}#issue-${databaseId}`,
       closed: fields.state === 'CLOSED',
-      closedAt: issue.closedAt,
-      comments: { totalCount: issue.commentCount },
-      createdAt: issue.createdAt,
+      closedAt: stored.closedAt,
+      comments: { totalCount: stored.commentCount },
+      createdAt: stored.createdAt,
       databaseId,
       fullDatabaseId: String(databaseId),
       id: `I_${number}`,
-      labels: issue.labels.map(shared.label),
+      labels: stored.labels.map(shared.label),
       number,
-      parent: issue.parent === null ? null : reference(issue.parent),
-      // Projects are not simulated, so no issue is an item of one.
-      projectItems: [],
-      publishedAt: issue.createdAt,
+      parent: stored.parent === null ? null : reference(stored.parent),
+      publishedAt: stored.createdAt,
       resourcePath: path,
       titleHTML: rendered.title(fields.title),
-      updatedAt: issue.updatedAt,
+      updatedAt: stored.updatedAt,
       url: `https://github.com${path}`,
     };
+    return { ...issue, projectItems: projectItems(issue) };
   }
 
   return {

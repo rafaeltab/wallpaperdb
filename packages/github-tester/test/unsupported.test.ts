@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   httpDriver,
+  type OperationName,
   runThroughEveryDriver,
   type ScriptedFailure,
   sdkDriver,
@@ -81,7 +82,7 @@ it.each([
   }
 );
 
-it.each<[string, ScriptedFailure, 'readRateLimit' | undefined, string]>([
+it.each<[string, ScriptedFailure, OperationName | undefined, string]>([
   [
     'an HTTP status GitHub is not scripted to send',
     { kind: 'http-status', status: 418 },
@@ -123,6 +124,12 @@ it.each<[string, ScriptedFailure, 'readRateLimit' | undefined, string]>([
     { kind: 'graphql-errors', errors: [{ message: 'Timed out.' }] },
     'readRateLimit',
     'GraphQL errors from the REST operation readRateLimit',
+  ],
+  [
+    'a page that claims more results from an operation that reads no list of pages',
+    { kind: 'page-claims-more-results' },
+    'readRepository',
+    'a page that claims more results from readRepository',
   ],
 ])(
   'fails a scenario that scripts %s, through both drivers',

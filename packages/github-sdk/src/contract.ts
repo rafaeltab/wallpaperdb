@@ -1,6 +1,7 @@
 import type { BranchRef } from './branch-ref.js';
 import type { CommitComparison } from './comparison.js';
 import type { Issue } from './issue.js';
+import type { ListedProjectItem, Project } from './project.js';
 import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
@@ -110,6 +111,19 @@ export interface WorkflowJobListOptions extends PagedOptions {
 export interface WorkflowJobList {
   readonly jobs: readonly WorkflowJob[];
   /** How many jobs the run's latest attempt has, which `limit` can keep the list below. */
+  readonly totalCount: number;
+}
+
+export interface ProjectItemListOptions extends PagedOptions {
+  /** A filter in GitHub's Project filter syntax, such as `is:issue updated:>=2026-01-01`. */
+  readonly query?: string;
+  readonly archivedStates?: readonly ('ARCHIVED' | 'NOT_ARCHIVED')[];
+  readonly limit?: number;
+}
+
+export interface ProjectItemList {
+  readonly projectId: string;
+  readonly items: readonly ListedProjectItem[];
   readonly totalCount: number;
 }
 
@@ -233,4 +247,6 @@ export interface GitHub {
     run: number,
     options?: WorkflowJobListOptions
   ): Promise<GitHubResult<WorkflowJobList>>;
+  readProject(options?: CallOptions): Promise<GitHubResult<Project>>;
+  listProjectItems(options?: ProjectItemListOptions): Promise<GitHubResult<ProjectItemList>>;
 }

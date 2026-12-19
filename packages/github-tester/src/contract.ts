@@ -6,6 +6,9 @@ import type {
   GitHubRefusal,
   GraphqlErrorDetail,
   Issue,
+  ListedProjectItem,
+  Project,
+  ProjectItemListOptions,
   ProjectReference,
   PullRequest,
   PullRequestReview,
@@ -32,7 +35,9 @@ export type OperationName =
   | 'readBranchRef'
   | 'readCheckRequirements'
   | 'listWorkflowRuns'
-  | 'readWorkflowRunJobs';
+  | 'readWorkflowRunJobs'
+  | 'readProject'
+  | 'listProjectItems';
 
 export interface ScriptedGraphqlError {
   /** GitHub's error class, such as `FORBIDDEN`. */
@@ -51,7 +56,8 @@ export type ScriptedFailure =
   /** Answers with 401, 403, 404, 422 or a 5xx status. */
   | { readonly kind: 'http-status'; readonly status: number }
   /** Answers a GraphQL request with its data and these errors. */
-  | { readonly kind: 'graphql-errors'; readonly errors: readonly ScriptedGraphqlError[] };
+  | { readonly kind: 'graphql-errors'; readonly errors: readonly ScriptedGraphqlError[] }
+  | { readonly kind: 'page-claims-more-results' };
 
 export interface FailureScope {
   /** Limits the script to requests for this operation. */
@@ -119,6 +125,7 @@ export type RequestOutcome =
       readonly admission: Admission;
       /** Errors GitHub reports beside the data it answers with. */
       readonly graphqlErrors: readonly GraphqlErrorDetail[];
+      readonly claimsMoreResults: boolean;
     }
   | { readonly kind: 'refused'; readonly refusal: Refusal }
   | { readonly kind: 'unavailable' }
@@ -137,6 +144,11 @@ export interface SimulatedTarget {
   readonly token: string;
 }
 
+export interface ProjectItemFilter {
+  readonly query: string | null;
+  readonly archivedStates: ProjectItemListOptions['archivedStates'] | null;
+}
+
 /** What a protocol driver needs from the model to answer its consumers. */
 export interface GitHubSimulation {
   readonly target: SimulatedTarget;
@@ -147,8 +159,8 @@ export interface GitHubSimulation {
   receive(operation: OperationName, cost?: number): RequestOutcome;
   repository(): Repository;
   /**
-   * `null` when the repository has no such issue. Every list is complete, however long, and no
-   * Project field value is selected.
+   * `null` when the repository has no such issue. Every list is complete, however long, and a
+   * Project item holds every field value it has.
    */
   issue(number: number): Issue | null;
   /** Every issue as `issue` describes it, in the order they were created. */
@@ -173,6 +185,8 @@ export interface GitHubSimulation {
   requiredChecks(pullRequest: number): ReadonlySet<string> | null;
   workflowRuns(): readonly WorkflowRun[];
   workflowRunJobs(run: number): readonly WorkflowJob[] | null;
+  project(): Project;
+  projectItems(filter: ProjectItemFilter): readonly ListedProjectItem[];
   rateLimit(): {
     readonly resources: Readonly<Record<string, QuotaSnapshot>>;
     readonly rate: QuotaSnapshot;
@@ -391,6 +405,21 @@ export interface NewWorkflowRun {
   readonly jobs?: readonly NewWorkflowJob[];
 }
 
+export type ProjectChanges = Partial<
+  Pick<
+    Project,
+    | 'closed'
+    | 'public'
+    | 'readme'
+    | 'shortDescription'
+    | 'template'
+    | 'title'
+    | 'viewerCanClose'
+    | 'viewerCanReopen'
+    | 'viewerCanUpdate'
+  >
+>;
+
 export interface LabelSettings {
   readonly color?: string;
   readonly description?: string | null;
@@ -443,6 +472,10 @@ export interface GitHubDsl {
   setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
   requireCheck(branch: string, name: string): void;
   createWorkflowRun(run: NewWorkflowRun): number;
+  updateProject(changes: ProjectChanges): void;
+  addProjectItem(number: number): string;
+  setProjectFieldValue(number: number, field: string, option: string | null): void;
+  archiveProjectItem(number: number): void;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

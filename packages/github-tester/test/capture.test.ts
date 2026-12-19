@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { type Capture, captureGitHub, runCapture } from '../src/capture/index.js';
+import { capturedProject } from '../src/capture/operations.js';
 import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
 import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -13,6 +14,7 @@ const token = 'capture-test-token-0123456789';
 const storedFiles = [
   'compareCommits.json',
   'listIssues.json',
+  'listProjectItems.json',
   'listPullRequests.json',
   'listWorkflowRuns.json',
   'readBranchRef.json',
@@ -21,6 +23,7 @@ const storedFiles = [
   'readIssueBlockedBy.json',
   'readIssues.json',
   'readIssuesAndPullRequests.json',
+  'readProject.json',
   'readPullRequest.json',
   'readPullRequests.json',
   'readRateLimit.json',
@@ -38,7 +41,8 @@ interface Scenario {
 
 /** Stands a private simulated repository in for the capture repository on the real GitHub. */
 async function withCaptureRepository(run: (scenario: Scenario) => Promise<void>) {
-  const tester = await startGitHubTester({ driver: httpDriver(), token });
+  const project = { owner: 'octocat', number: capturedProject.number };
+  const tester = await startGitHubTester({ driver: httpDriver(), token, project });
   const directory = await mkdtemp(join(tmpdir(), 'github-captures-'));
   const baseUrl = tester.http?.baseUrl ?? '';
   holdWhatTheCaptureReads(tester, 'octocat');
@@ -120,7 +124,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        1, 3, 3, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1,
+        1, 3, 3, 3, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }
@@ -203,6 +207,36 @@ it.each(['PUBLIC', 'INTERNAL'] as const)(
 
       expect(await readdir(directory)).toEqual([]);
       expect(tester.requests().map(({ operation }) => operation)).toEqual(['readRepository']);
+    });
+  }
+);
+
+it('refuses to capture a public Project', drivenAdapterIntegrationTests, async () => {
+  await withCaptureRepository(async ({ tester, capture, directory }) => {
+    tester.updateProject({ public: true });
+
+    await expect(capture()).rejects.toThrow(
+      'Project 2 of octocat is public. Captures are taken only from a private Project.'
+    );
+
+    expect(await readdir(directory)).toEqual([]);
+    expect(tester.requests().map(({ operation }) => operation)).toEqual([
+      'readRepository',
+      'readProject',
+    ]);
+  });
+});
+
+it(
+  'stores nothing when the capture Project cannot be read',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.failNextRequest({ kind: 'http-status', status: 404 }, { operation: 'readProject' });
+
+      await expect(capture()).rejects.toThrow('Project 2 of octocat could not be read: not-found');
+
+      expect(await readdir(directory)).toEqual([]);
     });
   }
 );
@@ -332,7 +366,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 15 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 17 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

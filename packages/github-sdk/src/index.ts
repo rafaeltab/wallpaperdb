@@ -18,6 +18,8 @@ export type {
   IssueLookup,
   IssueReadOptions,
   PagedOptions,
+  ProjectItemList,
+  ProjectItemListOptions,
   ProjectReference,
   PullRequestList,
   PullRequestListOptions,
@@ -32,6 +34,13 @@ export type {
 } from './contract.js';
 export type { CrossReferencedEvent, Issue, ProjectItem, ProjectItemFieldValue } from './issue.js';
 export type { RestIssue, RestLabel } from './issue-dependencies.js';
+export type {
+  ListedProjectItem,
+  Project,
+  ProjectField,
+  ProjectItemContent,
+} from './project.js';
+export type { ProjectFieldValue } from './project-field-values.js';
 export type {
   BaseRefEvent,
   PullRequest,

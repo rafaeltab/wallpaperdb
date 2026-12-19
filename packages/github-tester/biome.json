@@ -54,6 +54,18 @@
       "*.json"
     ]
   },
+  "overrides": [
+    {
+      "includes": ["src/capture/main.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ],
   "root": false,
   "extends": "//"
 }

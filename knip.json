@@ -144,10 +144,14 @@
 			"entry": ["src/persistent-protocol-server.ts", "src/sqlite-process.ts"]
 		},
 		"packages/github-sdk": {
-			"entry": ["test/**/*.test.ts"]
+			"entry": ["test/**/*.test.ts", "test/helpers/loopback-only.ts"]
 		},
 		"packages/github-tester": {
-			"entry": ["test/**/*.test.ts"]
+			"entry": [
+				"test/**/*.test.ts",
+				"test/helpers/loopback-only.ts",
+				"src/capture/main.ts"
+			]
 		},
 		"packages/openapi": {
 			"entry": ["test/**/*.test.ts"]

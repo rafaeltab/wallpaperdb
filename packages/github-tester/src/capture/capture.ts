@@ -68,7 +68,8 @@ export async function captureGitHub(options: CaptureOptions): Promise<readonly s
     const github = createGitHub({ ...target, baseUrl: relay.baseUrl });
     const captures: Capture[] = [];
     for (const [operation, call] of Object.entries(capturedCalls)) {
-      captures.push(await captureCall(operation as CapturedOperation, call, github, relay, token));
+      if (!isCapturedOperation(operation)) continue;
+      captures.push(await captureCall(operation, call, github, relay, token));
     }
     refuseSecrets(captures, token);
     return await writeCaptures(directory, captures);
@@ -116,4 +117,8 @@ export async function runCapture(
     reportWithoutToken(error instanceof Error ? error.message : String(error));
     return 1;
   }
+}
+
+function isCapturedOperation(name: string): name is CapturedOperation {
+  return Object.hasOwn(capturedCalls, name);
 }

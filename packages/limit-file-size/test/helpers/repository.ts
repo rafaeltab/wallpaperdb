@@ -18,7 +18,7 @@ export const gitEnvironment: NodeJS.ProcessEnv = Object.fromEntries(
 	),
 );
 
-export function git(cwd: string, ...args: string[]) {
+function git(cwd: string, ...args: string[]) {
 	return execFileSync(
 		"git",
 		["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],

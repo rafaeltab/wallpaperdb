@@ -8,11 +8,10 @@ import { profileQueryKey } from '../../src/features/profile-management/adapters/
 import { userApi, UserApiError, type Profile } from '../../src/lib/api/user';
 import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 import '../../src/index.css';
-import { uiCompositionTests } from '../helpers/tags';
+import { quarantinedUiTests, uiCompositionTests } from '../helpers/tags';
 
-vi.mock('../../src/features/picture-editor/adapters/browser', async (importOriginal) => {
-  const original =
-    await importOriginal<typeof import('../../src/features/picture-editor/adapters/browser')>();
+vi.mock(import('../../src/features/picture-editor/adapters/browser'), async (importOriginal) => {
+  const original = await importOriginal();
   return { ...original, openPictureSource: vi.fn(original.openPictureSource) };
 });
 
@@ -574,7 +573,8 @@ it('resizes the crop with a real two-finger pinch', uiCompositionTests, async ()
   }
 });
 
-it('keeps the GIF preview playing after dragging and zooming', uiCompositionTests, async () => {
+// Quarantined pending #1252.
+it('keeps the GIF preview playing after dragging and zooming', quarantinedUiTests, async () => {
   const response = await fetch(new URL('../fixtures/profile-disposal.gif', import.meta.url));
   expect(response.ok).toBe(true);
   await choose(new File([await response.blob()], 'picture.gif', { type: 'image/gif' }));

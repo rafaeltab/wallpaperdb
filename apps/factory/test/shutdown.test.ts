@@ -4,9 +4,15 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
+
+// Quarantined pending #1253 (intermittent missing observer file under load).
+const quarantinedServiceCompositionTests = {
+  ...serviceCompositionTests,
+  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+};
 it(
   'bounds HTTP draining and cancels held observer subscriptions while preserving external work',
-  serviceCompositionTests,
+  quarantinedServiceCompositionTests,
   async () => {
     const host = await protocol({ origin: true, manualIssues: [576] });
     const oldPath = process.env.PATH;

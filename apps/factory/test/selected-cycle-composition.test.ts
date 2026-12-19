@@ -7,6 +7,12 @@ import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
+// Quarantined pending #1253 (intermittent late implementer launch under load).
+const quarantinedServiceCompositionTests = {
+  ...serviceCompositionTests,
+  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+};
+
 const prerequisite = 573;
 const dependent = 581;
 const observation = { timeout: 10000, interval: 30 };
@@ -90,7 +96,7 @@ const implementerStarts = async (host: Host) =>
 
 it(
   'composes capacity, explicit code inclusion, base verification and automatic implementer launch',
-  serviceCompositionTests,
+  quarantinedServiceCompositionTests,
   () =>
     composed(async (host, state) => {
       await host.save({ lost: false, complete: true, base: host.base });

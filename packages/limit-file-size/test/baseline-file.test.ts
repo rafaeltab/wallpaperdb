@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { check, LimitFileSizeError } from "../src/index.ts";
 import {
@@ -100,6 +102,38 @@ describe("reading the baseline", packageInterfaceTests, () => {
 		);
 
 		expect(result).toMatchObject({ ok: true, warnings: [] });
+	});
+
+	test("a baseline from an older version is saved in the current format on the next write", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("b.ts", sized(20, 20));
+		repository.write("a.ts", sized(15, 1));
+		repository.write(
+			defaultBaselineFile,
+			'{"version":"0.0.0","metrics":["characters","lines"],"count":2,"baseline":{"b.ts":[20,20],"a.ts":[16,1]}}',
+		);
+
+		const result = check({
+			root: repository.root,
+			files: ["**/*.ts"],
+			maxCharacters: 10,
+			maxLines: 10,
+			write: true,
+		});
+
+		expect(result.written).toBe(true);
+		expect(
+			fs.readFileSync(path.join(repository.root, defaultBaselineFile), "utf8"),
+		).toBe(
+			prettyBaseline(
+				packageVersion,
+				["characters", "lines"],
+				[
+					["a.ts", [15, null]],
+					["b.ts", [20, 20]],
+				],
+			),
+		);
 	});
 
 	test.for<[string, unknown, RegExp]>([

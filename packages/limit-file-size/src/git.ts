@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ChunkReader } from "./chunk-reader.ts";
 import { LimitFileSizeError } from "./error.ts";
 
@@ -109,7 +109,6 @@ export function readBlobs(
 	});
 }
 
-/** The staged content of `path`, relative to `root`, if it is staged. */
 export function readStaged(root: string, path: string) {
 	const chunks: Buffer[] = [];
 	const [found] = catFile(root, [`:./${path}`], (_index, chunk) =>
@@ -168,7 +167,6 @@ export function changedSince(root: string, ref: string): Set<string> {
 	return new Set(splitRecords(output).map((record) => decodePath(record).path));
 }
 
-/** Whether the working tree copy of `path` differs from its index entry. */
 export function hasUnstagedChanges(root: string, path: string) {
 	const output = git(root, [
 		"--literal-pathspecs",
@@ -185,7 +183,37 @@ export function hasUnstagedChanges(root: string, path: string) {
 }
 
 export function stage(root: string, path: string) {
-	git(root, ["--literal-pathspecs", "add", "--", path]);
+	const add = ["--literal-pathspecs", "add", "--", path];
+	git(root, add);
+	const lockedIndex = partialCommitIndex(root);
+	if (lockedIndex !== undefined) git(root, add, { index: lockedIndex });
+}
+
+// `git commit <paths>` runs its hooks against a temporary
+// `next-index-*.lock` index, and holds the real index in `index.lock` until
+// it commits it. Staging only into the temporary index would leave the real
+// index with the old content, so the next commit would undo the change. Any
+// other holder of `index.lock` is another Git process, whose lock we must not
+// write into.
+const partialCommitIndexName = /^next-index-.+\.lock$/;
+
+function partialCommitIndex(root: string) {
+	const [hookIndex, gitDirectory] = git(root, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--git-path",
+		"index",
+		"--git-dir",
+	])
+		.toString("utf8")
+		.trim()
+		.split("\n");
+	const lock = join(gitDirectory, "index.lock");
+	return dirname(hookIndex) === gitDirectory &&
+		partialCommitIndexName.test(basename(hookIndex)) &&
+		fs.existsSync(lock)
+		? lock
+		: undefined;
 }
 
 function splitRecords(output: Buffer) {
@@ -225,11 +253,20 @@ function escapeBytes(bytes: Buffer) {
 function git(
 	root: string,
 	args: string[],
-	{ input, stdout = "pipe" }: { input?: string; stdout?: "pipe" | number } = {},
+	{
+		input,
+		stdout = "pipe",
+		index,
+	}: { input?: string; stdout?: "pipe" | number; index?: string } = {},
 ) {
 	try {
 		return execFileSync("git", args, {
 			cwd: root,
+			env:
+				index === undefined
+					? undefined
+					: // biome-ignore lint/style/noProcessEnv: Git chooses the index from GIT_INDEX_FILE and has no option for it
+						{ ...process.env, GIT_INDEX_FILE: index },
 			encoding: "buffer",
 			input: input === undefined ? undefined : Buffer.from(input),
 			maxBuffer: Number.POSITIVE_INFINITY,

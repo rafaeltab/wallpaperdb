@@ -4,7 +4,6 @@ import { LimitFileSizeError } from "./error.ts";
 export interface Limits {
 	/** The most characters (Unicode code points) a file may have. */
 	readonly maxCharacters?: number;
-	/** The most lines a file may have. */
 	readonly maxLines?: number;
 }
 
@@ -33,7 +32,6 @@ export interface Config extends Limits {
 	readonly rules?: readonly Rule[];
 	/** The baseline, relative to the root. Defaults to `.limit-file-size/baseline.json`. */
 	readonly baselineFile?: string;
-	/** Defaults to `pretty`. */
 	readonly baselineFormat?: BaselineFormat;
 	/** Also lists files Git ignores. */
 	readonly includeIgnored?: boolean;

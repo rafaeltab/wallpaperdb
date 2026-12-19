@@ -18,7 +18,6 @@ export class ChunkReader {
 		this.#descriptor = descriptor;
 	}
 
-	/** The text up to the next newline, which is consumed. */
 	line(): string {
 		const parts: Buffer[] = [];
 		while (this.#available()) {
@@ -34,7 +33,6 @@ export class ChunkReader {
 		return Buffer.concat(parts).toString("utf8");
 	}
 
-	/** Passes the next `length` bytes to `consume`, one chunk at a time. */
 	read(length: number, consume: (chunk: Buffer) => void) {
 		for (let remaining = length; remaining > 0; ) {
 			if (!this.#available()) {
@@ -47,7 +45,6 @@ export class ChunkReader {
 		}
 	}
 
-	/** Whether unread bytes are buffered, reading the next chunk if needed. */
 	#available() {
 		if (this.#start < this.#end) return true;
 		const read = fs.readSync(

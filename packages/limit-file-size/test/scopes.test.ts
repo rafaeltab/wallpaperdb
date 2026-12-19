@@ -128,6 +128,32 @@ describe("the staged scope", packageInterfaceTests, () => {
 		expect(staged(repository, defaultBaselineFile)).toBe(expectedBaseline(12));
 	});
 
+	test("with write in a partial commit's hook, the commit and the index both get the tightened baseline", (t) => {
+		const repository = baselined(t);
+		const index = path.join(import.meta.dirname, "../src/index.ts");
+		const options = JSON.stringify({
+			...on(repository),
+			scope: "staged",
+			write: true,
+		});
+		fs.chmodSync(
+			repository.write(
+				".git/hooks/pre-commit",
+				`#!/bin/sh\nexec "${process.execPath}" --input-type=module -e 'import { check } from ${JSON.stringify(index)}; check(${options});'\n`,
+			),
+			0o755,
+		);
+		repository.write("shrunk.ts", sized(12, 1));
+
+		repository.git("commit", "--quiet", "-m", "shrink", "shrunk.ts");
+
+		expect(repository.git("show", `HEAD:${defaultBaselineFile}`)).toBe(
+			expectedBaseline(12),
+		);
+		expect(staged(repository, defaultBaselineFile)).toBe(expectedBaseline(12));
+		expect(repository.git("status", "--porcelain")).toBe("");
+	});
+
 	test("with write, refuses to write a baseline that has unstaged changes", (t) => {
 		const repository = baselined(t);
 		repository.write("shrunk.ts", sized(12, 1));

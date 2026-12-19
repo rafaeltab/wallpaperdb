@@ -97,30 +97,39 @@ function classEnd(pattern: string, open: number) {
 function compileAlternative(pattern: string) {
 	if (pattern === "") throw new SyntaxError("empty pattern");
 	if (pattern.includes("\\")) throw new SyntaxError("`\\` is not supported");
+	const segments = splitSegments(pattern);
+	return segments
+		.map((_, index) => compilePathSegment(segments, index))
+		.join("");
+}
+
+function splitSegments(pattern: string) {
 	// Consecutive `**` segments match the same paths as one.
 	const segments = pattern
 		.split("/")
 		.filter(
 			(segment, index, all) => segment !== "**" || all[index - 1] !== "**",
 		);
-	const last = segments.length - 1;
-	let expression = "";
-	for (const [index, segment] of segments.entries()) {
-		if (segment === "" || segment === "." || segment === "..") {
-			throw new SyntaxError(
-				"paths are relative, with no empty, `.` or `..` segments",
-			);
-		}
-		if (segment !== "**") {
-			const separator = index === 0 || segments[index - 1] === "**" ? "" : "/";
-			expression += separator + compileSegment(segment);
-		} else if (index < last) {
-			expression += `${index === 0 ? "" : "/"}(?:[^/]+/)*`;
-		} else {
-			expression += index === 0 ? "[^/]+(?:/[^/]+)*" : "(?:/[^/]+)*";
-		}
+	if (segments.some((segment) => ["", ".", ".."].includes(segment))) {
+		throw new SyntaxError(
+			"paths are relative, with no empty, `.` or `..` segments",
+		);
 	}
-	return expression;
+	return segments;
+}
+
+function compilePathSegment(segments: string[], index: number) {
+	const first = index === 0;
+	const last = index === segments.length - 1;
+	if (segments[index] === "**") return globstar(first, last);
+	const separator = first || segments[index - 1] === "**" ? "" : "/";
+	return separator + compileSegment(segments[index]);
+}
+
+/** `**` matches zero or more whole segments, but never an empty path. */
+function globstar(first: boolean, last: boolean) {
+	if (!last) return first ? "(?:[^/]+/)*" : "/(?:[^/]+/)*";
+	return first ? "[^/]+(?:/[^/]+)*" : "(?:/[^/]+)*";
 }
 
 function compileSegment(segment: string) {

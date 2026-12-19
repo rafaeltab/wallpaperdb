@@ -16,24 +16,30 @@ const buffer = Buffer.allocUnsafe(64 * 1024);
  * following symlinks.
  */
 export function measure(filename: string): Measurement | undefined {
-	let descriptor: number;
+	const descriptor = open(filename);
+	if (descriptor === undefined) return undefined;
+	try {
+		return fs.fstatSync(descriptor).isFile() ? count(descriptor) : undefined;
+	} finally {
+		fs.closeSync(descriptor);
+	}
+}
+
+function open(filename: string) {
 	try {
 		// Windows has no O_NOFOLLOW, so the symlink check needs a separate lstat.
 		if (O_NOFOLLOW === undefined && fs.lstatSync(filename).isSymbolicLink()) {
 			return undefined;
 		}
 		// O_NONBLOCK keeps an untracked FIFO from blocking the open.
-		const flags = O_RDONLY | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0);
-		descriptor = fs.openSync(filename, flags);
+		return fs.openSync(
+			filename,
+			O_RDONLY | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0),
+		);
 	} catch (error) {
 		const code = errorCode(error);
 		if (code === "ENOENT" || code === "ELOOP") return undefined;
 		throw new LimitFileSizeError(`Cannot read ${filename}: ${code}`);
-	}
-	try {
-		return fs.fstatSync(descriptor).isFile() ? count(descriptor) : undefined;
-	} finally {
-		fs.closeSync(descriptor);
 	}
 }
 

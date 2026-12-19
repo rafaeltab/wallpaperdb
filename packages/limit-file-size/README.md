@@ -1,14 +1,14 @@
 # limit-file-size
 
-This workspace limits the size of files in a Git repository, so files stay small enough for a person or an agent to read at once. It implements the [file-size ratchet spec](https://github.com/rafaeltab/wallpaperdb/issues/1228), and is written to be published for other repositories later.
+This workspace limits the size of files in a Git repository, so files stay small enough for a person or an agent to read at once. It implements the [file-size ratchet spec](https://github.com/rafaeltab/wallpaperdb/issues/1228).
 
 ## Core capabilities
 
-- Checks every file Git lists (tracked and untracked, and ignored only when asked) against a character limit, a line limit, or both, from the `limit-file-size` command or the `check` function.
-- Selects files with an ordered list of glob patterns: the last matching pattern decides, and `!` patterns exclude.
-- Counts on raw bytes, so results don't depend on the machine: a character is a byte that isn't a UTF-8 continuation byte, and a line is a newline byte, plus one for a final line without a newline.
-- Never measures symlinks or submodules, so nothing outside the root is counted.
-- Prints a readable summary or a JSON result. The JSON matches what `check` returns, and `check` never prints or exits.
+- Fails when a selected file is over its character or line limit, from the `limit-file-size` command or the `check` function.
+- Lets files that are already too large stay, through a baseline that only shrinks: a recorded file may not grow, and its entry tightens as it shrinks.
+- Checks every file, only the staged contents, or only the files changed since a ref, so the same check fits a pre-commit hook and CI.
+- Gives the same counts on every machine, and never measures anything outside the repository.
+- Reports a readable summary or a JSON result.
 
 ## Constraints
 

@@ -27,7 +27,7 @@ export interface BaselineResult {
  * `LimitFileSizeError` when a baseline exists, unless `force` is set.
  */
 export function baseline(options: BaselineOptions = {}): BaselineResult {
-	const { files, limits, baselineFile, warnings } = measureFiles(options);
+	const { files, columns, baselineFile, warnings } = measureFiles(options);
 	const force = options.force === true;
 	const stored = readBaseline(baselineFile, { replace: force });
 	if (stored.exists && !force) {
@@ -38,16 +38,21 @@ export function baseline(options: BaselineOptions = {}): BaselineResult {
 	const next: Entries = new Map();
 	for (const file of files) {
 		const entry = emptyEntry();
-		for (const { metric, limit } of limits) {
+		for (const { metric, limit } of file.limits) {
 			const size = file.measurement[metric];
 			if (size > limit) entry[metric] = size;
 		}
 		if (hasException(entry)) next.set(file.path, entry);
 	}
-	const columns = limits.map(({ metric }) => metric);
 	return {
 		changes: changes(stored.entries, next),
-		written: saveBaseline(baselineFile, stored, columns, next),
+		written: saveBaseline(
+			baselineFile,
+			stored,
+			columns,
+			next,
+			options.baselineFormat,
+		),
 		warnings,
 	};
 }

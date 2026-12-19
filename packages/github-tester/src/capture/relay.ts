@@ -67,7 +67,9 @@ export async function startRecordingRelay(githubBaseUrl: string): Promise<Record
       );
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
+  const address = server.address();
+  if (!isTcpAddress(address)) throw new Error('The recording relay is not listening on TCP');
+  const { port } = address;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     exchanges: () => [...recorded],
@@ -76,4 +78,8 @@ export async function startRecordingRelay(githubBaseUrl: string): Promise<Record
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+function isTcpAddress(address: string | AddressInfo | null): address is AddressInfo {
+  return typeof address === 'object' && address !== null;
 }

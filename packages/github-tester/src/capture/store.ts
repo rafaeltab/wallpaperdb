@@ -24,6 +24,21 @@ export async function writeCaptures(
 export async function readCaptures(directory = storedCapturesDirectory): Promise<Capture[]> {
   const names = (await readdir(directory)).filter((name) => name.endsWith('.json')).sort();
   return Promise.all(
-    names.map(async (name) => JSON.parse(await readFile(join(directory, name), 'utf8')) as Capture)
+    names.map(async (name) => {
+      const stored: unknown = JSON.parse(await readFile(join(directory, name), 'utf8'));
+      if (!isCapture(stored)) throw new Error(`${name} is not a stored capture`);
+      return stored;
+    })
+  );
+}
+
+function isCapture(value: unknown): value is Capture {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'operation' in value &&
+    typeof value.operation === 'string' &&
+    'exchanges' in value &&
+    Array.isArray(value.exchanges)
   );
 }

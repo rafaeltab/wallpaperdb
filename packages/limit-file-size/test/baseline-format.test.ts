@@ -90,6 +90,13 @@ describe("baseline formats", packageInterfaceTests, () => {
 			"drops an entry",
 			(contents) => JSON.stringify({ ...contents, baseline: {} }),
 		],
+		[
+			"matches a baseline it changed",
+			(contents) => {
+				Reflect.deleteProperty(contents.baseline, "a.ts");
+				return JSON.stringify(contents);
+			},
+		],
 		["isn't JSON", () => "not json"],
 		["isn't a string", () => 42 as unknown as string],
 		[

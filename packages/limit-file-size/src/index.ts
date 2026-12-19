@@ -13,4 +13,4 @@ export {
 } from "./check.ts";
 export { LimitFileSizeError } from "./error.ts";
 export type { Metric } from "./measure.ts";
-export type { Limits } from "./options.ts";
+export type { Limits, Scope } from "./options.ts";

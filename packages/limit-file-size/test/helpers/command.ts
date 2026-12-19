@@ -7,11 +7,11 @@ const executable = path.join(
 	"../../bin/limit-file-size.ts",
 );
 
-/** The Git environment without inherited colour settings. */
+// Inherited colour settings, or a pull request job's GITHUB_BASE_REF, which
+// would change what `--since` means.
+const ignored = new Set(["NO_COLOR", "FORCE_COLOR", "GITHUB_BASE_REF"]);
 const environment = Object.fromEntries(
-	Object.entries(gitEnvironment).filter(
-		([name]) => name !== "NO_COLOR" && name !== "FORCE_COLOR",
-	),
+	Object.entries(gitEnvironment).filter(([name]) => !ignored.has(name)),
 );
 
 /** Runs the executable with its output piped, so not to a terminal. */

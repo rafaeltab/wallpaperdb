@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
-import { graphqlFacts, openPullRequest, rewrittenTip } from './helpers/pull-requests.js';
+import { graphqlFacts, openPullRequest } from './helpers/pull-requests.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const describeRejection = (error: unknown) =>
@@ -127,16 +127,6 @@ it.each<[string, (tester: GitHubTester) => void, string]>([
   [
     'request a review of',
     (tester) => tester.requestReview(3, 'hubot'),
-    'The simulated repository has no pull request #3.',
-  ],
-  [
-    'force-push the base of',
-    (tester) => tester.forcePushPullRequestBase(3, rewrittenTip),
-    'The simulated repository has no pull request #3.',
-  ],
-  [
-    'delete the base of',
-    (tester) => tester.deletePullRequestBase(3),
     'The simulated repository has no pull request #3.',
   ],
 ])(

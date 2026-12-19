@@ -11,8 +11,10 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const token = 'capture-test-token-0123456789';
 const storedFiles = [
+  'compareCommits.json',
   'listIssues.json',
   'listPullRequests.json',
+  'readBranchRef.json',
   'readIssue.json',
   'readIssueBlockedBy.json',
   'readIssues.json',
@@ -115,7 +117,7 @@ it(
 
       const captures = await Promise.all(storedFiles.map(stored));
       expect(captures.map(({ exchanges }) => exchanges.length)).toEqual([
-        3, 2, 1, 2, 1, 1, 1, 1, 1, 1,
+        1, 3, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1,
       ]);
     });
   }
@@ -287,7 +289,7 @@ it('runs from a token and a repository name alone', drivenAdapterIntegrationTest
     expect(exitCode).toBe(0);
     expect(await readdir(directory)).toEqual(storedFiles);
     expect(reported).toEqual([
-      `Stored 10 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
+      `Stored 12 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
     ]);
   });
 });

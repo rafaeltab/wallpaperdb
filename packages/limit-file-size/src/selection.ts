@@ -10,10 +10,10 @@ import {
 } from "./git.ts";
 import { compilePatterns } from "./glob.ts";
 import {
+	Counter,
 	type Measurement,
 	type Metric,
 	measure,
-	measureBytes,
 	metrics,
 } from "./measure.ts";
 import {
@@ -128,13 +128,15 @@ function measureStaged(
 		warnings,
 		ignoreInvalidPaths,
 	);
-	const contents = readBlobs(
+	const counters = blobs.map(() => new Counter());
+	readBlobs(
 		root,
 		blobs.map(({ blob }) => blob ?? ""),
+		(index, chunk) => counters[index].add(chunk, chunk.length),
 	);
 	const files = blobs.map(({ path: file }, index) => ({
 		path: file,
-		measurement: measureBytes(contents[index]),
+		measurement: counters[index].measurement(),
 	}));
 	const paths = new Set(staged.map((change) => change.path));
 	return { files, inScope: (file: string) => paths.has(file) };

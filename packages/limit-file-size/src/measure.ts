@@ -59,14 +59,8 @@ function count(descriptor: number): Measurement {
 	return counter.measurement();
 }
 
-/** Measures content already in memory, such as a staged blob. */
-export function measureBytes(bytes: Uint8Array): Measurement {
-	const counter = new Counter();
-	counter.add(bytes, bytes.length);
-	return counter.measurement();
-}
-
-class Counter {
+/** Counts characters and lines over content passed in chunks. */
+export class Counter {
 	#characters = 0;
 	#lines = 0;
 	#last = newline;

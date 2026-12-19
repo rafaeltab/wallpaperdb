@@ -79,6 +79,23 @@ describe("the staged scope", packageInterfaceTests, () => {
 		});
 	});
 
+	test("measures staged files larger than any read chunk", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("a.ts", sized(150_000, 2_000));
+		repository.write("b.ts", sized(70_001, 1));
+		repository.git("add", "a.ts", "b.ts");
+
+		const result = check({ ...on(repository), maxLines: 1, scope: "staged" });
+
+		expect(
+			result.violations.map(({ path, metric, size }) => [path, metric, size]),
+		).toEqual([
+			["a.ts", "characters", 150_000],
+			["a.ts", "lines", 2_000],
+			["b.ts", "characters", 70_001],
+		]);
+	});
+
 	test("a staged symlink is not measured", (t) => {
 		const repository = temporaryRepository(t);
 		repository.write("large.ts", sized(11, 1));

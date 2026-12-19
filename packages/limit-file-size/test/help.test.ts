@@ -23,7 +23,7 @@ const documented = [
 	/^ {2}-c, --config <file>\s/m,
 	/^ {2}--no-config\s/m,
 	/limit-file-size\.config\.\{ts,mts,cts,js,mjs,cjs,json,jsonc\}/,
-	/^ {2}--reporter <name>\s+pretty[^]*text[^]*json and json-pretty/m,
+	/^ {2}--reporter <name>\s+pretty[\s\S]*text[\s\S]*json and json-pretty/m,
 	/^ {2}-q, --quiet\s/m,
 	/^ {2}-h, --help\s/m,
 	/^ {2}-v, --version\s/m,

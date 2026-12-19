@@ -38,8 +38,8 @@ export interface CheckResult {
 	readonly violations: Violation[];
 	/** The baseline changes `write` applies, or applied. */
 	readonly tightenable: BaselineChange[];
-	readonly warnings: string[];
 	readonly written: boolean;
+	readonly warnings: string[];
 }
 
 /**
@@ -86,8 +86,8 @@ export function check(options: CheckOptions = {}): CheckResult {
 		// A stable sort keeps each path's metrics in canonical order.
 		violations: violations.sort(byPath),
 		tightenable: changes(stored.entries, next),
-		warnings: stored.warnings,
 		written,
+		warnings: stored.warnings,
 	};
 }
 

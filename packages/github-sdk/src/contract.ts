@@ -1,3 +1,5 @@
+import type { Issue } from './issue.js';
+import type { RestIssue } from './issue-dependencies.js';
 import type { RateLimit } from './rate-limit.js';
 import type { Repository } from './repository.js';
 
@@ -17,7 +19,40 @@ export interface GitHubConfig {
 
 export interface CallOptions {
   readonly signal?: AbortSignal;
+  /** Applies to each request of a call that makes several. */
   readonly timeoutMs?: number;
+}
+
+export interface IssueReadOptions extends CallOptions {
+  /** Names of the Project fields to read on each Project item of an issue. Defaults to none. */
+  readonly projectFields?: readonly string[];
+}
+
+export interface PagedOptions extends CallOptions {
+  /** How many entries each request asks for: 100 at most, which is the default. */
+  readonly pageSize?: number;
+}
+
+export interface IssueListOptions extends IssueReadOptions {
+  /** Lists only issues in one of these states. Defaults to every state. */
+  readonly states?: readonly Issue['state'][];
+  /** The most issues to read, oldest first. Defaults to all of them. */
+  readonly limit?: number;
+  /** How many issues each request asks for: 100 at most, which is the default. */
+  readonly pageSize?: number;
+}
+
+export interface IssueList {
+  /** In the order the issues were created. */
+  readonly issues: readonly Issue[];
+  /** How many issues GitHub holds in the listed states, which `limit` can keep the list below. */
+  readonly totalCount: number;
+}
+
+export interface IssueLookup {
+  readonly number: number;
+  /** `null` when the repository has no issue with this number. */
+  readonly issue: Issue | null;
 }
 
 /** Each fact is `null` when GitHub did not send it with the response. */
@@ -66,6 +101,8 @@ export type GitHubFailure =
   | { readonly kind: 'cancelled' }
   | GitHubRefusal
   | { readonly kind: 'graphql-errors'; readonly errors: readonly GraphqlErrorDetail[] }
+  /** GitHub holds more of a list or connection than the read could return. */
+  | { readonly kind: 'incomplete-read'; readonly message: string }
   | { readonly kind: 'malformed-response'; readonly message: string };
 
 export interface ResponseFacts {
@@ -80,4 +117,20 @@ export type GitHubResult<Value> =
 export interface GitHub {
   readRepository(options?: CallOptions): Promise<GitHubResult<Repository>>;
   readRateLimit(options?: CallOptions): Promise<GitHubResult<RateLimit>>;
+  readIssue(number: number, options?: IssueReadOptions): Promise<GitHubResult<Issue>>;
+  /** Reads the issues in one request and reports each in the order its number was given. */
+  readIssues(
+    numbers: readonly number[],
+    options?: IssueReadOptions
+  ): Promise<GitHubResult<readonly IssueLookup[]>>;
+  /** Reads every page, each with a request of its own, or fails as a whole. */
+  listIssues(options?: IssueListOptions): Promise<GitHubResult<IssueList>>;
+  /**
+   * Reads the issues that block an issue through the REST dependencies endpoint, in the order the
+   * dependencies were added. Reads every page, each with a request of its own, or fails as a whole.
+   */
+  readIssueBlockedBy(
+    number: number,
+    options?: PagedOptions
+  ): Promise<GitHubResult<readonly RestIssue[]>>;
 }

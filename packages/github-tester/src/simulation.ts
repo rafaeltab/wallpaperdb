@@ -10,6 +10,7 @@ import type {
   SimulatedTarget,
 } from './contract.js';
 import { createFailureScript, type Disruption } from './failure-script.js';
+import { createIssueState } from './issue-state.js';
 import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
@@ -17,6 +18,10 @@ import { UnsupportedByGitHubTester } from './unsupported.js';
 const operations = {
   readRepository: { api: 'graphql', resource: 'graphql', cost: 1 },
   readRateLimit: { api: 'rest', resource: 'core', cost: 0 },
+  readIssue: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
+  listIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readIssueBlockedBy: { api: 'rest', resource: 'core', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -41,6 +46,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   if (Number.isNaN(nowMs)) throw new TypeError(`The tester start time is not a date: ${startedAt}`);
   const quota = createQuotaLedger(() => nowMs);
   const repository = createRepositoryState(target.owner, target.repository, gitHubTime(nowMs));
+  const issues = createIssueState(target.owner, target.repository, () => gitHubTime(nowMs));
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
   let scopes: readonly string[] | null = ['repo', 'project'];
@@ -91,8 +97,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   return {
     protocol: {
       target,
-      receive(operation) {
-        const { api, resource, cost } = operations[operation];
+      receive(operation, cost = operations[operation].cost) {
+        const { api, resource } = operations[operation];
         const scripted = script.take(operation);
         const unanswered = scripted && withoutAnswer(operation, scripted.disruption);
         if (unanswered) {
@@ -113,6 +119,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
         };
       },
       repository: repository.read,
+      issue: issues.read,
+      issues: issues.list,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -122,6 +130,13 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
     dsl: {
       updateRepository: repository.update,
       setDefaultBranch: repository.setDefaultBranch,
+      createIssue: (issue = {}) => issues.create(issue),
+      updateIssue: issues.update,
+      setIssueParent: issues.setParent,
+      addBlockedBy: issues.addBlockedBy,
+      removeBlockedBy: issues.removeBlockedBy,
+      setLabel: issues.setLabel,
+      setUser: issues.setUser,
       setTokenScopes(granted) {
         scopes = granted === null ? null : [...granted];
       },

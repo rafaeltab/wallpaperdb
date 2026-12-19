@@ -122,6 +122,24 @@ describe("limit-file-size baseline create", commandTests, () => {
 		);
 	});
 
+	test("the default reporter says when a forced baseline is unchanged", (t) => {
+		const repository = repositoryWithLargeFile(t);
+		run(repository.root, "baseline", "create", ...tenCharacters);
+
+		const result = run(
+			repository.root,
+			"baseline",
+			"create",
+			"--force",
+			"--max-characters=10",
+			"**/*.ts",
+		);
+
+		expect(result.stdout).toBe(
+			`${defaultBaselineFile} is already up to date.\n`,
+		);
+	});
+
 	test.for<[string, string[], RegExp]>([
 		["a missing subcommand", ["baseline"], /use baseline create/],
 		["an unknown subcommand", ["baseline", "drop"], /use baseline create/],
@@ -163,6 +181,23 @@ describe("limit-file-size check --write", commandTests, () => {
 		});
 		expect(read(repository)).toBe(
 			prettyBaseline(packageVersion, ["characters"], [["large.ts", [12]]]),
+		);
+	});
+
+	test("the default reporter says what --write can tighten, and what it tightened", (t) => {
+		const repository = repositoryWithLargeFile(t);
+		run(repository.root, "baseline", "create", ...tenCharacters);
+		repository.write("large.ts", sized(12, 1));
+		const args = ["--max-characters=10", "**/*.ts"];
+
+		const planned = run(repository.root, ...args);
+		const applied = run(repository.root, "--write", ...args);
+
+		expect(planned.stdout).toBe(
+			"1 baseline value can be tightened; run again with --write.\nChecked 1 file: no violations.\n",
+		);
+		expect(applied.stdout).toBe(
+			"Wrote the baseline, tightening 1 baseline value.\nChecked 1 file: no violations.\n",
 		);
 	});
 

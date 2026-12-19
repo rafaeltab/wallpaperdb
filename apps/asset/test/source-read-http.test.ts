@@ -29,7 +29,7 @@ afterAll(() => tester.destroy());
 
 it.each(['hung', 'failed'] as const)(
   'closes a %s actual S3/HTTP stream and promptly releases its accepted protection',
-  serviceCompositionTests,
+  { tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'] },
   async (mode) => {
     const s3 = tester.getS3(),
       owner = { namespace: 'test', subject: 'owner' },

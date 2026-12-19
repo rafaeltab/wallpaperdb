@@ -15,6 +15,10 @@ export interface SelectionOptions extends Limits {
 	readonly files?: readonly string[];
 	/** The baseline, relative to the root. Defaults to `.limit-file-size/baseline.json`. */
 	readonly baselineFile?: string;
+	/** Also lists files Git ignores. */
+	readonly includeIgnored?: boolean;
+	/** Skips paths that aren't valid UTF-8 with a warning instead of failing. */
+	readonly ignoreInvalidPaths?: boolean;
 }
 
 interface UncheckedOptions extends Limits {
@@ -23,6 +27,8 @@ interface UncheckedOptions extends Limits {
 	readonly baselineFile?: unknown;
 	readonly write?: unknown;
 	readonly force?: unknown;
+	readonly includeIgnored?: unknown;
+	readonly ignoreInvalidPaths?: unknown;
 }
 
 /** Throws a `LimitFileSizeError` naming the first invalid option. */
@@ -35,7 +41,12 @@ export function validateOptions(options: UncheckedOptions) {
 			fail(`${name} must be a path string`);
 		}
 	}
-	for (const name of ["write", "force"] as const) {
+	for (const name of [
+		"write",
+		"force",
+		"includeIgnored",
+		"ignoreInvalidPaths",
+	] as const) {
 		const value = options[name];
 		if (value !== undefined && typeof value !== "boolean") {
 			fail(`${name} must be true or false`);

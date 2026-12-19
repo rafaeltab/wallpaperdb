@@ -23,7 +23,6 @@ import {
 	validateOptions,
 } from "./options.ts";
 
-/** The limits that apply to a file, in canonical metric order. */
 export type FileLimits = readonly { metric: Metric; limit: number }[];
 
 export interface MeasuredFile {
@@ -117,7 +116,6 @@ function limitsFrom(limits: Limits, inherited: Limits): FileLimits {
 	});
 }
 
-/** Measures the listed files, or in the since scope the changed ones. */
 function measureWorkingTree(
 	root: string,
 	measured: (file: string) => boolean,

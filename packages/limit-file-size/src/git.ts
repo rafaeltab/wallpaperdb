@@ -109,7 +109,6 @@ export function readBlobs(
 	});
 }
 
-/** The staged content of `path`, relative to `root`, if it is staged. */
 export function readStaged(root: string, path: string) {
 	const chunks: Buffer[] = [];
 	const [found] = catFile(root, [`:./${path}`], (_index, chunk) =>
@@ -168,7 +167,6 @@ export function changedSince(root: string, ref: string): Set<string> {
 	return new Set(splitRecords(output).map((record) => decodePath(record).path));
 }
 
-/** Whether the working tree copy of `path` differs from its index entry. */
 export function hasUnstagedChanges(root: string, path: string) {
 	const output = git(root, [
 		"--literal-pathspecs",

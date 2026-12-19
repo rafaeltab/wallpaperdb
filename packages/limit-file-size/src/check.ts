@@ -44,7 +44,6 @@ export interface BaselineChange {
 
 export interface CheckResult {
 	readonly ok: boolean;
-	/** The number of files measured. */
 	readonly checked: number;
 	readonly violations: Violation[];
 	/** The baseline changes `write` applies, or applied. */
@@ -167,7 +166,6 @@ function violation(
 		: { ...found, reason: "baseline", recorded };
 }
 
-/** The value changes from one set of entries to the next, sorted by path. */
 export function changes(from: Entries, to: Entries): BaselineChange[] {
 	const paths = new Set([...from.keys(), ...to.keys()]);
 	return [...paths].sort(compareCodeUnits).flatMap((path) => {

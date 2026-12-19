@@ -245,7 +245,6 @@ function onlyScope(scopes: readonly Scope[]) {
 	return scopes[0];
 }
 
-/** `--help` or `--version` anywhere before `--`, which skip everything else. */
 function informationFlag(argv: readonly string[]) {
 	const end = argv.indexOf("--");
 	for (const argument of end === -1 ? argv : argv.slice(0, end)) {
@@ -255,7 +254,6 @@ function informationFlag(argv: readonly string[]) {
 	return undefined;
 }
 
-/** The invocation with `--write` added after the command, quoted for a shell. */
 function writeCommand(argv: readonly string[]) {
 	const command = argv[0] === "check" ? 1 : 0;
 	const words = [

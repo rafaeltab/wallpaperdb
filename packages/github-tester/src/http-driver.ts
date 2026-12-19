@@ -7,6 +7,8 @@ import type {
   ProtocolDriver,
   QuotaSnapshot,
   RecordedHttpRequest,
+  Refusal,
+  RequestOutcome,
 } from './contract.js';
 import { createGraphqlApi } from './graphql-api.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
@@ -16,6 +18,9 @@ interface Reply {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: unknown;
 }
+
+/** `drop` closes the connection without a reply and `hang` leaves the request unanswered. */
+type Response = Reply | 'drop' | 'hang';
 
 function quotaHeaders({ quota, scopes }: Admission): Record<string, string> {
   return {
@@ -32,46 +37,71 @@ function restQuota({ limit, used, remaining, resetAtSeconds }: QuotaSnapshot) {
   return { limit, used, remaining, reset: resetAtSeconds };
 }
 
-function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest) => Reply {
+function refusalBody(status: number, message: string) {
+  return { message, documentation_url: 'https://docs.github.com/rest', status: String(status) };
+}
+
+function refusalReply(refusal: Refusal): Reply {
+  const { status, message, facts, retryAfterSeconds, graphqlErrorType } = refusal;
+  return {
+    status,
+    headers: {
+      ...(facts ? quotaHeaders(facts) : {}),
+      ...(retryAfterSeconds === null ? {} : { 'retry-after': String(retryAfterSeconds) }),
+    },
+    body:
+      graphqlErrorType === null
+        ? refusalBody(status, message)
+        : { errors: [{ type: graphqlErrorType, message }] },
+  };
+}
+
+type Answered = Extract<RequestOutcome, { kind: 'answered' }>;
+
+function respondTo(outcome: RequestOutcome, body: (answered: Answered) => unknown): Response {
+  switch (outcome.kind) {
+    case 'unavailable':
+      return 'drop';
+    case 'timing-out':
+      return 'hang';
+    case 'refused':
+      return refusalReply(outcome.refusal);
+    case 'answered':
+      return { status: 200, headers: quotaHeaders(outcome.admission), body: body(outcome) };
+  }
+}
+
+function createApi(simulation: GitHubSimulation): (request: RecordedHttpRequest) => Response {
   const graphql = createGraphqlApi(simulation);
   const credentials = `Bearer ${simulation.target.token}`;
 
-  function rateLimit(): Reply {
-    const admission = simulation.admit('readRateLimit');
+  function rateLimitBody() {
     const { resources, rate } = simulation.rateLimit();
     return {
-      status: 200,
-      headers: quotaHeaders(admission),
-      body: {
-        resources: Object.fromEntries(
-          Object.entries(resources).map(([resource, quota]) => [resource, restQuota(quota)])
-        ),
-        rate: restQuota(rate),
-      },
+      resources: Object.fromEntries(
+        Object.entries(resources).map(([resource, quota]) => [resource, restQuota(quota)])
+      ),
+      rate: restQuota(rate),
     };
   }
 
-  function route(request: RecordedHttpRequest): Reply {
+  function route(request: RecordedHttpRequest): Response {
     const { pathname } = new URL(request.path, 'http://github.invalid');
-    if (request.method === 'GET' && pathname === '/rate_limit') return rateLimit();
+    if (request.method === 'GET' && pathname === '/rate_limit') {
+      return respondTo(simulation.receive('readRateLimit'), rateLimitBody);
+    }
     if (request.method === 'POST' && pathname === '/graphql') {
-      const { admission, body } = graphql(request.body);
-      return { status: 200, headers: quotaHeaders(admission), body };
+      const query = graphql.read(request.body);
+      return respondTo(simulation.receive(query.operation), ({ admission, graphqlErrors }) =>
+        graphql.execute(query, admission, graphqlErrors)
+      );
     }
     throw simulation.unsupported(`${request.method} ${pathname}`);
   }
 
   return (request) => {
     if (request.headers.authorization !== credentials) {
-      return {
-        status: 401,
-        headers: {},
-        body: {
-          message: 'Bad credentials',
-          documentation_url: 'https://docs.github.com/rest',
-          status: '401',
-        },
-      };
+      return { status: 401, headers: {}, body: refusalBody(401, 'Bad credentials') };
     }
     try {
       return route(request);
@@ -107,6 +137,8 @@ export function httpDriver(): ProtocolDriver {
           };
           received.push(recorded);
           const reply = answer(recorded);
+          if (reply === 'hang') return;
+          if (reply === 'drop') return void request.socket.destroy();
           response.writeHead(reply.status, {
             'content-type': 'application/json; charset=utf-8',
             ...reply.headers,

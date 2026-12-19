@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   httpDriver,
   runThroughEveryDriver,
+  type ScriptedFailure,
   sdkDriver,
   startGitHubTester,
   UnsupportedByGitHubTester,
@@ -80,57 +81,67 @@ it.each([
   }
 );
 
-it.each([
-  ['http', httpDriver],
-  ['sdk', sdkDriver],
-] as const)(
-  'fails a scenario that spends more quota than is left through the %s driver',
+it.each<[string, ScriptedFailure, 'readRateLimit' | undefined, string]>([
+  [
+    'an HTTP status GitHub is not scripted to send',
+    { kind: 'http-status', status: 418 },
+    undefined,
+    'answering with HTTP 418',
+  ],
+  [
+    'a status that is not a number GitHub sends',
+    { kind: 'http-status', status: 500.5 },
+    undefined,
+    'answering with HTTP 500.5',
+  ],
+  [
+    'a rate limit as a GraphQL error of that type',
+    { kind: 'graphql-errors', errors: [{ type: 'RATE_LIMITED', message: 'Slow down.' }] },
+    undefined,
+    'a rate limit scripted as GraphQL errors',
+  ],
+  [
+    'a secondary rate limit as a GraphQL error message',
+    {
+      kind: 'graphql-errors',
+      errors: [{ message: 'Timed out.' }, { message: 'You have exceeded a secondary rate limit.' }],
+    },
+    undefined,
+    'a rate limit scripted as GraphQL errors',
+  ],
+  [
+    'abuse detection as a GraphQL error message',
+    {
+      kind: 'graphql-errors',
+      errors: [{ message: 'You have triggered an abuse detection mechanism.' }],
+    },
+    undefined,
+    'a rate limit scripted as GraphQL errors',
+  ],
+  [
+    'GraphQL errors from a REST operation',
+    { kind: 'graphql-errors', errors: [{ message: 'Timed out.' }] },
+    'readRateLimit',
+    'GraphQL errors from the REST operation readRateLimit',
+  ],
+])(
+  'fails a scenario that scripts %s, through both drivers',
   drivenAdapterIntegrationTests,
-  async (_name, driver) => {
-    const tester = await startGitHubTester({ driver: driver() });
-    tester.setQuota('graphql', { limit: 5000, remaining: 1 });
-    const lastAllowed = await tester.github.readRepository();
-
-    await tester.github.readRepository().catch(() => undefined);
-    const stopped = tester.stop();
-
-    expect(lastAllowed).toMatchObject({ ok: true, quota: { remaining: 0, used: 5000 } });
-    await expect(stopped).rejects.toThrow(
-      'The GitHub tester does not support requests beyond the graphql quota.'
-    );
-    expect(tester.requests()).toHaveLength(1);
-  }
-);
-
-it(
-  'names the unsupported use to the consumer of the SDK driver',
-  drivenAdapterUnitTests,
-  async () => {
-    const tester = await startGitHubTester({ driver: sdkDriver() });
-    tester.setQuota('graphql', { limit: 5000, remaining: 0 });
-
-    const read = tester.github.readRepository();
-
-    await expect(read).rejects.toThrow(UnsupportedByGitHubTester);
-    await expect(read).rejects.toThrow(
-      'The GitHub tester does not support requests beyond the graphql quota.'
-    );
-    await expect(tester.stop()).rejects.toThrow(UnsupportedByGitHubTester);
-  }
-);
-
-it(
-  'fails a parity scenario that uses something unsupported',
-  drivenAdapterIntegrationTests,
-  async () => {
+  async (_case, failure, operation, feature) => {
+    let scripting: unknown;
     const run = runThroughEveryDriver(async (tester) => {
-      tester.setQuota('graphql', { limit: 1, remaining: 0 });
-      return tester.github.readRepository();
+      try {
+        tester.failNextRequest(failure, { operation });
+      } catch (error) {
+        scripting = error;
+      }
+      return (await tester.github.readRateLimit()).ok;
     });
 
-    await expect(run).rejects.toThrow(
-      'The GitHub tester does not support requests beyond the graphql quota.'
-    );
+    const message = `The GitHub tester does not support ${feature}.`;
+    await expect(run).rejects.toThrow(new UnsupportedByGitHubTester([feature]));
+    expect(scripting).toEqual(new UnsupportedByGitHubTester([feature]));
+    expect(scripting).toHaveProperty('message', message);
   }
 );
 

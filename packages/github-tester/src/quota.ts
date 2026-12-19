@@ -11,6 +11,7 @@ export interface QuotaLedger {
   set(resource: string, quota: QuotaSetting): void;
   /** `null` when the resource has fewer points left than the request costs. */
   charge(resource: string, cost: number): QuotaSnapshot | null;
+  snapshot(resource: string): QuotaSnapshot;
   snapshots(): Record<string, QuotaSnapshot>;
 }
 
@@ -64,6 +65,7 @@ export function createQuotaLedger(nowMs: () => number): QuotaLedger {
       window.used += cost;
       return snapshot(resource);
     },
+    snapshot,
     snapshots: () =>
       Object.fromEntries([...windows.keys()].map((resource) => [resource, snapshot(resource)])),
   };

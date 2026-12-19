@@ -21,6 +21,9 @@ function compilePattern(pattern: string) {
 	const include = !pattern.startsWith("!");
 	const body = include ? pattern : pattern.slice(1);
 	try {
+		if (/[@+!?*]\(/.test(pattern)) {
+			throw new SyntaxError("extglobs are not supported");
+		}
 		const alternatives = expandBraces(body).map(compileAlternative);
 		return {
 			include,
@@ -94,9 +97,6 @@ function classEnd(pattern: string, open: number) {
 function compileAlternative(pattern: string) {
 	if (pattern === "") throw new SyntaxError("empty pattern");
 	if (pattern.includes("\\")) throw new SyntaxError("`\\` is not supported");
-	if (/[@+!?*]\(/.test(pattern)) {
-		throw new SyntaxError("extglobs are not supported");
-	}
 	// Consecutive `**` segments match the same paths as one.
 	const segments = pattern
 		.split("/")

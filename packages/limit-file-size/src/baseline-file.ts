@@ -182,7 +182,7 @@ function serialize(contents: Contents, format: BaselineFormat) {
 		count: contents.rows.length,
 		baseline: Object.fromEntries(contents.rows),
 	};
-	const text = runFormatter(format, baseline);
+	const text = runFormatter(format, structuredClone(baseline));
 	if (
 		typeof text !== "string" ||
 		!isDeepStrictEqual(parseJson(text), baseline)

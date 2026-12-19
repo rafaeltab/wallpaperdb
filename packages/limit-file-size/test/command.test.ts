@@ -1,27 +1,11 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { check } from "../src/index.ts";
-import { gitEnvironment, temporaryRepository } from "./helpers/repository.ts";
+import { run } from "./helpers/command.ts";
+import { temporaryRepository } from "./helpers/repository.ts";
 import { commandTests } from "./helpers/tags.ts";
-
-const executable = path.join(import.meta.dirname, "../bin/limit-file-size.ts");
-
-function run(cwd: string, ...args: string[]) {
-	const result = spawnSync(process.execPath, [executable, ...args], {
-		cwd,
-		env: gitEnvironment,
-		encoding: "utf8",
-		timeout: 30_000,
-	});
-	return {
-		status: result.status,
-		stdout: result.stdout,
-		stderr: result.stderr,
-	};
-}
 
 function repositoryWithFiles(t: Parameters<typeof temporaryRepository>[0]) {
 	const repository = temporaryRepository(t);
@@ -90,6 +74,7 @@ describe("limit-file-size", commandTests, () => {
 			],
 			tightenable: [],
 			written: false,
+			warnings: [],
 		});
 		expect(JSON.parse(result.stdout)).toEqual(
 			check({ root: repository.root, maxLines: 2, maxCharacters: 7 }),
@@ -174,7 +159,8 @@ describe("limit-file-size", commandTests, () => {
 				'  "checked": 3,',
 				'  "violations": [],',
 				'  "tightenable": [],',
-				'  "written": false',
+				'  "written": false,',
+				'  "warnings": []',
 				"}",
 				"",
 			].join("\n"),

@@ -40,6 +40,7 @@ describe("measurement", packageInterfaceTests, () => {
 				violations: [],
 				tightenable: [],
 				written: false,
+				warnings: [],
 			});
 		},
 	);
@@ -129,6 +130,7 @@ describe("measurement", packageInterfaceTests, () => {
 			],
 			tightenable: [],
 			written: false,
+			warnings: [],
 		});
 	});
 });

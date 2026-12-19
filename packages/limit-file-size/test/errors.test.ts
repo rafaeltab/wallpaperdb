@@ -2,7 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { type CheckOptions, check, LimitFileSizeError } from "../src/index.ts";
+import {
+	type BaselineOptions,
+	baseline,
+	type CheckOptions,
+	check,
+	LimitFileSizeError,
+} from "../src/index.ts";
 import { temporaryRepository } from "./helpers/repository.ts";
 import { packageInterfaceTests } from "./helpers/tags.ts";
 
@@ -31,6 +37,12 @@ describe("check failures", packageInterfaceTests, () => {
 		],
 		["a pattern that isn't text", { maxLines: 1, files: [1] }, "files must be"],
 		["a root that isn't text", { maxLines: 1, root: 1 }, "root must be"],
+		[
+			"an empty baseline file name",
+			{ maxLines: 1, baselineFile: "" },
+			"baselineFile must be",
+		],
+		["write that isn't a flag", { maxLines: 1, write: "yes" }, "write must be"],
 	])("%s is a configuration error", ([, options, message], t) => {
 		const repository = temporaryRepository(t);
 
@@ -40,6 +52,27 @@ describe("check failures", packageInterfaceTests, () => {
 		expect(() =>
 			check({ root: repository.root, ...options } as CheckOptions),
 		).toThrow(message);
+	});
+
+	test("an unreadable baseline is an error", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("baseline/file.txt", "");
+
+		expect(() =>
+			check({ root: repository.root, maxLines: 1, baselineFile: "baseline" }),
+		).toThrow(/Cannot read the baseline .*baseline: EISDIR/);
+	});
+
+	test("baseline rejects invalid options too", (t) => {
+		const repository = temporaryRepository(t);
+
+		expect(() =>
+			baseline({
+				root: repository.root,
+				maxLines: 1,
+				force: 1,
+			} as unknown as BaselineOptions),
+		).toThrow(/force must be true or false/);
 	});
 
 	test("a root outside a Git repository is a Git error", (t) => {

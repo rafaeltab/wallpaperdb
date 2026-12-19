@@ -286,3 +286,55 @@ it(
     await expect(stopped).rejects.toThrow(message);
   }
 );
+
+it('moves a step of a running job on', drivenAdapterIntegrationTests, async () => {
+  const observed = await runThroughEveryDriver(async (tester) => {
+    const run = tester.createWorkflowRun({
+      commit: 'main',
+      jobs: [{ name: 'build', steps: [{ name: 'Test', status: 'queued' }, { name: 'Report' }] }],
+    });
+    const step = async () => {
+      const read = await tester.github.readWorkflowRunJobs(run);
+      return read.ok ? read.value.jobs[0].steps : read.failure;
+    };
+    const seen = [await step()];
+    for (const status of ['in_progress', 'completed'] as const) {
+      tester.advanceTime(60_000);
+      tester.updateWorkflowStep(run, 'build', { name: 'Test', status });
+      seen.push(await step());
+    }
+    return seen;
+  });
+
+  const test = { name: 'Test', number: 1 };
+  const report = expect.objectContaining({ name: 'Report', number: 2, conclusion: 'success' });
+  const started_at = '2026-01-01T00:01:00Z';
+  expect(observed).toEqual([
+    [{ ...test, status: 'queued', conclusion: null, started_at: null, completed_at: null }, report],
+    [{ ...test, status: 'in_progress', conclusion: null, started_at, completed_at: null }, report],
+    [
+      {
+        ...test,
+        status: 'completed',
+        conclusion: 'success',
+        started_at,
+        completed_at: '2026-01-01T00:02:00Z',
+      },
+      report,
+    ],
+  ]);
+});
+
+it('rejects a change to a step no job has', drivenAdapterIntegrationTests, async () => {
+  const rejection = await runThroughEveryDriver(async (tester) => {
+    const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
+    try {
+      tester.updateWorkflowStep(run, 'build', { name: 'Test' });
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  });
+
+  expect(rejection).toBe('RangeError: The job build of workflow run 1 has no step Test.');
+});

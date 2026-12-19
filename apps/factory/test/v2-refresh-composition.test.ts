@@ -21,8 +21,11 @@ it(
     try {
       await host.save({
         planning: { candidates: [], issues: [], openPulls: [] },
-        githubRate: { status: 503, retryAfter: '2' },
       });
+      host.github.failNextRequest(
+        { kind: 'http-status', status: 503 },
+        { operation: 'readProjectIndex', times: Number.POSITIVE_INFINITY }
+      );
       await Effect.runPromise(
         fileScheduleStore(`${host.directory}/state`).save({
           revision: 0,
@@ -61,7 +64,7 @@ it(
         message: 'Admissions paused',
       });
       expect(board.meta.activity).not.toHaveProperty('status');
-      const requestsAfterFailure = await host.githubRequests();
+      const requestsAfterFailure = host.github.requests();
       for (let i = 0; i < 5; i++) {
         expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
         expect((await running.app.inject('/health')).statusCode).toBe(200);
@@ -108,7 +111,7 @@ it(
         concurrency: 2,
         admissions: [],
       });
-      expect(await host.githubRequests()).toEqual(requestsAfterFailure);
+      expect(host.github.requests()).toEqual(requestsAfterFailure);
     } finally {
       await running?.close();
       process.env.PATH = previous.path;
@@ -148,12 +151,15 @@ it(
       toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
     });
     vi.setSystemTime(startedAt);
-    const host = await protocol({ origin: true });
+    const host = await protocol({ origin: true, github: { projectReadCost: 300 } });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {
+      // A window that ends this soon leaves a steady pace of one point each second.
+      for (const resource of ['core', 'graphql'])
+        host.github.setQuota(resource, { limit: 7200, windowSeconds: 3000 });
       await host.save({
         githubRate: { limit: 7200, remaining: 7200, reset: startedAt / 1000 + 3600, cost: 300 },
         planning: {
@@ -206,10 +212,6 @@ it(
         );
       const startupCatalogReads = (await catalogReads()).length;
       // Planning discovers work by syncing the Project, as the metadata collection does.
-      const discoveries = async () =>
-        (await host.calls()).filter(
-          (call) => call.binary === 'gh' && call.args.join(' ').includes('projectV2(number:7)')
-        );
       const settled = () =>
         waitForIO(async () => {
           const value = await snapshot();
@@ -236,11 +238,11 @@ it(
         expect(await catalogReads()).toHaveLength(startupCatalogReads + 2);
       });
       await settled();
-      const collected = (await discoveries()).length;
+      const collected = host.projectReads().length;
       // Only the one initial metadata collection has run so far.
       expect(collected).toBe(1);
       await vi.advanceTimersByTimeAsync(500);
-      await waitForIO(async () => expect((await discoveries()).length).toBeGreaterThan(collected));
+      await waitForIO(async () => expect(host.projectReads().length).toBeGreaterThan(collected));
     } finally {
       vi.useRealTimers();
       await running?.close();
@@ -324,12 +326,11 @@ it.each([
           pendingRequestCount: 0,
         })
       );
+      const limit = refreshMetadata ? 5000 : 1000;
+      for (const resource of ['core', 'graphql'])
+        host.github.setQuota(resource, { limit, remaining });
       await host.save({
-        githubRate: {
-          limit: refreshMetadata ? 5000 : 1000,
-          remaining,
-          reset: Date.now() / 1000 + 3600,
-        },
+        githubRate: { limit, remaining, reset: Date.now() / 1000 + 3600 },
         planning: {
           candidates: [580],
           issues: [
@@ -425,8 +426,8 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
   process.env.FACTORY_FIXTURE = host.configFile;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
+    for (const resource of ['core', 'graphql']) host.github.setQuota(resource, { limit: 1000 });
     await host.save({
-      githubRate: { limit: 1000, remaining: 1000, reset: Date.now() / 1000 + 3600 },
       planning: { candidates: [], issues: [], openPulls: [] },
     });
     running = await startFactory({
@@ -439,12 +440,8 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
       FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
-    const discoveries = async () =>
-      (await host.calls()).filter(
-        (call) => call.binary === 'gh' && call.args.join(' ').includes('projectV2(number:7)')
-      );
     await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(async () => expect(await discoveries()).toHaveLength(1), {
+    await vi.waitFor(() => expect(host.projectReads()).toHaveLength(1), {
       timeout: 5000,
       interval: 20,
     });
@@ -460,19 +457,19 @@ it('paces whole automatic ticks by cycle cost', serviceCompositionTests, async (
       expect(snapshot.observations.jobsObservedAt).toBe(observedAt);
       expect(snapshot.state.admissions).toEqual([]);
     }
-    expect(await discoveries()).toHaveLength(1);
+    expect(host.projectReads()).toHaveLength(1);
     // The next collection follows its actual quota cost, without a fixed
     // five-minute scheduler delay. It must not run on every one-second tick.
     // Advance scheduler time between I/O completions so the metadata turn
     // can finish and the following cycle can see its updated quota window.
-    for (let second = 0; second < 120 && (await discoveries()).length === 1; second++) {
+    for (let second = 0; second < 120 && host.projectReads().length === 1; second++) {
       await vi.advanceTimersByTimeAsync(1000);
       await new Promise((resolve) =>
         // biome-ignore lint/plugin/noTestSetTimeout: yields for real child-process I/O between explicit 1s fake-timer advances
         setTimeout(resolve, 20)
       );
     }
-    expect((await discoveries()).length).toBeGreaterThan(1);
+    expect(host.projectReads().length).toBeGreaterThan(1);
     expect(
       (await host.calls()).filter(
         (call) => call.binary === 't3' && call.args.includes('--worktree')
@@ -540,11 +537,7 @@ it(
         { timeout: 10000, interval: 20 }
       );
       const source = first.entities.sources['source:github'];
-      const projectRequests = async () =>
-        (await host.githubRequests()).filter((call) =>
-          call.args.join(' ').includes('projectV2(number:7)')
-        );
-      const initialRequestCount = (await projectRequests()).length;
+      const initialRequestCount = host.projectReads().length;
       const server = running.app.server;
       const address = server.address();
       if (!address || typeof address === 'string' || !source.lastAttemptAt)
@@ -602,7 +595,7 @@ it(
         },
         { timeout: 10000, interval: 20 }
       );
-      const openRequests = await projectRequests();
+      const openRequests = host.projectReads();
       expect(openRequests).toHaveLength(initialRequestCount + 1);
       await reader.cancel();
       connection.abort();
@@ -610,7 +603,7 @@ it(
       await vi.advanceTimersByTimeAsync(1000);
       vi.advanceTimersByTime(Math.max(0, Date.parse(second) + 300_000 - Date.now()));
       await vi.advanceTimersByTimeAsync(1001);
-      expect(await projectRequests()).toEqual(openRequests);
+      expect(host.projectReads()).toEqual(openRequests);
       // This cached read precedes its newly signalled demand. Idle publication did not refresh.
       expect((await read()).entities.sources['source:github'].lastAttemptAt).toBe(second);
     } finally {
@@ -682,10 +675,10 @@ it(
       expect(before.meta.activity?.items[0].startedAt).toBe(
         before.entities.sources['source:github'].lastAttemptAt
       );
-      const requests = await host.githubRequests();
+      const requests = host.github.requests();
       for (let i = 0; i < 5; i++)
         expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
-      expect(await host.githubRequests()).toEqual(requests);
+      expect(host.github.requests()).toEqual(requests);
       await writeFile(`${host.directory}/release`, 'release');
       await vi.waitFor(
         async () => {

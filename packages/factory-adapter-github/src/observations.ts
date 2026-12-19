@@ -1,5 +1,4 @@
 import { Effect, Fiber, Queue, Semaphore } from 'effect';
-import { z } from 'zod';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { GitHubAdapterError } from './errors.js';
 import type {
@@ -9,134 +8,106 @@ import type {
   ObservationSource,
   PullObservation,
 } from '@wallpaperdb/factory-capabilities/observe';
-import { command } from '@wallpaperdb/factory-platform';
+import type { Actor, Issue, SelectedPullRequest, User } from '@wallpaperdb/github-sdk';
+import {
+  answered,
+  type Contents,
+  contentBatchSize,
+  contentOf,
+  issueContents,
+  pullRequestContents,
+} from './content-reads.js';
+import { blockerNumbers } from './implementation.js';
+import { type ProjectSynchronizationOptions, projectSynchronization } from './project-sync.js';
+import type { SdkSend } from './sdk-requests.js';
+import { readStackLanding } from './stacks.js';
+import { headCheckFacts } from './check-rollup.js';
 
 type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 
-import { blockerNumbers } from './implementation.js';
-import { type ProjectSynchronizationOptions, projectSynchronization } from './project-sync.js';
-import { readStackLanding } from './stacks.js';
-import { headCheckFacts, headCommitFields, headCheckRollup } from './check-rollup.js';
-
-const number = z.number().int().positive();
-const page = z.object({ hasNextPage: z.literal(false) });
-const connection = <T extends z.ZodTypeAny>(node: T) =>
-  z.object({ nodes: z.array(node), pageInfo: page });
-const ref = z.object({ number, url: z.string().url() });
-const user = z.object({
-  id: z.string(),
-  login: z.string(),
-  name: z.string().nullable().default(null),
-  avatarUrl: z.string().url().nullable(),
-  url: z.string().url(),
-});
-const label = z.object({
-  id: z.string(),
-  name: z.string(),
-  color: z.string().regex(/^[a-f0-9]{6}$/i),
-});
-const choice = z.object({ name: z.string(), optionId: z.string().optional() });
-const userFields = 'id login name avatarUrl url';
-const labelFields = 'id name color';
-const pull = ref.extend({
-  title: z.string().optional(),
-  isDraft: z.boolean().optional(),
-  updatedAt: z.string().optional(),
-  mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']).optional(),
-  labels: connection(label).optional(),
-  reviewRequests: connection(
-    z.object({ requestedReviewer: z.object({ __typename: z.string() }).passthrough().nullable() })
-  ).optional(),
-  __typename: z.literal('PullRequest'),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-  headRefName: z.string(),
-  baseRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-  baseRefName: z.string(),
-  mergedAt: z.string().datetime().nullish(),
-  mergeCommit: z.object({ oid: z.string().regex(/^[a-f0-9]{40}$/) }).nullish(),
-  reviews: connection(
-    z.object({
-      state: z.string(),
-      commit: z.object({ oid: z.string() }).nullable(),
-      author: user.nullable().optional(),
-      submittedAt: z.string().nullable().optional(),
-    })
-  ),
-  reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
-  closingIssuesReferences: connection(ref),
-  commits: headCheckRollup,
-});
-const associationPull = ref.extend({
-  __typename: z.literal('PullRequest'),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-});
-type PullAssociationState = z.infer<typeof associationPull>;
+type PullAssociationState = Pick<SelectedPullRequest, 'number' | 'state' | 'url'>;
 type AssociatedPull = PullAssociationState & {
   linkedIssues: readonly number[];
   crossReferencedIssues: readonly number[];
 };
-// Rich PR connections beneath issue timelines multiply GraphQL cost. Hydrate each PR once.
-const associationFields = '__typename number url state';
-const schema = z.object({
-  data: z.object({
-    repository: z.object({
-      issue: z.object({
-        number,
-        url: z.string().url(),
-        title: z.string(),
-        updatedAt: z.string().optional(),
-        body: z.string(),
-        state: z.enum(['OPEN', 'CLOSED']),
-        parent: ref.nullable(),
-        author: z.object({ login: z.string() }),
-        labels: connection(
-          z.object({ name: z.string(), id: z.string().optional(), color: z.string().optional() })
-        ),
-        assignees: connection(
-          z.object({
-            login: z.string(),
-            id: z.string().optional(),
-            name: z.string().nullable().optional(),
-            avatarUrl: z.string().nullable().optional(),
-            url: z.string().optional(),
-          })
-        ),
-        comments: z.object({ totalCount: z.number().int().nonnegative() }),
-        projectItems: connection(
-          z.object({
-            project: z.object({
-              title: z.string(),
-              id: z.string().optional(),
-              number: z.number(),
-              owner: z.object({ login: z.string() }),
-            }),
-            priority: choice.nullable(),
-            size: choice.nullable(),
-            fieldValueByName: choice.nullable(),
-          })
-        ),
-        closedByPullRequestsReferences: connection(associationPull),
-        timelineItems: connection(
-          z.object({
-            source: z.union([associationPull, z.object({ __typename: z.literal('Issue') })]),
-          })
-        ),
-      }),
-    }),
-  }),
+const associationFields = ['number', 'state', 'url'] as const;
+
+const issueContextFields = [
+  'assignees',
+  'author',
+  'blockedBy',
+  'comments',
+  'labels',
+  'number',
+  'parent',
+  'projectItems',
+  'url',
+] as const;
+const issuePullRequestFields = ['closedByPullRequestsReferences', 'timelineItems'] as const;
+/** What a token that cannot read pull requests leaves unread of an issue. */
+const withoutPullRequests = { closedByPullRequestsReferences: [], timelineItems: [] };
+const projectFields = ['Priority', 'Size', 'Status'] as const;
+type ObservedIssue = Pick<
+  Issue,
+  | (typeof issueContextFields)[number]
+  | (typeof issuePullRequestFields)[number]
+  | 'body'
+  | 'state'
+  | 'title'
+  | 'updatedAt'
+>;
+
+const pullRequestRuntimeFields = [
+  'baseRefName',
+  'baseRefOid',
+  'headRefName',
+  'headRefOid',
+  'labels',
+  'mergeCommit',
+  'mergeable',
+  'mergedAt',
+  'number',
+  'reviewDecision',
+  'reviewRequests',
+  'reviews',
+  'state',
+  'statusCheckRollup',
+  'url',
+] as const;
+/** What a token that cannot read issues leaves unread of a pull request. */
+const withoutIssues = { closingIssuesReferences: [] };
+type ObservedPull = Pick<
+  SelectedPullRequest,
+  | (typeof pullRequestRuntimeFields)[number]
+  | 'closingIssuesReferences'
+  | 'isDraft'
+  | 'title'
+  | 'updatedAt'
+>;
+
+const labelFacts = ({ id, name, color }: Issue['labels'][number]) => ({ id, name, color });
+
+const userFacts = ({ id, login, name, avatarUrl, url }: Pick<User, 'name'> & Actor) => ({
+  id,
+  login,
+  name,
+  avatarUrl,
+  url,
 });
-const issueMetadata = schema.shape.data.shape.repository.shape.issue.omit({
-  closedByPullRequestsReferences: true,
-  timelineItems: true,
-});
-const issuePresentationFields = `author { login } parent { number url } labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } assignees(first:100) { nodes { ${userFields} } pageInfo { hasNextPage } } comments { totalCount } projectItems(first:100) { nodes { project { id title number owner { ... on User { login } ... on Organization { login } } } priority:fieldValueByName(name:"Priority") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } size:fieldValueByName(name:"Size") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } } pageInfo { hasNextPage } }`;
-const issueFields = `number url title updatedAt body state ${issuePresentationFields}`;
-const issuePullFields = `closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
-type IssueMetadata = z.infer<typeof issueMetadata>;
+
+type ProjectFieldName = (typeof projectFields)[number];
+
+/** The option a Project item has chosen. A field that offers no options cannot be planned with. */
+function chosenOption(item: Issue['projectItems'][number], field: ProjectFieldName) {
+  const value = item.fieldValues[field];
+  if (!value) return null;
+  if (!('optionId' in value) || value.optionId === null || value.name === null)
+    throw new GitHubAdapterError({ message: `Project field ${field} is not a single selection` });
+  return { optionId: value.optionId, name: value.name };
+}
 
 function projectFacts(
-  items: IssueMetadata['projectItems']['nodes']
+  items: Issue['projectItems']
 ): Pick<
   IssueObservation,
   'onProject' | 'projectDetails' | 'projectStatus' | 'projectPriority' | 'projectSize'
@@ -155,25 +126,25 @@ function projectFacts(
       projectPriority: null,
       projectSize: null,
     };
-  const { project, fieldValueByName, priority, size } = projectItem;
+  const status = chosenOption(projectItem, 'Status');
+  const priority = chosenOption(projectItem, 'Priority');
+  const size = chosenOption(projectItem, 'Size');
   return {
     onProject: true,
-    projectDetails: project.id
-      ? {
-          projectId: project.id,
-          status: selectedChoice(fieldValueByName),
-          priority: selectedChoice(priority, ['P0', 'P1', 'P2', 'P3', 'P4']),
-          size: selectedChoice(size, ['XS', 'S', 'M', 'L', 'XL']),
-        }
-      : undefined,
-    projectStatus: fieldValueByName?.name ?? null,
+    projectDetails: {
+      projectId: projectItem.project.id,
+      status: selectedChoice(status),
+      priority: selectedChoice(priority, ['P0', 'P1', 'P2', 'P3', 'P4']),
+      size: selectedChoice(size, ['XS', 'S', 'M', 'L', 'XL']),
+    },
+    projectStatus: status?.name ?? null,
     projectPriority: priority?.name ?? null,
     projectSize: size?.name ?? null,
   };
 }
 
 function translateIssue(
-  issue: IssueMetadata,
+  issue: ObservedIssue,
   candidate: boolean,
   blockers: readonly number[],
   parents: readonly number[],
@@ -181,17 +152,14 @@ function translateIssue(
   nativeBlockers: readonly number[]
 ): IssueObservation {
   const { onProject, projectDetails, projectStatus, projectPriority, projectSize } = projectFacts(
-    issue.projectItems.nodes
+    issue.projectItems
   );
+  if (!issue.author) throw new GitHubAdapterError({ message: 'Issue author is unavailable' });
   return {
     author: issue.author.login,
     updatedAt: issue.updatedAt,
-    labelDetails: issue.labels.nodes.every((l) => l.id && l.color)
-      ? issue.labels.nodes.map((l) => label.parse(l))
-      : undefined,
-    assigneeDetails: issue.assignees.nodes.every((a) => a.id && a.url)
-      ? issue.assignees.nodes.map((a) => user.parse(a))
-      : undefined,
+    labelDetails: issue.labels.map(labelFacts),
+    assigneeDetails: issue.assignees.map(userFacts),
     projectDetails,
     nativeParent: issue.parent?.number ?? null,
     nativeBlockers: nativeBlockers,
@@ -202,8 +170,8 @@ function translateIssue(
     body: issue.body,
     open: issue.state === 'OPEN',
     candidate,
-    labels: issue.labels.nodes.map((l) => l.name),
-    assignees: issue.assignees.nodes.map((a) => a.login),
+    labels: issue.labels.map((l) => l.name),
+    assignees: issue.assignees.map((a) => a.login),
     projectStatus,
     projectPriority,
     projectSize,
@@ -213,19 +181,10 @@ function translateIssue(
     pullRequests: pullRequests,
   };
 }
-const pullMetadataFields = '__typename number url title isDraft updatedAt';
-const closingIssuesFields =
-  'closingIssuesReferences(first:100) { nodes { number url } pageInfo { hasNextPage } }';
-const pullRuntimeFields = `number url labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } mergeable reviewRequests(first:100) { nodes { requestedReviewer { __typename ... on User { ${userFields} } ... on Team { id } } } pageInfo { hasNextPage } } state headRefOid headRefName baseRefOid baseRefName mergedAt mergeCommit { oid } reviewDecision reviews(first:100) { nodes { state submittedAt author { login avatarUrl url ... on User { id name } ... on Bot { id } } commit { oid } } pageInfo { hasNextPage } } ${headCommitFields}`;
-
-type IssueWithAssociations = z.infer<typeof schema>['data']['repository']['issue'];
-
-function observedIssue(
-  issue: IssueWithAssociations,
-  n: number,
-  candidate: boolean,
-  native: readonly { number: number; html_url: string }[]
-) {
+function observedIssue(issue: ObservedIssue, n: number) {
+  const candidate =
+    issue.state === 'OPEN' && issue.labels.some((l) => l.name === 'ready-for-agent');
+  const native = issue.blockedBy;
   if (issue.number !== n || issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${n}`)
     throw new GitHubAdapterError({ message: 'Mismatched observation' });
   if (
@@ -233,9 +192,7 @@ function observedIssue(
     issue.parent.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${issue.parent.number}`
   )
     throw new GitHubAdapterError({ message: 'Unsupported foreign parent' });
-  if (
-    native.some((i) => i.html_url !== `https://github.com/rafaeltab/wallpaperdb/issues/${i.number}`)
-  )
+  if (native.some((i) => i.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${i.number}`))
     throw new GitHubAdapterError({ message: 'Unsupported foreign blocker' });
   const blockers = blockerNumbers(native, issue.body);
   const parents = [
@@ -260,14 +217,20 @@ function observedIssue(
   return { metadata, pullRequests: prs };
 }
 
-function associatedPulls(issue: IssueWithAssociations, n: number): AssociatedPull[] {
+const association = ({ number, state, url }: PullAssociationState): PullAssociationState => ({
+  number,
+  state,
+  url,
+});
+
+function associatedPulls(issue: ObservedIssue, n: number): AssociatedPull[] {
   const linked = new Map<number, AssociatedPull>();
-  for (const pr of issue.closedByPullRequestsReferences.nodes) {
+  for (const pr of issue.closedByPullRequestsReferences) {
     if (pr.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr.number}`)
       throw new GitHubAdapterError({ message: 'Unsupported foreign linked PR' });
-    linked.set(pr.number, { ...pr, linkedIssues: [n], crossReferencedIssues: [] });
+    linked.set(pr.number, { ...association(pr), linkedIssues: [n], crossReferencedIssues: [] });
   }
-  for (const { source: pr } of issue.timelineItems.nodes) {
+  for (const { source: pr } of issue.timelineItems) {
     if (
       pr.__typename !== 'PullRequest' ||
       pr.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr.number}`
@@ -275,7 +238,7 @@ function associatedPulls(issue: IssueWithAssociations, n: number): AssociatedPul
       continue;
     const previous = linked.get(pr.number);
     linked.set(pr.number, {
-      ...(previous ?? { ...pr, linkedIssues: [], crossReferencedIssues: [] }),
+      ...(previous ?? { ...association(pr), linkedIssues: [], crossReferencedIssues: [] }),
       crossReferencedIssues: [n],
     });
   }
@@ -293,7 +256,7 @@ function seedIssueNumbers(
 }
 
 function takeIssueBatch(pending: number[], seen: Set<number>): number[] {
-  const batch = [...new Set(pending.splice(0, 20))].filter((n) => !seen.has(n));
+  const batch = [...new Set(pending.splice(0, contentBatchSize))].filter((n) => !seen.has(n));
   for (const n of batch) seen.add(n);
   if (seen.size > 1000)
     throw new GitHubAdapterError({ message: 'Context exceeds supported bound' });
@@ -309,7 +272,6 @@ function knownPullAssociationStates(
     const observed = pulls.get(pr.number);
     if (observed)
       states.set(pr.number, {
-        __typename: 'PullRequest',
         number: observed.number,
         url: observed.url,
         state: observed.state,
@@ -321,10 +283,10 @@ function knownPullAssociationStates(
 function verifyPullAssociationStates(
   expected: readonly AssociatedPull[],
   states: Map<number, PullAssociationState>,
-  fresh: ReadonlyMap<number, unknown>
+  fresh: ReadonlyMap<number, PullAssociationState | Error>
 ): void {
-  for (const [n, item] of fresh) {
-    const related = associationPull.parse(item);
+  for (const [n, related] of fresh) {
+    if (related instanceof Error) throw related;
     if (
       related.number !== n ||
       related.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
@@ -337,10 +299,13 @@ function verifyPullAssociationStates(
       throw new GitHubAdapterError({ message: 'Inconsistent related PR observation' });
 }
 
+const readable = (numbers: readonly number[], details: Contents<unknown>) =>
+  numbers.filter((n) => !(details.get(n) instanceof Error));
+
 type Merge = { mergedAt: string; commit: string };
 type MergedLayer = { pr: PullObservation; merge: Merge };
 
-function mergeOf(parsed: ParsedPull): Merge | undefined {
+function mergeOf(parsed: ObservedPull): Merge | undefined {
   return parsed.state === 'MERGED' && parsed.mergedAt && parsed.mergeCommit
     ? { mergedAt: parsed.mergedAt, commit: parsed.mergeCommit.oid }
     : undefined;
@@ -405,20 +370,21 @@ function stackLandingReader(gh: GitHubRead, now: () => number) {
 /** Decorate one complete collection from its own facts. It must not read GitHub. */
 type EvaluateFacts = (facts: Facts) => Effect.Effect<Facts, Unavailable>;
 const negativeLandingRetentionMs = 15 * 60_000;
+/** How an observation reads GitHub. Stack landings are still read through `gh`. */
+export interface ObservationReads {
+  readonly read: GitHubRead;
+  readonly send: SdkSend;
+}
+
 export function githubObservations(
-  project: string,
+  { read: gh, send }: ObservationReads,
   admitted: () => Effect.Effect<readonly number[], Unavailable>,
   evaluate?: EvaluateFacts,
-  read?: GitHubRead,
   synchronization: ProjectSynchronizationOptions & {
     readIssues?: boolean;
     readPullRequests?: boolean;
   } = {}
 ): ObservationSource {
-  const gh =
-    read ??
-    ((args: string[], signal?: AbortSignal) =>
-      command('gh', args, project, signal).then(JSON.parse));
   const collections = Semaphore.makeUnsafe(1);
   const readIssues = synchronization.readIssues !== false;
   const readPullRequests = synchronization.readPullRequests !== false;
@@ -432,9 +398,13 @@ export function githubObservations(
           ? 'pull-requests'
           : undefined,
   });
-  const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false } };
   const readStackLandingOnce = stackLandingReader(gh, synchronization.now ?? Date.now);
-  const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
+  const issueFields = readPullRequests
+    ? [...issueContextFields, ...issuePullRequestFields]
+    : issueContextFields;
+  const pullRequestFields = readIssues
+    ? ([...pullRequestRuntimeFields, 'closingIssuesReferences'] as const)
+    : pullRequestRuntimeFields;
   return {
     read: (publish) =>
       Effect.gen(function* () {
@@ -482,7 +452,7 @@ export function githubObservations(
             signal = AbortSignal.any([signal, lifetime.signal]);
             let initialPulls: Promise<void> | undefined;
             try {
-              const snapshot = await synchronizationCache.begin(gh, signal);
+              const snapshot = await synchronizationCache.begin(send, signal);
               const openProjectNumbers = (kind: 'Issue' | 'PullRequest'): number[] =>
                 snapshot.members
                   .filter((item) => item.__typename === kind && item.state === 'OPEN')
@@ -492,39 +462,6 @@ export function githubObservations(
                 retained,
                 readIssues
               );
-              const rawIssues = new Map<number, unknown>();
-              const refreshRelationships = async (numbers: readonly number[]) => {
-                const relations = await snapshot.hydrate(
-                  'Issue',
-                  numbers,
-                  issueFieldsWithContext,
-                  true
-                );
-                for (const [n, value] of relations)
-                  rawIssues.set(n, {
-                    ...z.record(z.unknown()).parse(rawIssues.get(n)),
-                    ...z.record(z.unknown()).parse(value),
-                  });
-              };
-              const decodeIssue = (n: number) => {
-                const raw = readPullRequests
-                  ? rawIssues.get(n)
-                  : {
-                      ...z.record(z.unknown()).parse(rawIssues.get(n)),
-                      closedByPullRequestsReferences: emptyConnection,
-                      timelineItems: emptyConnection,
-                    };
-                const parsed = schema.parse({ data: { repository: { issue: raw } } }).data
-                  .repository.issue;
-                const native = z.object({ blockedBy: connection(ref) }).parse(raw).blockedBy.nodes;
-                return observedIssue(
-                  parsed,
-                  n,
-                  parsed.state === 'OPEN' &&
-                    parsed.labels.nodes.some((l) => l.name === 'ready-for-agent'),
-                  native.map((b) => ({ number: b.number, html_url: b.url }))
-                );
-              };
               const seen = new Set<number>();
               const issues: IssueObservation[] = [];
               const pulls = new Map<number, PullObservation>();
@@ -582,48 +519,34 @@ export function githubObservations(
               const hydratePulls = async (numbers: readonly number[]): Promise<void> => {
                 if (pulls.size + numbers.length > 1000)
                   throw new GitHubAdapterError({ message: 'Pull context exceeds supported bound' });
-                const payload = await (async () => {
-                  const metadata = await snapshot.hydrate(
-                    'PullRequest',
-                    numbers,
-                    pullMetadataFields
-                  );
-                  const values = await snapshot.hydrate(
-                    'PullRequest',
-                    numbers,
-                    readIssues ? `${pullRuntimeFields} ${closingIssuesFields}` : pullRuntimeFields,
-                    true
-                  );
-                  return { metadata, values };
-                })().catch((cause) => {
-                  for (const n of numbers) failed(`pull:${n}`, cause);
-                  return undefined;
-                });
-                if (!payload) return;
-                const { metadata, values } = payload;
+                const details = await snapshot.pullRequestDetails(numbers);
+                const runtime = await pullRequestContents(
+                  send,
+                  readable(numbers, details),
+                  pullRequestFields,
+                  signal
+                );
                 // The hydration batch is bounded to 20 PRs. Complete each item
                 // independently; all requests still use the shared GitHub budget.
                 await Promise.all(
-                  [...values].map(async ([n, raw]) => {
+                  numbers.map(async (n) => {
                     try {
-                      const parsed = pull.parse({
-                        ...z.record(z.unknown()).parse(metadata.get(n)),
-                        ...z.record(z.unknown()).parse(raw),
-                        ...(!readIssues ? { closingIssuesReferences: emptyConnection } : {}),
-                      });
+                      const observed: ObservedPull = {
+                        ...withoutIssues,
+                        ...contentOf(details, n),
+                        ...contentOf(runtime, n),
+                      };
                       if (
-                        parsed.number !== n ||
-                        parsed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
+                        observed.number !== n ||
+                        observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
                       )
                         throw new GitHubAdapterError({ message: 'Invalid related PR identity' });
-                      const [complete] = await checkRequirements(
-                        gh,
-                        [translatePull(parsed, snapshot.defaultBranch?.name)],
+                      const complete = await checkRequirements(
+                        send,
+                        translatePull(observed, snapshot.defaultBranch.name),
                         signal
                       );
-                      if (!complete)
-                        throw new GitHubAdapterError({ message: 'Missing complete pull' });
-                      const merge = mergeOf(parsed);
+                      const merge = mergeOf(observed);
                       if (merge) merges.set(n, merge);
                       publishPull(complete);
                     } catch (cause) {
@@ -663,18 +586,21 @@ export function githubObservations(
                   continue;
                 }
                 const batch = takeIssueBatch(pendingIssues, seen);
-                const missing = batch.filter((n) => !rawIssues.has(n));
-                try {
-                  for (const [n, raw] of await snapshot.hydrate('Issue', missing, issueFields))
-                    rawIssues.set(n, raw);
-                  await refreshRelationships(batch);
-                } catch (cause) {
-                  for (const n of batch) failed(`issue:${n}`, cause);
-                  continue;
-                }
+                const details = await snapshot.issueDetails(batch);
+                const context = await issueContents(
+                  send,
+                  readable(batch, details),
+                  { fields: issueFields, projectFields },
+                  signal
+                );
                 const values = batch.flatMap((n) => {
                   try {
-                    return [decodeIssue(n)];
+                    const observed: ObservedIssue = {
+                      ...contentOf(details, n),
+                      ...withoutPullRequests,
+                      ...contentOf(context, n),
+                    };
+                    return [observedIssue(observed, n)];
                   } catch (cause) {
                     failed(`issue:${n}`, cause);
                     return [];
@@ -687,13 +613,14 @@ export function githubObservations(
                     .filter((pr) => !states.has(pr.number))
                     .map((pr) => pr.number);
                   try {
-                    const raw = await snapshot
-                      .hydrate('PullRequest', missing, associationFields, true)
-                      .catch((cause) => {
-                        for (const n of missing) failed(`pull:${n}`, cause);
-                        throw cause;
-                      });
-                    verifyPullAssociationStates(value.pullRequests, states, raw);
+                    const related = await pullRequestContents(
+                      send,
+                      missing,
+                      associationFields,
+                      signal
+                    );
+                    for (const [n, pr] of related) if (pr instanceof Error) failed(`pull:${n}`, pr);
+                    verifyPullAssociationStates(value.pullRequests, states, related);
                   } catch (cause) {
                     failed(`issue:${value.metadata.number}`, cause);
                     continue;
@@ -712,7 +639,7 @@ export function githubObservations(
               await initialPulls;
               await publishStackLandings(
                 stackMergedProofs(issues, pulls.values(), merges),
-                (layer) => readStackLandingOnce(layer, snapshot.defaultBranch?.name, signal),
+                (layer) => readStackLandingOnce(layer, snapshot.defaultBranch.name, signal),
                 publishPull,
                 failed
               );
@@ -721,7 +648,7 @@ export function githubObservations(
                 defaultBranch: snapshot.defaultBranch,
                 issues: issues.sort((a, b) => a.number - b.number),
                 pullRequests: [...pulls.values()],
-                verifiedPrBases: await verifiedBases(gh, [...pulls.values()], signal),
+                verifiedPrBases: await verifiedBases(send, [...pulls.values()], signal),
               };
               return { facts, commit: snapshot.commit };
             } finally {
@@ -766,31 +693,28 @@ export function githubObservations(
   };
 }
 
-type ParsedPull = z.infer<typeof pull>;
 type PullReviewer = NonNullable<PullObservation['reviewers']>[number];
 
 function pullReviewerFacts(
-  pr: ParsedPull
+  pr: ObservedPull
 ): Pick<PullObservation, 'reviewersComplete' | 'reviewers'> {
-  const requests = pr.reviewRequests?.nodes;
-  if (!requests) return { reviewersComplete: undefined, reviewers: undefined };
-  const reviews = pr.reviews.nodes;
+  const { reviewRequests: requests, reviews } = pr;
   const submitted = reviews.flatMap((review): PullReviewer[] =>
     review.author
       ? [
           {
-            user: review.author,
+            user: userFacts(review.author),
             state: reviewState(review.state),
-            submittedAt: review.submittedAt ?? null,
+            submittedAt: review.submittedAt,
             head: review.commit?.oid ?? null,
           },
         ]
       : []
   );
   const requested = requests.flatMap((request): PullReviewer[] => {
-    const parsed = user.safeParse(request.requestedReviewer);
-    return parsed.success
-      ? [{ user: parsed.data, state: 'requested', submittedAt: null, head: null }]
+    const reviewer = request.requestedReviewer;
+    return reviewer && 'login' in reviewer
+      ? [{ user: userFacts(reviewer), state: 'requested', submittedAt: null, head: null }]
       : [];
   });
   return {
@@ -799,15 +723,15 @@ function pullReviewerFacts(
   };
 }
 
-function translatePull(pr: ParsedPull, defaultBranch?: string): PullObservation {
-  const { ci, checkRuns } = headCheckFacts(pr.headRefOid, pr.commits);
+function translatePull(pr: ObservedPull, defaultBranch?: string): PullObservation {
+  const { ci, checkRuns } = headCheckFacts(pr.headRefOid, pr.statusCheckRollup);
   const { reviewersComplete, reviewers } = pullReviewerFacts(pr);
   return {
     title: pr.title,
     draft: pr.isDraft,
     updatedAt: pr.updatedAt,
     mergeability: pr.mergeable,
-    labelDetails: pr.labels?.nodes,
+    labelDetails: pr.labels.map(labelFacts),
     checkRuns,
     reviewersComplete,
     reviewers,
@@ -819,12 +743,12 @@ function translatePull(pr: ParsedPull, defaultBranch?: string): PullObservation 
     base: pr.baseRefOid,
     baseBranch: pr.baseRefName,
     crossReferencedIssues: [],
-    linkedIssues: pr.closingIssuesReferences.nodes
+    linkedIssues: pr.closingIssuesReferences
       .filter((i) => i.url === `https://github.com/rafaeltab/wallpaperdb/issues/${i.number}`)
       .map((i) => i.number),
     review:
       pr.reviewDecision === 'APPROVED' &&
-      !pr.reviews.nodes.some((r) => r.state === 'APPROVED' && r.commit?.oid === pr.headRefOid)
+      !pr.reviews.some((r) => r.state === 'APPROVED' && r.commit?.oid === pr.headRefOid)
         ? 'UNKNOWN'
         : (pr.reviewDecision ?? 'UNKNOWN'),
     ci,
@@ -835,8 +759,8 @@ function translatePull(pr: ParsedPull, defaultBranch?: string): PullObservation 
   };
 }
 
-function selectedChoice(value: z.infer<typeof choice> | null, order: string[] = []) {
-  if (!value?.optionId) return null;
+function selectedChoice(value: ReturnType<typeof chosenOption>, order: string[] = []) {
+  if (!value) return null;
   const rank = order.indexOf(value.name);
   return { id: value.optionId, name: value.name, rank: rank < 0 ? null : rank };
 }
@@ -854,7 +778,7 @@ function reviewState(value: string): NonNullable<PullObservation['reviewers']>[n
 }
 
 async function verifiedBases(
-  read: GitHubRead,
+  send: SdkSend,
   pulls: readonly PullObservation[],
   signal: AbortSignal
 ) {
@@ -869,14 +793,11 @@ async function verifiedBases(
     );
     if (matches.length !== 1) continue;
     const base = matches[0];
-    const comparison = z
-      .object({ status: z.string(), merge_base_commit: z.object({ sha: z.string() }) })
-      .parse(
-        await read(
-          ['api', `repos/rafaeltab/wallpaperdb/compare/${base.head}...${tip.head}`],
-          signal
-        )
-      );
+    const comparison = answered(
+      await send('readCommitRelation', (read, options) => read(base.head, tip.head, options), {
+        signal,
+      })
+    );
     if (
       ['ahead', 'identical'].includes(comparison.status) &&
       comparison.merge_base_commit.sha === base.head
@@ -886,40 +807,33 @@ async function verifiedBases(
   return edges;
 }
 
+const requirementBatchSize = 100;
+
 async function checkRequirements(
-  read: GitHubRead,
-  pulls: readonly PullObservation[],
+  send: SdkSend,
+  pull: PullObservation,
   signal: AbortSignal
-): Promise<readonly PullObservation[]> {
-  const entries = pulls.flatMap((pr) =>
-    (pr.checkRuns ?? []).map((check) => ({ pr: pr.number, check }))
-  );
-  const requirements = new Map<string, boolean>();
-  for (let offset = 0; offset < entries.length; offset += 100) {
-    const batch = entries.slice(offset, offset + 100);
-    const fields = batch
-      .map(
-        (entry, index) =>
-          `c${index}:node(id:${JSON.stringify(entry.check.id)}) { ... on CheckRun { isRequired(pullRequestNumber:${entry.pr}) } ... on StatusContext { isRequired(pullRequestNumber:${entry.pr}) } }`
-      )
-      .join(' ');
-    const result = z
-      .object({ data: z.record(z.object({ isRequired: z.boolean() }).nullable()) })
-      .parse(await read(['api', 'graphql', '-f', `query=query { ${fields} }`], signal));
-    for (const [index, entry] of batch.entries()) {
-      const value = result.data[`c${index}`];
-      if (value) requirements.set(`${entry.pr}/${entry.check.id}`, value.isRequired);
-    }
+): Promise<PullObservation> {
+  const checks = pull.checkRuns ?? [];
+  const required = new Map<string, boolean | null>();
+  for (let offset = 0; offset < checks.length; offset += requirementBatchSize) {
+    const references = checks
+      .slice(offset, offset + requirementBatchSize)
+      .map(({ id }) => ({ id, pullRequest: pull.number }));
+    const read = await send(
+      'readCheckRequirements',
+      (readRequirements, options) => readRequirements(references, options),
+      { signal }
+    );
+    for (const { id, isRequired } of answered(read)) required.set(id, isRequired);
   }
-  return pulls.map((pr) => ({
-    ...pr,
-    checkRuns: pr.checkRuns?.map((check) => ({
-      ...check,
-      requirement: requirements.has(`${pr.number}/${check.id}`)
-        ? requirements.get(`${pr.number}/${check.id}`)
-          ? ('required' as const)
-          : ('optional' as const)
-        : ('unknown' as const),
-    })),
-  }));
+  const requirement = (id: string) => {
+    const isRequired = required.get(id) ?? null;
+    if (isRequired === null) return 'unknown' as const;
+    return isRequired ? ('required' as const) : ('optional' as const);
+  };
+  return {
+    ...pull,
+    checkRuns: pull.checkRuns?.map((check) => ({ ...check, requirement: requirement(check.id) })),
+  };
 }

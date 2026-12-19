@@ -1,4 +1,10 @@
-import type { CallOptions, GitHub, GitHubFailure, GitHubResult } from '@wallpaperdb/github-sdk';
+import type {
+  CallOptions,
+  GitHub,
+  GitHubFailure,
+  GitHubResult,
+  ResponseFacts,
+} from '@wallpaperdb/github-sdk';
 import type { Dispatch, Refused } from './request-dispatch.js';
 import type { RequestDiagnostic } from './request-diagnostics.js';
 import type { RateResponse } from './request-process.js';
@@ -11,30 +17,47 @@ export type SdkCall<Name extends SdkOperation, Value> = (
   options: CallOptions
 ) => Promise<GitHubResult<Value>>;
 
-const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true }> = {
+export interface SendOptions {
+  readonly signal?: AbortSignal;
+  readonly priority?: 'work' | 'background';
+  /** Reserves quota for one request of a list operation, whose call reads one page only. */
+  readonly singlePage?: boolean;
+}
+
+export type SdkSend = <Name extends SdkOperation, Value>(
+  name: Name,
+  call: SdkCall<Name, Value>,
+  options?: SendOptions
+) => Promise<GitHubResult<Value>>;
+
+/** `paged` marks an operation that sends a request for each page of a list. */
+const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true; paged?: true }> = {
   readRepository: { resource: 'graphql' },
   checkIssueAccess: { resource: 'graphql' },
   checkPullRequestAccess: { resource: 'graphql' },
   checkProjectAccess: { resource: 'graphql' },
   readIssue: { resource: 'graphql' },
   readIssues: { resource: 'graphql' },
-  listIssues: { resource: 'graphql' },
-  readIssueBlockedBy: { resource: 'core' },
+  listIssues: { resource: 'graphql', paged: true },
+  readIssueBlockedBy: { resource: 'core', paged: true },
   readPullRequest: { resource: 'graphql' },
   readPullRequests: { resource: 'graphql' },
-  listPullRequests: { resource: 'graphql' },
+  listPullRequests: { resource: 'graphql', paged: true },
   readIssuesAndPullRequests: { resource: 'graphql' },
+  selectIssuesAndPullRequests: { resource: 'graphql' },
   compareCommits: { resource: 'core' },
+  readCommitRelation: { resource: 'core' },
   readBranchRef: { resource: 'graphql' },
   readCheckRequirements: { resource: 'graphql' },
-  listWorkflowRuns: { resource: 'core' },
-  readWorkflowRunJobs: { resource: 'core' },
+  listWorkflowRuns: { resource: 'core', paged: true },
+  readWorkflowRunJobs: { resource: 'core', paged: true },
   changePullRequestBase: { resource: 'core', write: true },
-  readPullRequestStacks: { resource: 'core' },
+  readPullRequestStacks: { resource: 'core', paged: true },
   createStack: { resource: 'core', write: true },
   addPullRequestsToStack: { resource: 'core', write: true },
   readProject: { resource: 'graphql' },
-  listProjectItems: { resource: 'graphql' },
+  listProjectItems: { resource: 'graphql', paged: true },
+  readProjectIndex: { resource: 'graphql', paged: true },
 };
 
 const requestTimeoutMs = 30_000;
@@ -71,11 +94,12 @@ export type GitHubAccess = GitHub | keyof typeof withoutClient;
 export function withLogin<Value>(
   github: GitHubAccess,
   call: (github: GitHub, options: CallOptions) => Promise<GitHubResult<Value>>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onAnswer?: CallOptions['onAnswer']
 ): Promise<GitHubResult<Value>> {
   return typeof github === 'string'
     ? Promise.resolve(withoutClient[github])
-    : call(github, { signal, timeoutMs: requestTimeoutMs });
+    : call(github, { signal, timeoutMs: requestTimeoutMs, onAnswer });
 }
 
 const rateLimits: ReadonlySet<GitHubFailure['kind']> = new Set([
@@ -83,23 +107,27 @@ const rateLimits: ReadonlySet<GitHubFailure['kind']> = new Set([
   'primary-quota-exhausted',
 ]);
 
-const costUnknown: ReadonlySet<GitHubFailure['kind']> = new Set([
+const unanswered: ReadonlySet<GitHubFailure['kind']> = new Set([
   'unavailable',
   'timeout',
   'cancelled',
-  'malformed-response',
 ]);
 
-function answer(result: GitHubResult<unknown>): RateResponse {
-  const { resource, limit, remaining, resetAt, retryAfterSeconds } = result.quota;
+function rateResponse({ quota }: ResponseFacts, status = 200): RateResponse {
+  const { resource, limit, remaining, resetAt, retryAfterSeconds } = quota;
   return {
-    status: result.ok || !('status' in result.failure) ? 200 : result.failure.status,
+    status,
     resource: resource ?? undefined,
     limit: limit ?? undefined,
     remaining: remaining ?? undefined,
     reset: resetAt === null ? undefined : Date.parse(resetAt),
     retryAfter: retryAfterSeconds === null ? undefined : String(retryAfterSeconds),
   };
+}
+
+function answer(result: GitHubResult<unknown>): RateResponse {
+  const refused = !result.ok && 'status' in result.failure;
+  return rateResponse(result, refused ? result.failure.status : 200);
 }
 
 export function budgetResponses(result: GitHubResult<unknown>, probe: boolean): RateResponse[] {
@@ -113,21 +141,48 @@ export function budgetResponses(result: GitHubResult<unknown>, probe: boolean): 
   return limitUnseenByBudget ? [answered, { status: 429 }] : [answered];
 }
 
+/** The quota GitHub reported with the pages before the one the result ends with. */
+function earlierResponses(
+  result: GitHubResult<unknown>,
+  answers: readonly ResponseFacts[]
+): RateResponse[] {
+  const endsUnanswered = !result.ok && unanswered.has(result.failure.kind);
+  return (endsUnanswered ? answers : answers.slice(0, -1)).map((facts) => rateResponse(facts));
+}
+
+const answerCost = ({ quota }: ResponseFacts) =>
+  quota.graphqlCost ?? (quota.resource === 'graphql' ? 2 : 1);
+
+/** An undecodable GraphQL answer without its cost may have cost anything. */
+function costUnknown(result: GitHubResult<unknown>): boolean {
+  if (result.ok) return false;
+  const { resource, graphqlCost } = result.quota;
+  return (
+    unanswered.has(result.failure.kind) ||
+    (result.failure.kind === 'malformed-response' && resource !== 'core' && graphqlCost === null)
+  );
+}
+
 function charges(
   result: GitHubResult<unknown>,
+  answers: readonly ResponseFacts[],
   resource: string,
   estimate: number,
   probe: boolean
 ): Map<string, number> {
-  const observed = result.quota.resource;
-  if (probe) return new Map(observed === null ? [] : [[observed, 0]]);
   const costs = new Map<string, number>();
-  if (observed !== null)
-    costs.set(observed, result.quota.graphqlCost ?? (observed === 'graphql' ? 2 : 1));
-  if (!result.ok && costUnknown.has(result.failure.kind))
+  for (const answered of answers.length > 0 ? answers : [result]) {
+    const observed = answered.quota.resource;
+    if (observed === null) continue;
+    costs.set(observed, probe ? 0 : (costs.get(observed) ?? 0) + answerCost(answered));
+  }
+  if (!probe && costUnknown(result))
     costs.set(resource, Math.max(estimate, costs.get(resource) ?? 0));
   return costs;
 }
+
+/** What to reserve for a read of unknown length. Its unused part is refunded when it ends. */
+const pagedEstimate = 1000;
 
 const diagnostics: Partial<Record<GitHubFailure['kind'], RequestDiagnostic>> = {
   unavailable: 'connection',
@@ -154,10 +209,11 @@ export function refusalError(refused: Refused): Error {
 export function sdkRequest<Name extends SdkOperation, Value>(
   github: GitHubAccess,
   name: Name,
-  call: SdkCall<Name, Value>
+  call: SdkCall<Name, Value>,
+  singlePage = false
 ): Dispatch<GitHubResult<Value>> {
-  const { resource, write } = pacing[name];
-  const estimate = resource === 'graphql' ? 10 : 1;
+  const { resource, write, paged } = pacing[name];
+  const estimate = paged && !singlePage ? pagedEstimate : resource === 'graphql' ? 10 : 1;
   return {
     mutation: write === true,
     withoutQuota: (refused) => refused,
@@ -165,14 +221,16 @@ export function sdkRequest<Name extends SdkOperation, Value>(
       resources: [resource],
       estimate,
       prepare: () => async (signal, probe) => {
+        const answers: ResponseFacts[] = [];
         const result = await withLogin(
           github,
           (login, options) => call(login[name], options),
-          signal
+          signal,
+          (facts) => answers.push(facts)
         );
         return {
-          responses: budgetResponses(result, probe),
-          charged: charges(result, resource, estimate, probe),
+          responses: [...earlierResponses(result, answers), ...budgetResponses(result, probe)],
+          charged: charges(result, answers, resource, estimate, probe),
           success: result.ok,
           deliver: () => result,
         };

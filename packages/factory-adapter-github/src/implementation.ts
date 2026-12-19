@@ -23,6 +23,7 @@ import {
 import { dependencyHandback, readNativeBlockers } from './handback.js';
 import { readProjectStatus } from './project-status.js';
 import { publication } from './publication.js';
+import type { SdkSend } from './sdk-requests.js';
 import { stackRegistration } from './stack-registration.js';
 
 const issueSchema = z.object({
@@ -40,6 +41,8 @@ export function githubIssues(
   config: {
     project: string;
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
+    /** Sends the reads that no longer go through `gh`: the jobs behind a pull request's checks. */
+    send?: SdkSend;
     registerStack?: Issues['registerStack'];
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
@@ -66,6 +69,10 @@ export function githubIssues(
       command('gh', args, config.project, signal).then((text) =>
         ['edit', 'comment'].includes(args[1]) ? null : text.trim() ? JSON.parse(text) : null
       ));
+  const send: SdkSend =
+    config.send ??
+    (() =>
+      Promise.reject(new GitHubAdapterError({ message: 'GitHub SDK access is not configured' })));
   const managedRebases = (config.managedRebases ?? Effect.succeed([])).pipe(
     Effect.map((rebases) => rebases.filter(comparisonChanged))
   );
@@ -453,7 +460,7 @@ export function githubIssues(
       Effect.gen(function* () {
         const rebases = yield* managedRebases;
         return yield* publication(
-          gh,
+          { read: gh, send },
           targetBase(intent.prBase, config.prBase),
           config.ignoredCiChecks,
           rebases,

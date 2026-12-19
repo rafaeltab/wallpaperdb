@@ -67,7 +67,10 @@ it(
     });
     const inventoryRequests = async () =>
       (await host.calls()).filter((call) => call.args[1] === 't3_thread_list');
-    const githubCalls = async () => (await host.calls()).filter((call) => call.binary === 'gh');
+    const githubCalls = async () => [
+      ...(await host.calls()).filter((call) => call.binary === 'gh'),
+      ...host.github.requests(),
+    ];
     const startupCalls = await githubCalls();
     const threadStore = sqliteThreads(`${host.directory}/state`);
     try {

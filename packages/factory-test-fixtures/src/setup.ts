@@ -4,12 +4,13 @@ import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileMcpAuthorization } from '@wallpaperdb/factory-platform';
-import type { ProtocolDriver } from '@wallpaperdb/github-tester';
+import { type GitHubTester, httpDriver, type ProtocolDriver } from '@wallpaperdb/github-tester';
+import { describedGitHub } from './described-github.js';
 import { runProtocol } from './protocol.js';
 import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
 import { persistentT3Reads } from './persistent-protocol.js';
-import { simulatedGitHub } from './simulated-github.js';
+import { simulatedGitHub, withProjectReadCost } from './simulated-github.js';
 
 interface TraceFiles {
   readFile(path: string, encoding: 'utf8'): Promise<string>;
@@ -34,7 +35,7 @@ export async function protocol(
     traceFiles?: TraceFiles;
     /** Issues the controlled WallpaperDB Project sync reports as ready, so they can be started. */
     manualIssues?: readonly number[];
-    github?: { driver?: ProtocolDriver; now?: number };
+    github?: { driver?: ProtocolDriver; now?: number; projectReadCost?: number };
   } = {}
 ) {
   const traceFiles = options.traceFiles ?? { readFile };
@@ -62,7 +63,39 @@ export async function protocol(
   const authorizationFile = join(directory, 'mcp-authorization');
   await writeFile(authorizationFile, 'Bearer controlled-fixture', { mode: 0o600 });
   await writeFile(join(directory, 'github-requests.jsonl'), '');
-  const github = await simulatedGitHub(options.github);
+  const askScript = async (
+    args: string[],
+    signal: AbortSignal | undefined,
+    environment: NodeJS.ProcessEnv
+  ): Promise<unknown> => {
+    signal?.throwIfAborted();
+    const output: string[] = [];
+    const errors: string[] = [];
+    const code = await runProtocol(
+      { FACTORY_FIXTURE: configFile, ...environment },
+      [process.execPath, 'gh', ...args],
+      { log: (text: string) => output.push(text), error: (text: string) => errors.push(text) },
+      signal
+    );
+    signal?.throwIfAborted();
+    if (code !== 0)
+      throw new Error(`Controlled GitHub protocol exited ${code}: ${errors.join('\n')}`);
+    return JSON.parse(output.join('\n'));
+  };
+  const { projectReadCost, now } = options.github ?? {};
+  const driver =
+    options.github?.driver ??
+    httpDriver({ beforeAnswer: (request, gone) => describe(request, gone) });
+  const github: GitHubTester = await simulatedGitHub({
+    now,
+    driver: projectReadCost ? withProjectReadCost(driver, projectReadCost) : driver,
+  });
+  const describe = describedGitHub(
+    github,
+    // The test's record of calls holds only what the code under test asked.
+    (args, signal) => askScript(args, signal, { FACTORY_WS_FIXTURE: '1' }),
+    base
+  );
   const config = {
     directory,
     repository,
@@ -118,27 +151,15 @@ export async function protocol(
     config,
     nodeCommand,
     binary: persistent?.binary ?? join(directory, 't3'),
-    readGitHub: async (args: string[], signal?: AbortSignal) => {
-      signal?.throwIfAborted();
-      const output: string[] = [];
-      const errors: string[] = [];
-      const code = await runProtocol(
-        { FACTORY_FIXTURE: configFile },
-        [process.execPath, 'gh', ...args],
-        { log: (text: string) => output.push(text), error: (text: string) => errors.push(text) },
-        signal
-      );
-      signal?.throwIfAborted();
-      if (code !== 0)
-        throw new Error(`Controlled GitHub protocol exited ${code}: ${errors.join('\n')}`);
-      return JSON.parse(output.join('\n'));
-    },
+    readGitHub: (args: string[], signal?: AbortSignal) => askScript(args, signal, {}),
     authorizationFile,
     mcp: {
       mcpEndpoint: 'http://controlled.invalid/mcp',
       mcpAuthorization: fileMcpAuthorization(authorizationFile),
     },
     github,
+    projectReads: () =>
+      github.requests().filter(({ operation }) => operation === 'readProjectIndex'),
     githubEnvironment: github.http ? { FACTORY_GITHUB_API_URL: github.http.baseUrl } : {},
     mcpEnvironment: {
       FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',

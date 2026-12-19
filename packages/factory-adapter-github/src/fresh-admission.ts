@@ -4,8 +4,8 @@ import type {
   FreshAdmissionFacts,
   FreshAdmissionScope,
 } from '@wallpaperdb/factory-capabilities/admission';
-import { headCheckFacts, headCommitFields, headCheckRollup } from './check-rollup.js';
-import { contentBatchSize, fetchContentBatch, type ContentRequest } from './project-sync.js';
+import { headCheckFacts, headCommitFields, headCheckRollup, latestRollup } from './check-rollup.js';
+import { contentBatchSize } from './content-reads.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 const complete = z.object({ hasNextPage: z.literal(false) });
@@ -46,6 +46,53 @@ const candidateFields =
   'number url state body author { login } labels(first:100) { nodes { name } pageInfo { hasNextPage } } projectItems(first:100) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } pageInfo { hasNextPage } } blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } }';
 const issueUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/issues/${number}`;
 const pullUrl = (number: number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`;
+
+interface ContentRequest {
+  readonly kind: 'Issue' | 'PullRequest';
+  readonly number: number;
+  readonly fields: string;
+}
+
+/**
+ * Read up to one batch of issues and pull requests in a single uncached request.
+ * Results are keyed by `Issue/<number>` or `PullRequest/<number>`; absent content fails.
+ */
+async function fetchContentBatch(
+  read: Read,
+  requests: readonly ContentRequest[],
+  signal?: AbortSignal
+): Promise<Map<string, unknown>> {
+  if (requests.length > contentBatchSize)
+    throw new GitHubAdapterError({ message: 'Content batch exceeds supported bound' });
+  const result = new Map<string, unknown>();
+  if (!requests.length) return result;
+  const alias = ({ kind, number }: ContentRequest) => `${kind === 'Issue' ? 'i' : 'p'}${number}`;
+  const selection = requests
+    .map(
+      (request) =>
+        `${alias(request)}:${request.kind === 'Issue' ? 'issue' : 'pullRequest'}(number:${request.number}) { ${request.fields} }`
+    )
+    .join(' ');
+  const raw = z
+    .object({ data: z.object({ repository: z.record(z.unknown()) }) })
+    .parse(
+      await read(
+        [
+          'api',
+          'graphql',
+          '-f',
+          `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { ${selection} } }`,
+        ],
+        signal
+      )
+    );
+  for (const request of requests) {
+    const value = raw.data.repository[alias(request)];
+    if (!value) throw new GitHubAdapterError({ message: 'Missing project content' });
+    result.set(`${request.kind}/${request.number}`, value);
+  }
+  return result;
+}
 
 /**
  * Read the candidate, its direct blockers and their proof pull requests with their
@@ -115,7 +162,7 @@ export async function readFreshAdmission(
           number,
           state: observed.state,
           head: observed.headRefOid,
-          checkRuns: headCheckFacts(observed.headRefOid, observed.commits).checkRuns,
+          checkRuns: headCheckFacts(observed.headRefOid, latestRollup(observed.commits)).checkRuns,
         };
       }),
   };

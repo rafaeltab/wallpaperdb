@@ -72,16 +72,28 @@ function checkState(value: string | null | undefined): CheckRunState {
   return checkStates.get(value ?? '') ?? 'unknown';
 }
 
+interface CheckRollup {
+  readonly commit: { readonly oid: string } | null;
+  readonly state: string;
+  readonly contexts?: readonly z.infer<typeof check>[];
+}
+
+export function latestRollup(commits: z.infer<typeof headCheckRollup>): CheckRollup | null {
+  const commit = commits.nodes[0]?.commit;
+  if (!commit?.statusCheckRollup) return null;
+  const { state, contexts } = commit.statusCheckRollup;
+  return { commit, state, contexts: contexts?.nodes };
+}
+
 /** Check results of the pull request's current head; none when the rollup is for another commit. */
 export function headCheckFacts(
   head: string,
-  commits: z.infer<typeof headCheckRollup>
+  observed: CheckRollup | null
 ): Pick<PullObservation, 'ci' | 'checkRuns'> {
-  const commit = commits.nodes[0]?.commit;
-  const rollup = commit?.oid === head ? commit.statusCheckRollup : undefined;
+  const rollup = observed?.commit?.oid === head ? observed : undefined;
   return {
     ci: rollupStates.get(rollup?.state ?? '') ?? 'UNKNOWN',
-    checkRuns: rollup?.contexts?.nodes.map((check) => ({
+    checkRuns: rollup?.contexts?.map((check) => ({
       id: check.id,
       name: check.name ?? check.context ?? 'Unknown check',
       state: checkState(check.conclusion ?? check.state ?? check.status),

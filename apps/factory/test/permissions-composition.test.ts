@@ -82,45 +82,13 @@ it(
         { kind: 'http-status', status: 403 },
         { operation: 'checkPullRequestAccess' }
       );
+      // The token cannot read the pull requests of the Project.
+      host.github.addProjectItem(
+        host.github.createPullRequest({ number: 50, headRefName: 'feature' })
+      );
       await host.save({
         planning: {
           candidates: [580],
-          projectPages: [
-            {
-              data: {
-                user: {
-                  projectV2: {
-                    id: 'P7',
-                    items: {
-                      nodes: [
-                        {
-                          id: 'redacted-pr',
-                          type: 'REDACTED',
-                          updatedAt,
-                          isArchived: false,
-                          content: null,
-                        },
-                        {
-                          id: 'readable-issue',
-                          type: 'ISSUE',
-                          updatedAt,
-                          isArchived: false,
-                          content: {
-                            __typename: 'Issue',
-                            number: 580,
-                            url: 'https://github.com/rafaeltab/wallpaperdb/issues/580',
-                            state: 'OPEN',
-                            updatedAt,
-                          },
-                        },
-                      ],
-                      pageInfo: { hasNextPage: false, endCursor: null },
-                    },
-                  },
-                },
-              },
-            },
-          ],
           issues: [
             {
               number: 580,

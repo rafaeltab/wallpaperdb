@@ -116,6 +116,7 @@ const listPaths: Partial<Record<OperationName, string>> = {
   listIssues: 'repository.issues',
   listPullRequests: 'repository.pullRequests',
   listProjectItems: 'repositoryOwner.projectV2.items',
+  readProjectIndex: 'repositoryOwner.projectV2.items',
 };
 
 /**
@@ -148,6 +149,10 @@ export function sdkDriver(): ProtocolDriver {
       }
 
       const answer: Answer = async (operation, options, read, cost) => {
+        const report = <Value>(result: GitHubResult<Value>) => {
+          options.onAnswer?.({ quota: result.quota, scopes: result.scopes });
+          return result;
+        };
         const deadline =
           options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
         if (options.signal?.aborted) return failed({ kind: 'cancelled' });
@@ -159,14 +164,18 @@ export function sdkDriver(): ProtocolDriver {
             return failed(await abandoned(options.signal, deadline));
           case 'refused': {
             const { facts, retryAfterSeconds } = outcome.refusal;
-            return failed(
-              refused(outcome.refusal),
-              facts ? responseFacts(facts, retryAfterSeconds) : noResponseFacts
+            return report(
+              failed(
+                refused(outcome.refusal),
+                facts ? responseFacts(facts, retryAfterSeconds) : noResponseFacts
+              )
             );
           }
           case 'answered': {
             const reading = outcome.claimsMoreResults ? claimingMore(operation, read()) : read();
-            return answered(reading, outcome.graphqlErrors, responseFacts(outcome.admission));
+            return report(
+              answered(reading, outcome.graphqlErrors, responseFacts(outcome.admission))
+            );
           }
         }
       };

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
+import { headTip } from './fixtures/new-pull-request.js';
 import { graphqlFacts, openPullRequest } from './helpers/pull-requests.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -161,6 +162,12 @@ it.each<[string, (tester: GitHubTester, number: number) => void, string]>([
     'link a pull request to an issue the repository does not have',
     (tester, number) => tester.updatePullRequest(number, { closingIssues: [7] }),
     'The simulated repository has no issue #7.',
+  ],
+  [
+    'merge with a commit the repository has',
+    (tester) =>
+      tester.mergePullRequest(openPullRequest(tester, 'another-branch'), { commit: headTip }),
+    `The simulated repository already has commit ${headTip}.`,
   ],
 ])('refuses to %s', drivenAdapterIntegrationTests, async (_statement, statement, message) => {
   const rejection = await runThroughEveryDriver(async (tester) => {

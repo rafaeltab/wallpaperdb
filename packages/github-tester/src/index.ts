@@ -11,6 +11,7 @@ export type {
   NewCommit,
   NewCommitStatus,
   NewIssue,
+  NewMerge,
   NewPullRequest,
   NewReview,
   NewWorkflowJob,
@@ -29,7 +30,7 @@ export type {
   SimulatedFailure,
   UserSettings,
 } from './contract.js';
-export { httpDriver } from './http-driver.js';
+export { type HttpDriverOptions, httpDriver } from './http-driver.js';
 export { type DriverParityOptions, DriverParityError, runThroughEveryDriver } from './parity.js';
 export { sdkDriver } from './sdk-driver.js';
 export { startGitHubTester } from './tester.js';

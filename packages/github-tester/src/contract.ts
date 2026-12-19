@@ -35,13 +35,16 @@ export type OperationName =
   | 'readPullRequests'
   | 'listPullRequests'
   | 'readIssuesAndPullRequests'
+  | 'selectIssuesAndPullRequests'
   | 'compareCommits'
+  | 'readCommitRelation'
   | 'readBranchRef'
   | 'readCheckRequirements'
   | 'listWorkflowRuns'
   | 'readWorkflowRunJobs'
   | 'readProject'
   | 'listProjectItems'
+  | 'readProjectIndex'
   | 'changePullRequestBase'
   | 'readPullRequestStacks'
   | 'createStack'
@@ -295,6 +298,8 @@ export type IssueChanges = Partial<Omit<Issue, DerivedIssueField | RelatedIssueF
 };
 
 export interface NewIssue extends IssueChanges {
+  /** Defaults to the next number GitHub gives. */
+  readonly number?: number;
   /** Login of the author. Defaults to the repository owner. */
   readonly author?: string;
 }
@@ -359,6 +364,8 @@ export type PullRequestChanges = Partial<
 };
 
 export interface NewPullRequest extends PullRequestChanges {
+  /** Defaults to the next number GitHub gives. */
+  readonly number?: number;
   /**
    * Name of the branch the pull request is opened from. A branch the repository does not have yet
    * is created. The base defaults to the default branch.
@@ -375,6 +382,13 @@ export interface NewCommit {
   readonly author?: string;
   /** Paths of the files the commit adds, each with one line. Defaults to one file. */
   readonly files?: readonly string[];
+}
+
+export interface NewMerge {
+  /** Login of the user who merges it. Defaults to the repository owner. */
+  readonly by?: string;
+  /** Id of the merge commit, which no commit of the repository has. */
+  readonly commit?: string;
 }
 
 export interface NewReview {
@@ -478,8 +492,7 @@ export interface GitHubDsl {
   createPullRequest(pullRequest: NewPullRequest): number;
   updatePullRequest(number: number, changes: PullRequestChanges): void;
   closePullRequest(number: number): void;
-  /** `by` is the login of the user who merges it and defaults to the repository owner. */
-  mergePullRequest(number: number, merge?: { readonly by?: string }): void;
+  mergePullRequest(number: number, merge?: NewMerge): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
   createStack(pullRequests: readonly number[]): number;
@@ -503,6 +516,8 @@ export interface GitHubDsl {
   setCommitStatus(commit: string, context: string, status?: NewCommitStatus): string;
   requireCheck(branch: string, name: string): void;
   createWorkflowRun(run: NewWorkflowRun): number;
+  /** Moves the named step of a job on. Its times follow the statuses it passes through. */
+  updateWorkflowStep(run: number, job: string, step: NewWorkflowStep): void;
   updateProject(changes: ProjectChanges): void;
   addProjectItem(number: number): string;
   setProjectFieldValue(number: number, field: string, option: string | null): void;

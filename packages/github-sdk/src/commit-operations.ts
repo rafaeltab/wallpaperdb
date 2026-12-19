@@ -1,21 +1,33 @@
 import { readBranchRefData, readBranchRefDocument } from './branch-ref.js';
+import { commitRelation } from './commit-relation.js';
 import { comparisonSchema } from './comparison.js';
 import type { GitHub, GitHubConfig } from './contract.js';
 import { named } from './names.js';
 import type { Requests } from './requests.js';
 
-type CommitOperations = Pick<GitHub, 'compareCommits' | 'readBranchRef'>;
+type CommitOperations = Pick<GitHub, 'compareCommits' | 'readCommitRelation' | 'readBranchRef'>;
 
 const missingBranchMessage = (name: string) => `The repository has no branch ${name}.`;
 
 export function commitOperations(requests: Requests, config: GitHubConfig): CommitOperations {
   const repositoryPath = `repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}`;
+  const comparisonPath = (base: string, head: string) => {
+    const range = [named(base, 'A base'), named(head, 'A head')].map(encodeURIComponent);
+    return `${repositoryPath}/compare/${range.join('...')}`;
+  };
   return {
     async compareCommits(base, head, options = {}) {
-      const range = [named(base, 'A base'), named(head, 'A head')].map(encodeURIComponent);
       return requests.rest(
-        { method: 'GET', path: `${repositoryPath}/compare/${range.join('...')}` },
+        { method: 'GET', path: comparisonPath(base, head) },
         comparisonSchema,
+        options
+      );
+    },
+
+    async readCommitRelation(base, head, options = {}) {
+      return requests.rest(
+        { method: 'GET', path: `${comparisonPath(base, head)}?per_page=1` },
+        commitRelation,
         options
       );
     },

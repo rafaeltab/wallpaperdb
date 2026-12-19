@@ -160,19 +160,16 @@ it(
       await host.save(planning(591, host.base));
       const running = await startFactory(configuration(host, state));
       try {
-        const settledAt = await vi.waitFor(async () => {
-          const calls = (await host.calls()).map(({ args }) => args.join(' '));
-          const settled = calls.findIndex((call) => call.includes('"action":"settle"'));
-          expect(settled).toBeGreaterThanOrEqual(0);
-          return settled;
-        }, observation);
-        // The sync after the settled plan sees every decision that plan led to.
         await vi.waitFor(async () => {
           const calls = (await host.calls()).map(({ args }) => args.join(' '));
-          expect(
-            calls.slice(settledAt + 1).some((call) => call.startsWith('api graphql --paginate'))
-          ).toBe(true);
+          expect(calls.some((call) => call.includes('"action":"settle"'))).toBe(true);
         }, observation);
+        const settledReads = host.projectReads().length;
+        // The sync after the settled plan sees every decision that plan led to.
+        await vi.waitFor(
+          () => expect(host.projectReads().length).toBeGreaterThan(settledReads),
+          observation
+        );
         const request = JSON.parse(
           JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8'))
             .prompt.split('Request: ')[1]

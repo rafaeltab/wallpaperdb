@@ -218,6 +218,9 @@ export function createBranchState(
       return { before, forced: before !== null && !ancestors(after).has(before) };
     },
     merge(name, head, { oid, message, author }) {
+      if (commits.has(oid)) {
+        throw new RangeError(`The simulated repository already has commit ${oid}.`);
+      }
       const base = existingTip(name);
       const files = compare(stored(base), stored(head))?.files ?? [];
       commits.set(oid, {

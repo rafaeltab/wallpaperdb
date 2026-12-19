@@ -153,6 +153,40 @@ export function queryCost({
   return Math.max(1, Math.round(needed / 100));
 }
 
+interface SelectedItems {
+  readonly count: number;
+  readonly fields: readonly string[];
+}
+
+const selectedPaths = (paths: readonly string[], fields: readonly string[]) =>
+  paths.filter((path) => fields.includes(path.split('.')[0]));
+
+/** What GitHub charges a query that reads only these fields of each item. */
+export function selectionCost({
+  issues,
+  pullRequests,
+}: {
+  readonly issues: SelectedItems;
+  readonly pullRequests: SelectedItems;
+}): number {
+  const needed =
+    issues.count * selectedPaths(connections.issue, issues.fields).length +
+    pullRequests.count * selectedPaths(connections.pullRequest, pullRequests.fields).length;
+  return Math.max(1, Math.round(needed / 100));
+}
+
+/** What the SDK reports for one item when a list among these fields is served incompletely. */
+export function incompleteItem(
+  kind: keyof typeof connections,
+  item: unknown,
+  fields: readonly string[]
+): GitHubFailure | null {
+  const messages = selectedPaths(connections[kind], fields)
+    .filter((path) => listAt(item, path).length > connectionSize)
+    .map((path) => `${path}: GitHub holds more entries than it returned`);
+  return messages.length > 0 ? { kind: 'incomplete-read', message: messages.join('; ') } : null;
+}
+
 /** An issue or a pull request of an answer, with the path that leads to it there. */
 export type Answered =
   | { readonly issue: Issue | null; readonly path: string }

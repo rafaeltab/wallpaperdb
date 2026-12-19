@@ -69,6 +69,27 @@ export const capturedProject = {
   archived: capturedIssues.closedBlocker,
 } as const;
 
+const selectedIssueFields = [
+  'number',
+  'state',
+  'assignees',
+  'blockedBy',
+  'closedByPullRequestsReferences',
+  'labels',
+  'projectItems',
+  'timelineItems',
+] as const;
+
+const selectedPullRequestFields = [
+  'number',
+  'state',
+  'closingIssuesReferences',
+  'labels',
+  'reviewRequests',
+  'reviews',
+  'statusCheckRollup',
+] as const;
+
 /** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
 
@@ -144,7 +165,22 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
       issues: [capturedIssues.issue, capturedPullRequests.open],
       pullRequests: [capturedPullRequests.open, capturedIssues.issue],
     }),
+  selectIssuesAndPullRequests: (github) =>
+    github.selectIssuesAndPullRequests(
+      {
+        issues: {
+          numbers: [capturedIssues.issue, missingIssue],
+          fields: selectedIssueFields,
+        },
+        pullRequests: {
+          numbers: [capturedPullRequests.open, capturedPullRequests.checked],
+          fields: selectedPullRequestFields,
+        },
+      },
+      { projectFields: ['Status'] }
+    ),
   compareCommits: (github) => github.compareCommits('main', 'capture/open'),
+  readCommitRelation: (github) => github.readCommitRelation('main', 'capture/open'),
   readBranchRef: (github) => github.readBranchRef('main'),
   readCheckRequirements: readCapturedCheckRequirements,
   listWorkflowRuns: (github) => github.listWorkflowRuns({ pageSize: 1 }),
@@ -157,6 +193,8 @@ export const capturedCalls: Readonly<Record<CapturedOperation, CapturedCall>> = 
       archivedStates: ['ARCHIVED', 'NOT_ARCHIVED'],
       pageSize: 2,
     }),
+  readProjectIndex: (github) =>
+    github.readProjectIndex({ query: 'updated:>=2026-01-01', pageSize: 2 }),
   changePullRequestBase: (github) =>
     github.changePullRequestBase(capturedPullRequests.retargeted, capturedBases.after),
   createStack: (github) =>

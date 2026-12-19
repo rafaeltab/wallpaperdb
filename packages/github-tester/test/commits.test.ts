@@ -369,3 +369,36 @@ it(
     });
   }
 );
+
+it(
+  'reports how two commits relate also when the comparison is too large to list',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const base = tester.pushCommit('main');
+      tester.pushCommit('feature', {
+        files: Array.from({ length: 301 }, (_, index) => `file-${index}.txt`),
+      });
+      const head = tester.pushCommit('feature');
+      return {
+        base,
+        relation: await tester.github.readCommitRelation(base, head),
+        reversed: await tester.github.readCommitRelation(head, base),
+        missing: await tester.github.readCommitRelation(base, 'nowhere'),
+        requests: tester.requests().map(({ operation, cost }) => [operation, cost]),
+      };
+    });
+
+    const merge_base_commit = { sha: observed.base };
+    expect(observed.relation).toMatchObject({
+      ok: true,
+      value: { ahead_by: 2, behind_by: 0, merge_base_commit, status: 'ahead' },
+    });
+    expect(observed.reversed).toMatchObject({
+      ok: true,
+      value: { ahead_by: 0, behind_by: 2, merge_base_commit, status: 'behind' },
+    });
+    expect(observed.missing).toMatchObject({ ok: false, failure: { kind: 'not-found' } });
+    expect(observed.requests).toEqual(Array(3).fill(['readCommitRelation', 1]));
+  }
+);

@@ -39,13 +39,16 @@ const operations = {
   readPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   listPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
+  selectIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
   compareCommits: { api: 'rest', resource: 'core', cost: 1 },
+  readCommitRelation: { api: 'rest', resource: 'core', cost: 1 },
   readBranchRef: { api: 'graphql', resource: 'graphql', cost: 1 },
   readCheckRequirements: { api: 'graphql', resource: 'graphql', cost: 1 },
   listWorkflowRuns: { api: 'rest', resource: 'core', cost: 1 },
   readWorkflowRunJobs: { api: 'rest', resource: 'core', cost: 1 },
   readProject: { api: 'graphql', resource: 'graphql', cost: 1 },
   listProjectItems: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readProjectIndex: { api: 'graphql', resource: 'graphql', cost: 1 },
   changePullRequestBase: { api: 'rest', resource: 'core', cost: 1 },
   readPullRequestStacks: { api: 'rest', resource: 'core', cost: 1 },
   createStack: { api: 'rest', resource: 'core', cost: 1 },
@@ -81,10 +84,14 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   const commits = createCommitViews(owner, name, branches, shared);
   const checks = createCheckState(owner, name, now, { branches, shared });
   const workflows = createWorkflowState(owner, name, now, { branches, commits, checks });
-  let numbers = 0;
-  const takeNumber = () => {
-    numbers += 1;
-    return numbers;
+  const numbers = new Set<number>();
+  const takeNumber = (wanted?: number) => {
+    const number = wanted ?? Math.max(0, ...numbers) + 1;
+    if (!(Number.isSafeInteger(number) && number > 0) || numbers.has(number)) {
+      throw new RangeError(`GitHub cannot give an issue or pull request the number ${number}.`);
+    }
+    numbers.add(number);
+    return number;
   };
   const issues = createIssueState(owner, name, now, {
     shared,
@@ -232,7 +239,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       createPullRequest: pullRequests.create,
       updatePullRequest: pullRequests.update,
       closePullRequest: pullRequests.close,
-      mergePullRequest: (number, { by } = {}) => pullRequests.merge(number, by),
+      mergePullRequest: (number, merge = {}) => pullRequests.merge(number, merge),
       addReview: (number, review = {}) => pullRequests.addReview(number, review),
       requestReview: pullRequests.requestReview,
       createStack: stacks.create,
@@ -249,6 +256,7 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       setCommitStatus: (commit, context, status = {}) => checks.setStatus(commit, context, status),
       requireCheck: checks.require,
       createWorkflowRun: workflows.create,
+      updateWorkflowStep: workflows.updateStep,
       updateProject: project.update,
       addProjectItem: project.addItem,
       setProjectFieldValue: project.setFieldValue,

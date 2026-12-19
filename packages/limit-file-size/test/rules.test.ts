@@ -1,6 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { baseline, check, LimitFileSizeError } from "../src/index.ts";
-import { sized } from "./helpers/baseline.ts";
+import {
+	defaultBaselineFile,
+	packageVersion,
+	sized,
+} from "./helpers/baseline.ts";
 import { temporaryRepository } from "./helpers/repository.ts";
 import { packageInterfaceTests } from "./helpers/tags.ts";
 
@@ -91,23 +97,26 @@ describe("rules", packageInterfaceTests, () => {
 		repository.write("a.md", sized(20, 4));
 		repository.write("a.ts", sized(4, 4));
 
-		const result = baseline({
+		baseline({
 			root: repository.root,
+			files: ["*.md", "*.ts"],
 			maxCharacters: 10,
 			rules: [{ files: ["*.ts"], maxLines: 3 }],
 		});
 
-		expect(result.changes).toEqual([
-			{ path: "a.md", metric: "characters", from: null, to: 20 },
-			{ path: "a.ts", metric: "lines", from: null, to: 4 },
-		]);
 		expect(
-			check({
-				root: repository.root,
-				maxCharacters: 10,
-				rules: [{ files: ["*.ts"], maxLines: 3 }],
-			}).ok,
-		).toBe(true);
+			JSON.parse(
+				fs.readFileSync(
+					path.join(repository.root, defaultBaselineFile),
+					"utf8",
+				),
+			),
+		).toEqual({
+			version: packageVersion,
+			metrics: ["characters", "lines"],
+			count: 2,
+			baseline: { "a.md": [20, null], "a.ts": [null, 4] },
+		});
 	});
 
 	test.for<[string, Record<string, unknown>, RegExp]>([

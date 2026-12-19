@@ -108,21 +108,31 @@ describe("limit-file-size with a config file", commandTests, () => {
 	test("--no-config ignores the config file", (t) => {
 		const repository = configuredRepository(t);
 
-		const withoutLimit = run(repository.root, "--no-config");
-		const withLimit = run(
+		const result = run(
 			repository.root,
 			"--no-config",
-			"--max-lines=2",
+			"--max-lines=1",
 			"--reporter=json",
-			"d.ts",
+			"src/c.md",
 		);
 
-		expect(withoutLimit.status).toBe(2);
-		expect(withoutLimit.stderr).toMatch(/Set maxCharacters, maxLines or both/);
-		expect(report(withLimit)).toEqual({
+		expect(report(result)).toEqual({
 			checked: 1,
-			violations: [["d.ts", 2]],
+			violations: [["src/c.md", 1]],
 		});
+	});
+
+	test("exits 2 when neither the config nor the flags set a limit", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write(
+			"limit-file-size.config.json",
+			'{ "rules": [{ "files": ["**"] }] }',
+		);
+
+		const result = run(repository.root);
+
+		expect(result).toMatchObject({ status: 2, stdout: "" });
+		expect(result.stderr).toMatch(/Set maxCharacters, maxLines or both/);
 	});
 
 	test("--baseline-format compact writes the baseline on one line", (t) => {

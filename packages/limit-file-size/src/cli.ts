@@ -18,9 +18,13 @@ const valueOptions = {
 } as const;
 type ValueOption = (typeof valueOptions)[keyof typeof valueOptions];
 
+const selectionSwitches = {
+	"--include-ignored": "includeIgnored",
+	"--ignore-invalid-paths": "ignoreInvalidPaths",
+} as const;
 const commands = {
-	check: { "--write": "write" },
-	baseline: { "--force": "force" },
+	check: { "--write": "write", ...selectionSwitches },
+	baseline: { "--force": "force", ...selectionSwitches },
 } as const;
 type Command = keyof typeof commands;
 type Switch = {
@@ -119,6 +123,8 @@ function parse(argv: readonly string[], cwd: string) {
 			maxLines: parseLimit("--max-lines", values.maxLines),
 			baselineFile: values.baselineFile,
 			files: files.length === 0 ? undefined : files,
+			includeIgnored: switches.includeIgnored,
+			ignoreInvalidPaths: switches.ignoreInvalidPaths,
 		},
 		write: switches.write,
 		force: switches.force,

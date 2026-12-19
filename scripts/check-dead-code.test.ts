@@ -349,7 +349,7 @@ test(
 			"workspaces",
 		]);
 		expect(productionKnip.ignore).toEqual([
-			"test/fixtures/crap/**",
+			"packages/coverage-tools/test/fixtures/crap/**",
 			"packages/vitest-config/test/fixtures/**",
 		]);
 		expect(productionKnip.ignoreWorkspaces).toEqual([

@@ -94,7 +94,7 @@
       "!!**/coverage",
       "!!**/.next",
       "!!**/.output",
-      "!!test/fixtures/crap"
+      "!!packages/coverage-tools/test/fixtures/crap"
     ]
   },
   "linter": {

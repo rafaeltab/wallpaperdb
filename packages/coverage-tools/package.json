@@ -40,6 +40,7 @@
 		"@types/node": "^26.0.1",
 		"@biomejs/biome": "2.6.2",
 		"typescript": "^5.7.2",
-		"@wallpaperdb/vitest-config": "workspace:*"
+		"@wallpaperdb/vitest-config": "workspace:*",
+		"effect": "4.0.0-rc.115"
 	}
 }

@@ -22,7 +22,7 @@
 		"type": true
 	},
 	"ignore": [
-		"test/fixtures/crap/**",
+		"packages/coverage-tools/test/fixtures/crap/**",
 		"packages/vitest-config/test/fixtures/**"
 	],
 	"ignoreWorkspaces": [

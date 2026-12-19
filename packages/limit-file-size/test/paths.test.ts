@@ -7,14 +7,16 @@ import { packageInterfaceTests } from "./helpers/tags.ts";
 
 type Repository = ReturnType<typeof temporaryRepository>;
 
-/** Writes a file whose name is `bad`, the byte 0xFF, then `suffix`. */
-function writeInvalidName(repository: Repository, suffix: string) {
-	const name = Buffer.concat([
+function invalidName(repository: Repository, suffix: string) {
+	return Buffer.concat([
 		Buffer.from(`${repository.root}${path.sep}bad`),
 		Buffer.from([0xff]),
 		Buffer.from(suffix),
 	]);
-	fs.writeFileSync(name, "x\n");
+}
+
+function writeInvalidName(repository: Repository, suffix: string) {
+	fs.writeFileSync(invalidName(repository, suffix), "x\n");
 }
 
 describe("listed paths", packageInterfaceTests, () => {
@@ -60,6 +62,18 @@ describe("listed paths", packageInterfaceTests, () => {
 			ok: true,
 			checked: 1,
 			warnings: ["Skipped bad\\xff.ts, which is not a valid UTF-8 path"],
+		});
+	});
+
+	test("an untracked symlink whose name isn't valid UTF-8 is skipped", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("a.ts", "x\n");
+		fs.symlinkSync("a.ts", invalidName(repository, ".ts"));
+
+		expect(check({ root: repository.root, maxLines: 1 })).toMatchObject({
+			ok: true,
+			checked: 1,
+			warnings: [],
 		});
 	});
 

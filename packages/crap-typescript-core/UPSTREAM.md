@@ -15,6 +15,6 @@ Local changes include JavaScript source selection and parsing, maintained `.mts`
 
 Keep imports and unrelated upstream code stable when making changes. Modified upstream files carry a notice referring to this document. The package's [Biome configuration](biome.json) deliberately limits linting and formatting to workspace JSON files and the Vitest configuration. Imported source and test formatting remains unchanged to keep comparisons with upstream focused on behavioral changes.
 
-The [package scripts](package.json) and [root Makefile](../../Makefile) define verification. Include the [provider contracts](../coverage-tools/test/crap-provider.test.mts) when changing coverage attribution across Vitest versions.
+The [package scripts](package.json) and [root Makefile](../../Makefile) define verification. Include the [provider contracts](../coverage-tools/test/crap-provider.test.mts) when changing coverage attribution.
 
 Compare changes against the pinned revision before preparing an upstream contribution, retaining the license and any future upstream notices when refreshing this copy.

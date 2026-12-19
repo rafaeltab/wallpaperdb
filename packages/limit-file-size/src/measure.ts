@@ -20,6 +20,8 @@ export function measure(filename: string): Measurement | undefined {
 	if (descriptor === undefined) return undefined;
 	try {
 		return fs.fstatSync(descriptor).isFile() ? count(descriptor) : undefined;
+	} catch (error) {
+		throw readFailure(filename, error);
 	} finally {
 		fs.closeSync(descriptor);
 	}
@@ -36,7 +38,7 @@ function open(filename: string) {
 	} catch (error) {
 		const code = errorCode(error);
 		if (code === "ENOENT" || code === "ELOOP") return undefined;
-		throw new LimitFileSizeError(`Cannot read ${filename}: ${code}`);
+		throw readFailure(filename, error);
 	}
 }
 
@@ -62,6 +64,12 @@ function count(descriptor: number): Measurement {
 		last = buffer[read - 1];
 	}
 	return { characters, lines: last === newline ? lines : lines + 1 };
+}
+
+function readFailure(filename: string, error: unknown) {
+	return new LimitFileSizeError(
+		`Cannot read ${filename}: ${errorCode(error) ?? String(error)}`,
+	);
 }
 
 function errorCode(error: unknown) {

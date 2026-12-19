@@ -36,13 +36,20 @@ export function runCli(argv: readonly string[], cwd: string): CliResult {
 		const result = check(options);
 		return { exitCode: result.ok ? 0 : 1, stdout: report(result), stderr: "" };
 	} catch (error) {
-		if (!(error instanceof LimitFileSizeError)) throw error;
+		// Any failure exits 2, so it can't be mistaken for violations.
 		return {
 			exitCode: 2,
 			stdout: "",
-			stderr: `limit-file-size: ${error.message}\n`,
+			stderr: `limit-file-size: ${describeFailure(error)}\n`,
 		};
 	}
+}
+
+function describeFailure(error: unknown) {
+	if (error instanceof LimitFileSizeError) return error.message;
+	return error instanceof Error
+		? (error.stack ?? error.message)
+		: String(error);
 }
 
 function parse(argv: readonly string[], cwd: string) {

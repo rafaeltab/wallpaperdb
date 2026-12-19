@@ -73,8 +73,8 @@ describe("limit-file-size", commandTests, () => {
 				},
 			],
 			tightenable: [],
-			warnings: [],
 			written: false,
+			warnings: [],
 		});
 		expect(JSON.parse(result.stdout)).toEqual(
 			check({ root: repository.root, maxLines: 2, maxCharacters: 7 }),
@@ -159,8 +159,8 @@ describe("limit-file-size", commandTests, () => {
 				'  "checked": 3,',
 				'  "violations": [],',
 				'  "tightenable": [],',
-				'  "warnings": [],',
-				'  "written": false',
+				'  "written": false,',
+				'  "warnings": []',
 				"}",
 				"",
 			].join("\n"),

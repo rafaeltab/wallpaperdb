@@ -1,30 +1,13 @@
-import { z } from 'zod';
+import type { SelectedIssuesAndPullRequests } from '@wallpaperdb/github-sdk';
 import { command } from '@wallpaperdb/factory-platform';
 import { ancestor } from './ancestry.js';
+import { contentOf, readSelection, UnreadItem } from './content-reads.js';
 import { landingEvidence } from './landing.js';
+import type { SdkSend } from './sdk-requests.js';
 import { GitHubAdapterError } from './errors.js';
-const sha = z.string().regex(/^[a-f0-9]{40}$/);
-const snapshot = z.object({
-  data: z.object({
-    repository: z.object({
-      nameWithOwner: z.literal('rafaeltab/wallpaperdb'),
-      defaultBranchRef: z.object({
-        name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/),
-        target: z.object({ oid: sha }),
-      }),
-      issue: z.object({
-        number: z.number().int().positive(),
-        state: z.enum(['OPEN', 'CLOSED']),
-        closedByPullRequestsReferences: z.object({
-          nodes: z
-            .array(z.object({ number: z.number().int().positive(), url: z.string() }))
-            .max(100),
-          pageInfo: z.object({ hasNextPage: z.boolean() }),
-        }),
-      }),
-    }),
-  }),
-});
+
+const closureFields = ['closedByPullRequestsReferences', 'state', 'url'] as const;
+
 export interface LandedPrerequisite {
   readonly issue: number;
   readonly pr: number;
@@ -38,30 +21,25 @@ export interface LandedPrerequisite {
 export async function landedPrerequisite(
   project: string,
   number: number,
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  send: SdkSend,
   signal?: AbortSignal
 ): Promise<LandedPrerequisite | null> {
-  const repository = snapshot.parse(
-    await gh(
-      [
-        'api',
-        'graphql',
-        '-f',
-        `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { nameWithOwner defaultBranchRef { name target { ... on Commit { oid } } } issue(number:${number}) { number state closedByPullRequestsReferences(first:100) { nodes { number url } pageInfo { hasNextPage } } } } }`,
-      ],
-      signal
-    )
-  ).data.repository;
-  const issue = repository.issue;
-  if (issue.number !== number)
+  const { issues, defaultBranch } = await readSelection(
+    send,
+    { issues: { numbers: [number], fields: closureFields }, defaultBranch: true },
+    signal
+  );
+  const found = issues.get(number);
+  if (found instanceof UnreadItem && found.reason === 'incomplete-read') return null;
+  const issue = contentOf(issues, number);
+  if (issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`)
     throw new GitHubAdapterError({ message: 'Mismatched landed prerequisite' });
-  if (issue.state !== 'CLOSED' || issue.closedByPullRequestsReferences.pageInfo.hasNextPage)
-    return null;
-  const target = repository.defaultBranchRef;
+  if (issue.state !== 'CLOSED') return null;
+  const target = landingTarget(defaultBranch);
   const landing = await closingPullRequest(
-    issue.closedByPullRequestsReferences.nodes,
+    issue.closedByPullRequestsReferences.filter(({ state }) => state !== 'CLOSED'),
     target.name,
-    gh,
+    send,
     signal
   );
   if (!landing) return null;
@@ -69,11 +47,11 @@ export async function landedPrerequisite(
   // races with other admissions. No checkout, reset or operator pin is changed.
   await command(
     'git',
-    ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', target.target.oid],
+    ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', target.oid],
     project,
     signal
   );
-  if (!(await ancestor(project, landing.commit, target.target.oid, signal))) return null;
+  if (!(await ancestor(project, landing.commit, target.oid, signal))) return null;
   return {
     issue: number,
     pr: landing.pr,
@@ -81,20 +59,26 @@ export async function landedPrerequisite(
     originalHead: landing.originalHead,
     url: `https://github.com/rafaeltab/wallpaperdb/pull/${landing.pr}`,
     branch: target.name,
-    tip: target.target.oid,
+    tip: target.oid,
   };
 }
+
+function landingTarget(branch: SelectedIssuesAndPullRequests<never, never>['defaultBranch']) {
+  if (branch && /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(branch.name)) return branch;
+  throw new GitHubAdapterError({ message: 'The default branch cannot be verified' });
+}
+
 async function closingPullRequest(
   references: readonly { number: number; url: string }[],
   defaultBranch: string,
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  send: SdkSend,
   signal?: AbortSignal
 ) {
   const delivered: { pr: number; commit: string; originalHead?: string }[] = [];
   for (const reference of references) {
     const url = `https://github.com/rafaeltab/wallpaperdb/pull/${reference.number}`;
     if (reference.url !== url) throw new GitHubAdapterError({ message: 'Mismatched closing PR' });
-    const landing = await landingEvidence(gh, { url, defaultBranch }, signal);
+    const landing = await landingEvidence(send, { url, defaultBranch }, signal);
     if (landing) delivered.push({ pr: reference.number, ...landing });
   }
   return delivered.length === 1 ? delivered[0] : null;

@@ -67,6 +67,7 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadPullRequest', 'readPullRequest'],
   ['ReadPullRequests', 'readPullRequests'],
   ['ListPullRequests', 'listPullRequests'],
+  ['SelectPullRequests', 'selectPullRequests'],
   ['ReadIssuesAndPullRequests', 'readIssuesAndPullRequests'],
   ['SelectIssuesAndPullRequests', 'selectIssuesAndPullRequests'],
   ['ReadBranchRef', 'readBranchRef'],
@@ -121,6 +122,10 @@ function costOf(
   const first = Number(variables.first);
   if (operation === 'listIssues') return queryCost({ issues: first, lists: 1 });
   if (operation === 'listPullRequests') return queryCost({ pullRequests: first, lists: 1 });
+  if (operation === 'selectPullRequests') {
+    const fields = fragmentFields(document, 'PullRequestFields');
+    return selectionCost({ pullRequests: { count: first, fields }, lists: 1 });
+  }
   const items = { issues: named(/^issue\d+$/), pullRequests: named(/^pullRequest\d+$/) };
   if (operation !== 'selectIssuesAndPullRequests') return queryCost(items);
   return selectionCost({
@@ -132,14 +137,13 @@ function costOf(
   });
 }
 
-/** The names of the fields a fragment of the document selects. */
 function fragmentFields(document: DocumentNode, name: string): readonly string[] {
   const fragment = document.definitions.find(
     (definition) => definition.kind === Kind.FRAGMENT_DEFINITION && definition.name.value === name
   );
   if (fragment?.kind !== Kind.FRAGMENT_DEFINITION) return [];
   return fragment.selectionSet.selections.flatMap((selected) =>
-    selected.kind === Kind.FIELD ? [selected.name.value] : []
+    selected.kind === Kind.FIELD ? [(selected.alias ?? selected.name).value] : []
   );
 }
 
@@ -175,6 +179,7 @@ function connection<Node>(entries: readonly Node[], first: number, start = 0) {
     nodes,
     pageInfo: {
       hasNextPage: end < entries.length,
+      hasPreviousPage: start > 0,
       endCursor: nodes.length > 0 ? cursorOf(end) : null,
     },
     totalCount: entries.length,
@@ -183,11 +188,21 @@ function connection<Node>(entries: readonly Node[], first: number, start = 0) {
 
 type Page = { readonly first: number };
 
+type PageFromEitherEnd = Page | { readonly last: number };
+
+function endOrStart<Node>(entries: readonly Node[], page: PageFromEitherEnd) {
+  return 'last' in page
+    ? connection(entries, page.last, Math.max(0, entries.length - page.last))
+    : connection(entries, page.first);
+}
+
 function listPage<Listed extends ReturnType<typeof connection>>(
   page: Listed,
   { claimsMoreResults }: Answered
 ): Listed {
-  return claimsMoreResults ? { ...page, pageInfo: { hasNextPage: true, endCursor: null } } : page;
+  return claimsMoreResults
+    ? { ...page, pageInfo: { ...page.pageInfo, hasNextPage: true, endCursor: null } }
+    : page;
 }
 
 interface IssuePage extends Page {
@@ -224,6 +239,7 @@ interface PullRequestPage extends Page {
   readonly states?: readonly PullRequest['state'][] | null;
   readonly headRefName?: string | null;
   readonly baseRefName?: string | null;
+  readonly orderBy?: { readonly direction: 'ASC' | 'DESC' } | null;
 }
 
 function pullRequestNode(pullRequest: PullRequest) {
@@ -239,7 +255,7 @@ function pullRequestNode(pullRequest: PullRequest) {
       ...rollup,
       contexts: ({ first }: Page) => connection(rollup.contexts, first),
     },
-    timelineItems: ({ first }: Page) => connection(pullRequest.timelineItems, first),
+    timelineItems: (page: PageFromEitherEnd) => endOrStart(pullRequest.timelineItems, page),
   };
 }
 
@@ -296,14 +312,22 @@ export function createGraphqlApi(simulation: GitHubSimulation): GraphqlApi {
   }
 
   function pullRequests(
-    { first, after = null, states = null, headRefName = null, baseRefName = null }: PullRequestPage,
+    {
+      first,
+      after = null,
+      states = null,
+      headRefName = null,
+      baseRefName = null,
+      orderBy = null,
+    }: PullRequestPage,
     answered: Answered
   ) {
-    const listed = matchingPullRequests(simulation.pullRequests(), {
+    const matching = matchingPullRequests(simulation.pullRequests(), {
       states,
       head: headRefName,
       base: baseRefName,
     });
+    const listed = orderBy?.direction === 'DESC' ? [...matching].reverse() : matching;
     const page = listPage(connection(listed, first, startOf(after, 'pull request')), answered);
     return { ...page, nodes: page.nodes.map(pullRequestNode) };
   }

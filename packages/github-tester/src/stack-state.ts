@@ -1,8 +1,8 @@
-import type { SimulatedStack } from './contract.js';
+import type { NewStack, SimulatedStack } from './contract.js';
 import type { PullRequestState } from './pull-request-state.js';
 
 export interface StackState {
-  create(pullRequests: readonly number[]): number;
+  create(pullRequests: readonly number[], stack?: NewStack): number;
   add(stack: number, pullRequests: readonly number[]): void;
   dissolve(stack: number): void;
   read(stack: number): SimulatedStack | null;
@@ -11,8 +11,10 @@ export interface StackState {
 
 export interface StackSurroundings {
   readonly pullRequests: PullRequestState;
-  /** The next number GitHub gives an issue, a pull request or a stack, which share their numbers. */
-  takeNumber(): number;
+  /**
+   * Issues, pull requests and stacks share their numbers. Gives the next one unless one is wanted.
+   */
+  takeNumber(wanted?: number): number;
 }
 
 interface StoredStack {
@@ -48,9 +50,9 @@ export function createStackState(
   }
 
   return {
-    create(members) {
+    create(members, { number: wanted } = {}) {
       if (members.length === 0) throw new RangeError('A stack holds at least one pull request.');
-      const stack = { members: known(members), number: takeNumber(), createdAt: now() };
+      const stack = { members: known(members), number: takeNumber(wanted), createdAt: now() };
       stacks.set(stack.number, stack);
       return stack.number;
     },

@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
+import type { BranchLookup, SelectedPullRequest } from '@wallpaperdb/github-sdk';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { GitHubAdapterError } from './errors.js';
 import {
@@ -10,144 +11,89 @@ import {
   type TargetHistory,
 } from '@wallpaperdb/factory-capabilities/rebase';
 import { settledPromise } from './settled-promise.js';
-import { ciFailed, rebaseChecks, checkRollup } from './checks.js';
+import { ciFailed, headChecks, rebaseChecks } from './checks.js';
+import {
+  type Contents,
+  contentOf,
+  pullRequestContent,
+  readSelection,
+  selectedContents,
+} from './content-reads.js';
 import type { githubRequests } from './requests.js';
+import type { SdkSend } from './sdk-requests.js';
 
-const branch = z.string().refine(validBranchName);
-const head = z.string().regex(/^[a-f0-9]{40}$/);
-const comparison = z.object({
-  number: z.number().int().positive(),
-  url: z.string().url(),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  isCrossRepository: z.boolean(),
-  headRefName: branch,
-  headRefOid: head,
-  baseRefName: branch,
-  baseRefOid: head,
-  statusCheckRollup: checkRollup,
-  author: z.object({ login: z.string() }).nullable().optional(),
-});
-const writeTopic = comparison.omit({
-  url: true,
-  baseRefOid: true,
-  statusCheckRollup: true,
-  author: true,
-});
-const destinationPull = writeTopic.omit({ baseRefName: true });
-const writeComparison = z.object({
-  data: z.object({
-    repository: z.object({
-      topic: writeTopic.nullable(),
-      target: z.object({ target: z.object({ oid: head }).nullable() }).nullable(),
-      destination: destinationPull.nullable().optional(),
-    }),
-  }),
-});
-const writeQuery = `query FactoryRebaseWrite($topic: Int!, $destination: Int!, $qualified: String!, $withDestination: Boolean!) {
-  repository(owner: "rafaeltab", name: "wallpaperdb") {
-    topic: pullRequest(number: $topic) {
-      number state isCrossRepository headRefName headRefOid baseRefName
-    }
-    target: ref(qualifiedName: $qualified) { target { oid } }
-    destination: pullRequest(number: $destination) @include(if: $withDestination) {
-      number state isCrossRepository headRefName headRefOid
-    }
-  }
-}`;
+const branchName = z.string().refine(validBranchName);
+const comparedFields = [
+  'baseRefName',
+  'headRefName',
+  'headRefOid',
+  'isCrossRepository',
+  'state',
+] as const;
+const rebaseFields = [
+  ...comparedFields,
+  'author',
+  'baseRefOid',
+  'statusCheckRollup',
+  'url',
+] as const;
+const historyFields = [
+  'baseRefName',
+  'baseRefOid',
+  'headRefOid',
+  'latestBaseRefEvents',
+  'state',
+] as const;
+type ComparedPull = Pick<SelectedPullRequest, (typeof comparedFields)[number]>;
 
-const changeEvents = z.discriminatedUnion('__typename', [
-  z.object({ __typename: z.literal('BaseRefChangedEvent') }),
-  z.object({ __typename: z.literal('BaseRefDeletedEvent'), baseRefName: z.string().nullable() }),
-  z.object({
-    __typename: z.literal('BaseRefForcePushedEvent'),
-    ref: z.object({ prefix: z.string(), name: z.string() }).nullable(),
-    beforeCommit: z.object({ oid: head }).nullable(),
-  }),
-]);
-const historyPull = z.object({
-  number: z.number().int().positive(),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  headRefOid: head,
-  baseRefName: branch,
-  baseRefOid: head,
-  timelineItems: z.object({
-    pageInfo: z.object({ hasPreviousPage: z.boolean() }),
-    nodes: z.array(changeEvents.nullable()).max(100),
-  }),
-});
-const targetHistory = z.object({
-  data: z.object({
-    repository: z.object({ pullRequest: historyPull.nullable() }),
-  }),
-});
-const targetHistoryQuery = `query FactoryOldRebaseTarget($number: Int!) {
-  repository(owner: "rafaeltab", name: "wallpaperdb") {
-    pullRequest(number: $number) {
-      number state headRefOid baseRefName baseRefOid
-      timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]) {
-        pageInfo { hasPreviousPage }
-        nodes {
-          __typename
-          ... on BaseRefDeletedEvent { baseRefName }
-          ... on BaseRefForcePushedEvent { ref { prefix name } beforeCommit { oid } }
-        }
-      }
-    }
-  }
-}`;
+function comparisonSelection(pr: number, target: string, destinationPr?: number) {
+  const numbers = destinationPr === undefined ? [pr] : [pr, destinationPr];
+  return { pullRequests: { numbers, fields: comparedFields }, branches: [target] };
+}
 
-function comparisonRequest(pr: number, target: string, destinationPr?: number) {
-  return [
-    'api',
-    'graphql',
-    '-f',
-    `query=${writeQuery}`,
-    '-F',
-    `topic=${pr}`,
-    '-F',
-    `destination=${destinationPr ?? pr}`,
-    '-f',
-    `qualified=refs/heads/${target}`,
-    '-F',
-    `withDestination=${destinationPr !== undefined}`,
-  ];
+interface ComparisonContents {
+  readonly branches: readonly BranchLookup[];
+  readonly pullRequests: Contents<ComparedPull>;
 }
 
 function observedDestinationHead(
   refHead: string | undefined,
-  destination: z.infer<typeof destinationPull> | null | undefined,
+  destination: ComparedPull,
+  target: string
+) {
+  return destination.state === 'OPEN' &&
+    !destination.isCrossRepository &&
+    branchName.parse(destination.headRefName) === target &&
+    destination.headRefOid === refHead
+    ? refHead
+    : undefined;
+}
+
+function observedComparison(
+  { branches, pullRequests }: ComparisonContents,
+  pr: number,
   target: string,
   destinationPr?: number
 ) {
-  if (destinationPr === undefined) return refHead;
-  if (
-    destination?.number === destinationPr &&
-    destination.state === 'OPEN' &&
-    !destination.isCrossRepository &&
-    destination.headRefName === target &&
-    destination.headRefOid === refHead
-  )
-    return refHead;
-  return undefined;
-}
-
-function observedComparison(value: unknown, pr: number, target: string, destinationPr?: number) {
-  const { topic, target: ref, destination } = writeComparison.parse(value).data.repository;
-  if (!topic || topic.number !== pr) return undefined;
+  const topic = contentOf(pullRequests, pr);
+  const refHead = branches[0]?.oid ?? undefined;
   return {
     topic: {
       open: topic.state === 'OPEN',
       sameRepository: !topic.isCrossRepository,
-      branch: topic.headRefName,
+      branch: branchName.parse(topic.headRefName),
       head: topic.headRefOid,
-      target: topic.baseRefName,
+      target: branchName.parse(topic.baseRefName),
     },
-    destinationHead: observedDestinationHead(ref?.target?.oid, destination, target, destinationPr),
+    destinationHead:
+      destinationPr === undefined
+        ? refHead
+        : observedDestinationHead(refHead, contentOf(pullRequests, destinationPr), target),
   };
 }
 
-type HistoryPull = z.infer<typeof historyPull>;
-type TargetChangeEvent = z.infer<typeof changeEvents>;
+type HistoryPull = Pick<SelectedPullRequest, (typeof historyFields)[number]>;
+type TargetChangeEvent = NonNullable<HistoryPull['latestBaseRefEvents']['events'][number]>;
 type TargetHistoryEvidence =
   | { kind: 'boundary' }
   | { kind: 'incomplete' }
@@ -156,7 +102,6 @@ type TargetHistoryEvidence =
 
 function matchesTargetComparison(history: HistoryPull, topic: PullComparison) {
   return (
-    history.number === topic.pr &&
     history.state === 'OPEN' &&
     history.headRefOid === topic.head &&
     history.baseRefName === topic.target &&
@@ -197,12 +142,12 @@ function targetHistoryEvidence(
 }
 
 function observeTargetTimeline(
-  timeline: HistoryPull['timelineItems'],
+  timeline: HistoryPull['latestBaseRefEvents'],
   target: string
 ): TargetHistory {
   const previousHeads: string[] = [];
   // Earlier events belong to the previous target assignment.
-  for (const event of [...timeline.nodes].reverse()) {
+  for (const event of [...timeline.events].reverse()) {
     const evidence = targetHistoryEvidence(event, target);
     switch (evidence.kind) {
       case 'boundary':
@@ -216,45 +161,28 @@ function observeTargetTimeline(
         break;
     }
   }
-  return timeline.pageInfo.hasPreviousPage
-    ? { kind: 'incomplete' }
-    : { kind: 'observed', previousHeads };
+  return timeline.hasEarlier ? { kind: 'incomplete' } : { kind: 'observed', previousHeads };
 }
 
-function observeRebasePull(
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
-  pr: number
-): ReturnType<RebaseHosting['observe']> {
+function observeRebasePull(send: SdkSend, pr: number): ReturnType<RebaseHosting['observe']> {
   return settledPromise({
     try: async (signal) => {
-      const pull = comparison.parse(
-        await gh(
-          [
-            'pr',
-            'view',
-            String(pr),
-            '--repo',
-            'rafaeltab/wallpaperdb',
-            '--json',
-            Object.keys(comparison.shape).join(','),
-          ],
-          signal
-        )
-      );
-      if (pull.number !== pr || pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+      const pull = await pullRequestContent(send, pr, rebaseFields, signal);
+      if (pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
         throw new GitHubAdapterError({ message: 'Mismatched managed rebase PR' });
+      const checks = headChecks(pull);
       return {
         pr,
         url: pull.url,
         open: pull.state === 'OPEN',
         sameRepository: !pull.isCrossRepository,
-        branch: pull.headRefName,
+        branch: branchName.parse(pull.headRefName),
         head: pull.headRefOid,
-        target: pull.baseRefName,
+        target: branchName.parse(pull.baseRefName),
         targetHead: pull.baseRefOid,
-        checks: rebaseChecks(pull.statusCheckRollup),
+        checks: rebaseChecks(checks),
         author: pull.author?.login,
-        failingNames: pull.statusCheckRollup
+        failingNames: checks
           .filter(ciFailed)
           .map((check) => ('name' in check ? check.name : check.context)),
       };
@@ -264,10 +192,10 @@ function observeRebasePull(
 }
 
 export function verifyCiRepairComparison(
-  gh: Parameters<typeof observeRebasePull>[0],
+  send: SdkSend,
   expected: Pick<PublishedRebase, 'pr' | 'url' | 'branch' | 'head' | 'target'>
 ) {
-  return observeRebasePull(gh, expected.pr).pipe(
+  return observeRebasePull(send, expected.pr).pipe(
     Effect.map(
       (current) =>
         current.open &&
@@ -281,14 +209,16 @@ export function verifyCiRepairComparison(
   );
 }
 
-export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): RebaseHosting {
+export function githubRebaseHosting(
+  gh: Pick<ReturnType<typeof githubRequests>, 'guardedMutation' | 'send'>
+): RebaseHosting {
   return {
-    observe: (pr) => observeRebasePull(gh, pr),
+    observe: (pr) => observeRebasePull(gh.send, pr),
     observeComparison: (pr, target, destinationPr) =>
       settledPromise({
         try: async (signal) =>
           observedComparison(
-            await gh(comparisonRequest(pr, target, destinationPr), signal),
+            await readSelection(gh.send, comparisonSelection(pr, target, destinationPr), signal),
             pr,
             target,
             destinationPr
@@ -298,14 +228,9 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
     targetHistory: (topic) =>
       settledPromise({
         try: async (signal): Promise<TargetHistory> => {
-          const history = targetHistory.parse(
-            await gh(
-              ['api', 'graphql', '-f', `query=${targetHistoryQuery}`, '-F', `number=${topic.pr}`],
-              signal
-            )
-          ).data.repository.pullRequest;
-          if (!history || !matchesTargetComparison(history, topic)) return { kind: 'changed' };
-          return observeTargetTimeline(history.timelineItems, topic.target);
+          const history = await pullRequestContent(gh.send, topic.pr, historyFields, signal);
+          if (!matchesTargetComparison(history, topic)) return { kind: 'changed' };
+          return observeTargetTimeline(history.latestBaseRefEvents, topic.target);
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-target-history', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-target-history')),
@@ -323,11 +248,18 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
             ],
             signal,
             {
-              read: comparisonRequest(pr, target, destinationPr),
-              accepts: (value) => {
-                const current = observedComparison(value, pr, target, destinationPr);
+              operation: 'selectIssuesAndPullRequests',
+              call: (select, options) =>
+                select(comparisonSelection(pr, target, destinationPr), options),
+              accepts: (answer) => {
+                const current = observedComparison(
+                  selectedContents(answer),
+                  pr,
+                  target,
+                  destinationPr
+                );
                 return (
-                  current?.topic.open === true &&
+                  current.topic.open &&
                   current.topic.sameRepository &&
                   current.topic.branch === branch &&
                   current.topic.head === head &&

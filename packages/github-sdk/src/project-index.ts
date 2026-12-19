@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { defaultBranch, defaultBranchSelection } from './branches.js';
 import { connectionPage } from './connections.js';
 import { issueState, pullRequestState } from './related-objects.js';
 import { count } from './scalars.js';
@@ -28,12 +29,7 @@ const contentSelections: Readonly<Record<ContentKind, string>> = {
 export function projectIndexDocument(contents: readonly ContentKind[]): string {
   return `query ReadProjectIndex($owner: String!, $name: String!, $projectOwner: String!, $projectNumber: Int!, $first: Int!, $after: String, $query: String) {
   repository(owner: $owner, name: $name) {
-    defaultBranchRef {
-      name
-      target {
-        oid
-      }
-    }
+    ${defaultBranchSelection}
   }
   repositoryOwner(login: $projectOwner) {
     ... on ProjectV2Owner {
@@ -88,14 +84,10 @@ function indexedItem(contents: readonly ContentKind[]) {
   });
 }
 
-const branch = z
-  .object({ name: z.string(), target: z.object({ oid: z.string() }) })
-  .transform(({ name, target }) => ({ name, oid: target.oid }));
-
 export function projectIndexPage(contents: readonly ContentKind[]) {
   return z
     .object({
-      repository: z.object({ defaultBranchRef: branch.nullable() }),
+      repository: z.object({ defaultBranchRef: defaultBranch }),
       repositoryOwner: z
         .object({
           projectV2: z.object({ id: z.string(), items: connectionPage(indexedItem(contents)) }),

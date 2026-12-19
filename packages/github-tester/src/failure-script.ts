@@ -46,6 +46,7 @@ const statusRefusals: ReadonlyMap<number, Pick<ScriptedRefusal, 'failure' | 'mes
   [401, { failure: 'authentication', message: 'Bad credentials' }],
   [403, { failure: 'permission', message: 'Resource not accessible by personal access token' }],
   [404, { failure: 'not-found', message: 'Not Found' }],
+  [410, { failure: 'validation-rejected', message: 'Gone' }],
   [422, { failure: 'validation-rejected', message: 'Validation Failed' }],
 ]);
 
@@ -133,6 +134,7 @@ function reportsRateLimit({ type, message }: { type?: string; message: string })
 const cursorPagedLists: ReadonlySet<OperationName> = new Set([
   'listIssues',
   'listPullRequests',
+  'selectPullRequests',
   'listProjectItems',
   'readProjectIndex',
 ]);

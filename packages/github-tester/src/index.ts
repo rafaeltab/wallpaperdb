@@ -14,6 +14,7 @@ export type {
   NewMerge,
   NewPullRequest,
   NewReview,
+  NewStack,
   NewWorkflowJob,
   NewWorkflowRun,
   NewWorkflowStep,

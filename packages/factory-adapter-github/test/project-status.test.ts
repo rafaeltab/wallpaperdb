@@ -1,89 +1,85 @@
+import { drivenAdapterIntegrationTests, sendTo } from '@wallpaperdb/factory-test-fixtures';
+import type { Issue } from '@wallpaperdb/github-sdk';
+import type { GitHubTester } from '@wallpaperdb/github-tester';
 import { expect, it } from 'vitest';
 import { readProjectStatus } from '../src/index.js';
-import { drivenAdapterUnitTests } from '@wallpaperdb/factory-test-fixtures';
+import { intercepted, withSimulatedGitHub } from './fixtures/github-reads.js';
+import { projectItem } from './fixtures/project-items.js';
 
+const now = '2026-12-01T00:00:00Z';
 const url = 'https://github.com/rafaeltab/wallpaperdb/issues/576';
-const item = (status: string | null, number = 7, owner = 'rafaeltab') => ({
-  project: { number, owner: { login: owner } },
-  fieldValueByName: status === null ? null : { name: status },
-});
-const response = (nodes: unknown[], overrides: Record<string, unknown> = {}) => ({
-  data: {
-    repository: {
-      issue: { number: 576, url, projectItems: { nodes, pageInfo: { hasNextPage: false } } },
-    },
-  },
-  ...overrides,
-});
-const read = (value: unknown) => async () => value;
+type Item = Parameters<typeof projectItem>[1];
 
-it.each([
-  { name: 'Planned', nodes: [item('Planned')], expected: 'Planned' },
-  { name: 'In Progress', nodes: [item('In Progress')], expected: 'In Progress' },
+async function statusOf(github: GitHubTester, fields: Partial<Issue>) {
+  const send = sendTo(intercepted(github.github, { issue: () => ({ fields }) }));
+  return readProjectStatus(send, 576, url);
+}
+
+it.each<{ name: string; items: readonly Item[]; expected: string | null }>([
+  { name: 'Planned', items: [{ status: 'Planned' }], expected: 'Planned' },
+  { name: 'In Progress', items: [{ status: 'In Progress' }], expected: 'In Progress' },
   {
     name: 'the WallpaperDB item among other projects',
-    nodes: [item('Done', 3), item('Todo', 7, 'someone-else'), item('Planned')],
+    items: [
+      { status: 'Done', number: 3 },
+      { status: 'Todo', owner: 'someone-else' },
+      { status: 'Planned' },
+    ],
     expected: 'Planned',
   },
-  { name: 'no project item', nodes: [], expected: null },
-  { name: 'only other projects', nodes: [item('Planned', 3)], expected: null },
-  { name: 'an unset status', nodes: [item(null)], expected: null },
+  { name: 'no project item', items: [], expected: null },
+  { name: 'only other projects', items: [{ status: 'Planned', number: 3 }], expected: null },
+  { name: 'an unset status', items: [{ status: null }], expected: null },
   {
     name: 'duplicate WallpaperDB items',
-    nodes: [item('Planned'), item('Planned')],
+    items: [{ status: 'Planned' }, { status: 'Planned' }],
     expected: null,
   },
-])('reads $name', drivenAdapterUnitTests, async ({ nodes, expected }) => {
-  expect(await readProjectStatus(read(response(nodes)), 576, url)).toBe(expected);
+])('reads $name', drivenAdapterIntegrationTests, async ({ items, expected }) => {
+  await withSimulatedGitHub(now, async (github) => {
+    github.createIssue({ number: 576 });
+    const projectItems: Issue['projectItems'][number][] = [];
+    for (const item of items) projectItems.push(await projectItem(github, item));
+
+    expect(await statusOf(github, { projectItems })).toBe(expected);
+  });
 });
 
-it.each([
-  { name: 'GraphQL errors', value: response([item('Planned')], { errors: [{ message: 'x' }] }) },
+it.each<{ name: string; arrange: (github: GitHubTester) => void }>([
   {
-    name: 'truncated project items',
-    value: {
-      data: {
-        repository: {
-          issue: {
-            number: 576,
-            url,
-            projectItems: { nodes: [item('Planned')], pageInfo: { hasNextPage: true } },
-          },
-        },
-      },
-    },
+    name: 'GraphQL errors',
+    arrange: (github) =>
+      github.failNextRequest({
+        kind: 'graphql-errors',
+        errors: [{ message: 'Resource not accessible' }],
+      }),
   },
   {
-    name: 'a mismatched issue',
-    value: {
-      data: {
-        repository: {
-          issue: {
-            number: 577,
-            url,
-            projectItems: { nodes: [item('Planned')], pageInfo: { hasNextPage: false } },
-          },
-        },
-      },
-    },
+    name: 'a failed request',
+    arrange: (github) => github.failNextRequest({ kind: 'unavailable' }),
   },
-  { name: 'a malformed response', value: { data: null } },
-])('rejects $name so admission fails closed', drivenAdapterUnitTests, async ({ value }) => {
-  await expect(readProjectStatus(read(value), 576, url)).rejects.toThrow();
-});
+])(
+  'rejects $name so admission fails closed',
+  drivenAdapterIntegrationTests,
+  async ({ arrange }) => {
+    await withSimulatedGitHub(now, async (github) => {
+      github.createIssue({ number: 576 });
+      arrange(github);
 
-it('queries the issue in the WallpaperDB repository', drivenAdapterUnitTests, async () => {
-  const calls: string[][] = [];
-  await readProjectStatus(
-    async (args) => {
-      calls.push(args);
-      return response([item('Planned')]);
-    },
-    576,
-    url
-  );
-  expect(calls).toHaveLength(1);
-  expect(calls[0]?.slice(0, 2)).toEqual(['api', 'graphql']);
-  expect(calls[0]?.join(' ')).toContain('repository(owner:"rafaeltab",name:"wallpaperdb")');
-  expect(calls[0]?.join(' ')).toContain('issue(number:576)');
-});
+      await expect(readProjectStatus(sendTo(github.github), 576, url)).rejects.toThrow();
+    });
+  }
+);
+
+it(
+  'rejects the status of an issue that now has another address',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withSimulatedGitHub(now, async (github) => {
+      github.createIssue({ number: 576 });
+      const moved = { url: 'https://github.com/other/wallpaperdb/issues/576' };
+
+      await expect(statusOf(github, moved)).rejects.toThrow('Mismatched project issue');
+    });
+  }
+);

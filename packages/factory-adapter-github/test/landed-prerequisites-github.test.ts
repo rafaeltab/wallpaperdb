@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { protocol, sendTo } from '@wallpaperdb/factory-test-fixtures';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures/tags';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures/tags';
 import { githubIssues } from '../src/index.js';
+import { intercepted } from './fixtures/github-reads.js';
 
 async function setupLandedRepository() {
   const host = await protocol();
@@ -58,7 +59,7 @@ async function setupLandedRepository() {
       591: {
         merged: true,
         merge_commit_sha: landed,
-        head: { sha: landed },
+        head: { sha: 'a'.repeat(40) },
         base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
         html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
       },
@@ -68,7 +69,7 @@ async function setupLandedRepository() {
   const issues = githubIssues({
     project: host.repository,
     base: host.base,
-    read: host.readGitHub,
+    send: sendTo(host.github.github),
   });
 
   return { host, git, landed, newerMain, publisher, issues };
@@ -205,14 +206,14 @@ it(
           591: {
             merged: true,
             merge_commit_sha: landed,
-            head: { sha: landed },
+            head: { sha: 'a'.repeat(40) },
             base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
             html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
           },
           592: {
             merged: true,
-            merge_commit_sha: landed,
-            head: { sha: landed },
+            merge_commit_sha: 'b'.repeat(40),
+            head: { sha: 'a'.repeat(40) },
             base: { ref: 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
             html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/592',
           },
@@ -224,6 +225,63 @@ it(
       expect(ambiguous).toMatchObject({
         blockersReady: false,
         blockedReason: 'Mandatory prerequisite omitted from inclusion list',
+      });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
+
+it(
+  'blocks on a closed prerequisite whose closing pull requests GitHub lists only in part',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host } = await setupLandedRepository();
+    let listing = false;
+    const truncated = { kind: 'incomplete-read', status: 200, message: 'Too many' } as const;
+    const issues = githubIssues({
+      project: host.repository,
+      base: host.base,
+      send: sendTo(
+        intercepted(host.github.github, {
+          beforeSelection: ({ issues: { fields } }) => {
+            listing = fields.includes('closedByPullRequestsReferences');
+          },
+          issue: () => (listing ? { failure: truncated } : undefined),
+        })
+      ),
+    });
+    try {
+      expect(await Effect.runPromise(issues.inspect(580))).toMatchObject({ blockersReady: false });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
+
+it(
+  'cannot verify a landed prerequisite while GitHub names no default branch',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const { host } = await setupLandedRepository();
+    const { github } = host.github;
+    const issues = githubIssues({
+      project: host.repository,
+      base: host.base,
+      send: sendTo({
+        ...github,
+        async selectIssuesAndPullRequests(...request) {
+          const result = await github.selectIssuesAndPullRequests(...request);
+          return result.ok
+            ? { ...result, value: { ...result.value, defaultBranch: null } }
+            : result;
+        },
+      }),
+    });
+    try {
+      await expect(Effect.runPromise(issues.inspect(580))).rejects.toMatchObject({
+        operation: 'inspect-issue',
+        cause: { message: 'The default branch cannot be verified' },
       });
     } finally {
       await host.cleanup();

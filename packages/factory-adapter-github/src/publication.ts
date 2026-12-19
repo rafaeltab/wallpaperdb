@@ -1,6 +1,4 @@
 import { Effect } from 'effect';
-import { z } from 'zod';
-import { GitHubAdapterError } from './errors.js';
 import {
   type Intent,
   type Issues,
@@ -13,16 +11,19 @@ import {
   rebaseLineage,
   type PublishedRebase,
 } from '@wallpaperdb/factory-capabilities/rebase';
-import type { WorkflowJob } from '@wallpaperdb/github-sdk';
-import { answered } from './content-reads.js';
+import type { SelectedPullRequest, WorkflowJob } from '@wallpaperdb/github-sdk';
+import { answered, pullRequestContent } from './content-reads.js';
+import { matchingPullRequests } from './pull-request-search.js';
 import type { SdkSend } from './sdk-requests.js';
 import { observeLanding } from './landing.js';
 import { normalizeUnavailable, operationPromise } from './settled-promise.js';
+import { GitHubAdapterError } from './errors.js';
 import type { RecordCiFailure } from './prerequisites.js';
 import {
   ciFailed,
   eligibleChecks,
   hasNewerApplicableFailure,
+  headChecks,
   normalizeChecks,
   rebaseChecks,
   retainedApplicableChecks,
@@ -30,40 +31,30 @@ import {
   supersededCiComparison,
   type CiEvidence,
 } from './checks.js';
-const comparisonSchema = z.object({
-  url: z.string().url(),
-  headRefName: z.string(),
-  baseRefName: z.string(),
-  headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-});
-const schema = comparisonSchema.extend({
-  baseRefOid: z.string(),
-  mergeable: z.string(),
-  isDraft: z.boolean(),
-  statusCheckRollup: z.array(
-    z.union([
-      z.object({
-        name: z.string(),
-        status: z.string(),
-        conclusion: z.string().nullable(),
-        detailsUrl: z.string().optional(),
-        startedAt: z.string().optional(),
-        completedAt: z.string().optional(),
-      }),
-      z.object({ context: z.string(), state: z.string() }),
-    ])
-  ),
-});
+const comparisonFields = ['baseRefName', 'headRefName', 'headRefOid', 'state', 'url'] as const;
+const publicationFields = [
+  ...comparisonFields,
+  'baseRefOid',
+  'isDraft',
+  'mergeable',
+  'statusCheckRollup',
+] as const;
+type ComparisonField = (typeof comparisonFields)[number];
+type PublicationField = (typeof publicationFields)[number];
+type ComparedPull = Pick<SelectedPullRequest, ComparisonField>;
+type PublishedPull = Pick<SelectedPullRequest, PublicationField>;
+type HeadChecks = ReturnType<typeof headChecks>;
 
-const comparisonFields = 'url,headRefName,baseRefName,headRefOid,state';
-const publicationFields =
-  'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup';
 const pullUrl = /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/(\d+)$/;
-type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 type PublicationPurpose = Parameters<Issues['pullRequest']>[1];
-type ReceivedPublication = { value: unknown; revision?: number };
-type ReadPublication = (args: string[]) => Effect.Effect<ReceivedPublication, Unavailable>;
+type ReceivedPublication<Pull> = { pull: Pull; revision?: number };
+interface PublicationReads<Pull> {
+  view(number: number): Effect.Effect<ReceivedPublication<Pull>, Unavailable>;
+  find(
+    branch: string,
+    base?: string
+  ): Effect.Effect<readonly ReceivedPublication<Pull>[], Unavailable>;
+}
 
 const publicationPromise = <A>(work: (signal: AbortSignal) => Promise<A>) =>
   operationPromise('observe-publication', work);
@@ -75,7 +66,7 @@ const publicationSync = <A>(work: () => A) =>
   });
 
 export function publication(
-  { read: gh, send }: { read: GitHubRead; send: SdkSend },
+  send: SdkSend,
   base: string,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
   rebases: readonly PublishedRebase[] = [],
@@ -87,38 +78,27 @@ export function publication(
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
     Effect.gen(function* () {
-      const fields = purpose ? comparisonFields : publicationFields;
       const managed = rebases.filter(({ branch }) => branch === intent.branch);
+      const options = {
+        branch: intent.branch,
+        base,
+        managed,
+        purpose,
+        owner: owningUrl,
+      };
       const revision = purpose ? undefined : ciEvidence.revision;
       const observedAfterRevision = revision ? yield* revision : undefined;
-      const receive: ReadPublication = (args) =>
-        Effect.gen(function* () {
-          const value = yield* publicationPromise((signal) => gh(args, signal));
-          return { value, revision: revision ? yield* revision : undefined };
-        });
-      const prs = yield* managed.length
-        ? managedPublications(receive, {
-            branch: intent.branch,
-            base,
-            fields,
-            owner: owningUrl,
-            urls: [...new Set(managed.map(({ url }) => url))],
-          })
-        : findPublications(receive, intent.branch, base, fields);
-      const selected = yield* publicationSync(() =>
-        selectPublication(prs, {
-          branch: intent.branch,
-          base,
-          managed,
-          purpose,
-        })
-      );
+      if (purpose) {
+        const selected = yield* selectPublication(reads(comparisonFields), options);
+        if (selected.kind !== 'selected') return selected;
+        const identified = identifyPublication(selected, intent, purpose, rebases, base);
+        return yield* publicationPromise((signal) =>
+          observePublicationProof(send, identified, intent.issue, purpose, signal)
+        );
+      }
+      const selected = yield* selectPublication(reads(publicationFields, revision), options);
       if (selected.kind !== 'selected') return selected;
       const identified = identifyPublication(selected, intent, purpose, rebases, base);
-      if (purpose === 'comparison' || purpose === 'landing')
-        return yield* publicationPromise((signal) =>
-          observePublicationProof(gh, identified, intent.issue, purpose, signal)
-        );
       return yield* observeFullPublication(identified, intent.issue, observedAfterRevision);
     }).pipe(
       normalizeUnavailable('observe-publication'),
@@ -126,19 +106,46 @@ export function publication(
       Effect.withSpan('factory.github.publication')
     );
 
+  function reads<Field extends PublicationField>(
+    fields: readonly Field[],
+    revision?: Effect.Effect<number, Unavailable>
+  ): PublicationReads<Pick<SelectedPullRequest, Field>> {
+    const received = (pull: Pick<SelectedPullRequest, Field>, observed: number | undefined) => ({
+      pull,
+      revision: observed,
+    });
+    const current = revision ?? Effect.succeed(undefined);
+    return {
+      view: (number) =>
+        Effect.gen(function* () {
+          const pull = yield* publicationPromise((signal) =>
+            pullRequestContent(send, number, fields, signal)
+          );
+          return received(pull, yield* current);
+        }),
+      find: (branch, base) =>
+        Effect.gen(function* () {
+          const pulls = yield* publicationPromise((signal) =>
+            matchingPullRequests(send, { head: branch, base }, fields, signal)
+          );
+          const observed = yield* current;
+          return pulls.map((pull) => received(pull, observed));
+        }),
+    };
+  }
+
   function observeFullPublication(
-    identified: IdentifiedPublication,
+    identified: IdentifiedPublication<PublishedPull>,
     issue: number,
     observedAfterRevision: number | undefined
   ): Effect.Effect<PullRequestObservation, Unavailable> {
     return Effect.gen(function* () {
       const { received, number, identity, targetChanged } = identified;
-      const pr = yield* publicationSync(() => schema.parse(received.value));
+      const pr = received.pull;
+      const rollup = headChecks(pr);
       const failed =
         pr.state === 'OPEN'
-          ? pr.statusCheckRollup
-              .filter(ciFailed)
-              .map((check) => ('name' in check ? check.name : check.context))
+          ? rollup.filter(ciFailed).map((check) => ('name' in check ? check.name : check.context))
           : [];
       const observedAtRevision = received.revision;
       const recordFailure = (): Effect.Effect<CiEvidence | undefined, Unavailable> =>
@@ -160,14 +167,11 @@ export function publication(
       }
       const ignoredAtStart = yield* ignoredCiChecks;
       const workflow = yield* publicationPromise((signal) =>
-        observeWorkflowJobs(
-          pr.headRefOid,
-          eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
-          send,
-          signal
-        )
+        observeWorkflowJobs(pr.headRefOid, eligibleChecks(rollup, ignoredAtStart), send, signal)
       );
-      const landing = yield* publicationPromise((signal) => observeLanding(gh, pr, issue, signal));
+      const landing = yield* publicationPromise((signal) =>
+        observeLanding(send, pr, issue, signal)
+      );
       const recorded = yield* recordFailure();
       // Provider reads may outlive a settings save. Use the same rules as the recorder.
       const evidence = recorded ?? (ciEvidence.read ? yield* ciEvidence.read : undefined);
@@ -191,7 +195,7 @@ export function publication(
       return {
         ...identity,
         ...managedPublicationFields(number, latest, reviewedCommit, staleComparison),
-        mergeability: publicationMergeability(pr.mergeable),
+        mergeability: mergeabilities[pr.mergeable],
         ci: {
           failed: failingNames.length > 0,
           failingNames,
@@ -205,38 +209,62 @@ export function publication(
   }
 }
 
-function selectPublication(
-  candidates: readonly ReceivedPublication[] | null,
+function selectPublication<Pull extends ComparedPull>(
+  reads: PublicationReads<Pull>,
   options: {
     branch: string;
     base: string;
     managed: readonly PublishedRebase[];
     purpose: PublicationPurpose;
+    owner?: string;
   }
 ) {
-  if (!candidates) return { kind: 'ambiguous' as const };
-  if (candidates.length === 0) return { kind: 'absent' as const };
-  if (candidates.length !== 1) return { kind: 'ambiguous' as const };
-  const received = candidates[0];
-  const target = comparisonSchema.parse(received.value);
-  const { branch, base, managed, purpose } = options;
-  const rebase = managed.find(({ url }) => url === target.url);
-  if (!matches(target, branch)) return { kind: 'ambiguous' as const };
-  const targetChanged = unexpectedTarget(target, base, rebase);
-  if (purpose && targetChanged) return { kind: 'ambiguous' as const };
-  const number = z
-    .number()
-    .int()
-    .positive()
-    .safe()
-    .parse(Number(pullUrl.exec(target.url)?.[1]));
-  return { kind: 'selected' as const, received, target, targetChanged, number };
+  return Effect.gen(function* () {
+    const { branch, base, managed, purpose } = options;
+    const candidates = yield* managed.length
+      ? managedPublications(reads, {
+          branch,
+          base,
+          owner: options.owner,
+          urls: [...new Set(managed.map(({ url }) => url))],
+        })
+      : findPublications(reads, branch, base);
+    if (!candidates) return { kind: 'ambiguous' as const };
+    if (candidates.length === 0) return { kind: 'absent' as const };
+    if (candidates.length !== 1) return { kind: 'ambiguous' as const };
+    const received = candidates[0];
+    const target: ComparedPull = received.pull;
+    const rebase = managed.find(({ url }) => url === target.url);
+    if (!matches(target, branch)) return { kind: 'ambiguous' as const };
+    const targetChanged = unexpectedTarget(target, base, rebase);
+    if (purpose && targetChanged) return { kind: 'ambiguous' as const };
+    const number = yield* publicationSync(() => numberOf(target.url));
+    return {
+      kind: 'selected' as const,
+      received,
+      target,
+      targetChanged,
+      number,
+    };
+  });
 }
 
-type SelectedPublication = Extract<ReturnType<typeof selectPublication>, { kind: 'selected' }>;
+function numberOf(url: string) {
+  const number = Number(pullUrl.exec(url)?.[1]);
+  if (Number.isSafeInteger(number) && number > 0) return number;
+  throw new GitHubAdapterError({ message: 'Unsupported publication PR' });
+}
 
-function identifyPublication(
-  selected: SelectedPublication,
+interface SelectedPublication<Pull> {
+  readonly kind: 'selected';
+  readonly received: ReceivedPublication<Pull>;
+  readonly target: ComparedPull;
+  readonly targetChanged: boolean;
+  readonly number: number;
+}
+
+function identifyPublication<Pull>(
+  selected: SelectedPublication<Pull>,
   intent: Intent,
   purpose: PublicationPurpose,
   rebases: readonly PublishedRebase[],
@@ -262,11 +290,11 @@ function identifyPublication(
   return { ...selected, identity, lineageFor, initialLineage, comparisonBase };
 }
 
-type IdentifiedPublication = ReturnType<typeof identifyPublication>;
+type IdentifiedPublication<Pull> = ReturnType<typeof identifyPublication<Pull>>;
 
 async function observePublicationProof(
-  gh: GitHubRead,
-  { target, identity, comparisonBase }: IdentifiedPublication,
+  send: SdkSend,
+  { target, identity, comparisonBase }: IdentifiedPublication<ComparedPull>,
   issue: number,
   purpose: NonNullable<PublicationPurpose>,
   signal: AbortSignal
@@ -276,7 +304,7 @@ async function observePublicationProof(
       ? { ...identity, ready: false, landed: false }
       : { kind: 'ambiguous' };
 
-  const landing = await observeLanding(gh, target, issue, signal);
+  const landing = await observeLanding(send, target, issue, signal);
   return {
     ...identity,
     ready: false,
@@ -286,8 +314,8 @@ async function observePublicationProof(
 }
 
 function resolvePublicationLineage(
-  { number, lineageFor, initialLineage }: IdentifiedPublication,
-  pr: z.infer<typeof schema>,
+  { number, lineageFor, initialLineage }: IdentifiedPublication<PublishedPull>,
+  pr: PublishedPull,
   evidence: CiEvidence | undefined,
   observedAfterRevision: number | undefined
 ) {
@@ -316,14 +344,14 @@ function managedPublicationFields(
 }
 
 function publicationChecks(
-  pr: z.infer<typeof schema>,
+  pr: PublishedPull,
   number: number,
   failed: readonly string[],
   ignored: readonly string[],
   evidence: CiEvidence | undefined,
   observedAfterRevision: number | undefined
 ) {
-  const checks = eligibleChecks(pr.statusCheckRollup, ignored);
+  const checks = eligibleChecks(headChecks(pr), ignored);
   const retained = evidence ? retainedApplicableChecks(evidence, number, pr.headRefOid) : [];
   const passed =
     !(
@@ -334,27 +362,18 @@ function publicationChecks(
   return { checks, failingNames: failed.filter((name) => !ignored.includes(name)), passed };
 }
 
-function publicationMergeability(
-  state: string
-): Extract<PullRequestObservation, { kind: 'found' }>['mergeability'] {
-  switch (state) {
-    case 'MERGEABLE':
-      return 'clean';
-    case 'CONFLICTING':
-      return 'conflicting';
-    case 'UNKNOWN':
-      return 'pending';
-    default:
-      return 'unknown';
-  }
-}
+const mergeabilities = {
+  MERGEABLE: 'clean',
+  CONFLICTING: 'conflicting',
+  UNKNOWN: 'pending',
+} as const satisfies Record<SelectedPullRequest['mergeable'], string>;
 
 // The pinned stage comparison stays in the intent; an independent target-head
 // advance preserves validation when head/target and conflict freedom still match.
-function matches(pr: z.infer<typeof comparisonSchema>, branch: string) {
+function matches(pr: ComparedPull, branch: string) {
   return pr.headRefName === branch && pullUrl.test(pr.url);
 }
-function ready(pr: z.infer<typeof schema>, passed: boolean) {
+function ready(pr: PublishedPull, passed: boolean) {
   return pr.state === 'OPEN' && !pr.isDraft && pr.mergeable === 'MERGEABLE' && passed;
 }
 
@@ -380,7 +399,7 @@ type ObservedJobs = ReturnType<typeof jobFacts>[];
 
 async function observeWorkflowJobs(
   head: string,
-  checks: z.infer<typeof schema>['statusCheckRollup'],
+  checks: HeadChecks,
   send: SdkSend,
   signal: AbortSignal
 ) {
@@ -407,12 +426,19 @@ async function observeWorkflowJobs(
   return jobs;
 }
 
+/** The facts of a check whose change counts as progress. */
+function checkFacts(check: HeadChecks[number]) {
+  if (check.__typename === 'StatusContext') return { context: check.context, state: check.state };
+  const { name, status, conclusion, detailsUrl, startedAt, completedAt } = check;
+  return { name, status, conclusion, detailsUrl, startedAt, completedAt };
+}
+
 function checkProgress(
-  checks: z.infer<typeof schema>['statusCheckRollup'],
+  checks: HeadChecks,
   jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>
 ): Effect.Effect<string, Unavailable> {
   return Effect.gen(function* () {
-    const progress = checks.map((check) => JSON.stringify(check));
+    const progress = checks.map((check) => JSON.stringify(checkFacts(check)));
     const runs = workflowJobs(checks);
     for (const [run, { ids, requiresProgress }] of runs) {
       if (!requiresProgress) continue;
@@ -449,7 +475,7 @@ function checkProgress(
   });
 }
 
-function workflowJobs(checks: z.infer<typeof schema>['statusCheckRollup']) {
+function workflowJobs(checks: HeadChecks) {
   const runs = new Map<string, { ids: Set<string>; requiresProgress: boolean }>();
   for (const check of checks) {
     if (!('name' in check)) continue;
@@ -475,100 +501,48 @@ function publicationManual(
   return pr.state === 'CLOSED' || (pr.baseRefName !== base && !landed);
 }
 
-function managedPublications(
-  receive: ReadPublication,
-  options: {
-    branch: string;
-    base: string;
-    fields: string;
-    owner?: string;
-    urls: readonly string[];
-  }
-): Effect.Effect<ReceivedPublication[] | null, Unavailable> {
+function managedPublications<Pull extends ComparedPull>(
+  reads: PublicationReads<Pull>,
+  {
+    branch,
+    base,
+    owner,
+    urls,
+  }: { branch: string; base: string; owner?: string; urls: readonly string[] }
+): Effect.Effect<readonly ReceivedPublication<Pull>[] | null, Unavailable> {
   return Effect.gen(function* () {
-    const { branch, base, fields, owner, urls } = options;
     if (!owner) {
-      const candidates = yield* publicationCandidates(receive, branch, base, fields);
-      const planned = yield* publicationSync(() =>
-        candidates.filter(({ value }) => {
-          const pr = comparisonSchema.parse(value);
-          return matches(pr, branch) && pr.baseRefName === base && pr.state !== 'CLOSED';
-        })
+      const planned = (yield* reads.find(branch, base)).filter(
+        ({ pull }) => matches(pull, branch) && pull.baseRefName === base && pull.state !== 'CLOSED'
       );
       if (planned.length) return planned;
       if (urls.length !== 1) return null;
     }
     const url = owner ?? urls[0];
-    const number = yield* publicationSync(() =>
-      z
-        .number()
-        .int()
-        .positive()
-        .safe()
-        .parse(Number(pullUrl.exec(url)?.[1]))
-    );
-    const pr = yield* receive([
-      'pr',
-      'view',
-      String(number),
-      '--repo',
-      'rafaeltab/wallpaperdb',
-      '--json',
-      fields,
-    ]);
-    const parsedUrl = yield* publicationSync(() => comparisonSchema.parse(pr.value).url);
-    if (parsedUrl !== url)
+    const number = yield* publicationSync(() => numberOf(url));
+    const received = yield* reads.view(number);
+    if (received.pull.url !== url)
       return yield* Effect.fail(
         new Unavailable({
           operation: 'observe-publication',
           cause: new GitHubAdapterError({ message: 'Mismatched managed publication PR' }),
         })
       );
-    return [pr];
+    return [received];
   });
 }
 
-function findPublications(
-  receive: ReadPublication,
+function findPublications<Pull>(
+  reads: PublicationReads<Pull>,
   branch: string,
-  base: string,
-  fields: string
-): Effect.Effect<ReceivedPublication[], Unavailable> {
+  base: string
+): Effect.Effect<readonly ReceivedPublication<Pull>[], Unavailable> {
   return Effect.gen(function* () {
-    const matching = yield* publicationCandidates(receive, branch, base, fields);
-    if (matching.length === 0)
-      return yield* publicationCandidates(receive, branch, undefined, fields);
-    return matching;
+    const matching = yield* reads.find(branch, base);
+    return matching.length === 0 ? yield* reads.find(branch) : matching;
   });
 }
-function publicationCandidates(
-  receive: ReadPublication,
-  branch: string,
-  base: string | undefined,
-  fields: string
-): Effect.Effect<ReceivedPublication[], Unavailable> {
-  return Effect.gen(function* () {
-    const { value, revision } = yield* receive([
-      'pr',
-      'list',
-      '--repo',
-      'rafaeltab/wallpaperdb',
-      '--state',
-      'all',
-      '--head',
-      branch,
-      ...(base ? ['--base', base] : []),
-      '--json',
-      fields,
-    ]);
-    return yield* publicationSync(() =>
-      z
-        .array(z.unknown())
-        .parse(value)
-        .map((item) => ({ value: item, revision }))
-    );
-  });
-}
+
 function unexpectedTarget(
   pr: { state: string; baseRefName: string; url: string },
   base: string,

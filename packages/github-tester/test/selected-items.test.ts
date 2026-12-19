@@ -122,6 +122,82 @@ it(
 );
 
 it(
+  'reports the tips of named branches and of the default branch with the chosen items',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const pullRequest = tester.createPullRequest({ headRefName: 'choose-fields' });
+      const head = tester.pushCommit('choose-fields');
+      const result = await tester.github.selectIssuesAndPullRequests({
+        pullRequests: { numbers: [pullRequest], fields: ['baseRefOid'] },
+        branches: ['choose-fields', 'gone'],
+        defaultBranch: true,
+      });
+      return { head, result, requests: tester.requests().length };
+    });
+
+    const value = observed.result.ok && observed.result.value;
+    expect(value).toEqual({
+      issues: [],
+      pullRequests: [{ number: 1, ok: true, item: { baseRefOid: expect.any(String) } }],
+      branches: [
+        { name: 'choose-fields', oid: observed.head },
+        { name: 'gone', oid: null },
+      ],
+      defaultBranch: { name: 'main', oid: expect.stringMatching(/^[0-9a-f]{40}$/) },
+    });
+    expect(observed.requests).toBe(1);
+  }
+);
+
+it(
+  'reports the latest hundred base-ref events of a pull request that has more',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const base = tester.pushCommit('base');
+      const number = tester.createPullRequest({ headRefName: 'topic', baseRefName: 'main' });
+      tester.updatePullRequest(number, { baseRefName: 'base' });
+      for (let push = 0; push < 101; push += 1) {
+        tester.forceMoveBranch('base', push.toString(16).padStart(40, '0'));
+      }
+      const quiet = tester.createPullRequest({ headRefName: 'quiet' });
+      const read = await tester.github.selectIssuesAndPullRequests({
+        pullRequests: { numbers: [number, quiet], fields: ['latestBaseRefEvents'] },
+      });
+      tester.deleteBranch('base');
+      const deleted = await tester.github.selectIssuesAndPullRequests({
+        pullRequests: { numbers: [number], fields: ['latestBaseRefEvents'] },
+      });
+      return { base, read, deleted };
+    });
+
+    const pushed = (from: string) => ({
+      __typename: 'BaseRefForcePushedEvent',
+      beforeCommit: { oid: from },
+      ref: { name: 'base', prefix: 'refs/heads/' },
+    });
+    const moved = Array.from({ length: 100 }, (_, push) =>
+      pushed(push.toString(16).padStart(40, '0'))
+    );
+    expect(observed.read).toMatchObject({
+      ok: true,
+      value: {
+        pullRequests: [
+          { ok: true, item: { latestBaseRefEvents: { events: moved, hasEarlier: true } } },
+          { ok: true, item: { latestBaseRefEvents: { events: [], hasEarlier: false } } },
+        ],
+      },
+    });
+    const after = observed.deleted.ok ? observed.deleted.value.pullRequests[0] : undefined;
+    expect(after?.ok && after.item.latestBaseRefEvents.events.at(-1)).toEqual({
+      __typename: 'BaseRefDeletedEvent',
+      baseRefName: 'base',
+    });
+  }
+);
+
+it(
   'charges a selection by the lists it chooses of each item',
   drivenAdapterIntegrationTests,
   async () => {

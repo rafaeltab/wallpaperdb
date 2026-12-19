@@ -1,17 +1,28 @@
 import { z } from 'zod';
 import { connectionPage } from './connections.js';
-import type { GitHub, GitHubConfig } from './contract.js';
+import type { GitHub, GitHubConfig, PullRequestSelection } from './contract.js';
+import { fieldsOf } from './field-selection.js';
 import { named } from './names.js';
 import { pullRequestNumber } from './numbers.js';
 import { pageBounds, readPages } from './pagination.js';
 import { pullRequestFragments, pullRequestSchema } from './pull-request.js';
+import { pullRequestMerge } from './pull-request-merge.js';
 import { fragmentDefinitions } from './related-objects.js';
 import type { Requests } from './requests.js';
 import { restPullRequest } from './rest-pull-request.js';
+import {
+  type SelectedPullRequest,
+  selectedPullRequestFragments,
+  selectedPullRequestSchema,
+} from './selected-pull-request.js';
 
 type PullRequestOperations = Pick<
   GitHub,
-  'readPullRequest' | 'listPullRequests' | 'changePullRequestBase'
+  | 'readPullRequest'
+  | 'listPullRequests'
+  | 'selectPullRequests'
+  | 'readPullRequestMerge'
+  | 'changePullRequestBase'
 >;
 
 const fragments = fragmentDefinitions(pullRequestFragments);
@@ -49,13 +60,36 @@ const listPullRequestsDocument = `query ListPullRequests($owner: String!, $name:
 
 ${fragments}`;
 
+const selectPullRequestsDocument = (
+  definitions: readonly string[]
+) => `query SelectPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!], $head: String, $base: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: $first, after: $after, states: $states, headRefName: $head, baseRefName: $base, orderBy: { field: CREATED_AT, direction: DESC }) {
+      totalCount
+      nodes {
+        ...PullRequestFields
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+  rateLimit {
+    cost
+  }
+}
+
+${fragmentDefinitions(definitions)}`;
+
 const readPullRequestData = z
   .object({ repository: z.object({ pullRequest: pullRequestSchema }) })
   .transform((data) => data.repository.pullRequest);
 
-const pullRequestPage = z
-  .object({ repository: z.object({ pullRequests: connectionPage(pullRequestSchema) }) })
-  .transform((data) => data.repository.pullRequests);
+const pullRequestPage = <Node extends z.ZodTypeAny>(node: Node) =>
+  z
+    .object({ repository: z.object({ pullRequests: connectionPage(node) }) })
+    .transform((data) => data.repository.pullRequests);
 
 export function pullRequestOperations(
   requests: Requests,
@@ -94,13 +128,49 @@ export function pullRequestOperations(
           requests.graphql(
             listPullRequestsDocument,
             { ...repository, first, after, ...filter },
-            pullRequestPage,
+            pullRequestPage(pullRequestSchema),
             options
           )
       );
       if (!read.ok) return read;
       const { entries, last } = read.value;
       return { ...read, value: { pullRequests: entries, totalCount: last.totalCount } };
+    },
+
+    async selectPullRequests<Field extends keyof SelectedPullRequest>({
+      fields,
+      states,
+      head,
+      base,
+      limit,
+      pageSize,
+      ...options
+    }: PullRequestSelection<Field>) {
+      if (fields.length === 0) {
+        throw new RangeError('Selecting pull requests needs at least one field.');
+      }
+      const document = selectPullRequestsDocument(selectedPullRequestFragments(fields));
+      const page = pullRequestPage(
+        fieldsOf<SelectedPullRequest, Field>(selectedPullRequestSchema.shape, fields)
+      );
+      const filter = { states: states ?? null, head: head ?? null, base: base ?? null };
+      const read = await readPages(
+        null,
+        pageBounds(pageSize, limit),
+        (after: string | null, first) =>
+          requests.graphql(document, { ...repository, first, after, ...filter }, page, options)
+      );
+      if (!read.ok) return read;
+      const { entries, last } = read.value;
+      return { ...read, value: { pullRequests: entries, totalCount: last.totalCount } };
+    },
+
+    async readPullRequestMerge(number, options = {}) {
+      return requests.rest(
+        { method: 'GET', path: `${pullsPath}/${pullRequestNumber(number)}` },
+        pullRequestMerge,
+        options
+      );
     },
   };
 }

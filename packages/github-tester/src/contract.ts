@@ -34,6 +34,8 @@ export type OperationName =
   | 'readPullRequest'
   | 'readPullRequests'
   | 'listPullRequests'
+  | 'selectPullRequests'
+  | 'readPullRequestMerge'
   | 'readIssuesAndPullRequests'
   | 'selectIssuesAndPullRequests'
   | 'compareCommits'
@@ -64,7 +66,7 @@ export type ScriptedFailure =
   /** Never answers, so the call ends when its caller's timeout or cancellation does. */
   | { readonly kind: 'timing-out' }
   | { readonly kind: 'secondary-rate-limit'; readonly retryAfterSeconds?: number }
-  /** Answers with 401, 403, 404, 422 or a 5xx status. */
+  /** Answers with 401, 403, 404, 410, 422 or a 5xx status. */
   | { readonly kind: 'http-status'; readonly status: number }
   /** Answers a GraphQL request with its data and these errors. */
   | { readonly kind: 'graphql-errors'; readonly errors: readonly ScriptedGraphqlError[] }
@@ -352,6 +354,7 @@ export type PullRequestChanges = Partial<
   Omit<PullRequest, DerivedPullRequestField | RelatedPullRequestField>
 > & {
   readonly baseRefName?: string;
+  readonly baseRefOid?: string;
   readonly headRefOid?: string;
   /** Follows the reviews of the pull request until it is set. */
   readonly reviewDecision?: PullRequest['reviewDecision'];
@@ -373,6 +376,10 @@ export interface NewPullRequest extends PullRequestChanges {
   readonly headRefName: string;
   /** Login of the author. Defaults to the repository owner. */
   readonly author?: string;
+}
+
+export interface NewStack {
+  readonly number?: number;
 }
 
 export interface NewCommit {
@@ -495,7 +502,7 @@ export interface GitHubDsl {
   mergePullRequest(number: number, merge?: NewMerge): void;
   addReview(number: number, review?: NewReview): void;
   requestReview(number: number, reviewer: string): void;
-  createStack(pullRequests: readonly number[]): number;
+  createStack(pullRequests: readonly number[], stack?: NewStack): number;
   addToStack(stack: number, pullRequests: readonly number[]): void;
   dissolveStack(stack: number): void;
   /**
@@ -522,6 +529,7 @@ export interface GitHubDsl {
   addProjectItem(number: number): string;
   setProjectFieldValue(number: number, field: string, option: string | null): void;
   archiveProjectItem(number: number): void;
+  restoreProjectItem(number: number): void;
   /** Describes a label of the repository, creating it when the repository has none by that name. */
   setLabel(name: string, label: LabelSettings): void;
   /** Describes a user, as GitHub shows them wherever they author, review or are assigned. */

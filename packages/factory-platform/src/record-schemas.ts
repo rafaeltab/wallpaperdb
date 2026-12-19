@@ -357,7 +357,3 @@ export const plannerSchema = z
       .optional(),
   })
   .strict();
-export const journalGroup = z.object({
-  number: z.number().int().positive(),
-  pull_requests: z.array(z.object({ number: z.number().int().positive() })),
-});

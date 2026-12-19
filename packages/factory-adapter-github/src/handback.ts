@@ -1,38 +1,32 @@
 import { Effect } from 'effect';
-import { z } from 'zod';
 import {
   plannedForAdmission,
   Unavailable,
   type Issues,
 } from '@wallpaperdb/factory-capabilities/job';
+import type { Issue } from '@wallpaperdb/github-sdk';
+import { answered, issueContent, UnreadItem } from './content-reads.js';
 import { readProjectStatus } from './project-status.js';
+import { matchingPullRequests } from './pull-request-search.js';
+import type { SdkSend } from './sdk-requests.js';
 import { GitHubAdapterError } from './errors.js';
 
-type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 const repo = 'rafaeltab/wallpaperdb';
-const issueSchema = z.object({
-  number: z.number().int().positive(),
-  url: z.string(),
-  body: z.string(),
-  state: z.enum(['OPEN', 'CLOSED']),
-});
+const dependencyFields = ['body', 'number', 'state', 'url'] as const;
+type DependencyIssue = Pick<Issue, (typeof dependencyFields)[number]>;
+
 export function dependencyHandback(
-  gh: Read,
+  send: SdkSend,
   blockers: (native: readonly { number: number }[], body: string) => number[]
 ): Pick<Issues, 'validateDependencies' | 'verifyHandback'> {
   const read = async (number: number, signal: AbortSignal) => {
-    const issue = issueSchema.parse(
-      await gh(
-        ['issue', 'view', String(number), '--repo', repo, '--json', 'number,url,body,state'],
-        signal
-      )
-    );
-    if (issue.number !== number || issue.url !== `https://github.com/${repo}/issues/${number}`)
+    const issue = await issueContent(send, number, dependencyFields, signal);
+    if (issue.url !== `https://github.com/${repo}/issues/${number}`)
       throw new GitHubAdapterError({ message: 'Mismatched dependency issue' });
     return issue;
   };
-  const edges = async (issue: z.infer<typeof issueSchema>, signal: AbortSignal) => {
-    const native = await readNativeBlockers(gh, issue.number, signal);
+  const edges = async (issue: DependencyIssue, signal: AbortSignal) => {
+    const native = await readNativeBlockers(send, issue.number, signal);
     return blockers(native, issue.body);
   };
   const effect = <A>(operation: string, work: (signal: AbortSignal) => Promise<A>) =>
@@ -65,10 +59,7 @@ export function dependencyHandback(
             if (!(await visit(Number(dependency)))) return 'cycle' as const;
           return 'valid' as const;
         } catch (cause) {
-          if (
-            cause instanceof Error &&
-            /HTTP 404|Could not resolve to an Issue|could not find issue/i.test(cause.message)
-          )
+          if (cause instanceof UnreadItem && cause.reason === 'not-found')
             return 'invalid' as const;
           throw cause;
         }
@@ -79,33 +70,14 @@ export function dependencyHandback(
         if (issue.state !== 'OPEN') return false;
         const recorded = await edges(issue, signal);
         if (!dependencies.every((number) => recorded.includes(Number(number)))) return false;
-        if (!plannedForAdmission(await readProjectStatus(gh, intent.issue, issue.url, signal)))
+        if (!plannedForAdmission(await readProjectStatus(send, intent.issue, issue.url, signal)))
           return false;
-        const prs = z
-          .array(
-            z.object({
-              url: z.string(),
-              headRefName: z.string(),
-              state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-            })
-          )
-          .parse(
-            await gh(
-              [
-                'pr',
-                'list',
-                '--repo',
-                repo,
-                '--head',
-                intent.branch,
-                '--state',
-                'all',
-                '--json',
-                'url,headRefName,state',
-              ],
-              signal
-            )
-          );
+        const prs = await matchingPullRequests(
+          send,
+          { head: intent.branch },
+          ['headRefName', 'state', 'url'],
+          signal
+        );
         return prs.every(
           (pr) =>
             /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/[1-9][0-9]*$/.test(pr.url) &&
@@ -116,25 +88,17 @@ export function dependencyHandback(
   };
 }
 
-export async function readNativeBlockers(gh: Read, number: number, signal: AbortSignal) {
-  return z
-    .array(z.array(z.object({ number: z.number().int().positive() })))
-    .parse(await nativeDependencyPages(gh, number, signal))
-    .flat();
-}
-async function nativeDependencyPages(
-  gh: Read,
+const withoutDependencies: ReadonlySet<number> = new Set([404, 410, 422]);
+
+export async function readNativeBlockers(
+  send: SdkSend,
   number: number,
   signal: AbortSignal
-): Promise<unknown> {
-  try {
-    return await gh(
-      ['api', `repos/${repo}/issues/${number}/dependencies/blocked_by`, '--paginate', '--slurp'],
-      signal
-    );
-  } catch (cause) {
-    if (!(cause instanceof Error) || !/HTTP (404|410|422)|not supported/i.test(cause.message))
-      throw cause;
+): Promise<readonly { number: number }[]> {
+  const result = await send('readIssueBlockedBy', (read, options) => read(number, options), {
+    signal,
+  });
+  if (!result.ok && 'status' in result.failure && withoutDependencies.has(result.failure.status))
     return [];
-  }
+  return answered(result);
 }

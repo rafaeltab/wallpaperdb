@@ -1,4 +1,5 @@
 import type {
+  BranchLookup,
   FieldSelection,
   GitHub,
   GitHubResult,
@@ -8,13 +9,10 @@ import type {
   IssueLookup,
   IssueReadOptions,
   ItemRead,
-  PullRequest,
+  ItemSelection,
   PullRequestLookup,
-  RequestedReviewer,
   SelectedIssuesAndPullRequests,
   SelectedPullRequest,
-  StatusCheckRollup,
-  User,
 } from '@wallpaperdb/github-sdk';
 import type { GitHubSimulation, OperationName } from './contract.js';
 import {
@@ -31,6 +29,8 @@ import {
   withProjectFields,
 } from './reads.js';
 import type { Answer, Reading } from './sdk-answers.js';
+import { pickFields, selectedPullRequest } from './selected-pull-requests.js';
+import { named } from './commit-reads.js';
 
 type BatchedReads = Pick<
   GitHub,
@@ -78,48 +78,6 @@ function missingItems(
   ];
 }
 
-function selectedReviewer(
-  reviewer: RequestedReviewer | null
-): SelectedPullRequest['reviewRequests'][number]['requestedReviewer'] {
-  if (reviewer === null || isUserReviewer(reviewer)) return reviewer;
-  return { __typename: reviewer.__typename };
-}
-
-const commitId = (commit: { readonly oid: string } | null) => commit && { oid: commit.oid };
-
-function selectedCheck(
-  check: StatusCheckRollup['contexts'][number]
-): NonNullable<SelectedPullRequest['statusCheckRollup']>['contexts'][number] {
-  if (check.__typename === 'CheckRun') {
-    const { __typename, completedAt, conclusion, detailsUrl, id, name, startedAt, status } = check;
-    return { __typename, completedAt, conclusion, detailsUrl, id, name, startedAt, status };
-  }
-  const { __typename, context, id, state, targetUrl } = check;
-  return { __typename, context, id, state, targetUrl };
-}
-
-/** A pull request with the parts the SDK reads less of when it reads chosen fields. */
-function selectedPullRequest(pullRequest: PullRequest): SelectedPullRequest {
-  const rollup = pullRequest.statusCheckRollup;
-  return {
-    ...pullRequest,
-    reviewRequests: pullRequest.reviewRequests.map(({ requestedReviewer }) => ({
-      requestedReviewer: selectedReviewer(requestedReviewer),
-    })),
-    reviews: pullRequest.reviews.map(({ author, commit, state, submittedAt }) => ({
-      author,
-      commit: commitId(commit),
-      state,
-      submittedAt,
-    })),
-    statusCheckRollup: rollup && {
-      commit: commitId(rollup.commit),
-      contexts: rollup.contexts.map(selectedCheck),
-      state: rollup.state,
-    },
-  };
-}
-
 function itemRead<Item extends object, Field extends keyof Item & string>(
   kind: 'issue' | 'pullRequest',
   number: number,
@@ -133,9 +91,7 @@ function itemRead<Item extends object, Field extends keyof Item & string>(
   }
   const failure = incompleteItem(kind, item, fields);
   if (failure) return { number, ok: false, failure };
-  const picked = Object.fromEntries(fields.map((field) => [field, item[field]]));
-  // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the picked field names
-  return { number, ok: true, item: picked as Pick<Item, Field> };
+  return { number, ok: true, item: pickFields(item, fields) };
 }
 
 function chosen<Field extends string>(
@@ -189,6 +145,11 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
     return answer(operation, options, () => found(wanted, projectFields), cost);
   }
 
+  function defaultBranch() {
+    const ref = simulation.repository().defaultBranchRef;
+    return ref?.target ? { name: ref.name, oid: ref.target.oid } : null;
+  }
+
   return {
     async readIssues(numbers, options = {}) {
       const wanted = { issues: issueNumbers(numbers), pullRequests: [] };
@@ -210,10 +171,7 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
       IssueField extends keyof Issue = never,
       PullRequestField extends keyof SelectedPullRequest = never,
     >(
-      selection: {
-        readonly issues?: FieldSelection<IssueField>;
-        readonly pullRequests?: FieldSelection<PullRequestField>;
-      },
+      selection: ItemSelection<IssueField, PullRequestField>,
       { projectFields, ...options }: IssueReadOptions = {}
     ) {
       const chosenIssues = chosen(selection.issues, 'issues');
@@ -222,6 +180,7 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
         issues: chosenIssues.numbers,
         pullRequests: chosenPullRequests.numbers,
       });
+      const branches = (selection.branches ?? []).map((name) => named(name, 'A branch name'));
       return answer(
         'selectIssuesAndPullRequests',
         options,
@@ -252,6 +211,13 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
                   chosenPullRequests.fields
                 )
               ),
+              branches: branches.map(
+                (name): BranchLookup => ({
+                  name,
+                  oid: simulation.branchRef(name)?.target?.oid ?? null,
+                })
+              ),
+              defaultBranch: selection.defaultBranch ? defaultBranch() : null,
             },
             errors: missingItems(issues, pullRequests),
             expects: reportsMissingItem,
@@ -267,8 +233,4 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
       );
     },
   };
-}
-
-function isUserReviewer(reviewer: RequestedReviewer): reviewer is User {
-  return reviewer.__typename === 'User';
 }

@@ -1,14 +1,13 @@
 import { Effect } from 'effect';
-import { z } from 'zod';
+import type { SelectedPullRequest } from '@wallpaperdb/github-sdk';
 import type { ObservedCiFailure } from '@wallpaperdb/factory-capabilities/plan';
-import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import type { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { operationPromise } from './settled-promise.js';
 import { command } from '@wallpaperdb/factory-platform';
-import { GitHubAdapterError } from './errors.js';
 import {
-  checkRollup,
   ciFailed,
   hasNewerApplicableFailure,
+  headChecks,
   rebaseChecks,
   retainedApplicableChecks,
   retainedChecksPassed,
@@ -23,7 +22,9 @@ import {
   type PublishedRebase,
 } from '@wallpaperdb/factory-capabilities/rebase';
 import { ancestor } from './ancestry.js';
+import { blockerIsOpen, pullRequestContent } from './content-reads.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
+import type { SdkSend } from './sdk-requests.js';
 import {
   prerequisiteVerdict,
   type AdmissionEvidence,
@@ -47,20 +48,17 @@ export type SyncedEvidence = AdmissionEvidence & {
 export type RecordCiFailure = (
   observation: ObservedCiFailure
 ) => Effect.Effect<CiEvidence, Unavailable>;
-const issue = z.object({
-  number: z.number(),
-  state: z.enum(['OPEN', 'CLOSED']),
-});
-const pr = z.object({
-  url: z.string(),
-  headRefOid: z.string(),
-  headRefName: z.string(),
-  baseRefName: z.string().optional(),
-  baseRefOid: z.string().optional(),
-  state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
-  mergeable: z.string(),
-  statusCheckRollup: checkRollup,
-});
+const prerequisiteFields = [
+  'baseRefName',
+  'baseRefOid',
+  'headRefName',
+  'headRefOid',
+  'mergeable',
+  'state',
+  'statusCheckRollup',
+  'url',
+] as const;
+type PrerequisitePull = Pick<SelectedPullRequest, (typeof prerequisiteFields)[number]>;
 /** Acceptance and independent review are asserted by the owning completed job.
  * Revalidate their exact PR, CI and linear ancestry here. */
 interface Readiness {
@@ -73,7 +71,7 @@ interface Readiness {
 }
 interface OpenPrerequisiteObservation {
   readonly assertion: VerifiedPrerequisite;
-  readonly current: z.infer<typeof pr>;
+  readonly current: PrerequisitePull;
   readonly startedAt: number | undefined;
 }
 type OpenPrerequisite = Parameters<typeof selectBase>[1][number];
@@ -139,7 +137,7 @@ export function prerequisiteReadiness(
     syncedEvidence?: SyncedEvidence;
   },
   numbers: readonly number[],
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  send: SdkSend,
   candidate?: { readonly base: string; readonly prBase?: string }
 ): Effect.Effect<Readiness, Unavailable> {
   return Effect.gen(function* () {
@@ -154,38 +152,16 @@ export function prerequisiteReadiness(
     const rebases = yield* config.managedRebases ?? Effect.succeed([]);
     const landed: LandedPrerequisite[] = [];
     for (const number of numbers) {
-      const observed = yield* inspectPromise(async (signal) =>
-        issue.parse(
-          await gh(
-            [
-              'issue',
-              'view',
-              String(number),
-              '--repo',
-              'rafaeltab/wallpaperdb',
-              '--json',
-              'number,state',
-            ],
-            signal
-          )
-        )
-      );
-      if (observed.number !== number)
-        return yield* Effect.fail(
-          new Unavailable({
-            operation: 'inspect-issue',
-            cause: new GitHubAdapterError({ message: 'Mismatched prerequisite' }),
-          })
-        );
-      if (observed.state === 'CLOSED') {
+      const open = yield* inspectPromise((signal) => blockerIsOpen(send, number, signal));
+      if (!open) {
         const delivery = yield* inspectPromise((signal) =>
-          landedPrerequisite(config.project, number, gh, signal)
+          landedPrerequisite(config.project, number, send, signal)
         );
         if (!delivery) return { blockersReady: false };
         landed.push(delivery);
         continue;
       }
-      const accepted = yield* openPrerequisite(config, number, rebases, gh);
+      const accepted = yield* openPrerequisite(config, number, rebases, send);
       if (!accepted) return { blockersReady: false };
       observations.push(accepted);
     }
@@ -226,7 +202,7 @@ function openPrerequisite(
   },
   number: number,
   rebases: readonly PublishedRebase[],
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>
+  send: SdkSend
 ) {
   return Effect.gen(function* () {
     const assertions = config.prerequisites.filter((item) => item.issue === number);
@@ -234,25 +210,10 @@ function openPrerequisite(
     const assertion = assertions[0];
     if (!assertion) return null;
     const observedAfterRevision = config.ciRevision ? yield* config.ciRevision : undefined;
-    const response = yield* inspectPromise((signal) =>
-      gh(
-        [
-          'pr',
-          'view',
-          String(assertion.pr),
-          '--repo',
-          'rafaeltab/wallpaperdb',
-          '--json',
-          'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
-        ],
-        signal
-      )
+    const current = yield* inspectPromise((signal) =>
+      pullRequestContent(send, assertion.pr, prerequisiteFields, signal)
     );
     const observedAtRevision = config.ciRevision ? yield* config.ciRevision : undefined;
-    const current = yield* Effect.try({
-      try: () => pr.parse(response),
-      catch: (cause) => new Unavailable({ operation: 'inspect-issue', cause }),
-    });
     const readCi =
       config.ciEvidence ??
       Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) => ({
@@ -286,7 +247,7 @@ function openPrerequisite(
 
 function prerequisiteCiFailure(
   prNumber: number,
-  current: z.infer<typeof pr>,
+  current: PrerequisitePull,
   {
     observedAfterRevision,
     observedAtRevision,
@@ -294,11 +255,10 @@ function prerequisiteCiFailure(
 ): ObservedCiFailure | undefined {
   if (
     current.state !== 'OPEN' ||
-    !current.baseRefName ||
     current.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${prNumber}`
   )
     return undefined;
-  const failed = current.statusCheckRollup.filter(ciFailed);
+  const failed = headChecks(current).filter(ciFailed);
   if (!failed.length) return undefined;
   return {
     pr: prNumber,
@@ -323,7 +283,7 @@ function verifyOpenPrerequisite(
   )
     return null;
   const lineage =
-    current.baseRefName && current.state === 'OPEN'
+    current.state === 'OPEN'
       ? rebaseLineage(ci.managedRebases ?? rebases, {
           pr: assertion.pr,
           branch: current.headRefName,
@@ -405,7 +365,7 @@ function configuredReadiness(
 }
 function valid(
   assertion: VerifiedPrerequisite,
-  current: z.infer<typeof pr>,
+  current: PrerequisitePull,
   ignored: readonly string[],
   lineage: readonly PublishedRebase[],
   knownFailures: readonly string[]
@@ -413,7 +373,7 @@ function valid(
   const accepted =
     current.headRefOid === assertion.commit ||
     lineage.some(({ previousHead }) => previousHead === assertion.commit);
-  const checks = rebaseChecks(current.statusCheckRollup);
+  const checks = rebaseChecks(headChecks(current));
 
   return (
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
@@ -425,7 +385,7 @@ function valid(
 }
 function eligiblePrerequisitePullRequest(
   assertion: Pick<VerifiedPrerequisite, 'pr'>,
-  current: z.infer<typeof pr>,
+  current: PrerequisitePull,
   lineage: readonly PublishedRebase[]
 ) {
   return (

@@ -21,10 +21,10 @@ import {
   ScheduleStore,
   JobPool,
 } from '@wallpaperdb/factory-capabilities/plan';
-import { githubIssues } from '@wallpaperdb/factory-adapter-github';
+import { githubIssues, mainTip } from '@wallpaperdb/factory-adapter-github';
 import { t3Execution } from '@wallpaperdb/factory-adapter-t3';
 import { fileStore, fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { protocol, sendTo } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 // classification/uncertain: service-composition/integration — capability exercised with real git, stores and fake CLI processes; capability permits only unit, so is service-composition right or should this be driven-adapter/integration?
@@ -62,6 +62,7 @@ it(
         prerequisiteHeads: { 591: a },
       });
       const issues = githubIssues({
+        send: sendTo(host.github.github),
         project: host.repository,
         base: host.base,
         readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: a }]),
@@ -79,6 +80,7 @@ it(
                 Layer.succeed(
                   Execution,
                   t3Execution({
+                    readMainTip: mainTip(sendTo(host.github.github)),
                     ...host.mcp,
                     project: host.repository,
                     projectId: 'project-id',

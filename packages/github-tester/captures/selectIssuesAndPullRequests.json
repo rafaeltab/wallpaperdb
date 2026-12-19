@@ -13,14 +13,18 @@
           "x-github-api-version": "2022-11-28"
         },
         "body": {
-          "query": "query SelectIssuesAndPullRequests($owner: String!, $name: String!, $issue0: Int!, $issue1: Int!, $pullRequest0: Int!, $pullRequest1: Int!, $projectField0: String!) {\n  repository(owner: $owner, name: $name) {\n    issue0: issue(number: $issue0) {\n      ...IssueFields\n    }\n    issue1: issue(number: $issue1) {\n      ...IssueFields\n    }\n    pullRequest0: pullRequest(number: $pullRequest0) {\n      ...PullRequestFields\n    }\n    pullRequest1: pullRequest(number: $pullRequest1) {\n      ...PullRequestFields\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment PullRequestReferenceFields on PullRequest {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment IssueFields on Issue {\n  assignees(first: 100) {\n    nodes {\n      __typename\n      avatarUrl\n      id\n      login\n      name\n      resourcePath\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  blockedBy(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {\n    nodes {\n      ...PullRequestReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  number\n  projectItems(first: 100) {\n    nodes {\n      createdAt\n      fullDatabaseId\n      id\n      isArchived\n      project {\n        closed\n        id\n        number\n        owner {\n          __typename\n          id\n          ... on Organization {\n            login\n          }\n          ... on User {\n            login\n          }\n        }\n        title\n        url\n      }\n      type\n      updatedAt\n      projectField0: fieldValueByName(name: $projectField0) {\n        ...ProjectItemFieldValueFields\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {\n    nodes {\n      __typename\n      ... on CrossReferencedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        id\n        isCrossRepository\n        referencedAt\n        resourcePath\n        source {\n          __typename\n          ... on Issue {\n            id\n            issueState: state\n            number\n            title\n            url\n          }\n          ... on PullRequest {\n            id\n            number\n            pullRequestState: state\n            title\n            url\n          }\n        }\n        url\n        willCloseTarget\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldValueCommon {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n  }\n  ... on ProjectV2ItemFieldDateValue {\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    text\n  }\n  ... on ProjectV2ItemFieldLabelValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldMilestoneValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldPullRequestValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldRepositoryValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldReviewerValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldUserValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  number\n  reviewRequests(first: 100) {\n    nodes {\n      requestedReviewer {\n        __typename\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      commit {\n        oid\n      }\n      state\n      submittedAt\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  statusCheckRollup {\n    commit {\n      oid\n    }\n    contexts(first: 100) {\n      nodes {\n        __typename\n        ... on CheckRun {\n          completedAt\n          conclusion\n          detailsUrl\n          id\n          name\n          startedAt\n          status\n        }\n        ... on StatusContext {\n          context\n          id\n          state\n          targetUrl\n        }\n      }\n      pageInfo {\n        hasNextPage\n      }\n    }\n    state\n  }\n}",
+          "query": "query SelectIssuesAndPullRequests($owner: String!, $name: String!, $issue0: Int!, $issue1: Int!, $pullRequest0: Int!, $pullRequest1: Int!, $pullRequest2: Int!, $pullRequest3: Int!, $branch0: String!, $branch1: String!, $projectField0: String!) {\n  repository(owner: $owner, name: $name) {\n    issue0: issue(number: $issue0) {\n      ...IssueFields\n    }\n    issue1: issue(number: $issue1) {\n      ...IssueFields\n    }\n    pullRequest0: pullRequest(number: $pullRequest0) {\n      ...PullRequestFields\n    }\n    pullRequest1: pullRequest(number: $pullRequest1) {\n      ...PullRequestFields\n    }\n    pullRequest2: pullRequest(number: $pullRequest2) {\n      ...PullRequestFields\n    }\n    pullRequest3: pullRequest(number: $pullRequest3) {\n      ...PullRequestFields\n    }\n    branch0: ref(qualifiedName: $branch0) {\n      target {\n        oid\n      }\n    }\n    branch1: ref(qualifiedName: $branch1) {\n      target {\n        oid\n      }\n    }\n    defaultBranchRef {\n      name\n      target {\n        oid\n      }\n    }\n  }\n  rateLimit {\n    cost\n  }\n}\n\nfragment ActorFields on Actor {\n  __typename\n  avatarUrl\n  login\n  resourcePath\n  url\n  ... on Node {\n    id\n  }\n}\n\nfragment IssueReferenceFields on Issue {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment PullRequestReferenceFields on PullRequest {\n  __typename\n  id\n  number\n  state\n  title\n  url\n}\n\nfragment IssueFields on Issue {\n  assignees(first: 100) {\n    nodes {\n      __typename\n      avatarUrl\n      id\n      login\n      name\n      resourcePath\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  blockedBy(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {\n    nodes {\n      ...PullRequestReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  number\n  projectItems(first: 100) {\n    nodes {\n      createdAt\n      fullDatabaseId\n      id\n      isArchived\n      project {\n        closed\n        id\n        number\n        owner {\n          __typename\n          id\n          ... on Organization {\n            login\n          }\n          ... on User {\n            login\n          }\n        }\n        title\n        url\n      }\n      type\n      updatedAt\n      projectField0: fieldValueByName(name: $projectField0) {\n        ...ProjectItemFieldValueFields\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {\n    nodes {\n      __typename\n      ... on CrossReferencedEvent {\n        actor {\n          ...ActorFields\n        }\n        createdAt\n        id\n        isCrossRepository\n        referencedAt\n        resourcePath\n        source {\n          __typename\n          ... on Issue {\n            id\n            issueState: state\n            number\n            title\n            url\n          }\n          ... on PullRequest {\n            id\n            number\n            pullRequestState: state\n            title\n            url\n          }\n        }\n        url\n        willCloseTarget\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n}\n\nfragment ProjectItemFieldValueFields on ProjectV2ItemFieldValue {\n  __typename\n  ... on ProjectV2ItemFieldValueCommon {\n    createdAt\n    databaseId\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n    id\n    updatedAt\n  }\n  ... on ProjectV2ItemFieldDateValue {\n    date\n  }\n  ... on ProjectV2ItemFieldIterationValue {\n    duration\n    iterationId\n    startDate\n    title\n    titleHTML\n  }\n  ... on ProjectV2ItemFieldNumberValue {\n    number\n  }\n  ... on ProjectV2ItemFieldSingleSelectValue {\n    color\n    description\n    descriptionHTML\n    name\n    nameHTML\n    optionId\n  }\n  ... on ProjectV2ItemFieldTextValue {\n    text\n  }\n  ... on ProjectV2ItemFieldLabelValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldMilestoneValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldPullRequestValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldRepositoryValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldReviewerValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n  ... on ProjectV2ItemFieldUserValue {\n    field {\n      ... on ProjectV2FieldCommon {\n        __typename\n        dataType\n        id\n        name\n      }\n    }\n  }\n}\n\nfragment PullRequestFields on PullRequest {\n  closingIssuesReferences(first: 100) {\n    nodes {\n      ...IssueReferenceFields\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  labels(first: 100) {\n    nodes {\n      color\n      createdAt\n      description\n      id\n      isDefault\n      name\n      resourcePath\n      updatedAt\n      url\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  latestBaseRefEvents: timelineItems(\n    last: 100\n    itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]\n  ) {\n    nodes {\n      __typename\n      ... on BaseRefDeletedEvent {\n        baseRefName\n      }\n      ... on BaseRefForcePushedEvent {\n        beforeCommit {\n          oid\n        }\n        ref {\n          name\n          prefix\n        }\n      }\n    }\n    pageInfo {\n      hasPreviousPage\n    }\n  }\n  number\n  reviewRequests(first: 100) {\n    nodes {\n      requestedReviewer {\n        __typename\n        ... on User {\n          avatarUrl\n          id\n          login\n          name\n          resourcePath\n          url\n        }\n      }\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  reviews(first: 100) {\n    nodes {\n      author {\n        ...ActorFields\n        ... on User {\n          name\n        }\n      }\n      commit {\n        oid\n      }\n      state\n      submittedAt\n    }\n    pageInfo {\n      hasNextPage\n    }\n  }\n  state\n  statusCheckRollup {\n    commit {\n      oid\n    }\n    contexts(first: 100) {\n      nodes {\n        __typename\n        ... on CheckRun {\n          completedAt\n          conclusion\n          detailsUrl\n          id\n          name\n          startedAt\n          status\n        }\n        ... on StatusContext {\n          context\n          id\n          state\n          targetUrl\n        }\n      }\n      pageInfo {\n        hasNextPage\n      }\n    }\n    state\n  }\n}",
           "variables": {
             "owner": "zero-two-rafaeltab",
             "name": "wallpaperdb-github-sdk-captures",
             "issue0": 4,
             "issue1": 999999,
             "pullRequest0": 6,
-            "pullRequest1": 10,
+            "pullRequest1": 7,
+            "pullRequest2": 8,
+            "pullRequest3": 10,
+            "branch0": "refs/heads/main",
+            "branch1": "refs/heads/capture/absent",
             "projectField0": "Status"
           }
         }
@@ -33,10 +37,10 @@
           "x-github-media-type": "github.v4; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "3012",
-          "x-ratelimit-reset": "1797308485",
+          "x-ratelimit-remaining": "4877",
+          "x-ratelimit-reset": "1797329394",
           "x-ratelimit-resource": "graphql",
-          "x-ratelimit-used": "1988"
+          "x-ratelimit-used": "123"
         },
         "body": {
           "data": {
@@ -294,6 +298,12 @@
                     "hasNextPage": false
                   }
                 },
+                "latestBaseRefEvents": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasPreviousPage": false
+                  }
+                },
                 "number": 6,
                 "reviewRequests": {
                   "nodes": [],
@@ -340,6 +350,101 @@
                     "hasNextPage": false
                   }
                 },
+                "latestBaseRefEvents": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefChangedEvent"
+                    },
+                    {
+                      "__typename": "BaseRefForcePushedEvent",
+                      "beforeCommit": {
+                        "oid": "75e935bfddfb8d8327cfaca5ec8e559d63a5fe44"
+                      },
+                      "ref": {
+                        "name": "capture/base-b",
+                        "prefix": "refs/heads/"
+                      }
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasPreviousPage": false
+                  }
+                },
+                "number": 7,
+                "reviewRequests": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "reviews": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "state": "OPEN",
+                "statusCheckRollup": null
+              },
+              "pullRequest2": {
+                "closingIssuesReferences": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "labels": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "latestBaseRefEvents": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefDeletedEvent",
+                      "baseRefName": "capture/doomed"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasPreviousPage": false
+                  }
+                },
+                "number": 8,
+                "reviewRequests": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "reviews": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "state": "CLOSED",
+                "statusCheckRollup": null
+              },
+              "pullRequest3": {
+                "closingIssuesReferences": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "labels": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                },
+                "latestBaseRefEvents": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasPreviousPage": false
+                  }
+                },
                 "number": 10,
                 "reviewRequests": {
                   "nodes": [],
@@ -380,6 +485,18 @@
                     }
                   },
                   "state": "PENDING"
+                }
+              },
+              "branch0": {
+                "target": {
+                  "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
+                }
+              },
+              "branch1": null,
+              "defaultBranchRef": {
+                "name": "main",
+                "target": {
+                  "oid": "47e671e215dfea4b152696ae53e020bb852cc73f"
                 }
               }
             },

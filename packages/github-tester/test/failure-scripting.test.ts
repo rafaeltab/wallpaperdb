@@ -73,6 +73,12 @@ it.each<[string, ScriptedFailure, GitHubFailure, readonly [ResponseFacts, Respon
     [graphqlFacts, coreFacts],
   ],
   [
+    'HTTP 410',
+    { kind: 'http-status', status: 410 },
+    { kind: 'validation-rejected', status: 410, message: 'Gone', errors: [] },
+    [graphqlFacts, coreFacts],
+  ],
+  [
     'HTTP 422',
     { kind: 'http-status', status: 422 },
     { kind: 'validation-rejected', status: 422, message: 'Validation Failed', errors: [] },

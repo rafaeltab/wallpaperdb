@@ -1,12 +1,18 @@
 import { Deferred, Effect, type Scope } from 'effect';
-import { z } from 'zod';
 import { type Issues, Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import type { SelectedPullRequest } from '@wallpaperdb/github-sdk';
+import { contentOf, readSelection } from './content-reads.js';
 import { settledPromise } from './settled-promise.js';
 import { landingEvidence } from './landing.js';
 import { GitHubAdapterError } from './errors.js';
+import type { SdkSend } from './sdk-requests.js';
 import { readStackMembership, writeStack } from './stacks.js';
 
-type Gh = Parameters<typeof readStackMembership>[0];
+/** How registration reaches GitHub. The stack itself is still written through `gh`. */
+export interface StackRegistrationAccess {
+  readonly send: SdkSend;
+  readonly write: Parameters<typeof writeStack>[0];
+}
 type StackMembership = Awaited<ReturnType<typeof readStackMembership>>;
 type Register = NonNullable<Issues['registerStack']>;
 type Publication = Parameters<Register>[0];
@@ -15,34 +21,38 @@ type Registration =
   | { kind: 'registered' | 'standalone' | 'unregistered' }
   | { kind: 'write'; members: readonly number[]; stack?: number };
 
-const pullSchema = z.object({
-  number: z.number().int().positive(),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  isCrossRepository: z.boolean(),
-  headRefName: z.string(),
-  headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-  baseRefName: z.string(),
-});
+const pullFields = [
+  'baseRefName',
+  'headRefName',
+  'headRefOid',
+  'isCrossRepository',
+  'state',
+  'url',
+] as const;
+type PublishedPull = Pick<SelectedPullRequest, (typeof pullFields)[number]>;
 
-export function stackRegistration(
-  gh: Gh
-): (publication: Publication) => Effect.Effect<RegistrationResult, Unavailable> {
+export function stackRegistration({
+  send,
+  write,
+}: StackRegistrationAccess): (
+  publication: Publication
+) => Effect.Effect<RegistrationResult, Unavailable> {
   return (publication) => {
     const fields = { parent: publication.parent.pr, topic: publication.topic.pr };
     return settledPromise({
       try: async (signal) => {
-        let current = await observe(gh, publication, signal);
+        let current = await observe(send, publication, signal);
         let failure: unknown;
         // A failed request may have committed the write or overlapped another writer.
         // Try once more only when a fresh comparison calls for a write.
         for (let attempt = 0; attempt < 2 && current.kind === 'write'; attempt++) {
           try {
-            await writeStack(gh, current.members, signal, current.stack);
+            await writeStack(write, current.members, signal, current.stack);
           } catch (cause) {
             signal.throwIfAborted();
             failure = cause;
           }
-          current = await observe(gh, publication, signal);
+          current = await observe(send, publication, signal);
         }
         if (current.kind === 'write')
           throw new GitHubAdapterError({
@@ -70,8 +80,8 @@ export function stackRegistration(
   };
 }
 
-export function scheduledStackRegistrations(gh: Gh, scope: Scope.Scope) {
-  const register = stackRegistration(gh);
+export function scheduledStackRegistrations(access: StackRegistrationAccess, scope: Scope.Scope) {
+  const register = stackRegistration(access);
   const pending = new Map<number, Deferred.Deferred<void>>();
   const schedule: Register = (publication) =>
     Effect.gen(function* () {
@@ -107,29 +117,19 @@ export function scheduledStackRegistrations(gh: Gh, scope: Scope.Scope) {
 }
 
 async function observe(
-  gh: Gh,
+  send: SdkSend,
   { parent, topic }: Publication,
   signal: AbortSignal
 ): Promise<Registration> {
-  const parentGroups = await readStackMembership(gh, parent.pr, signal);
-  const topicGroups = await readStackMembership(gh, topic.pr, signal);
-  const readPull = async (pr: number) =>
-    pullSchema.parse(
-      await gh(
-        [
-          'pr',
-          'view',
-          String(pr),
-          '--repo',
-          'rafaeltab/wallpaperdb',
-          '--json',
-          Object.keys(pullSchema.shape).join(','),
-        ],
-        signal
-      )
-    );
-  const lower = await readPull(parent.pr);
-  const upper = await readPull(topic.pr);
+  const parentGroups = await readStackMembership(send, parent.pr, signal);
+  const topicGroups = await readStackMembership(send, topic.pr, signal);
+  const { pullRequests } = await readSelection(
+    send,
+    { pullRequests: { numbers: [parent.pr, topic.pr], fields: pullFields } },
+    signal
+  );
+  const lower = contentOf(pullRequests, parent.pr);
+  const upper = contentOf(pullRequests, topic.pr);
   if (
     !matchesPublishedPull(lower, parent) ||
     !matchesPublishedPull(upper, topic) ||
@@ -137,11 +137,7 @@ async function observe(
   )
     return { kind: 'unregistered' };
   if (lower.state === 'MERGED' && upper.baseRefName === 'main') {
-    const landed = await landingEvidence(
-      gh,
-      { ...lower, url: `https://github.com/rafaeltab/wallpaperdb/pull/${parent.pr}` },
-      signal
-    );
+    const landed = await landingEvidence(send, lower, signal);
     if (landed?.branch === 'main') return { kind: 'standalone' };
   }
   if (lower.state !== 'OPEN' || upper.baseRefName !== parent.branch)
@@ -149,10 +145,8 @@ async function observe(
   return planStackRegistration({ parent, topic }, upper.headRefOid, parentGroups, topicGroups);
 }
 
-function matchesPublishedPull(pull: z.infer<typeof pullSchema>, expected: Publication['parent']) {
-  return (
-    pull.number === expected.pr && !pull.isCrossRepository && pull.headRefName === expected.branch
-  );
+function matchesPublishedPull(pull: PublishedPull, expected: Publication['parent']) {
+  return !pull.isCrossRepository && pull.headRefName === expected.branch;
 }
 
 function planStackRegistration(

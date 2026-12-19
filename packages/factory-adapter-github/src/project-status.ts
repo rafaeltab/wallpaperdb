@@ -1,31 +1,21 @@
-import { z } from 'zod';
+import type { Issue } from '@wallpaperdb/github-sdk';
+import { issueContent } from './content-reads.js';
+import type { SdkSend } from './sdk-requests.js';
 import { GitHubAdapterError } from './errors.js';
 
-type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
+type ProjectItem = Issue['projectItems'][number];
 
-const projectEvidence = z.object({
-  errors: z.array(z.unknown()).max(0).optional(),
-  data: z.object({
-    repository: z.object({
-      issue: z.object({
-        number: z.number().int().positive(),
-        url: z.string(),
-        projectItems: z.object({
-          nodes: z.array(
-            z.object({
-              project: z.object({
-                number: z.number().int().positive(),
-                owner: z.object({ login: z.string() }),
-              }),
-              fieldValueByName: z.object({ name: z.string() }).nullable(),
-            })
-          ),
-          pageInfo: z.object({ hasNextPage: z.literal(false) }),
-        }),
-      }),
-    }),
-  }),
-});
+export const onProject = ({ project }: ProjectItem) =>
+  project.number === 7 && project.owner.login === 'rafaeltab';
+
+/** The option a Project item has chosen. A field that offers no options cannot be planned with. */
+export function chosenOption(item: ProjectItem, field: 'Priority' | 'Size' | 'Status') {
+  const value = item.fieldValues[field];
+  if (!value) return null;
+  if (!('optionId' in value) || value.optionId === null || value.name === null)
+    throw new GitHubAdapterError({ message: `Project field ${field} is not a single selection` });
+  return { optionId: value.optionId, name: value.name };
+}
 
 /**
  * Read the issue's WallpaperDB Project (rafaeltab project 7) status.
@@ -33,26 +23,13 @@ const projectEvidence = z.object({
  * Incomplete or mismatched evidence throws so callers fail closed.
  */
 export async function readProjectStatus(
-  gh: Read,
+  send: SdkSend,
   issue: number,
   url: string,
   signal?: AbortSignal
 ): Promise<string | null> {
-  const observed = projectEvidence.parse(
-    await gh(
-      [
-        'api',
-        'graphql',
-        '-f',
-        `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { issue(number:${issue}) { number url projectItems(first:100) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } pageInfo { hasNextPage } } } } }`,
-      ],
-      signal
-    )
-  ).data.repository.issue;
-  if (observed.number !== issue || observed.url !== url)
-    throw new GitHubAdapterError({ message: 'Mismatched project issue' });
-  const items = observed.projectItems.nodes.filter(
-    (item) => item.project.owner.login === 'rafaeltab' && item.project.number === 7
-  );
-  return items.length === 1 ? (items[0]?.fieldValueByName?.name ?? null) : null;
+  const observed = await issueContent(send, issue, ['projectItems', 'url'], signal, ['Status']);
+  if (observed.url !== url) throw new GitHubAdapterError({ message: 'Mismatched project issue' });
+  const [item, ...others] = observed.projectItems.filter(onProject);
+  return item && others.length === 0 ? (chosenOption(item, 'Status')?.name ?? null) : null;
 }

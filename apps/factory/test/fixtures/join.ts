@@ -4,7 +4,7 @@ import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { githubIssues } from '@wallpaperdb/factory-adapter-github';
 import { initializeState } from '@wallpaperdb/factory-platform';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { protocol, sendTo } from '@wallpaperdb/factory-test-fixtures';
 export async function joinFixture(
   options: {
     inProcess?: boolean;
@@ -207,30 +207,28 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
     },
   });
   await writeFile(join(host.directory, 'mcp-auth'), 'controlled-protocol');
-  const read = options.inProcess ? host.readGitHub : undefined;
-  const issues = githubIssues(
-    {
-      project: host.repository,
-      base: host.base,
-      ignoredCiChecks: options.ignoredCiChecks,
-      managedRebases: options.managedRebases,
-      readyPrerequisites: () =>
-        Effect.succeed([
-          ...(options.independentMain === 'with-prerequisite'
-            ? [{ issue: 1, pr: 101, commit: a }]
-            : []),
-          { issue: 3, pr: 103, commit: d },
-          {
-            issue: 4,
-            pr: 104,
-            commit: c,
-            context: options.context,
-            owningThreadId: options.owningThreadId,
-          },
-        ]),
-    },
-    read
-  );
+  const send = sendTo(host.github.github);
+  const issues = githubIssues({
+    send,
+    project: host.repository,
+    base: host.base,
+    ignoredCiChecks: options.ignoredCiChecks,
+    managedRebases: options.managedRebases,
+    readyPrerequisites: () =>
+      Effect.succeed([
+        ...(options.independentMain === 'with-prerequisite'
+          ? [{ issue: 1, pr: 101, commit: a }]
+          : []),
+        { issue: 3, pr: 103, commit: d },
+        {
+          issue: 4,
+          pr: 104,
+          commit: c,
+          context: options.context,
+          owningThreadId: options.owningThreadId,
+        },
+      ]),
+  });
   return {
     host,
     git,
@@ -238,28 +236,25 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
     c,
     looseHeadOrigin: joinLooseHeadOrigin,
     issues,
-    readGitHub: read,
     reopen: () =>
-      githubIssues(
-        {
-          project: host.repository,
-          base: host.base,
-          ignoredCiChecks: options.ignoredCiChecks,
-          managedRebases: options.managedRebases,
-          readyPrerequisites: () =>
-            Effect.succeed([
-              { issue: 3, pr: 103, commit: d },
-              {
-                issue: 4,
-                pr: 104,
-                commit: c,
-                context: options.context,
-                owningThreadId: options.owningThreadId,
-              },
-            ]),
-        },
-        read
-      ),
+      githubIssues({
+        send,
+        project: host.repository,
+        base: host.base,
+        ignoredCiChecks: options.ignoredCiChecks,
+        managedRebases: options.managedRebases,
+        readyPrerequisites: () =>
+          Effect.succeed([
+            { issue: 3, pr: 103, commit: d },
+            {
+              issue: 4,
+              pr: 104,
+              commit: c,
+              context: options.context,
+              owningThreadId: options.owningThreadId,
+            },
+          ]),
+      }),
     close: async () => {
       process.env.PATH = previous;
       if (fixture === undefined) delete process.env.FACTORY_FIXTURE;

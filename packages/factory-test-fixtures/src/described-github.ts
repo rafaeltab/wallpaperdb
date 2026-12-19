@@ -1,306 +1,126 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { GitHubDsl, RecordedHttpRequest } from '@wallpaperdb/github-tester';
 import { z } from 'zod';
+import {
+  blocker,
+  comparisonAnswer,
+  contents,
+  graphqlRequest,
+  historyAnswer,
+  index,
+  landedAnswer,
+  merge,
+  type Selection,
+  selectedFields,
+  selectionOf,
+  stack,
+  stackedState,
+  statusAnswer,
+  type Wanted,
+} from './described-answers.js';
+import { described, type IssueFacts, type PullRequestFacts } from './described-facts.js';
+import { statedGitHub } from './stated-github.js';
 
-const connection = <Schema extends z.ZodTypeAny>(node: Schema) =>
-  z
-    .object({ nodes: z.array(node) })
-    .default({ nodes: [] })
-    .transform(({ nodes }): z.output<Schema>[] => nodes);
-const reference = z.object({ number: z.number(), url: z.string() });
-const label = z.object({ name: z.string(), color: z.string().optional() });
-const choice = z.object({ name: z.string() }).nullish();
-
-const checkStatus = z.enum(['IN_PROGRESS', 'PENDING', 'QUEUED', 'REQUESTED', 'WAITING']);
-const check = z.object({
-  name: z.string().optional(),
-  context: z.string().optional(),
-  status: z.string().optional(),
-  state: z.enum(['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS']).optional(),
-  conclusion: z
-    .enum([
-      'ACTION_REQUIRED',
-      'CANCELLED',
-      'FAILURE',
-      'NEUTRAL',
-      'SKIPPED',
-      'STALE',
-      'STARTUP_FAILURE',
-      'SUCCESS',
-      'TIMED_OUT',
-    ])
-    .nullish(),
-  detailsUrl: z.string().nullish(),
-});
-
-const pullRequest = z.object({
-  number: z.number(),
-  title: z.string().optional(),
-  isDraft: z.boolean().optional(),
-  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  mergeable: z.enum(['CONFLICTING', 'MERGEABLE', 'UNKNOWN']).optional(),
-  labels: connection(label),
-  headRefName: z.string(),
-  headRefOid: z.string(),
-  baseRefName: z.string(),
-  baseRefOid: z.string(),
-  reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullish(),
-  reviews: connection(z.never()),
-  closingIssuesReferences: connection(reference),
-  mergeCommit: z.object({ oid: z.string() }).nullish(),
-  commits: connection(
-    z.object({
-      commit: z.object({
-        statusCheckRollup: z
-          .object({ contexts: connection(check) })
-          .nullable()
-          .optional(),
-      }),
-    })
-  ),
-});
-
-const issue = z.object({
-  number: z.number(),
-  title: z.string().optional(),
-  body: z.string(),
-  state: z.enum(['OPEN', 'CLOSED']),
-  author: z.object({ login: z.string() }),
-  labels: connection(label),
-  comments: z.object({ totalCount: z.number() }),
-  parent: reference.nullable(),
-  blockedBy: connection(reference),
-  projectItems: connection(
-    z.object({
-      project: z.object({ number: z.number(), owner: z.object({ login: z.string() }) }),
-      fieldValueByName: choice,
-      priority: choice,
-      size: choice,
-    })
-  ),
-  closedByPullRequestsReferences: connection(pullRequest),
-});
-
-const index = z.array(
-  z.object({
-    data: z.object({
-      repository: z
-        .object({
-          defaultBranchRef: z.object({ name: z.string(), target: z.object({ oid: z.string() }) }),
-        })
-        .optional(),
-      user: z.object({
-        projectV2: z.object({
-          items: connection(
-            z.object({
-              content: z.object({
-                __typename: z.enum(['Issue', 'PullRequest']),
-                number: z.number(),
-              }),
-            })
-          ),
-        }),
-      }),
-    }),
-  })
-);
-
-const contents = z.object({
-  data: z.object({ repository: z.record(z.unknown()) }),
-});
-
-type Issue = z.output<typeof issue>;
-type PullRequest = z.output<typeof pullRequest>;
+const repository = 'rafaeltab/wallpaperdb';
+const repositoryPath = `repos/${repository}`;
 
 export type AskScript = (args: string[], signal: AbortSignal) => Promise<unknown>;
 
-interface Wanted {
-  readonly issues: readonly number[];
-  readonly pullRequests: readonly number[];
-}
+/** What the script is asked with `gh issue view`, by the fields a selection asks of an issue. */
+const viewedIssueFields: Readonly<Record<string, string>> = {
+  'author body labels state title url': 'number,state,author,url,body,labels,title',
+  'body number state url': 'number,url,body,state',
+  'projectItems state': 'state,projectItems',
+  state: 'number,state',
+};
 
-const graphqlRequest = z.object({ query: z.string(), variables: z.record(z.unknown()) });
+/** What the script is asked with `gh pr view`, by the fields a selection asks of a pull request. */
+const viewedPullRequestFields: Readonly<Record<string, string>> = {
+  'headRefName headRefOid state url': 'url,state,headRefOid,headRefName',
+  'baseRefName headRefName headRefOid isCrossRepository state url':
+    'number,url,state,isCrossRepository,headRefName,headRefOid,baseRefName',
+  'baseRefName baseRefOid headRefName headRefOid mergeable state statusCheckRollup url':
+    'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
+  'baseRefName headRefName headRefOid state url': 'url,headRefName,baseRefName,headRefOid,state',
+  'baseRefName baseRefOid headRefName headRefOid isDraft mergeable state statusCheckRollup url':
+    'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup',
+  'author baseRefName baseRefOid headRefName headRefOid isCrossRepository state statusCheckRollup url':
+    'number,url,state,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid,statusCheckRollup,author',
+};
+const landingFields = 'closedByPullRequestsReferences state url';
+const statusFields = 'projectItems url';
 
 /**
- * Keeps the simulated GitHub equal to what the scripted `gh` describes, while some reads still go
- * through `gh` and others through the SDK. Before the simulated GitHub answers a read, the script
- * is asked for the same facts, so that its holds apply, and the answer is stated to the tester.
+ * Keeps the simulated GitHub equal to what the scripted `gh` describes. Before the simulated
+ * GitHub answers a read, the script is asked for the same facts, so that its holds apply, and the
+ * answer is stated to the tester.
  */
 export function describedGitHub(github: GitHubDsl, ask: AskScript, base: string) {
-  const statedIssues = new Map<number, Issue>();
-  const blockersOf = new Map<number, readonly number[]>();
-  const statedPullRequests = new Map<number, string>();
-  /** The pull requests each issue was last described as closed by. */
-  const closedBy = new Map<number, readonly number[]>();
-  const issueNumbers = new Set<number>();
-  const listed = new Set<number>();
-  const choices = new Map<string, string | null>();
-  const heads = new Map<string, string>();
-  let defaultBranch = { name: 'main', tip: base };
+  const stated = statedGitHub(github, base);
+  let defaultBranchStated = false;
 
-  function ensureIssue(number: number, author?: string) {
-    if (issueNumbers.has(number)) return;
-    github.createIssue({ number, author });
-    issueNumbers.add(number);
-  }
-
-  function choose(number: number, field: string, option: string | null) {
-    const key = `${number}/${field}`;
-    if ((choices.get(key) ?? null) === option) return;
-    github.setProjectFieldValue(number, field, option);
-    choices.set(key, option);
-  }
-
-  function stateIssue(described: Issue) {
-    const { number, title, body, state, labels, comments, parent, blockedBy, projectItems } =
-      described;
-    if (isDeepStrictEqual(statedIssues.get(number), described)) return;
-    for (const { name, color } of labels) if (color) github.setLabel(name, { color });
-    github.updateIssue(number, {
-      title: title ?? `Issue ${number}`,
-      body,
-      state,
-      labels: labels.map(({ name }) => name),
-      commentCount: comments.totalCount,
-    });
-    if (parent) ensureIssue(parent.number);
-    github.setIssueParent(number, parent?.number ?? null);
-    for (const blocker of blockersOf.get(number) ?? []) github.removeBlockedBy(number, blocker);
-    const blockers = blockedBy.map((blocker) => blocker.number).filter((n) => n !== number);
-    for (const blocker of blockers) {
-      ensureIssue(blocker);
-      github.addBlockedBy(number, blocker);
-    }
-    blockersOf.set(number, blockers);
-    const item = projectItems.find(
-      ({ project }) => project.number === 7 && project.owner.login === 'rafaeltab'
-    );
-    if (item) {
-      github.addProjectItem(number);
-      choose(number, 'Status', item.fieldValueByName?.name ?? null);
-      choose(number, 'Priority', item.priority?.name ?? null);
-      choose(number, 'Size', item.size?.name ?? null);
-    }
-    statedIssues.set(number, described);
-  }
-
-  function stateChecks(commit: string, checks: readonly z.output<typeof check>[]) {
-    for (const { name, context, status, state, conclusion, detailsUrl } of checks) {
-      if (name === undefined) {
-        github.setCommitStatus(commit, context ?? 'status', { state });
-        continue;
-      }
-      const running = checkStatus.safeParse(status).data;
-      github.startCheck(commit, name, { status: running, detailsUrl });
-      if (conclusion) github.completeCheck(commit, name, { conclusion });
-    }
-  }
-
-  function issuesClosedBy({ number, closingIssuesReferences }: PullRequest) {
-    const describedByIssue = [...closedBy].flatMap(([closed, by]) =>
-      by.includes(number) ? [closed] : []
-    );
-    const own = closingIssuesReferences.filter(({ url }) =>
-      url.startsWith('https://github.com/rafaeltab/wallpaperdb/')
-    );
-    return [...new Set([...own.map((closed) => closed.number), ...describedByIssue])].sort(
-      (left, right) => left - right
-    );
-  }
-
-  function statePullRequest(described: PullRequest, onItsBase: boolean) {
-    const { number, headRefName, headRefOid, baseRefName, baseRefOid, state, labels } = described;
-    const closingIssues = issuesClosedBy(described);
-    const key = JSON.stringify([described, closingIssues]);
-    const earlier = statedPullRequests.get(number);
-    if (earlier === key) return;
-    for (const closed of closingIssues) ensureIssue(closed);
-    for (const { name, color } of labels) if (color) github.setLabel(name, { color });
-    const onDefault = baseRefName === defaultBranch.name;
-    if (!onDefault && !heads.has(baseRefName)) {
-      github.forceMoveBranch(baseRefName, baseRefOid);
-      heads.set(baseRefName, baseRefOid);
-    }
-    if (!onDefault && onItsBase && heads.get(headRefName) !== headRefOid)
-      github.forceMoveBranch(headRefName, baseRefName);
-    heads.set(headRefName, headRefOid);
-    const changes = {
-      title: described.title ?? `Pull request ${number}`,
-      isDraft: described.isDraft ?? false,
-      mergeable: described.mergeable ?? 'MERGEABLE',
-      reviewDecision: described.reviewDecision ?? null,
-      labels: labels.map(({ name }) => name),
-      closingIssues,
-      baseRefName,
-      headRefOid,
-    } as const;
-    if (earlier === undefined) github.createPullRequest({ number, headRefName, ...changes });
-    else github.updatePullRequest(number, changes);
-    stateChecks(
-      headRefOid,
-      described.commits.flatMap(({ commit }) => commit.statusCheckRollup?.contexts ?? [])
-    );
-    if (state === 'CLOSED') github.closePullRequest(number);
-    if (state === 'MERGED') {
-      github.mergePullRequest(number, { commit: described.mergeCommit?.oid });
-      // Merging closes these issues, and the script may describe them otherwise.
-      for (const closed of closingIssues) statedIssues.delete(closed);
-    }
-    statedPullRequests.set(number, key);
+  async function merged(number: number, signal: AbortSignal) {
+    const answer = merge.safeParse(await ask(['api', `${repositoryPath}/pulls/${number}`], signal));
+    return answer.success ? answer.data : undefined;
   }
 
   /** The script compares only commits of its repository, and describes other layers as stacked. */
-  async function standsOnItsBase(described: PullRequest, signal: AbortSignal) {
-    const { baseRefName, baseRefOid, headRefOid } = described;
-    if (baseRefName === defaultBranch.name) return false;
+  async function standsOnItsBase(facts: PullRequestFacts, signal: AbortSignal) {
+    const { baseRefName, baseRefOid, headRefOid } = facts;
+    if (baseRefName === undefined || baseRefName === stated.defaultBranch().name) return false;
+    if (baseRefOid === undefined) return true;
     const relation = z
       .object({ status: z.string() })
       .safeParse(
-        await ask(
-          ['api', `repos/rafaeltab/wallpaperdb/compare/${baseRefOid}...${headRefOid}`],
-          signal
-        )
+        await ask(['api', `${repositoryPath}/compare/${baseRefOid}...${headRefOid}`], signal)
       );
     return !relation.success || relation.data.status === 'ahead';
   }
 
-  async function contentsOf({ issues, pullRequests }: Wanted, signal: AbortSignal) {
+  async function statePullRequests(facts: readonly PullRequestFacts[], signal: AbortSignal) {
+    const ordered = [...facts].sort((left, right) => left.number - right.number);
+    const complete: (readonly [PullRequestFacts, boolean])[] = [];
+    for (const told of ordered) {
+      const merging =
+        told.state === 'MERGED' &&
+        told.mergeCommit === undefined &&
+        stated.pullRequest(told.number)?.state !== 'MERGED';
+      const mergeCommit = merging
+        ? ((await merged(told.number, signal))?.merge_commit_sha ?? undefined)
+        : told.mergeCommit;
+      complete.push([{ ...told, mergeCommit }, await standsOnItsBase(told, signal)]);
+    }
+    for (const [told, stacked] of complete) stated.statePullRequest(told, stacked);
+  }
+
+  async function contentsOf({ issues, pullRequests }: Wanted, fields: string, signal: AbortSignal) {
     if (issues.length + pullRequests.length === 0) return {};
     const query = [
       ...issues.map((number) => `i${number}:issue(number:${number})`),
       ...pullRequests.map((number) => `p${number}:pullRequest(number:${number})`),
     ].join(' ');
-    return contents.parse(await ask(['api', 'graphql', '-f', `query=${query}`], signal)).data
-      .repository;
+    return contents.parse(await ask(['api', 'graphql', '-f', `query=${query} ${fields}`], signal))
+      .data.repository;
   }
 
-  async function state(wanted: Wanted, signal: AbortSignal) {
-    const found = await contentsOf(wanted, signal);
+  async function stateContents(wanted: Wanted, signal: AbortSignal, fields = '') {
+    const found = await contentsOf(wanted, fields, signal);
     const issues = wanted.issues.flatMap((number) => {
-      const described = issue.nullable().parse(found[`i${number}`] ?? null);
-      return described?.number === number ? [described] : [];
+      const told = described.issueContent.nullable().parse(found[`i${number}`] ?? null);
+      return told?.number === number ? [told] : [];
     });
-    const pullRequests = new Map<number, PullRequest>();
+    const pullRequests = new Map<number, PullRequestFacts>();
     for (const number of wanted.pullRequests) {
-      const described = pullRequest.nullable().parse(found[`p${number}`] ?? null);
-      if (described) pullRequests.set(number, described);
+      const told = described.pullRequestContent.nullable().parse(found[`p${number}`] ?? null);
+      if (told) pullRequests.set(number, told);
     }
-    for (const { number, closedByPullRequestsReferences } of issues) {
-      closedBy.set(
-        number,
-        closedByPullRequestsReferences.map((described) => described.number)
-      );
-      for (const described of closedByPullRequestsReferences)
-        if (!pullRequests.has(described.number)) pullRequests.set(described.number, described);
+    for (const { number, author } of issues) stated.ensureIssue(number, author);
+    for (const { number, closedBy = [] } of issues) {
+      stated.stateClosing(number, closedBy);
+      for (const told of closedBy)
+        if (!pullRequests.has(told.number)) pullRequests.set(told.number, told);
     }
-    const stacked = new Map<number, boolean>();
-    for (const described of pullRequests.values())
-      stacked.set(described.number, await standsOnItsBase(described, signal));
-    const ordered = [...pullRequests.values()].sort((left, right) => left.number - right.number);
-    for (const described of issues) ensureIssue(described.number, described.author.login);
-    for (const described of ordered)
-      statePullRequest(described, stacked.get(described.number) ?? false);
-    for (const described of issues) stateIssue(described);
+    await statePullRequests([...pullRequests.values()], signal);
+    for (const told of issues) stated.stateIssue(told);
   }
 
   async function stateProject(filter: string, signal: AbortSignal) {
@@ -318,42 +138,286 @@ export function describedGitHub(github: GitHubDsl, ask: AskScript, base: string)
       )
     );
     const branch = pages[0]?.data.repository?.defaultBranchRef;
-    defaultBranch = branch
+    const defaultBranch = branch
       ? { name: branch.name, tip: branch.target.oid }
       : { name: 'main', tip: base };
     const members = pages.flatMap(({ data }) =>
-      data.user.projectV2.items.map(({ content }) => content)
+      data.user.projectV2.items.nodes.map(({ content }) => content)
     );
     const numbers = (kind: 'Issue' | 'PullRequest') =>
       members.filter(({ __typename }) => __typename === kind).map(({ number }) => number);
-    await state({ issues: numbers('Issue'), pullRequests: numbers('PullRequest') }, signal);
-    github.setDefaultBranch(defaultBranch);
-    const current = new Set(members.map(({ number }) => number));
-    for (const number of current) {
-      if (listed.has(number)) continue;
-      github.addProjectItem(number);
-      listed.add(number);
+    await stateContents({ issues: numbers('Issue'), pullRequests: numbers('PullRequest') }, signal);
+    stated.stateDefaultBranch(defaultBranch);
+    stated.stateMembers(new Set(members.map(({ number }) => number)), !filter.includes('is:'));
+  }
+
+  async function stateViewedIssue(number: number, fields: string, signal: AbortSignal) {
+    const told = described.viewedIssue
+      .nullable()
+      .parse(
+        await ask(['issue', 'view', String(number), '--repo', repository, '--json', fields], signal)
+      );
+    if (told && (told.number ?? number) === number) stated.stateIssue({ ...told, number });
+  }
+
+  async function viewedPullRequest(number: number, fields: string, signal: AbortSignal) {
+    const told = described.viewedPullRequest
+      .nullable()
+      .parse(
+        await ask(['pr', 'view', String(number), '--repo', repository, '--json', fields], signal)
+      );
+    return told?.number === number ? [told] : [];
+  }
+
+  async function stateProjectStatus(issue: number, signal: AbortSignal) {
+    const query = `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { issue(number:${issue}) { projectItems(first:100) { nodes { fieldValueByName(name:"Status") } } } } }`;
+    const { errors, data } = statusAnswer.parse(await ask(['api', 'graphql', '-f', query], signal));
+    if (errors) {
+      github.failNextRequest(
+        { kind: 'graphql-errors', errors },
+        { operation: 'selectIssuesAndPullRequests' }
+      );
+      return;
     }
-    if (filter.includes('is:')) return;
-    for (const number of listed) {
-      if (current.has(number)) continue;
-      github.archiveProjectItem(number);
-      listed.delete(number);
+    const [item] = data?.repository.issue.projectItems.nodes ?? [];
+    stated.stateIssue({ number: issue, choices: { Status: item?.fieldValueByName?.name ?? null } });
+  }
+
+  async function stateMerge(number: number, signal: AbortSignal) {
+    const answer = await merged(number, signal);
+    if (!answer) return;
+    const name = z
+      .object({ default_branch: z.string() })
+      .parse(await ask(['api', repositoryPath], signal)).default_branch;
+    if (name !== stated.defaultBranch().name) stated.stateDefaultBranch({ name });
+    if (stated.pullRequest(number) && !answer.merged) return;
+    stated.statePullRequest(
+      {
+        number,
+        state: answer.merged ? 'MERGED' : undefined,
+        baseRefName: answer.base.ref,
+        headRefOid: answer.head?.sha,
+        mergeCommit: answer.merge_commit_sha ?? undefined,
+      },
+      false
+    );
+  }
+
+  async function stateClosingPullRequests(number: number, signal: AbortSignal) {
+    const query = `query=query { repository { issue(number:${number}) { closedByPullRequestsReferences } } }`;
+    const { defaultBranchRef, issue } = landedAnswer.parse(
+      await ask(['api', 'graphql', '-f', query], signal)
+    ).data.repository;
+    const closing = issue.closedByPullRequestsReferences.nodes;
+    stated.stateClosing(number, closing);
+    for (const pull of closing) await stateMerge(pull.number, signal);
+    stated.stateIssue({ number, state: issue.state });
+    stated.stateDefaultBranch({ name: defaultBranchRef.name, tip: defaultBranchRef.target.oid });
+  }
+
+  async function stateComparison(
+    [pr, destination]: readonly number[],
+    [target]: readonly string[],
+    signal: AbortSignal
+  ) {
+    const answer = comparisonAnswer.parse(
+      await ask(
+        [
+          'api',
+          'graphql',
+          '-f',
+          'query=query FactoryRebaseWrite',
+          '-F',
+          `topic=${pr}`,
+          '-F',
+          `destination=${destination ?? pr}`,
+          '-f',
+          `qualified=refs/heads/${target}`,
+          '-F',
+          `withDestination=${destination !== undefined}`,
+        ],
+        signal
+      )
+    ).data.repository;
+    const compared = [answer.topic, answer.destination].flatMap((pull) => (pull ? [pull] : []));
+    await statePullRequests(compared, signal);
+    if (target && answer.target) stated.stateBranch(target, answer.target.target.oid);
+  }
+
+  async function stateTargetHistory(number: number, signal: AbortSignal) {
+    const { timelineItems, ...told } = historyAnswer.parse(
+      await ask(
+        ['api', 'graphql', '-f', 'query=query FactoryOldRebaseTarget', '-F', `number=${number}`],
+        signal
+      )
+    ).data.repository.pullRequest;
+    await statePullRequests([told], signal);
+    stated.stateRewrites(
+      told,
+      timelineItems.nodes.flatMap(({ beforeCommit }) => (beforeCommit ? [beforeCommit.oid] : []))
+    );
+  }
+
+  async function stateSelection(selection: Selection, signal: AbortSignal) {
+    const { issues, pullRequests, branches, issueFields, pullRequestFields } = selection;
+    if (branches.length > 0) return stateComparison(pullRequests, branches, signal);
+    if (issueFields === landingFields) {
+      for (const number of issues) await stateClosingPullRequests(number, signal);
+      return;
+    }
+    if (issueFields === statusFields) {
+      for (const number of issues) await stateProjectStatus(number, signal);
+      return;
+    }
+    if (pullRequestFields.includes('latestBaseRefEvents')) {
+      for (const number of pullRequests) await stateTargetHistory(number, signal);
+      return;
+    }
+    const viewedIssue = viewedIssueFields[issueFields];
+    if (viewedIssue) {
+      for (const number of issues) await stateViewedIssue(number, viewedIssue, signal);
+      return;
+    }
+    const viewedPulls = viewedPullRequestFields[pullRequestFields];
+    if (viewedPulls && issues.length === 0) {
+      const told: PullRequestFacts[] = [];
+      for (const number of pullRequests)
+        told.push(...(await viewedPullRequest(number, viewedPulls, signal)));
+      return statePullRequests(told, signal);
+    }
+    const admission = issueFields.startsWith('author blockedBy body ');
+    return stateContents(
+      selection,
+      signal,
+      admission ? 'number url state body author { login } labels(first:100) { nodes { name }' : ''
+    );
+  }
+
+  async function stateSearch(
+    { head, base: onto }: Record<string, unknown>,
+    query: string,
+    signal: AbortSignal
+  ) {
+    const fields = selectedFields(query, 'PullRequestFields').replaceAll(' ', ',');
+    const pulls = z
+      .array(described.viewedPullRequest)
+      .parse(
+        await ask(
+          [
+            'pr',
+            'list',
+            '--repo',
+            repository,
+            '--state',
+            'all',
+            '--head',
+            String(head),
+            ...(onto ? ['--base', String(onto)] : []),
+            '--json',
+            fields,
+          ],
+          signal
+        )
+      );
+    await statePullRequests(pulls, signal);
+  }
+
+  async function stateBlockers(number: number, signal: AbortSignal) {
+    const pages = z
+      .array(z.array(blocker))
+      .parse(
+        await ask(
+          [
+            'api',
+            `${repositoryPath}/issues/${number}/dependencies/blocked_by`,
+            '--paginate',
+            '--slurp',
+          ],
+          signal
+        )
+      );
+    stated.stateIssue({ number, blockers: pages.flat() } satisfies IssueFacts);
+  }
+
+  async function stateStacks(pullRequest: number, signal: AbortSignal) {
+    const answer = z
+      .array(stack)
+      .safeParse(
+        await ask(['api', `${repositoryPath}/stacks?pull_request=${pullRequest}`], signal)
+      );
+    const groups = answer.success ? answer.data : [];
+    for (const { base: onto, pull_requests: members } of groups) {
+      for (const [position, { number, state, merged_at: mergedAt, head }] of members.entries()) {
+        if (stated.pullRequest(number)) continue;
+        const [viewed] = await viewedPullRequest(
+          number,
+          'url,state,isCrossRepository,headRefName,headRefOid,baseRefName',
+          signal
+        );
+        const below = members[position - 1];
+        const told =
+          state && viewed?.headRefOid !== head?.sha
+            ? {
+                number,
+                state: stackedState(state, mergedAt),
+                headRefOid: head?.sha,
+                baseRefName: below ? stated.pullRequest(below.number)?.headRefName : onto?.ref,
+              }
+            : viewed;
+        await statePullRequests([told ?? { number }], signal);
+      }
+    }
+    stated.leaveStacks(
+      pullRequest,
+      groups.map(({ number }) => number)
+    );
+    for (const { number, pull_requests: members } of groups)
+      stated.stateStack(
+        number,
+        members.map((member) => member.number)
+      );
+  }
+
+  async function stateMain(signal: AbortSignal) {
+    const { object } = z
+      .object({ object: z.object({ sha: z.string() }) })
+      .parse(await ask(['api', `${repositoryPath}/git/ref/heads/main`], signal));
+    stated.stateDefaultBranch({ name: 'main', tip: object.sha });
+  }
+
+  async function beforeGraphql(body: string, signal: AbortSignal) {
+    const { query, variables } = graphqlRequest.parse(JSON.parse(body));
+    switch (/^query (\w+)/.exec(query)?.[1]) {
+      case 'ReadProjectIndex':
+        if (variables.after == null) await stateProject(String(variables.query ?? ''), signal);
+        return;
+      case 'SelectIssuesAndPullRequests':
+        return stateSelection(selectionOf(query, variables), signal);
+      case 'SelectPullRequests':
+        return stateSearch(variables, query, signal);
+      case 'ReadBranchRef':
+        return stateMain(signal);
     }
   }
 
-  return async ({ path, body }: RecordedHttpRequest, signal: AbortSignal): Promise<void> => {
-    if (path !== '/graphql') return;
-    const { query, variables } = graphqlRequest.parse(JSON.parse(body));
-    if (query.startsWith('query ReadProjectIndex(')) {
-      if (variables.after == null) await stateProject(String(variables.query ?? ''), signal);
-      return;
-    }
-    if (!query.startsWith('query SelectIssuesAndPullRequests(')) return;
-    const named = (variable: RegExp) =>
-      Object.entries(variables).flatMap(([name, value]) =>
-        variable.test(name) ? [z.number().parse(value)] : []
-      );
-    await state({ issues: named(/^issue\d+$/), pullRequests: named(/^pullRequest\d+$/) }, signal);
+  async function beforeRequest(
+    { method, path, body }: RecordedHttpRequest,
+    signal: AbortSignal
+  ): Promise<void> {
+    if (path === '/graphql') return beforeGraphql(body, signal);
+    if (method !== 'GET') return;
+    const [, pullRequest] = /\/pulls\/(\d+)$/.exec(path) ?? [];
+    if (pullRequest) return stateMerge(Number(pullRequest), signal);
+    const [, blocked] = /\/issues\/(\d+)\/dependencies\/blocked_by/.exec(path) ?? [];
+    if (blocked) return stateBlockers(Number(blocked), signal);
+    const [, stacked] = /\/stacks\?(?:.*&)?pull_request=(\d+)/.exec(path) ?? [];
+    if (stacked) return stateStacks(Number(stacked), signal);
+  }
+
+  return async (request: RecordedHttpRequest, signal: AbortSignal): Promise<void> => {
+    await beforeRequest(request, signal);
+    // A merge the script describes can have made the tip, so it is stated after the merge.
+    if (!defaultBranchStated) stated.stateDefaultBranch({});
+    defaultBranchStated = true;
   };
 }

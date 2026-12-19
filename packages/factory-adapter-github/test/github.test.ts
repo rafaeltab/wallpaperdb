@@ -1,21 +1,30 @@
+import {
+  drivenAdapterIntegrationTests,
+  protocol,
+  sendTo,
+} from '@wallpaperdb/factory-test-fixtures';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/index.js';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { projectStatusRequest } from '@wallpaperdb/factory-test-fixtures';
-import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
+import { intercepted } from './fixtures/github-reads.js';
+
 it(
   'translates external issue observations and rejects unverified or malformed dependency evidence',
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol();
-    const path = process.env.PATH;
-    const fixture = process.env.FACTORY_FIXTURE;
-    process.env.PATH = `${host.directory}:${path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
     try {
+      let statusReads = 0;
+      const send = sendTo(
+        intercepted(host.github.github, {
+          beforeSelection({ issues }) {
+            if (issues.fields.includes('projectItems')) statusReads += 1;
+          },
+        })
+      );
       const adapter = githubIssues({
         project: host.repository,
+        send,
         base: host.base,
       });
       expect(await Effect.runPromise(adapter.inspect(576))).toEqual({
@@ -34,10 +43,6 @@ it(
       });
       await host.save({ projectStatuses: { 576: null } });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ projectStatus: null });
-      const statusReads = async () =>
-        (await host.calls()).filter(
-          (call) => call.binary === 'gh' && projectStatusRequest(call.args) !== undefined
-        ).length;
       await host.save({ projectStatusFailure: true });
       await expect(Effect.runPromise(adapter.inspect(576))).rejects.toMatchObject({
         _tag: 'Unavailable',
@@ -46,20 +51,20 @@ it(
         open: true,
         projectStatus: null,
       });
-      const continuationReads = await statusReads();
+      const continuationReads = statusReads;
       await Effect.runPromise(adapter.inspect(576, { continuation: true }));
-      expect(await statusReads()).toBe(continuationReads);
+      expect(statusReads).toBe(continuationReads);
       await host.save({
         projectStatusFailure: false,
         projectStatuses: {},
         issueStates: { 576: 'CLOSED' },
       });
-      const before = await statusReads();
+      const before = statusReads;
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({
         open: false,
         projectStatus: null,
       });
-      expect(await statusReads()).toBe(before);
+      expect(statusReads).toBe(before);
       await host.save({ issueStates: {} });
       await host.save({ blockers: [{ number: 573, state: 'open' }] });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: false });
@@ -85,6 +90,7 @@ it(
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: true });
       const verified = githubIssues({
         project: host.repository,
+        send,
         base: host.base,
         readyPrerequisites: () => Effect.succeed([{ issue: 573, pr: 591, commit: host.base }]),
       });
@@ -109,14 +115,11 @@ it(
         blockers: Array.from({ length: 101 }, (_, index) => ({ number: index + 1, state: 'open' })),
       });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: false });
-      await host.save({ githubMalformed: true });
+      host.github.failNextRequest({ kind: 'http-status', status: 502 });
       await expect(Effect.runPromise(adapter.inspect(576))).rejects.toMatchObject({
         _tag: 'Unavailable',
       });
     } finally {
-      process.env.PATH = path;
-      if (fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = fixture;
       await host.cleanup();
     }
   }
@@ -127,10 +130,6 @@ it(
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol();
-    const path = process.env.PATH;
-    const previous = process.env.FACTORY_FIXTURE;
-    process.env.PATH = `${host.directory}:${path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
     try {
       const { execFileSync } = await import('node:child_process');
       const git = (...args: string[]) =>
@@ -160,6 +159,7 @@ it(
       const divergent = git('rev-parse', 'HEAD');
       const adapter = githubIssues({
         project: host.repository,
+        send: sendTo(host.github.github),
         base: host.base,
         readyPrerequisites: () =>
           Effect.succeed([
@@ -194,9 +194,6 @@ it(
       });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: false });
     } finally {
-      process.env.PATH = path;
-      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous;
       await host.cleanup();
     }
   }
@@ -206,13 +203,17 @@ it(
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol();
-    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = `${host.directory}:${previous.path}`;
-    process.env.FACTORY_FIXTURE = host.configFile;
     try {
       await host.save({ prHead: host.base, base: host.base });
-      const configuration = {
+      const pullRequestReads: number[] = [];
+      const adapter = githubIssues({
         project: host.repository,
+        send: sendTo(
+          intercepted(host.github.github, {
+            beforeSelection: ({ pullRequests }) =>
+              void pullRequestReads.push(...pullRequests.numbers),
+          })
+        ),
         base: host.base,
         readyPrerequisites: () =>
           Effect.succeed(
@@ -222,19 +223,13 @@ it(
               commit: host.base,
             }))
           ),
-      };
-      const adapter = githubIssues(configuration, host.readGitHub);
+      });
       expect(await Effect.runPromise(adapter.inspect(585))).toMatchObject({
         open: true,
         blockersReady: true,
       });
-      expect(
-        (await host.calls()).filter((call) => call.args[0] === 'pr' && call.args[1] === 'view')
-      ).toHaveLength(0);
+      expect(pullRequestReads).toEqual([]);
     } finally {
-      process.env.PATH = previous.path;
-      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous.fixture;
       await host.cleanup();
     }
   }

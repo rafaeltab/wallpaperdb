@@ -6,6 +6,7 @@ import type { ListedProjectItem, Project } from './project.js';
 import type { IndexedProjectItem } from './project-index.js';
 import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
+import type { PullRequestMerge } from './pull-request-merge.js';
 import type { RateLimit } from './rate-limit.js';
 import type { RestPullRequest } from './rest-pull-request.js';
 import type { Repository } from './repository.js';
@@ -111,12 +112,44 @@ export type ItemRead<Item> =
   | { readonly number: number; readonly ok: true; readonly item: Item }
   | { readonly number: number; readonly ok: false; readonly failure: GitHubFailure };
 
+export interface BranchLookup {
+  readonly name: string;
+  readonly oid: string | null;
+}
+
+/** What to read in one request. Reading a branch needs access to the repository's contents. */
+export interface ItemSelection<
+  IssueField extends keyof Issue,
+  PullRequestField extends keyof SelectedPullRequest,
+> {
+  readonly issues?: FieldSelection<IssueField>;
+  readonly pullRequests?: FieldSelection<PullRequestField>;
+  readonly branches?: readonly string[];
+  readonly defaultBranch?: boolean;
+}
+
 export interface SelectedIssuesAndPullRequests<
   IssueField extends keyof Issue,
   PullRequestField extends keyof SelectedPullRequest,
 > {
   readonly issues: readonly ItemRead<Pick<Issue, IssueField>>[];
   readonly pullRequests: readonly ItemRead<Pick<SelectedPullRequest, PullRequestField>>[];
+  readonly branches: readonly BranchLookup[];
+  readonly defaultBranch: { readonly name: string; readonly oid: string } | null;
+}
+
+export interface PullRequestSelection<Field extends keyof SelectedPullRequest>
+  extends PagedOptions {
+  readonly fields: readonly Field[];
+  readonly states?: readonly PullRequest['state'][];
+  readonly head?: string;
+  readonly base?: string;
+  readonly limit?: number;
+}
+
+export interface SelectedPullRequestList<Field extends keyof SelectedPullRequest> {
+  readonly pullRequests: readonly Pick<SelectedPullRequest, Field>[];
+  readonly totalCount: number;
 }
 
 export interface WorkflowRunListOptions extends PagedOptions {
@@ -289,22 +322,26 @@ export interface GitHub {
     options?: CallOptions
   ): Promise<GitHubResult<readonly PullRequestLookup[]>>;
   listPullRequests(options?: PullRequestListOptions): Promise<GitHubResult<PullRequestList>>;
+  selectPullRequests<Field extends keyof SelectedPullRequest>(
+    selection: PullRequestSelection<Field>
+  ): Promise<GitHubResult<SelectedPullRequestList<Field>>>;
+  readPullRequestMerge(
+    number: number,
+    options?: CallOptions
+  ): Promise<GitHubResult<PullRequestMerge>>;
   readIssuesAndPullRequests(
     numbers: IssueAndPullRequestNumbers,
     options?: IssueReadOptions
   ): Promise<GitHubResult<IssueAndPullRequestLookups>>;
   /**
-   * Reads only the named fields, with the token access those fields need, in one request. An item
-   * that is missing or cannot be read fails by itself.
+   * Reads only the named fields, with the token access those fields need, and the named branches in
+   * one request. An item that is missing or cannot be read fails by itself.
    */
   selectIssuesAndPullRequests<
     IssueField extends keyof Issue = never,
     PullRequestField extends keyof SelectedPullRequest = never,
   >(
-    selection: {
-      readonly issues?: FieldSelection<IssueField>;
-      readonly pullRequests?: FieldSelection<PullRequestField>;
-    },
+    selection: ItemSelection<IssueField, PullRequestField>,
     options?: IssueReadOptions
   ): Promise<GitHubResult<SelectedIssuesAndPullRequests<IssueField, PullRequestField>>>;
   /**

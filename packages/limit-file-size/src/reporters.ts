@@ -73,16 +73,13 @@ export const reporters: Record<string, Reporter> = {
 	"json-pretty": json(2),
 };
 
-/**
- * Whether to colour output: `FORCE_COLOR` decides when set, as in Node, then a
- * non-empty `NO_COLOR` turns colour off, and otherwise a terminal turns it on.
- */
+/** Colour as Node decides it: `FORCE_COLOR` overrides `NO_COLOR`. */
 export function useColour(
 	env: Readonly<Record<string, string | undefined>>,
 	isTerminal: boolean,
 ) {
 	const force = env.FORCE_COLOR;
-	if (force !== undefined) return force !== "0" && force !== "false";
+	if (force !== undefined) return ["", "1", "2", "3", "true"].includes(force);
 	if (env.NO_COLOR) return false;
 	return isTerminal;
 }

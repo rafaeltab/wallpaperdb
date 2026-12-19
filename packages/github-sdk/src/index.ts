@@ -2,6 +2,7 @@ export type { BranchRef, CommitDetails, GitActor, GitSignature } from './branch-
 export { createGitHub } from './client.js';
 export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
 export type {
+  Access,
   CallOptions,
   CheckReference,
   CheckRequirement,
@@ -18,6 +19,7 @@ export type {
   IssueLookup,
   IssueReadOptions,
   PagedOptions,
+  ProjectAccess,
   ProjectItemList,
   ProjectItemListOptions,
   ProjectReference,

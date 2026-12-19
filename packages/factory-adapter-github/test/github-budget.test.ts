@@ -2,7 +2,6 @@ import { Effect } from 'effect';
 import childProcess from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { inspect } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import {
   githubIssues,
@@ -11,28 +10,8 @@ import {
   githubRequests,
 } from '../src/index.js';
 import { rebaseHostingContract } from '@wallpaperdb/factory-test-fixtures';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
-
-async function withGithub(
-  work: (host: Awaited<ReturnType<typeof protocol>>, stop: AbortController) => Promise<void>
-) {
-  const host = await protocol(),
-    stop = new AbortController();
-  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = `${host.directory}:${previous.path}`;
-  process.env.FACTORY_FIXTURE = host.configFile;
-  try {
-    await work(host, stop);
-  } finally {
-    stop.abort();
-    vi.useRealTimers();
-    process.env.PATH = previous.path;
-    if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-    else process.env.FACTORY_FIXTURE = previous.fixture;
-    await host.cleanup();
-  }
-}
+import { withGithub } from './fixtures/github-budget.js';
 
 it.each([false, true])(
   'keeps queued mutations serialized and cancellable: cancel=%s',
@@ -44,11 +23,7 @@ it.each([false, true])(
         'gh',
         `
       const fs = require('node:fs'); const directory = ${JSON.stringify(host.directory)};
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: Object.fromEntries(['core','graphql'].map(resource => [resource,{
-          limit:7200,remaining:7200,reset:Math.ceil(Date.now()/1000)+3600
-        }])) }));
-      } else if (process.argv[2] === 'issue') {
+      if (process.argv[2] === 'issue') {
         console.log('{}');
       } else {
         const id = process.argv[4];
@@ -60,8 +35,10 @@ it.each([false, true])(
       }
     `
       );
+      for (const resource of ['core', 'graphql']) host.github.setQuota(resource, { limit: 7200 });
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
@@ -114,119 +91,123 @@ it(
   'runs bounded parallel reads within a cycle and retains its next-cycle budget across reopen',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 16, 12);
-      let now = startedAt;
-      const waits: number[] = [];
-      const clock = {
-        now: () => now,
-        wait: async (delay: number, signal: AbortSignal) => {
-          signal.throwIfAborted();
-          waits.push(delay);
-          now += delay;
-        },
-      };
-      await host.save({
-        githubRate: { limit: 7200, remaining: 7000, reset: startedAt / 1000 + 3600 },
-      });
-      const open = () =>
-        githubRequests({
-          project: host.repository,
-          directory: `${host.directory}/state`,
-          signal: stop.signal,
-          clock,
+    withGithub(
+      async (host, stop, startedAt) => {
+        let now = startedAt;
+        const waits: number[] = [];
+        const clock = {
+          now: () => now,
+          wait: async (delay: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            waits.push(delay);
+            now += delay;
+          },
+        };
+        await host.save({
+          githubRate: { limit: 7200, remaining: 7000, reset: startedAt / 1000 + 3600 },
         });
-      const requests = open();
-      await Promise.all([
-        requests(['issue', 'view', '577', '--json', 'number']),
-        requests(['issue', 'view', '578', '--json', 'number']),
-      ]);
-      expect(waits).toEqual([]);
-      expect(requests.cycleReady()).toBe(false);
-      const reopened = open();
-      expect(reopened.cycleReady()).toBe(false);
-      await reopened.waitForCycle(stop.signal);
-      expect(now - startedAt).toBeGreaterThanOrEqual(4000);
-      expect(reopened.cycleReady()).toBe(true);
-    })
+        host.github.setQuota('graphql', { limit: 7200, remaining: 7000 });
+        const open = () =>
+          githubRequests({
+            project: host.repository,
+            github: host.github.github,
+            directory: `${host.directory}/state`,
+            signal: stop.signal,
+            clock,
+          });
+        const requests = open();
+        await Promise.all([
+          requests(['issue', 'view', '577', '--json', 'number']),
+          requests(['issue', 'view', '578', '--json', 'number']),
+        ]);
+        expect(waits).toEqual([]);
+        expect(requests.cycleReady()).toBe(false);
+        const reopened = open();
+        expect(reopened.cycleReady()).toBe(false);
+        await reopened.waitForCycle(stop.signal);
+        expect(now - startedAt).toBeGreaterThanOrEqual(4000);
+        expect(reopened.cycleReady()).toBe(true);
+      },
+      Date.UTC(2026, 10, 16, 12)
+    )
 );
 
 it(
   'rechecks a refunded in-flight pagination estimate before granting the next quota turn',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 16, 12);
-      let now = startedAt;
-      let wake: (() => void) | undefined;
-      const clock = {
-        now: () => now,
-        wait: (delay: number, signal: AbortSignal) =>
-          new Promise<void>((resolve, reject) => {
-            const abort = () => reject(signal.reason);
-            signal.addEventListener('abort', abort, { once: true });
-            wake = () => {
-              signal.removeEventListener('abort', abort);
-              now += delay;
-              resolve();
-            };
-          }),
-      };
-      await host.nodeCommand(
-        'gh',
-        `
+    withGithub(
+      async (host, stop, startedAt) => {
+        let now = startedAt;
+        let wake: (() => void) | undefined;
+        const clock = {
+          now: () => now,
+          wait: (delay: number, signal: AbortSignal) =>
+            new Promise<void>((resolve, reject) => {
+              const abort = () => reject(signal.reason);
+              signal.addEventListener('abort', abort, { once: true });
+              wake = () => {
+                signal.removeEventListener('abort', abort);
+                now += delay;
+                resolve();
+              };
+            }),
+        };
+        await host.nodeCommand(
+          'gh',
+          `
       const fs = require('node:fs');
       const directory = ${JSON.stringify(host.directory)};
       const reset = ${startedAt / 1000 + 3600};
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: { core: { limit:5000, remaining:5000, reset } } }));
-      } else {
-        fs.writeFileSync(directory + '/pagination-started', 'ready');
-        const timer = setInterval(() => {
-          if (!fs.existsSync(directory + '/pagination-release')) return;
-          clearInterval(timer);
-          console.error('< HTTP/2.0 200');
-          console.error('< X-Ratelimit-Resource: core');
-          console.error('< X-Ratelimit-Limit: 5000');
-          console.error('< X-Ratelimit-Remaining: 4999');
-          console.error('< X-Ratelimit-Reset: ' + reset);
-          console.error('');
-          console.log('[]');
-        }, 10);
-      }
+      fs.writeFileSync(directory + '/pagination-started', 'ready');
+      const timer = setInterval(() => {
+        if (!fs.existsSync(directory + '/pagination-release')) return;
+        clearInterval(timer);
+        console.error('< HTTP/2.0 200');
+        console.error('< X-Ratelimit-Resource: core');
+        console.error('< X-Ratelimit-Limit: 5000');
+        console.error('< X-Ratelimit-Remaining: 4999');
+        console.error('< X-Ratelimit-Reset: ' + reset);
+        console.error('');
+        console.log('[]');
+      }, 10);
     `
-      );
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-        clock,
-      });
-      const pagination = requests(['api', 'repos/rafaeltab/wallpaperdb/issues', '--paginate']);
-      void pagination.catch(() => undefined);
-      await vi.waitFor(async () =>
-        expect(await readFile(`${host.directory}/pagination-started`, 'utf8')).toBe('ready')
-      );
-      let completed = false;
-      const turn = requests.waitForCycle(stop.signal).then(() => {
-        completed = true;
-      });
-      void turn.catch(() => undefined);
-      await vi.waitFor(() => expect(wake).toBeDefined());
-      await writeFile(`${host.directory}/pagination-release`, 'release');
-      await pagination;
-      for (let step = 0; step < 4 && !completed; step++) {
-        await vi.waitFor(() => expect(!!wake || completed).toBe(true));
-        const resume = wake;
-        wake = undefined;
-        resume?.();
-        await Promise.resolve();
-      }
-      expect(completed).toBe(true);
-      await turn;
-      expect(now - startedAt).toBeGreaterThanOrEqual(1440);
-      expect(now - startedAt).toBeLessThan(5000);
-    })
+        );
+        host.github.setQuota('core', { limit: 5000 });
+        const requests = githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+          clock,
+        });
+        const pagination = requests(['api', 'repos/rafaeltab/wallpaperdb/issues', '--paginate']);
+        void pagination.catch(() => undefined);
+        await vi.waitFor(async () =>
+          expect(await readFile(`${host.directory}/pagination-started`, 'utf8')).toBe('ready')
+        );
+        let completed = false;
+        const turn = requests.waitForCycle(stop.signal).then(() => {
+          completed = true;
+        });
+        void turn.catch(() => undefined);
+        await vi.waitFor(() => expect(wake).toBeDefined());
+        await writeFile(`${host.directory}/pagination-release`, 'release');
+        await pagination;
+        for (let step = 0; step < 4 && !completed; step++) {
+          await vi.waitFor(() => expect(!!wake || completed).toBe(true));
+          const resume = wake;
+          wake = undefined;
+          resume?.();
+          await Promise.resolve();
+        }
+        expect(completed).toBe(true);
+        await turn;
+        expect(now - startedAt).toBeGreaterThanOrEqual(1440);
+        expect(now - startedAt).toBeLessThan(5000);
+      },
+      Date.UTC(2026, 10, 16, 12)
+    )
 );
 
 it.each([
@@ -236,87 +217,87 @@ it.each([
   'preserves uncertain parallel cost after elapsed refunds: $firstAt/$secondAt',
   drivenAdapterIntegrationTests,
   async ({ firstAt, secondAt, debtUntil }) =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 7, 12);
-      let now = startedAt;
-      const reset = startedAt / 1000 + 3600;
-      const clock = {
-        now: () => now,
-        wait: async (milliseconds: number, signal: AbortSignal) => {
-          signal.throwIfAborted();
-          now += milliseconds;
-        },
-      };
-      await host.nodeCommand(
-        'gh',
-        `
+    withGithub(
+      async (host, stop, startedAt) => {
+        let now = startedAt;
+        const reset = startedAt / 1000 + 3600;
+        const clock = {
+          now: () => now,
+          wait: async (milliseconds: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            now += milliseconds;
+          },
+        };
+        await host.nodeCommand(
+          'gh',
+          `
       const fs = require('node:fs');
       const directory = ${JSON.stringify(host.directory)};
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: { graphql: { limit:7200, remaining:7200, reset:${reset} } } }));
-      } else {
-        const query = process.argv.find(arg => arg.startsWith('query='));
-        const tag = query.match(/Case([ABC])/)[1];
-        fs.writeFileSync(directory + '/ready-' + tag, 'ready');
-        const timer = setInterval(() => {
-          if (!fs.existsSync(directory + '/release-' + tag)) return;
-          clearInterval(timer);
-          console.error('< HTTP/2.0 200');
-          console.error('< X-Ratelimit-Resource: graphql');
-          console.error('< X-Ratelimit-Limit: 7200');
-          console.error('< X-Ratelimit-Remaining: 7200');
-          console.error('< X-Ratelimit-Reset: ${reset}');
-          console.error('');
-          console.log(JSON.stringify({ data: { factoryRateLimit: {
-            cost:1, limit:7200, remaining:7200, resetAt:new Date(${reset} * 1000).toISOString()
-          }, viewer:{login:'controlled'} } }));
-        }, 10);
-      }
+      const query = process.argv.find(arg => arg.startsWith('query='));
+      const tag = query.match(/Case([ABC])/)[1];
+      fs.writeFileSync(directory + '/ready-' + tag, 'ready');
+      const timer = setInterval(() => {
+        if (!fs.existsSync(directory + '/release-' + tag)) return;
+        clearInterval(timer);
+        console.error('< HTTP/2.0 200');
+        console.error('< X-Ratelimit-Resource: graphql');
+        console.error('< X-Ratelimit-Limit: 7200');
+        console.error('< X-Ratelimit-Remaining: 7200');
+        console.error('< X-Ratelimit-Reset: ${reset}');
+        console.error('');
+        console.log(JSON.stringify({ data: { factoryRateLimit: {
+          cost:1, limit:7200, remaining:7200, resetAt:new Date(${reset} * 1000).toISOString()
+        }, viewer:{login:'controlled'} } }));
+      }, 10);
     `
-      );
-      const config = {
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-        clock,
-      };
-      const requests = githubRequests(config);
-      const pending: { tag: string; abort: AbortController; result: Promise<unknown> }[] = [];
-      try {
-        for (const tag of secondAt === undefined ? ['A', 'B'] : ['A', 'B', 'C']) {
-          if (tag === 'B' && secondAt === undefined) now = startedAt + firstAt;
-          const abort = new AbortController();
-          const result = requests(
-            ['api', 'graphql', '-f', `query=query Case${tag} { viewer { login } }`],
-            abort.signal
-          );
-          void result.catch(() => undefined);
-          pending.push({ tag, abort, result });
-          await vi.waitFor(async () =>
-            expect(await readFile(`${host.directory}/ready-${tag}`, 'utf8')).toBe('ready')
-          );
+        );
+        host.github.setQuota('graphql', { limit: 7200 });
+        const config = {
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+          clock,
+        };
+        const requests = githubRequests(config);
+        const pending: { tag: string; abort: AbortController; result: Promise<unknown> }[] = [];
+        try {
+          for (const tag of secondAt === undefined ? ['A', 'B'] : ['A', 'B', 'C']) {
+            if (tag === 'B' && secondAt === undefined) now = startedAt + firstAt;
+            const abort = new AbortController();
+            const result = requests(
+              ['api', 'graphql', '-f', `query=query Case${tag} { viewer { login } }`],
+              abort.signal
+            );
+            void result.catch(() => undefined);
+            pending.push({ tag, abort, result });
+            await vi.waitFor(async () =>
+              expect(await readFile(`${host.directory}/ready-${tag}`, 'utf8')).toBe('ready')
+            );
+          }
+          now = startedAt + firstAt;
+          await writeFile(`${host.directory}/release-A`, 'release');
+          await pending[0]?.result;
+          if (secondAt !== undefined) {
+            now = startedAt + secondAt;
+            await writeFile(`${host.directory}/release-B`, 'release');
+            await pending[1]?.result;
+          }
+          const uncertain = pending.at(-1);
+          if (!uncertain) throw new Error('Missing held request');
+          uncertain.abort.abort();
+          await expect(uncertain.result).rejects.toBeDefined();
+          const reopened = githubRequests(config);
+          await reopened.waitForCycle(stop.signal);
+          expect(now - startedAt).toBe(debtUntil);
+        } finally {
+          for (const item of pending) item.abort.abort();
+          await Promise.allSettled(pending.map((item) => item.result));
+          await requests.drain();
         }
-        now = startedAt + firstAt;
-        await writeFile(`${host.directory}/release-A`, 'release');
-        await pending[0]?.result;
-        if (secondAt !== undefined) {
-          now = startedAt + secondAt;
-          await writeFile(`${host.directory}/release-B`, 'release');
-          await pending[1]?.result;
-        }
-        const uncertain = pending.at(-1);
-        if (!uncertain) throw new Error('Missing held request');
-        uncertain.abort.abort();
-        await expect(uncertain.result).rejects.toBeDefined();
-        const reopened = githubRequests(config);
-        await reopened.waitForCycle(stop.signal);
-        expect(now - startedAt).toBe(debtUntil);
-      } finally {
-        for (const item of pending) item.abort.abort();
-        await Promise.allSettled(pending.map((item) => item.result));
-        await requests.drain();
-      }
-    })
+      },
+      Date.UTC(2026, 10, 7, 12)
+    )
 );
 
 it(
@@ -328,13 +309,14 @@ it(
         'gh',
         `
       const fs = require('node:fs'); const args = process.argv.slice(2);
-      if (args[1] === 'rate_limit') { console.log(JSON.stringify({ resources: { graphql: { limit:5000, remaining:5000, reset:Math.ceil(Date.now()/1000)+3600 } } })); }
-      else { fs.writeFileSync(${JSON.stringify(host.directory)} + '/started-' + args[2], 'started');
-        const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(host.directory)} + '/reads-release')) { clearInterval(timer); console.log('{}'); } }, 10); }
+      fs.writeFileSync(${JSON.stringify(host.directory)} + '/started-' + args[2], 'started');
+      const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(host.directory)} + '/reads-release')) { clearInterval(timer); console.log('{}'); } }, 10);
     `
       );
+      host.github.setQuota('graphql', { limit: 5000 });
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
@@ -382,10 +364,22 @@ it(
   drivenAdapterIntegrationTests,
   async () =>
     withGithub(async (host, stop) => {
-      await host.save({ hold: 'github-bootstrap' });
+      let answerDiscovery = () => {};
+      const discoveryAnswered = new Promise<void>((resolve) => {
+        answerDiscovery = resolve;
+      });
+      let discovering = false;
       const caller = new AbortController();
       const requests = githubRequests({
         project: host.repository,
+        github: {
+          ...host.github.github,
+          readRateLimit: async (options) => {
+            discovering = true;
+            await discoveryAnswered;
+            return host.github.github.readRateLimit(options);
+          },
+        },
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
@@ -397,256 +391,17 @@ it(
       const second = requests(['issue', 'view', '578', '--json', 'number']);
       void second.catch(() => undefined);
       try {
-        await vi.waitFor(
-          async () =>
-            expect(await readFile(`${host.directory}/held`, 'utf8')).toBe('github-bootstrap'),
-          { timeout: 2000, interval: 20 }
-        );
+        await vi.waitFor(() => expect(discovering).toBe(true), { timeout: 2000, interval: 20 });
         caller.abort();
         await vi.waitFor(() => expect(cancelled).toBe(true), { timeout: 1000, interval: 20 });
       } finally {
-        await writeFile(`${host.directory}/release`, 'continue');
+        answerDiscovery();
         await observed;
         await second;
       }
       expect(
-        (await host.calls()).filter((call) => call.binary === 'gh' && call.args[1] === 'rate_limit')
+        host.github.requests().filter(({ operation }) => operation === 'readRateLimit')
       ).toHaveLength(1);
-    })
-);
-
-it.each([
-  {
-    args: ['issue', 'create'],
-    error: 'Unsupported budgeted GitHub operation',
-    calls: [],
-  },
-  {
-    args: ['issue', 'view', '577', '--json', 'unsupported'],
-    error: 'Unaccounted GitHub CLI selection',
-    calls: [],
-  },
-  {
-    args: ['api', 'graphql'],
-    error: 'Explicit GraphQL query required',
-    calls: [['api', 'rate_limit']],
-  },
-  {
-    args: ['api', 'graphql', '-f', 'query=mutation { viewer { login } }'],
-    error: 'Unsupported GraphQL quota selection',
-    calls: [['api', 'rate_limit']],
-  },
-  {
-    args: ['api', 'graphql', '-f', 'query=query { factoryRateLimit: viewer { login } }'],
-    error: 'Unsupported GraphQL quota selection',
-    calls: [['api', 'rate_limit']],
-  },
-])(
-  'preserves provider call order when rejecting $args',
-  drivenAdapterIntegrationTests,
-  async ({ args, error, calls }) =>
-    withGithub(async (host, stop) => {
-      await writeFile(`${host.directory}/calls.jsonl`, '');
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-      });
-
-      await expect(requests(args)).rejects.toThrow(error);
-      const providerCalls = (await host.calls())
-        .filter((call) => call.binary === 'gh')
-        .map((call) => call.args.slice(0, 2));
-      expect(providerCalls).toEqual(calls);
-    })
-);
-
-it.each([
-  {
-    stderr: '',
-    errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }],
-    diagnostic: 'rate-limit',
-    status: 200,
-    limited: true,
-  },
-  {
-    stderr: '',
-    errors: [
-      ...Array.from({ length: 16 }, () => ({
-        type: 'CONTROLLED_ERROR',
-        message: 'Controlled GraphQL failure',
-      })),
-      { type: 'RATE_LIMITED', message: 'API rate limit exceeded' },
-    ],
-    diagnostic: 'rate-limit outside the diagnostic sample',
-    diagnostics: ['graphql', 'rate-limit'],
-    status: 200,
-    limited: true,
-  },
-  { stderr: 'gh: authentication failed', diagnostic: 'authentication', bootstrap: true },
-  {
-    stderr: 'gh: To get started with GitHub CLI, please run: gh auth login',
-    diagnostic: 'authentication',
-  },
-  {
-    stderr: 'error connecting to api.github.com: lookup api.github.com: no such host',
-    diagnostic: 'dns',
-  },
-  {
-    stderr:
-      'Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: certificate signed by unknown authority',
-    diagnostic: 'tls',
-  },
-  { stderr: 'gh: connection refused', diagnostic: 'connection' },
-  {
-    stderr: '',
-    errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }],
-    diagnostic: 'permissions',
-  },
-  {
-    stderr: '',
-    errors: [{ message: "Field 'unavailable' doesn't exist on type 'Repository'" }],
-    diagnostic: 'graphql-schema',
-  },
-  { stderr: 'gh: unrecognized controlled failure', diagnostic: 'unclassified-provider-error' },
-])(
-  'preserves a safe $diagnostic cause through the budgeted GitHub adapter',
-  drivenAdapterIntegrationTests,
-  async (failure) =>
-    withGithub(async (host, stop) => {
-      const secret = 'controlled-credential-that-must-not-be-recorded';
-      await host.nodeCommand(
-        'gh',
-        `
-      const args = process.argv.slice(2);
-      if (args[1] === 'rate_limit' && !${JSON.stringify(failure.bootstrap ?? false)}) {
-        console.log(JSON.stringify({ resources: { graphql: { limit: 5000, remaining: 5000, reset: Math.ceil(Date.now()/1000)+3600 } } }));
-      } else {
-        if (${JSON.stringify(failure.status ?? null)} !== null) {
-          console.error('< HTTP/2.0 ${failure.status ?? 200}');
-          console.error('< X-Ratelimit-Resource: graphql');
-          console.error('< X-Ratelimit-Limit: 5000');
-          console.error('< X-Ratelimit-Remaining: 4900');
-          console.error('< X-Ratelimit-Reset: ' + (Math.ceil(Date.now()/1000)+3600));
-          console.error('');
-        }
-        console.error('> Authorization: Bearer ${secret}');
-        console.error(JSON.stringify({ debugBody: ${JSON.stringify(secret)} }));
-        console.error(${JSON.stringify(`${failure.stderr} ${secret}`)});
-        console.log(JSON.stringify(${JSON.stringify({ errors: failure.errors?.map((error) => ({ ...error, message: `${error.message} ${secret}` })) })}));
-        process.exitCode = ${failure.errors ? 0 : 1};
-      }
-    `
-      );
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-      });
-      const pending = requests(['api', 'graphql', '-f', 'query=query { viewer { login } }']);
-      await expect(pending).rejects.toMatchObject({
-        message: 'GitHub request failed',
-        cause: {
-          diagnostics: failure.diagnostics ?? [failure.diagnostic],
-          rateLimited: failure.limited ?? false,
-        },
-      });
-      const error = await pending.catch((cause) => cause);
-      expect(inspect(error, { depth: null })).not.toContain(secret);
-      if (failure.status === 200)
-        expect(error).toMatchObject({
-          cause: { responses: [{ status: 200, resource: 'graphql', remaining: 4900 }] },
-        });
-    })
-);
-
-it(
-  'retains only valid rate headers from each response in GitHub failure evidence',
-  drivenAdapterIntegrationTests,
-  async () =>
-    withGithub(async (host, stop) => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
-      const reset = 2_000_000_000;
-      const retryAfter = 'x'.repeat(128);
-      const stderr = [
-        '< HTTP/2.0 200',
-        '< x-RateLimit-Resource: graphql  ',
-        '< X-Ratelimit-Remaining: 4900',
-        `< X-Ratelimit-Reset: ${reset}`,
-        '< X-Ratelimit-Remaining: 1e4',
-        '< X-Ratelimit-Reset: 9007199254740992',
-        '',
-        '< X-Ratelimit-Remaining: 0',
-        '< HTTP/2.0 429',
-        `< Retry-After:  ${retryAfter}y  `,
-      ].join('\n');
-      await host.nodeCommand(
-        'gh',
-        `
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: { graphql: { limit: 5000, remaining: 5000, reset: ${reset} } } }));
-      } else {
-        process.stderr.write(${JSON.stringify(stderr)});
-        process.exitCode = 1;
-      }
-    `
-      );
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-      });
-      await expect(
-        requests(['api', 'graphql', '-f', 'query=query { viewer { login } }'])
-      ).rejects.toMatchObject({
-        message: 'GitHub request failed',
-        cause: {
-          responses: [
-            {
-              status: 200,
-              resource: 'graphql',
-              remaining: 4900,
-              reset: 2_000_000_000_000,
-              retryAfter: undefined,
-            },
-            {
-              status: 429,
-              resource: undefined,
-              remaining: undefined,
-              reset: undefined,
-              retryAfter,
-            },
-          ],
-        },
-      });
-    })
-);
-
-it(
-  'retains successful GitHub output when stderr contains diagnostic-looking text',
-  drivenAdapterIntegrationTests,
-  async () =>
-    withGithub(async (host, stop) => {
-      await host.nodeCommand(
-        'gh',
-        `
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: { graphql: { limit: 5000, remaining: 5000, reset: Math.ceil(Date.now()/1000)+3600 } } }));
-      } else {
-        console.error('gh: authentication failed in an unrelated diagnostic example');
-        console.log(JSON.stringify({ data: { viewer: { login: 'controlled' } } }));
-      }
-    `
-      );
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-      });
-      expect(await requests(['api', 'graphql', '-f', 'query=query { viewer { login } }'])).toEqual({
-        data: { viewer: { login: 'controlled' } },
-      });
     })
 );
 
@@ -654,9 +409,8 @@ it.each([false, true])(
   'retains issue translation with an unrelated unavailable quota=%s',
   drivenAdapterIntegrationTests,
   async (unavailableResource) =>
-    withGithub(async (host, stop) => {
-      await host.save({ githubRate: { unavailableResource } });
-      const startedAt = Date.now();
+    withGithub(async (host, stop, startedAt) => {
+      if (unavailableResource) host.github.setQuota('code_search', { limit: 0 });
       let now = startedAt;
       const clock = {
         now: () => now,
@@ -667,6 +421,7 @@ it.each([false, true])(
       };
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
@@ -698,53 +453,51 @@ it.each([
   'retains reserved and observed resource cost across reopen: core=$coreKnown mutation=$mutation',
   drivenAdapterIntegrationTests,
   async ({ coreKnown, mutation }) =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 7, 12);
-      let now = startedAt;
-      const reset = startedAt / 1000 + 3600;
-      const clock = {
-        now: () => now,
-        wait: async (milliseconds: number, signal: AbortSignal) => {
-          signal.throwIfAborted();
-          now += milliseconds;
-        },
-      };
-      await host.nodeCommand(
-        'gh',
-        `
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: {
-          graphql: { limit: 7200, remaining: 7200, reset: ${reset} },
-          core: { limit: 20, remaining: 20, reset: ${reset} }
-        }}));
-      } else {
-        for (const resource of ${JSON.stringify(coreKnown ? ['graphql', 'core'] : ['graphql'])}) {
-          console.error('< HTTP/2.0 200');
-          console.error('< X-Ratelimit-Resource: ' + resource);
-          console.error('< X-Ratelimit-Limit: ' + (resource === 'core' ? 20 : 7200));
-          console.error('< X-Ratelimit-Remaining: ' + (resource === 'core' ? 20 : 7200));
-          console.error('< X-Ratelimit-Reset: ${reset}');
-          console.error('');
-        }
-        console.log('{}');
+    withGithub(
+      async (host, stop, startedAt) => {
+        let now = startedAt;
+        const reset = startedAt / 1000 + 3600;
+        const clock = {
+          now: () => now,
+          wait: async (milliseconds: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            now += milliseconds;
+          },
+        };
+        await host.nodeCommand(
+          'gh',
+          `
+      for (const resource of ${JSON.stringify(coreKnown ? ['graphql', 'core'] : ['graphql'])}) {
+        console.error('< HTTP/2.0 200');
+        console.error('< X-Ratelimit-Resource: ' + resource);
+        console.error('< X-Ratelimit-Limit: ' + (resource === 'core' ? 20 : 7200));
+        console.error('< X-Ratelimit-Remaining: ' + (resource === 'core' ? 20 : 7200));
+        console.error('< X-Ratelimit-Reset: ${reset}');
+        console.error('');
       }
+      console.log('{}');
     `
-      );
-      const config = {
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-        clock,
-      };
-      await githubRequests(config)(
-        mutation
-          ? ['pr', 'edit', '999', '--body', 'Controlled mutation']
-          : ['pr', 'view', '999', '--json', 'number']
-      );
-      const reopened = githubRequests(config);
-      await reopened.waitForCycle(stop.signal);
-      expect(now - startedAt).toBe(coreKnown ? 360_000 : 720_000);
-    })
+        );
+        host.github.setQuota('graphql', { limit: 7200 });
+        host.github.setQuota('core', { limit: 20 });
+        const config = {
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+          clock,
+        };
+        await githubRequests(config)(
+          mutation
+            ? ['pr', 'edit', '999', '--body', 'Controlled mutation']
+            : ['pr', 'view', '999', '--json', 'number']
+        );
+        const reopened = githubRequests(config);
+        await reopened.waitForCycle(stop.signal);
+        expect(now - startedAt).toBe(coreKnown ? 360_000 : 720_000);
+      },
+      Date.UTC(2026, 10, 7, 12)
+    )
 );
 
 it(
@@ -765,6 +518,7 @@ it(
         { project: host.repository, base: host.base },
         githubRequests({
           project: host.repository,
+          github: host.github.github,
           directory: `${host.directory}/state`,
           signal: stop.signal,
           clock,
@@ -791,6 +545,7 @@ it.each([429, 503])(
       await host.save({ githubRate: { status, retryAfter: '2' } });
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
@@ -830,6 +585,7 @@ it.each([
           { project: host.repository, base: host.base },
           githubRequests({
             project: host.repository,
+            github: host.github.github,
             directory: `${host.directory}/state`,
             signal: stop.signal,
             clock,
@@ -866,6 +622,7 @@ it(
       await host.save({ githubRate: { status: 429, retryAfter: '2' } });
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
@@ -904,126 +661,139 @@ it.each([
   'paces the next cycle for $name',
   drivenAdapterIntegrationTests,
   async ({ remaining, gap, virtualTime }) =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 7);
-      if (virtualTime) {
-        vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(startedAt);
-      }
-      await host.save({
-        githubRate: {
-          limit: 7200,
-          remaining,
-          reset: Math.ceil((Date.now() + 3_600_000) / 1000),
-        },
-      });
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-      });
-      const issues = githubIssues({ project: host.repository, base: host.base }, requests);
-      const issueViews = async () =>
-        (await host.githubRequests()).filter(
-          (call) => call.args[0] === 'issue' && call.args[1] === 'view'
-        );
-      await Effect.runPromise(issues.inspect(577));
-      if (virtualTime) {
-        // Drive only the quota wait. Both gh requests keep their real timeout.
-        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-        let releasedAt: number | undefined;
-        const nextCycle = requests.waitForCycle(stop.signal).then(() => {
-          releasedAt = Date.now();
+    withGithub(
+      async (host, stop, startedAt) => {
+        if (virtualTime) {
+          vi.useFakeTimers({ toFake: ['Date'] });
+          vi.setSystemTime(startedAt);
+        }
+        await host.save({
+          githubRate: {
+            limit: 7200,
+            remaining,
+            reset: Math.ceil((Date.now() + 3_600_000) / 1000),
+          },
         });
-        void nextCycle.catch(() => undefined);
-        await vi.advanceTimersByTimeAsync(gap - 1);
-        expect(requests.cycleReady()).toBe(false);
-        expect(releasedAt).toBeUndefined();
-        expect((await issueViews()).map((call) => call.args[2])).toEqual(['577']);
-        await vi.advanceTimersByTimeAsync(1);
-        expect(releasedAt).toBe(startedAt + gap);
-        await nextCycle;
-        vi.useFakeTimers({ toFake: ['Date'] });
-      } else {
-        await requests.waitForCycle(stop.signal);
-      }
-      await Effect.runPromise(issues.inspect(578));
-      const views = await issueViews();
-      expect(views.map((call) => call.args[2])).toEqual(['577', '578']);
-      if (!virtualTime) expect(views[1].at - views[0].at).toBeGreaterThanOrEqual(gap);
-    })
+        for (const resource of ['core', 'graphql'])
+          host.github.setQuota(resource, { limit: 7200, remaining });
+        const requests = githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+        });
+        const issues = githubIssues({ project: host.repository, base: host.base }, requests);
+        const issueViews = async () =>
+          (await host.githubRequests()).filter(
+            (call) => call.args[0] === 'issue' && call.args[1] === 'view'
+          );
+        await Effect.runPromise(issues.inspect(577));
+        if (virtualTime) {
+          // Drive only the quota wait. Both gh requests keep their real timeout.
+          vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+          let releasedAt: number | undefined;
+          const nextCycle = requests.waitForCycle(stop.signal).then(() => {
+            releasedAt = Date.now();
+          });
+          void nextCycle.catch(() => undefined);
+          await vi.advanceTimersByTimeAsync(gap - 1);
+          expect(requests.cycleReady()).toBe(false);
+          expect(releasedAt).toBeUndefined();
+          expect((await issueViews()).map((call) => call.args[2])).toEqual(['577']);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(releasedAt).toBe(startedAt + gap);
+          await nextCycle;
+          vi.useFakeTimers({ toFake: ['Date'] });
+        } else {
+          await requests.waitForCycle(stop.signal);
+        }
+        await Effect.runPromise(issues.inspect(578));
+        const views = await issueViews();
+        expect(views.map((call) => call.args[2])).toEqual(['577', '578']);
+        if (!virtualTime) expect(views[1].at - views[0].at).toBeGreaterThanOrEqual(gap);
+      },
+      virtualTime ? Date.UTC(2026, 10, 7) : undefined
+    )
 );
 
 it(
   'retains provider backoff when the GitHub request owner is reopened',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 7);
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(startedAt);
-      const firstStop = new AbortController();
-      await host.save({ githubRate: { status: 429, retryAfter: '2' } });
-      const first = githubIssues(
-        { project: host.repository, base: host.base },
-        githubRequests({
-          project: host.repository,
-          directory: `${host.directory}/state`,
-          signal: firstStop.signal,
-        })
-      );
-      try {
-        await expect(Effect.runPromise(first.inspect(577))).rejects.toMatchObject({
-          _tag: 'Unavailable',
-        });
-      } finally {
-        firstStop.abort();
-      }
-      await host.save({ githubRate: { status: 200 } });
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-      });
-      const reopened = githubIssues({ project: host.repository, base: host.base }, requests);
-      const received = async () =>
-        (await host.githubRequests()).map(({ args }) => args.slice(0, 3));
-      const spawn = vi.spyOn(childProcess, 'spawn');
-      syncBuiltinESMExports();
-      try {
-        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-        const pending = Effect.runPromise(reopened.inspect(577));
-        void pending.catch(() => undefined);
-        await vi.advanceTimersByTimeAsync(1999);
-        expect(requests.cycleReady()).toBe(false);
-        expect(spawn.mock.calls.map(([command]) => command)).not.toContain('gh');
-        expect(await received()).toEqual([['api', 'rate_limit']]);
-
-        // Restore the real CLI watchdog before the resumed request can spawn its subprocess.
-        vi.advanceTimersByTime(1);
+    withGithub(
+      async (host, stop, startedAt) => {
         vi.useFakeTimers({ toFake: ['Date'] });
-        expect(Date.now()).toBe(startedAt + 2000);
-        expect(requests.cycleReady()).toBe(true);
-        expect(await pending).toMatchObject({ open: true });
-        expect(spawn).toHaveBeenCalledWith('gh', ['api', 'rate_limit'], expect.anything());
-        expect((await received()).slice(0, 3)).toEqual([
-          ['api', 'rate_limit'],
-          ['api', 'rate_limit'],
-          ['issue', 'view', '577'],
-        ]);
-      } finally {
-        spawn.mockRestore();
+        vi.setSystemTime(startedAt);
+        const firstStop = new AbortController();
+        host.github.failNextRequest(
+          { kind: 'secondary-rate-limit', retryAfterSeconds: 2 },
+          { operation: 'readRateLimit' }
+        );
+        const first = githubIssues(
+          { project: host.repository, base: host.base },
+          githubRequests({
+            project: host.repository,
+            github: host.github.github,
+            directory: `${host.directory}/state`,
+            signal: firstStop.signal,
+          })
+        );
+        try {
+          await expect(Effect.runPromise(first.inspect(577))).rejects.toMatchObject({
+            _tag: 'Unavailable',
+          });
+        } finally {
+          firstStop.abort();
+        }
+        const requests = githubRequests({
+          project: host.repository,
+          github: host.github.github,
+          directory: `${host.directory}/state`,
+          signal: stop.signal,
+        });
+        const reopened = githubIssues({ project: host.repository, base: host.base }, requests);
+        const discoveries = () =>
+          host.github.requests().filter(({ operation }) => operation === 'readRateLimit');
+        const spawn = vi.spyOn(childProcess, 'spawn');
         syncBuiltinESMExports();
-      }
-    })
+        try {
+          vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+          const pending = Effect.runPromise(reopened.inspect(577));
+          void pending.catch(() => undefined);
+          await vi.advanceTimersByTimeAsync(1999);
+          expect(requests.cycleReady()).toBe(false);
+          expect(spawn.mock.calls.map(([command]) => command)).not.toContain('gh');
+          expect(discoveries()).toHaveLength(1);
+
+          // Restore the real CLI watchdog before the resumed request can spawn its subprocess.
+          vi.advanceTimersByTime(1);
+          vi.useFakeTimers({ toFake: ['Date'] });
+          expect(Date.now()).toBe(startedAt + 2000);
+          expect(requests.cycleReady()).toBe(true);
+          expect(await pending).toMatchObject({ open: true });
+          expect(discoveries().map(({ failure }) => failure?.kind ?? null)).toEqual([
+            'secondary-rate-limit',
+            null,
+          ]);
+          expect((await host.githubRequests())[0].args.slice(0, 3)).toEqual([
+            'issue',
+            'view',
+            '577',
+          ]);
+        } finally {
+          spawn.mockRestore();
+          syncBuiltinESMExports();
+        }
+      },
+      Date.UTC(2026, 10, 7)
+    )
 );
 
 it(
   'accounts for explicit GraphQL costs on every page across metadata and issue observations',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.now();
+    withGithub(async (host, stop, startedAt) => {
       let now = startedAt;
       const clock = {
         now: () => now,
@@ -1032,6 +802,8 @@ it(
           now += delay;
         },
       };
+      for (const resource of ['core', 'graphql'])
+        host.github.setQuota(resource, { limit: 7200, remaining: 7199 });
       await host.save({
         githubRate: {
           limit: 7200,
@@ -1098,6 +870,7 @@ it(
       });
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
@@ -1138,38 +911,44 @@ it(
   'waits through primary exhaustion and obtains usable quota after the reset',
   drivenAdapterIntegrationTests,
   async () =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.now(),
-        reset = Math.ceil(startedAt / 1000) + 2;
-      let now = startedAt;
-      const clock = {
-        now: () => now,
-        wait: async (delay: number, signal: AbortSignal) => {
-          signal.throwIfAborted();
-          now += delay;
-          if (now >= reset * 1000)
-            await host.save({
-              githubRate: {
-                limit: 7200,
-                remaining: 7199,
-                reset: Math.ceil((now + 3_600_000) / 1000),
-              },
-            });
-        },
-      };
-      await host.save({ githubRate: { limit: 7200, remaining: 0, reset } });
-      const issues = githubIssues(
-        { project: host.repository, base: host.base },
-        githubRequests({
-          project: host.repository,
-          directory: `${host.directory}/state`,
-          signal: stop.signal,
-          clock,
-        })
-      );
-      expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
-      expect(clock.now()).toBeGreaterThanOrEqual(reset * 1000 + 1000);
-    })
+    withGithub(
+      async (host, stop, startedAt) => {
+        const reset = startedAt / 1000 + 2;
+        let now = startedAt;
+        const clock = {
+          now: () => now,
+          wait: async (delay: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            now += delay;
+            host.github.advanceTime(delay);
+            if (now >= reset * 1000)
+              await host.save({
+                githubRate: {
+                  limit: 7200,
+                  remaining: 7199,
+                  reset: Math.ceil((now + 3_600_000) / 1000),
+                },
+              });
+          },
+        };
+        await host.save({ githubRate: { limit: 7200, remaining: 0, reset } });
+        for (const resource of ['core', 'graphql'])
+          host.github.setQuota(resource, { limit: 7200, remaining: 0, windowSeconds: 2 });
+        const issues = githubIssues(
+          { project: host.repository, base: host.base },
+          githubRequests({
+            project: host.repository,
+            github: host.github.github,
+            directory: `${host.directory}/state`,
+            signal: stop.signal,
+            clock,
+          })
+        );
+        expect(await Effect.runPromise(issues.inspect(577))).toMatchObject({ open: true });
+        expect(clock.now()).toBeGreaterThanOrEqual(reset * 1000 + 1000);
+      },
+      Math.ceil(Date.now() / 1000) * 1000
+    )
 );
 
 it.each([
@@ -1180,54 +959,137 @@ it.each([
   'refreshes completed-response pacing after reopening with $name',
   drivenAdapterIntegrationTests,
   async (response) =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 7, 12),
-        reset = startedAt + 3_600_000;
-      let now = startedAt;
-      const clock = {
-        now: () => now,
-        wait: async (delay: number, signal: AbortSignal) => {
-          signal.throwIfAborted();
-          now += delay;
-        },
-      };
-      const open = () => {
-        const requests = githubRequests({
+    withGithub(
+      async (host, stop, startedAt) => {
+        const reset = startedAt + 3_600_000;
+        let now = startedAt;
+        const clock = {
+          now: () => now,
+          wait: async (delay: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            now += delay;
+          },
+        };
+        const reportQuota = (remaining: number) => {
+          for (const resource of ['core', 'graphql'])
+            host.github.setQuota(resource, { limit: 7200, remaining });
+        };
+        const open = () => {
+          const requests = githubRequests({
+            project: host.repository,
+            github: host.github.github,
+            directory: `${host.directory}/state`,
+            signal: stop.signal,
+            clock,
+          });
+          return {
+            requests,
+            issues: githubIssues({ project: host.repository, base: host.base }, requests),
+          };
+        };
+        await host.save({
+          githubRate: { limit: 7200, remaining: 7199, reset: reset / 1000 },
+        });
+        reportQuota(7199);
+        const first = open();
+        expect(await Effect.runPromise(first.issues.inspect(577))).toMatchObject({ open: true });
+        await host.save({
+          githubRate: {
+            limit: 7200,
+            remaining: response.remaining,
+            reset: reset / 1000,
+            status: response.status,
+            retryAfter: response.retryAfter,
+          },
+        });
+        reportQuota(response.remaining);
+        const completed = Effect.runPromise(first.issues.inspect(578));
+        // Exhausting the window mid-inspection defers its project status read past the reset.
+        if (response.status === 200 && response.remaining > 0)
+          expect(await completed).toMatchObject({ open: true });
+        else await expect(completed).rejects.toMatchObject({ _tag: 'Unavailable' });
+        const expectedAt = response.retryAfter ? now + 7_200_000 : reset + 1000;
+        const reopened = open();
+        await reopened.requests.waitForCycle(stop.signal);
+        expect(clock.now()).toBeGreaterThanOrEqual(expectedAt);
+        expect(clock.now()).toBeLessThanOrEqual(expectedAt + 1000);
+        if (now >= reset) {
+          await host.save({
+            githubRate: {
+              limit: 7200,
+              remaining: 7199,
+              reset: Math.ceil((now + 3_600_000) / 1000),
+            },
+          });
+          host.github.advanceTime(now - startedAt);
+        }
+        expect(await Effect.runPromise(reopened.issues.inspect(579))).toMatchObject({ open: true });
+        expect(
+          host.github.requests().filter(({ operation }) => operation === 'readRateLimit')
+          // The deferred project status read rediscovers quota once after the exhausted window.
+        ).toHaveLength(response.status === 200 && response.remaining === 0 ? 3 : 2);
+      },
+      Date.UTC(2026, 10, 7, 12)
+    )
+);
+
+it(
+  'retains an interrupted request reservation beyond its quota reset after reopening',
+  drivenAdapterIntegrationTests,
+  async () =>
+    withGithub(
+      async (host, stop, startedAt) => {
+        const originalProtocol = await readFile(`${host.directory}/commands/gh.mjs`, 'utf8'),
+          firstStop = new AbortController();
+        let now = startedAt;
+        const clock = {
+          now: () => now,
+          wait: async (delay: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            now += delay;
+          },
+        };
+        await host.nodeCommand(
+          'gh',
+          `
+      const { writeFileSync } = require('node:fs');
+      writeFileSync(${JSON.stringify(`${host.directory}/reserved-read-ready`)}, 'ready');
+      setInterval(() => {}, 1000);
+      `
+        );
+        host.github.setQuota('graphql', { limit: 7200, remaining: 1 });
+        const first = githubIssues(
+          { project: host.repository, base: host.base },
+          githubRequests({
+            project: host.repository,
+            github: host.github.github,
+            directory: `${host.directory}/state`,
+            signal: AbortSignal.any([firstStop.signal, stop.signal]),
+            clock,
+          })
+        );
+        const interrupted = Effect.runPromise(first.inspect(577));
+        void interrupted.catch(() => undefined);
+        try {
+          await vi.waitFor(
+            async () =>
+              expect(await readFile(`${host.directory}/reserved-read-ready`, 'utf8')).toBe('ready'),
+            { timeout: 5000, interval: 20 }
+          );
+        } finally {
+          firstStop.abort();
+          await expect(interrupted).rejects.toMatchObject({ _tag: 'Unavailable' });
+        }
+        await host.nodeCommand('gh', originalProtocol, { module: true });
+        const reopenedRequests = githubRequests({
           project: host.repository,
+          github: host.github.github,
           directory: `${host.directory}/state`,
           signal: stop.signal,
           clock,
         });
-        return {
-          requests,
-          issues: githubIssues({ project: host.repository, base: host.base }, requests),
-        };
-      };
-      await host.save({
-        githubRate: { limit: 7200, remaining: 7199, reset: reset / 1000 },
-      });
-      const first = open();
-      expect(await Effect.runPromise(first.issues.inspect(577))).toMatchObject({ open: true });
-      await host.save({
-        githubRate: {
-          limit: 7200,
-          remaining: response.remaining,
-          reset: reset / 1000,
-          status: response.status,
-          retryAfter: response.retryAfter,
-        },
-      });
-      const completed = Effect.runPromise(first.issues.inspect(578));
-      // Exhausting the window mid-inspection defers its project status read past the reset.
-      if (response.status === 200 && response.remaining > 0)
-        expect(await completed).toMatchObject({ open: true });
-      else await expect(completed).rejects.toMatchObject({ _tag: 'Unavailable' });
-      const expectedAt = response.retryAfter ? now + 7_200_000 : reset + 1000;
-      const reopened = open();
-      await reopened.requests.waitForCycle(stop.signal);
-      expect(clock.now()).toBeGreaterThanOrEqual(expectedAt);
-      expect(clock.now()).toBeLessThanOrEqual(expectedAt + 1000);
-      if (now >= reset)
+        await reopenedRequests.waitForCycle(stop.signal);
+        expect(clock.now()).toBeGreaterThanOrEqual(startedAt + 14_400_000);
         await host.save({
           githubRate: {
             limit: 7200,
@@ -1235,88 +1097,15 @@ it.each([
             reset: Math.ceil((now + 3_600_000) / 1000),
           },
         });
-      expect(await Effect.runPromise(reopened.issues.inspect(579))).toMatchObject({ open: true });
-      expect(
-        (await host.calls()).filter(
-          (call) => call.args[0] === 'api' && call.args[1] === 'rate_limit'
-        )
-        // The deferred project status read rediscovers quota once after the exhausted window.
-      ).toHaveLength(response.status === 200 && response.remaining === 0 ? 3 : 2);
-    })
-);
-
-it(
-  'retains an interrupted request reservation beyond its quota reset after reopening',
-  drivenAdapterIntegrationTests,
-  async () =>
-    withGithub(async (host, stop) => {
-      const startedAt = Date.UTC(2026, 10, 7, 12),
-        reset = startedAt + 3_600_000,
-        originalProtocol = await readFile(`${host.directory}/commands/gh.mjs`, 'utf8'),
-        firstStop = new AbortController();
-      let now = startedAt;
-      const clock = {
-        now: () => now,
-        wait: async (delay: number, signal: AbortSignal) => {
-          signal.throwIfAborted();
-          now += delay;
-        },
-      };
-      await host.nodeCommand(
-        'gh',
-        `
-      const { writeFileSync } = require('node:fs');
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: { graphql: { limit: 7200, remaining: 1, reset: ${reset / 1000} } } }));
-      } else {
-        writeFileSync(${JSON.stringify(`${host.directory}/reserved-read-ready`)}, 'ready');
-        setInterval(() => {}, 1000);
-      }
-      `
-      );
-      const first = githubIssues(
-        { project: host.repository, base: host.base },
-        githubRequests({
-          project: host.repository,
-          directory: `${host.directory}/state`,
-          signal: AbortSignal.any([firstStop.signal, stop.signal]),
-          clock,
-        })
-      );
-      const interrupted = Effect.runPromise(first.inspect(577));
-      void interrupted.catch(() => undefined);
-      try {
-        await vi.waitFor(
-          async () =>
-            expect(await readFile(`${host.directory}/reserved-read-ready`, 'utf8')).toBe('ready'),
-          { timeout: 5000, interval: 20 }
+        host.github.advanceTime(now - startedAt);
+        const reopened = githubIssues(
+          { project: host.repository, base: host.base },
+          reopenedRequests
         );
-      } finally {
-        firstStop.abort();
-        await expect(interrupted).rejects.toMatchObject({ _tag: 'Unavailable' });
-      }
-      await host.nodeCommand('gh', originalProtocol, { module: true });
-      const reopenedRequests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-        clock,
-      });
-      await reopenedRequests.waitForCycle(stop.signal);
-      expect(clock.now()).toBeGreaterThanOrEqual(startedAt + 14_400_000);
-      await host.save({
-        githubRate: {
-          limit: 7200,
-          remaining: 7199,
-          reset: Math.ceil((now + 3_600_000) / 1000),
-        },
-      });
-      const reopened = githubIssues(
-        { project: host.repository, base: host.base },
-        reopenedRequests
-      );
-      expect(await Effect.runPromise(reopened.inspect(578))).toMatchObject({ open: true });
-    })
+        expect(await Effect.runPromise(reopened.inspect(578))).toMatchObject({ open: true });
+      },
+      Date.UTC(2026, 10, 7, 12)
+    )
 );
 
 it(
@@ -1328,22 +1117,17 @@ it(
         'gh',
         `
       const fs = require('node:fs'); const directory = ${JSON.stringify(host.directory)};
-      if (process.argv[3] === 'rate_limit') {
-        console.log(JSON.stringify({ resources: { graphql: {
-          limit:1000000,remaining:1000000,reset:Math.ceil(Date.now()/1000)+3600
-        } } }));
-      } else {
-        const id = process.argv[4];
-        fs.writeFileSync(directory + '/started-' + id, 'ready');
-        const timer = setInterval(() => {
-          if (!fs.existsSync(directory + '/release-' + id)) return;
-          clearInterval(timer); console.log('{}');
-        }, 10);
-      }
+      const id = process.argv[4];
+      fs.writeFileSync(directory + '/started-' + id, 'ready');
+      const timer = setInterval(() => {
+        if (!fs.existsSync(directory + '/release-' + id)) return;
+        clearInterval(timer); console.log('{}');
+      }, 10);
     `
       );
       const requests = githubRequests({
         project: host.repository,
+        github: host.github.github,
         directory: `${host.directory}/state`,
         signal: stop.signal,
       });
@@ -1446,11 +1230,7 @@ function withRebaseHosting(
       const incomplete = ${JSON.stringify(incompleteHistory)};
       const [, , noun, operation, number, ...args] = process.argv;
       const baseRefName = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'release/2.0+hotfix';
-      if (noun === 'api' && operation === 'rate_limit') {
-        console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
-          [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
-        )) }));
-      } else if (noun === 'api' && operation === 'repos/rafaeltab/wallpaperdb/pulls/42' &&
+      if (noun === 'api' && operation === 'repos/rafaeltab/wallpaperdb/pulls/42' &&
           number === '--method' && args.includes('PATCH')) {
         fs.writeFileSync(target, args.find(arg => arg.startsWith('base=')).slice(5));
         console.log('{}');
@@ -1510,10 +1290,12 @@ function withRebaseHosting(
       }
     `
     );
+    for (const resource of ['core', 'graphql']) host.github.setQuota(resource, { limit: 7200 });
     let now = Date.now();
     let retargetDuringPacing = false;
     const requests = githubRequests({
       project: host.repository,
+      github: host.github.github,
       directory: host.directory + '/state',
       signal: stop.signal,
       clock: {

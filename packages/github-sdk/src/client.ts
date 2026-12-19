@@ -1,3 +1,4 @@
+import { accessChecks } from './access-checks.js';
 import { batchedReads } from './batched-reads.js';
 import { checkRequirementReads } from './check-requirements.js';
 import { commitOperations } from './commit-operations.js';
@@ -24,6 +25,7 @@ export function createGitHub(config: GitHubConfig): GitHub {
       ),
     readRateLimit: (options = {}) =>
       requests.rest({ method: 'GET', path: 'rate_limit' }, rateLimitSchema, options),
+    ...accessChecks(requests, config),
     ...issueOperations(requests, config),
     ...pullRequestOperations(requests, config),
     ...batchedReads(requests, config),

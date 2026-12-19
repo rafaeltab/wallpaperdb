@@ -131,6 +131,7 @@ it.each(['absent', 'ambiguous'] as const)(
           FACTORY_AGENT_RECONCILIATION_LIMIT: '0',
           FACTORY_PROJECT: host.repository,
           ...host.mcpEnvironment,
+          ...host.githubEnvironment,
           FACTORY_T3_PROJECT_ID: 'project-id',
           FACTORY_BASE: host.base,
           FACTORY_T3_BINARY: host.binary,

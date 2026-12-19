@@ -257,6 +257,13 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
       rate: quota(rate),
     };
   },
+  checkIssueAccess: () => ({ readable: true }),
+  checkPullRequestAccess: () => ({ readable: true }),
+  checkProjectAccess: ([answer]) => {
+    const { projectV2 } = (answer as ProjectAnswer<{ readonly viewerCanUpdate: boolean }>).data
+      .repositoryOwner;
+    return { readable: true, viewerCanUpdate: projectV2.viewerCanUpdate };
+  },
   readIssue: ([answer]) => {
     const { data } = answer as { data: { repository: { issue: IssueAnswer } } };
     return reportedIssue(data.repository.issue, ['Status']);

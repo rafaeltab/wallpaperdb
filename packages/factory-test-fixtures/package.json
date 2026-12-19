@@ -33,6 +33,7 @@
   "dependencies": {
     "@wallpaperdb/factory-capabilities": "workspace:*",
     "@wallpaperdb/factory-platform": "workspace:*",
+    "@wallpaperdb/github-tester": "workspace:*",
     "better-sqlite3": "^11.10.0",
     "drizzle-orm": "0.38.4",
     "ws": "8.21.3",

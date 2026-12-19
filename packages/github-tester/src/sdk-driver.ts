@@ -176,6 +176,14 @@ export function sdkDriver(): ProtocolDriver {
           answer('readRepository', options, () => ({ value: simulation.repository() })),
         readRateLimit: (options = {}) =>
           answer('readRateLimit', options, () => ({ value: rateLimit(simulation.rateLimit()) })),
+        checkIssueAccess: (options = {}) =>
+          answer('checkIssueAccess', options, () => ({ value: { readable: true } })),
+        checkPullRequestAccess: (options = {}) =>
+          answer('checkPullRequestAccess', options, () => ({ value: { readable: true } })),
+        checkProjectAccess: (options = {}) =>
+          answer('checkProjectAccess', options, () => ({
+            value: { readable: true, viewerCanUpdate: simulation.project().viewerCanUpdate },
+          })),
         ...issueOperations(simulation, answer),
         ...pullRequestOperations(simulation, answer),
         ...stackOperations(simulation, answer),

@@ -5,11 +5,11 @@ Shared controlled test fixtures, protocol simulators, process helpers, and gloss
 ## Capabilities
 
 - **Capability contract fixtures**: Re-exports controlled stores and driven-port contract suites from [`@wallpaperdb/factory-capabilities`](../factory-capabilities/README.md).
-- **Controlled external protocol harness (`protocol`, `observedProtocol`, `persistentT3Reads`, `websocketProtocol`)**: Simulates `gh` and `t3` CLI binaries, native MCP authorization files, and observer WebSocket streams in isolated temporary directories without hitting real providers.
+- **Controlled external protocol harness (`protocol`, `observedProtocol`, `persistentT3Reads`, `websocketProtocol`)**: Simulates `gh` and `t3` CLI binaries, native MCP authorization files, and observer WebSocket streams in isolated temporary directories without hitting real providers. Each harness also starts a simulated GitHub (`simulatedGitHub`) from [`@wallpaperdb/github-tester`](../github-tester/README.md) that holds the repository and Project the Factory operates on; the controlled `gh` login answers with its token.
 - **Process and Git test helpers (`reuseGitAncestry`, `stopOwnedProcesses`, `sqliteProcessPath`)**: Coordinates subprocess lifecycles, fast Git ancestry helpers, and cross-process SQLite contention tests.
 - **Test classification tags (`./tags`)**: Shares the repository `TESTING_GLOSSARY.md` tag sets across Factory packages.
 
 ## Boundaries and constraints
 
-- Depends internally only on [`@wallpaperdb/factory-capabilities`](../factory-capabilities/README.md) and [`@wallpaperdb/factory-platform`](../factory-platform/README.md); it has zero dependencies on any Factory adapter package or `@wallpaperdb/factory`.
+- Depends internally only on [`@wallpaperdb/factory-capabilities`](../factory-capabilities/README.md), [`@wallpaperdb/factory-platform`](../factory-platform/README.md) and [`@wallpaperdb/github-tester`](../github-tester/README.md); it has zero dependencies on any Factory adapter package or `@wallpaperdb/factory`.
 - Test-support library excluded from root coverage aggregation, matching [`@wallpaperdb/test-utils`](../test-utils/README.md).

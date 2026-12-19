@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { check } from "../src/index.ts";
+import { baseline, check } from "../src/index.ts";
 import { temporaryRepository } from "./helpers/repository.ts";
 import { packageInterfaceTests } from "./helpers/tags.ts";
 
@@ -121,5 +121,27 @@ describe("listed paths", packageInterfaceTests, () => {
 			checked: 0,
 			warnings: ['No files match the patterns ["**"]'],
 		});
+	});
+
+	test("baseline reports the paths it skips and patterns that match nothing", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("a.ts", "x\n".repeat(3));
+		writeInvalidName(repository, ".ts");
+
+		expect(
+			baseline({
+				root: repository.root,
+				maxLines: 1,
+				ignoreInvalidPaths: true,
+			}).warnings,
+		).toEqual(["Skipped bad\\xff.ts, which is not a valid UTF-8 path"]);
+		expect(
+			baseline({
+				root: repository.root,
+				maxLines: 1,
+				files: ["*.tss"],
+				force: true,
+			}).warnings,
+		).toEqual(['No files match the patterns ["*.tss"]']);
 	});
 });

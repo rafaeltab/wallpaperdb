@@ -18,6 +18,8 @@ export interface BaselineOptions extends SelectionOptions {
 export interface BaselineResult {
 	readonly changes: BaselineChange[];
 	readonly written: boolean;
+	/** Problems that don't fail the baseline, such as patterns matching no file. */
+	readonly warnings: string[];
 }
 
 /**
@@ -25,7 +27,7 @@ export interface BaselineResult {
  * `LimitFileSizeError` when a baseline exists, unless `force` is set.
  */
 export function baseline(options: BaselineOptions = {}): BaselineResult {
-	const { files, limits, baselineFile } = measureFiles(options);
+	const { files, limits, baselineFile, warnings } = measureFiles(options);
 	const force = options.force === true;
 	const stored = readBaseline(baselineFile, { replace: force });
 	if (stored.exists && !force) {
@@ -46,5 +48,6 @@ export function baseline(options: BaselineOptions = {}): BaselineResult {
 	return {
 		changes: changes(stored.entries, next),
 		written: saveBaseline(baselineFile, stored, columns, next),
+		warnings,
 	};
 }

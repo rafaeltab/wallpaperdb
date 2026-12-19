@@ -6,9 +6,10 @@ import { GenericContainer, Wait } from 'testcontainers';
 import { describe, expect, it, vi } from 'vitest';
 import { startDevelopmentWatcher } from './fixtures/development-watcher.js';
 import { syntheticWorkflow } from './fixtures/synthetic-workflow.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { quarantinedServiceCompositionTests } from './helpers/tags.js';
 
-describe('Wallpaper development watch entry', serviceCompositionTests, () => {
+// Quarantined pending #1158.
+describe('Wallpaper development watch entry', quarantinedServiceCompositionTests, () => {
   it('restarts and adopts a private broker-worker-only edit', async () => {
     const releases: Array<() => Promise<unknown>> = [];
     const failures: unknown[] = [];

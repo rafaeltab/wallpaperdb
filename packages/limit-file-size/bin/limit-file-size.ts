@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { runCli } from "../src/cli.ts";
 
-const { exitCode, stdout, stderr } = runCli(
+const { exitCode, stdout, stderr } = await runCli(
 	process.argv.slice(2),
 	process.cwd(),
 	{

@@ -23,10 +23,16 @@ import {
 	validateOptions,
 } from "./options.ts";
 
+/** The limits that apply to a file, in canonical metric order. */
+export type FileLimits = readonly { metric: Metric; limit: number }[];
+
 export interface MeasuredFile {
 	readonly path: string;
 	readonly measurement: Measurement;
+	readonly limits: FileLimits;
 }
+
+type Measured = Omit<MeasuredFile, "limits">;
 
 const limitOptions = {
 	characters: "maxCharacters",
@@ -36,9 +42,10 @@ const limitOptions = {
 const defaultBaselineFile = ".limit-file-size/baseline.json";
 
 /**
- * Validates the options and measures the selected files in the scope. The
- * limits list only the metrics with a limit, in canonical order. `inScope`
- * tells whether a path is in the scope, selected or not.
+ * Validates the options and measures the selected files in the scope, with
+ * their limits. The columns list the metrics with a limit anywhere, in
+ * canonical order. `inScope` tells whether a path is in the scope, selected
+ * or not.
  */
 export function measureFiles(
 	options: SelectionOptions & { readonly scope?: Scope },
@@ -47,10 +54,7 @@ export function measureFiles(
 	const root = path.resolve(options.root ?? ".");
 	const patterns = options.files ?? ["**"];
 	const selected = compilePatterns(patterns);
-	const limits = metrics.flatMap((metric) => {
-		const limit = options[limitOptions[metric]];
-		return limit === undefined ? [] : [{ metric, limit }];
-	});
+	const limitsOf = compileRules(options);
 	const baselineFile = path.resolve(
 		root,
 		options.baselineFile ?? defaultBaselineFile,
@@ -63,14 +67,54 @@ export function measureFiles(
 	const measured = (file: string) => file !== baselinePath && selected(file);
 	const warnings: string[] = [];
 	const scope = options.scope ?? "all";
-	const { files, inScope } =
+	const { files: sizes, inScope } =
 		scope === "staged"
 			? measureStaged(root, measured, warnings, options.ignoreInvalidPaths)
 			: measureWorkingTree(root, measured, scope, warnings, {
 					...options,
 					files: patterns,
 				});
-	return { root, files, limits, warnings, baselineFile, baselinePath, inScope };
+	const files: MeasuredFile[] = sizes.map((file) => ({
+		...file,
+		limits: limitsOf(file.path),
+	}));
+	const limited = [options, ...(options.rules ?? [])];
+	const columns = metrics.filter((metric) =>
+		limited.some((limits) => limits[limitOptions[metric]] !== undefined),
+	);
+	return {
+		root,
+		files,
+		columns,
+		warnings,
+		baselineFile,
+		baselinePath,
+		inScope,
+	};
+}
+
+/**
+ * The limits of a path: those of the last rule selecting it, one metric at a
+ * time, falling back to the top-level limits.
+ */
+function compileRules(options: SelectionOptions) {
+	const fallback = limitsFrom(options, {});
+	const rules = (options.rules ?? [])
+		.map((rule) => ({
+			selects: compilePatterns(rule.files),
+			limits: limitsFrom(rule, options),
+		}))
+		.reverse();
+	return (file: string) =>
+		rules.find((rule) => rule.selects(file))?.limits ?? fallback;
+}
+
+function limitsFrom(limits: Limits, inherited: Limits): FileLimits {
+	return metrics.flatMap((metric) => {
+		const name = limitOptions[metric];
+		const limit = limits[name] ?? inherited[name];
+		return limit === undefined ? [] : [{ metric, limit }];
+	});
 }
 
 /** Measures the listed files, or in the since scope the changed ones. */
@@ -98,7 +142,7 @@ function measureWorkingTree(
 			`No files match the patterns ${JSON.stringify(options.files)}`,
 		);
 	}
-	const files: MeasuredFile[] = [];
+	const files: Measured[] = [];
 	for (const file of validPaths(
 		selected,
 		(entry) => isRegularFile(root, entry.bytes),

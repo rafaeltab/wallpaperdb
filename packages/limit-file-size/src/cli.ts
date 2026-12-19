@@ -1,9 +1,10 @@
 import path from "node:path";
 import { baseline } from "./baseline.ts";
 import { check } from "./check.ts";
+import { loadConfig } from "./config.ts";
 import { LimitFileSizeError } from "./error.ts";
 import { help } from "./help.ts";
-import type { Scope } from "./options.ts";
+import type { BaselineFormat, Config, Scope } from "./options.ts";
 import { reporters, useColour } from "./reporters.ts";
 import { packageVersion } from "./version.ts";
 
@@ -18,6 +19,9 @@ const valueOptions = {
 	"--max-lines": "maxLines",
 	"--root": "root",
 	"--baseline-file": "baselineFile",
+	"--baseline-format": "baselineFormat",
+	"--config": "config",
+	"-c": "config",
 	"--reporter": "reporter",
 } as const;
 type ValueOption = (typeof valueOptions)[keyof typeof valueOptions];
@@ -27,6 +31,7 @@ const shared = {
 	"-q": "quiet",
 	"--include-ignored": "includeIgnored",
 	"--ignore-invalid-paths": "ignoreInvalidPaths",
+	"--no-config": "noConfig",
 } as const;
 const commands = {
 	check: {
@@ -56,11 +61,11 @@ export interface Terminal {
  * baseline create [options] [files...]`. Exits 1 for violations and 2 for
  * usage, configuration, Git or baseline-format errors.
  */
-export function runCli(
+export async function runCli(
 	argv: readonly string[],
 	cwd: string,
 	terminal: Terminal = { env: {}, isTerminal: false },
-): CliResult {
+): Promise<CliResult> {
 	const information = informationFlag(argv);
 	if (information !== undefined) {
 		return {
@@ -70,7 +75,7 @@ export function runCli(
 		};
 	}
 	try {
-		const invocation = parse(argv, cwd, terminal.env);
+		const invocation = await configure(parse(argv, terminal.env), cwd);
 		const context = {
 			writeCommand: writeCommand(argv),
 			baselineFile:
@@ -104,9 +109,31 @@ export function runCli(
 	}
 }
 
+type Invocation = ReturnType<typeof parse>;
+
+/**
+ * Applies the config file to the parsed flags. Flags override its values and
+ * positional patterns replace its top-level `files`.
+ */
+async function configure(invocation: Invocation, cwd: string) {
+	const { flags, config: configPath, noConfig } = invocation;
+	if (noConfig && configPath !== undefined) {
+		throw new LimitFileSizeError("Use either --config or --no-config");
+	}
+	const loaded = noConfig ? null : await loadConfig({ cwd, path: configPath });
+	const defined = Object.fromEntries(
+		Object.entries(flags).filter(([, value]) => value !== undefined),
+	);
+	const options: Config = { ...loaded?.config, ...defined };
+	const root =
+		flags.root === undefined
+			? (loaded?.root ?? cwd)
+			: path.resolve(cwd, flags.root);
+	return { ...invocation, options: { ...options, root } };
+}
+
 function parse(
 	argv: readonly string[],
-	cwd: string,
 	environment: Readonly<Record<string, string | undefined>>,
 ) {
 	const { command, rest } = splitCommand(argv);
@@ -147,26 +174,28 @@ function parse(
 			separator === -1 ? rest[++index] : argument.slice(separator + 1);
 		values[optionName(flag)] = requireValue(flag, value);
 	}
-	return { command, ...invocation(cwd, values, switches, files, scopes) };
+	return { command, ...invocation(values, switches, files, scopes) };
 }
 
 function invocation(
-	cwd: string,
 	values: Partial<Record<ValueOption, string>>,
 	switches: Partial<Record<Switch, boolean>>,
 	files: string[],
 	scopes: readonly Scope[],
 ) {
 	return {
-		options: {
-			root: path.resolve(cwd, values.root ?? "."),
+		flags: {
+			root: values.root,
 			maxCharacters: parseLimit("--max-characters", values.maxCharacters),
 			maxLines: parseLimit("--max-lines", values.maxLines),
 			baselineFile: values.baselineFile,
+			baselineFormat: parseFormat(values.baselineFormat),
 			files: files.length === 0 ? undefined : files,
 			includeIgnored: switches.includeIgnored,
 			ignoreInvalidPaths: switches.ignoreInvalidPaths,
 		},
+		config: values.config,
+		noConfig: switches.noConfig === true,
 		scope: onlyScope(scopes),
 		write: switches.write,
 		force: switches.force,
@@ -287,6 +316,15 @@ function parseLimit(flag: string, value: string | undefined) {
 		);
 	}
 	return Number(value);
+}
+
+function parseFormat(value: string | undefined): BaselineFormat | undefined {
+	if (value === undefined || value === "pretty" || value === "compact") {
+		return value;
+	}
+	throw new LimitFileSizeError(
+		`--baseline-format must be pretty or compact, got ${value}`,
+	);
 }
 
 function reporter(name: string) {

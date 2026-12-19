@@ -27,10 +27,7 @@ export function measure(filename: string): Measurement | undefined {
 
 function open(filename: string) {
 	try {
-		// Windows has no O_NOFOLLOW, so the symlink check needs a separate lstat.
-		if (O_NOFOLLOW === undefined && fs.lstatSync(filename).isSymbolicLink()) {
-			return undefined;
-		}
+		if (isSymlinkWithoutNoFollow(filename)) return undefined;
 		// O_NONBLOCK keeps an untracked FIFO from blocking the open.
 		return fs.openSync(
 			filename,
@@ -41,6 +38,11 @@ function open(filename: string) {
 		if (code === "ENOENT" || code === "ELOOP") return undefined;
 		throw new LimitFileSizeError(`Cannot read ${filename}: ${code}`);
 	}
+}
+
+/** Windows has no O_NOFOLLOW, so it needs a separate symlink check. */
+function isSymlinkWithoutNoFollow(filename: string) {
+	return O_NOFOLLOW === undefined && fs.lstatSync(filename).isSymbolicLink();
 }
 
 function count(descriptor: number): Measurement {

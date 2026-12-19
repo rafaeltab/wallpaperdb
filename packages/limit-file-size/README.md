@@ -4,7 +4,7 @@ This workspace limits the size of files in a Git repository, so files stay small
 
 ## Core capabilities
 
-- Checks every file Git lists (tracked and untracked, but not ignored) against a character limit, a line limit, or both, from the `limit-file-size` command or the `check` function.
+- Checks every file Git lists (tracked and untracked, and ignored only when asked) against a character limit, a line limit, or both, from the `limit-file-size` command or the `check` function.
 - Selects files with an ordered list of glob patterns: the last matching pattern decides, and `!` patterns exclude.
 - Counts on raw bytes, so results don't depend on the machine: a character is a byte that isn't a UTF-8 continuation byte, and a line is a newline byte, plus one for a final line without a newline.
 - Never measures symlinks or submodules, so nothing outside the root is counted.

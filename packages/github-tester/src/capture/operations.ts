@@ -37,7 +37,7 @@ export const missingIssue = 999_999;
 export const missingCheck = 'SC_missing';
 
 /** An id no workflow run of the capture repository has. */
-export const missingWorkflowRun = 999_999;
+const missingWorkflowRun = 999_999;
 
 /**
  * The failure the capture is of, for each operation whose captured call GitHub does not answer

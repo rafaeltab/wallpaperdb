@@ -1,4 +1,8 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import { join } from "node:path";
+import { ChunkReader } from "./chunk-reader.ts";
 import { LimitFileSizeError } from "./error.ts";
 
 // `git ls-files --stage` prefixes tracked entries with their mode, object
@@ -88,44 +92,63 @@ export function listStaged(root: string): StagedChange[] {
 }
 
 /**
- * Reads blobs through one `git cat-file --batch` process, in the order
- * given.
+ * Passes each blob's content to `consume` in bounded chunks, reading every
+ * blob through one `git cat-file --batch` process.
  */
-export function readBlobs(root: string, blobs: readonly string[]): Buffer[] {
-	return catFile(root, blobs).map((content, index) => {
-		if (content === undefined) {
+export function readBlobs(
+	root: string,
+	blobs: readonly string[],
+	consume: (index: number, chunk: Buffer) => void,
+) {
+	catFile(root, blobs, consume).forEach((found, index) => {
+		if (!found) {
 			throw new LimitFileSizeError(
 				`git cat-file cannot read blob ${blobs[index]}`,
 			);
 		}
-		return content;
 	});
 }
 
 /** The staged content of `path`, relative to `root`, if it is staged. */
 export function readStaged(root: string, path: string) {
-	return catFile(root, [`:./${path}`])[0];
+	const chunks: Buffer[] = [];
+	const [found] = catFile(root, [`:./${path}`], (_index, chunk) =>
+		chunks.push(Buffer.from(chunk)),
+	);
+	return found ? Buffer.concat(chunks) : undefined;
 }
 
-function catFile(root: string, names: readonly string[]) {
+/**
+ * Git writes the objects to a temporary file rather than a pipe, since a
+ * synchronous call would otherwise hold its whole output in memory. Returns
+ * whether each object was found as a blob.
+ */
+function catFile(
+	root: string,
+	names: readonly string[],
+	consume: (index: number, chunk: Buffer) => void,
+) {
 	if (names.length === 0) return [];
-	const output = git(root, ["cat-file", "--batch"], `${names.join("\n")}\n`);
-	const contents: (Buffer | undefined)[] = [];
-	let start = 0;
-	for (const _name of names) {
-		const end = output.indexOf(0x0a, start);
-		// A found object's header is `<id> <type> <size>`; others end in a word.
-		const [, type, size] = output.toString("utf8", start, end).split(" ");
-		if (type !== "blob") {
-			contents.push(undefined);
-			start = end + 1;
-			continue;
-		}
-		const length = Number(size);
-		contents.push(output.subarray(end + 1, end + 1 + length));
-		start = end + 1 + length + 1;
+	const directory = fs.mkdtempSync(join(os.tmpdir(), "limit-file-size-"));
+	const descriptor = fs.openSync(join(directory, "objects"), "w+");
+	try {
+		git(root, ["cat-file", "--batch"], {
+			input: `${names.join("\n")}\n`,
+			stdout: descriptor,
+		});
+		const reader = new ChunkReader(descriptor);
+		return names.map((_name, index) => {
+			// A found object's header is `<id> <type> <size>`; others end in a word.
+			const [, type, size] = reader.line().split(" ");
+			if (type !== "blob") return false;
+			reader.read(Number(size), (chunk) => consume(index, chunk));
+			reader.read(1, () => {});
+			return true;
+		});
+	} finally {
+		fs.closeSync(descriptor);
+		fs.rmSync(directory, { recursive: true, force: true });
 	}
-	return contents;
 }
 
 /**
@@ -199,14 +222,18 @@ function escapeBytes(bytes: Buffer) {
 	return escaped;
 }
 
-function git(root: string, args: string[], input?: string) {
+function git(
+	root: string,
+	args: string[],
+	{ input, stdout = "pipe" }: { input?: string; stdout?: "pipe" | number } = {},
+) {
 	try {
 		return execFileSync("git", args, {
 			cwd: root,
 			encoding: "buffer",
 			input: input === undefined ? undefined : Buffer.from(input),
 			maxBuffer: Number.POSITIVE_INFINITY,
-			stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+			stdio: [input === undefined ? "ignore" : "pipe", stdout, "pipe"],
 		});
 	} catch (error) {
 		throw new LimitFileSizeError(

@@ -171,7 +171,7 @@ function syncBaseline(id: string) {
 			`mkdir -p ${checkout} && cd ${checkout}`,
 			"[ -d .git ] || git init -q -b sandbox",
 			"git --work-tree ../.wallpaperdb-baseline add -A",
-			`git -c user.name=boat -c user.email=boat@localhost commit -q --allow-empty -m ${head}`,
+			`git -c user.name=boat -c user.email=boat@localhost commit -q --no-verify --allow-empty -m ${head}`,
 			"rm -rf ../.wallpaperdb-baseline",
 		].join("\n"),
 		{ input: archive.stdout },

@@ -28,9 +28,6 @@ importers:
       '@vitest/ui':
         specifier: 5.0.2
         version: 5.0.2(vitest@5.0.2)
-      '@wallpaperdb/crap-typescript-core':
-        specifier: workspace:*
-        version: link:packages/crap-typescript-core
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:packages/vitest-config
@@ -1858,6 +1855,9 @@ importers:
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config
+      effect:
+        specifier: 4.0.0-rc.115
+        version: 4.0.0-rc.115
       typescript:
         specifier: ^5.7.2
         version: 5.9.3

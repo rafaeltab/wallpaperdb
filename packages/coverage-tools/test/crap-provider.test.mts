@@ -19,28 +19,23 @@ import {
 	parseCoverageReport,
 	parseFileMethods,
 } from "@wallpaperdb/crap-typescript-core";
-import { serviceCompositionTests } from "../helpers/tags.ts";
+import { serviceCompositionTests } from "./helpers/tags.mts";
 
-const repository = fileURLToPath(new URL("../../", import.meta.url));
-const fixtures = path.join(repository, "test/fixtures/crap");
+const workspace = fileURLToPath(new URL("../", import.meta.url));
+const fixtures = path.join(workspace, "test/fixtures/crap");
 const run = promisify(execFile);
 type Analysis = Awaited<ReturnType<typeof analyzeProvider>>;
 
 async function analyzeProvider(directory: string) {
-	const installation = repository;
 	await mkdir(directory);
 	const modules = path.join(directory, "node_modules");
 	await mkdir(modules);
-	for (const dependency of ["vitest", "@vitest", "@wallpaperdb"]) {
+	for (const dependency of ["vitest", "@vitest", "@wallpaperdb", "effect"]) {
 		await symlink(
-			path.join(installation, "node_modules", dependency),
+			path.join(workspace, "node_modules", dependency),
 			path.join(modules, dependency),
 		);
 	}
-	await symlink(
-		path.join(installation, "apps/gateway/node_modules/effect"),
-		path.join(modules, "effect"),
-	);
 	for (const file of ["callbacks.ts", "callbacks.test.ts"]) {
 		await copyFile(path.join(fixtures, file), path.join(directory, file));
 	}
@@ -65,7 +60,7 @@ async function analyzeProvider(directory: string) {
 	);
 	await run(
 		process.execPath,
-		[path.join(installation, "node_modules/vitest/vitest.mjs"), "run"],
+		[path.join(workspace, "node_modules/vitest/vitest.mjs"), "run"],
 		{
 			cwd: directory,
 			timeout: 45_000,

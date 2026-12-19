@@ -332,7 +332,6 @@
         },
         "//#test:integration": {
             "dependsOn": [
-                "@wallpaperdb/crap-typescript-core#build",
                 "@wallpaperdb/vitest-config#build",
                 "@wallpaperdb/asset#build",
                 "@wallpaperdb/color-extractor#build",
@@ -351,7 +350,6 @@
                 "pnpm-lock.yaml",
                 "vitest.integration.config.ts",
                 "test/integration/**",
-                "test/fixtures/crap/**",
                 "$TURBO_ROOT$/infra/package.json",
                 "$TURBO_ROOT$/infra/turbo.json*",
                 "$TURBO_ROOT$/infra/vitest.config.ts",
@@ -364,7 +362,6 @@
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/test/**",
                 "$TURBO_ROOT$/packages/*/package.json",
                 "$TURBO_ROOT$/packages/*/turbo.json*",
-                "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
                 "$TURBO_ROOT$/experiments/*/package.json",
                 "$TURBO_ROOT$/experiments/*/turbo.json*"
             ],
@@ -385,8 +382,6 @@
                 "packages/*/package.json",
                 "test/integration/**",
                 "vitest.integration.config.ts",
-                "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
-                "$TURBO_ROOT$/packages/crap-typescript-core/package.json",
                 "$TURBO_ROOT$/packages/mutation-testing/src/**"
             ],
             "outputs": []

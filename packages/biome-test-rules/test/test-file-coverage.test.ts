@@ -48,13 +48,13 @@ test(
 		}
 
 		expect([...excludedTests].sort()).toStrictEqual([
+			"packages/coverage-tools/test/fixtures/crap/callbacks.test.ts",
+			"packages/coverage-tools/test/fixtures/crap/callbacks.ts",
 			"packages/istanbul-lib-coverage/test/coverage-map.test.ts",
 			"packages/istanbul-lib-coverage/test/file.test.ts",
 			"packages/istanbul-lib-coverage/test/foreign-instance.test.ts",
 			"packages/istanbul-lib-coverage/test/index.test.ts",
 			"packages/istanbul-lib-coverage/test/percent.test.ts",
-			"test/fixtures/crap/callbacks.test.ts",
-			"test/fixtures/crap/callbacks.ts",
 		]);
 	},
 );

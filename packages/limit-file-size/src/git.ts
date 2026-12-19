@@ -185,7 +185,33 @@ export function hasUnstagedChanges(root: string, path: string) {
 }
 
 export function stage(root: string, path: string) {
-	git(root, ["--literal-pathspecs", "add", "--", path]);
+	const add = ["--literal-pathspecs", "add", "--", path];
+	git(root, add);
+	const lockedIndex = partialCommitIndex(root);
+	if (lockedIndex !== undefined) git(root, add, { index: lockedIndex });
+}
+
+// `git commit <paths>` runs its hooks against a temporary index, and holds
+// the real index in `index.lock` until it commits it. Staging only into the
+// temporary index would leave the real index with the old content, so the
+// next commit would undo the change.
+function partialCommitIndex(root: string) {
+	const [hookIndex, gitDirectory] = git(root, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--git-path",
+		"index",
+		"--git-dir",
+	])
+		.toString("utf8")
+		.trim()
+		.split("\n");
+	const lock = join(gitDirectory, "index.lock");
+	return hookIndex !== lock &&
+		hookIndex !== join(gitDirectory, "index") &&
+		fs.existsSync(lock)
+		? lock
+		: undefined;
 }
 
 function splitRecords(output: Buffer) {
@@ -225,11 +251,20 @@ function escapeBytes(bytes: Buffer) {
 function git(
 	root: string,
 	args: string[],
-	{ input, stdout = "pipe" }: { input?: string; stdout?: "pipe" | number } = {},
+	{
+		input,
+		stdout = "pipe",
+		index,
+	}: { input?: string; stdout?: "pipe" | number; index?: string } = {},
 ) {
 	try {
 		return execFileSync("git", args, {
 			cwd: root,
+			env:
+				index === undefined
+					? undefined
+					: // biome-ignore lint/style/noProcessEnv: Git chooses the index from GIT_INDEX_FILE and has no option for it
+						{ ...process.env, GIT_INDEX_FILE: index },
 			encoding: "buffer",
 			input: input === undefined ? undefined : Buffer.from(input),
 			maxBuffer: Number.POSITIVE_INFINITY,

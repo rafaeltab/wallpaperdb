@@ -4,6 +4,10 @@ import { runCli } from "../src/cli.ts";
 const { exitCode, stdout, stderr } = runCli(
 	process.argv.slice(2),
 	process.cwd(),
+	{
+		env: process.env,
+		isTerminal: process.stdout.isTTY === true,
+	},
 );
 process.stdout.write(stdout);
 process.stderr.write(stderr);

@@ -115,7 +115,9 @@ export function httpDriver(): ProtocolDriver {
         });
       });
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const { port } = server.address() as AddressInfo;
+      const address = server.address();
+      if (!isTcpAddress(address)) throw new Error('The simulated GitHub is not listening on TCP');
+      const { port } = address;
       const baseUrl = `http://127.0.0.1:${port}`;
       const { owner, repository, project, token } = simulation.target;
       return {
@@ -128,4 +130,8 @@ export function httpDriver(): ProtocolDriver {
       };
     },
   };
+}
+
+function isTcpAddress(address: string | AddressInfo | null): address is AddressInfo {
+  return typeof address === 'object' && address !== null;
 }

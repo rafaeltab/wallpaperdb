@@ -26,11 +26,15 @@ const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadRepository', 'readRepository'],
 ]);
 
+function isGraphqlRequest(body: object): body is GraphqlRequest {
+  return 'query' in body && typeof body.query === 'string';
+}
+
 function readRequest(text: string): GraphqlRequest | null {
   try {
     const body: unknown = JSON.parse(text);
     if (typeof body !== 'object' || body === null) return null;
-    return typeof (body as GraphqlRequest).query === 'string' ? (body as GraphqlRequest) : null;
+    return isGraphqlRequest(body) ? body : null;
   } catch {
     return null;
   }

@@ -30,6 +30,9 @@
 		"packages/crap-typescript-core"
 	],
 	"workspaces": {
+		".": {
+			"entry": ["limit-file-size.config.ts"]
+		},
 		"apps/asset": {
 			"entry": [
 				"test/**/*.test.ts",

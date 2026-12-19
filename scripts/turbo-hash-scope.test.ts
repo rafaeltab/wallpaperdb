@@ -9,7 +9,7 @@ const repository = resolve(import.meta.dirname, "..");
 
 // Turbo adds every workspace the root manifest depends on to the global hash,
 // so a root dependency on a tooling workspace invalidates every task on each
-// edit to it. The root references these workspaces by path only.
+// edit to it.
 test.each(["@wallpaperdb/scripts", "@wallpaperdb/biome-test-rules"])(
 	"root manifest does not depend on %s",
 	functionalDetailTests,
@@ -25,7 +25,7 @@ test.each(["@wallpaperdb/scripts", "@wallpaperdb/biome-test-rules"])(
 );
 
 test(
-	"scripts build hashes every file its compilation reads",
+	"scripts build hashes exactly the files its compilation reads",
 	serviceCompositionTests,
 	() => {
 		const scripts = resolve(repository, "scripts");
@@ -61,9 +61,13 @@ test(
 		);
 		const hashedInputs = Object.keys(build.inputs);
 
-		expect(hashedInputs).toEqual(
-			expect.arrayContaining([...workspaceSources, "tsconfig.coverage.json"]),
+		expect(hashedInputs.sort()).toEqual(
+			[
+				...workspaceSources,
+				"package.json",
+				"tsconfig.coverage.json",
+				"turbo.json",
+			].sort(),
 		);
-		expect(hashedInputs).not.toContain("operator-inbox.test.ts");
 	},
 );

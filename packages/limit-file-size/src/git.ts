@@ -5,7 +5,7 @@ import { LimitFileSizeError } from "./error.ts";
 // name and stage. It lists untracked entries without them.
 const stagedEntry = /^(\d{6}) [0-9a-f]+ \d\t/;
 const regularFileModes = new Set(["100644", "100755"]);
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface ListedFile {
 	/** The path, with any bytes that aren't valid UTF-8 replaced by U+FFFD. */

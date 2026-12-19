@@ -118,13 +118,15 @@ function parseJsonc(text: string, filename: string): unknown {
 	}
 }
 
-/** Drops comments and trailing commas outside strings. */
+const string = /"(?:[^"\\]|\\.)*"/.source;
+const comments = new RegExp(`${string}|//[^\\n]*|/\\*[\\s\\S]*?\\*/`, "g");
+const trailingCommas = new RegExp(`${string}|,(?=\\s*[}\\]])`, "g");
+
+/** Drops comments, then trailing commas, outside strings. */
 function stripJsonc(text: string) {
-	const tokens =
-		/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*[}\]])/g;
-	return text.replace(tokens, (token) =>
-		token.startsWith('"') ? token : token === "," ? "" : " ",
-	);
+	return text
+		.replace(comments, (token) => (token.startsWith('"') ? token : " "))
+		.replace(trailingCommas, (token) => (token === "," ? "" : token));
 }
 
 function describe(error: unknown) {

@@ -73,6 +73,36 @@ describe("loading the config", packageInterfaceTests, () => {
 		},
 	);
 
+	test.for<[string, string, object]>([
+		[
+			"a line comment holding a bracket",
+			'{ "files": ["a", // see [x]\n "b"], "maxLines": 1 }',
+			{ files: ["a", "b"], maxLines: 1 },
+		],
+		[
+			"block comments after a comma and before a brace",
+			'{ "maxLines": 1, /* x */ "maxCharacters": 2 /* y */ }',
+			{ maxLines: 1, maxCharacters: 2 },
+		],
+		[
+			"a comment holding a brace",
+			'{ "maxLines": 1,\n// }\n"maxCharacters": 2 }',
+			{ maxLines: 1, maxCharacters: 2 },
+		],
+		[
+			"comment markers inside strings",
+			'{ "files": ["//*", "/*x*/",], "maxLines": 1, }',
+			{ files: ["//*", "/*x*/"], maxLines: 1 },
+		],
+	])("JSONC keeps the commas around %s", async ([, content, config], t) => {
+		const repository = temporaryRepository(t);
+		repository.write("limit-file-size.config.jsonc", content);
+
+		const loaded = await loadConfig({ cwd: repository.root });
+
+		expect(loaded?.config).toEqual(config);
+	});
+
 	test("an explicit path is loaded instead of the nearest config", async (t) => {
 		const repository = temporaryRepository(t);
 		repository.write("limit-file-size.config.json", '{ "maxLines": 1 }');

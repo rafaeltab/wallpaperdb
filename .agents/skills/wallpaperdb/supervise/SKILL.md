@@ -8,8 +8,8 @@ Act as chief of staff for a set of T3 threads. Keep each one working on its assi
 
 1. Work out the assignments from the user's request. Launch a thread for each, or adopt the existing threads the user names. Read an adopted thread before acting on it.
 2. Name every supervised thread `SUPERVISED: <title>`, so the user can tell they don't control it. Put them and this thread in one group with `t3_thread_group`. Remove the prefix when you stop supervising that thread.
-3. Launch new threads with `notifyOnCompletion: true`, and give code work its own worktree. Brief each thread with its task, links, and the user's constraints. Hold a thread whose work depends on another until that work is done.
-4. Wait for the threads with short `t3_thread_wait` calls. When one finishes or stops, read what it actually did, not only its last message. A thread saying "done" isn't proof.
+3. Launch new threads and give code work its own worktree. Brief each thread with its task, links, and the user's constraints. End every brief, and your first message to an adopted thread, with this thread's id and a request to report here with `t3_thread_send` once its whole assignment is done or it needs a decision. Hold a thread whose work depends on another until that work is done.
+4. End your turn while the threads work. Threads end turns early while background work runs, and only their reports reliably wake you; don't wait or poll. When a report arrives, read what the thread actually did, not only its message. A thread saying "done" isn't proof.
 5. Keep each thread moving:
    - Answer its questions from the assignment and the decisions already made. Ask the user only what you can't answer.
    - If its work is incomplete or off track, tell it in the same thread what is wrong and what result you need.

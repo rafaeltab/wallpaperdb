@@ -52,6 +52,11 @@ PACKAGE ?=
 SERVICE ?=
 DB ?=
 SCRIPT ?=
+# BOAT names one of this worktree's boat.dev sandboxes; ids live in .boat/<name>.
+BOAT ?= default
+BOAT_TYPE ?= large
+BOAT_HOURS ?= 2
+BOAT_SCRIPT = BOAT_NAME="$(BOAT)" BOAT_TYPE="$(BOAT_TYPE)" BOAT_HOURS="$(BOAT_HOURS)" node scripts/boat.ts
 ARGS ?=
 FORCE ?=
 AFFECTED ?=
@@ -70,7 +75,7 @@ FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
-        format lint lint-fix check-types check run docker-status docker-run \
+        format lint lint-fix check-types check run docker-status docker-run boat-start boat-sync boat-run boat-forward boat-stop \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
@@ -163,6 +168,22 @@ docker-status: ## Show the shared Docker validation owner and queue
 docker-run: ## Queue another Docker experiment (requires ARGS='command arguments')
 	$(if $(strip $(ARGS)),,$(error docker-run requires ARGS='command arguments'))
 	@node scripts/docker-validation.ts --label experiment -- $(ARGS)
+
+boat-start: ## Start or reuse this worktree's boat.dev sandbox, sync it and install (optional BOAT, BOAT_TYPE, BOAT_HOURS)
+	@$(BOAT_SCRIPT) start
+
+boat-sync: ## Mirror this checkout into the boat sandbox (optional BOAT)
+	@$(BOAT_SCRIPT) sync
+
+boat-run: ## Sync, then run ARGS in the boat sandbox, e.g. ARGS='make ci' (optional BOAT)
+	$(if $(strip $(ARGS)),,$(error boat-run requires ARGS='command arguments'))
+	@$(BOAT_SCRIPT) run
+
+boat-forward: ## Forward the boat sandbox ingress to the same localhost port (optional BOAT)
+	@$(BOAT_SCRIPT) forward
+
+boat-stop: ## Delete the boat sandbox and forget it (optional BOAT)
+	@$(BOAT_SCRIPT) stop
 
 infra-start: ## Start infrastructure
 	@COMPOSE_PROFILES='' $(INFRA_COMPOSE) $(INFRA_PROFILES) up -d $(ARGS)

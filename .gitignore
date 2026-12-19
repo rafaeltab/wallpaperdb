@@ -51,3 +51,6 @@ apps/wallpaper/.workflow.json
 apps/user/.workflow.json
 
 .coverage-runtime
+
+# boat.dev sandbox ids per worktree (make boat-start)
+.boat/

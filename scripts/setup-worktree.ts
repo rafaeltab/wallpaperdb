@@ -22,9 +22,9 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, join, resolve, relative } from "node:path";
 import { getProjectName } from "./lib/worktree-project.ts";
+import { resolveSecretEnvPath } from "./lib/user-secrets.ts";
 import {
 	applyOverrides,
 	extractKeys,
@@ -483,22 +483,6 @@ function buildServiceOverrides(): Record<
 }
 
 // ─── User Secrets ───────────────────────────────────────────────────────────
-
-function getSecretEnvPaths() {
-	const configDir = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-	const wallpaperdbConfigDir = join(configDir, "wallpaperdb");
-	return {
-		primary: join(wallpaperdbConfigDir, "secrets.env"),
-		legacy: join(wallpaperdbConfigDir, "secret.env"),
-	};
-}
-
-function resolveSecretEnvPath() {
-	const paths = getSecretEnvPaths();
-	if (existsSync(paths.primary)) return paths.primary;
-	if (existsSync(paths.legacy)) return paths.legacy;
-	return paths.primary;
-}
 
 function ensureSecretEnv(secretEnvPath: string) {
 	const dir = join(secretEnvPath, "..");

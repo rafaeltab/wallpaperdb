@@ -7,7 +7,6 @@ const executable = path.join(
 	"../../bin/limit-file-size.ts",
 );
 
-/** Runs the executable as a separate Node process. */
 export function run(cwd: string, ...args: string[]) {
 	const result = spawnSync(process.execPath, [executable, ...args], {
 		cwd,

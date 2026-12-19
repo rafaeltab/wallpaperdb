@@ -39,7 +39,6 @@ export interface CheckResult {
 	/** The baseline changes `write` applies, or applied. */
 	readonly tightenable: BaselineChange[];
 	readonly warnings: string[];
-	/** Whether the baseline file was written. */
 	readonly written: boolean;
 }
 
@@ -74,7 +73,7 @@ export function check(options: CheckOptions = {}): CheckResult {
 	}
 	const written =
 		options.write === true &&
-		stored.text !== undefined &&
+		stored.exists &&
 		saveBaseline(
 			baselineFile,
 			stored,
@@ -84,6 +83,7 @@ export function check(options: CheckOptions = {}): CheckResult {
 	return {
 		ok: violations.length === 0,
 		checked: files.length,
+		// A stable sort keeps each path's metrics in canonical order.
 		violations: violations.sort(byPath),
 		tightenable: changes(stored.entries, next),
 		warnings: stored.warnings,
@@ -121,7 +121,6 @@ export function changes(from: Entries, to: Entries): BaselineChange[] {
 	});
 }
 
-// A stable sort keeps each path's metrics in canonical order.
 function byPath(left: { path: string }, right: { path: string }) {
 	return compareCodeUnits(left.path, right.path);
 }

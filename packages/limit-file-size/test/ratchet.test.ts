@@ -344,6 +344,78 @@ describe("the shrink-only baseline", packageInterfaceTests, () => {
 		);
 	});
 
+	test("the baseline file itself is never measured", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("large.ts", sized(15, 3));
+		baseline({ root: repository.root, maxLines: 1 });
+
+		expect(check({ root: repository.root, maxLines: 1 })).toMatchObject({
+			ok: true,
+			checked: 1,
+		});
+	});
+
+	test("write keeps a baseline with the same entries in other formatting", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("large.ts", sized(15, 1));
+		const recorded =
+			'{"version":"0.0.0",\r\n"metrics":["characters"],"count":1,\r\n"baseline":{"large.ts":[15]}}';
+		repository.write(defaultBaselineFile, recorded);
+
+		const result = check({ ...on(repository), maxCharacters: 10, write: true });
+
+		expect(result.written).toBe(false);
+		expect(baselineText(repository)).toBe(recorded);
+	});
+
+	test("write fixes a wrong count", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("large.ts", sized(15, 1));
+		const expected = prettyBaseline(
+			packageVersion,
+			["characters"],
+			[["large.ts", [15]]],
+		);
+		repository.write(
+			defaultBaselineFile,
+			expected.replace('"count": 1', '"count": 2'),
+		);
+
+		const result = check({ ...on(repository), maxCharacters: 10, write: true });
+
+		expect(result).toMatchObject({ tightenable: [], written: true });
+		expect(baselineText(repository)).toBe(expected);
+	});
+
+	test("forcing replaces a baseline that can't be read", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("large.ts", sized(15, 1));
+		repository.write(defaultBaselineFile, "<<<<<<< ours\n{");
+
+		const result = baseline({
+			...on(repository),
+			maxCharacters: 10,
+			force: true,
+		});
+
+		expect(result.written).toBe(true);
+		expect(baselineText(repository)).toBe(
+			prettyBaseline(packageVersion, ["characters"], [["large.ts", [15]]]),
+		);
+	});
+
+	test("forcing still refuses a baseline from a newer major version", (t) => {
+		const repository = temporaryRepository(t);
+		const major = Number(packageVersion.split(".")[0]) + 1;
+		const newer = prettyBaseline(`${major}.0.0`, ["characters"], []);
+		repository.write(defaultBaselineFile, newer);
+
+		expect(() =>
+			baseline({ ...on(repository), maxCharacters: 10, force: true }),
+		).toThrow(/upgrade limit-file-size/);
+		expect(baselineText(repository)).toBe(newer);
+	});
+
 	test("baselineFile chooses where the baseline is read and written", (t) => {
 		const repository = temporaryRepository(t);
 		repository.write("large.ts", sized(15, 1));

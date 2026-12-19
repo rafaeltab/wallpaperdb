@@ -15,9 +15,7 @@ export interface BaselineOptions extends SelectionOptions {
 }
 
 export interface BaselineResult {
-	/** The values that differ from the previous baseline, if any. */
 	readonly changes: BaselineChange[];
-	/** Whether the baseline file was written. */
 	readonly written: boolean;
 }
 
@@ -27,8 +25,9 @@ export interface BaselineResult {
  */
 export function baseline(options: BaselineOptions = {}): BaselineResult {
 	const { files, limits, baselineFile } = measureFiles(options);
-	const stored = readBaseline(baselineFile);
-	if (stored.text !== undefined && options.force !== true) {
+	const force = options.force === true;
+	const stored = readBaseline(baselineFile, { replace: force });
+	if (stored.exists && !force) {
 		throw new LimitFileSizeError(
 			`The baseline ${baselineFile} already exists; use --force to rewrite it`,
 		);

@@ -193,7 +193,7 @@ function describe(result: CheckResult) {
 	}
 	const tightenable = plural(result.tightenable.length, "baseline value");
 	if (result.written) {
-		lines.push(`Tightened ${tightenable}.`);
+		lines.push(`Wrote the baseline, tightening ${tightenable}.`);
 	} else if (result.tightenable.length > 0) {
 		lines.push(`${tightenable} can be tightened; run again with --write.`);
 	}

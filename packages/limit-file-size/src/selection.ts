@@ -32,8 +32,18 @@ export function measureFiles(options: SelectionOptions) {
 		const limit = options[limitOptions[metric]];
 		return limit === undefined ? [] : [{ metric, limit }];
 	});
+	const baselineFile = path.resolve(
+		root,
+		options.baselineFile ?? defaultBaselineFile,
+	);
+	// The baseline grows with every oversized file, so it is never measured.
+	const baselinePath = path
+		.relative(root, baselineFile)
+		.split(path.sep)
+		.join("/");
 	const files: MeasuredFile[] = [];
 	for (const file of listFiles(root).filter(selected)) {
+		if (file === baselinePath) continue;
 		const measurement = measure(path.join(root, file));
 		if (measurement !== undefined) files.push({ path: file, measurement });
 	}

@@ -1,0 +1,31 @@
+{
+	"name": "@wallpaperdb/limit-file-size",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"bin": {
+		"limit-file-size": "./bin/limit-file-size.ts"
+	},
+	"scripts": {
+		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/integration/coverage-final.json",
+		"crap": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" report",
+		"check-crap": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" check",
+		"format": "biome format --write .",
+		"format:check": "biome format .",
+		"lint": "biome lint --error-on-warnings .",
+		"lint:fix": "biome lint --write .",
+		"test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
+		"check-types": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.2",
+		"@types/node": "^26.0.1",
+		"@vitest/coverage-v8": "5.0.2",
+		"@wallpaperdb/vitest-config": "workspace:*",
+		"typescript": "^5.7.2",
+		"vitest": "5.0.2"
+	}
+}

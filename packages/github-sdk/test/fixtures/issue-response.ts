@@ -157,7 +157,7 @@ export const issueConnections = [
 export type IssueConnection = (typeof issueConnections)[number];
 
 /** A connection as GitHub answers it when it was selected with `pageInfo { hasNextPage }`. */
-export function connection(nodes: readonly unknown[], hasNextPage = false) {
+function connection(nodes: readonly unknown[], hasNextPage = false) {
   return { nodes, pageInfo: { hasNextPage } };
 }
 

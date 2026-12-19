@@ -1,0 +1,218 @@
+import { spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, type TestContext, test } from "vitest";
+import { serviceCompositionTests } from "./test-tags.ts";
+
+const script = new URL("./boat.ts", import.meta.url).pathname;
+
+// A stand-in boat CLI: `ssh` runs in a local directory that plays the sandbox home.
+const fakeBoat = `#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const { join } = require("node:path");
+const state = process.env.FAKE_BOAT_STATE;
+const home = join(state, "home");
+const [command, id, ...rest] = process.argv.slice(2);
+appendFileSync(join(state, "calls"), [command, id, ...rest].join(" ") + "\\n");
+const live = (sandbox) => join(state, "live-" + sandbox);
+const print = (value) => console.log(JSON.stringify(value));
+if (command === "new") {
+	const count = existsSync(join(state, "count")) ? Number(readFileSync(join(state, "count"), "utf8")) + 1 : 1;
+	writeFileSync(join(state, "count"), String(count));
+	writeFileSync(live("bx_fake" + count), "");
+	print({ event: "created", id: "bx_fake" + count });
+	print({ event: "ready", id: "bx_fake" + count });
+} else if (command === "info") {
+	if (!existsSync(live(id))) process.exit(1);
+	print({ state: "idle" });
+} else if (command === "delete") {
+	rmSync(live(id), { force: true });
+} else if (command === "ssh") {
+	mkdirSync(home, { recursive: true });
+	const result = spawnSync("sh", ["-c", rest.join(" ")], { cwd: home, env: { ...process.env, HOME: home }, stdio: "inherit" });
+	process.exit(result.status ?? 1);
+} else if (command === "exec") {
+	const body = rest[rest.length - 1].trim().split("\\n");
+	print({ type: "attached" });
+	print({ data: "ran " + body[body.length - 1] + "\\n" });
+	print({ type: "exit", exitCode: Number(process.env.FAKE_BOAT_EXIT || "0") });
+}
+`;
+
+function fixture(t: TestContext) {
+	const root = mkdtempSync(join(tmpdir(), "boat-"));
+	t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+	const bin = join(root, "bin");
+	const state = join(root, "state");
+	const config = join(root, "config", "wallpaperdb");
+	const checkout = join(root, "checkout");
+	for (const directory of [bin, state, config, checkout])
+		mkdirSync(directory, { recursive: true });
+	writeFileSync(join(bin, "boat"), fakeBoat);
+	chmodSync(join(bin, "boat"), 0o755);
+	writeFileSync(join(config, "secrets.env"), "CLERK_SECRET_KEY=sk_test_x\n");
+
+	const git = (...args: string[]) =>
+		spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" }).stdout;
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(checkout, ".gitignore"), "*.log\n.boat/\n");
+	writeFileSync(join(checkout, "tracked.txt"), "committed\n");
+	git("add", "-A");
+	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
+
+	const boat = (
+		command: string,
+		env: Record<string, string> = {},
+	): { status: number | null; stdout: string; stderr: string } =>
+		spawnSync("node", [script, command], {
+			cwd: checkout,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${bin}:${process.env.PATH}`,
+				FAKE_BOAT_STATE: state,
+				XDG_CONFIG_HOME: join(root, "config"),
+				BOAT_NAME: "",
+				...env,
+			},
+		});
+	const sandbox = join(state, "home");
+	return {
+		checkout,
+		sandbox,
+		git,
+		boat,
+		calls: () => readFileSync(join(state, "calls"), "utf8"),
+		remoteStatus: () =>
+			spawnSync(
+				"git",
+				["-C", join(sandbox, "wallpaperdb"), "status", "--porcelain"],
+				{
+					encoding: "utf8",
+				},
+			).stdout,
+	};
+}
+
+describe("boat sandbox", serviceCompositionTests, () => {
+	test("start records a new sandbox and mirrors the checkout with its uncommitted changes", (t) => {
+		const f = fixture(t);
+		writeFileSync(join(f.checkout, "tracked.txt"), "edited\n");
+		writeFileSync(join(f.checkout, "untracked.txt"), "new\n");
+		writeFileSync(join(f.checkout, "debug.log"), "ignored\n");
+
+		const result = f.boat("start");
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(
+			readFileSync(join(f.checkout, ".boat", "default"), "utf8").trim(),
+		).toBe("bx_fake1");
+		const remote = join(f.sandbox, "wallpaperdb");
+		expect(readFileSync(join(remote, "tracked.txt"), "utf8")).toBe("edited\n");
+		expect(readFileSync(join(remote, "untracked.txt"), "utf8")).toBe("new\n");
+		expect(existsSync(join(remote, "debug.log"))).toBe(false);
+		expect(f.remoteStatus()).toBe(" M tracked.txt\n?? untracked.txt\n");
+		expect(result.stdout).toContain(
+			"ran make run PACKAGE=factory-frontend SCRIPT=test:browser:install",
+		);
+	});
+
+	test("start copies the user's secrets into a private file on the sandbox", (t) => {
+		const f = fixture(t);
+
+		expect(f.boat("start").status).toBe(0);
+
+		const secrets = join(f.sandbox, ".config", "wallpaperdb", "secrets.env");
+		expect(readFileSync(secrets, "utf8")).toBe("CLERK_SECRET_KEY=sk_test_x\n");
+		expect(statSync(secrets).mode & 0o777).toBe(0o600);
+	});
+
+	test("a second start reuses the live sandbox, resets its lifetime and removes deleted files", (t) => {
+		const f = fixture(t);
+		writeFileSync(join(f.checkout, "untracked.txt"), "new\n");
+		expect(f.boat("start").status).toBe(0);
+		rmSync(join(f.checkout, "untracked.txt"));
+
+		const result = f.boat("start", { BOAT_HOURS: "3" });
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(f.calls().match(/^new /gm)).toHaveLength(1);
+		expect(f.calls()).toContain("extend bx_fake1 --hours 3");
+		expect(existsSync(join(f.sandbox, "wallpaperdb", "untracked.txt"))).toBe(
+			false,
+		);
+	});
+
+	test("run syncs a new local commit, relays the command's output and returns its exit code", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		writeFileSync(join(f.checkout, "tracked.txt"), "second commit\n");
+		f.git(
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@t",
+			"commit",
+			"-qam",
+			"second",
+		);
+
+		const result = f.boat("run", {
+			ARGS: "make ci",
+			FAKE_BOAT_EXIT: "3",
+		});
+
+		expect(result.status).toBe(3);
+		expect(result.stdout).toBe("ran make ci\n");
+		expect(
+			readFileSync(join(f.sandbox, "wallpaperdb", "tracked.txt"), "utf8"),
+		).toBe("second commit\n");
+		expect(f.remoteStatus()).toBe("");
+	});
+
+	test("run without a recorded sandbox asks for boat-start", (t) => {
+		const f = fixture(t);
+
+		const result = f.boat("run", { ARGS: "make ci" });
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("Run make boat-start first");
+		expect(existsSync(join(f.sandbox))).toBe(false);
+	});
+
+	test("BOAT names a separate sandbox for the same worktree", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		expect(f.boat("start", { BOAT_NAME: "second" }).status).toBe(0);
+
+		expect(
+			readFileSync(join(f.checkout, ".boat", "default"), "utf8").trim(),
+		).toBe("bx_fake1");
+		expect(
+			readFileSync(join(f.checkout, ".boat", "second"), "utf8").trim(),
+		).toBe("bx_fake2");
+	});
+
+	test("stop deletes the recorded sandbox and forgets it", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		const result = f.boat("stop");
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(f.calls()).toContain("delete bx_fake1 --yes");
+		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(false);
+	});
+});

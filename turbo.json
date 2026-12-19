@@ -404,7 +404,8 @@
         "//#lint:markdown": {
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "!.claude/**"
+                "!.claude/**",
+                "!.husky/_/**"
             ],
             "outputs": []
         },
@@ -414,7 +415,8 @@
             ],
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "!.claude/**"
+                "!.claude/**",
+                "!.husky/_/**"
             ],
             "outputs": []
         }

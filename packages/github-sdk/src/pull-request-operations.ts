@@ -70,9 +70,9 @@ export function pullRequestOperations(
     async listPullRequests({ states, head, base, limit, pageSize, ...options } = {}) {
       const filter = { states: states ?? null, head: head ?? null, base: base ?? null };
       const read = await readPages(
-        null as string | null,
+        null,
         pageBounds(pageSize, limit),
-        (after, first) =>
+        (after: string | null, first) =>
           requests.graphql(
             listPullRequestsDocument,
             { ...repository, first, after, ...filter },

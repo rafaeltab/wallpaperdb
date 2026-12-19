@@ -109,7 +109,7 @@ export const commit = z.object({
   oid: z.string(),
 });
 
-export const gitObject = commit.extend({ __typename: z.string() });
+const gitObject = commit.extend({ __typename: z.string() });
 
 export const ref = z.object({
   id: z.string(),

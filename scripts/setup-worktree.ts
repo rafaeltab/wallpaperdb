@@ -206,6 +206,21 @@ function resolveSlot(
 	return slot;
 }
 
+/**
+ * A boat sandbox is a main checkout that mirrors a worktree. It takes that
+ * worktree's slot, so its URLs match the port forwarded to this host.
+ */
+function slotOverride(env = process.env) {
+	const value = env.WALLPAPERDB_WORKTREE_SLOT;
+	if (!value) return undefined;
+	if (!/^\d+$/.test(value)) {
+		throw new Error(
+			`WALLPAPERDB_WORKTREE_SLOT must be a non-negative integer, got "${value}".`,
+		);
+	}
+	return Number(value);
+}
+
 // ─── Stale Slot Detection ─────────────────────────────────────────────────────
 
 /**
@@ -698,7 +713,7 @@ function main() {
 	}
 
 	// 3. Resolve slot
-	const slot = resolveSlot(context);
+	const slot = slotOverride() ?? resolveSlot(context);
 
 	// 4. Derive project name
 	const projectName = getProjectName(context.worktreeName);

@@ -40,16 +40,9 @@ export function runCli(argv: readonly string[], cwd: string): CliResult {
 		return {
 			exitCode: 2,
 			stdout: "",
-			stderr: `limit-file-size: ${describeFailure(error)}\n`,
+			stderr: `limit-file-size: ${error instanceof LimitFileSizeError ? error.message : String(error)}\n`,
 		};
 	}
-}
-
-function describeFailure(error: unknown) {
-	if (error instanceof LimitFileSizeError) return error.message;
-	return error instanceof Error
-		? (error.stack ?? error.message)
-		: String(error);
 }
 
 function parse(argv: readonly string[], cwd: string) {

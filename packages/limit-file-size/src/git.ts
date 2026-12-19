@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ChunkReader } from "./chunk-reader.ts";
 import { LimitFileSizeError } from "./error.ts";
 
@@ -189,10 +189,14 @@ export function stage(root: string, path: string) {
 	if (lockedIndex !== undefined) git(root, add, { index: lockedIndex });
 }
 
-// `git commit <paths>` runs its hooks against a temporary index, and holds
-// the real index in `index.lock` until it commits it. Staging only into the
-// temporary index would leave the real index with the old content, so the
-// next commit would undo the change.
+// `git commit <paths>` runs its hooks against a temporary
+// `next-index-*.lock` index, and holds the real index in `index.lock` until
+// it commits it. Staging only into the temporary index would leave the real
+// index with the old content, so the next commit would undo the change. Any
+// other holder of `index.lock` is another Git process, whose lock we must not
+// write into.
+const partialCommitIndexName = /^next-index-.+\.lock$/;
+
 function partialCommitIndex(root: string) {
 	const [hookIndex, gitDirectory] = git(root, [
 		"rev-parse",
@@ -205,8 +209,8 @@ function partialCommitIndex(root: string) {
 		.trim()
 		.split("\n");
 	const lock = join(gitDirectory, "index.lock");
-	return hookIndex !== lock &&
-		hookIndex !== join(gitDirectory, "index") &&
+	return dirname(hookIndex) === gitDirectory &&
+		partialCommitIndexName.test(basename(hookIndex)) &&
 		fs.existsSync(lock)
 		? lock
 		: undefined;

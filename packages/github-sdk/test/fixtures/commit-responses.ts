@@ -28,7 +28,7 @@ const hubot: RestUser = {
 
 const sha = (digit: string) => digit.repeat(40);
 
-export function restCommit(oid: string, parents: readonly string[]): RestCommit {
+function restCommit(oid: string, parents: readonly string[]): RestCommit {
   const signature = { name: 'Hubot', email: 'hubot@example.com', date: '2026-01-02T00:00:00Z' };
   return {
     author: hubot,

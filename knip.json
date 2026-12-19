@@ -143,6 +143,12 @@
 		"packages/factory-test-fixtures": {
 			"entry": ["src/persistent-protocol-server.ts", "src/sqlite-process.ts"]
 		},
+		"packages/github-sdk": {
+			"entry": ["test/**/*.test.ts"]
+		},
+		"packages/github-tester": {
+			"entry": ["test/**/*.test.ts"]
+		},
 		"packages/openapi": {
 			"entry": ["test/**/*.test.ts"]
 		},

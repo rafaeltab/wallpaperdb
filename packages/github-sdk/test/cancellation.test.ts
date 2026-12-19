@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import type { GitHub, QuotaFacts } from '../src/index.js';
+import { graphqlHeaders, repositoryResponse } from './fixtures/repository-response.js';
+import { json, withGitHubStub } from './helpers/github-stub.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+
+const noQuota: QuotaFacts = {
+  resource: null,
+  limit: null,
+  remaining: null,
+  used: null,
+  resetAt: null,
+  retryAfterSeconds: null,
+  graphqlCost: null,
+};
+const operations = ['readRepository', 'readRateLimit'] as const satisfies readonly (keyof GitHub)[];
+
+describe.each(operations)('%s', (operation) => {
+  it(
+    'stops waiting when the caller aborts the call in flight',
+    drivenAdapterIntegrationTests,
+    async () => {
+      const caller = new AbortController();
+      await withGitHubStub(
+        () => {
+          caller.abort();
+          return 'hang';
+        },
+        async ({ github }) => {
+          const result = await github[operation]({ signal: caller.signal, timeoutMs: 30_000 });
+
+          expect(result).toEqual({
+            ok: false,
+            failure: { kind: 'cancelled' },
+            quota: noQuota,
+            scopes: null,
+          });
+        }
+      );
+    }
+  );
+
+  it(
+    'sends nothing when the signal is already aborted',
+    drivenAdapterIntegrationTests,
+    async () => {
+      await withGitHubStub(
+        () => 'hang',
+        async ({ github, requests }) => {
+          const result = await github[operation]({ signal: AbortSignal.abort() });
+
+          expect(result).toMatchObject({ ok: false, failure: { kind: 'cancelled' } });
+          expect(requests).toEqual([]);
+        }
+      );
+    }
+  );
+
+  it(
+    'gives up when GitHub does not answer within the timeout',
+    drivenAdapterIntegrationTests,
+    async () => {
+      await withGitHubStub(
+        () => 'hang',
+        async ({ github, requests }) => {
+          const result = await github[operation]({
+            signal: new AbortController().signal,
+            timeoutMs: 50,
+          });
+
+          expect(result).toEqual({
+            ok: false,
+            failure: { kind: 'timeout' },
+            quota: noQuota,
+            scopes: null,
+          });
+          expect(requests).toHaveLength(1);
+        }
+      );
+    }
+  );
+});
+
+it(
+  'answers normally when GitHub responds before the timeout',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () => json(repositoryResponse, graphqlHeaders),
+      async ({ github }) => {
+        const result = await github.readRepository({ timeoutMs: 30_000 });
+
+        expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
+      }
+    );
+  }
+);
+
+it(
+  'keeps the quota facts GitHub sent when the response body never completes',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () => ({ headers: graphqlHeaders, body: '{"data":', stalled: true }),
+      async ({ github }) => {
+        const result = await github.readRepository({ timeoutMs: 50 });
+
+        expect(result).toEqual({
+          ok: false,
+          failure: { kind: 'timeout' },
+          quota: {
+            resource: 'graphql',
+            limit: 5000,
+            remaining: 4962,
+            used: 38,
+            resetAt: '2026-01-01T00:30:00.000Z',
+            retryAfterSeconds: null,
+            graphqlCost: null,
+          },
+          scopes: ['gist', 'project', 'read:org', 'repo', 'workflow'],
+        });
+      }
+    );
+  }
+);

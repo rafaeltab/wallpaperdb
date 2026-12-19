@@ -74,27 +74,8 @@ jobs:
       - name: Build, lint, and type-check
         run: make check
 
-      - name: Determine required Playwright browsers
-        id: playwright-browsers
-        run: |
-          if [[ "${USE_VERCEL_CACHE:-}" == "true" ]]; then
-            browsers=$(make --no-print-directory coverage TURBO_FLAGS='--dry=json' | node scripts/ci-playwright-browsers.ts) || browsers="chromium firefox"
-          else
-            browsers="chromium firefox"
-          fi
-          echo "browsers=$browsers" >> "$GITHUB_OUTPUT"
-          echo "Required Playwright browsers: ${browsers:-none (all browser tasks cached)}"
-
       - name: Install Playwright browsers for browser tests
-        if: steps.playwright-browsers.outputs.browsers != ''
-        env:
-          PLAYWRIGHT_BROWSERS: ${{ steps.playwright-browsers.outputs.browsers }}
-        run: |
-          if [[ "$PLAYWRIGHT_BROWSERS" == "chromium" ]]; then
-            make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium
-          else
-            make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci
-          fi
+        run: make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci
 
       - name: Run unit and integration coverage
         run: make coverage

@@ -1,32 +1,21 @@
 import type { Repository } from '@wallpaperdb/github-sdk';
+import type { BranchState } from './branch-state.js';
 import type { RepositoryChanges } from './contract.js';
 
 export interface RepositoryState {
   read(): Repository;
+  defaultBranch(): string;
   update(changes: RepositoryChanges): void;
   setDefaultBranch(branch: { readonly name: string; readonly tip: string }): void;
 }
 
 const initialTip = '0000000000000000000000000000000000000001';
+const initialBranch = 'main';
 
-function branchRef(repositoryUrl: string, repositoryPath: string, name: string, tip: string) {
-  return {
-    id: `REF_${name}`,
-    name,
-    prefix: 'refs/heads/',
-    target: {
-      __typename: 'Commit',
-      id: `C_${tip}`,
-      oid: tip,
-      abbreviatedOid: tip.slice(0, 7),
-      commitUrl: `${repositoryUrl}/commit/${tip}`,
-      commitResourcePath: `${repositoryPath}/commit/${tip}`,
-    },
-  };
-}
+type Described = Omit<Repository, 'defaultBranchRef'>;
 
 /** A new public repository with a `main` branch, seen by a viewer who administers it. */
-function initialRepository(owner: string, name: string, createdAt: string): Repository {
+function initialRepository(owner: string, name: string, createdAt: string): Described {
   const path = `/${owner}/${name}`;
   const url = `https://github.com${path}`;
   return {
@@ -35,7 +24,6 @@ function initialRepository(owner: string, name: string, createdAt: string): Repo
     autoMergeAllowed: false,
     createdAt,
     databaseId: 1,
-    defaultBranchRef: branchRef(url, path, 'main', initialTip),
     deleteBranchOnMerge: false,
     description: null,
     descriptionHTML: '<div></div>',
@@ -116,11 +104,15 @@ function initialRepository(owner: string, name: string, createdAt: string): Repo
 export function createRepositoryState(
   owner: string,
   name: string,
-  createdAt: string
+  createdAt: string,
+  branches: BranchState
 ): RepositoryState {
   let repository = initialRepository(owner, name, createdAt);
+  let defaultBranch = initialBranch;
+  branches.set(initialBranch, initialTip);
   return {
-    read: () => structuredClone(repository),
+    read: () => structuredClone({ ...repository, defaultBranchRef: branches.ref(defaultBranch) }),
+    defaultBranch: () => defaultBranch,
     update(changes) {
       const next = { ...repository, ...structuredClone(changes) };
       repository = {
@@ -130,8 +122,8 @@ export function createRepositoryState(
       };
     },
     setDefaultBranch({ name: branch, tip }) {
-      const defaultBranchRef = branchRef(repository.url, repository.resourcePath, branch, tip);
-      repository = { ...repository, defaultBranchRef };
+      branches.set(branch, tip);
+      defaultBranch = branch;
     },
   };
 }

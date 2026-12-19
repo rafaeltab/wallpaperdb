@@ -9,10 +9,13 @@ import type {
   SimulatedFailure,
   SimulatedTarget,
 } from './contract.js';
+import { createBranchState } from './branch-state.js';
 import { createFailureScript, type Disruption } from './failure-script.js';
 import { createIssueState } from './issue-state.js';
+import { createPullRequestState, type PullRequestState } from './pull-request-state.js';
 import { createQuotaLedger } from './quota.js';
 import { createRepositoryState } from './repository-state.js';
+import { createSharedObjects } from './shared-objects.js';
 import { UnsupportedByGitHubTester } from './unsupported.js';
 
 const operations = {
@@ -22,6 +25,10 @@ const operations = {
   readIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
   listIssues: { api: 'graphql', resource: 'graphql', cost: 1 },
   readIssueBlockedBy: { api: 'rest', resource: 'core', cost: 1 },
+  readPullRequest: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
+  listPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
+  readIssuesAndPullRequests: { api: 'graphql', resource: 'graphql', cost: 1 },
 } as const satisfies Record<OperationName, Pick<RecordedRequest, 'api' | 'resource' | 'cost'>>;
 
 /** How GitHub reports an exhausted primary quota on each API. */
@@ -45,8 +52,28 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
   let nowMs = Date.parse(startedAt);
   if (Number.isNaN(nowMs)) throw new TypeError(`The tester start time is not a date: ${startedAt}`);
   const quota = createQuotaLedger(() => nowMs);
-  const repository = createRepositoryState(target.owner, target.repository, gitHubTime(nowMs));
-  const issues = createIssueState(target.owner, target.repository, () => gitHubTime(nowMs));
+  const { owner, repository: name } = target;
+  const now = () => gitHubTime(nowMs);
+  const branches = createBranchState(owner, name);
+  const repository = createRepositoryState(owner, name, now(), branches);
+  const shared = createSharedObjects(owner, name, now);
+  let numbers = 0;
+  const takeNumber = () => {
+    numbers += 1;
+    return numbers;
+  };
+  const issues = createIssueState(owner, name, now, {
+    shared,
+    takeNumber,
+    links: (number) => pullRequests.linksOf(number),
+  });
+  const pullRequests: PullRequestState = createPullRequestState(owner, name, now, {
+    shared,
+    branches,
+    issues,
+    takeNumber,
+    defaultBranch: repository.defaultBranch,
+  });
   const recorded: RecordedRequest[] = [];
   const unsupportedFeatures: string[] = [];
   let scopes: readonly string[] | null = ['repo', 'project'];
@@ -121,6 +148,8 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       repository: repository.read,
       issue: issues.read,
       issues: issues.list,
+      pullRequest: pullRequests.read,
+      pullRequests: pullRequests.list,
       rateLimit() {
         const resources = quota.snapshots();
         return { resources, rate: resources.core };
@@ -135,8 +164,16 @@ export function createSimulation(target: SimulatedTarget, startedAt: string): Si
       setIssueParent: issues.setParent,
       addBlockedBy: issues.addBlockedBy,
       removeBlockedBy: issues.removeBlockedBy,
-      setLabel: issues.setLabel,
-      setUser: issues.setUser,
+      createPullRequest: pullRequests.create,
+      updatePullRequest: pullRequests.update,
+      closePullRequest: pullRequests.close,
+      mergePullRequest: (number, { by } = {}) => pullRequests.merge(number, by),
+      addReview: (number, review = {}) => pullRequests.addReview(number, review),
+      requestReview: pullRequests.requestReview,
+      forcePushPullRequestBase: pullRequests.forcePushBase,
+      deletePullRequestBase: pullRequests.deleteBase,
+      setLabel: shared.setLabel,
+      setUser: shared.setUser,
       setTokenScopes(granted) {
         scopes = granted === null ? null : [...granted];
       },

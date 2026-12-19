@@ -5,6 +5,7 @@ import type { CheckFacts, IssueFacts, PullRequestFacts } from './described-facts
 const checkStatuses = ['IN_PROGRESS', 'PENDING', 'QUEUED', 'REQUESTED', 'WAITING'] as const;
 
 const known = <Facts extends object>(facts: Facts) =>
+  // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the facts' field names
   Object.fromEntries(
     Object.entries(facts).filter(([, value]) => value !== undefined)
   ) as Partial<Facts>;
@@ -68,10 +69,10 @@ export function statedGitHub(github: GitHubDsl, base: string) {
     ensureIssue(number, told.author);
     const facts = known(told);
     const earlier = issues.get(number);
+    const before = new Map<string, unknown>(Object.entries(earlier ?? {}));
+    // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the facts' field names
     const changed = Object.fromEntries(
-      Object.entries(facts).filter(
-        ([name, value]) => !isDeepStrictEqual(earlier?.[name as keyof IssueFacts], value)
-      )
+      Object.entries(facts).filter(([name, value]) => !isDeepStrictEqual(before.get(name), value))
     ) as Partial<IssueFacts>;
     const { author: _author, labels, parent, blockers, choices, ...changes } = changed;
     for (const { name, color } of labels ?? []) if (color) github.setLabel(name, { color });

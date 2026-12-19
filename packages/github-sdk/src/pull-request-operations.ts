@@ -155,9 +155,9 @@ export function pullRequestOperations(
       );
       const filter = { states: states ?? null, head: head ?? null, base: base ?? null };
       const read = await readPages(
-        null as string | null,
+        null,
         pageBounds(pageSize, limit),
-        (after, first) =>
+        (after: string | null, first) =>
           requests.graphql(document, { ...repository, first, after, ...filter }, page, options)
       );
       if (!read.ok) return read;

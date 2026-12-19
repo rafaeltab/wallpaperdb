@@ -1,5 +1,6 @@
 import type { Intent } from '@wallpaperdb/factory-capabilities/job';
 import { command } from '@wallpaperdb/factory-platform';
+import { T3AdapterError } from './errors.js';
 
 function hasGitExitCode(cause: unknown, code: number) {
   return cause instanceof Error && 'code' in cause && cause.code === code;
@@ -55,7 +56,8 @@ export async function verifiedComparison(
   )[0];
   if (unchanged && !localMain) return true;
   const main = await readMainTip(signal);
-  if (!/^[a-f0-9]{40}$/.test(main)) throw new Error('GitHub reported no commit for main');
+  if (!/^[a-f0-9]{40}$/.test(main))
+    throw new T3AdapterError({ message: 'GitHub reported no commit for main' });
   await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', main]);
   return verifyComparisonHistory(main);
 }

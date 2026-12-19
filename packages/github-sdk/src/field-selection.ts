@@ -32,5 +32,6 @@ export function fieldsOf<Whole, Field extends keyof Whole & string>(
   fields: readonly Field[]
 ) {
   const picked = Object.fromEntries(fields.map((field) => [field, shape[field]]));
+  // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the picked field names
   return z.object(picked) as unknown as Decoder<Pick<Whole, Field>>;
 }

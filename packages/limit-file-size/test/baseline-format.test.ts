@@ -18,18 +18,7 @@ import { packageInterfaceTests } from "./helpers/tags.ts";
 
 type Repository = ReturnType<typeof temporaryRepository>;
 
-/** Records b.ts (11 characters, 1 line) and a.ts (12 characters, 3 lines). */
-function create(repository: Repository, baselineFormat: BaselineFormat) {
-	repository.write("b.ts", sized(11, 1));
-	repository.write("a.ts", sized(12, 3));
-	return baseline({
-		root: repository.root,
-		files: ["*.ts"],
-		maxCharacters: 10,
-		maxLines: 2,
-		baselineFormat,
-	});
-}
+const limits = { files: ["*.ts"], maxCharacters: 10, maxLines: 2 };
 
 function baselineText(repository: Repository) {
 	return fs.readFileSync(
@@ -42,7 +31,9 @@ describe("baseline formats", packageInterfaceTests, () => {
 	test("compact writes the baseline on a single line", (t) => {
 		const repository = temporaryRepository(t);
 
-		create(repository, "compact");
+		repository.write("b.ts", sized(11, 1));
+		repository.write("a.ts", sized(12, 3));
+		baseline({ root: repository.root, ...limits, baselineFormat: "compact" });
 
 		expect(baselineText(repository)).toBe(
 			`{"version":"${packageVersion}","metrics":["characters","lines"],"count":2,"baseline":{"a.ts":[12,3],"b.ts":[11,null]}}\n`,
@@ -53,9 +44,15 @@ describe("baseline formats", packageInterfaceTests, () => {
 		const repository = temporaryRepository(t);
 		const received: Baseline[] = [];
 
-		create(repository, (contents) => {
-			received.push(contents);
-			return JSON.stringify(contents, null, "\t");
+		repository.write("b.ts", sized(11, 1));
+		repository.write("a.ts", sized(12, 3));
+		baseline({
+			root: repository.root,
+			...limits,
+			baselineFormat: (contents) => {
+				received.push(contents);
+				return JSON.stringify(contents, null, "\t");
+			},
 		});
 
 		const expected = {
@@ -70,14 +67,14 @@ describe("baseline formats", packageInterfaceTests, () => {
 
 	test("check --write uses the configured format", (t) => {
 		const repository = temporaryRepository(t);
-		create(repository, "pretty");
+		repository.write("b.ts", sized(11, 1));
+		repository.write("a.ts", sized(12, 3));
+		baseline({ root: repository.root, ...limits, baselineFormat: "pretty" });
 		repository.write("a.ts", sized(11, 3));
 
 		const result = check({
 			root: repository.root,
-			files: ["*.ts"],
-			maxCharacters: 10,
-			maxLines: 2,
+			...limits,
 			baselineFormat: "compact",
 			write: true,
 		});
@@ -105,7 +102,9 @@ describe("baseline formats", packageInterfaceTests, () => {
 		"a formatter whose output %s fails and leaves the baseline unchanged",
 		([, format], t) => {
 			const repository = temporaryRepository(t);
-			create(repository, "pretty");
+			repository.write("b.ts", sized(11, 1));
+			repository.write("a.ts", sized(12, 3));
+			baseline({ root: repository.root, ...limits, baselineFormat: "pretty" });
 			const before = baselineText(repository);
 			repository.write("a.ts", sized(11, 3));
 

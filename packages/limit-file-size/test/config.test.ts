@@ -148,12 +148,6 @@ describe("loading the config", packageInterfaceTests, () => {
 
 	test.for<[string, string, string, RegExp]>([
 		[
-			"two config files in one directory",
-			"limit-file-size.config.js",
-			"export default {};",
-			/limit-file-size\.config\.js and limit-file-size\.config\.json/,
-		],
-		[
 			"JSON5 syntax",
 			"limit-file-size.config.jsonc",
 			"{ maxLines: 1 }",
@@ -185,17 +179,22 @@ describe("loading the config", packageInterfaceTests, () => {
 		],
 	])("%s is a configuration error", async ([, name, content, message], t) => {
 		const repository = temporaryRepository(t);
-		repository.write("limit-file-size.config.json", "{}");
-		if (name !== "limit-file-size.config.json") {
-			repository.write(name, content);
-		}
-		const load =
-			name === "limit-file-size.config.js"
-				? loadConfig({ cwd: repository.root })
-				: loadConfig({ cwd: repository.root, path: name });
+		repository.write(name, content);
+
+		const load = loadConfig({ cwd: repository.root });
 
 		await expect(load).rejects.toThrow(LimitFileSizeError);
 		await expect(load).rejects.toThrow(message);
+	});
+
+	test("two config files in one directory are a configuration error", async (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("limit-file-size.config.js", "export default {};");
+		repository.write("limit-file-size.config.json", "{}");
+
+		await expect(loadConfig({ cwd: repository.root })).rejects.toThrow(
+			/limit-file-size\.config\.js and limit-file-size\.config\.json/,
+		);
 	});
 
 	test("a missing explicit config is a configuration error", async (t) => {

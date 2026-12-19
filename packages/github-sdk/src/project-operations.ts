@@ -30,9 +30,9 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
       const filter = { query, archivedStates: archivedStates ?? null };
       let listed: string | undefined;
       const read = await readPages(
-        null as string | null,
+        null,
         pageBounds(pageSize, limit),
-        async (after, first) => {
+        async (after: string | null, first) => {
           const page = ofKnownOwner(
             await requests.graphql(
               listProjectItemsDocument,

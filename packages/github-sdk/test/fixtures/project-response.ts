@@ -91,7 +91,7 @@ const fieldOf = ({ __typename, dataType, id, name }: typeof titleField | typeof 
   name,
 });
 
-export const titleValue = {
+const titleValue = {
   __typename: 'ProjectV2ItemFieldTextValue',
   createdAt: '2026-12-12T02:52:40Z',
   databaseId: 1054855568,

@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { baseline, check, LimitFileSizeError } from "../src/index.ts";
 import {
 	defaultBaselineFile,
@@ -152,6 +153,27 @@ describe("the staged scope", packageInterfaceTests, () => {
 		);
 		expect(staged(repository, defaultBaselineFile)).toBe(expectedBaseline(12));
 		expect(repository.git("status", "--porcelain")).toBe("");
+	});
+
+	test("with write and another index, leaves a lock held on the real index alone", (t) => {
+		const repository = baselined(t);
+		const gitDirectory = path.join(repository.root, ".git");
+		const otherIndex = path.join(gitDirectory, "other-index");
+		const lock = path.join(gitDirectory, "index.lock");
+		fs.copyFileSync(path.join(gitDirectory, "index"), otherIndex);
+		fs.copyFileSync(path.join(gitDirectory, "index"), lock);
+		const held = fs.readFileSync(lock);
+		vi.stubEnv("GIT_INDEX_FILE", otherIndex);
+		t.onTestFinished(() => {
+			vi.unstubAllEnvs();
+		});
+		repository.write("shrunk.ts", sized(12, 1));
+		execFileSync("git", ["add", "shrunk.ts"], { cwd: repository.root });
+
+		const result = check({ ...on(repository), scope: "staged", write: true });
+
+		expect(result.written).toBe(true);
+		expect(fs.readFileSync(lock)).toEqual(held);
 	});
 
 	test("with write, refuses to write a baseline that has unstaged changes", (t) => {

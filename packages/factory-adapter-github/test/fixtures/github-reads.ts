@@ -13,7 +13,7 @@ import type { SdkSend } from '../../src/index.js';
 export type Host = Awaited<ReturnType<typeof protocol>>;
 
 /** Sends each call to GitHub at once, without a budget. */
-export function sendTo(github: GitHub): SdkSend {
+function sendTo(github: GitHub): SdkSend {
   return (name, call, { signal } = {}) => call(github[name], { signal });
 }
 

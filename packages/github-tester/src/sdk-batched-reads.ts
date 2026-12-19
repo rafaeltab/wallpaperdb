@@ -81,7 +81,7 @@ function missingItems(
 function selectedReviewer(
   reviewer: RequestedReviewer | null
 ): SelectedPullRequest['reviewRequests'][number]['requestedReviewer'] {
-  if (reviewer === null || reviewer.__typename === 'User') return reviewer as User | null;
+  if (reviewer === null || isUserReviewer(reviewer)) return reviewer;
   return { __typename: reviewer.__typename };
 }
 
@@ -134,6 +134,7 @@ function itemRead<Item extends object, Field extends keyof Item & string>(
   const failure = incompleteItem(kind, item, fields);
   if (failure) return { number, ok: false, failure };
   const picked = Object.fromEntries(fields.map((field) => [field, item[field]]));
+  // biome-ignore lint/plugin/noTypeAssertion: Object.fromEntries returns a string-keyed record rather than the picked field names
   return { number, ok: true, item: picked as Pick<Item, Field> };
 }
 
@@ -266,4 +267,8 @@ export function batchedReads(simulation: GitHubSimulation, answer: Answer): Batc
       );
     },
   };
+}
+
+function isUserReviewer(reviewer: RequestedReviewer): reviewer is User {
+  return reviewer.__typename === 'User';
 }

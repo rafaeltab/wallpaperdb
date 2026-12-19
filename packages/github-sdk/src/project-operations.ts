@@ -31,7 +31,7 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
     readPage: (after: string | null, first: number) => Promise<GitHubResult<Read | null>>
   ) {
     let first: Read | undefined;
-    const read = await readPages(null as string | null, bounds, async (after, size) => {
+    const read = await readPages(null, bounds, async (after: string | null, size) => {
       const page = ofKnownOwner(await readPage(after, size), project.owner);
       if (!page.ok) return page;
       first ??= page.value;

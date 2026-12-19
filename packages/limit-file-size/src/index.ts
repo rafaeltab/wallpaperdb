@@ -11,6 +11,18 @@ export {
 	check,
 	type Violation,
 } from "./check.ts";
+export {
+	defineConfig,
+	type LoadConfigOptions,
+	type LoadedConfig,
+	loadConfig,
+} from "./config.ts";
 export { LimitFileSizeError } from "./error.ts";
 export type { Metric } from "./measure.ts";
-export type { Limits, Scope } from "./options.ts";
+export type {
+	BaselineFormat,
+	Config,
+	Limits,
+	Rule,
+	Scope,
+} from "./options.ts";

@@ -12,7 +12,7 @@ import {
 import { LimitFileSizeError } from "./error.ts";
 import { hasUnstagedChanges, readStaged, stage } from "./git.ts";
 import { type Metric, metrics } from "./measure.ts";
-import type { Scope, SelectionOptions } from "./options.ts";
+import type { BaselineFormat, Scope, SelectionOptions } from "./options.ts";
 import { type MeasuredFile, measureFiles } from "./selection.ts";
 
 export interface CheckOptions extends SelectionOptions {
@@ -63,7 +63,7 @@ export interface CheckResult {
  */
 export function check(options: CheckOptions = {}): CheckResult {
 	const measured = measureFiles(options);
-	const { files, limits, inScope, warnings } = measured;
+	const { files, columns, inScope, warnings } = measured;
 	const stored = readScopedBaseline(options, measured);
 	const violations: Violation[] = [];
 	const next: Entries = new Map(
@@ -71,15 +71,21 @@ export function check(options: CheckOptions = {}): CheckResult {
 	);
 	for (const file of files) {
 		const recorded = stored.entries.get(file.path) ?? emptyEntry();
-		const entry = ratchet(file, recorded, limits, violations);
+		const entry = ratchet(file, recorded, violations);
 		if (hasException(entry)) next.set(file.path, entry);
 	}
-	const columns = limits.map(({ metric }) => metric);
 	const written =
 		options.write === true &&
 		stored.exists &&
 		!isSaved(stored, columns, next) &&
-		write({ ...measured, scope: options.scope, stored, columns, next });
+		write({
+			...measured,
+			scope: options.scope,
+			baselineFormat: options.baselineFormat,
+			stored,
+			columns,
+			next,
+		});
 	return {
 		ok: violations.length === 0,
 		checked: files.length,
@@ -116,13 +122,14 @@ function write(target: {
 	root: string;
 	baselineFile: string;
 	baselinePath: string;
-	scope: Scope | undefined;
+	scope?: Scope;
+	baselineFormat?: BaselineFormat;
 	stored: StoredBaseline;
 	columns: readonly Metric[];
 	next: Entries;
 }) {
 	const { root, baselineFile, baselinePath, stored, columns, next } = target;
-	saveBaseline(baselineFile, stored, columns, next);
+	saveBaseline(baselineFile, stored, columns, next, target.baselineFormat);
 	if (target.scope === "staged") stage(root, baselinePath);
 	return true;
 }
@@ -131,14 +138,9 @@ function write(target: {
  * Adds the file's violations and returns its tightened entry: each recorded
  * value lowered to the current size while that is over the limit, else null.
  */
-function ratchet(
-	file: MeasuredFile,
-	recorded: Entry,
-	limits: readonly { metric: Metric; limit: number }[],
-	violations: Violation[],
-) {
+function ratchet(file: MeasuredFile, recorded: Entry, violations: Violation[]) {
 	const entry = emptyEntry();
-	for (const { metric, limit } of limits) {
+	for (const { metric, limit } of file.limits) {
 		const size = file.measurement[metric];
 		const value = recorded[metric];
 		const exception = value !== null && value > limit ? value : undefined;

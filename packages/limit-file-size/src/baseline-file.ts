@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { LimitFileSizeError } from "./error.ts";
 import { type Metric, metrics } from "./measure.ts";
+import { packageVersion } from "./version.ts";
 
 /** The baseline file: header fields first, then one entry per path. */
 export interface Baseline {
@@ -25,10 +26,6 @@ export interface StoredBaseline {
 	readonly content?: string;
 	readonly warnings: string[];
 }
-
-const packageVersion: string = JSON.parse(
-	fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-).version;
 
 const semanticVersion = /^(\d+)\.\d+\.\d+(?:[-+].*)?$/;
 

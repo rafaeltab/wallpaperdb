@@ -14,6 +14,7 @@ test.each([
 	"@wallpaperdb/scripts",
 	"@wallpaperdb/biome-test-rules",
 	"@wallpaperdb/architecture-checker",
+	"@wallpaperdb/limit-file-size",
 ])(
 	"root manifest does not depend on %s",
 	functionalDetailTests,

@@ -3,6 +3,7 @@ import { baseline } from "./baseline.ts";
 import { check } from "./check.ts";
 import { LimitFileSizeError } from "./error.ts";
 import { help } from "./help.ts";
+import type { Scope } from "./options.ts";
 import { reporters, useColour } from "./reporters.ts";
 import { packageVersion } from "./version.ts";
 
@@ -28,7 +29,12 @@ const shared = {
 	"--ignore-invalid-paths": "ignoreInvalidPaths",
 } as const;
 const commands = {
-	check: { ...shared, "--write": "write" },
+	check: {
+		...shared,
+		"--write": "write",
+		"--all": "all",
+		"--staged": "staged",
+	},
 	baseline: { ...shared, "--force": "force" },
 } as const;
 type Command = keyof typeof commands;
@@ -36,7 +42,10 @@ type Switch = {
 	[C in Command]: (typeof commands)[C][keyof (typeof commands)[C]];
 }[Command];
 
-/** Where the output goes, which decides whether it's coloured. */
+/**
+ * The environment, such as GITHUB_BASE_REF and the colour settings, and
+ * whether the output goes to a terminal.
+ */
 export interface Terminal {
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly isTerminal: boolean;
@@ -61,7 +70,7 @@ export function runCli(
 		};
 	}
 	try {
-		const invocation = parse(argv, cwd);
+		const invocation = parse(argv, cwd, terminal.env);
 		const context = {
 			writeCommand: writeCommand(argv),
 			baselineFile:
@@ -76,7 +85,11 @@ export function runCli(
 			});
 			return { exitCode: 0, ...invocation.reporter.baseline(result, context) };
 		}
-		const result = check({ ...invocation.options, write: invocation.write });
+		const result = check({
+			...invocation.options,
+			scope: invocation.scope,
+			write: invocation.write,
+		});
 		return {
 			exitCode: result.ok ? 0 : 1,
 			...invocation.reporter.check(result, context),
@@ -91,11 +104,16 @@ export function runCli(
 	}
 }
 
-function parse(argv: readonly string[], cwd: string) {
+function parse(
+	argv: readonly string[],
+	cwd: string,
+	environment: Readonly<Record<string, string | undefined>>,
+) {
 	const { command, rest } = splitCommand(argv);
 	const values: Partial<Record<ValueOption, string>> = {};
 	const switches: Partial<Record<Switch, boolean>> = {};
 	const files: string[] = [];
+	const scopes: Scope[] = [];
 	for (let index = 0; index < rest.length; index++) {
 		const argument = rest[index];
 		if (argument === "--") {
@@ -108,20 +126,38 @@ function parse(argv: readonly string[], cwd: string) {
 		}
 		const separator = argument.indexOf("=");
 		const flag = separator === -1 ? argument : argument.slice(0, separator);
+		if (command === "check" && flag === "--since") {
+			const since = sinceRef(rest, index, environment);
+			scopes.push({ since: since.ref });
+			index = since.index;
+			continue;
+		}
 		const switchName = switchOption(command, flag);
 		if (switchName !== undefined) {
 			if (separator !== -1) {
 				throw new LimitFileSizeError(`${flag} doesn't take a value`);
 			}
 			switches[switchName] = true;
+			if (switchName === "all" || switchName === "staged") {
+				scopes.push(switchName);
+			}
 			continue;
 		}
 		const value =
 			separator === -1 ? rest[++index] : argument.slice(separator + 1);
 		values[optionName(flag)] = requireValue(flag, value);
 	}
+	return { command, ...invocation(cwd, values, switches, files, scopes) };
+}
+
+function invocation(
+	cwd: string,
+	values: Partial<Record<ValueOption, string>>,
+	switches: Partial<Record<Switch, boolean>>,
+	files: string[],
+	scopes: readonly Scope[],
+) {
 	return {
-		command,
 		options: {
 			root: path.resolve(cwd, values.root ?? "."),
 			maxCharacters: parseLimit("--max-characters", values.maxCharacters),
@@ -131,11 +167,53 @@ function parse(argv: readonly string[], cwd: string) {
 			includeIgnored: switches.includeIgnored,
 			ignoreInvalidPaths: switches.ignoreInvalidPaths,
 		},
+		scope: onlyScope(scopes),
 		write: switches.write,
 		force: switches.force,
 		quiet: switches.quiet,
 		reporter: reporter(values.reporter ?? "pretty"),
 	};
+}
+
+/**
+ * Reads `--since[=ref]` at `index`. The ref is optional, so a following
+ * option isn't taken as one, and it defaults to `origin/$GITHUB_BASE_REF`.
+ */
+function sinceRef(
+	argv: readonly string[],
+	index: number,
+	environment: Readonly<Record<string, string | undefined>>,
+) {
+	const argument = argv[index];
+	if (argument.startsWith("--since=")) {
+		return { ref: requireValue("--since", argument.slice(8)), index };
+	}
+	const next = argv[index + 1];
+	if (next !== undefined && !next.startsWith("-")) {
+		return { ref: next, index: index + 1 };
+	}
+	return { ref: defaultBase(environment), index };
+}
+
+function defaultBase(
+	environment: Readonly<Record<string, string | undefined>>,
+) {
+	const base = environment.GITHUB_BASE_REF;
+	if (base === undefined || base === "") {
+		throw new LimitFileSizeError(
+			"--since needs a ref when GITHUB_BASE_REF isn't set",
+		);
+	}
+	return `origin/${base}`;
+}
+
+function onlyScope(scopes: readonly Scope[]) {
+	if (scopes.length > 1) {
+		throw new LimitFileSizeError(
+			"Give only one of --all, --staged and --since",
+		);
+	}
+	return scopes[0];
 }
 
 /** `--help` or `--version` anywhere before `--`, which skip everything else. */

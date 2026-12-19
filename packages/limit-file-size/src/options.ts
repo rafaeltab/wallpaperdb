@@ -21,7 +21,15 @@ export interface SelectionOptions extends Limits {
 	readonly ignoreInvalidPaths?: boolean;
 }
 
+/**
+ * The files a check covers: every selected file, the staged contents of the
+ * staged files, or the files changed from the merge-base of a ref with
+ * `HEAD` to the working tree.
+ */
+export type Scope = "all" | "staged" | { readonly since: string };
+
 interface UncheckedOptions extends Limits {
+	readonly scope?: unknown;
 	readonly root?: unknown;
 	readonly files?: unknown;
 	readonly baselineFile?: unknown;
@@ -35,6 +43,7 @@ interface UncheckedOptions extends Limits {
 export function validateOptions(options: UncheckedOptions) {
 	validateLimits(options);
 	validateFiles(options.files);
+	validateScope(options.scope);
 	for (const name of ["root", "baselineFile"] as const) {
 		const value = options[name];
 		if (value !== undefined && (typeof value !== "string" || value === "")) {
@@ -77,6 +86,20 @@ function validateFiles(files: unknown) {
 		!(Array.isArray(files) && files.every((file) => typeof file === "string"))
 	) {
 		fail("files must be an array of pattern strings");
+	}
+}
+
+function validateScope(scope: unknown) {
+	if (scope === undefined || scope === "all" || scope === "staged") return;
+	const since =
+		typeof scope === "object" && scope !== null && "since" in scope
+			? scope.since
+			: undefined;
+	if (typeof since !== "string") {
+		fail('scope must be "all", "staged" or { since: ref }');
+	}
+	if (since === "" || since.startsWith("-")) {
+		fail(`scope.since must be a Git ref, got ${JSON.stringify(since)}`);
 	}
 }
 

@@ -1,6 +1,9 @@
 {
 	"extends": ["//"],
 	"tasks": {
+		"build": {
+			"inputs": ["operator-inbox.ts", "tsconfig.coverage.json", "package.json"]
+		},
 		"coverage": {
 			"dependsOn": [
 				"test:unit",

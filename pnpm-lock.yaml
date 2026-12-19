@@ -28,15 +28,9 @@ importers:
       '@vitest/ui':
         specifier: 5.0.2
         version: 5.0.2(vitest@5.0.2)
-      '@wallpaperdb/biome-test-rules':
-        specifier: workspace:*
-        version: link:packages/biome-test-rules
       '@wallpaperdb/crap-typescript-core':
         specifier: workspace:*
         version: link:packages/crap-typescript-core
-      '@wallpaperdb/scripts':
-        specifier: workspace:*
-        version: link:scripts
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:packages/vitest-config

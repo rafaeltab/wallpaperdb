@@ -73,21 +73,43 @@ describe("listed paths", packageInterfaceTests, () => {
 		).toMatchObject({ ok: true, checked: 1, warnings: [] });
 	});
 
-	test.for<[string, string[]]>([
-		["a pattern with a typo", ["**/*.tss"]],
-		["only exclusions", ["!**/*.json"]],
-		["no patterns", []],
-	])("%s matching no file is a warning, not a failure", ([, files], t) => {
-		const repository = temporaryRepository(t);
-		repository.write("a.ts", "x\n".repeat(3));
+	test.for<[string, string[], string]>([
+		[
+			"a pattern with a typo",
+			["**/*.tss"],
+			'No files match the patterns ["**/*.tss"]',
+		],
+		[
+			"only exclusions",
+			["!**/*.json"],
+			'No files match the patterns ["!**/*.json"]',
+		],
+		["no patterns", [], "No files match the patterns []"],
+	])(
+		"%s matching no file is a warning, not a failure",
+		([, files, warning], t) => {
+			const repository = temporaryRepository(t);
+			repository.write("a.ts", "x\n".repeat(3));
 
-		expect(check({ root: repository.root, maxLines: 1, files })).toEqual({
-			ok: true,
-			checked: 0,
-			violations: [],
-			tightenable: [],
-			written: false,
-			warnings: [`No files match the patterns ${JSON.stringify(files)}`],
+			expect(check({ root: repository.root, maxLines: 1, files })).toEqual({
+				ok: true,
+				checked: 0,
+				violations: [],
+				tightenable: [],
+				written: false,
+				warnings: [warning],
+			});
+		},
+	);
+
+	test("a path starting with a byte order mark keeps it", (t) => {
+		const repository = temporaryRepository(t);
+		repository.write("\uFEFFbig.ts", "x\n".repeat(3));
+		repository.write("big.ts", "x\n");
+
+		expect(check({ root: repository.root, maxLines: 2 })).toMatchObject({
+			checked: 2,
+			violations: [{ path: "\uFEFFbig.ts", size: 3 }],
 		});
 	});
 

@@ -1,7 +1,7 @@
 import type { GitHubFailure, Issue, PullRequest } from '@wallpaperdb/github-sdk';
 
 /** GitHub serves at most this many entries of a list in one answer. */
-export const connectionSize = 100;
+const connectionSize = 100;
 
 /** The lists the SDK reads with each issue and each pull request, in the order it decodes them. */
 const connections = {

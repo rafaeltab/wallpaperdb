@@ -8,7 +8,7 @@ export function reportsIncompleteRead(issue: z.ZodIssue): boolean {
   return issue.code === 'custom' && issue.params?.incomplete === true;
 }
 
-export function reportIncomplete(context: z.RefinementCtx, message: string): void {
+function reportIncomplete(context: z.RefinementCtx, message: string): void {
   context.addIssue({ code: 'custom', message, params: incomplete });
 }
 
@@ -43,7 +43,7 @@ export function connectionPage<Node extends z.ZodTypeAny>(node: Node) {
       }
     })
     .transform(({ totalCount, nodes, pageInfo }) => ({
-      entries: nodes as z.output<Node>[],
+      entries: nodes,
       next: pageInfo.hasNextPage ? pageInfo.endCursor : null,
       totalCount,
     }));

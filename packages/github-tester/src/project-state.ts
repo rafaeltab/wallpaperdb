@@ -51,6 +51,10 @@ interface StoredField {
   options: Option[] | null;
 }
 
+function isSingleSelect(field: StoredField): field is StoredField & { options: Option[] } {
+  return field.options !== null;
+}
+
 interface StoredChoice {
   readonly optionId: string;
   readonly sequence: number;
@@ -177,11 +181,15 @@ export function createProjectState(
   }
 
   const fieldNamed = (name: string) => fields.find((field) => field.name === name);
-  const builtIn = (name: string) => reference(fieldNamed(name) as StoredField);
+  const builtIn = (name: string) => {
+    const field = fieldNamed(name);
+    if (!field) throw new RangeError(`The Project has no built-in field ${name}.`);
+    return reference(field);
+  };
 
   function singleSelect(name: string): StoredField & { options: Option[] } {
     const known = fieldNamed(name);
-    if (known?.options) return known as StoredField & { options: Option[] };
+    if (known && isSingleSelect(known)) return known;
     if (known) {
       throw new RangeError(`The Project field ${name} is not a single-select field.`);
     }
@@ -346,7 +354,11 @@ export function createProjectState(
       sequence += 1;
       const item = {
         number,
-        content: () => read(number) as Issue | PullRequest,
+        content: () => {
+          const content = read(number);
+          if (!content) throw new RangeError(`The simulated repository has no #${number}.`);
+          return content;
+        },
         sequence,
         createdAt: now(),
         updatedAt: now(),

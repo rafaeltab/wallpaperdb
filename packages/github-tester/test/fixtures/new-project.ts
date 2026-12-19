@@ -23,7 +23,7 @@ const field = (databaseId: number, name: string, dataType: Project['fields'][num
     updatedAt: createdAt,
   }) as const;
 
-export const statusOptions = [
+const statusOptions = [
   {
     color: 'GREEN',
     description: "This item hasn't been started",

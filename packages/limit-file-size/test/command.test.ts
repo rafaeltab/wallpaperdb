@@ -61,10 +61,39 @@ describe("limit-file-size", commandTests, () => {
 		);
 
 		expect(result.status).toBe(1);
+		expect(JSON.parse(result.stdout)).toEqual({
+			ok: false,
+			checked: 3,
+			violations: [
+				// data.json holds "a\nb\nc\nd\n" and long.ts "a\nb\nc\n".
+				{
+					path: "data.json",
+					metric: "characters",
+					size: 8,
+					limit: 7,
+					reason: "limit",
+				},
+				{
+					path: "data.json",
+					metric: "lines",
+					size: 4,
+					limit: 2,
+					reason: "limit",
+				},
+				{
+					path: "long.ts",
+					metric: "lines",
+					size: 3,
+					limit: 2,
+					reason: "limit",
+				},
+			],
+			tightenable: [],
+			written: false,
+		});
 		expect(JSON.parse(result.stdout)).toEqual(
 			check({ root: repository.root, maxLines: 2, maxCharacters: 7 }),
 		);
-		expect(JSON.parse(result.stdout).violations).toHaveLength(3);
 	});
 
 	test("checks only the files the positional patterns select", (t) => {
@@ -139,7 +168,16 @@ describe("limit-file-size", commandTests, () => {
 		);
 
 		expect(result.stdout).toBe(
-			`${JSON.stringify(check({ root: repository.root, maxLines: 4 }), null, 2)}\n`,
+			[
+				"{",
+				'  "ok": true,',
+				'  "checked": 3,',
+				'  "violations": [],',
+				'  "tightenable": [],',
+				'  "written": false',
+				"}",
+				"",
+			].join("\n"),
 		);
 	});
 

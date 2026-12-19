@@ -178,6 +178,69 @@ describe("limit-file-size", commandTests, () => {
 		);
 	});
 
+	test("--include-ignored also checks files Git ignores", (t) => {
+		const repository = repositoryWithFiles(t);
+		repository.write(".gitignore", "ignored.ts\n");
+		repository.write("ignored.ts", "a\nb\nc\nd\ne\n");
+
+		const passing = run(repository.root, "--max-lines", "4");
+		const failing = run(
+			repository.root,
+			"--max-lines",
+			"4",
+			"--include-ignored",
+		);
+
+		expect(passing.status).toBe(0);
+		expect(failing).toMatchObject({
+			status: 1,
+			stdout:
+				"ignored.ts: 5 lines, over the limit of 4\nChecked 5 files: 1 over a limit.\n",
+		});
+	});
+
+	test("--ignore-invalid-paths skips a path that isn't valid UTF-8 with a warning", (t) => {
+		const repository = repositoryWithFiles(t);
+		fs.writeFileSync(
+			Buffer.concat([
+				Buffer.from(`${repository.root}${path.sep}bad`),
+				Buffer.from([0xff]),
+			]),
+			"a\n",
+		);
+
+		const failing = run(repository.root, "--max-lines", "4");
+		const passing = run(
+			repository.root,
+			"--max-lines",
+			"4",
+			"--ignore-invalid-paths",
+		);
+
+		expect(failing).toMatchObject({
+			status: 2,
+			stdout: "",
+			stderr: "limit-file-size: bad\\xff is not a valid UTF-8 path\n",
+		});
+		expect(passing).toMatchObject({
+			status: 0,
+			stdout:
+				"Warning: Skipped bad\\xff, which is not a valid UTF-8 path\nChecked 3 files: no violations.\n",
+		});
+	});
+
+	test("patterns that match no file warn and exit 0", (t) => {
+		const repository = repositoryWithFiles(t);
+
+		const result = run(repository.root, "--max-lines", "1", "!**");
+
+		expect(result).toMatchObject({
+			status: 0,
+			stdout:
+				'Warning: No files match the patterns ["!**"]\nChecked 0 files: no violations.\n',
+		});
+	});
+
 	test.for<[string, string[], RegExp]>([
 		[
 			"an unknown option",
@@ -192,6 +255,11 @@ describe("limit-file-size", commandTests, () => {
 			/--max-lines must be/,
 		],
 		["no limit", ["**"], /Set maxCharacters, maxLines or both/],
+		[
+			"a value for a switch",
+			["--max-lines", "1", "--include-ignored=yes"],
+			/--include-ignored doesn't take a value/,
+		],
 		[
 			"an unknown reporter",
 			["--max-lines", "1", "--reporter", "xml"],

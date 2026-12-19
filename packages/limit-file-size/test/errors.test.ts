@@ -43,6 +43,16 @@ describe("check failures", packageInterfaceTests, () => {
 			"baselineFile must be",
 		],
 		["write that isn't a flag", { maxLines: 1, write: "yes" }, "write must be"],
+		[
+			"an includeIgnored that isn't a boolean",
+			{ maxLines: 1, includeIgnored: "yes" },
+			"includeIgnored must be true or false",
+		],
+		[
+			"an ignoreInvalidPaths that isn't a boolean",
+			{ maxLines: 1, ignoreInvalidPaths: 1 },
+			"ignoreInvalidPaths must be true or false",
+		],
 	])("%s is a configuration error", ([, options, message], t) => {
 		const repository = temporaryRepository(t);
 

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GitHubResult, Repository } from '@wallpaperdb/github-sdk';
+import type { GitHubFailure, GitHubResult, Repository } from '@wallpaperdb/github-sdk';
 import { expect, it } from 'vitest';
 import {
   type Capture,
@@ -10,7 +10,13 @@ import {
   captureGitHub,
   readCaptures,
 } from '../src/capture/index.js';
-import { capturedIssues, capturedPullRequests, missingIssue } from '../src/capture/operations.js';
+import {
+  capturedFailures,
+  capturedIssues,
+  capturedPullRequests,
+  missingCheck,
+  missingIssue,
+} from '../src/capture/operations.js';
 import {
   type GitHubTester,
   httpDriver,
@@ -48,7 +54,11 @@ type PullRequestAnswer = Record<string, unknown> &
   Record<
     'closingIssuesReferences' | 'labels' | 'reviewRequests' | 'reviews' | 'timelineItems',
     Connection
-  >;
+  > & {
+    readonly statusCheckRollup:
+      | (Record<string, unknown> & { readonly contexts: Connection })
+      | null;
+  };
 
 interface ListAnswer<Node> {
   readonly nodes: readonly Node[];
@@ -131,12 +141,14 @@ function reportedIssue(answered: IssueAnswer) {
 
 /** The SDK reports each connection of a pull request as the list of its nodes. */
 function reportedPullRequest(answered: PullRequestAnswer) {
+  const rollup = answered.statusCheckRollup;
   return {
     ...answered,
     closingIssuesReferences: answered.closingIssuesReferences.nodes,
     labels: answered.labels.nodes,
     reviewRequests: answered.reviewRequests.nodes,
     reviews: answered.reviews.nodes,
+    statusCheckRollup: rollup && { ...rollup, contexts: rollup.contexts.nodes },
     timelineItems: answered.timelineItems.nodes,
   };
 }
@@ -156,9 +168,23 @@ function lookups<Node, Key extends string>(
   });
 }
 
+/** Objects of GitHub's REST workflow run object that the SDK leaves out. */
+const unreportedRunFields = [
+  'head_repository',
+  'pull_requests',
+  'referenced_workflows',
+  'repository',
+];
+
+interface WorkflowRunsAnswer {
+  readonly total_count: number;
+  readonly workflow_runs: readonly Record<string, unknown>[];
+}
+
 /**
  * The value the SDK must report for what GitHub answered, so that a field the SDK's schema drops
- * or misreads fails here. An operation the SDK gains needs an entry before the tests compile.
+ * or misreads fails here. For an operation whose capture is of a failure it is that failure. An
+ * operation the SDK gains needs an entry before the tests compile.
  */
 const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) => unknown> = {
   readRepository: ([answer]) => (answer as RepositoryAnswer).data.repository,
@@ -248,7 +274,50 @@ const reportedValues: Record<CapturedOperation, (answers: readonly unknown[]) =>
     const { ref } = (answer as BranchRefAnswer).data.repository;
     return { ...ref, target: { ...ref.target, parents: ref.target.parents.nodes } };
   },
+  readCheckRequirements: ([pullRequest, requirements]) => {
+    const { checked } = capturedPullRequests;
+    const read = pullRequest as { data: { repository: { pullRequest: PullRequestAnswer } } };
+    const statuses = (read.data.repository.pullRequest.statusCheckRollup?.contexts.nodes ?? []) as {
+      readonly id: string;
+    }[];
+    const asked = [
+      ...statuses.map(({ id }) => ({ id, pullRequest: checked })),
+      { id: missingCheck, pullRequest: checked },
+      { id: statuses[0].id, pullRequest: missingIssue },
+    ];
+    const { data } = requirements as {
+      data: Record<string, { readonly isRequired: boolean } | null>;
+    };
+    return asked.map((check, index) => ({
+      ...check,
+      isRequired: data[`check${index}`]?.isRequired ?? null,
+    }));
+  },
+  listWorkflowRuns: (answers) => {
+    const pages = answers as WorkflowRunsAnswer[];
+    return {
+      workflowRuns: pages.flatMap(({ workflow_runs }) =>
+        workflow_runs.map((run) =>
+          Object.fromEntries(
+            Object.entries(run).filter(([field]) => !unreportedRunFields.includes(field))
+          )
+        )
+      ),
+      totalCount: pages[pages.length - 1].total_count,
+    };
+  },
+  readWorkflowRunJobs: ([answer]): GitHubFailure => ({
+    kind: 'not-found',
+    status: 404,
+    message: (answer as { readonly message: string }).message,
+  }),
 };
+
+/**
+ * How many answers of a capture come before the call the capture is of, because that call asks
+ * about something GitHub names anew each time and so has to be read first.
+ */
+const preparingAnswers: Partial<Record<CapturedOperation, number>> = { readCheckRequirements: 1 };
 
 async function stored(operation: CapturedOperation): Promise<Capture> {
   const capture = (await readCaptures()).find((candidate) => candidate.operation === operation);
@@ -310,15 +379,19 @@ it.each(operations)(
     const { exchanges } = await stored(operation);
     const answers = exchanges.map(({ response }) => response.body);
     const headers = exchanges[exchanges.length - 1].response.headers;
-    const costs = (answers as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
+    const reported = answers.slice(preparingAnswers[operation] ?? 0);
+    const costs = (reported as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
       ({ data }) => (data ? [data.rateLimit.cost] : [])
     );
+
+    const reportedValue = reportedValues[operation](answers);
 
     const result = await replayed(operation);
 
     expect(result).toEqual({
-      ok: true,
-      value: reportedValues[operation](answers),
+      ...(operation in capturedFailures
+        ? { ok: false, failure: reportedValue }
+        : { ok: true, value: reportedValue }),
       quota: {
         resource: headers['x-ratelimit-resource'],
         limit: Number(headers['x-ratelimit-limit']),

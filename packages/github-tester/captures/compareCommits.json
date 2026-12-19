@@ -22,10 +22,10 @@
           "x-github-media-type": "github.v3; format=json",
           "x-oauth-scopes": "gist, project, read:org, repo, workflow",
           "x-ratelimit-limit": "5000",
-          "x-ratelimit-remaining": "4474",
-          "x-ratelimit-reset": "1797013446",
+          "x-ratelimit-remaining": "4995",
+          "x-ratelimit-reset": "1797031490",
           "x-ratelimit-resource": "core",
-          "x-ratelimit-used": "526"
+          "x-ratelimit-used": "5"
         },
         "body": {
           "url": "https://api.github.com/repos/zero-two-rafaeltab/wallpaperdb-github-sdk-captures/compare/main...capture/open",

@@ -51,11 +51,11 @@ it(
       quota: {
         resource: 'graphql',
         limit: 5000,
-        remaining: 4995,
-        used: 5,
+        remaining: 4994,
+        used: 6,
         resetAt: '2026-01-01T01:00:00.000Z',
         retryAfterSeconds: null,
-        graphqlCost: 5,
+        graphqlCost: 6,
       },
       scopes: ['repo', 'project'],
     });

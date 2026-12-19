@@ -1,4 +1,5 @@
 import { buildSchema } from 'graphql';
+import { projectSchema } from './graphql-project-schema.js';
 
 /** The part of GitHub's GraphQL schema the model can answer; anything else fails validation. */
 export const schema = buildSchema(`
@@ -11,6 +12,10 @@ export const schema = buildSchema(`
   scalar HTML
   scalar URI
 
+  enum CheckConclusionState {
+    ACTION_REQUIRED TIMED_OUT CANCELLED FAILURE SUCCESS NEUTRAL SKIPPED STARTUP_FAILURE STALE
+  }
+  enum CheckStatusState { REQUESTED QUEUED IN_PROGRESS COMPLETED WAITING PENDING }
   enum CommentAuthorAssociation {
     MEMBER OWNER MANNEQUIN COLLABORATOR CONTRIBUTOR FIRST_TIME_CONTRIBUTOR FIRST_TIMER NONE
   }
@@ -35,13 +40,6 @@ export const schema = buildSchema(`
   enum OrderDirection { ASC }
   enum MergeCommitTitle { PR_TITLE MERGE_MESSAGE }
   enum PullRequestCreationPolicy { ALL COLLABORATORS_ONLY }
-  enum ProjectV2FieldType {
-    ASSIGNEES LINKED_PULL_REQUESTS REVIEWERS LABELS MILESTONE REPOSITORY TITLE TEXT SINGLE_SELECT
-    MULTI_SELECT NUMBER DATE ITERATION TRACKS TRACKED_BY ISSUE_TYPE PARENT_ISSUE
-    SUB_ISSUES_PROGRESS CREATED UPDATED CLOSED
-  }
-  enum ProjectV2ItemType { ISSUE PULL_REQUEST DRAFT_ISSUE REDACTED }
-  enum ProjectV2SingleSelectFieldOptionColor { GRAY BLUE GREEN YELLOW ORANGE RED PINK PURPLE }
   enum PullRequestMergeMethod { MERGE SQUASH REBASE }
   enum PullRequestOrderField { CREATED_AT }
   enum PullRequestReviewDecision { CHANGES_REQUESTED APPROVED REVIEW_REQUIRED }
@@ -57,6 +55,7 @@ export const schema = buildSchema(`
   enum RepositoryVisibility { PRIVATE PUBLIC INTERNAL }
   enum SquashMergeCommitMessage { PR_BODY COMMIT_MESSAGES BLANK }
   enum SquashMergeCommitTitle { PR_TITLE COMMIT_OR_PR_TITLE }
+  enum StatusState { EXPECTED ERROR FAILURE PENDING SUCCESS }
   enum SubscriptionState { UNSUBSCRIBED SUBSCRIBED IGNORED }
   enum ThreadSubscriptionFormAction { NONE SUBSCRIBE UNSUBSCRIBE }
   enum ThreadSubscriptionState {
@@ -73,10 +72,6 @@ export const schema = buildSchema(`
     login: String!
     resourcePath: URI!
     url: URI!
-  }
-
-  interface ProjectV2Owner {
-    id: ID!
   }
 
   type PageInfo {
@@ -335,6 +330,51 @@ export const schema = buildSchema(`
     pageInfo: PageInfo!
   }
 
+  type CheckRun implements Node {
+    completedAt: DateTime
+    conclusion: CheckConclusionState
+    databaseId: Int
+    detailsUrl: URI
+    externalId: String
+    id: ID!
+    isRequired(pullRequestNumber: Int): Boolean!
+    name: String!
+    permalink: URI!
+    resourcePath: URI!
+    startedAt: DateTime
+    status: CheckStatusState!
+    summary: String
+    text: String
+    title: String
+    url: URI!
+  }
+
+  type StatusContext implements Node {
+    avatarUrl: URI
+    context: String!
+    createdAt: DateTime!
+    description: String
+    id: ID!
+    isRequired(pullRequestNumber: Int): Boolean!
+    state: StatusState!
+    targetUrl: URI
+    updatedAt: DateTime!
+  }
+
+  union StatusCheckRollupContext = CheckRun | StatusContext
+
+  type StatusCheckRollupContextConnection {
+    nodes: [StatusCheckRollupContext]
+    pageInfo: PageInfo!
+  }
+
+  type StatusCheckRollup implements Node {
+    commit: Commit
+    contexts(first: Int): StatusCheckRollupContextConnection!
+    id: ID!
+    state: StatusState!
+  }
+
   type PullRequest implements Node {
     activeLockReason: LockReason
     additions: Int!
@@ -388,6 +428,7 @@ export const schema = buildSchema(`
     reviewRequests(first: Int): ReviewRequestConnection
     reviews(first: Int): PullRequestReviewConnection
     state: PullRequestState!
+    statusCheckRollup: StatusCheckRollup
     timelineItems(
       first: Int
       itemTypes: [PullRequestTimelineItemsItemType!]
@@ -452,120 +493,7 @@ export const schema = buildSchema(`
     totalCount: Int!
   }
 
-  type ProjectV2 implements Node {
-    closed: Boolean!
-    id: ID!
-    number: Int!
-    owner: ProjectV2Owner!
-    title: String!
-    url: URI!
-  }
-
-  interface ProjectV2FieldCommon {
-    dataType: ProjectV2FieldType!
-    id: ID!
-    name: String!
-  }
-
-  type ProjectV2Field implements ProjectV2FieldCommon {
-    dataType: ProjectV2FieldType!
-    id: ID!
-    name: String!
-  }
-
-  type ProjectV2IterationField implements ProjectV2FieldCommon {
-    dataType: ProjectV2FieldType!
-    id: ID!
-    name: String!
-  }
-
-  type ProjectV2SingleSelectField implements ProjectV2FieldCommon {
-    dataType: ProjectV2FieldType!
-    id: ID!
-    name: String!
-  }
-
-  union ProjectV2FieldConfiguration =
-    | ProjectV2Field
-    | ProjectV2IterationField
-    | ProjectV2SingleSelectField
-
-  type ProjectV2ItemFieldDateValue {
-    createdAt: DateTime!
-    databaseId: Int
-    date: Date
-    field: ProjectV2FieldConfiguration!
-    id: ID!
-    updatedAt: DateTime!
-  }
-
-  type ProjectV2ItemFieldIterationValue {
-    createdAt: DateTime!
-    databaseId: Int
-    duration: Int!
-    field: ProjectV2FieldConfiguration!
-    id: ID!
-    iterationId: String!
-    startDate: Date!
-    title: String!
-    titleHTML: String!
-    updatedAt: DateTime!
-  }
-
-  type ProjectV2ItemFieldNumberValue {
-    createdAt: DateTime!
-    databaseId: Int
-    field: ProjectV2FieldConfiguration!
-    id: ID!
-    number: Float
-    updatedAt: DateTime!
-  }
-
-  type ProjectV2ItemFieldSingleSelectValue {
-    color: ProjectV2SingleSelectFieldOptionColor!
-    createdAt: DateTime!
-    databaseId: Int
-    description: String
-    descriptionHTML: String
-    field: ProjectV2FieldConfiguration!
-    id: ID!
-    name: String
-    nameHTML: String
-    optionId: String
-    updatedAt: DateTime!
-  }
-
-  type ProjectV2ItemFieldTextValue {
-    createdAt: DateTime!
-    databaseId: Int
-    field: ProjectV2FieldConfiguration!
-    id: ID!
-    text: String
-    updatedAt: DateTime!
-  }
-
-  union ProjectV2ItemFieldValue =
-    | ProjectV2ItemFieldDateValue
-    | ProjectV2ItemFieldIterationValue
-    | ProjectV2ItemFieldNumberValue
-    | ProjectV2ItemFieldSingleSelectValue
-    | ProjectV2ItemFieldTextValue
-
-  type ProjectV2Item implements Node {
-    createdAt: DateTime!
-    fieldValueByName(name: String!): ProjectV2ItemFieldValue
-    fullDatabaseId: BigInt
-    id: ID!
-    isArchived: Boolean!
-    project: ProjectV2!
-    type: ProjectV2ItemType!
-    updatedAt: DateTime!
-  }
-
-  type ProjectV2ItemConnection {
-    nodes: [ProjectV2Item]
-    pageInfo: PageInfo!
-  }
+  ${projectSchema}
 
   type IssueConnection {
     nodes: [Issue]
@@ -733,6 +661,7 @@ export const schema = buildSchema(`
   }
 
   type Query {
+    node(id: ID!): Node
     rateLimit: RateLimit
     repository(owner: String!, name: String!): Repository
   }

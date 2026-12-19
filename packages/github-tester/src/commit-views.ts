@@ -5,12 +5,18 @@ import type {
   CommitDetails,
   GitActor,
   RestCommit,
+  RestUser,
+  WorkflowRun,
 } from '@wallpaperdb/github-sdk';
 import { type BranchState, commitNamed, type StoredCommit } from './branch-state.js';
 import { restRoot, restUser } from './rest-issues.js';
 import { rendered, type SharedObjects } from './shared-objects.js';
 
 export interface CommitViews {
+  headCommit(oid: string): {
+    readonly actor: RestUser;
+    readonly commit: NonNullable<WorkflowRun['head_commit']>;
+  };
   branchRef(name: string): BranchRef | null;
   comparison(base: string, head: string): CommitComparison | null;
 }
@@ -174,6 +180,20 @@ export function createCommitViews(
   }
 
   return {
+    headCommit(oid) {
+      const commit = branches.stored(oid);
+      return {
+        actor: restUser(shared.actor(commit.author)),
+        commit: {
+          author: authorOf(commit),
+          committer: committerOf(commit),
+          id: oid,
+          message: commit.message,
+          timestamp: commit.at,
+          tree_id: commitNamed(`tree of ${oid}`),
+        },
+      };
+    },
     branchRef(name) {
       const ref = branches.ref(name);
       const tip = branches.tip(name);

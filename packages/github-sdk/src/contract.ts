@@ -5,6 +5,7 @@ import type { RestIssue } from './issue-dependencies.js';
 import type { PullRequest } from './pull-request.js';
 import type { RateLimit } from './rate-limit.js';
 import type { Repository } from './repository.js';
+import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
 
 export interface ProjectReference {
   readonly owner: string;
@@ -87,6 +88,41 @@ export interface IssueAndPullRequestNumbers {
 export interface IssueAndPullRequestLookups {
   readonly issues: readonly IssueLookup[];
   readonly pullRequests: readonly PullRequestLookup[];
+}
+
+export interface WorkflowRunListOptions extends PagedOptions {
+  /** The most workflow runs to read, newest first. Defaults to all of them. */
+  readonly limit?: number;
+}
+
+export interface WorkflowRunList {
+  /** Newest first. */
+  readonly workflowRuns: readonly WorkflowRun[];
+  /** How many workflow runs GitHub holds, which `limit` can keep the list below. */
+  readonly totalCount: number;
+}
+
+export interface WorkflowJobListOptions extends PagedOptions {
+  /** The most jobs to read. Defaults to all of them. */
+  readonly limit?: number;
+}
+
+export interface WorkflowJobList {
+  readonly jobs: readonly WorkflowJob[];
+  /** How many jobs the run's latest attempt has, which `limit` can keep the list below. */
+  readonly totalCount: number;
+}
+
+export interface CheckReference {
+  /** The `id` of a check run or a status context. */
+  readonly id: string;
+  /** Number of the pull request the check may be required of. */
+  readonly pullRequest: number;
+}
+
+export interface CheckRequirement extends CheckReference {
+  /** `null` when GitHub has no check run or status context with this id, or no such pull request. */
+  readonly isRequired: boolean | null;
 }
 
 /** Each fact is `null` when GitHub did not send it with the response. */
@@ -188,4 +224,13 @@ export interface GitHub {
   ): Promise<GitHubResult<CommitComparison>>;
   /** A repository without the branch is a `not-found` failure. */
   readBranchRef(name: string, options?: CallOptions): Promise<GitHubResult<BranchRef>>;
+  readCheckRequirements(
+    checks: readonly CheckReference[],
+    options?: CallOptions
+  ): Promise<GitHubResult<readonly CheckRequirement[]>>;
+  listWorkflowRuns(options?: WorkflowRunListOptions): Promise<GitHubResult<WorkflowRunList>>;
+  readWorkflowRunJobs(
+    run: number,
+    options?: WorkflowJobListOptions
+  ): Promise<GitHubResult<WorkflowJobList>>;
 }

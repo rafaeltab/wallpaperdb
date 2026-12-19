@@ -10,6 +10,8 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - **Many issues and pull requests in one request**: A read of several issues, several pull requests, or both together reports each number with what it found, or with nothing when the repository has no such issue or pull request, so one missing item does not hide the others.
 - **Commit comparisons and branch refs**: A comparison of two branches or commits reports its status (ahead, behind, identical or diverged), merge base, commits and changed files under the REST API's field names. A branch ref is read with every field of the commit it points at, including its parents, author, committer and signature.
 - **Pull requests by head, base and state**: A list of pull requests can be limited to a head branch, a base branch and a set of states.
+- **Checks of a pull request**: A pull request is read with the status check rollup of its head commit: the rollup's state, the commit it belongs to, and every check run and status context with all their fields. One request asks, for any number of those checks, whether each is required of a given pull request.
+- **Workflow runs and their jobs**: The workflow runs of the repository are listed newest first, and the jobs of a run's latest attempt are read with their steps, both under the REST API's field names and up to a limit the caller may set.
 - **Project field values by name**: An issue read reports, for each Project item of the issue, the values of the Project fields the caller names. Naming the fields keeps the query within the cost and size GitHub allows for a batch of issues.
 - **Quota facts and token scopes with every outcome**: Each result, successful or failed, reports the resource, limit, remaining, used and reset time GitHub sent, plus retry-after and GraphQL query cost when present, and the scopes granted to the token. A fact GitHub did not send is `null`.
 - **Validated responses**: Every response is decoded through a schema. A response that does not match is a failure, never a partial value.
@@ -34,6 +36,10 @@ Typed access to GitHub's REST and GraphQL APIs over HTTP. It exists so that cons
 - A pull request's `timelineItems` holds only the events that changed, deleted or force-pushed its base branch.
 - A requested reviewer is read as a user, a bot, a mannequin or a team. Any other kind is reported by its kind alone.
 - A pull request's `baseRefOid` is the base commit GitHub last compared it with, which can be older than the tip of `baseRef`.
+- A pull request whose head commit has no check run and no commit status has no rollup. The rollup's `commit` says which commit the checks belong to, so a consumer can tell a rollup of an older head apart.
+- A check or a pull request GitHub does not have is reported as a requirement of `null`, so one stale check id does not fail the read of the others.
+- The lists of workflow runs and of a run's jobs are paged by number, so every request of one read asks for pages of one size: the limit, when that is less than a page. A list that ends short of the count GitHub reports is an `incomplete-read` failure.
+- A workflow run is read without the repository objects, pull requests and referenced workflows GitHub repeats in it. The `status` and `conclusion` of a run, a job and a step are GitHub's own words, such as `completed` and `success`, and are not limited to a known set.
 - The blocked-by list of the REST endpoint holds issues under the REST API's field names, with their scalar fields, author, labels and assignees, in the order the dependencies were added. The `blockedBy` field of an issue lists the newest dependency first.
 - It depends on no Factory package. Sync, storage, pacing and availability belong to its consumers.
 - Local Git operations against the GitHub remote are outside this package.
@@ -53,8 +59,8 @@ A checked surface is implemented. The unchecked surfaces in the first list are p
 - [x] **Issue dependencies**: read an issue's blocked-by list through the REST endpoint.
 - [x] **Pull requests**: read one, read many in one request, alone or together with issues, and list filtered by head, base and state, including draft state, mergeability, head and base refs and commits, merge state and merge commit, labels, review decision, reviews, requested reviewers, closing issue references and base-ref timeline events.
 - [ ] **Pull request update**: change a pull request's base branch.
-- [ ] **Checks**: read the status check rollup of a commit with its check runs and status contexts, and whether each is required for a given pull request.
-- [ ] **Actions**: list workflow runs, and read a run's jobs with their steps.
+- [x] **Checks**: read the status check rollup of a pull request's head commit with its check runs and status contexts, and whether each is required for a given pull request, for many checks in one request.
+- [x] **Actions**: list workflow runs, and read a run's latest jobs with their steps.
 - [x] **Commits and refs**: compare two commits, and read a branch ref.
 - [ ] **Projects v2**: read a Project and its items with pagination and a filter query, including the viewer's ability to update it.
 - [ ] **Stacks**: read the stack a pull request belongs to, create a stack, and add a pull request to a stack.

@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { createGitHub, type GitHub, type GitHubFailure } from '@wallpaperdb/github-sdk';
 import type { Capture, CapturedOperation } from './contract.js';
-import { type CapturedCall, capturedCalls } from './operations.js';
+import { type CapturedCall, capturedCalls, capturedFailures } from './operations.js';
 import { type RecordingRelay, startRecordingRelay } from './relay.js';
 import { redacted, scrubExchange, secretsIn } from './scrub.js';
 import { storedCapturesDirectory, writeCaptures } from './store.js';
@@ -39,7 +39,13 @@ async function captureCall(
 ): Promise<Capture> {
   const before = relay.exchanges().length;
   const result = await call(github);
-  if (!result.ok) throw new Error(`${operation} failed: ${describe(result.failure)}`);
+  const expected = capturedFailures[operation];
+  if (!result.ok && result.failure.kind !== expected) {
+    throw new Error(`${operation} failed: ${describe(result.failure)}`);
+  }
+  if (result.ok && expected !== undefined) {
+    throw new Error(`${operation} succeeded, and its capture is of GitHub answering ${expected}.`);
+  }
   const exchanges = relay.exchanges().slice(before);
   return { operation, exchanges: exchanges.map((exchange) => scrubExchange(exchange, token)) };
 }
@@ -56,7 +62,8 @@ function refuseSecrets(captures: readonly Capture[], token: string): void {
 
 /**
  * Makes every SDK operation against a private repository and stores what was sent and answered,
- * with secrets removed. Nothing is stored unless every operation succeeds. Resolves to the files.
+ * with secrets removed. Nothing is stored unless every operation is answered as its capture
+ * expects. Resolves to the files.
  */
 export async function captureGitHub(options: CaptureOptions): Promise<readonly string[]> {
   const { baseUrl, token, owner, repository, directory } = options;

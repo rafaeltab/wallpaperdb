@@ -1,44 +1,22 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type {
-  CommitComparison,
-  GitHubFailure,
-  GitHubResult,
-  Repository,
-} from '@wallpaperdb/github-sdk';
+import type { CommitComparison, GitHubFailure } from '@wallpaperdb/github-sdk';
 import { expect, it } from 'vitest';
-import {
-  type Capture,
-  type CapturedOperation,
-  capturedCalls,
-  captureGitHub,
-  readCaptures,
-} from '../src/capture/index.js';
+import type { CapturedOperation } from '../src/capture/index.js';
 import {
   capturedFailures,
   capturedIssues,
-  capturedProject,
   capturedPullRequests,
   missingCheck,
   missingIssue,
 } from '../src/capture/operations.js';
 import {
-  type GitHubDsl,
-  type GitHubTester,
-  httpDriver,
-  runThroughEveryDriver,
-  sdkDriver,
-  startGitHubTester,
-} from '../src/index.js';
-import { captureDifferences, shapeDifferences } from './helpers/capture-differences.js';
-import { holdWhatTheCaptureReads } from './helpers/capture-repository.js';
-import { withReplayedCapture } from './helpers/replay.js';
+  operations,
+  type QuotaAnswer,
+  type RateLimitAnswer,
+  type RepositoryAnswer,
+  replayed,
+  stored,
+} from './helpers/replay.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
-
-interface RepositoryAnswer {
-  readonly data: { readonly repository: Repository };
-}
 
 interface Connection {
   readonly nodes: readonly unknown[];
@@ -79,18 +57,6 @@ interface CrossReferenceAnswer {
 
 type Found<Node> = { data: { repository: Record<string, Node | null> } };
 
-interface QuotaAnswer {
-  readonly limit: number;
-  readonly used: number;
-  readonly remaining: number;
-  readonly reset: number;
-}
-
-interface RateLimitAnswer {
-  readonly resources: Readonly<Record<string, QuotaAnswer>>;
-  readonly rate: QuotaAnswer;
-}
-
 /** A branch ref as GitHub answers it, with the parents of its commit in a connection. */
 interface BranchRefAnswer {
   readonly data: {
@@ -121,7 +87,6 @@ const unreportedRestFields = [
   'type',
 ];
 
-const operations = Object.keys(capturedCalls) as CapturedOperation[];
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString();
 const quota = ({ reset, ...counts }: QuotaAnswer) => ({ ...counts, resetAt: instant(reset) });
 
@@ -491,71 +456,6 @@ const preparingAnswers: Partial<Record<CapturedOperation, number>> = {
   addPullRequestsToStack: 1,
 };
 
-const stackTheCaptureCreates = (tester: GitHubDsl) =>
-  tester.createStack([capturedPullRequests.stackBottom, capturedPullRequests.stackSecond]);
-
-const writtenBefore: Partial<Record<CapturedOperation, (tester: GitHubDsl) => void>> = {
-  readPullRequestStacks: stackTheCaptureCreates,
-  addPullRequestsToStack: stackTheCaptureCreates,
-};
-
-async function stored(operation: CapturedOperation): Promise<Capture> {
-  const capture = (await readCaptures()).find((candidate) => candidate.operation === operation);
-  if (!capture) throw new Error(`No capture of ${operation} is stored.`);
-  return capture;
-}
-
-async function captureRepository() {
-  const [{ response }] = (await stored('readRepository')).exchanges;
-  const { owner, name } = (response.body as RepositoryAnswer).data.repository;
-  return {
-    target: {
-      owner: owner.login,
-      repository: name,
-      project: { owner: owner.login, number: capturedProject.number },
-    },
-    scopes: response.headers['x-oauth-scopes'].split(', '),
-  };
-}
-
-function resemble(tester: GitHubTester, owner: string, scopes: readonly string[]) {
-  holdWhatTheCaptureReads(tester, owner);
-  tester.setTokenScopes(scopes);
-}
-
-/** Captures the simulated GitHub the way the capture script captures the real one. */
-async function captureSimulatedGitHub(): Promise<readonly Capture[]> {
-  const { target, scopes } = await captureRepository();
-  const tester = await startGitHubTester({ driver: httpDriver(), ...target });
-  const directory = await mkdtemp(join(tmpdir(), 'simulated-github-captures-'));
-  try {
-    resemble(tester, target.owner, scopes);
-    const { baseUrl = '', token = '' } = tester.http ?? {};
-    await captureGitHub({ ...target, baseUrl, token, directory });
-    return await readCaptures(directory);
-  } finally {
-    await rm(directory, { recursive: true });
-    await tester.stop();
-  }
-}
-
-async function replayed(operation: CapturedOperation): Promise<GitHubResult<unknown>> {
-  const { target } = await captureRepository();
-  return withReplayedCapture(await stored(operation), target, capturedCalls[operation]);
-}
-
-it.each(operations)(
-  'the SDK sends, and the fake server answers, %s as captured from GitHub',
-  drivenAdapterIntegrationTests,
-  async (operation) => {
-    const simulated = (await captureSimulatedGitHub()).find(
-      (capture) => capture.operation === operation
-    );
-
-    expect(simulated && captureDifferences(simulated, await stored(operation))).toEqual([]);
-  }
-);
-
 it.each(operations)(
   'the SDK reports every field and fact GitHub answered to %s',
   drivenAdapterIntegrationTests,
@@ -587,46 +487,5 @@ it.each(operations)(
       },
       scopes: headers['x-oauth-scopes'].split(', '),
     });
-  }
-);
-
-it.each(operations)(
-  'both drivers report %s the way the SDK reports GitHub',
-  drivenAdapterIntegrationTests,
-  async (operation) => {
-    const { target, scopes } = await captureRepository();
-    const real = await replayed(operation);
-
-    const simulated = await runThroughEveryDriver(async (tester) => {
-      resemble(tester, target.owner, scopes);
-      writtenBefore[operation]?.(tester);
-      return capturedCalls[operation](tester.github);
-    }, target);
-
-    expect(shapeDifferences(simulated, real)).toEqual([]);
-    expect(simulated).toMatchObject({
-      quota: { resource: real.quota.resource, graphqlCost: real.quota.graphqlCost },
-      scopes: real.scopes,
-    });
-  }
-);
-
-it(
-  'a new simulated GitHub grants each resource the quota GitHub grants',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const limits = (resources: Readonly<Record<string, { readonly limit: number }>>) =>
-      Object.fromEntries(
-        Object.entries(resources).map(([resource, { limit }]) => [resource, limit])
-      );
-    const [{ response }] = (await stored('readRateLimit')).exchanges;
-    const tester = await startGitHubTester({ driver: sdkDriver() });
-
-    const rateLimit = await tester.github.readRateLimit();
-    await tester.stop();
-
-    expect(rateLimit.ok && limits(rateLimit.value.resources)).toEqual(
-      limits((response.body as RateLimitAnswer).resources)
-    );
   }
 );

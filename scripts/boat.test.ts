@@ -186,6 +186,29 @@ describe("boat sandbox", serviceCompositionTests, () => {
 		expect(f.remoteStatus()).toBe("");
 	});
 
+	test("run mirrors a new local commit past the sandbox's own commit hooks", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		const hook = join(f.sandbox, "wallpaperdb", ".git", "hooks", "pre-commit");
+		writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+		chmodSync(hook, 0o755);
+		writeFileSync(join(f.checkout, "tracked.txt"), "second commit\n");
+		f.git(
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@t",
+			"commit",
+			"-qam",
+			"second",
+		);
+
+		const result = f.boat("run", { ARGS: "make ci" });
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(f.remoteStatus()).toBe("");
+	});
+
 	test("run without a recorded sandbox asks for boat-start", (t) => {
 		const f = fixture(t);
 

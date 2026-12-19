@@ -12,7 +12,7 @@ Scope: module organization and code comments apply project-wide. The backend arc
 - Every backend application opts in to the architecture check with a `quality.config.json` and a `lint:architecture` script; [workspace discovery](../../packages/architecture-checker/src/workspaces.ts) requires it. The directories under `src/capabilities/` define capability ownership, so don't list them in the config.
 - Use shared packages for cohesive modules whose stable semantics are genuinely common to actual consumers, with a deliberate interface and clear ownership. Keep context-specific meanings local and accept small duplication when sharing would couple them; shared packages must not depend on deployable applications.
 - Filename conventions must not impose mandatory architectural role suffixes.
-- Authored source, test, script, and Markdown files stay within 20,000 characters. Files in the [baseline](../../scripts/file-size-baseline.json) must not grow; split them rather than adding entries. After shrinking a baselined file, run `make run PACKAGE=root SCRIPT=file-size:shrink-baseline`.
+- Authored source, test, script, and Markdown files stay within the limit in [`limit-file-size.config.ts`](../../limit-file-size.config.ts). Files in the [baseline](../../.limit-file-size/baseline.json) must not grow; split them rather than adding entries. After shrinking a baselined file, tighten the baseline with `make run PACKAGE=root SCRIPT=lint:file-size ARGS=--write` (`limit-file-size --write`). To accept growth, rewrite it with `ARGS='baseline create --force'`.
 
 ## Code comments
 

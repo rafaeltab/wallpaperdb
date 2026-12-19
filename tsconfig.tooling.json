@@ -13,6 +13,7 @@
 		"test/integration/**/*.ts",
 		"vitest.integration.config.ts",
 		"vitest.config.ts",
+		"limit-file-size.config.ts",
 		"apps/*/vitest*.ts",
 		"packages/*/vitest*.ts"
 	]

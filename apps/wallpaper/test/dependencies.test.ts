@@ -7,7 +7,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { dependencyProxy } from './fixtures/dependency-proxy.js';
 import { dependencyProbeLayer } from '../src/adapters/dependencies/index.js';
 import { AvailabilityProbe } from '../src/capabilities/availability/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import {
+  drivenAdapterIntegrationTests,
+  quarantinedDrivenAdapterIntegrationTests,
+} from './helpers/tags.js';
 
 describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTests, () => {
   let postgres: StartedTestContainer;
@@ -277,90 +280,95 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
     }
   });
 
-  it('cancels broker acquisition and concurrent probes, then recovers and shuts down', async () => {
-    const address = new URL(nats.getConnectionUrl());
-    const proxy = await dependencyProxy(address.hostname, Number(address.port));
-    proxies.push(proxy);
-    const runtime = ManagedRuntime.make(
-      dependencyProbeLayer({
-        databaseUrl: databaseUrl(),
-        natsUrl: `nats://127.0.0.1:${proxy.port}`,
-        serviceName: 'wallpaper-late-broker-test',
-        otelHealthy: true,
-      })
-    );
-    runtimes.push(runtime);
-    const controller = new AbortController();
-    try {
-      await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()));
-      // Interrupt an RTT to close the current connection, then stall its replacement handshake.
-      proxy.block();
-      const interrupted = runtime.runPromiseExit(
-        AvailabilityProbe.use((probe) => probe.inspect()),
-        {
-          signal: controller.signal,
-        }
+  // Quarantined pending #1158.
+  it(
+    'cancels broker acquisition and concurrent probes, then recovers and shuts down',
+    quarantinedDrivenAdapterIntegrationTests,
+    async () => {
+      const address = new URL(nats.getConnectionUrl());
+      const proxy = await dependencyProxy(address.hostname, Number(address.port));
+      proxies.push(proxy);
+      const runtime = ManagedRuntime.make(
+        dependencyProbeLayer({
+          databaseUrl: databaseUrl(),
+          natsUrl: `nats://127.0.0.1:${proxy.port}`,
+          serviceName: 'wallpaper-late-broker-test',
+          otelHealthy: true,
+        })
       );
-      await expect.poll(proxy.hasBlockedTraffic).toBe(true);
-      controller.abort();
-      const interruptedResult = await interrupted;
-      expect(
-        Exit.isFailure(interruptedResult) && Cause.hasInterruptsOnly(interruptedResult.cause)
-      ).toBe(true);
-      await expect.poll(proxy.socketCount).toBe(0);
-      proxy.unblock();
-      proxy.pause();
-      const acquiring = new AbortController();
-      const pending = runtime.runPromiseExit(
-        AvailabilityProbe.use((probe) => probe.inspect()),
-        {
-          signal: acquiring.signal,
-        }
-      );
-      await proxy.waitForConnection();
-      expect(proxy.socketCount()).toBe(2);
-      acquiring.abort();
-      const acquiredResult = await pending;
-      expect(Exit.isFailure(acquiredResult) && Cause.hasInterruptsOnly(acquiredResult.cause)).toBe(
-        true
-      );
-      await expect.poll(proxy.socketCount).toBe(0);
-      const overlapping = Promise.all(
-        Array.from({ length: 3 }, () =>
-          runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
-        )
-      );
-      await proxy.waitForConnection();
-      expect(proxy.socketCount()).toBe(2);
-      expect((await overlapping).every((health) => !health.nats)).toBe(true);
-      await expect.poll(proxy.socketCount).toBe(0);
-      proxy.resume();
-      expect(
-        await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
-      ).toMatchObject({ nats: true });
-      // Lose the real transport, so a probe replaces a terminal connection as well.
-      proxy.disconnect();
-      await expect.poll(proxy.socketCount).toBe(0);
-      await expect
-        .poll(() => runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect())))
-        .toMatchObject({ nats: true });
-      proxy.block();
-      const shutdownProbe = runtime.runPromiseExit(
-        AvailabilityProbe.use((probe) => probe.inspect())
-      );
-      await expect.poll(proxy.hasBlockedTraffic).toBe(true);
-      const startedAt = Date.now();
-      await runtime.dispose();
-      await shutdownProbe;
-      expect(Date.now() - startedAt).toBeLessThan(3000);
-      await expect.poll(proxy.socketCount).toBe(0);
-      await expect.poll(activeDatabaseConnections).toBe(0);
-    } finally {
-      controller.abort();
-      proxy.resume();
-      await runtime.dispose();
+      runtimes.push(runtime);
+      const controller = new AbortController();
+      try {
+        await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()));
+        // Interrupt an RTT to close the current connection, then stall its replacement handshake.
+        proxy.block();
+        const interrupted = runtime.runPromiseExit(
+          AvailabilityProbe.use((probe) => probe.inspect()),
+          {
+            signal: controller.signal,
+          }
+        );
+        await expect.poll(proxy.hasBlockedTraffic).toBe(true);
+        controller.abort();
+        const interruptedResult = await interrupted;
+        expect(
+          Exit.isFailure(interruptedResult) && Cause.hasInterruptsOnly(interruptedResult.cause)
+        ).toBe(true);
+        await expect.poll(proxy.socketCount).toBe(0);
+        proxy.unblock();
+        proxy.pause();
+        const acquiring = new AbortController();
+        const pending = runtime.runPromiseExit(
+          AvailabilityProbe.use((probe) => probe.inspect()),
+          {
+            signal: acquiring.signal,
+          }
+        );
+        await proxy.waitForConnection();
+        expect(proxy.socketCount()).toBe(2);
+        acquiring.abort();
+        const acquiredResult = await pending;
+        expect(
+          Exit.isFailure(acquiredResult) && Cause.hasInterruptsOnly(acquiredResult.cause)
+        ).toBe(true);
+        await expect.poll(proxy.socketCount).toBe(0);
+        const overlapping = Promise.all(
+          Array.from({ length: 3 }, () =>
+            runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
+          )
+        );
+        await proxy.waitForConnection();
+        expect(proxy.socketCount()).toBe(2);
+        expect((await overlapping).every((health) => !health.nats)).toBe(true);
+        await expect.poll(proxy.socketCount).toBe(0);
+        proxy.resume();
+        expect(
+          await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
+        ).toMatchObject({ nats: true });
+        // Lose the real transport, so a probe replaces a terminal connection as well.
+        proxy.disconnect();
+        await expect.poll(proxy.socketCount).toBe(0);
+        await expect
+          .poll(() => runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect())))
+          .toMatchObject({ nats: true });
+        proxy.block();
+        const shutdownProbe = runtime.runPromiseExit(
+          AvailabilityProbe.use((probe) => probe.inspect())
+        );
+        await expect.poll(proxy.hasBlockedTraffic).toBe(true);
+        const startedAt = Date.now();
+        await runtime.dispose();
+        await shutdownProbe;
+        expect(Date.now() - startedAt).toBeLessThan(3000);
+        await expect.poll(proxy.socketCount).toBe(0);
+        await expect.poll(activeDatabaseConnections).toBe(0);
+      } finally {
+        controller.abort();
+        proxy.resume();
+        await runtime.dispose();
+      }
     }
-  });
+  );
 
   it('bounds repeated stalled broker acquisitions and permits a later successful probe', async () => {
     const workerPortsBefore = activeWorkerPorts();

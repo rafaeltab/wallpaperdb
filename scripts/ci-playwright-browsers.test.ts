@@ -388,7 +388,7 @@ test(
 );
 
 test(
-	"CI workflow skips Playwright installation on Turbo cache hit and installs only needed headless browsers without --with-deps",
+	"CI workflow installs only needed headless browsers without --with-deps, and every browser when Turbo predicts a cache hit",
 	functionalDetailTests,
 	() => {
 		const ciJob = workflowJobs("ci").get("ci");
@@ -397,7 +397,12 @@ test(
 		expect(ciJob).toContain(
 			"make --no-print-directory coverage TURBO_FLAGS='--dry=json' | node scripts/ci-playwright-browsers.ts",
 		);
-		expect(ciJob).toContain("steps.playwright-browsers.outputs.browsers != ''");
+		expect(ciJob).toContain(
+			'if [[ -z "$browsers" ]]; then\n            browsers="chromium firefox"',
+		);
+		expect(ciJob).not.toContain(
+			"steps.playwright-browsers.outputs.browsers != ''",
+		);
 		expect(ciJob).toContain(
 			"make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium",
 		);

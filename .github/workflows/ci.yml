@@ -82,11 +82,14 @@ jobs:
           else
             browsers="chromium firefox"
           fi
+          if [[ -z "$browsers" ]]; then
+            browsers="chromium firefox"
+            echo "All browser tasks are predicted cached; installing every browser in case a cache fetch fails"
+          fi
           echo "browsers=$browsers" >> "$GITHUB_OUTPUT"
-          echo "Required Playwright browsers: ${browsers:-none (all browser tasks cached)}"
+          echo "Required Playwright browsers: $browsers"
 
       - name: Install Playwright browsers for browser tests
-        if: steps.playwright-browsers.outputs.browsers != ''
         env:
           PLAYWRIGHT_BROWSERS: ${{ steps.playwright-browsers.outputs.browsers }}
         run: |

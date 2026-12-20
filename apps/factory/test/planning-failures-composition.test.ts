@@ -384,7 +384,7 @@ it(
       );
       await running.close();
       running = undefined;
-      await host.save({ ...saved, githubQuotaReset: Math.ceil(Date.now() / 1000) + 3600 });
+      await host.save(saved);
       const beforeNew = (await starts()).length;
       running = await start();
       await vi.waitFor(async () => expect(await starts()).toHaveLength(beforeNew + 1), {

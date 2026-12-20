@@ -55,8 +55,11 @@ bulkGenerationStoreContract(drivenAdapterIntegrationTests, async () => {
   return {
     port: await runtime.runPromise(BulkGenerationStore),
     revision,
-    activate: async (next) => {
-      await pool.query('UPDATE asset_configuration SET materialization_revision = $1', [next]);
+    activate: async (next, targets = {}) => {
+      await pool.query(
+        'UPDATE asset_configuration SET materialization_revision = $1, materialization_targets = $2',
+        [next, JSON.stringify(targets)]
+      );
     },
     addAsset,
     deleteAsset: async (assetId) => {

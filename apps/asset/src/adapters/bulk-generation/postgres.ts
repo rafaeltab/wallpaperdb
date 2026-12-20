@@ -198,6 +198,19 @@ export function bulkGenerationPostgresLayer(options: Options) {
           ),
         replay: (idempotencyKey, request) =>
           run('replay', (db) => findReplay(db, idempotencyKey, request)),
+        active: () =>
+          run('active', async (db) => {
+            const [row] = await db
+              .select({
+                revision: assetConfiguration.materializationRevision,
+                targets: assetConfiguration.materializationTargets,
+              })
+              .from(assetConfiguration)
+              .where(eq(assetConfiguration.id, 1));
+            return row?.revision
+              ? { revision: row.revision, targets: row.targets ?? {} }
+              : undefined;
+          }),
         read: (planId) =>
           run('read', (db) =>
             db.transaction(async (tx) => {

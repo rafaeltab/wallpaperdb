@@ -13,7 +13,11 @@ export interface BulkGenerationStoreHarness {
   readonly port: BulkGenerationStorePort;
   /** The active materialization revision. */
   readonly revision: string;
-  readonly activate: (revision: string) => Promise<void>;
+  /** Activates a configuration as another replica would, with target identities per type. */
+  readonly activate: (
+    revision: string,
+    targets?: Readonly<Record<string, readonly string[]>>
+  ) => Promise<void>;
   /** Creates an owned Asset with the given settled target outcomes. */
   readonly addAsset: (assetType: string, outcomes?: PopulationAsset['outcomes']) => Promise<string>;
   readonly deleteAsset: (assetId: string) => Promise<void>;
@@ -131,6 +135,22 @@ export function bulkGenerationStoreContract(
         kind: 'idempotency-conflict',
       });
       expect(await run(harness.port.replay(randomUUID(), 'request-a'))).toBeUndefined();
+    })
+  );
+
+  it(
+    'reads the activated revision and its target identities per Asset type',
+    options,
+    withHarness(async (harness) => {
+      await harness.activate('another-revision', { wallpaper: ['a', 'b'], picture: [] });
+      try {
+        expect(await run(harness.port.active())).toEqual({
+          revision: 'another-revision',
+          targets: { wallpaper: ['a', 'b'], picture: [] },
+        });
+      } finally {
+        await harness.activate(harness.revision);
+      }
     })
   );
 

@@ -1,4 +1,4 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { type Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   BulkGeneration,
@@ -57,6 +57,11 @@ const counts = (
   ...values,
 });
 
+const targetsOf = ({ targets }: MaterializationConfiguration) =>
+  Object.fromEntries(
+    Object.entries(targets).map(([type, items]) => [type, items.map((item) => item.identity)])
+  );
+
 function harness(
   options: {
     populationPage?: number;
@@ -66,7 +71,7 @@ function harness(
   } = {}
 ) {
   const store = options.store ?? controlledBulkGenerationStore();
-  if (!options.store) store.activate('revision-a');
+  if (!options.store) store.activate('revision-a', targetsOf(active));
   const runtime = ManagedRuntime.make(
     makeBulkGenerationLayer(options.replica ?? active, options).pipe(
       Layer.provide(Layer.succeed(BulkGenerationStore, store.port))
@@ -100,7 +105,7 @@ bulkGenerationStoreContract(capabilityTests, async () => {
   return {
     port: store.port,
     revision: 'revision-a',
-    activate: async (revision) => store.activate(revision),
+    activate: async (revision, targets) => store.activate(revision, targets),
     addAsset: async (type, outcomes) => store.addAsset(type, outcomes),
     deleteAsset: async (assetId) => store.deleteAsset(assetId),
     expireLease: async () => {
@@ -114,7 +119,7 @@ describe('bulk generation planning', capabilityTests, () => {
   it('shows the active revision and how many targets each Asset type configures', async () => {
     const bulk = harness();
     try {
-      expect(await bulk.use((port) => Effect.sync(() => port.configuration()))).toEqual({
+      expect(await bulk.use((port) => port.configuration())).toEqual({
         revision: 'revision-a',
         assetTypes: [
           { assetType: 'picture', targets: 1 },
@@ -126,9 +131,24 @@ describe('bulk generation planning', capabilityTests, () => {
     }
   });
 
+  it('shows the activated configuration even on a replica configured otherwise', async () => {
+    const store = controlledBulkGenerationStore();
+    const bulk = harness({ store });
+    try {
+      expect(await bulk.use((port) => port.configuration())).toBeUndefined();
+      store.activate('revision-b', { poster: ['a', 'b', 'c'] });
+      expect(await bulk.use((port) => port.configuration())).toEqual({
+        revision: 'revision-b',
+        assetTypes: [{ assetType: 'poster', targets: 3 }],
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
   it('replays a plan for an Asset type the configuration has since dropped', async () => {
     const store = controlledBulkGenerationStore();
-    store.activate('revision-a');
+    store.activate('revision-a', targetsOf(active));
     const before = harness({ store });
     const after = harness({
       store,
@@ -136,7 +156,7 @@ describe('bulk generation planning', capabilityTests, () => {
     });
     try {
       const original = await before.plan({ kind: 'asset-types', assetTypes: ['picture'] }, 'key-1');
-      store.activate('revision-b');
+      store.activate('revision-b', { wallpaper: [large, small] });
       expect(original.kind).toBe('created');
       expect(await after.plan({ kind: 'asset-types', assetTypes: ['picture'] }, 'key-1')).toEqual(
         original.kind === 'created' && { kind: 'replayed', plan: original.plan }

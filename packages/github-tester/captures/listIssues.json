@@ -9,7 +9,7 @@
           "accept": "application/vnd.github+json",
           "authorization": "Bearer <redacted>",
           "content-type": "application/json",
-          "user-agent": "wallpaperdb-github-sdk",
+          "user-agent": "github-sdk",
           "x-github-api-version": "2022-11-28"
         },
         "body": {
@@ -300,7 +300,7 @@
           "accept": "application/vnd.github+json",
           "authorization": "Bearer <redacted>",
           "content-type": "application/json",
-          "user-agent": "wallpaperdb-github-sdk",
+          "user-agent": "github-sdk",
           "x-github-api-version": "2022-11-28"
         },
         "body": {
@@ -758,7 +758,7 @@
           "accept": "application/vnd.github+json",
           "authorization": "Bearer <redacted>",
           "content-type": "application/json",
-          "user-agent": "wallpaperdb-github-sdk",
+          "user-agent": "github-sdk",
           "x-github-api-version": "2022-11-28"
         },
         "body": {

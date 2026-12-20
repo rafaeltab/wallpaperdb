@@ -4,7 +4,7 @@ export { githubPlanning } from './planning.js';
 
 export type { VerifiedPrerequisite } from './prerequisites.js';
 export { githubObservations } from './observations.js';
-export { githubClient } from './client.js';
+export { type GitHubTarget, githubClient } from './client.js';
 export { mainTip } from './main-tip.js';
 export { githubRequests } from './requests.js';
 export type { SdkSend } from './sdk-requests.js';

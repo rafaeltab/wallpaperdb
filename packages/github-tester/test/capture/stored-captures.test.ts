@@ -44,7 +44,7 @@ describe('stored captures', functionalDetailTests, () => {
   });
 
   it('the README names the repository the captures were taken from', async () => {
-    const readme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
+    const readme = await readFile(new URL('../../../README.md', import.meta.url), 'utf8');
 
     const repositoriesNamed = readme.match(/`[\w.-]+\/[\w.-]+`/g);
     expect(repositoriesNamed).toContain(`\`${(await capturedRepository()).nameWithOwner}\``);

@@ -17,8 +17,12 @@ export const cleanupLayer = Layer.effect(
       for (;;) {
         const page = yield* store.materialized(work, materializedPage);
         if (page.length === 0) return;
-        yield* bytes.reclaimMaterialized(work.assetId, page, work);
-        yield* store.forgetMaterialized(work, page);
+        // Forgetting renews the claim, so no gap between renewals exceeds one
+        // fence's deadline, which is shorter than the lease.
+        for (const materializedId of page) {
+          yield* bytes.reclaimMaterialized(work.assetId, [materializedId], work);
+          yield* store.forgetMaterialized(work, [materializedId]);
+        }
       }
     });
     return {

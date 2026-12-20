@@ -11,7 +11,7 @@ import { resolveMaterializationGeometry, sameDepth } from './proportional-geomet
 
 /** The first stored encoding profile, for JPEG, PNG and WebP; see `encodeStored` in the native
  * adapter. Its outputs stay eligible. */
-export const sdrHq1Profile = 'sdr-hq-1';
+const sdrHq1Profile = 'sdr-hq-1';
 /** The stored encoding profile new output uses: `sdr-hq-1` plus AVIF and GIF. */
 export const sdrHq2Profile = 'sdr-hq-2';
 /** Encoding profiles whose stored outputs this service can reuse. */

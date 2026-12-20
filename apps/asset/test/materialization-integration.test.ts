@@ -453,6 +453,12 @@ materializationStoreContract(drivenAdapterIntegrationTests, async () => {
         })
       );
     },
+    expireLease: async (assetId) => {
+      await pool.query(
+        "UPDATE materialization_jobs SET available_at = now() - interval '1 second' WHERE asset_id = $1 AND status = 'running'",
+        [assetId]
+      );
+    },
     close: () => runtime.dispose(),
   };
 });

@@ -3,35 +3,58 @@ import { parseAuthority } from '../src/authority.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { functionalDetailTests } from './helpers/tags.js';
 describe('trusted Asset authority file', functionalDetailTests, () => {
-  it('validates independent finite read and reclamation operation lifetimes', () => {
+  it('validates independent finite read, transfer, staging and reclamation operation limits', () => {
     const raw = authorityFixture();
     expect(parseAuthority(raw).sourceOperations).toEqual({
       readLifetimeMs: 300000,
       reclamationTimeoutMs: 5000,
+      transferTimeoutMs: 30000,
+      maxConcurrentTransfers: 32,
+      maxStagedBytes: 268435456,
     });
     for (const sourceOperations of [
       { readLifetimeMs: 0, reclamationTimeoutMs: 5000 },
       { readLifetimeMs: 300000, reclamationTimeoutMs: Infinity },
       { readLifetimeMs: 300000, reclamationTimeoutMs: 30001 },
+      { transferTimeoutMs: 999 },
+      { transferTimeoutMs: 600001 },
+      { maxConcurrentTransfers: 0 },
+      { maxConcurrentTransfers: 513 },
+      { maxStagedBytes: 0 },
+      { maxStagedBytes: 4294967297 },
     ])
       expect(() => parseAuthority({ ...raw, sourceOperations })).toThrow();
     expect(
       parseAuthority({
         ...raw,
-        sourceOperations: { readLifetimeMs: 1000, reclamationTimeoutMs: 100 },
+        sourceOperations: {
+          readLifetimeMs: 1000,
+          reclamationTimeoutMs: 100,
+          transferTimeoutMs: 5000,
+          maxConcurrentTransfers: 8,
+          maxStagedBytes: 1048576,
+        },
       }).identity
     ).not.toBe(parseAuthority(raw).identity);
   });
   it('defaults the shared native file budget and keeps background work within it', () => {
     const raw = authorityFixture();
-    expect(parseAuthority(raw).nativeProcessing).toEqual({ maxFiles: 2, maxBackgroundFiles: 1 });
+    expect(parseAuthority(raw).nativeProcessing).toEqual({
+      maxFiles: 2,
+      maxBackgroundFiles: 1,
+      maxPendingFiles: 16,
+    });
     expect(
-      parseAuthority({ ...raw, nativeProcessing: { maxFiles: 3, maxBackgroundFiles: 3 } })
-        .nativeProcessing
-    ).toEqual({ maxFiles: 3, maxBackgroundFiles: 3 });
+      parseAuthority({
+        ...raw,
+        nativeProcessing: { maxFiles: 3, maxBackgroundFiles: 3, maxPendingFiles: 4 },
+      }).nativeProcessing
+    ).toEqual({ maxFiles: 3, maxBackgroundFiles: 3, maxPendingFiles: 4 });
     for (const nativeProcessing of [
       { maxFiles: 1, maxBackgroundFiles: 2 },
       { maxFiles: 0, maxBackgroundFiles: 0 },
+      { maxFiles: 2, maxBackgroundFiles: 1, maxPendingFiles: 0 },
+      { maxFiles: 2, maxBackgroundFiles: 1, maxPendingFiles: 1025 },
       { maxFiles: 2, maxBackgroundFiles: 1, unbounded: true },
     ])
       expect(() => parseAuthority({ ...raw, nativeProcessing })).toThrow();

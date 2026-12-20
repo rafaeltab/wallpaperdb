@@ -10,17 +10,11 @@
  * foreground delivery beside background materialization.
  * Run with `make run PACKAGE=asset SCRIPT=measure:materialization`; it prints JSON.
  */
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import sharp from 'sharp';
-import {
-  createWebpAnimationWriter,
-  initialNativeLimits,
-  nativeWorkLayer,
-} from '../src/adapters/native/index.js';
+import { initialNativeLimits, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   decideMaterialization,
@@ -34,6 +28,7 @@ import {
   type RenditionProcessingJob,
   RenditionProcessor,
   resolveMaterialization,
+  resolveSourceOperations,
   SourceBytes,
   type SourceFacts,
   type SourceState,
@@ -42,19 +37,28 @@ import {
   materializationProfiles,
   storedInputPlan,
 } from '../src/capabilities/sources/rendition-reuse.js';
+import {
+  assertAdmitted,
+  fixtureSourceFacts,
+  fixtureSourceState,
+  materializationFixtures,
+  type MaterializationFixture,
+} from './measurement/fixtures.js';
 import { distribution, environment, observe, summarize, type Sample } from './measurement/probe.js';
 
 const reps = Number(
   /^--reps=(\d+)$/.exec(process.argv.find((arg) => arg.startsWith('--reps=')) ?? '')?.[1] ?? 5
 );
+const sourceReadChunkBytes = 65536;
 const limits = initialRenditionLimits;
+const operations = resolveSourceOperations();
 const sources = new Map<string, Buffer>();
 const stored = new Map<string, Buffer>();
 const chunked = (body: Buffer) =>
   (async function* () {
     // Storage streams arrive in chunks; 64 KiB matches the S3 client's socket reads.
-    for (let offset = 0; offset < body.length; offset += 65536)
-      yield body.subarray(offset, offset + 65536);
+    for (let offset = 0; offset < body.length; offset += sourceReadChunkBytes)
+      yield body.subarray(offset, offset + sourceReadChunkBytes);
   })();
 const opened = (body: Buffer | undefined) =>
   Effect.sync(() => {
@@ -111,162 +115,6 @@ async function repeat(job: RenditionProcessingJob) {
   return { samples, last };
 }
 
-// Fixtures ---------------------------------------------------------------------------------
-
-function noisyRgb(width: number, height: number) {
-  const raw = Buffer.alloc(width * height * 3);
-  for (let i = 0; i < raw.length; i++) raw[i] = (i * 2654435761) >>> 24;
-  return sharp(raw, { raw: { width, height, channels: 3 } });
-}
-function translucentNoise(width: number, height: number) {
-  const raw = Buffer.alloc(width * height * 4);
-  for (let i = 0; i < raw.length; i++) raw[i] = (i * 2654435761) >>> 24;
-  return sharp(raw, { raw: { width, height, channels: 4 } });
-}
-async function animation(size: number, count: number) {
-  const dir = await mkdtemp(join(tmpdir(), 'measure-animation-'));
-  try {
-    const path = join(dir, 'animation.webp');
-    const writer = await createWebpAnimationWriter(path, { width: size, height: size, loop: 0 });
-    try {
-      for (let index = 0; index < count; index++)
-        await writer.add(
-          await noisyRgb(size, size)
-            .modulate({ hue: index * 9 })
-            .webp({ lossless: true, effort: 0 })
-            .toBuffer(),
-          100
-        );
-    } finally {
-      await writer.close();
-    }
-    return await sharp(path, { animated: true }).toBuffer();
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-interface Fixture {
-  readonly name: string;
-  readonly assetType: 'wallpaper' | 'picture';
-  readonly group: 'common' | 'boundary';
-  readonly bytes: Buffer;
-  readonly depthBits?: 8 | 16;
-}
-async function fixtures(): Promise<Fixture[]> {
-  const wallpaper = (name: string, group: Fixture['group'], bytes: Buffer, depthBits?: 16) =>
-    ({ name, assetType: 'wallpaper', group, bytes, depthBits }) as const;
-  const picture = (name: string, group: Fixture['group'], bytes: Buffer) =>
-    ({ name, assetType: 'picture', group, bytes }) as const;
-  return [
-    wallpaper(
-      'jpeg-3840x2160',
-      'common',
-      await noisyRgb(3840, 2160).jpeg({ quality: 92 }).toBuffer()
-    ),
-    wallpaper(
-      'jpeg-2160x3840',
-      'common',
-      await noisyRgb(2160, 3840).jpeg({ quality: 92 }).toBuffer()
-    ),
-    wallpaper(
-      'webp-3840x2160',
-      'common',
-      await noisyRgb(3840, 2160).webp({ quality: 90 }).toBuffer()
-    ),
-    wallpaper('png-alpha-2560x1440', 'common', await translucentNoise(2560, 1440).png().toBuffer()),
-    wallpaper(
-      'jpeg-5120x2160',
-      'common',
-      await noisyRgb(5120, 2160).jpeg({ quality: 92 }).toBuffer()
-    ),
-    wallpaper(
-      'jpeg-7680x4320',
-      'boundary',
-      await noisyRgb(7680, 4320).jpeg({ quality: 92 }).toBuffer()
-    ),
-    // The largest accepted wallpaper: 100 MP, kept under the 50 MiB admission by light grain.
-    wallpaper(
-      'jpeg-13332x7499',
-      'boundary',
-      await noisyRgb(13332, 7499).blur(1).jpeg({ quality: 92 }).toBuffer()
-    ),
-    wallpaper(
-      'png16-3840x2160',
-      'boundary',
-      await noisyRgb(3840, 2160).toColourspace('rgb16').png().toBuffer(),
-      16
-    ),
-    picture(
-      'webp-alpha-512',
-      'common',
-      await translucentNoise(512, 512).webp({ lossless: true }).toBuffer()
-    ),
-    picture('webp-animated-512x40', 'common', await animation(512, 40)),
-    picture('webp-animated-512x190', 'boundary', await animation(512, 190)),
-  ];
-}
-
-const mimeTypes = { jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const;
-async function sourceFacts(fixture: Fixture): Promise<SourceFacts> {
-  const metadata = await sharp(fixture.bytes, {
-    limitInputPixels: false,
-    animated: true,
-  }).metadata();
-  const format = metadata.format as keyof typeof mimeTypes;
-  const frames = metadata.pages ?? 1;
-  const animated = frames > 1;
-  return {
-    model: `${animated ? 'animated-' : ''}sdr-${format}`,
-    mimeType: mimeTypes[format],
-    width: metadata.width ?? 1,
-    height: animated ? (metadata.pageHeight ?? 1) : (metadata.height ?? 1),
-    byteLength: fixture.bytes.length,
-    digest: createHash('sha256').update(fixture.bytes).digest('hex'),
-    hasAlpha: metadata.hasAlpha ?? false,
-    orientation: 1,
-    ...(animated
-      ? { animation: { frames, loop: metadata.loop ?? 0, delaysMs: metadata.delay ?? [] } }
-      : {}),
-  };
-}
-function admitted(fixture: Fixture, facts: SourceFacts) {
-  const { admission } = initialSourcePolicies[fixture.assetType];
-  const pixels = facts.width * facts.height;
-  if (facts.byteLength > admission.maxBytes || pixels > admission.maxPixels)
-    throw new Error(`${fixture.name} exceeds ${fixture.assetType} admission`);
-}
-function state(fixture: Fixture, facts: SourceFacts): SourceState {
-  const sourceId = fixture.name;
-  return {
-    asset: {
-      id: `asset-${fixture.name}`,
-      applicationId: fixture.assetType,
-      assetType: fixture.assetType,
-      owner: { namespace: 'measurement', subject: 'owner' },
-    },
-    sourceSetRevision: '1',
-    deliveryRevision: '1',
-    defaultSourceId: sourceId,
-    initialAnalysisSourceId: sourceId,
-    sources: [{ sourceId, layout: 'asset-layout-1', facts }],
-    candidates: [],
-    nonterminalCandidateCount: 0,
-    inspections: {
-      [sourceId]: {
-        status: 'inspected',
-        facts: {
-          range: 'sdr',
-          gamut: 'srgb',
-          depth: { kind: 'single', bits: fixture.depthBits ?? 8 },
-          alpha: facts.hasAlpha ? 'fractional' : 'opaque',
-        },
-      },
-    },
-    materialized: [],
-  };
-}
-
 /** The initial arrays plus the implemented AVIF and GIF stored paths. */
 function configuration() {
   const sdr = { range: 'sdr', gamut: 'srgb' } as const;
@@ -301,20 +149,27 @@ const outputFacts = (facts: RenditionProcessingFacts) => ({
 
 // Sections ---------------------------------------------------------------------------------
 
-async function materializationCases(fixtureList: readonly Fixture[]) {
+async function materializationCases(fixtureList: readonly MaterializationFixture[]) {
   const targets = configuration();
   const cases = [];
   const decisions: Record<string, Record<string, number>> = {};
+  const noOpRequests: {
+    asset: SourceState;
+    request: (typeof targets)['wallpaper'][number]['request'];
+  }[] = [];
   const outputs = new Map<
     string,
     { job: RenditionProcessingJob; decision: Generate; result: Processed }
   >();
+  const factsByFixture = new Map<string, SourceFacts>();
   for (const fixture of fixtureList) {
-    const facts = await sourceFacts(fixture);
-    admitted(fixture, facts);
+    const facts = await fixtureSourceFacts(fixture);
+    assertAdmitted(fixture, facts);
     sources.set(fixture.name, fixture.bytes);
-    const asset = state(fixture, facts);
+    factsByFixture.set(fixture.name, facts);
+    const asset = fixtureSourceState(fixture, facts);
     const tally: Record<string, number> = {};
+    const measuredPlans = new Set<string>();
     for (const target of targets[fixture.assetType] ?? []) {
       const decision = decideMaterialization(
         asset,
@@ -328,7 +183,13 @@ async function materializationCases(fixtureList: readonly Fixture[]) {
           ? decision.kind
           : `${decision.kind} (${'reason' in decision ? decision.reason : ''})`;
       tally[key] = (tally[key] ?? 0) + 1;
+      if (decision.kind === 'source') {
+        noOpRequests.push({ asset, request: target.request });
+        continue;
+      }
       if (decision.kind !== 'generate') continue;
+      if (measuredPlans.has(decision.resolvedPlan)) continue;
+      measuredPlans.add(decision.resolvedPlan);
       const job: RenditionProcessingJob = {
         ...decision.plan,
         assetId: asset.asset.id,
@@ -352,56 +213,176 @@ async function materializationCases(fixtureList: readonly Fixture[]) {
     }
     decisions[fixture.name] = tally;
   }
-  return { cases, decisions, outputs };
+  return { cases, decisions, outputs, noOpRequests, factsByFixture };
 }
 
-/** Delivery of 1920x1080 from the 8K Source directly, and from its stored 3840x2160 output. */
-async function reuseCases(outputs: Awaited<ReturnType<typeof materializationCases>>['outputs']) {
-  const source = 'jpeg-7680x4320';
-  const direct = outputs.get(`${source} 1920x1080 jpg`);
-  const input = outputs.get(`${source} 3840x2160 jpg`);
-  if (direct?.result.kind !== 'processed' || input?.result.kind !== 'processed')
-    throw new Error('Missing reuse inputs');
-  const rendition: MaterializedRendition = {
-    materializedId: 'stored-3840x2160',
-    sourceId: source,
-    sourceDigest: direct.job.sourceFacts.digest,
-    profileRevision: input.decision.profile,
-    facts: input.result.facts,
-    provenance: input.decision.provenance,
+/** Exact-byte no-ops decide without acquiring a native permit or spawning a child. */
+async function noOpCases(
+  noOpRequests: Awaited<ReturnType<typeof materializationCases>>['noOpRequests']
+) {
+  const samples: Sample[] = [];
+  for (let index = 0; index < reps; index++) {
+    const { sample } = await observe(scratchDir, async () => {
+      for (const item of noOpRequests) {
+        const decision = decideMaterialization(
+          item.asset,
+          item.request,
+          limits,
+          defaultRenditionQualification,
+          Date.now()
+        );
+        if (decision.kind !== 'source') throw new Error('Expected exact no-op');
+      }
+    });
+    samples.push(sample);
+  }
+  return {
+    targets: noOpRequests.length,
+    nativeFiles: 0,
+    childrenSeenMax: Math.max(0, ...samples.map((sample) => sample.childrenSeen)),
+    ...summarize(samples),
   };
-  stored.set(rendition.materializedId, input.result.output);
+}
+
+/** Animated picture delivery on the shared foreground lane (materialization reports animation as
+ * unqualified, while on-request delivery still processes animated WebP on the same limiter). */
+async function animatedDeliveryCases(factsByFixture: ReadonlyMap<string, SourceFacts>) {
+  const results = [];
+  for (const [name, group] of [
+    ['webp-animated-512x40', 'common'],
+    ['webp-animated-512x190', 'boundary'],
+  ] as const) {
+    const facts = factsByFixture.get(name);
+    if (!facts?.animation) throw new Error(`Missing animated fixture ${name}`);
+    const job: RenditionProcessingJob = {
+      assetId: `asset-${name}`,
+      sourceId: name,
+      sourceFacts: facts,
+      path: 'sdr-resize',
+      format: 'webp',
+      mimeType: 'image/webp',
+      width: 312,
+      height: 312,
+      framing: 'proportional',
+      contentWidth: 312,
+      contentHeight: 312,
+      motion: 'animated',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'fractional',
+      gamutOperation: 'keep',
+      alphaOperation: { kind: 'keep' },
+      maxOutputBytes: limits.maxOutputBytes,
+      readExpiresAt: Date.now() + 3600000,
+    };
+    const { samples, last } = await repeat(job);
+    results.push({
+      group,
+      source: name,
+      target: describe(job),
+      path: job.path,
+      lane: 'foreground',
+      decodedPixels: facts.width * facts.height * facts.animation.frames,
+      outcome: last?.kind,
+      output: last?.kind === 'processed' ? outputFacts(last.facts) : null,
+      ...summarize(samples),
+    });
+  }
+  return results;
+}
+
+/** Direct Source processing against qualified stored-input reuse (same-size format conversion
+ * from stored 4K JPEG and downscale from stored 1440p PNG), plus unqualified JPEG downscale. */
+async function reuseCases(outputs: Awaited<ReturnType<typeof materializationCases>>['outputs']) {
   const sup = {
     range: 'sdr',
     gamut: 'srgb',
     depth: { kind: 'single', bits: 8 },
     alpha: 'opaque',
   } as const;
-  const onRequest = (plan: ProcessingPlan): RenditionProcessingJob => ({
+  const onRequest = (assetId: string, plan: ProcessingPlan): RenditionProcessingJob => ({
     ...plan,
-    assetId: direct.job.assetId,
+    assetId,
     maxOutputBytes: limits.maxOutputBytes,
     readExpiresAt: Date.now() + 3600000,
   });
-  const reusedPlan = storedInputPlan(rendition, direct.decision.plan, sup, initialReuseQualityGate);
-  const directJob = onRequest(direct.decision.plan);
-  const reused = reusedPlan && onRequest(reusedPlan);
+  const scenarios = [
+    {
+      name: 'same-size-convert-from-stored-jpg',
+      source: 'jpeg-7680x4320',
+      storedKey: 'jpeg-7680x4320 3840x2160 jpg',
+      baseTarget: 'jpeg-7680x4320 3840x2160 jpg',
+      targetFormat: 'webp' as const,
+      targetMime: 'image/webp' as const,
+      targetPath: 'convert' as const,
+    },
+    {
+      name: 'downscale-from-stored-png',
+      source: 'png-3840x2160',
+      storedKey: 'png-3840x2160 2560x1440 png',
+      baseTarget: 'png-3840x2160 1920x1080 png',
+      targetFormat: 'jpg' as const,
+      targetMime: 'image/jpeg' as const,
+      targetPath: 'convert' as const,
+    },
+    {
+      name: 'unqualified-downscale-from-stored-jpg',
+      source: 'jpeg-7680x4320',
+      storedKey: 'jpeg-7680x4320 3840x2160 jpg',
+      baseTarget: 'jpeg-7680x4320 1920x1080 jpg',
+      targetFormat: 'jpg' as const,
+      targetMime: 'image/jpeg' as const,
+      targetPath: 'sdr-resize' as const,
+    },
+  ];
   const measured = [];
-  for (const [name, job] of [
-    ['direct', directJob],
-    ['stored-reuse', reused],
-  ] as const) {
-    if (!job) {
-      measured.push({ name, qualified: false });
-      continue;
-    }
-    const { samples, last } = await repeat(job);
+  for (const scenario of scenarios) {
+    const input = outputs.get(scenario.storedKey);
+    const base = outputs.get(scenario.baseTarget);
+    if (input?.result.kind !== 'processed' || base?.result.kind !== 'processed')
+      throw new Error(`Missing reuse inputs for ${scenario.name}`);
+    const materializedId = `stored-${scenario.name}`;
+    const rendition: MaterializedRendition = {
+      materializedId,
+      sourceId: scenario.source,
+      sourceDigest: base.job.sourceFacts.digest,
+      profileRevision: input.decision.profile,
+      facts: input.result.facts,
+      provenance: input.decision.provenance,
+    };
+    stored.set(materializedId, input.result.output);
+    const directPlan: ProcessingPlan = {
+      ...base.decision.plan,
+      path: scenario.targetPath,
+      format: scenario.targetFormat,
+      mimeType: scenario.targetMime,
+    };
+    const reusedPlan = storedInputPlan(rendition, directPlan, sup, initialReuseQualityGate);
+    const directJob = onRequest(base.job.assetId, directPlan);
+    const directRun = await repeat(directJob);
+    const reusedJob = reusedPlan && onRequest(base.job.assetId, reusedPlan);
+    const reusedRun = reusedJob ? await repeat(reusedJob) : undefined;
     measured.push({
-      name,
-      qualified: true,
-      decodedPixels: job.input ? job.input.facts.width * job.input.facts.height : 7680 * 4320,
-      output: last?.kind === 'processed' ? outputFacts(last.facts) : null,
-      ...summarize(samples),
+      scenario: scenario.name,
+      source: scenario.source,
+      storedInput: `${rendition.facts.width}x${rendition.facts.height} ${rendition.facts.format}`,
+      target: describe(directJob),
+      qualified: reusedJob !== undefined,
+      direct: {
+        decodedPixels: directJob.sourceFacts.width * directJob.sourceFacts.height,
+        output: directRun.last?.kind === 'processed' ? outputFacts(directRun.last.facts) : null,
+        ...summarize(directRun.samples),
+      },
+      storedReuse:
+        reusedJob && reusedRun
+          ? {
+              decodedPixels: rendition.facts.width * rendition.facts.height,
+              output:
+                reusedRun.last?.kind === 'processed' ? outputFacts(reusedRun.last.facts) : null,
+              ...summarize(reusedRun.samples),
+            }
+          : null,
     });
   }
   return measured;
@@ -419,7 +400,7 @@ async function concurrencyCases(
   let running = true;
   const backgroundWall: number[] = [];
   const loop = (async () => {
-    while (running) {
+    while (running || backgroundWall.length < 2) {
       const started = performance.now();
       await process1(background);
       backgroundWall.push(Math.round(performance.now() - started));
@@ -440,10 +421,10 @@ async function concurrencyCases(
 }
 
 try {
-  const fixtureList = await fixtures();
+  const fixtureList = await materializationFixtures();
   const described = await Promise.all(
     fixtureList.map(async (fixture) => {
-      const facts = await sourceFacts(fixture);
+      const facts = await fixtureSourceFacts(fixture);
       return {
         name: fixture.name,
         group: fixture.group,
@@ -457,12 +438,13 @@ try {
     })
   );
   const materialization = await materializationCases(fixtureList);
+  const noOps = await noOpCases(materialization.noOpRequests);
+  const animatedDelivery = await animatedDeliveryCases(materialization.factsByFixture);
   const reuse = await reuseCases(materialization.outputs);
   const concurrency = await concurrencyCases(materialization.outputs);
-  // Exact no-ops are decided without native work: they never reach the processor or a slot.
-  const noOps = Object.values(materialization.decisions).reduce(
-    (total, tally) => total + (tally.source ?? 0),
-    0
+  const maxBufferedPutBytes = Math.max(
+    0,
+    ...materialization.cases.map((entry) => entry.output?.bytes ?? 0)
   );
   console.log(
     JSON.stringify(
@@ -472,12 +454,20 @@ try {
           profiles: [...materializationProfiles].sort(),
           nativeLimits: initialNativeLimits,
           renditionLimits: limits,
+          sourceOperations: operations,
           repetitions: reps,
+        },
+        transferBuffering: {
+          sourceReadChunkBytes,
+          outputStagedToDisk: true,
+          materializationPutBuffersOutput: true,
+          maxBufferedPutBytes,
         },
         fixtures: described,
         decisions: materialization.decisions,
-        noOps: { targets: noOps, nativeFiles: 0 },
+        noOps,
         cases: materialization.cases,
+        animatedDelivery,
         reuse,
         concurrency,
       },

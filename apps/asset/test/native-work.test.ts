@@ -1,13 +1,14 @@
-import { Deferred, Effect, Fiber, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Exit, Fiber, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
 import {
   NativeWork,
   nativeWorkLayer,
   processNativeWorkLayer,
+  type NativeLimits,
 } from '../src/adapters/native/index.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
-function harness(limits = { maxFiles: 2, maxBackgroundFiles: 1 }) {
+function harness(limits: NativeLimits = { maxFiles: 2, maxBackgroundFiles: 1 }) {
   const runtime = ManagedRuntime.make(nativeWorkLayer(limits));
   const started: string[] = [];
   const hold = (lane: 'foreground' | 'background', name: string) =>
@@ -124,6 +125,48 @@ it('rejects background limits above the total native limit', drivenAdapterUnitTe
   );
   expect(() => nativeWorkLayer({ maxFiles: 0, maxBackgroundFiles: 0 })).toThrow();
 });
+
+it(
+  'bounds pending dispatch without blocking a free foreground slot, and restores queue space',
+  drivenAdapterUnitTests,
+  async () => {
+    const { runtime, started, hold, settle } = harness({
+      maxFiles: 2,
+      maxBackgroundFiles: 1,
+      maxPendingFiles: 1,
+    });
+    try {
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const native = yield* NativeWork;
+          const bg1 = yield* hold('background', 'bg-1');
+          const bg2 = yield* hold('background', 'bg-2');
+          yield* settle;
+          // One background file is pending, yet foreground still takes its reserved free slot.
+          const fg1 = yield* hold('foreground', 'fg-1');
+          yield* settle;
+          expect(started).toEqual(['bg-1', 'fg-1']);
+          // Both slots are busy and one file is already pending, so another caller fails fast.
+          const rejected = yield* Effect.exit(native.run('foreground', Effect.succeed('excess')));
+          expect(Exit.isFailure(rejected)).toBe(true);
+          expect(JSON.stringify(rejected)).toContain('NativeCapacityExceeded');
+          // Interrupting the pending file frees queue capacity for a new waiter.
+          yield* Fiber.interrupt(bg2.fiber);
+          const fg2 = yield* hold('foreground', 'fg-2');
+          yield* settle;
+          yield* fg1.release;
+          yield* settle;
+          expect(started).toEqual(['bg-1', 'fg-1', 'fg-2']);
+          yield* bg1.release;
+          yield* fg2.release;
+          yield* Fiber.join(fg2.fiber);
+        })
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);
 
 it(
   'refuses a second process limiter while one is live, so one process never splits its budget',

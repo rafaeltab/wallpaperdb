@@ -8,6 +8,7 @@ import {
   qualifiedJobDepthBits,
   MaterializedBytes,
   RenditionProcessor,
+  resolveSourceOperations,
   SourceBytes,
   SourceFailure,
   type RenditionProcessingJob,
@@ -75,6 +76,8 @@ const workerFailure = (cause: unknown) => {
 interface Options {
   /** Complete per-request deadline spanning native slot wait, Source read and resize. */
   readonly timeoutMs: number;
+  /** Maximum total staged output bytes kept on disk across open responses. */
+  readonly maxStagedBytes?: number;
   /** Optional parent directory for bounded transient staging files (defaults to os.tmpdir()). */
   readonly stagingDir?: string;
 }
@@ -161,14 +164,20 @@ export function renditionProcessorLayer(options: Options) {
           ? materialized.read(job.assetId, job.input, lifetimeMs)
           : storage.read(job.sourceId, job.assetId, lifetimeMs);
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
+      const maxStagedBytes = options.maxStagedBytes ?? resolveSourceOperations().maxStagedBytes;
       const activeChildren = new Set<NativeChild>();
       const activeStaged = new Set<{ close: () => Promise<void> }>();
-      const stagedDirs = new Set<string>();
+      const stagedDirs = new Map<string, number>();
+      let stagedBytes = 0;
       let disposed = false;
 
       const removeDir = async (dir: string) => {
+        const reserved = stagedDirs.get(dir);
+        if (reserved !== undefined) {
+          stagedDirs.delete(dir);
+          stagedBytes -= reserved;
+        }
         await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        stagedDirs.delete(dir);
       };
 
       yield* Effect.addFinalizer(() =>
@@ -178,7 +187,7 @@ export function renditionProcessorLayer(options: Options) {
           for (const child of children) child.kill();
           await Promise.allSettled(children.map((child) => child.exited));
           await Promise.allSettled([...activeStaged].map((entry) => entry.close()));
-          await Promise.allSettled([...stagedDirs].map((dir) => removeDir(dir)));
+          await Promise.allSettled([...stagedDirs.keys()].map((dir) => removeDir(dir)));
         })
       );
 
@@ -190,50 +199,74 @@ export function renditionProcessorLayer(options: Options) {
         });
       const readExpired = () =>
         new SourceFailure({ operation: 'deliver', cause: 'read-expired', bound: 'deadline' });
+      const stagedLimitExceeded = () =>
+        new SourceFailure({
+          operation: 'stage-rendition',
+          cause: 'staged-bytes-limit',
+          bound: 'capacity',
+        });
       /** A child killed by shutdown fails like any other exit; attribute it to the shutdown. */
       const boundedByShutdown = (error: SourceFailure) =>
         disposed && !error.bound
           ? new SourceFailure({ operation: error.operation, cause: error.cause, bound: 'shutdown' })
           : error;
-      const runInSlot = (job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) =>
+      const runInSlot = (job: RenditionProcessingJob, depthBits: 8 | 16) =>
         Effect.scoped(
           Effect.gen(function* () {
             if (disposed) return yield* shuttingDown();
+            if (stagedBytes >= maxStagedBytes) return yield* stagedLimitExceeded();
             const remainingReadMs = job.readExpiresAt - (yield* Clock.currentTimeMillis);
             if (remainingReadMs <= 0) return yield* readExpired();
-            const opened = yield* Effect.acquireRelease(
-              openInput(job, Math.min(options.timeoutMs, remainingReadMs)),
-              (stream) => stream.close()
-            );
-            if (disposed) return yield* shuttingDown();
-            return yield* runNativeChild({
-              path: workerPath,
-              argument: workerArgument(job, depthBits, dir),
-              input: opened.bytes,
-              maxStdoutBytes: maxStdoutBytes(job),
-              parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
-              onError: workerFailure,
-              active: activeChildren,
+            const dir = yield* Effect.tryPromise({
+              try: () => mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
+              catch: failure('stage-rendition'),
             });
+            stagedDirs.set(dir, 0);
+            const cleanupDir = Effect.promise(() => removeDir(dir));
+            return yield* Effect.gen(function* () {
+              if (disposed) return yield* shuttingDown();
+              const opened = yield* Effect.acquireRelease(
+                openInput(job, Math.min(options.timeoutMs, remainingReadMs)),
+                (stream) => stream.close()
+              );
+              if (disposed) return yield* shuttingDown();
+              const outcome = yield* runNativeChild({
+                path: workerPath,
+                argument: workerArgument(job, depthBits, dir),
+                input: opened.bytes,
+                maxStdoutBytes: maxStdoutBytes(job),
+                parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
+                onError: workerFailure,
+                active: activeChildren,
+              });
+              return { dir, outcome };
+            }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupDir : Effect.void)));
           })
         );
 
-      const executeBounded = (job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) =>
-        native
-          .run(job.storedProfile ? 'background' : 'foreground', runInSlot(job, depthBits, dir))
-          .pipe(
-            Effect.timeoutOrElse({
-              duration: options.timeoutMs,
-              orElse: () =>
-                Effect.fail(
-                  new SourceFailure({
-                    operation: 'resize-rendition',
-                    cause: 'timeout',
-                    bound: 'deadline',
-                  })
-                ),
-            })
-          );
+      const executeBounded = (job: RenditionProcessingJob, depthBits: 8 | 16) =>
+        native.run(job.storedProfile ? 'background' : 'foreground', runInSlot(job, depthBits)).pipe(
+          Effect.catchTag('NativeCapacityExceeded', (cause) =>
+            Effect.fail(
+              new SourceFailure({
+                operation: 'resize-rendition',
+                cause,
+                bound: 'capacity',
+              })
+            )
+          ),
+          Effect.timeoutOrElse({
+            duration: options.timeoutMs,
+            orElse: () =>
+              Effect.fail(
+                new SourceFailure({
+                  operation: 'resize-rendition',
+                  cause: 'timeout',
+                  bound: 'deadline',
+                })
+              ),
+          })
+        );
 
       return RenditionProcessor.of({
         qualification: defaultRenditionQualification,
@@ -248,20 +281,11 @@ export function renditionProcessorLayer(options: Options) {
                   persistent: true,
                 });
               if (disposed) return yield* shuttingDown();
-              const dir = yield* Effect.tryPromise({
-                try: () => mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
-                catch: failure('stage-rendition'),
-              });
-              stagedDirs.add(dir);
-              const cleanupDir = Effect.promise(() => removeDir(dir));
-              if (disposed) {
-                yield* cleanupDir;
-                return yield* shuttingDown();
-              }
-              const outcome = yield* restore(executeBounded(job, depthBits, dir)).pipe(
-                Effect.mapError(boundedByShutdown),
-                Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupDir : Effect.void))
+              if (stagedBytes >= maxStagedBytes) return yield* stagedLimitExceeded();
+              const { dir, outcome } = yield* restore(executeBounded(job, depthBits)).pipe(
+                Effect.mapError(boundedByShutdown)
               );
+              const cleanupDir = Effect.promise(() => removeDir(dir));
               if ('limitExceeded' in outcome) {
                 yield* cleanupDir;
                 return {
@@ -272,6 +296,12 @@ export function renditionProcessorLayer(options: Options) {
                 yield* cleanupDir;
                 return yield* shuttingDown();
               }
+              if (stagedBytes + outcome.facts.byteLength > maxStagedBytes) {
+                yield* cleanupDir;
+                return yield* stagedLimitExceeded();
+              }
+              stagedDirs.set(dir, outcome.facts.byteLength);
+              stagedBytes += outcome.facts.byteLength;
               return openStagedRendition(
                 join(dir, 'output'),
                 outcome.facts,

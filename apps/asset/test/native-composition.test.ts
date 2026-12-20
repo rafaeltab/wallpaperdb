@@ -5,10 +5,10 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Exit, Layer, ManagedRuntime } from 'effect';
+import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sharpTransformerLayer } from '../src/adapters/assets/index.js';
@@ -42,11 +42,19 @@ afterEach(async () => {
   sources.clear();
 });
 
-async function stack(options: { timeoutMs?: number; maxFiles?: number } = {}) {
+async function stack(
+  options: {
+    timeoutMs?: number;
+    maxFiles?: number;
+    maxPendingFiles?: number;
+    maxStagedBytes?: number;
+  } = {}
+) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'native-composition-'));
   const native = nativeWorkLayer({
     maxFiles: options.maxFiles ?? 2,
     maxBackgroundFiles: 1,
+    ...(options.maxPendingFiles !== undefined ? { maxPendingFiles: options.maxPendingFiles } : {}),
   });
   const storage = Layer.mergeAll(
     Layer.succeed(SourceBytes, {
@@ -71,7 +79,11 @@ async function stack(options: { timeoutMs?: number; maxFiles?: number } = {}) {
   // One build: every adapter below receives the same limiter instance.
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
-      renditionProcessorLayer({ timeoutMs: options.timeoutMs ?? 60000, stagingDir }),
+      renditionProcessorLayer({
+        timeoutMs: options.timeoutMs ?? 60000,
+        stagingDir,
+        ...(options.maxStagedBytes !== undefined ? { maxStagedBytes: options.maxStagedBytes } : {}),
+      }),
       sharpTransformerLayer({ maxInputPixels: 268402689, timeoutMs: options.timeoutMs ?? 60000 })
     ).pipe(Layer.provide(Layer.merge(native, storage)))
   );
@@ -83,7 +95,7 @@ async function stack(options: { timeoutMs?: number; maxFiles?: number } = {}) {
     await rm(stagingDir, { recursive: true, force: true });
   };
   cleanup.push(dispose);
-  return { runtime, dispose };
+  return { runtime, dispose, stagingDir };
 }
 
 const photo = (width: number, height: number) =>
@@ -93,10 +105,16 @@ const photo = (width: number, height: number) =>
 
 async function job(
   sourceId: string,
-  options: { gate?: Promise<void>; stored?: boolean; size?: number } = {}
+  options: {
+    gate?: Promise<void>;
+    stored?: boolean;
+    size?: number;
+    maxOutputBytes?: number;
+    body?: Buffer;
+  } = {}
 ): Promise<RenditionProcessingJob> {
   const size = options.size ?? 640;
-  const body = await photo(size, size);
+  const body = options.body ?? (await photo(size, size));
   sources.set(sourceId, { body, gate: options.gate });
   const width = Math.round(size / 2);
   return {
@@ -127,7 +145,7 @@ async function job(
     framing: 'proportional',
     contentWidth: width,
     contentHeight: width,
-    maxOutputBytes: 64 * 1024 * 1024,
+    maxOutputBytes: options.maxOutputBytes ?? 64 * 1024 * 1024,
     readExpiresAt: Date.now() + 60000,
     ...(options.stored ? { storedProfile: 'sdr-hq-1' as const } : {}),
   };
@@ -234,7 +252,8 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
           maxBackground,
           children.filter((child) => child.background).length
         );
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        // biome-ignore lint/plugin/noTestSetTimeout: samples OS child process table periodically during concurrent load without tight-looping ps
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
     })();
     try {
@@ -245,7 +264,7 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
       ]);
       // Slow storage holds both files of the process while seven more wait.
       await childrenAtLeast(2);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await runtime.runPromise(Effect.yieldNow.pipe(Effect.repeat({ times: 50 })));
       expect(nativeChildren()).toHaveLength(2);
       storage.open();
       const settled = await outcomes;
@@ -317,6 +336,91 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
     expect(nativeChildren()).toEqual([]);
     expect(await run(await job('next'))).toEqual(Exit.succeed('320x320'));
     storage.open();
+  });
+
+  it('kills and reaps a running native child on cancellation and returns its slot', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime, stagingDir } = await stack({ maxFiles: 1 });
+    const storage = gate();
+    const cancelledJob = await job('cancelled', { gate: storage.opened });
+    const fiber = runtime.runFork(
+      Effect.gen(function* () {
+        const result = yield* (yield* RenditionProcessor).process(cancelledJob);
+        if (result.kind === 'processed') yield* result.close();
+        return result.kind;
+      })
+    );
+    const [child] = await childrenAtLeast(1);
+    if (!child) throw new Error('Expected a native child');
+    await runtime.runPromise(Fiber.interrupt(fiber));
+    expect(alive(child.pid)).toBe(false);
+    expect(nativeChildren()).toEqual([]);
+    expect(await readdir(stagingDir)).toEqual([]);
+    expect(await process1(runtime)(await job('after-cancel'))).toEqual(Exit.succeed('320x320'));
+    storage.open();
+  });
+
+  it('fails corrupt native input cleanly, removes staging and returns its slot', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime, stagingDir } = await stack({ maxFiles: 1 });
+    const run = process1(runtime);
+    const corrupt = await run(
+      await job('corrupt', { body: Buffer.from('not-a-valid-jpeg-stream-bytes') })
+    );
+    expect(Exit.isFailure(corrupt)).toBe(true);
+    expect(JSON.stringify(corrupt)).toContain('"persistent":true');
+    expect(nativeChildren()).toEqual([]);
+    expect(await readdir(stagingDir)).toEqual([]);
+    expect(await run(await job('after-corrupt'))).toEqual(Exit.succeed('320x320'));
+  });
+
+  it('fails over-limit output, pending queue and staging budgets without degrading output', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime, stagingDir } = await stack({
+      maxFiles: 1,
+      maxPendingFiles: 1,
+      maxStagedBytes: 8192,
+    });
+    const run = process1(runtime);
+    // Exceeding the output cap fails cleanly without lowering quality or dimensions.
+    expect(await run(await job('too-large', { maxOutputBytes: 128 }))).toEqual(
+      Exit.succeed('output-limit-exceeded')
+    );
+    expect(await readdir(stagingDir)).toEqual([]);
+
+    // Exceeding maxPendingFiles fails excess queued work fast without disturbing running work.
+    const storage = gate();
+    const running = run(await job('running', { gate: storage.opened }));
+    await childrenAtLeast(1);
+    const queued = run(await job('queued'));
+    // Let the queued fiber enter the limiter before dispatching the excess one.
+    await runtime.runPromise(Effect.yieldNow.pipe(Effect.repeat({ times: 20 })));
+    const excess = await run(await job('excess'));
+    expect(JSON.stringify(excess)).toContain('"bound":"capacity"');
+    storage.open();
+    expect(await running).toEqual(Exit.succeed('320x320'));
+    expect(await queued).toEqual(Exit.succeed('320x320'));
+
+    // Holding open staged output beyond maxStagedBytes rejects further staging until closed.
+    const firstJob = await job('staged-first');
+    const held = await runtime.runPromise(
+      RenditionProcessor.use((processor) => processor.process(firstJob))
+    );
+    if (held.kind !== 'processed') throw new Error('Expected staged output');
+    expect(held.facts.byteLength).toBeLessThan(8192);
+    const noisy = Buffer.alloc(640 * 640 * 3);
+    for (let i = 0; i < noisy.length; i++) noisy[i] = (i * 2654435761) >>> 24;
+    const noisyJpeg = await sharp(noisy, { raw: { width: 640, height: 640, channels: 3 } })
+      .jpeg({ quality: 92 })
+      .toBuffer();
+    const second = await run(await job('staged-second', { body: noisyJpeg }));
+    expect(JSON.stringify(second)).toContain('"bound":"capacity"');
+    await runtime.runPromise(held.close());
+    expect(await readdir(stagingDir)).toEqual([]);
+    expect(await run(await job('after-close'))).toEqual(Exit.succeed('320x320'));
   });
 
   it('kills and reaps every running child of every lane at shutdown', {

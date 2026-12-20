@@ -4,9 +4,9 @@ export {
   processNativeWorkLayer,
   initialNativeLimits,
   nativeLimitsSchema,
+  type NativeLimits,
 } from './limiter.js';
 export {
-  nativeChild,
   nativeWorkerPath,
   runNativeChild,
   type NativeChild,

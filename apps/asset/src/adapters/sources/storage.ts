@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import {
   S3Client,
   GetObjectCommand,
@@ -12,15 +10,15 @@ import {
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
 import { Context, Data, Effect, Layer } from 'effect';
-import { z } from 'zod';
 import { stagedFile } from './staged-file.js';
+import { parseMandatoryInspection, stageVerified } from './storage-helpers.js';
 import {
   CleanupBytes,
   CleanupFailure,
   type CleanupWork,
 } from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../telemetry/index.js';
-import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
+import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
 import {
   SourceBytes,
   MaterializedBytes,
@@ -28,9 +26,7 @@ import {
   isMaterializedId,
   SourceFailure,
   type MaterializedBytesPort,
-  type MaterializedRendition,
   type SourceBytesPort,
-  type SourceFacts,
   type MandatoryInspectionPort,
   resolveSourceOperations,
 } from '../../capabilities/sources/index.js';
@@ -38,23 +34,6 @@ import {
 class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
   readonly message: string;
 }> {}
-const factsSchema = z.object({
-  model: z.string(),
-  mimeType: z.string(),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  digest: z.string().regex(/^[a-f0-9]{64}$/),
-  byteLength: z.number().int().positive(),
-  hasAlpha: z.boolean().optional(),
-  orientation: z.number().int().min(1).max(8).optional(),
-  animation: z
-    .object({
-      frames: z.number().int().min(2),
-      loop: z.number().int().min(0).max(65535),
-      delaysMs: z.array(z.number().int().min(0).max(16777215)),
-    })
-    .optional(),
-});
 interface Options {
   readonly endpoint: string;
   readonly region: string;
@@ -62,6 +41,11 @@ interface Options {
   readonly secretAccessKey: string;
   readonly bucket: string;
   readonly reclamationTimeoutMs?: number;
+  readonly transferTimeoutMs?: number;
+  readonly maxConcurrentTransfers?: number;
+  readonly maxStagedBytes?: number;
+  /** Complete per-file mandatory intake inspection deadline, spanning slot wait, read and probe. */
+  readonly inspectionTimeoutMs?: number;
   /** Parent directory for verified Materialized byte staging (defaults to os.tmpdir()). */
   readonly stagingDir?: string;
 }
@@ -74,38 +58,18 @@ function materializedKey(asset: string, materializedId: string) {
   return `asset-layout-1/assets/${asset}/materialized/${materializedId}/output`;
 }
 
-class Oversized extends Error {}
-/** A failure caused by the read's deadline or the adapter's shutdown, not by the stored bytes. */
+/** A failure caused by a deadline, capacity budget or shutdown, not by the stored bytes. */
 class Bounded extends Error {
   constructor(
-    readonly bound: 'deadline' | 'shutdown',
+    readonly bound: 'deadline' | 'shutdown' | 'capacity',
     override readonly cause: unknown
   ) {
     super(bound);
   }
 }
-/** Copies at most the expected bytes to `path` and reports whether length and digest match. */
-async function stageVerified(body: Readable, path: string, expected: MaterializedRendition) {
-  const hash = createHash('sha256');
-  let length = 0;
-  const verify = new Transform({
-    transform(chunk: Buffer, _encoding, done) {
-      length += chunk.length;
-      if (length > expected.facts.byteLength) return done(new Oversized());
-      hash.update(chunk);
-      done(null, chunk);
-    },
-  });
-  try {
-    await pipeline(body, verify, createWriteStream(path, { flags: 'wx' }));
-  } catch (cause) {
-    if (cause instanceof Oversized) return false;
-    throw cause;
-  }
-  return length === expected.facts.byteLength && hash.digest('hex') === expected.facts.digest;
-}
 export function sourceStorageLayer(options: Options) {
   const operations = resolveSourceOperations(options);
+  const inspectionTimeoutMs = options.inspectionTimeoutMs ?? 30000;
   return Layer.effectContext(
     Effect.gen(function* () {
       const client = yield* Effect.acquireRelease(
@@ -125,7 +89,41 @@ export function sourceStorageLayer(options: Options) {
       );
       const native = yield* NativeWork;
       const streams = new Set<Readable>();
+      let activeTransfers = 0;
       let closing = false;
+      const claimTransfer = () => {
+        if (activeTransfers >= operations.maxConcurrentTransfers)
+          throw new Bounded('capacity', 'storage-transfer-limit');
+        activeTransfers++;
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          activeTransfers--;
+        };
+      };
+      const withTransfer = async <A>(work: () => Promise<A>) => {
+        const release = claimTransfer();
+        try {
+          return await work();
+        } finally {
+          release();
+        }
+      };
+      const withTransferDeadline = async <A>(
+        signal: AbortSignal,
+        work: (boundedSignal: AbortSignal) => Promise<A>
+      ) =>
+        withTransfer(async () => {
+          const deadline = AbortSignal.timeout(operations.transferTimeoutMs);
+          try {
+            return await work(AbortSignal.any([signal, deadline]));
+          } catch (cause) {
+            if (closing) throw new Bounded('shutdown', cause);
+            if (deadline.aborted) throw new Bounded('deadline', cause);
+            throw cause;
+          }
+        });
       // Inspection children are scoped to their interrupted requests during shutdown.
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -195,34 +193,47 @@ export function sourceStorageLayer(options: Options) {
       }
       const storage: SourceBytesPort = {
         put: (id, bytes, digest) =>
-          run('put-candidate', (signal) => immutablePut(candidateKey(id), bytes, digest, signal)),
+          run('put-candidate', (signal) =>
+            withTransferDeadline(signal, (bounded) =>
+              immutablePut(candidateKey(id), bytes, digest, bounded)
+            )
+          ),
         prepare: (candidateId, sourceId, assetId, facts) =>
-          run('prepare-original', async (signal) => {
-            const body = await get(candidateKey(candidateId), signal);
-            const chunks: Buffer[] = [];
-            let size = 0;
-            try {
-              for await (const chunk of body) {
-                size += chunk.length;
-                if (size > facts.byteLength)
+          run('prepare-original', (signal) =>
+            withTransferDeadline(signal, async (bounded) => {
+              const body = await get(candidateKey(candidateId), bounded);
+              const chunks: Buffer[] = [];
+              let size = 0;
+              try {
+                for await (const chunk of body) {
+                  size += chunk.length;
+                  if (size > facts.byteLength)
+                    throw new SourceStorageError({ message: 'Candidate size changed' });
+                  chunks.push(Buffer.from(chunk));
+                }
+                const bytes = Buffer.concat(chunks);
+                if (size !== facts.byteLength)
                   throw new SourceStorageError({ message: 'Candidate size changed' });
-                chunks.push(Buffer.from(chunk));
+                await immutablePut(sourceKey(assetId, sourceId), bytes, facts.digest, bounded);
+              } finally {
+                body.destroy();
               }
-              const bytes = Buffer.concat(chunks);
-              if (size !== facts.byteLength)
-                throw new SourceStorageError({ message: 'Candidate size changed' });
-              await immutablePut(sourceKey(assetId, sourceId), bytes, facts.digest, signal);
-            } finally {
-              body.destroy();
-            }
-          }),
+            })
+          ),
         read: (sourceId, assetId, lifetimeMs = operations.readLifetimeMs) =>
           run('read-original', async (signal) => {
+            const release = claimTransfer();
             const deadline = Date.now() + lifetimeMs;
-            const body = await get(
-              sourceKey(assetId, sourceId),
-              AbortSignal.any([signal, AbortSignal.timeout(lifetimeMs)])
-            );
+            let body: Readable;
+            try {
+              body = await get(
+                sourceKey(assetId, sourceId),
+                AbortSignal.any([signal, AbortSignal.timeout(lifetimeMs)])
+              );
+            } catch (cause) {
+              release();
+              throw cause;
+            }
             const timer = setTimeout(
               () =>
                 body.destroy(new SourceStorageError({ message: 'Source read lifetime elapsed' })),
@@ -233,6 +244,7 @@ export function sourceStorageLayer(options: Options) {
             const closed = new Promise<void>((resolve) => {
               body.once('close', () => {
                 clearTimeout(timer);
+                release();
                 resolve();
               });
             });
@@ -243,47 +255,63 @@ export function sourceStorageLayer(options: Options) {
                 Effect.sync(() => {
                   body.destroy();
                   streams.delete(body);
+                  release();
                 }),
             };
           }),
       };
-      const stagedDirs = new Set<string>();
+      const stagedDirs = new Map<string, number>();
+      let stagedBytes = 0;
       const removeStaged = async (dir: string) => {
+        const reserved = stagedDirs.get(dir);
+        if (reserved !== undefined) {
+          stagedDirs.delete(dir);
+          stagedBytes -= reserved;
+        }
         await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        stagedDirs.delete(dir);
       };
       yield* Effect.addFinalizer(() =>
-        Effect.promise(() => Promise.allSettled([...stagedDirs].map(removeStaged)))
+        Effect.promise(() => Promise.allSettled([...stagedDirs.keys()].map(removeStaged)))
       );
       const stagedBody = (dir: string) => stagedFile(join(dir, 'output'), () => removeStaged(dir));
       const materialized: MaterializedBytesPort = {
         put: (assetId, materializedId, bytes, digest) =>
           run('put-materialized', (signal) =>
-            immutablePut(materializedKey(assetId, materializedId), bytes, digest, signal)
+            withTransferDeadline(signal, (bounded) =>
+              immutablePut(materializedKey(assetId, materializedId), bytes, digest, bounded)
+            )
           ),
         reclaim: (assetId, materializedId) =>
           run('reclaim-materialized', (signal) =>
-            fence(
-              materializedKey(assetId, materializedId),
-              AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
+            withTransfer(() =>
+              fence(
+                materializedKey(assetId, materializedId),
+                AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
+              )
             )
           ),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
           run('read-materialized', async (signal) => {
             const key = materializedKey(assetId, rendition.materializedId);
+            if (stagedBytes + rendition.facts.byteLength > operations.maxStagedBytes)
+              throw new Bounded('capacity', 'staged-bytes-limit');
             const dir = await mkdtemp(
               join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
             );
-            stagedDirs.add(dir);
+            stagedDirs.set(dir, rendition.facts.byteLength);
+            stagedBytes += rendition.facts.byteLength;
             const deadline = AbortSignal.timeout(lifetimeMs);
             try {
-              const body = await get(key, AbortSignal.any([signal, deadline]));
-              if (!(await stageVerified(body, join(dir, 'output'), rendition)))
-                throw new SourceStorageError({
-                  message: 'Stored rendition bytes differ from their facts',
-                });
+              await withTransfer(async () => {
+                const body = await get(key, AbortSignal.any([signal, deadline]));
+                if (!(await stageVerified(body, join(dir, 'output'), rendition)))
+                  throw new SourceStorageError({
+                    message: 'Stored rendition bytes differ from their facts',
+                  });
+              });
             } catch (cause) {
               await removeStaged(dir);
+              if (cause instanceof Bounded) throw cause;
               if (closing) throw new Bounded('shutdown', cause);
               if (deadline.aborted) throw new Bounded('deadline', cause);
               throw cause;
@@ -294,70 +322,74 @@ export function sourceStorageLayer(options: Options) {
       const inspectionWorker = nativeWorkerPath('inspect-worker', import.meta.url);
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
-          native.run(
-            'foreground',
-            Effect.scoped(
-              Effect.gen(function* () {
-                const { admission } = policy;
-                // A WebP frame uses at least 24 encoded bytes (ANMF chunk and frame headers).
-                // Its 24-bit delay uses at most eight JSON digits plus a separator.
-                const timingBytes =
-                  admission.squareSize === undefined ? 0 : Math.floor(admission.maxBytes / 24) * 9;
-                const maxFactsBytes = 1024 + timingBytes;
-                const body = yield* Effect.acquireRelease(
-                  run('open-candidate', (signal) => get(candidateKey(id), signal)),
-                  (body) => Effect.sync(() => body.destroy())
-                );
-                // This admission-only worker is killed and reaped on cancellation/shutdown.
-                const child = yield* nativeChild(inspectionWorker, JSON.stringify(admission));
-                return yield* run('inspect-mandatory', async (signal) => {
-                  const abort = () => {
-                    body.destroy();
-                    child.kill();
-                  };
-                  signal.addEventListener('abort', abort, { once: true });
-                  if (signal.aborted) abort();
-                  const output: Buffer[] = [];
-                  let size = 0;
-                  child.process.stdout.on('data', (chunk: Buffer) => {
-                    size += chunk.length;
-                    if (size > maxFactsBytes) child.kill();
-                    else output.push(chunk);
-                  });
-                  try {
-                    const [, code] = await Promise.all([
-                      pipeline(body, child.process.stdin),
-                      child.exited,
-                    ]);
-                    if (size > maxFactsBytes)
-                      throw new SourceStorageError({
-                        message: 'Inspection facts exceeded output budget',
-                      });
-                    if (code !== 0 || signal.aborted)
-                      throw new SourceStorageError({ message: 'Inspection interrupted' });
-                    const parsed: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
-                    const rejected = z
-                      .object({
-                        rejected: z.enum([
-                          'unsupported-source-model',
-                          'encoded-size-limit',
-                          'noncanonical-picture',
-                          'geometry-limit',
-                          'invalid-image',
-                        ]),
+          native
+            .run(
+              'foreground',
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const { admission } = policy;
+                  // A WebP frame uses at least 24 encoded bytes (ANMF chunk and frame headers).
+                  // Its 24-bit delay uses at most eight JSON digits plus a separator.
+                  const timingBytes =
+                    admission.squareSize === undefined
+                      ? 0
+                      : Math.floor(admission.maxBytes / 24) * 9;
+                  const maxFactsBytes = 1024 + timingBytes;
+                  const opened = yield* Effect.acquireRelease(
+                    run('open-candidate', async (signal) => {
+                      const release = claimTransfer();
+                      try {
+                        const body = await get(
+                          candidateKey(id),
+                          AbortSignal.any([signal, AbortSignal.timeout(inspectionTimeoutMs)])
+                        );
+                        body.once('close', release);
+                        return { body, release };
+                      } catch (cause) {
+                        release();
+                        throw cause;
+                      }
+                    }),
+                    ({ body, release }) =>
+                      Effect.sync(() => {
+                        body.destroy();
+                        release();
                       })
-                      .safeParse(parsed);
-                    if (rejected.success)
-                      return { kind: 'rejected' as const, reason: rejected.data.rejected };
-                    const facts: SourceFacts = factsSchema.parse(parsed);
-                    return { kind: 'verified' as const, facts };
-                  } finally {
-                    signal.removeEventListener('abort', abort);
-                  }
-                });
-              })
+                  );
+                  return yield* runNativeChild({
+                    path: inspectionWorker,
+                    argument: JSON.stringify(admission),
+                    input: opened.body,
+                    maxStdoutBytes: maxFactsBytes,
+                    parse: parseMandatoryInspection,
+                    onError: (cause) =>
+                      new SourceFailure({ operation: 'inspect-mandatory', cause }),
+                  });
+                })
+              )
             )
-          ),
+            .pipe(
+              Effect.catchTag('NativeCapacityExceeded', (cause) =>
+                Effect.fail(
+                  new SourceFailure({
+                    operation: 'inspect-mandatory',
+                    cause,
+                    bound: 'capacity',
+                  })
+                )
+              ),
+              Effect.timeoutOrElse({
+                duration: inspectionTimeoutMs,
+                orElse: () =>
+                  Effect.fail(
+                    new SourceFailure({
+                      operation: 'inspect-mandatory',
+                      cause: 'timeout',
+                      bound: 'deadline',
+                    })
+                  ),
+              })
+            ),
       };
       // Atomic replacement leaves no gap for a delayed conditional writer.
       // Empty fences survive metadata purge because identities are never reused.
@@ -391,9 +423,11 @@ export function sourceStorageLayer(options: Options) {
       ) => {
         const fenced = run(operation, async (signal) => {
           for (const key of keys)
-            await fence(
-              key,
-              AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
+            await withTransfer(() =>
+              fence(
+                key,
+                AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
+              )
             );
         }).pipe(
           Effect.mapError(

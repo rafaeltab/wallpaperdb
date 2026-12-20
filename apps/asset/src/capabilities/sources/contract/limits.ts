@@ -1,3 +1,10 @@
+export interface SourceOperations {
+  readonly readLifetimeMs: number;
+  readonly reclamationTimeoutMs: number;
+  readonly transferTimeoutMs: number;
+  readonly maxConcurrentTransfers: number;
+  readonly maxStagedBytes: number;
+}
 export interface RenditionLimits {
   readonly maxWidth: number;
   readonly maxHeight: number;

@@ -14,8 +14,11 @@ export const initialReuseQualityGate: ReuseQualityGate = {
 export function resolveReuseQualityGate(input: Partial<ReuseQualityGate> = {}): ReuseQualityGate {
   return { ...initialReuseQualityGate, ...input };
 }
-/** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize limits
- * (scripts/measure-renditions.ts: 100 MP inputs to 8K/33.18 MP stayed under 3.8 s and 450 MiB RSS).
+/** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize and
+ * materialization limits (scripts/measure-renditions.ts and scripts/measure-materialization.ts:
+ * 100 MP resizes stayed under 3.8 s and 450 MiB child RSS; the slowest accepted stored output,
+ * 8K AVIF at sdr-hq-2, peaked at 18.5 s and 1,373 MiB child RSS alone and grows ~10-16% beside
+ * foreground work, so the 60 s deadline keeps >2.5x headroom without lowering quality).
  * Animation limits keep the measured worst frame work, noisy GIF at 0.24 us per decoded pixel and
  * 0.65 ms per frame, near 12 s. */
 export const initialRenditionLimits: RenditionLimits = {
@@ -23,7 +26,7 @@ export const initialRenditionLimits: RenditionLimits = {
   maxHeight: 7680,
   maxPixels: 33177600,
   maxOutputBytes: 67108864,
-  timeoutMs: 30000,
+  timeoutMs: 60000,
   maxAnimationFrames: 10000,
   maxAnimationPixels: 50000000,
 };
@@ -38,12 +41,18 @@ export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): Re
     maxAnimationPixels: input.maxAnimationPixels ?? initialRenditionLimits.maxAnimationPixels,
   };
 }
-/** One owner for operational normalization, shared by trusted configuration and
- * direct capability/adapter consumers. These ceilings do not qualify capacity. */
+/** One owner for operational normalization, shared by trusted configuration and direct
+ * capability/adapter consumers. Defaults bound single transfers to 30 s, simultaneous storage
+ * transfers to 32 (covering 2 native reads, materialization put, inspection and concurrent
+ * exact-byte deliveries) and staged output files to 256 MiB (4x the 64 MiB output cap; measured
+ * worst output is 60.95 MiB). These ceilings do not qualify production capacity sizing. */
 export function resolveSourceOperations(input: Partial<SourceOperations> = {}): SourceOperations {
   return {
     readLifetimeMs: input.readLifetimeMs ?? 300000,
     reclamationTimeoutMs: input.reclamationTimeoutMs ?? 5000,
+    transferTimeoutMs: input.transferTimeoutMs ?? 30000,
+    maxConcurrentTransfers: input.maxConcurrentTransfers ?? 32,
+    maxStagedBytes: input.maxStagedBytes ?? 268435456,
   };
 }
 export const initialSourcePolicies = {

@@ -129,9 +129,14 @@ function authorityComposition(config: Config) {
     secretAccessKey: config.s3SecretAccessKey,
     bucket: config.s3Bucket,
     reclamationTimeoutMs: authority.sourceOperations.reclamationTimeoutMs,
+    transferTimeoutMs: authority.sourceOperations.transferTimeoutMs,
+    maxConcurrentTransfers: authority.sourceOperations.maxConcurrentTransfers,
+    maxStagedBytes: authority.sourceOperations.maxStagedBytes,
+    inspectionTimeoutMs: authority.inspection.timeoutMs,
   }).pipe(Layer.provide(native));
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
+    maxStagedBytes: authority.sourceOperations.maxStagedBytes,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
   const sources = sourcesLayer({
     revision: authority.identity,

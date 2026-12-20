@@ -21,10 +21,8 @@ class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterEr
   readonly cause?: unknown;
 }> {}
 
-/** Resizes and inspects legacy delivery images in killable child processes. Each child holds a
- * foreground slot of the shared native limiter from before it spawns until it has exited, so
- * these routes count against the same file budget as every other Asset-owned native path. One
- * deadline spans waiting for the slot and the native work. */
+/** Resizes and inspects legacy delivery images in killable child processes admitted through the
+ * shared foreground native lane. One deadline spans slot wait and native work. */
 export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutMs?: number }) =>
   Layer.effect(
     ImageTransformer,
@@ -46,13 +44,18 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
       ) => {
         const operation = options.inspect ? 'inspect_image' : 'resize';
         const metricPrefix = options.inspect ? 'asset.image_inspection' : 'asset.resize';
+        const capacityError = (cause: unknown) =>
+          new DeliveryUnavailable({ operation: `${operation}_capacity`, cause });
         return Effect.gen(function* () {
           const deadlineAt = Date.now() + timeoutMs;
-          const admitted = yield* Deferred.make<{
-            body: AssetBody;
-            closed: Promise<{ code: number | null; signal: string | null; reason: string }>;
-            stop: () => void;
-          }>();
+          const admitted = yield* Deferred.make<
+            {
+              body: AssetBody;
+              closed: Promise<{ code: number | null; signal: string | null; reason: string }>;
+              stop: () => void;
+            },
+            DeliveryUnavailable
+          >();
           const spawnWorker = Effect.sync(() => {
             const start = Date.now();
             const workerPath = new URL(
@@ -181,8 +184,7 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
                     })
               )
             );
-          // The slot is held by a fiber that outlives this call: the caller streams the output
-          // while the child still runs, and the slot returns only once the child has exited.
+          // Held by a scoped fiber until the child exits while the caller streams output.
           const worker = yield* native
             .run(
               'foreground',
@@ -191,20 +193,24 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
                 Effect.flatMap(awaitExit)
               )
             )
-            .pipe(Effect.forkIn(scope));
+            .pipe(
+              Effect.catchTag('NativeCapacityExceeded', (cause) =>
+                Deferred.fail(admitted, capacityError(cause))
+              ),
+              Effect.forkIn(scope)
+            );
           return yield* Deferred.await(admitted).pipe(
             Effect.timeoutOrElse({
               duration: Math.max(0, deadlineAt - Date.now()),
               orElse: () =>
                 Effect.fail(
-                  new DeliveryUnavailable({
-                    operation: `${operation}_capacity`,
-                    cause: new AssetDeliveryAdapterError({
+                  capacityError(
+                    new AssetDeliveryAdapterError({
                       message: options.inspect
                         ? 'Image inspection capacity exhausted'
                         : 'Resize capacity exhausted',
-                    }),
-                  })
+                    })
+                  )
                 ),
             }),
             Effect.onExit((exit) =>

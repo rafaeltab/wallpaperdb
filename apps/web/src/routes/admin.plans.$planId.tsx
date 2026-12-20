@@ -157,10 +157,9 @@ function StartRun({ plan }: { plan: PlanView }) {
   const [idempotencyKey] = useState(browserUuid);
   const start = useMutation({
     mutationFn: () => api.startPlan(plan.planId, idempotencyKey),
-    onSuccess: (run) => {
+    onSuccess: () => {
       // The plan now has its run; cached pages of it would still offer a start.
       void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'plan', plan.planId] });
-      void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } });
     },
   });
   return (
@@ -187,7 +186,11 @@ function StartRun({ plan }: { plan: PlanView }) {
             data-testid="plan-start"
             disabled={plan.readiness !== 'ready' || start.isPending}
             onClick={() => {
-              if (!start.isPending) start.mutate();
+              if (start.isPending) return;
+              start.mutate(undefined, {
+                onSuccess: (run) =>
+                  void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } }),
+              });
             }}
           >
             Start run

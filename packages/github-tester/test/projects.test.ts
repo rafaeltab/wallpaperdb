@@ -357,4 +357,31 @@ describe('projects', drivenAdapterIntegrationTests, () => {
       failure,
     ]);
   });
+
+  it('reads the Project when the only error GitHub was scripted to report calls it missing', async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      const missing = {
+        kind: 'graphql-errors' as const,
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            message: 'Could not resolve to a ProjectV2 with the number 1.',
+            path: ['repositoryOwner', 'projectV2'],
+          },
+        ],
+      };
+      const reads = [];
+      tester.failNextRequest(missing);
+      reads.push(await tester.github.readProject());
+      tester.failNextRequest(missing);
+      reads.push(await tester.github.listProjectItems());
+      tester.failNextRequest(missing);
+      reads.push(await tester.github.readProjectIndex());
+      tester.failNextRequest(missing);
+      reads.push(await tester.github.checkProjectAccess());
+      return reads.map((read) => read.ok);
+    });
+
+    expect(result).toEqual([true, true, true, true]);
+  });
 });

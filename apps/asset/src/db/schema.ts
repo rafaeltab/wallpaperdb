@@ -138,6 +138,10 @@ export const assetConfiguration = pgTable(
   {
     id: integer('id').primaryKey(),
     revision: text('revision').notNull(),
+    /** Activated materialization revision and normalized target identities per Asset type. */
+    materializationRevision: text('materialization_revision'),
+    materializationTargets:
+      jsonb('materialization_targets').$type<Readonly<Record<string, readonly string[]>>>(),
   },
   (table) => [check('asset_configuration_singleton', sql`${table.id} = 1`)]
 );

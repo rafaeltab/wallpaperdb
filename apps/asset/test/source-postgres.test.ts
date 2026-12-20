@@ -8,7 +8,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Cause, Effect, Exit, ManagedRuntime } from 'effect';
 import { Pool } from 'pg';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
-import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
+import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import {
@@ -18,13 +18,14 @@ import {
   type SourceConfirmation,
 } from '../src/capabilities/sources/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { activateAs } from './fixtures/authority.js';
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: container.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+  await activateAs(container, 'revision-1');
 });
 afterAll(async () => {
   await pool?.end();
@@ -248,7 +249,7 @@ it(
       const claimed = await sources.runPromise(SourceAcceptanceOutbox.use((o) => o.claim(10)));
       expect(claimed).toHaveLength(1);
       expect(claimed[0]?.confirmation).toEqual(confirmation);
-      await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-2'));
+      await activateAs(container, 'revision-2');
       expect(await sources.runPromise(Effect.exit(accept('revision-1')))).toMatchObject({
         _tag: 'Failure',
       });
@@ -274,7 +275,7 @@ it(
     const { join } = await import('node:path');
     const { runOperator } = await import('../scripts/operator.js');
     const { authorityFixture } = await import('./fixtures/authority.js');
-    await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-3'));
+    await activateAs(container, 'revision-3');
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
         databaseUrl: container.getConnectionUri(),
@@ -448,7 +449,7 @@ it(
   'rolls back immutable metadata and membership when acceptance confirmation cannot commit',
   drivenAdapterIntegrationTests,
   async () => {
-    await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-4'));
+    await activateAs(container, 'revision-4');
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
         databaseUrl: container.getConnectionUri(),
@@ -633,7 +634,7 @@ it(
   'serializes concurrent per-Asset preparation without dropping a candidate or exceeding its reserved count',
   drivenAdapterIntegrationTests,
   async () => {
-    await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-concurrent'));
+    await activateAs(container, 'revision-concurrent');
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
         databaseUrl: container.getConnectionUri(),
@@ -714,7 +715,7 @@ it(
   'cannot restore detached Source state or publish a late confirmation after terminal deletion',
   drivenAdapterIntegrationTests,
   async () => {
-    await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'terminal-revision'));
+    await activateAs(container, 'terminal-revision');
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
         databaseUrl: container.getConnectionUri(),
@@ -830,7 +831,7 @@ it(
   drivenAdapterIntegrationTests,
   async () => {
     const revision = 'picture-whole-set';
-    await Effect.runPromise(activateLifecycle(container.getConnectionUri(), revision));
+    await activateAs(container, revision);
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
         databaseUrl: container.getConnectionUri(),
@@ -1400,7 +1401,7 @@ it(
   }
 );
 sourceStoreContract(drivenAdapterIntegrationTests, async () => {
-  await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+  await activateAs(container, 'revision-1');
   await removeContractAsset();
   await pool.query(
     `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ('asset_contract', 'wallpaper', 'wallpaper', 'clerk', 'owner')`
@@ -1416,12 +1417,11 @@ sourceStoreContract(drivenAdapterIntegrationTests, async () => {
   return {
     port: await runtime.runPromise(SourceStore),
     records: await runtime.runPromise(MaterializedRecords),
-    activate: (revision) =>
-      Effect.runPromise(activateLifecycle(container.getConnectionUri(), revision)),
+    activate: (revision) => activateAs(container, revision),
     close: async () => {
       await runtime.dispose();
       await removeContractAsset();
-      await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+      await activateAs(container, 'revision-1');
     },
   };
 });

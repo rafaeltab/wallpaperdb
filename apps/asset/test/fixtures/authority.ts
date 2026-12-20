@@ -1,4 +1,7 @@
 import { initialSourcePolicies } from '../../src/capabilities/sources/index.js';
+import { Effect } from 'effect';
+import { activateLifecycle } from '../../src/adapters/lifecycle/index.js';
+import { parseAuthority } from '../../src/authority.js';
 export const authorityFixture = () => ({
   revision: 'test-1',
   operatorNotification: {
@@ -45,3 +48,11 @@ export const authorityFixture = () => ({
   assetTypes: structuredClone(initialSourcePolicies),
   delivery: { maxAttempts: 3, retryDelayMs: 100, pollMs: 20, shutdownTimeoutMs: 1000 },
 });
+/** An activation of the fixture's materialization under an arbitrary configuration identity. */
+export const activation = (identity: string) => ({
+  identity,
+  materialization: parseAuthority(authorityFixture()).materialization,
+});
+/** Activates the fixture's materialization under an arbitrary configuration identity. */
+export const activateAs = (database: { getConnectionUri(): string }, identity: string) =>
+  Effect.runPromise(activateLifecycle(database.getConnectionUri(), activation(identity)));

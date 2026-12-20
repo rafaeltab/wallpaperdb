@@ -15,6 +15,7 @@ import {
   type ResultOutboxPort,
   type ResultPublication,
 } from '../../capabilities/lifecycle/index.js';
+import type { ActiveMaterialization } from '../../capabilities/sources/index.js';
 import {
   assetCommands,
   assetConfiguration,
@@ -292,8 +293,25 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
     return outcome;
   });
 }
+/** The configuration an operator activates: its identity, which acceptance fences on, and the
+ * materialization revision and target identities that later plans and jobs record. */
+export interface ActivatedConfiguration {
+  readonly identity: string;
+  readonly materialization: ActiveMaterialization;
+}
+const configurationRow = ({ identity, materialization }: ActivatedConfiguration) => ({
+  revision: identity,
+  materializationRevision: materialization.revision,
+  materializationTargets: Object.fromEntries(
+    Object.entries(materialization.targets).map(([type, targets]) => [
+      type,
+      targets.map((target) => target.identity),
+    ])
+  ),
+});
 /** Explicit operator activation fences every prior revision under the same row lock used by acceptance. */
-export function activateLifecycle(databaseUrl: string, revision: string) {
+export function activateLifecycle(databaseUrl: string, configuration: ActivatedConfiguration) {
+  const row = configurationRow(configuration);
   return Effect.scoped(
     Effect.gen(function* () {
       const pool = yield* poolResource(databaseUrl);
@@ -303,8 +321,8 @@ export function activateLifecycle(databaseUrl: string, revision: string) {
             await tx.execute(sql`SELECT pg_advisory_xact_lock(466)`);
             await tx
               .insert(assetConfiguration)
-              .values({ id: 1, revision })
-              .onConflictDoUpdate({ target: assetConfiguration.id, set: { revision } });
+              .values({ id: 1, ...row })
+              .onConflictDoUpdate({ target: assetConfiguration.id, set: row });
           })
         )
       );
@@ -312,20 +330,24 @@ export function activateLifecycle(databaseUrl: string, revision: string) {
   );
 }
 /** Development bootstrap never replaces an already active configuration. */
-export function initializeLifecycle(databaseUrl: string, revision: string) {
+export function initializeLifecycle(databaseUrl: string, configuration: ActivatedConfiguration) {
+  const row = configurationRow(configuration);
   return Effect.scoped(
     Effect.gen(function* () {
       const pool = yield* poolResource(databaseUrl);
       yield* operation('initialize-configuration', (signal) =>
         connection(pool, signal, (db) =>
           db.transaction(async (tx) => {
-            await tx.insert(assetConfiguration).values({ id: 1, revision }).onConflictDoNothing();
+            await tx
+              .insert(assetConfiguration)
+              .values({ id: 1, ...row })
+              .onConflictDoNothing();
             const [active] = await tx
               .select()
               .from(assetConfiguration)
               .where(eq(assetConfiguration.id, 1))
               .for('share');
-            if (active?.revision !== revision)
+            if (active?.revision !== row.revision)
               throw new LifecyclePersistenceError({
                 message: 'Explicitly activate the new Asset configuration before startup',
               });

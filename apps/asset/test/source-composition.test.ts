@@ -52,7 +52,7 @@ beforeAll(async () => {
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   broker = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([
       { content: renderBrokerConfiguration(authority), target: '/etc/nats/asset.conf' },

@@ -126,9 +126,7 @@ it(
             const pool = new Pool({ connectionString: postgres.getConnectionUri() });
             owned.push(() => pool.end());
             await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-            await Effect.runPromise(
-              activateLifecycle(postgres.getConnectionUri(), authority.identity)
-            );
+            await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
             const persistence = lifecyclePostgresLayer({
               databaseUrl: postgres.getConnectionUri(),
               revision: authority.identity,

@@ -45,7 +45,12 @@ describe('materialization target activation', capabilityTests, () => {
   });
 
   it('rejects a duplicate equivalent entry with the positions it repeats', () => {
-    expect(resolve([{ w: 800, h: 600 }, { format: 'preserve', width: '800', height: 600 }])).toEqual({
+    expect(
+      resolve([
+        { w: 800, h: 600 },
+        { format: 'preserve', width: '800', height: 600 },
+      ])
+    ).toEqual({
       kind: 'invalid',
       reason: 'wallpaper materialization rendition 2 repeats rendition 1',
     });

@@ -11,12 +11,9 @@ import {
   ResultOutbox,
   type Acceptance,
 } from '../src/capabilities/lifecycle/index.js';
-import {
-  activateLifecycle,
-  initializeLifecycle,
-  lifecyclePostgresLayer,
-} from '../src/adapters/lifecycle/index.js';
+import { initializeLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { activateAs, activation } from './fixtures/authority.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
@@ -37,7 +34,7 @@ beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: container.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+  await activateAs(container, 'revision-1');
   runtime = ManagedRuntime.make(
     lifecyclePostgresLayer({
       databaseUrl: container.getConnectionUri(),
@@ -162,18 +159,22 @@ it(
   'initializes only once and fences stale acceptance after explicit configuration activation',
   drivenAdapterIntegrationTests,
   async () => {
-    await Effect.runPromise(initializeLifecycle(container.getConnectionUri(), 'revision-1'));
+    await Effect.runPromise(
+      initializeLifecycle(container.getConnectionUri(), activation('revision-1'))
+    );
     await expect(
-      Effect.runPromise(initializeLifecycle(container.getConnectionUri(), 'other-revision'))
+      Effect.runPromise(
+        initializeLifecycle(container.getConnectionUri(), activation('other-revision'))
+      )
     ).rejects.toThrow();
     try {
-      await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-2'));
+      await activateAs(container, 'revision-2');
       await expect(
         runtime.runPromise(LifecycleStore.use((store) => store.accept(input)))
       ).rejects.toThrow();
       expect(await runtime.runPromise(ResultOutbox.use((outbox) => outbox.claim(1)))).toEqual([]);
     } finally {
-      await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+      await activateAs(container, 'revision-1');
     }
   }
 );
@@ -583,7 +584,7 @@ it(
     ).rows;
     await pool.query('DELETE FROM asset_source_state WHERE asset_id=$1', [created.assetId]);
     await pool.query('DELETE FROM immutable_sources WHERE asset_id=$1', [created.assetId]);
-    await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-2'));
+    await activateAs(container, 'revision-2');
     const current = ManagedRuntime.make(
       lifecyclePostgresLayer({
         databaseUrl: container.getConnectionUri(),
@@ -622,14 +623,13 @@ it(
       ).toEqual(obligations);
     } finally {
       await current.dispose();
-      await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+      await activateAs(container, 'revision-1');
     }
   }
 );
 
 lifecycleStoreContract(drivenAdapterIntegrationTests, async () => ({
   port: await runtime.runPromise(LifecycleStore),
-  activate: (revision) =>
-    Effect.runPromise(activateLifecycle(container.getConnectionUri(), revision)),
-  close: () => Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1')),
+  activate: (revision) => activateAs(container, revision),
+  close: () => activateAs(container, 'revision-1'),
 }));

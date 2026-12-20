@@ -36,7 +36,7 @@ beforeAll(async () => {
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
 }, 60000);
 afterAll(async () => {
   await pool?.end();

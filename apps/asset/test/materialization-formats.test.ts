@@ -129,7 +129,10 @@ describe('materialization of AVIF and GIF targets', capabilityTests, () => {
     ]);
   });
 
-  it('plans a GIF of the 8-bit SDR base of a gain-map Source', () => {
+  it.each([
+    [8, 'generate'],
+    [10, 'inapplicable'],
+  ] as const)('plans a GIF of the %i-bit SDR base of a gain-map Source: %s', (baseBits, kind) => {
     // Qualifies only the embedded SDR base, which the default qualification does not offer.
     const embeddedBase: RenditionQualification = {
       qualify: ({ target }) =>
@@ -157,16 +160,20 @@ describe('materialization of AVIF and GIF targets', capabilityTests, () => {
       facts: {
         range: 'hdr',
         gamut: 'srgb',
-        depth: { kind: 'gain-map', baseBits: 8, mapBits: 8 },
+        depth: { kind: 'gain-map', baseBits, mapBits: 8 },
         alpha: 'opaque',
       },
     });
     expect(
       decideMaterialization(state, parsed.request, initialRenditionLimits, embeddedBase, 0)
-    ).toMatchObject({
-      kind: 'generate',
-      profile: 'sdr-hq-2',
-      provenance: { path: 'embedded-sdr-base', sdrPrecedence: 'embedded-sdr-base' },
-    });
+    ).toMatchObject(
+      kind === 'generate'
+        ? {
+            kind,
+            profile: 'sdr-hq-2',
+            provenance: { path: 'embedded-sdr-base', sdrPrecedence: 'embedded-sdr-base' },
+          }
+        : { kind, reason: 'gif-precision' }
+    );
   });
 });

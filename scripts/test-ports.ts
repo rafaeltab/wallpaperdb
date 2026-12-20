@@ -27,9 +27,8 @@ function isFree(port: number) {
 }
 
 /**
- * Picks distinct free ports below the kernel's ephemeral range. A port from
- * `listen(0)` is released before the code under test binds it, and in that
- * gap Docker or any outbound socket on the host can take it.
+ * A port from `listen(0)` is released before the code under test binds it,
+ * and in that gap Docker or any outbound socket on the host can take it.
  */
 export async function freePorts(count: number) {
 	const highest = Math.min(ephemeralFloor(), 65536);

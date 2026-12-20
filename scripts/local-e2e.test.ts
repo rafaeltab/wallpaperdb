@@ -446,7 +446,6 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		server.closeAllConnections();
 		server.close();
 	});
-	// Startup itself is controlled by the Docker adapter.
 	const ports = await freePorts(8);
 	const keys = [
 		"INGRESS_PORT",

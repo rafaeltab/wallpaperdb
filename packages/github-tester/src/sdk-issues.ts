@@ -28,7 +28,6 @@ function missingIssue(number: number): GraphqlErrorDetail {
   };
 }
 
-/** The SDK's issue operations, answered from the model as the SDK reports GitHub's answers. */
 export function issueOperations(simulation: GitHubSimulation, answer: Answer): IssueOperations {
   return {
     async readIssue(number, { projectFields, ...options } = {}) {

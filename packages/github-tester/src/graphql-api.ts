@@ -37,7 +37,6 @@ export interface SupportedQuery {
   readonly document: DocumentNode;
   readonly operation: OperationName;
   readonly variables: Record<string, unknown> | undefined;
-  /** What GitHub charges for the query. */
   readonly cost: number;
 }
 
@@ -55,7 +54,6 @@ interface GraphqlRequest {
   readonly variables?: Record<string, unknown>;
 }
 
-/** Query names the SDK sends, mapped to the SDK operation they serve. */
 const supportedQueries: ReadonlyMap<string, OperationName> = new Map([
   ['ReadRepository', 'readRepository'],
   ['CheckIssueAccess', 'checkIssueAccess'],
@@ -219,7 +217,6 @@ function issueProjectItemNode(item: IssueProjectItem) {
   };
 }
 
-/** An issue with each of its lists served as a connection. */
 function issueNode(issue: Issue) {
   return {
     ...issue,
@@ -268,7 +265,6 @@ function projectItemNode(item: ListedProjectItem) {
   return { ...item, fieldValues: ({ first }: Page) => connection(item.fieldValues, first) };
 }
 
-/** A branch ref with the parents of its commit served as a connection. */
 function refNode(ref: BranchRef) {
   const { target } = ref;
   return {

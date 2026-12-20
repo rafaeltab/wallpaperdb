@@ -1,7 +1,6 @@
 import type { GitHubTester, GitHubTesterOptions } from './contract.js';
 import { createSimulation } from './simulation.js';
 
-/** Starts a simulated GitHub and connects the selected driver to it. */
 export async function startGitHubTester(options: GitHubTesterOptions): Promise<GitHubTester> {
   const owner = options.owner ?? 'octocat';
   const simulation = createSimulation(

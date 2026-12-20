@@ -11,7 +11,6 @@ import type { Answer, Reading } from './sdk-answers.js';
 
 type CommitOperations = Pick<GitHub, 'compareCommits' | 'readCommitRelation' | 'readBranchRef'>;
 
-/** The SDK's commit and ref operations, answered from the model as the SDK reports GitHub's answers. */
 export function commitOperations(simulation: GitHubSimulation, answer: Answer): CommitOperations {
   return {
     async compareCommits(base, head, options = {}) {

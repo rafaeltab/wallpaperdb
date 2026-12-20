@@ -35,7 +35,6 @@ export interface ProjectSurroundings {
   pullRequest(number: number): PullRequest | null;
 }
 
-/** A value as the Project holds it, which is always of a field the Project has. */
 type HeldValue = ProjectFieldValue & { readonly field: NonNullable<ProjectFieldValue['field']> };
 type Option = Extract<
   ProjectField,

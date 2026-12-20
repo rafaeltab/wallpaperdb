@@ -98,16 +98,12 @@ export const selectedPullRequests = [
   capturedPullRequests.checked,
 ] as const;
 
-/** A branch the capture repository does not have. */
 export const missingBranch = 'capture/absent';
 
-/** A number no issue or pull request of the capture repository will reach. */
 export const missingIssue = 999_999;
 
-/** An id no check run or status context has. */
 export const missingCheck = 'SC_missing';
 
-/** An id no workflow run of the capture repository has. */
 const missingWorkflowRun = 999_999;
 
 /**

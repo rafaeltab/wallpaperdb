@@ -203,7 +203,9 @@ it(
       // Nothing derived from the retired Source can be committed after cleanup is scheduled.
       const late = rendition(retired, digestOf(retired), `${retired}:late`);
       expect(
-        await runtime.runPromise(MaterializedRecords.use((records) => records.record(assetId, late)))
+        await runtime.runPromise(
+          MaterializedRecords.use((records) => records.record(assetId, late))
+        )
       ).toBe('unavailable');
 
       // The database records availability at its own commit time.
@@ -238,9 +240,7 @@ it(
       }
       await at(CleanupStore.use((store) => store.completed(second)));
 
-      expect(await rows(assetId)).toEqual([
-        { id: kept[0]?.materializedId, source_id: active },
-      ]);
+      expect(await rows(assetId)).toEqual([{ id: kept[0]?.materializedId, source_id: active }]);
       for (const item of derived) {
         const fenced = await head(assetId, item.materializedId);
         expect(fenced.ContentLength).toBe(0);
@@ -308,7 +308,9 @@ it(
         [work.id, assetId, JSON.stringify(work.target), work.leaseId]
       );
       const ids = kept.map((item) => item.materializedId);
-      expect(await cleanup.runPromise(CleanupStore.use((store) => store.materialized(work, 10)))).toEqual(ids);
+      expect(
+        await cleanup.runPromise(CleanupStore.use((store) => store.materialized(work, 10)))
+      ).toEqual(ids);
       await expect(
         cleanup.runPromise(CleanupStore.use((store) => store.forgetMaterialized(work, ids)))
       ).rejects.toBeDefined();
@@ -332,7 +334,10 @@ it(
     );
     const persistence = cleanupPostgresLayer(databaseOptions());
     const cleanup = ManagedRuntime.make(
-      Layer.merge(cleanupLayer.pipe(Layer.provide(Layer.merge(persistence, storage()))), persistence)
+      Layer.merge(
+        cleanupLayer.pipe(Layer.provide(Layer.merge(persistence, storage()))),
+        persistence
+      )
     );
     try {
       const command = {
@@ -382,9 +387,7 @@ it(
             assetId,
           ])
         ).rows
-      ).toEqual(
-        [first, second].sort().map((id) => ({ id: `source:${id}`, status: 'completed' }))
-      );
+      ).toEqual([first, second].sort().map((id) => ({ id: `source:${id}`, status: 'completed' })));
       await cleanup.runPromise(CleanupStore.use((store) => store.claim(100)));
 
       expect(await rows(assetId)).toEqual([]);

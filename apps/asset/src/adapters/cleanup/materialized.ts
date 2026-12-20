@@ -32,7 +32,10 @@ const derivedFrom = (work: CleanupWork) =>
     : sql`false`;
 
 export async function listMaterialized(db: Database, work: CleanupWork, limit: number) {
-  const [held] = await db.select({ id: sourceCleanup.id }).from(sourceCleanup).where(claimedBy(work));
+  const [held] = await db
+    .select({ id: sourceCleanup.id })
+    .from(sourceCleanup)
+    .where(claimedBy(work));
   if (!held) throw new CleanupClaimLostError({ message: 'Cleanup claim lost' });
   const rows = await db
     .select({ id: materializedRenditions.id })

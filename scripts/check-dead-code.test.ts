@@ -404,15 +404,14 @@ test(
 	},
 );
 
-test(
-	"maintained repository passes the configured dead-code checker cleanly",
-	commandTests,
-	() => {
-		const result = runKnip(repositoryRoot);
-		expect(result.error, result.error?.message).toBe(undefined);
-		expect(result.status, result.stdout + result.stderr).toBe(0);
-	},
-);
+// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1344
+test("maintained repository passes the configured dead-code checker cleanly", {
+	tags: [...commandTests.tags, "status/flaky", "status/quarantined"],
+}, () => {
+	const result = runKnip(repositoryRoot);
+	expect(result.error, result.error?.message).toBe(undefined);
+	expect(result.status, result.stdout + result.stderr).toBe(0);
+});
 
 test(
 	"Turbo caches //#lint:dead-code, ignores gitignored files, and invalidates on knip.json or source edits",

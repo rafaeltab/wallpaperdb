@@ -48,13 +48,7 @@ export {
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
-export {
-  canonicalJson,
-  resolveMaterialization,
-  type ActiveMaterialization,
-  type MaterializationResolution,
-  type MaterializationTarget,
-} from './materialization.js';
+export { canonicalJson, resolveMaterialization } from './materialization.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
   defaultRenditionQualification,

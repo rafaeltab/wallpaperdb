@@ -261,7 +261,10 @@ export function parseAuthority(input: unknown) {
       ])
     ),
   };
-  const { kind: _kind, ...active } = materialization;
+  const active = {
+    revision: createHash('sha256').update(materialization.fingerprint).digest('hex'),
+    targets: materialization.targets,
+  };
   return {
     ...parsed,
     applications,

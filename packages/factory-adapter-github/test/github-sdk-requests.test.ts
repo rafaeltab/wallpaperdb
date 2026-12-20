@@ -286,3 +286,24 @@ it('rejects a request the SDK cannot build and keeps serving', drivenAdapterInte
     expect((await requests.send('readRepository', (read, options) => read(options))).ok).toBe(true);
   })
 );
+
+it(
+  'gives a call that reads every page of a list longer to answer than a single request',
+  drivenAdapterIntegrationTests,
+  () =>
+    withRequestOwner(async ({ open }) => {
+      const requests = open();
+      const timeouts: Record<string, number | undefined> = {};
+
+      await requests.send('readRepository', (read, options) => {
+        timeouts.single = options.timeoutMs;
+        return read(options);
+      });
+      await requests.send('listIssues', (list, options) => {
+        timeouts.paged = options.timeoutMs;
+        return list(options);
+      });
+
+      expect(timeouts).toEqual({ single: 30_000, paged: 300_000 });
+    })
+);

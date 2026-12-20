@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join, matchesGlob, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { serviceCompositionTests } from "../helpers/tags.ts";
+import { commandTests } from "../helpers/tags.ts";
 
 async function coverageWorkspaceNames(root: string): Promise<string[]> {
 	const entries: { name?: string; path: string }[] = JSON.parse(
@@ -29,7 +29,7 @@ async function coverageWorkspaceNames(root: string): Promise<string[]> {
 
 test(
 	"the root coverage graph runs every declared producer and caches each report at its owning task",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const root = fileURLToPath(new URL("../../", import.meta.url));
 		const plan: {

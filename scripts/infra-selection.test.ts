@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, test, type TestContext } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 function services(
 	t: TestContext & object,
@@ -72,7 +72,7 @@ const required = [
 for (const ambientProfiles of ["", "admin", "*"]) {
 	test(
 		`make infra-start retains dependencies and telemetry without admins under COMPOSE_PROFILES=${ambientProfiles}`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			expect(services(t, "infra-start", ambientProfiles)).toStrictEqual(
 				required,
@@ -82,7 +82,7 @@ for (const ambientProfiles of ["", "admin", "*"]) {
 
 	test(
 		`make infra-start-admin enables both admin services under COMPOSE_PROFILES=${ambientProfiles}`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			expect(services(t, "infra-start-admin", ambientProfiles)).toStrictEqual(
 				[...required, "opensearch-dashboards", "pgadmin"].sort(),
@@ -93,7 +93,7 @@ for (const ambientProfiles of ["", "admin", "*"]) {
 
 test(
 	"default application selection omits unused Tags without blocking ingress",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = spawnSync(
 			"docker",
@@ -126,7 +126,7 @@ test(
 
 test(
 	"opting into Tags retains the service without making ingress wait for it",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = spawnSync(
 			"docker",

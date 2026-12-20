@@ -26,7 +26,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { expect, test, type TestContext } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 function diagnosticsDirectory(output: string) {
 	const match = output.match(/E2E diagnostics retained at (\S+)\./);
@@ -43,7 +43,7 @@ const repository = new URL("../", import.meta.url).pathname;
 
 test(
 	"Make passes browser credentials only to the browser E2E package",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const f = fixture(t);
 		const manifest = JSON.parse(
@@ -352,7 +352,7 @@ if (args.includes('down') && args.includes('infra/docker-compose.apps.yml') && p
 for (const packageName of ["test-utils", "testcontainers"] as const) {
 	test(
 		`Docker preflight failure preserves the ${packageName} focused rerun`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const f = fixture(t);
 			f.env.TEST_INFO_EXIT = "39";
@@ -384,7 +384,7 @@ for (const [signal, status] of [
 ] as const) {
 	test(
 		`${signal} during final diagnostics deletion reports status ${status} without success`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const f = fixture(t);
 			const hook = join(f.root, "removal-signal.mjs");
@@ -559,7 +559,7 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 
 test(
 	"owned browser Compose ignores developer profiles throughout startup and cleanup",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.COMPOSE_PROFILES = "admin,*";
@@ -578,7 +578,7 @@ test(
 
 test(
 	"complete explicit E2E builds current images and releases its owned browser stack before container suites",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		const result = await f.runAsync();
@@ -635,7 +635,7 @@ test(
 
 test(
 	"browser command fixtures await observable startup even when startup takes over one second",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_UP_DELAY = "1100";
@@ -651,7 +651,7 @@ test(
 
 test(
 	"cold infrastructure becomes healthy within the startup budget before dependent browser apps start",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_COLD_INFRA = "1";
@@ -680,7 +680,7 @@ test(
 
 test(
 	"unhealthy required infrastructure prevents app and browser execution and releases the owned stack",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_COLD_INFRA = "1";
@@ -717,7 +717,7 @@ test(
 
 test(
 	"a successfully completed one-shot does not fail long-running infrastructure readiness",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_FAST_ONE_SHOT = "1";
@@ -740,7 +740,7 @@ test(
 
 test(
 	"failed one-shot setup preserves its failure and cleans up without starting browser apps",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_FAST_ONE_SHOT = "1";
@@ -794,7 +794,7 @@ syncBuiltinESMExports();`,
 
 test(
 	"run-log write failure stops the detached child, tears down the owned stack, and releases the lock",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		failRunLog(f, "Browser fixture running");
@@ -832,7 +832,7 @@ test(
 for (const browserStatus of [0, 23] as const) {
 	test(
 		`run-log failure during teardown preserves ${browserStatus ? "the original browser failure" : "the cleanup failure"}`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			failRunLog(f, "Cleanup fixture running");
@@ -859,7 +859,7 @@ for (const browserStatus of [0, 23] as const) {
 for (const value of ["invalid", "0", "-1"] as const) {
 	test(
 		`invalid readiness timeout ${value} fails before building application images`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			f.env.E2E_READY_TIMEOUT = value;
@@ -880,7 +880,7 @@ for (const value of ["invalid", "0", "-1"] as const) {
 for (const browser of [false, true] as const) {
 	test(
 		`successful ${browser ? "browser" : "container-only"} runs remove their temporary diagnostics`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = browser
 				? await browserFixture(t)
@@ -901,7 +901,7 @@ for (const browser of [false, true] as const) {
 for (const buildFailure of [false, true] as const) {
 	test(
 		`owned application images are removed after ${buildFailure ? "a failed build" : "successful browser tests"} while pulled images are preserved`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			if (buildFailure) f.env.TEST_BUILD_EXIT = "37";
@@ -925,7 +925,7 @@ for (const buildFailure of [false, true] as const) {
 
 test(
 	"readiness failure identifies affected services and endpoints, retains diagnostics, and cleans up without running tests",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t, false);
 		const result = await f.runAsync("PACKAGE=web-e2e");
@@ -954,7 +954,7 @@ test(
 
 test(
 	"readiness deadline cancels hanging HTTP probes and still cleans up",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t, "hang");
 		const start = Date.now();
@@ -968,7 +968,7 @@ test(
 
 test(
 	"browser task failure before Playwright starts preserves old reports without retaining them as current evidence",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_BEFORE_PLAYWRIGHT_EXIT = "41";
@@ -993,7 +993,7 @@ test(
 
 test(
 	"failures before browser tests preserve old reports without copying them into new diagnostics",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_BUILD_EXIT = "23";
@@ -1034,7 +1034,7 @@ for (const [name, settings, expectedPhase, status] of [
 ] as const) {
 	test(
 		`${name} preserves phase and status and attempts both cleanup steps`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			Object.assign(f.env, settings);
@@ -1084,7 +1084,7 @@ for (const kind of [
 ] as const) {
 	test(
 		`preflight rejects ${kind} before any image build or stack startup`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			if (kind === "credentials")
@@ -1125,7 +1125,7 @@ for (const [service, key, value] of [
 ] as const) {
 	test(
 		`Clerk preflight rejects incompatible ${service} ${key} before building`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			const path = join(f.root, "compose.json");
@@ -1158,7 +1158,7 @@ for (const [service, key, value] of [
 
 test(
 	"terminal hangup cleans its owned stack, stops its detached child, and releases the lock",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_HOLD = "1";
@@ -1196,7 +1196,7 @@ test(
 
 test(
 	"interruption cleans its owned stack and releases the lock",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_HOLD = "1";
@@ -1219,7 +1219,7 @@ test(
 
 test(
 	"interruption kills an E2E descendant retaining the lease after its parent exits",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_STUBBORN_DESCENDANT = "1";
@@ -1259,7 +1259,7 @@ test(
 
 test(
 	"interruption during successful browser cleanup finishes teardown and reports the cleanup phase",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_HOLD_CLEANUP = "1";
@@ -1284,7 +1284,7 @@ test(
 
 test(
 	"concurrent worktrees wait visibly within a deadline and cannot overlap owned Docker work",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const owner = await browserFixture(t);
 		const contender = fixture(t);
@@ -1312,7 +1312,7 @@ test(
 
 test(
 	"test-runner dry flags cannot bypass a lock held by another worktree",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const owner = await browserFixture(t);
 		const contender = fixture(t);
@@ -1344,7 +1344,7 @@ test(
 
 test(
 	"occupied worktree ingress fails early without altering the existing listener or any stack",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const listener = createServer();
 		await new Promise<void>((resolve) =>
@@ -1384,7 +1384,7 @@ test(
 
 test(
 	"hosted browser and container selections enforce failures using their externally managed dependencies",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const f = fixture(t);
 		f.env.GITHUB_ACTIONS = "true";
@@ -1429,7 +1429,7 @@ test(
 
 test(
 	"explicit container-only selection preserves test arguments and FORCE without starting Compose",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const f = fixture(t);
 		const result = f.run(
@@ -1461,7 +1461,7 @@ for (const [signal, status] of [
 ] as const) {
 	test(
 		`a child terminated by ${signal} retains exit status ${status}`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const f = fixture(t);
 			f.env.TEST_CHILD_SIGNAL = signal;
@@ -1480,7 +1480,7 @@ for (const [signal, status] of [
 for (const mode of ["lines", "unterminated", "progress"] as const) {
 	test(
 		`verbose ${mode} stdout and stderr remain streamed under a bounded runner heap`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const f = fixture(t);
 			f.env.TEST_VERBOSE_OUTPUT = mode;
@@ -1539,7 +1539,7 @@ for (const mode of ["lines", "unterminated", "progress"] as const) {
 
 test(
 	"a complete run suggests the container suite that actually failed",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_FAILED_PACKAGE = "@wallpaperdb/testcontainers";
@@ -1566,7 +1566,7 @@ test(
 
 test(
 	"overlapping credentials are fully redacted in console and retained diagnostics",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		mkdirSync(join(f.root, "apps/ingestor"), { recursive: true });
@@ -1593,7 +1593,7 @@ test(
 for (const failed of [false, true] as const) {
 	test(
 		`relative TMPDIR keeps browser artifacts owned on ${failed ? "failure" : "success"}`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			f.env.TMPDIR = ".";
@@ -1626,7 +1626,7 @@ for (const [signal, status, browserStatus] of [
 ] as const) {
 	test(
 		`${signal} during failed cleanup preserves ${browserStatus ? "the prior browser failure" : "the interruption"}`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			f.env.TEST_HOLD_CLEANUP = "1";
@@ -1664,7 +1664,7 @@ for (const [stream, keepOpen] of [
 	["stderr", true],
 ] as const) {
 	test(`a closed ${stream} consumer ${keepOpen ? "stops active browser work" : "handles a finite producer"} and completes owned teardown`, {
-		...serviceCompositionTests,
+		...commandTests,
 		timeout: 10_000,
 	}, async (t) => {
 		const f = await browserFixture(t);
@@ -1724,7 +1724,7 @@ for (const [capture, stream, browserStatus] of [
 	["config", "stdout", 0],
 ] as const) {
 	test(`oversized ${capture} ${stream} capture fails safely${browserStatus ? " without replacing the browser failure" : ""}`, {
-		...serviceCompositionTests,
+		...commandTests,
 		timeout: 15_000,
 	}, async (t) => {
 		const f = await browserFixture(t);
@@ -1783,7 +1783,7 @@ for (const [capture, stream, browserStatus] of [
 for (const kind of ["existing data", "symbolic link", "hard link"] as const) {
 	test(
 		`unsafe lock target ${kind} is rejected without modifying existing data`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const f = fixture(t);
 			const target = join(f.root, ".env");
@@ -1811,7 +1811,7 @@ for (const kind of ["existing data", "symbolic link", "hard link"] as const) {
 
 test(
 	"a FIFO lock target is rejected without blocking or starting Docker",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const f = fixture(t);
 		const selected = join(f.root, "unsafe.fifo");
@@ -1829,7 +1829,7 @@ test(
 for (const failure of ["none", "build", "browser"] as const) {
 	test(
 		`browser credentials reach only its suite child during ${failure === "none" ? "a complete run" : `${failure} failure`}`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
 			f.env.TEST_OBSERVE_CHILD_ENV = "1";
@@ -1883,7 +1883,7 @@ for (const failure of ["none", "build", "browser"] as const) {
 
 test(
 	"browser setup provisions its exact HTTP origin before building the stack",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		const result = await f.runAsync("PACKAGE=web-e2e");
@@ -1910,7 +1910,7 @@ test(
 
 test(
 	"failed origin provisioning stops before building or starting the stack",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
 		f.env.TEST_AUTHORITY_EXIT = "42";

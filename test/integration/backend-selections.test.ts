@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { createVitest, parseCLI } from "vitest/node";
-import { serviceCompositionTests } from "../helpers/tags.ts";
+import { packageInterfaceTests } from "../helpers/tags.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -49,7 +49,7 @@ async function testFiles(root: string) {
 		.sort();
 }
 
-describe("backend test selections", serviceCompositionTests, () => {
+describe("backend test selections", packageInterfaceTests, () => {
 	test.each(services)(
 		"%s scripts select every test file and filter unit and integration tests by glossary boundary tag",
 		async (service) => {

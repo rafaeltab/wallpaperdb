@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 import { createOperatorInbox } from "./operator-inbox.ts";
 import type { PathLike } from "node:fs";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { packageInterfaceTests } from "./test-tags.ts";
 
 const notice: Record<string, unknown> = {
 	id: "a".repeat(64),
@@ -41,7 +41,7 @@ for (const kind of [
 ])
 	test(
 		`${kind} receipts require credentials, survive restart and deduplicate delivery`,
-		serviceCompositionTests,
+		packageInterfaceTests,
 		async () => {
 			const receipt = {
 				...notice,
@@ -146,7 +146,7 @@ for (const kind of [
 
 test(
 	"optional recovery targets are validated without rejecting legacy notices",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	async (t) => {
 		const releases: { (): Promise<void>; (): Promise<void> }[] = [];
 		t.onTestFinished(async () => {
@@ -269,7 +269,7 @@ test(
 
 describe(
 	"operator HTTP errors disclose only safe Problem Details",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	() => {
 		let directory: PathLike;
 		let url: string;

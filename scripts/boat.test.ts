@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, type TestContext, test } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 const script = new URL("./boat.ts", import.meta.url).pathname;
 
@@ -110,7 +110,7 @@ function fixture(t: TestContext) {
 	};
 }
 
-describe("boat sandbox", serviceCompositionTests, () => {
+describe("boat sandbox", commandTests, () => {
 	test("start records a new sandbox and mirrors the checkout with its uncommitted changes", (t) => {
 		const f = fixture(t);
 		writeFileSync(join(f.checkout, "tracked.txt"), "edited\n");

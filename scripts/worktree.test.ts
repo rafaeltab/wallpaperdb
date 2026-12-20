@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { expect, test, type TestContext } from "vitest";
 import { fileURLToPath } from "node:url";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const portKeys = [
@@ -144,7 +144,7 @@ function assertGenerated(cwd: string, projectName: string, slot: number) {
 
 test(
 	"setup keeps the administrative worktree identity and ports across HEAD changes",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { main, addWorktree, git, prepare, run } = fixture(t);
 		const worktree = addWorktree("t3-3e761aad", "feature/original");
@@ -172,7 +172,7 @@ test(
 
 test(
 	"setup allocates distinct projects and slots to detached worktrees at the same commit",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { main, addWorktree, git, prepare, run } = fixture(t);
 		const first = addWorktree("first/shared", "first-branch");
@@ -196,7 +196,7 @@ test(
 
 test(
 	"setup preserves the main checkout project, slot zero, and ports across branch changes",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { main, git, prepare, run } = fixture(t);
 		prepare(main);
@@ -210,7 +210,7 @@ test(
 
 test(
 	"setup gives a checkout the slot it is told to mirror",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { main, env, prepare, run } = fixture(t);
 		prepare(main);
@@ -222,7 +222,7 @@ test(
 
 test(
 	"setup preserves Docker-safe normalization, fallback, and the 63-character limit",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { addWorktree, prepare, run } = fixture(t);
 		const cases = [
@@ -243,7 +243,7 @@ test(
 
 test(
 	"collision diagnostics use administrative identities even when HEAD is missing",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { addWorktree, git, prepare, run } = fixture(t);
 		const first = addWorktree("Feature_ID", "unrelated-first-branch");
@@ -288,7 +288,7 @@ function assertComposeDown(
 
 test(
 	"normal teardown uses the saved project name and releases the linked-worktree slot",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { addWorktree, git, prepare, run, dockerLog } = fixture(t);
 		const cwd = addWorktree("normal-worktree", "original-branch");
@@ -312,18 +312,14 @@ test(
 	},
 );
 
-test(
-	"normal teardown preserves main-checkout volumes",
-	serviceCompositionTests,
-	(t) => {
-		const { main, prepare, run, dockerLog } = fixture(t);
-		prepare(main);
-		run("setup-worktree.ts", main);
-		assertGenerated(main, "wallpaperdb", 0);
-		run("teardown-worktree.ts", main);
-		assertComposeDown(dockerLog, "wallpaperdb", false);
-	},
-);
+test("normal teardown preserves main-checkout volumes", commandTests, (t) => {
+	const { main, prepare, run, dockerLog } = fixture(t);
+	prepare(main);
+	run("setup-worktree.ts", main);
+	assertGenerated(main, "wallpaperdb", 0);
+	run("teardown-worktree.ts", main);
+	assertComposeDown(dockerLog, "wallpaperdb", false);
+});
 
 for (const [headState, name] of [
 	["branch", "--MiXeD__Worktree!!--"],
@@ -332,7 +328,7 @@ for (const [headState, name] of [
 ]) {
 	test(
 		`stale teardown selects setup's project with ${headState} HEAD`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const { main, addWorktree, git, prepare, run, dockerLog } = fixture(t);
 			const cwd = addWorktree(name, "original-branch");
@@ -359,7 +355,7 @@ for (const [headState, name] of [
 
 test(
 	"setup generates Wallpaper connection addresses and the Bruno ingress URL",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const f = fixture(t);
 		f.prepare(f.main);

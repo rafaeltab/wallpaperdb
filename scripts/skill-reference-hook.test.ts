@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type TestContext } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 const hookScript = resolve(import.meta.dirname, "skill-reference-hook.ts");
 
@@ -63,7 +63,7 @@ const messageTools: [string, (text: string) => Record<string, unknown>][] = [
 
 test.for(messageTools)(
 	"blocks %s when its text references a skill with a slash",
-	serviceCompositionTests,
+	commandTests,
 	([toolName, input], t) => {
 		const project = projectWithSkills(t, ["boat", "do-work"]);
 
@@ -91,7 +91,7 @@ test.for([
 	"Run /unknown-skill.",
 ])(
 	"allows a message without a slash skill reference: %s",
-	serviceCompositionTests,
+	commandTests,
 	(message, t) => {
 		const project = projectWithSkills(t, ["boat", "do-work"]);
 
@@ -103,7 +103,7 @@ test.for([
 
 test.for(["/boat", "(/boat)", "`/boat`", "Finish with /boat.", "a\n/boat\nb"])(
 	"blocks a slash skill reference wherever it stands as a word: %j",
-	serviceCompositionTests,
+	commandTests,
 	(message, t) => {
 		const project = projectWithSkills(t, ["boat"]);
 
@@ -119,7 +119,7 @@ test.for(["/boat", "(/boat)", "`/boat`", "Finish with /boat.", "a\n/boat\nb"])(
 
 test(
 	"covers each skill folder without listing skills in the hook",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = projectWithSkills(t, ["brand-new-skill"]);
 
@@ -133,7 +133,7 @@ test(
 	},
 );
 
-test("leaves calls to other tools alone", serviceCompositionTests, (t) => {
+test("leaves calls to other tools alone", commandTests, (t) => {
 	const project = projectWithSkills(t, ["boat"]);
 
 	expect(runHook(project, "Bash", { command: "echo /boat" })).toBeUndefined();

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { resolve } from "node:path";
-import { serviceCompositionTests, functionalDetailTests } from "./test-tags.ts";
+import { commandTests, functionalDetailTests } from "./test-tags.ts";
 
 test.each([
 	["an early return", "return", false],
@@ -21,7 +21,7 @@ test.each([
 	["a later environment override", "unset WALLPAPERDB_TEST_MISE", false],
 ] as const)(
 	"shell startup loads mise with %s",
-	serviceCompositionTests,
+	commandTests,
 	(_scenario, existingCommand, hasLegacyBlock) => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-zsh-"));
 		try {
@@ -90,7 +90,7 @@ test.each([
 for (const target of ["build", "install"]) {
 	test(
 		`Make ${target} explains how to install a missing tool manager`,
-		serviceCompositionTests,
+		commandTests,
 		() => {
 			const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));
 			try {
@@ -131,7 +131,7 @@ for (const target of ["build", "install"]) {
 
 test(
 	"setup rejects a package-manager pin that disagrees with mise",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));
 		try {
@@ -186,7 +186,7 @@ for (const [version, diagnostic] of [
 ]) {
 	test(
 		`tool verification rejects an unowned gh executable reporting ${version}`,
-		serviceCompositionTests,
+		commandTests,
 		() => {
 			const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));
 			try {
@@ -222,7 +222,7 @@ for (const [version, diagnostic] of [
 
 test(
 	"setup rejects a container Node version that disagrees with mise",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));
 		try {
@@ -252,7 +252,7 @@ test(
 
 test(
 	"Make rejects a local override instead of silently changing project tools",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));
 		try {
@@ -292,7 +292,7 @@ test(
 
 test(
 	"Docker builds discover the managed plugin with an explicit host configuration",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-docker-config-"));
 		try {
@@ -331,7 +331,7 @@ test(
 
 test(
 	"Asset integration retains invocation tool trust through Make and strict Turbo",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(
 			join(tmpdir(), "wallpaperdb-turbo-toolchain-"),

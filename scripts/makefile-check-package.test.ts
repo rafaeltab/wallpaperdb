@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { make, output, plannedTasks } from "./lib/make-dry-run.ts";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
-test("check-package requires a workspace", serviceCompositionTests, () => {
+test("check-package requires a workspace", commandTests, () => {
 	const result = make("check-package");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(
@@ -15,7 +15,7 @@ test.each([
 	["auth", ["test:unit"], "openapi"],
 ])(
 	"check-package checks only the %s workspace and builds what it needs",
-	serviceCompositionTests,
+	commandTests,
 	(workspace, workspaceTasks, dependency) => {
 		const taskIds = plannedTasks("check-package", workspace).map(
 			(task: { taskId: string }) => task.taskId,
@@ -46,7 +46,7 @@ test.each([
 
 test(
 	"check-package validates the CRAP limit first and queues Docker only for integration suites",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const commands = (workspace: string) =>
 			output("check-package", `PACKAGE=${workspace}`)

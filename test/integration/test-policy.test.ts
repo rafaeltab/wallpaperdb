@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { serviceCompositionTests } from "../helpers/tags.ts";
+import { commandTests } from "../helpers/tags.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -26,7 +26,7 @@ test.each([
 	],
 ])(
 	"infra runner policy handles %s",
-	serviceCompositionTests,
+	commandTests,
 	async (_name, source, status) => {
 		const workspace = path.join(repository, "infra");
 		const directory = await mkdtemp(
@@ -90,7 +90,7 @@ test.each([
 	],
 ])(
 	"shared runner policy handles %s",
-	serviceCompositionTests,
+	commandTests,
 	async (_name, source, status, diagnostic) => {
 		const root = await mkdtemp(
 			path.join(repository, "node_modules/.test-policy-"),

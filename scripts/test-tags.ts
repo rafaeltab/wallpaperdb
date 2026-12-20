@@ -5,11 +5,16 @@ export const functionalDetailTests = {
 	tags: ["scope/detail", "boundary/unit", "type/functional", examples],
 };
 
-// Repository tools run as real processes, such as Make, Git, Node or shell
-// scripts, or serve real sockets; their external commands may be controlled.
-export const serviceCompositionTests = {
+// Repository tools run as real processes, such as Make, Node or shell scripts;
+// their external commands may be controlled.
+export const commandTests = {
+	tags: ["scope/command", "boundary/integration", "type/functional", examples],
+};
+
+// Repository tools run in-process over real files or sockets.
+export const packageInterfaceTests = {
 	tags: [
-		"scope/service-composition",
+		"scope/package-interface",
 		"boundary/integration",
 		"type/functional",
 		examples,

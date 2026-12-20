@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { serviceCompositionTests } from "../helpers/tags.ts";
+import { commandTests } from "../helpers/tags.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -90,7 +90,7 @@ function declaredDependencies(name: string): string[] {
 
 const isFactory = (name: string) => name.startsWith("@wallpaperdb/factory");
 
-describe("GitHub SDK and tester workspaces", serviceCompositionTests, () => {
+describe("GitHub SDK and tester workspaces", commandTests, () => {
 	test.each(
 		GITHUB_PACKAGES.flatMap((name) =>
 			SHARED_TASKS.map((task) => `${name}#${task}`),

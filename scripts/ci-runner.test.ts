@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 const makefile = readFileSync(new URL("../Makefile", import.meta.url), "utf8");
 
@@ -106,7 +106,7 @@ test "$stage" != "$CI_TEST_FAILURE"
 
 describe.each(["", "1"])(
 	"ci FORCE=%s failure propagation",
-	serviceCompositionTests,
+	commandTests,
 	(force) => {
 		it.each([
 			{ stage: "workspace", calls: ["workspace"] },
@@ -166,7 +166,7 @@ it.each([
 	{ overrides: ["CI_OUTPUT_LOGS=full"], mode: "full" },
 ])(
 	"sets $mode output for the workspace, coverage, and CRAP stages",
-	serviceCompositionTests,
+	commandTests,
 	({ overrides, mode }) => {
 		const result = runCi("", "none", ...overrides);
 		expect(result.status).toBe(0);
@@ -199,44 +199,40 @@ it.each([
 	},
 );
 
-it(
-	"serializes every CI stage when CI_CONCURRENCY=1",
-	serviceCompositionTests,
-	() => {
-		const result = runCi("", "none", "CI_CONCURRENCY=1");
-		expect(result.status).toBe(0);
-		expect(result.calls).toEqual([
-			{
-				stage: "workspace",
-				args: "run build lint check-types format:check //#lint:file-size //#lint:markdown //#lint:dead-code lint:architecture //#architecture:workspaces --concurrency=1 --output-logs=errors-only",
-				suiteSlots: "",
-				dockerSlots: "",
-			},
-			{
-				stage: "coverage",
-				args: "run coverage --filter=// --concurrency=1 --output-logs=errors-only",
-				suiteSlots: "1",
-				dockerSlots: "1",
-			},
-			{
-				stage: "crap-threshold",
-				args: "run crap:validate --filter=// --output-logs=errors-only",
-				suiteSlots: "",
-				dockerSlots: "",
-			},
-			{
-				stage: "crap",
-				args: "run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=errors-only",
-				suiteSlots: "",
-				dockerSlots: "",
-			},
-		]);
-	},
-);
+it("serializes every CI stage when CI_CONCURRENCY=1", commandTests, () => {
+	const result = runCi("", "none", "CI_CONCURRENCY=1");
+	expect(result.status).toBe(0);
+	expect(result.calls).toEqual([
+		{
+			stage: "workspace",
+			args: "run build lint check-types format:check //#lint:file-size //#lint:markdown //#lint:dead-code lint:architecture //#architecture:workspaces --concurrency=1 --output-logs=errors-only",
+			suiteSlots: "",
+			dockerSlots: "",
+		},
+		{
+			stage: "coverage",
+			args: "run coverage --filter=// --concurrency=1 --output-logs=errors-only",
+			suiteSlots: "1",
+			dockerSlots: "1",
+		},
+		{
+			stage: "crap-threshold",
+			args: "run crap:validate --filter=// --output-logs=errors-only",
+			suiteSlots: "",
+			dockerSlots: "",
+		},
+		{
+			stage: "crap",
+			args: "run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=errors-only",
+			suiteSlots: "",
+			dockerSlots: "",
+		},
+	]);
+});
 
 it(
 	"serializes the coverage stage when COVERAGE_CONCURRENCY=1",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = runCi("", "none", "COVERAGE_CONCURRENCY=1");
 		expect(result.status).toBe(0);

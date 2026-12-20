@@ -5,10 +5,15 @@ export const functionalDetailTests = {
 	tags: ["scope/detail", "boundary/unit", "type/functional", examples],
 };
 
-// The tools run as real processes over temporary or repository files.
-export const serviceCompositionTests = {
+// The tools' executables run as real processes over temporary or repository files.
+export const commandTests = {
+	tags: ["scope/command", "boundary/integration", "type/functional", examples],
+};
+
+// Exported functions run in-process over coverage recorded by real processes or real files.
+export const packageInterfaceTests = {
 	tags: [
-		"scope/service-composition",
+		"scope/package-interface",
 		"boundary/integration",
 		"type/functional",
 		examples,

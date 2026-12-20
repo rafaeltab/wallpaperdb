@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, type TestContext, test } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 const hook = new URL("../.husky/pre-commit", import.meta.url).pathname;
 
@@ -48,7 +48,7 @@ function fixture(t: TestContext) {
 
 const check = "--workspace-root run lint:file-size --staged --write";
 
-describe("pre-commit hook", serviceCompositionTests, () => {
+describe("pre-commit hook", commandTests, () => {
 	test("uses mise from its default install location when it isn't on PATH", (t) => {
 		const f = fixture(t);
 		f.pnpmOnPath();

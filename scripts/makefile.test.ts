@@ -19,7 +19,7 @@ import {
 	plannedTasks,
 } from "./lib/make-dry-run.ts";
 import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
-import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
+import { functionalDetailTests, commandTests } from "./test-tags.ts";
 
 function workspaceFixture(t: TestContext & object) {
 	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-make-selector-"));
@@ -56,7 +56,7 @@ for (const [workspace, marker] of [
 ]) {
 	test(
 		`one-off scripts execute in the ${workspace} workspace and forward arguments`,
-		serviceCompositionTests,
+		commandTests,
 		(t) => {
 			const result = spawnSync(
 				"make",
@@ -89,7 +89,7 @@ for (const [workspace, marker] of [
 
 test(
 	"one-off scripts fail when a workspace directory has no matching package",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const directory = workspaceFixture(t);
 		writeFileSync(
@@ -118,7 +118,7 @@ test(
 
 test(
 	"Compose image plans and prebuilt startup are explicit opt-ins",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(output("apps-build", "ARGS=--print")).toMatch(/ build --print\s*$/);
 		expect(output("apps-start", "ARGS=--no-build")).toMatch(
@@ -130,7 +130,7 @@ test(
 
 test(
 	"the mutation summary reads the services Turbo selects, or only those a change affects",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(output("mutation-summary", "PACKAGE=user")).toMatch(
 			/run test:mutation --filter=@wallpaperdb\/user +--dry=json \| node scripts\/mutation-summary\.ts/,
@@ -141,26 +141,22 @@ test(
 	},
 );
 
-test(
-	"workspace actions support optional package scoping",
-	serviceCompositionTests,
-	() => {
-		expect(output("build")).toMatch(/run build(?!.*--filter)/);
-		expect(output("build", "PACKAGE=web")).toMatch(
-			/run build .*--filter=@wallpaperdb\/web/,
-		);
-		expect(output("check-types", "PACKAGE=ingestor")).toMatch(
-			/run check-types .*--filter=@wallpaperdb\/ingestor/,
-		);
-		expect(output("check-types", "PACKAGE=ingestor")).not.toMatch(
-			/crap:check-types/,
-		);
-		expect(output("check-types")).not.toMatch(/crap:check-types/);
-		for (const invalid of ["typo", "web*", "%", "web ingestor"]) {
-			expect(make("build", `PACKAGE=${invalid}`).status).not.toBe(0);
-		}
-	},
-);
+test("workspace actions support optional package scoping", commandTests, () => {
+	expect(output("build")).toMatch(/run build(?!.*--filter)/);
+	expect(output("build", "PACKAGE=web")).toMatch(
+		/run build .*--filter=@wallpaperdb\/web/,
+	);
+	expect(output("check-types", "PACKAGE=ingestor")).toMatch(
+		/run check-types .*--filter=@wallpaperdb\/ingestor/,
+	);
+	expect(output("check-types", "PACKAGE=ingestor")).not.toMatch(
+		/crap:check-types/,
+	);
+	expect(output("check-types")).not.toMatch(/crap:check-types/);
+	for (const invalid of ["typo", "web*", "%", "web ingestor"]) {
+		expect(make("build", `PACKAGE=${invalid}`).status).not.toBe(0);
+	}
+});
 
 test.each([
 	"asset",
@@ -171,7 +167,7 @@ test.each([
 	"wallpaper",
 ])(
 	"%s integration tests depend on the deployed build they exercise",
-	serviceCompositionTests,
+	commandTests,
 	(workspace) => {
 		const task = plannedTask("test-integration", workspace, "test:integration");
 		expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
@@ -180,7 +176,7 @@ test.each([
 
 test(
 	"repository scripts participate in the unit task graph",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const task = plannedTask("test-unit", "scripts", "test:unit");
 		expect(task.resolvedTaskDefinition.cache).toBe(false);
@@ -199,7 +195,7 @@ test.each([
 	["react-muuri", "coverage/all/**"],
 ])(
 	"%s ordinary tests build the workspace and cache the right report",
-	serviceCompositionTests,
+	commandTests,
 	(workspace, report) => {
 		const task = plannedTask("test", workspace, "test");
 		expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
@@ -209,7 +205,7 @@ test.each([
 
 test(
 	"Biome rule tests build their shared Vitest policy before execution",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const task = plannedTask("test-unit", "biome-test-rules", "test:unit");
 		expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
@@ -221,7 +217,7 @@ test.each([
 	["test-integration", "test:integration"],
 ])(
 	"Biome rule %s scopes Turbo cache inputs to its own workspace",
-	serviceCompositionTests,
+	commandTests,
 	(target, taskName) => {
 		const task = plannedTask(target, "biome-test-rules", taskName);
 		expect(task.resolvedTaskDefinition.inputs).toStrictEqual([]);
@@ -236,7 +232,7 @@ test.each([
 
 test(
 	"root lint cache inputs include shared Biome test rules and configuration",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const task = plannedTask("lint", "root", "lint");
 		for (const input of [
@@ -283,7 +279,7 @@ test.each([
 	["crap-typescript-core", "packages/crap-typescript-core"],
 ])(
 	"%s lint cache inputs include root and workspace Biome configuration",
-	serviceCompositionTests,
+	commandTests,
 	(workspace, directory) => {
 		const task = plannedTask("lint", workspace, "lint");
 		const inputs = Object.keys(task.inputs);
@@ -312,7 +308,7 @@ test.each([
 
 test(
 	"vitest-config lint cache inputs track root Biome configuration and test-sleep rule without a workspace override",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const inputs = Object.keys(
 			plannedTask("lint", "vitest-config", "lint").inputs,
@@ -336,7 +332,7 @@ test.each([
 	["test-integration", "test:integration"],
 ])(
 	"Ingestor %s builds its own workspace without cross-app build dependencies",
-	serviceCompositionTests,
+	commandTests,
 	(target, taskName) => {
 		const task = plannedTask(target, "ingestor", taskName);
 		expect(task.dependencies).toContain("@wallpaperdb/ingestor#build");
@@ -355,7 +351,7 @@ test.each([
 
 test(
 	"Ingestor caches retain identity regardless of GITHUB_ACTIONS",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const plans = [undefined, "true"].map((hosted) => {
 			const childEnv = { ...env };
@@ -393,7 +389,7 @@ test(
 
 test(
 	"make lint and make check plan architecture checks beside lint, not as its dependencies",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		for (const target of ["lint", "check"]) {
 			const tasks = plannedTasks(target, "gateway");
@@ -419,15 +415,11 @@ test(
 	},
 );
 
-test(
-	"filtered workspace lint includes root Biome lint",
-	serviceCompositionTests,
-	() => {
-		expect(plannedTask("lint", "scripts", "lint").dependencies).toContain(
-			"//#lint",
-		);
-	},
-);
+test("filtered workspace lint includes root Biome lint", commandTests, () => {
+	expect(plannedTask("lint", "scripts", "lint").dependencies).toContain(
+		"//#lint",
+	);
+});
 
 function expectNoGitIgnoredInputs(
 	inputs: Record<string, string>,
@@ -469,7 +461,7 @@ function expectPlannedBesideLint(taskId: string) {
 
 test(
 	"make lint and make check plan the uncached full file-size check beside lint",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expectPlannedBesideLint("//#lint:file-size");
 		const fileSizeTask = plannedTask("lint", "root", "lint:file-size");
@@ -482,7 +474,7 @@ test(
 
 test(
 	"make lint and make check plan Markdown link checking beside lint, with maintained doc, lockfile, and checker inputs",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expectPlannedBesideLint("//#lint:markdown");
 		const markdownTask = plannedTask("lint", "root", "lint:markdown");
@@ -514,7 +506,7 @@ test(
 
 test(
 	"make lint and make check plan dead-code checking beside lint, with Vitest config build, Knip config, lockfile, and source inputs",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expectPlannedBesideLint("//#lint:dead-code");
 		const deadCodeTask = plannedTask("lint", "root", "lint:dead-code");
@@ -545,23 +537,17 @@ test(
 	},
 );
 
-test(
-	"local infrastructure owns its stream setup test",
-	serviceCompositionTests,
-	() => {
-		const task = plannedTask("test-unit", "infra-local", "test:unit");
-		expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
-		const manifest = JSON.parse(readFileSync("infra/package.json", "utf8"));
-		expect(manifest.scripts["test:unit"]).toBeTruthy();
-		expect(
-			Object.hasOwn(task.inputs, "nats/init/setup-streams.sh"),
-		).toBeTruthy();
-	},
-);
+test("local infrastructure owns its stream setup test", commandTests, () => {
+	const task = plannedTask("test-unit", "infra-local", "test:unit");
+	expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
+	const manifest = JSON.parse(readFileSync("infra/package.json", "utf8"));
+	expect(manifest.scripts["test:unit"]).toBeTruthy();
+	expect(Object.hasOwn(task.inputs, "nats/init/setup-streams.sh")).toBeTruthy();
+});
 
 test(
 	"specialized test shortcuts are absent from the Make interface",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const source = readFileSync("Makefile", "utf8");
 		for (const name of [
@@ -584,7 +570,7 @@ test.each([
 	["test-integration", "integration"],
 ] as const)(
 	"web %s splits Node and Playwright browser runs into independent cached Turbo tasks",
-	serviceCompositionTests,
+	commandTests,
 	(target, tier) => {
 		const tasks = plannedTasks(target, "web");
 		const byId = new Map<string, (typeof tasks)[number]>(
@@ -667,7 +653,7 @@ test.each([
 	["test-integration", "integration"],
 ] as const)(
 	"factory and factory-frontend %s run as independent cached Turbo tasks",
-	serviceCompositionTests,
+	commandTests,
 	(target, tier) => {
 		const backendTask = plannedTask(target, "factory", `test:${tier}`);
 		const frontendTask = plannedTask(
@@ -710,21 +696,17 @@ test.each([
 	},
 );
 
-test(
-	"test tiers preserve sequential container execution",
-	serviceCompositionTests,
-	() => {
-		for (const tier of ["integration", "e2e"]) {
-			expect(
-				output(`test-${tier}`, "PACKAGE=test-utils", "GITHUB_ACTIONS=true"),
-			).toMatch(/--concurrency=1/);
-		}
-	},
-);
+test("test tiers preserve sequential container execution", commandTests, () => {
+	for (const tier of ["integration", "e2e"]) {
+		expect(
+			output(`test-${tier}`, "PACKAGE=test-utils", "GITHUB_ACTIONS=true"),
+		).toMatch(/--concurrency=1/);
+	}
+});
 
 test(
 	"E2E task graphs retain shared infrastructure and product/operations browser journeys",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		for (const [filter, expected] of [
 			[
@@ -768,7 +750,7 @@ test(
 
 test(
 	"browser E2E always executes against the current deployed environment",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const task = plannedTask("test-e2e", "web-e2e", "test:e2e");
 		expect(
@@ -821,7 +803,7 @@ test.each([
 	},
 ])(
 	"$workspace hermetic E2E suite enables Turbo caching with accurate inputs, outputs, and build dependencies",
-	serviceCompositionTests,
+	commandTests,
 	({
 		workspace,
 		expectedDependencies,
@@ -855,7 +837,7 @@ test.each([
 
 test(
 	"factory E2E cache key distinguishes demo video recording runs",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const hashes = [undefined, "/tmp/factory-demo-output"].map((demoDir) => {
 			const childEnv = { ...env };
@@ -885,7 +867,7 @@ test(
 
 test(
 	"E2E workflow enables Vercel Remote Cache for container E2E while keeping browser E2E uncached",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const source = readFileSync(".github/workflows/e2e.yml", "utf8");
 		const jobs = Object.fromEntries(
@@ -907,26 +889,22 @@ test(
 	},
 );
 
-test(
-	"test task graphs do not build production images",
-	serviceCompositionTests,
-	() => {
-		for (const target of ["test", "test-e2e"]) {
-			const result = spawnSync(
-				"make",
-				["--no-print-directory", target, "TURBO_FLAGS=--dry=json"],
-				{ encoding: "utf8", env },
-			);
-			expect(result.status, result.stderr).toBe(0);
-			const tasks = JSON.parse(result.stdout).tasks;
-			expect(
-				tasks
-					.filter((task: { task: string }) => task.task === "build:docker")
-					.map((task: { taskId: string }) => task.taskId),
-			).toStrictEqual([]);
-		}
-	},
-);
+test("test task graphs do not build production images", commandTests, () => {
+	for (const target of ["test", "test-e2e"]) {
+		const result = spawnSync(
+			"make",
+			["--no-print-directory", target, "TURBO_FLAGS=--dry=json"],
+			{ encoding: "utf8", env },
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const tasks = JSON.parse(result.stdout).tasks;
+		expect(
+			tasks
+				.filter((task: { task: string }) => task.task === "build:docker")
+				.map((task: { taskId: string }) => task.taskId),
+		).toStrictEqual([]);
+	}
+});
 
 for (const [target, taskName] of [
 	["test", "test"],
@@ -935,7 +913,7 @@ for (const [target, taskName] of [
 ]) {
 	test(
 		`${target} prepares compiled coverage controls and caches @wallpaperdb/coverage-tools`,
-		serviceCompositionTests,
+		commandTests,
 		() => {
 			const task = plannedTask(target, "coverage-tools", taskName);
 			expect(task.dependencies).toContain(
@@ -952,19 +930,15 @@ for (const [target, taskName] of [
 	["crap", "crap"],
 	["check-crap", "check-crap"],
 ]) {
-	test(
-		`${target} caches @wallpaperdb/coverage-tools`,
-		serviceCompositionTests,
-		() => {
-			const task = plannedTask(target, "coverage-tools", taskName);
-			expect(task.resolvedTaskDefinition.cache).toBe(true);
-		},
-	);
+	test(`${target} caches @wallpaperdb/coverage-tools`, commandTests, () => {
+		const task = plannedTask(target, "coverage-tools", taskName);
+		expect(task.resolvedTaskDefinition.cache).toBe(true);
+	});
 }
 
 test(
 	"root crap:validate caches with narrow manifest inputs",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = spawnSync(
 			"make",
@@ -994,7 +968,7 @@ test(
 
 test(
 	"typecheck cache inputs include test files compiled by the workspace",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const task = plannedTask("check-types", "asset", "check-types");
 		const tsconfig = JSON.parse(
@@ -1010,7 +984,7 @@ test(
 
 test(
 	"Gateway coverage builds the coverage tool outside the Gateway build graph",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const build = plannedTasks("build", "gateway");
 		expect(build.map((task: { taskId: string }) => task.taskId)).not.toContain(
@@ -1045,7 +1019,7 @@ test(
 
 test(
 	"root workspace checks use the shared Turbo commands",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(output("test-integration", "PACKAGE=root")).toMatch(
 			/run test:integration .*--filter=\/\/.*--concurrency=1/,
@@ -1058,24 +1032,20 @@ test(
 	},
 );
 
-test(
-	"CRAP commands select workspace Turbo tasks",
-	serviceCompositionTests,
-	() => {
-		for (const target of ["crap", "check-crap"]) {
-			expect(output(target, "PACKAGE=ingestor")).toMatch(
-				new RegExp(`run ${target} --filter=@wallpaperdb/ingestor`),
-			);
-			expect(output(target)).toMatch(
-				new RegExp(`run ${target} .*--concurrency=1`),
-			);
-		}
-	},
-);
+test("CRAP commands select workspace Turbo tasks", commandTests, () => {
+	for (const target of ["crap", "check-crap"]) {
+		expect(output(target, "PACKAGE=ingestor")).toMatch(
+			new RegExp(`run ${target} --filter=@wallpaperdb/ingestor`),
+		);
+		expect(output(target)).toMatch(
+			new RegExp(`run ${target} .*--concurrency=1`),
+		);
+	}
+});
 
 test(
 	"focused tests select one workspace and serialize builds and tests",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(make("test-focused").status).not.toBe(0);
 		for (const [workspace, file] of [
@@ -1113,7 +1083,7 @@ test(
 
 test(
 	"dev defaults to Compose and scopes workspace dev through Turbo",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(output("dev")).toMatch(/docker compose .* watch/);
 		expect(output("dev", "PACKAGE=web")).toMatch(
@@ -1124,7 +1094,7 @@ test(
 
 test(
 	"stop tears down apps before infrastructure for the selected Compose project",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const commands = output("stop", "COMPOSE_PROJECT_NAME=isolated");
 		const apps = commands.indexOf(
@@ -1143,7 +1113,7 @@ test(
 
 test(
 	"database and Compose commands use explicit selectors",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(output("psql")).toMatch(/psql -U wallpaperdb\s/);
 		expect(output("psql", "DB=asset")).toMatch(/-d wallpaperdb_media/);
@@ -1160,7 +1130,7 @@ test(
 
 test(
 	"admin infrastructure has an explicit Make path and participates in teardown",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		expect(output("infra-start-admin")).toMatch(/--profile admin up -d/);
 		expect(output("infra-start")).not.toMatch(/--profile admin/);
@@ -1170,21 +1140,17 @@ test(
 	},
 );
 
-test(
-	"one-off scripts require a package and script",
-	serviceCompositionTests,
-	() => {
-		expect(make("run").status).not.toBe(0);
-		expect(make("run", "PACKAGE=web").status).not.toBe(0);
-		expect(output("run", "PACKAGE=web", "SCRIPT=preview")).toMatch(
-			/pnpm --filter @wallpaperdb\/web --fail-if-no-match run preview/,
-		);
-	},
-);
+test("one-off scripts require a package and script", commandTests, () => {
+	expect(make("run").status).not.toBe(0);
+	expect(make("run", "PACKAGE=web").status).not.toBe(0);
+	expect(output("run", "PACKAGE=web", "SCRIPT=preview")).toMatch(
+		/pnpm --filter @wallpaperdb\/web --fail-if-no-match run preview/,
+	);
+});
 
 test(
 	"CI runs formatting checks alongside build, lint, and type checks before coverage",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const ci = output("ci", "FORCE=1");
 		const turboRuns = ci
@@ -1232,7 +1198,7 @@ test.each([
 	["check-package", "PACKAGE=web"],
 ])(
 	"%s shows only failed task logs unless COMPACT_OUTPUT=0",
-	serviceCompositionTests,
+	commandTests,
 	(target, ...selectors) => {
 		const turboRuns = (...args: string[]) =>
 			output(target, ...selectors, ...args)
@@ -1254,7 +1220,7 @@ test.each([
 
 test(
 	"focused tests use Vitest's terse agent reporting unless COMPACT_OUTPUT=0",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const vitest = (...args: string[]) =>
 			output("test-focused", "PACKAGE=web", ...args)
@@ -1268,7 +1234,7 @@ test(
 
 test(
 	"CI task logs follow COMPACT_OUTPUT unless CI_OUTPUT_LOGS is explicit",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const ciLogs = (...args: string[]) =>
 			[...output("ci", ...args).matchAll(/--output-logs="([^"]*)"/g)].map(
@@ -1286,7 +1252,7 @@ test(
 
 test(
 	"Turbo update notices are hidden unless COMPACT_OUTPUT=0",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const notifier = (...args: string[]) => {
 			const result = spawnSync(
@@ -1308,7 +1274,7 @@ test(
 	},
 );
 
-test("help explains how to restore full logs", serviceCompositionTests, () => {
+test("help explains how to restore full logs", commandTests, () => {
 	const help = spawnSync("make", ["--no-print-directory", "help"], {
 		encoding: "utf8",
 		env,
@@ -1320,7 +1286,7 @@ test("help explains how to restore full logs", serviceCompositionTests, () => {
 
 test(
 	"default goal is help, even with worktree configuration",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = spawnSync("make", ["--no-print-directory"], {
 			encoding: "utf8",
@@ -1334,7 +1300,7 @@ test(
 
 test(
 	"all public targets are documented, phony, and advertised",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const source = readFileSync("Makefile", "utf8");
 		const targets = [...source.matchAll(/^([a-z][a-z0-9-]*):.*$/gm)];
@@ -1356,7 +1322,7 @@ test(
 
 test(
 	"CRAP checks use the repository limit unless a threshold is supplied",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const exported = (overrides: NodeJS.ProcessEnv, ...args: string[]) => {
 			const result = spawnSync(
@@ -1381,7 +1347,7 @@ test(
 
 test(
 	"normal check-crap reaches threshold validation through the coverage-tools runner",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = spawnSync(
 			"make",
@@ -1480,7 +1446,7 @@ function runFixtureTurbo(directory: string, ...args: string[]) {
 
 test(
 	"format:check tasks are cacheable with explicit inputs while mutating format tasks stay uncached",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const plan = (workspace: string) => {
 			const packageName =
@@ -1560,7 +1526,7 @@ test(
 
 test(
 	"format:check cache hashes isolate workspace edits and invalidate on root biome.json edits",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const directory = formatCheckFixture(t);
 		const hashes = () => {
@@ -1623,7 +1589,7 @@ test(
 
 test(
 	"format:check hits cache when unchanged, fails on misformatted files, and re-caches after restore",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const directory = formatCheckFixture(t);
 
@@ -1650,7 +1616,7 @@ test(
 
 test(
 	"coverage runs bounded parallel suites by default and serializes when concurrency is 1",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const defaultCoverage = output("coverage");
 		expect(defaultCoverage).toMatch(

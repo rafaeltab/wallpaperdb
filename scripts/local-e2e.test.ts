@@ -28,6 +28,7 @@ import { isAbsolute, join } from "node:path";
 import { expect, test, type TestContext } from "vitest";
 import { freePorts } from "./test-ports.ts";
 import { commandTests } from "./test-tags.ts";
+import { uncoveredNodeShebang } from "./test-fixtures/node-coverage.ts";
 
 function diagnosticsDirectory(output: string) {
 	const match = output.match(/E2E diagnostics retained at (\S+)\./);
@@ -41,6 +42,11 @@ function signalFixtureGroup(child: ChildProcess, signal: NodeJS.Signals) {
 }
 
 const repository = new URL("../", import.meta.url).pathname;
+const fakeCommandPrelude = `${uncoveredNodeShebang}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (process.env.TEST_OBSERVE_CHILD_ENV) fs.appendFileSync('child-env.jsonl', JSON.stringify({kind: process.argv[1].endsWith('/docker') ? 'docker' : 'turbo', args, values: Object.fromEntries(['CLERK_SECRET_KEY', 'E2E_BASE_TEST_EMAIL', 'E2E_BASE_TEST_PASSWORD', 'E2E_ARTIFACTS_DIR'].map(key => [key, process.env[key] ?? null]))}) + String.fromCharCode(10));
+`;
 
 test(
 	"Make passes browser credentials only to the browser E2E package",
@@ -190,11 +196,7 @@ function fixture(t: TestContext): Fixture {
 	);
 	writeFileSync(
 		join(root, "turbo"),
-		`#!/usr/bin/env node
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-if (process.env.TEST_OBSERVE_CHILD_ENV) fs.appendFileSync('child-env.jsonl', JSON.stringify({kind: process.argv[1].endsWith('/docker') ? 'docker' : 'turbo', args, values: Object.fromEntries(['CLERK_SECRET_KEY', 'E2E_BASE_TEST_EMAIL', 'E2E_BASE_TEST_PASSWORD', 'E2E_ARTIFACTS_DIR'].map(key => [key, process.env[key] ?? null]))}) + String.fromCharCode(10));
-fs.appendFileSync('calls.jsonl', JSON.stringify(['turbo', ...args]) + '\\n');
+		`${fakeCommandPrelude}fs.appendFileSync('calls.jsonl', JSON.stringify(['turbo', ...args]) + '\\n');
 if (args.includes('--dry=json')) {
   const selected = args.filter(x => x.startsWith('--filter=@')).map(x => x.slice(9));
   console.log(JSON.stringify({ tasks: (selected.length ? selected : ['@wallpaperdb/web-e2e', '@wallpaperdb/test-utils', '@wallpaperdb/testcontainers']).map(name => ({package: name, task: 'test:e2e', command: 'test'})) }));
@@ -248,11 +250,7 @@ if (!args.includes('--dry=json') && process.env.TEST_VERBOSE_OUTPUT) {
 	);
 	writeFileSync(
 		join(root, "docker"),
-		`#!/usr/bin/env node
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-if (process.env.TEST_PROFILES_FILE && args.includes('compose')) fs.appendFileSync(process.env.TEST_PROFILES_FILE, JSON.stringify({args, profiles: process.env.COMPOSE_PROFILES}) + '\\n');
-if (process.env.TEST_OBSERVE_CHILD_ENV) fs.appendFileSync('child-env.jsonl', JSON.stringify({kind: process.argv[1].endsWith('/docker') ? 'docker' : 'turbo', args, values: Object.fromEntries(['CLERK_SECRET_KEY', 'E2E_BASE_TEST_EMAIL', 'E2E_BASE_TEST_PASSWORD', 'E2E_ARTIFACTS_DIR'].map(key => [key, process.env[key] ?? null]))}) + String.fromCharCode(10));
+		`${fakeCommandPrelude}if (process.env.TEST_PROFILES_FILE && args.includes('compose')) fs.appendFileSync(process.env.TEST_PROFILES_FILE, JSON.stringify({args, profiles: process.env.COMPOSE_PROFILES}) + '\\n');
 fs.appendFileSync('calls.jsonl', JSON.stringify(['docker', ...args]) + '\\n');
 if (args.includes('info') && process.env.TEST_INFO_EXIT) process.exit(Number(process.env.TEST_INFO_EXIT));
 const largeCapture = (args.includes('logs') && process.env.TEST_LARGE_CAPTURE === 'logs') || (args.includes('config') && process.env.TEST_LARGE_CAPTURE === 'config');
@@ -428,7 +426,7 @@ async function browserFixture(
 	const f = fixture(t);
 	writeFileSync(
 		join(f.root, "pnpm"),
-		`#!/usr/bin/env node
+		`${uncoveredNodeShebang}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync('calls.jsonl', JSON.stringify(['pnpm', ...args]) + String.fromCharCode(10));

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { errorCode } from "./lib/errors.ts";
 import { commandTests } from "./test-tags.ts";
+import {
+	productionCoverage,
+	uncovered,
+} from "./test-fixtures/node-coverage.ts";
 type Workload = import("node:child_process").ChildProcessWithoutNullStreams & {
 	done: Promise<{
 		status: number | null;
@@ -26,6 +31,8 @@ import { join } from "node:path";
 import { expect, test, type TestContext, vi } from "vitest";
 
 const runner = new URL("./docker-validation.ts", import.meta.url).pathname;
+const node = uncovered([process.execPath]);
+const coveredEnv = `{ ...process.env, ...${JSON.stringify(productionCoverage())} }`;
 
 test(
 	"Make automatically coordinates CI and integration, and provides queue status and experiments",
@@ -86,11 +93,7 @@ function fixture(t: TestContext & object) {
 						try {
 							process.kill(-pid, "SIGKILL");
 						} catch (caught) {
-							const error = caught as NodeJS.ErrnoException & {
-								status?: number;
-							};
-							if ((error as NodeJS.ErrnoException).code !== "ESRCH")
-								throw error;
+							if (errorCode(caught) !== "ESRCH") throw caught;
 						}
 					}
 					child.kill("SIGKILL");
@@ -133,7 +136,7 @@ function fixture(t: TestContext & object) {
 				"--label",
 				label,
 				"--",
-				process.execPath,
+				...node,
 				"-e",
 				`require('node:fs').writeFileSync(${JSON.stringify(workloadFile)}, String(process.pid)); ${code}`,
 			],
@@ -186,8 +189,7 @@ test(
 			try {
 				process.kill(-workloadPid, "SIGKILL");
 			} catch (caught) {
-				const error = caught as NodeJS.ErrnoException & { status?: number };
-				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+				if (errorCode(caught) !== "ESRCH") throw caught;
 			}
 		});
 		const f = fixture(t);
@@ -208,9 +210,8 @@ test(
 					const stat = readFileSync(`/proc/${workloadPid}/stat`, "utf8");
 					return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ");
 				} catch (caught) {
-					const error = caught as NodeJS.ErrnoException & { status?: number };
-					if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-					throw error;
+					if (errorCode(caught) === "ENOENT") return true;
+					throw caught;
 				}
 			});
 			expect(existsSync(f.root)).toBe(false);
@@ -328,7 +329,7 @@ test(
 			"flock",
 			[
 				f.env.DOCKER_VALIDATION_LOCK_FILE,
-				process.execPath,
+				...node,
 				"-e",
 				"require('node:fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
 				join(f.root, "legacy"),
@@ -356,7 +357,7 @@ test(
 			"flock",
 			[
 				f.env.DOCKER_VALIDATION_LOCK_FILE,
-				process.execPath,
+				...node,
 				"-e",
 				"require('node:fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
 				join(f.root, "owner"),
@@ -381,7 +382,7 @@ test(
 			"flock",
 			[
 				f.env.DOCKER_VALIDATION_LOCK_FILE,
-				process.execPath,
+				...node,
 				"-e",
 				"require('node:fs').appendFileSync(process.argv[1], 'legacy\\n')",
 				join(f.root, "order"),
@@ -416,7 +417,7 @@ test(
 			"flock",
 			[
 				f.env.DOCKER_VALIDATION_LOCK_FILE,
-				process.execPath,
+				...node,
 				"-e",
 				"require('node:fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
 				join(f.root, "owner"),
@@ -489,14 +490,14 @@ test(
 				"-e",
 				`
 const fs = require('node:fs');
-const child = require('node:child_process').spawn(process.execPath, [${JSON.stringify(runner)}, '--label', 'zombie', '--', process.execPath, '-e', "require('node:fs').writeFileSync('wrong', '')"], {stdio: 'ignore'});
+const child = require('node:child_process').spawn(process.execPath, [${JSON.stringify(runner)}, '--label', 'zombie', '--', process.execPath, '-e', "require('node:fs').writeFileSync('wrong', '')"], {stdio: 'ignore', env: ${coveredEnv}});
 fs.writeFileSync('waiter.pid', String(child.pid));
 const deadline = Date.now() + 15000;
 const barrier = new Int32Array(new SharedArrayBuffer(4));
 while (!fs.existsSync('reap-child') && Date.now() < deadline) Atomics.wait(barrier, 0, 0, 20);
 `,
 			],
-			{ cwd: f.root, env: f.env, stdio: "ignore" },
+			{ cwd: f.root, env: { ...f.env, NODE_V8_COVERAGE: "" }, stdio: "ignore" },
 		);
 		const supervisorDone = new Promise<void>((resolve) =>
 			supervisor.once("close", resolve),
@@ -538,7 +539,7 @@ test(
 		const f = fixture(t);
 		const nested = f.start(
 			"outer",
-			`const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(runner)}, '--label', 'inner', '--', process.execPath, '-e', 'process.exit(19)'], { stdio: ['inherit', 'inherit', 'inherit', 3] }).status)`,
+			`const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(runner)}, '--label', 'inner', '--', process.execPath, '-e', 'process.exit(19)'], { stdio: ['inherit', 'inherit', 'inherit', 3], env: ${coveredEnv} }).status)`,
 		);
 		const result = await nested.done;
 		expect(result.status, result.output).toBe(19);
@@ -557,7 +558,7 @@ test(
 			[
 				runner,
 				"--",
-				process.execPath,
+				...node,
 				"-e",
 				"require('node:fs').writeFileSync('wrong', '')",
 			],
@@ -591,7 +592,7 @@ test(
 		const f = fixture(t);
 		const nested = f.start(
 			"outer",
-			`const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(runner)}, '--label', 'inner', '--', process.execPath, '-e', "require('node:fs').writeFileSync('wrong', '')"], { stdio: 'inherit' }).status)`,
+			`const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(runner)}, '--label', 'inner', '--', process.execPath, '-e', "require('node:fs').writeFileSync('wrong', '')"], { stdio: 'inherit', env: ${coveredEnv} }).status)`,
 		);
 		const result = await nested.done;
 		expect(result.status, result.output).toBe(1);
@@ -691,9 +692,8 @@ for (const inherit of [true, false] as const) {
 					const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
 					return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ");
 				} catch (caught) {
-					const error = caught as NodeJS.ErrnoException & { status?: number };
-					if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-					throw error;
+					if (errorCode(caught) === "ENOENT") return true;
+					throw caught;
 				}
 			});
 			expect(
@@ -722,7 +722,7 @@ test(
 				"--label",
 				"coverage",
 				"--",
-				process.execPath,
+				...node,
 				"-e",
 				`const fs = require("node:fs"); const dir = process.env.WALLPAPERDB_COVERAGE_SLOT_DIR; if (!dir || !fs.existsSync(dir)) process.exit(2); if (process.env.WALLPAPERDB_COVERAGE_SLOT_INHERITED !== undefined) process.exit(3); fs.writeFileSync(${JSON.stringify(record)}, dir);`,
 			],
@@ -750,7 +750,7 @@ test(
 				"--label",
 				"coverage",
 				"--",
-				process.execPath,
+				...node,
 				"-e",
 				`require("node:fs").writeFileSync(${JSON.stringify(record)}, process.env.WALLPAPERDB_COVERAGE_SLOT_DIR ?? "");`,
 			],

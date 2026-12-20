@@ -16,7 +16,6 @@ import {
 	productionCoverage,
 	uncovered,
 	uncoveredNodeShebang,
-	withoutCoverage,
 } from "./node-coverage.ts";
 
 const productionEntry = new URL("../docker-validation.ts", import.meta.url)
@@ -75,9 +74,13 @@ test(
 	(t) => {
 		const c = collector(t);
 		const executable = join(c.root, "fixture");
-		writeFileSync(executable, `${uncoveredNodeShebang}\n${interruptedReport}\n`, {
-			mode: 0o700,
-		});
+		writeFileSync(
+			executable,
+			`${uncoveredNodeShebang}\n${interruptedReport}\n`,
+			{
+				mode: 0o700,
+			},
+		);
 		const result = spawnSync(executable, { env: c.env });
 		expect(result.signal).toBe("SIGKILL");
 		expect(readdirSync(c.directory)).toEqual([]);
@@ -85,12 +88,13 @@ test(
 );
 
 test(
-	"test-only Node programs started with a stripped environment write no report",
+	"test-only Node programs given an empty collector write no report",
 	serviceCompositionTests,
 	(t) => {
 		const c = collector(t);
 		const result = spawnSync(process.execPath, ["-e", interruptedReport], {
-			env: withoutCoverage(c.env),
+			// Node copies its own collector into a child env that omits it.
+			env: { ...c.env, NODE_V8_COVERAGE: "" },
 		});
 		expect(result.signal).toBe("SIGKILL");
 		expect(readdirSync(c.directory)).toEqual([]);

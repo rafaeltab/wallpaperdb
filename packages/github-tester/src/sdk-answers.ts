@@ -47,8 +47,7 @@ export interface Listed<Entry> {
 
 /**
  * Reads a list as the SDK does: page after page, each with a request of its own, until the list or
- * the limit is reached. Reports the facts of the last answer and the query cost of them all. The
- * timeout of `options` covers every page.
+ * the limit is reached. Reports the facts of the last answer and the query cost of them all.
  * `page` is the part of the list GitHub answers one request with.
  */
 export async function answerPages<Entry>(

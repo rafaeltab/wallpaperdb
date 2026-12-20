@@ -121,7 +121,6 @@ function decodeGraphql<Value>(
   return decode(schema, envelope.data.data, facts);
 }
 
-/** A call that makes several requests passes the scope it started to each of them. */
 type RequestOptions = CallOptions | CallScope;
 
 export interface Requests {

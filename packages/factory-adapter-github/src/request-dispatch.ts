@@ -1,5 +1,14 @@
 import type { GitHubResult } from '@wallpaperdb/github-sdk';
-import type { RateResponse } from './request-process.js';
+
+/** The quota facts one GitHub response carried, as the request budget records them. */
+export interface RateResponse {
+  status: number;
+  resource?: string;
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+  retryAfter?: string;
+}
 
 export type Refused = Extract<GitHubResult<never>, { ok: false }>;
 

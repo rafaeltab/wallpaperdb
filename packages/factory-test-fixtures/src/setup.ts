@@ -63,7 +63,6 @@ export async function protocol(
   const configFile = join(directory, 'config.json');
   const authorizationFile = join(directory, 'mcp-authorization');
   await writeFile(authorizationFile, 'Bearer controlled-fixture', { mode: 0o600 });
-  await writeFile(join(directory, 'github-requests.jsonl'), '');
   await writeFile(join(directory, 'calls.jsonl'), '');
   const askScript = async (
     args: string[],
@@ -121,7 +120,6 @@ export async function protocol(
     githubToken: github.http?.token,
     lost: true,
     ...(options.manualIssues ? { manualIssues: options.manualIssues } : {}),
-    githubQuotaReset: Math.ceil(Date.now() / 1000) + 3600,
   };
   await writeFile(configFile, JSON.stringify(config));
   const commands = join(directory, 'commands');
@@ -191,7 +189,6 @@ export async function protocol(
       await rename(next, configFile);
     },
     calls: () => readTrace(join(directory, 'calls.jsonl'), traceFiles),
-    githubRequests: () => readTrace(join(directory, 'github-requests.jsonl'), traceFiles),
     observationConnections: observations.connections,
     cleanup: async () => {
       try {

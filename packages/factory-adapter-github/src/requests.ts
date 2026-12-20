@@ -1,8 +1,6 @@
 import { answer, type Answered } from './content-reads.js';
-import { cliRequest } from './cli-requests.js';
 import { requestBudget, type RequestClock } from './request-budget.js';
-import type { Dispatch, Refused } from './request-dispatch.js';
-import type { RateResponse } from './request-process.js';
+import type { Dispatch, RateResponse, Refused } from './request-dispatch.js';
 import { GitHubAdapterError } from './errors.js';
 import {
   budgetResponses,
@@ -203,9 +201,7 @@ export function githubRequests(config: {
       pump();
     });
   }
-  const read = async (args: readonly string[], signal?: AbortSignal, priority: Priority = 'work') =>
-    request(cliRequest(config.project, args), signal, priority);
-  return Object.assign(read, {
+  return {
     guardedMutation: async <
       Write extends SdkOperation,
       Written,
@@ -245,5 +241,5 @@ export function githubRequests(config: {
       while (running.size) await Promise.all(running);
       await bootstrap?.catch(() => undefined);
     },
-  });
+  };
 }

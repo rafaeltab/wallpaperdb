@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { githubRequestBudget, stateConnection } from '@wallpaperdb/factory-platform';
-import type { RateResponse } from './request-process.js';
+import type { RateResponse } from './request-dispatch.js';
 import { GitHubAdapterError } from './errors.js';
 
 const number = z.number().nonnegative().finite().safe();
@@ -172,7 +172,7 @@ export function requestBudget(directory: string, clock: RequestClock = requestCl
   const chargeObservedCost = (name: string, cost: number, now: number) => {
     const current = get(name);
     const at = Math.max(now, current.nextAt);
-    // CLI calls may use a different resource than their estimate. A paid
+    // GitHub may answer from a different resource than the estimate. A paid
     // response establishes usage; zero-cost bootstrap metadata does not.
     if (cost > 0) current.used = true;
     // Completed costs belong to their observed quota windows. Earlier uncertain

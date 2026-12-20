@@ -15,6 +15,7 @@ import {
   Bounded,
   candidateKey,
   createStagedByteBudget,
+  createTransferBudget,
   materializedKey,
   parseMandatoryInspection,
   sourceKey,
@@ -79,27 +80,9 @@ export function sourceStorageLayer(options: Options) {
       );
       const native = yield* NativeWork;
       const streams = new Set<Readable>();
-      let activeTransfers = 0;
+      const transfers = createTransferBudget(operations.maxConcurrentTransfers);
+      const { claim: claimTransfer, run: withTransfer } = transfers;
       let closing = false;
-      const claimTransfer = () => {
-        if (activeTransfers >= operations.maxConcurrentTransfers)
-          throw new Bounded('capacity', 'storage-transfer-limit');
-        activeTransfers++;
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
-          activeTransfers--;
-        };
-      };
-      const withTransfer = async <A>(work: () => Promise<A>) => {
-        const release = claimTransfer();
-        try {
-          return await work();
-        } finally {
-          release();
-        }
-      };
       const wrapBounded = (deadline: AbortSignal, cause: unknown): never => {
         if (cause instanceof Bounded) throw cause;
         if (closing) throw new Bounded('shutdown', cause);
@@ -177,6 +160,10 @@ export function sourceStorageLayer(options: Options) {
         if (!(object.Body instanceof Readable))
           throw new SourceStorageError({ message: 'Unavailable Source body' });
         const body = object.Body;
+        if (signal.aborted) {
+          body.destroy();
+          throw new SourceStorageError({ message: 'Storage read interrupted' });
+        }
         if (object.Metadata?.reclaimed === 'true') {
           body.destroy();
           throw new SourceStorageError({ message: 'Reclaimed Source bytes' });
@@ -295,13 +282,17 @@ export function sourceStorageLayer(options: Options) {
               const dir = yield* restore(
                 run('read-materialized', async (signal) => {
                   const key = materializedKey(assetId, rendition.materializedId);
-                  // Reserve synchronously before awaiting mkdtemp so concurrent reads cannot exceed maxStagedBytes.
+                  // Reserve synchronously before mkdtemp so concurrent reads stay under maxStagedBytes.
                   const reserved = stagedBudget.reserve(rendition.facts.byteLength);
                   if (!reserved) throw new Bounded('capacity', 'staged-bytes-limit');
                   releaseBytes = reserved;
                   const created = await mkdtemp(
                     join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
                   );
+                  if (signal.aborted) {
+                    await rm(created, { recursive: true, force: true }).catch(() => undefined);
+                    throw new Bounded('shutdown', signal.reason);
+                  }
                   stagedDirs.set(created, reserved);
                   stagedDir = created;
                   const deadline = AbortSignal.timeout(
@@ -317,9 +308,13 @@ export function sourceStorageLayer(options: Options) {
                         });
                     });
                   } catch (cause) {
+                    await removeStaged(created);
                     return wrapBounded(deadline, cause);
                   }
-                  if (signal.aborted) throw new Bounded('shutdown', signal.reason);
+                  if (signal.aborted) {
+                    await removeStaged(created);
+                    throw new Bounded('shutdown', signal.reason);
+                  }
                   return created;
                 })
               ).pipe(
@@ -420,8 +415,7 @@ export function sourceStorageLayer(options: Options) {
               );
           }),
       };
-      // Atomic replacement leaves no gap for a delayed conditional writer.
-      // Empty fences survive metadata purge because identities are never reused.
+      // Atomic replacement prevents delayed writes; empty fences outlive metadata purge.
       async function fence(key: string, signal: AbortSignal) {
         try {
           await client.send(

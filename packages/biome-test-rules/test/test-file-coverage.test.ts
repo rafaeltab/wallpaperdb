@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, matchesGlob } from "node:path";
 import { expect, test } from "vitest";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { packageInterfaceTests } from "./helpers/tags.ts";
 import { repository } from "./lint.ts";
 
 // Broader than any single rule's test classification on purpose: every
@@ -12,7 +12,7 @@ const testFilePattern =
 
 test(
 	"excludes no tracked test file through a biome.json negation except the documented vendored and fixture files",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	() => {
 		const tracked = execFileSync("git", ["ls-files"], {
 			cwd: repository,

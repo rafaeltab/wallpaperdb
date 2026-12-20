@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fileURLToPath } from "node:url";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { commandTests } from "./helpers/tags.ts";
 import { biomeCommand } from "./lint.ts";
 
 const require = createRequire(import.meta.url);
@@ -96,7 +96,7 @@ function runBiomeLint(cwd: string, targets: string[] = ["."]) {
 
 test.each(["turbo.json", "turbo.jsonc"])(
 	"root lint reports workspace task definitions in %s",
-	serviceCompositionTests,
+	commandTests,
 	(file) => {
 		const directory = createScopedBiomeFixture({
 			plugins: [
@@ -148,7 +148,7 @@ test.each(["turbo.json", "turbo.jsonc"])(
 
 test(
 	"unit coverage reports executed source alongside unloaded TypeScript rules",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "biome-coverage-fixture-"));
 		try {
@@ -240,7 +240,7 @@ test('executes measured source', { tags: ['scope/detail', 'boundary/unit'] }, ()
 
 test(
 	"ordinary lint rejects a runner override in root and workspace Vitest configs",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = createScopedBiomeFixture();
 		try {
@@ -277,7 +277,7 @@ test(
 
 describe(
 	"shared Biome config discovers root and nested workspace test directories and accepts valid assertions",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const groups = [
 			{
@@ -350,7 +350,7 @@ describe(
 
 test(
 	"ordinary lint ignores generated sources and deliberately invalid CRAP fixtures",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = createScopedBiomeFixture();
 		try {

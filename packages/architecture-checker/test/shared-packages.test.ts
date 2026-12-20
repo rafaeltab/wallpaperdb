@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import { sharedPackageFixture } from "./helpers/packages.ts";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { packageInterfaceTests } from "./helpers/tags.ts";
 
 test(
 	"architecture checks shared capability packages in isolation while workspace check rejects cross-workspace bypasses",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = sharedPackageFixture(t);
 		project.write(
@@ -61,7 +61,7 @@ test(
 
 test(
 	"architecture rejects private capability files and wildcards in shared capability package exports",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = sharedPackageFixture(t, {
 			exports: {
@@ -98,7 +98,7 @@ test(
 
 test(
 	"architecture rejects null-restricted subpaths, supports root conditional exports, and rejects exact-directory relative imports",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const restricted = sharedPackageFixture(t, {
 			exports: {
@@ -166,7 +166,7 @@ test(
 
 test(
 	"architecture enforces capabilitiesPackage linkage, publicModules, and workspace opt-in",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = sharedPackageFixture(t);
 		project.write(

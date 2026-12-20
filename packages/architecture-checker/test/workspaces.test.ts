@@ -3,12 +3,12 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { fixture, validGraph } from "./helpers/fixtures.ts";
 import { sharedPackageFixture } from "./helpers/packages.ts";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { packageInterfaceTests } from "./helpers/tags.ts";
 import { checkScript } from "../src/config.ts";
 
 test(
 	"architecture workspace check rejects a deployable backend without opt-in",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		project.write("apps/example/Dockerfile", "FROM scratch\n");
@@ -30,7 +30,7 @@ test(
 
 test(
 	"architecture workspace check discovers non-Dockerfile capability apps and ignores plain frontend apps",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		fs.rmSync(path.join(project.root, "apps/example/quality.config.json"));
@@ -76,7 +76,7 @@ test(
 
 test(
 	"architecture workspace check rejects misconfigured quality.config.json fields",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		project.write(
@@ -107,7 +107,7 @@ for (const invalidPath of [
 ]) {
 	test(
 		`architecture workspace check rejects invalid sharedAdapterModules entry ${invalidPath}`,
-		serviceCompositionTests,
+		packageInterfaceTests,
 		(t) => {
 			const project = fixture(t);
 			project.write(
@@ -135,7 +135,7 @@ for (const invalidPath of [
 
 test(
 	"architecture workspace check rejects non-Dockerfile app with quality.config.json missing lint:architecture",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		const rejected = project.runWorkspaces();
@@ -154,7 +154,7 @@ for (const [name, directory, specifier] of [
 ]) {
 	test(
 		`architecture workspace check rejects ${name} bypassing the deployed example contract`,
-		serviceCompositionTests,
+		packageInterfaceTests,
 		(t) => {
 			const project = fixture(t);
 			project.optIn();
@@ -175,7 +175,7 @@ for (const [name, directory, specifier] of [
 for (const directory of ["test", "scripts"]) {
 	test(
 		`architecture workspace check rejects another workspace ${directory} importing a deployable application`,
-		serviceCompositionTests,
+		packageInterfaceTests,
 		(t) => {
 			const project = fixture(t);
 			project.optIn();
@@ -195,7 +195,7 @@ for (const directory of ["test", "scripts"]) {
 
 test(
 	"architecture workspace check discovers a delegating composition root but ignores applications that only consume capability contracts",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = sharedPackageFixture(t);
 		project.write(
@@ -246,7 +246,7 @@ test(
 
 test(
 	"the application check ignores other workspaces, so their edits cannot change its result",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		project.optIn();

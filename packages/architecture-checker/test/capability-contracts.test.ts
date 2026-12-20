@@ -6,11 +6,11 @@ import {
 	fixture,
 	validGraph,
 } from "./helpers/fixtures.ts";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { packageInterfaceTests } from "./helpers/tags.ts";
 
 test(
 	"architecture accepts deliberate named re-exports and rejects wildcard exports",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -33,7 +33,7 @@ test(
 
 test(
 	"architecture rejects behavior in capability entries",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -51,7 +51,7 @@ test(
 
 test(
 	"architecture allows public contract declarations in contract modules and private tagged errors inside exported layers",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = contractPlacementFixture(t);
 		const valid = project.run();
@@ -61,7 +61,7 @@ test(
 
 test(
 	"architecture rejects inline contract declarations in capability index.ts",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const inlineProject = contractPlacementFixture(t);
 		inlineProject.source(
@@ -89,7 +89,7 @@ test(
 
 test(
 	"architecture rejects type wildcard exports in capability index.ts",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const wildcardProject = contractPlacementFixture(t);
 		wildcardProject.source(
@@ -106,7 +106,7 @@ test(
 
 test(
 	"architecture rejects split import and specifier-less export indirection in capability index.ts",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const splitProject = contractPlacementFixture(t);
 		splitProject.source(
@@ -137,7 +137,7 @@ test(
 
 test(
 	"architecture rejects misplaced public contracts in implementation files including merged, hoisted, aliased, and wildcard exports",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = contractPlacementFixture(t);
 		project.source(
@@ -186,7 +186,7 @@ test(
 
 test(
 	"architecture traces contracts that implementation files import and re-export within their capability",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = contractPlacementFixture(t);
 		project.source(
@@ -236,7 +236,7 @@ test(
 
 test(
 	"architecture rejects standalone exported service keys in implementation files including specifier-less and default exports",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const standaloneKeyProject = contractPlacementFixture(t);
 		standaloneKeyProject.source(
@@ -271,7 +271,7 @@ test(
 
 test(
 	"architecture rejects capability contract modules importing implementation files",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const leakedProject = contractPlacementFixture(t);
 		leakedProject.source(
@@ -296,7 +296,7 @@ test(
 
 test(
 	"architecture requires a contract.ts module for every capability directory",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const missingProject = contractPlacementFixture(t);
 		fs.rmSync(
@@ -321,7 +321,7 @@ test(
 
 test(
 	"architecture rejects Symbol.for service tokens in backend source while allowing Effect service keys and other Symbol APIs",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);

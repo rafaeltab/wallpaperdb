@@ -19,7 +19,11 @@ import {
 	plannedTasks,
 } from "./lib/make-dry-run.ts";
 import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
-import { functionalDetailTests, commandTests } from "./test-tags.ts";
+import {
+	commandTests,
+	functionalDetailTests,
+	packageInterfaceTests,
+} from "./test-tags.ts";
 
 function workspaceFixture(t: TestContext & object) {
 	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-make-selector-"));
@@ -547,7 +551,7 @@ test("local infrastructure owns its stream setup test", commandTests, () => {
 
 test(
 	"specialized test shortcuts are absent from the Make interface",
-	commandTests,
+	packageInterfaceTests,
 	() => {
 		const source = readFileSync("Makefile", "utf8");
 		for (const name of [
@@ -867,7 +871,7 @@ test(
 
 test(
 	"E2E workflow enables Vercel Remote Cache for container E2E while keeping browser E2E uncached",
-	commandTests,
+	packageInterfaceTests,
 	() => {
 		const source = readFileSync(".github/workflows/e2e.yml", "utf8");
 		const jobs = Object.fromEntries(

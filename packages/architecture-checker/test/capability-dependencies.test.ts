@@ -4,11 +4,11 @@ import {
 	fixture,
 	validGraph,
 } from "./helpers/fixtures.ts";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { packageInterfaceTests } from "./helpers/tags.ts";
 
 test(
 	"ingestor capability arrangement accepts a public upload call and private collaborators",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(
 			t,
@@ -64,7 +64,7 @@ test(
 
 test(
 	"architecture discovers capability directories without a names list",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t, {}, { publicModules: [] });
 		project.source(
@@ -94,7 +94,7 @@ test(
 
 test(
 	"architecture requires an index entry for every capability directory",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t, {}, { publicModules: [] });
 		project.source(
@@ -109,7 +109,7 @@ test(
 
 test(
 	"architecture accepts public capability calls, private collaborators and adapter technology",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -123,7 +123,7 @@ test(
 
 test(
 	"architecture rejects another capability importing private implementation",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -141,7 +141,7 @@ test(
 
 test(
 	"architecture rejects private implementation imports from external tests",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -159,7 +159,7 @@ test(
 
 test(
 	"architecture rejects vendor dependencies inside capabilities",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		project.source(
@@ -176,7 +176,7 @@ test(
 
 test(
 	"architecture rejects outward application dependencies on adapters",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -194,7 +194,7 @@ test(
 
 test(
 	"architecture allows intra-adapter imports, port imports, composition wiring, and declared sharedAdapterModules entry points",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = adapterIsolationFixture(t);
 		const valid = project.run();
@@ -204,7 +204,7 @@ test(
 
 test(
 	"architecture rejects direct static and dynamic imports between driven adapters",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = adapterIsolationFixture(t);
 		project.source(
@@ -227,7 +227,7 @@ test(
 
 test(
 	"architecture rejects driven-adapter imports of undeclared top-level adapter files and private shared-adapter internals",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = adapterIsolationFixture(t);
 		project.source(
@@ -255,7 +255,7 @@ test(
 
 test(
 	"architecture rejects shared adapter modules importing regular driven adapters",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = adapterIsolationFixture(t);
 		project.source(
@@ -272,7 +272,7 @@ test(
 
 test(
 	"architecture rejects sharedAdapterModules entries missing their index.ts entry point",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = adapterIsolationFixture(t);
 		project.write(
@@ -297,7 +297,7 @@ test(
 for (const invalidPath of ["adapters/..", "adapters/."]) {
 	test(
 		`architecture rejects path-traversal sharedAdapterModules entry ${invalidPath}`,
-		serviceCompositionTests,
+		packageInterfaceTests,
 		(t) => {
 			const project = adapterIsolationFixture(t);
 			project.source("index.ts", "export const root = true;\n");
@@ -317,7 +317,7 @@ for (const invalidPath of ["adapters/..", "adapters/."]) {
 
 test(
 	"architecture checks literal dynamic imports against entry points",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		validGraph(project);
@@ -335,7 +335,7 @@ test(
 
 test(
 	"architecture reports dependency cycles including private collaborators",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		project.source(
@@ -360,7 +360,7 @@ test(
 
 test(
 	"architecture rejects container injection even in adapters",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t);
 		project.source(
@@ -377,7 +377,7 @@ test(
 
 test(
 	"architecture permits an explicitly authorized shared policy only in its consuming capability",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t, {
 			catalogue: ["@wallpaperdb/profile-markdown"],
@@ -417,7 +417,7 @@ test(
 
 test(
 	"architecture shared-policy exception does not allow vendor dependencies or package subpaths",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = fixture(t, {
 			catalogue: ["@wallpaperdb/profile-markdown"],

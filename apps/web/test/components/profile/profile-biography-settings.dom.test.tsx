@@ -84,7 +84,7 @@ describe('Biography settings', componentTests, () => {
       });
   });
 
-  it('refreshes an exhausted same-Markdown wallpaper embed when the owner deliberately refreshes Biography', async () => {
+  it('refreshes an exhausted same-Markdown wallpaper embed when the owner returns to the Biography preview', async () => {
     vi.useFakeTimers();
     const initial = { ...profile, biographyMarkdown: '![Forest](wallpaper:wlpr_own)' };
     vi.mocked(userApi.ensureProfile).mockResolvedValue(initial);
@@ -114,7 +114,9 @@ describe('Biography settings', componentTests, () => {
         ],
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh preview' }));
+    expect(screen.queryByRole('button', { name: 'Refresh preview' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
     expect(request).toHaveBeenCalledTimes(5);

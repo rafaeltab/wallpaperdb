@@ -36,7 +36,6 @@ export function ProfileInlineField(props: Props) {
 function InlineField({ field, profile, tokenProvider }: Props) {
   const errorId = useId();
   const [preview, setPreview] = useState(false);
-  const [previewRevision, setPreviewRevision] = useState(0);
   const { editor, state } = useProfileEditor(field, profile, tokenProvider);
   const { edit, phase, busy } = state;
   const container = useRef<HTMLDivElement>(null);
@@ -130,8 +129,6 @@ function InlineField({ field, profile, tokenProvider }: Props) {
       refs={{ container, textarea, opener }}
       preview={preview}
       setPreview={setPreview}
-      previewRevision={previewRevision}
-      refreshPreview={() => setPreviewRevision((revision) => revision + 1)}
     />
   ) : (
     <IdentityField
@@ -275,14 +272,10 @@ function BiographyField({
   finish,
   preview,
   setPreview,
-  previewRevision,
-  refreshPreview,
 }: FieldViewProps & {
   refs: Pick<EditorRefs, 'container' | 'textarea' | 'opener'>;
   preview: boolean;
   setPreview: (value: boolean) => void;
-  previewRevision: number;
-  refreshPreview: () => void;
 }) {
   const { edit, error, validationError, locked } = state;
   const { container, textarea, opener } = refs;
@@ -332,18 +325,7 @@ function BiographyField({
                   markdown={edit.value}
                   profileId={profile.id}
                   maxCharacters={maxCharacters}
-                  refreshKey={previewRevision}
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="mt-3"
-                  disabled={locked}
-                  onClick={refreshPreview}
-                >
-                  Refresh preview
-                </Button>
               </section>
             ) : (
               <Textarea

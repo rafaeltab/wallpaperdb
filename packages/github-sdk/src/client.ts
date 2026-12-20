@@ -1,17 +1,17 @@
 import { accessChecks } from './access-checks.js';
 import { batchedReads } from './batched-reads.js';
-import { checkRequirementReads } from './check-requirements.js';
-import { commitOperations } from './commit-operations.js';
+import { checkRequirementReads } from './checks/check-requirements.js';
+import { workflowOperations } from './checks/workflow-operations.js';
+import { commitOperations } from './commits/commit-operations.js';
 import type { GitHub, GitHubConfig } from './contract.js';
-import { issueOperations } from './issue-operations.js';
-import { projectOperations } from './project-operations.js';
-import { pullRequestOperations } from './pull-request-operations.js';
-import { rateLimitSchema } from './rate-limit.js';
-import { readRepositoryData, readRepositoryDocument } from './repository.js';
-import { createRequests } from './requests.js';
-import { stackOperations } from './stack-operations.js';
-import { createTransport } from './transport.js';
-import { workflowOperations } from './workflow-operations.js';
+import { issueOperations } from './issues/issue-operations.js';
+import { projectOperations } from './projects/project-operations.js';
+import { pullRequestOperations } from './pull-requests/pull-request-operations.js';
+import { rateLimitSchema } from './quota/rate-limit.js';
+import { readRepositoryData, readRepositoryDocument } from './repository/repository.js';
+import { stackOperations } from './stacks/stack-operations.js';
+import { createRequests } from './transport/requests.js';
+import { createTransport } from './transport/transport.js';
 
 export function createGitHub(config: GitHubConfig): GitHub {
   const requests = createRequests(createTransport(config));

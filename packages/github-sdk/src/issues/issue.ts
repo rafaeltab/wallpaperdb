@@ -1,0 +1,348 @@
+import { z } from 'zod';
+import {
+  actor,
+  actorFragment,
+  authorAssociation,
+  cannotUpdateReasons,
+  type IssueReference,
+  issueReference,
+  issueReferenceFragment,
+  issueState,
+  label,
+  lockReason,
+  type PullRequestReference,
+  pullRequestReference,
+  pullRequestReferenceFragment,
+  subscriptionState,
+  user,
+} from '../objects/related-objects.js';
+import { count } from '../objects/scalars.js';
+import { fieldValue, fieldValueFragment } from '../projects/project-field-values.js';
+import { completeConnection } from '../transport/connections.js';
+import { selectFields } from '../transport/field-selection.js';
+
+const fieldValueAlias = (index: number) => `projectField${index}`;
+
+function fieldValueSelections(projectFields: readonly string[]): string {
+  return projectFields
+    .map(
+      (_, index) => `
+      ${fieldValueAlias(index)}: fieldValueByName(name: $${fieldValueAlias(index)}) {
+        ...ProjectItemFieldValueFields
+      }`
+    )
+    .join('');
+}
+
+/**
+ * Every field of GitHub's `Issue` that is read is selected as it is, except those named here. No
+ * connection is nested in another, so a query costs one point per hundred connections.
+ */
+const nestedSelections = (projectFields: readonly string[]): Readonly<Record<string, string>> => ({
+  assignees: `assignees(first: 100) {
+    nodes {
+      __typename
+      avatarUrl
+      id
+      login
+      name
+      resourcePath
+      url
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }`,
+  author: `author {
+    ...ActorFields
+  }`,
+  blockedBy: `blockedBy(first: 100) {
+    nodes {
+      ...IssueReferenceFields
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }`,
+  closedByPullRequestsReferences: `closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {
+    nodes {
+      ...PullRequestReferenceFields
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }`,
+  comments: `comments {
+    totalCount
+  }`,
+  labels: `labels(first: 100) {
+    nodes {
+      color
+      createdAt
+      description
+      id
+      isDefault
+      name
+      resourcePath
+      updatedAt
+      url
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }`,
+  parent: `parent {
+    ...IssueReferenceFields
+  }`,
+  projectItems: `projectItems(first: 100) {
+    nodes {
+      createdAt
+      fullDatabaseId
+      id
+      isArchived
+      project {
+        closed
+        id
+        number
+        owner {
+          __typename
+          id
+          ... on Organization {
+            login
+          }
+          ... on User {
+            login
+          }
+        }
+        title
+        url
+      }
+      type
+      updatedAt${fieldValueSelections(projectFields)}
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }`,
+  timelineItems: `timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
+    nodes {
+      __typename
+      ... on CrossReferencedEvent {
+        actor {
+          ...ActorFields
+        }
+        createdAt
+        id
+        isCrossRepository
+        referencedAt
+        resourcePath
+        source {
+          __typename
+          ... on Issue {
+            id
+            issueState: state
+            number
+            title
+            url
+          }
+          ... on PullRequest {
+            id
+            number
+            pullRequestState: state
+            title
+            url
+          }
+        }
+        url
+        willCloseTarget
+      }
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }`,
+});
+
+export function projectFieldDeclarations(projectFields: readonly string[]): string {
+  return projectFields.map((_, index) => `, $${fieldValueAlias(index)}: String!`).join('');
+}
+
+export function projectFieldVariables(projectFields: readonly string[]): Record<string, string> {
+  return Object.fromEntries(projectFields.map((name, index) => [fieldValueAlias(index), name]));
+}
+
+/**
+ * An issue and a pull request report different kinds of `state`, which one GraphQL selection can
+ * hold only under two names.
+ */
+const crossReferenceSource = z
+  .discriminatedUnion('__typename', [
+    issueReference.omit({ state: true }).extend({ issueState: issueReference.shape.state }),
+    pullRequestReference
+      .omit({ state: true })
+      .extend({ pullRequestState: pullRequestReference.shape.state }),
+  ])
+  .transform((source): IssueReference | PullRequestReference => {
+    if (source.__typename === 'Issue') {
+      const { issueState, ...issue } = source;
+      return { ...issue, state: issueState };
+    }
+    const { pullRequestState, ...pullRequest } = source;
+    return { ...pullRequest, state: pullRequestState };
+  });
+
+const crossReferencedEvent = z.object({
+  __typename: z.literal('CrossReferencedEvent'),
+  actor: actor.nullable(),
+  createdAt: z.string(),
+  id: z.string(),
+  isCrossRepository: z.boolean(),
+  referencedAt: z.string(),
+  resourcePath: z.string(),
+  source: crossReferenceSource,
+  url: z.string(),
+  willCloseTarget: z.boolean(),
+});
+
+const namedFieldValue = fieldValue.nullable();
+
+const projectItemFields = z.object({
+  createdAt: z.string(),
+  fullDatabaseId: z.string().nullable(),
+  id: z.string(),
+  isArchived: z.boolean(),
+  project: z.object({
+    closed: z.boolean(),
+    id: z.string(),
+    number: count,
+    owner: z.object({ __typename: z.string(), id: z.string(), login: z.string() }),
+    title: z.string(),
+    url: z.string(),
+  }),
+  type: z.enum(['ISSUE', 'PULL_REQUEST', 'DRAFT_ISSUE', 'REDACTED']),
+  updatedAt: z.string(),
+});
+
+export type ProjectItemFieldValue = z.infer<typeof namedFieldValue>;
+
+/** `fieldValues` holds each Project field the read named; `null` where the item has no value. */
+export type ProjectItem = z.infer<typeof projectItemFields> & {
+  readonly fieldValues: Readonly<Record<string, ProjectItemFieldValue>>;
+};
+
+function projectItemSchema(projectFields: readonly string[]) {
+  return projectItemFields.passthrough().transform((answered, context): ProjectItem => {
+    const fieldValues: Record<string, ProjectItemFieldValue> = {};
+    projectFields.forEach((name, index) => {
+      const alias = fieldValueAlias(index);
+      const decoded = namedFieldValue.safeParse(answered[alias]);
+      if (decoded.success) fieldValues[name] = decoded.data;
+      else {
+        for (const issue of decoded.error.issues) {
+          context.addIssue({ ...issue, path: [alias, ...issue.path] });
+        }
+      }
+    });
+    return { ...projectItemFields.parse(answered), fieldValues };
+  });
+}
+
+const scalarFields = {
+  activeLockReason: lockReason.nullable(),
+  authorAssociation,
+  body: z.string(),
+  bodyHTML: z.string(),
+  bodyResourcePath: z.string(),
+  bodyText: z.string(),
+  bodyUrl: z.string(),
+  closed: z.boolean(),
+  closedAt: z.string().nullable(),
+  createdAt: z.string(),
+  createdViaEmail: z.boolean(),
+  databaseId: count.nullable(),
+  fullDatabaseId: z.string().nullable(),
+  id: z.string(),
+  includesCreatedEdit: z.boolean(),
+  isPinned: z.boolean().nullable(),
+  isReadByViewer: z.boolean().nullable(),
+  lastEditedAt: z.string().nullable(),
+  locked: z.boolean(),
+  number: count,
+  publishedAt: z.string().nullable(),
+  resourcePath: z.string(),
+  state: issueState,
+  stateReason: z.enum(['REOPENED', 'NOT_PLANNED', 'COMPLETED', 'DUPLICATE']).nullable(),
+  title: z.string(),
+  titleHTML: z.string(),
+  trackedIssuesCount: count,
+  updatedAt: z.string(),
+  url: z.string(),
+  viewerCanAssign: z.boolean(),
+  viewerCanClose: z.boolean(),
+  viewerCanDelete: z.boolean(),
+  viewerCanLabel: z.boolean(),
+  viewerCanReact: z.boolean(),
+  viewerCanReopen: z.boolean(),
+  viewerCanSetFields: z.boolean().nullable(),
+  viewerCanSetMilestone: z.boolean(),
+  viewerCanSetStatus: z.boolean(),
+  viewerCanSubscribe: z.boolean(),
+  viewerCanType: z.boolean().nullable(),
+  viewerCanUpdate: z.boolean(),
+  viewerCanUpdateMetadata: z.boolean().nullable(),
+  viewerCannotUpdateReasons: cannotUpdateReasons,
+  viewerDidAuthor: z.boolean(),
+  viewerSubscription: subscriptionState.nullable(),
+  viewerThreadSubscriptionFormAction: z.enum(['NONE', 'SUBSCRIBE', 'UNSUBSCRIBE']).nullable(),
+  viewerThreadSubscriptionStatus: z
+    .enum([
+      'UNAVAILABLE',
+      'DISABLED',
+      'IGNORING_LIST',
+      'SUBSCRIBED_TO_THREAD_EVENTS',
+      'IGNORING_THREAD',
+      'SUBSCRIBED_TO_LIST',
+      'SUBSCRIBED_TO_THREAD_TYPE',
+      'SUBSCRIBED_TO_THREAD',
+      'NONE',
+    ])
+    .nullable(),
+};
+
+export function issueSchema(projectFields: readonly string[]) {
+  return z.object({
+    ...scalarFields,
+    assignees: completeConnection(user),
+    author: actor.nullable(),
+    blockedBy: completeConnection(issueReference),
+    closedByPullRequestsReferences: completeConnection(pullRequestReference),
+    comments: z.object({ totalCount: count }),
+    labels: completeConnection(label),
+    parent: issueReference.nullable(),
+    projectItems: completeConnection(projectItemSchema(projectFields)),
+    timelineItems: completeConnection(crossReferencedEvent),
+  });
+}
+
+// biome-ignore lint/plugin/noTypeAssertion: Object.keys returns string[] rather than the schema's field names
+const issueFields = Object.keys(issueSchema([]).shape) as (keyof Issue)[];
+
+export function issueFragments(
+  projectFields: readonly string[],
+  fields: readonly (keyof Issue)[] = issueFields
+): readonly string[] {
+  const selected = selectFields(
+    { name: 'IssueFields', type: 'Issue' },
+    fields,
+    nestedSelections(projectFields),
+    [actorFragment, issueReferenceFragment, pullRequestReferenceFragment]
+  );
+  return projectFields.length > 0 ? [...selected, fieldValueFragment] : selected;
+}
+
+/**
+ * Field names and values follow GitHub's GraphQL `Issue` object. A connection is the complete list
+ * of its nodes, and `timelineItems` holds the issue's cross-reference events.
+ */
+export type Issue = z.infer<ReturnType<typeof issueSchema>>;
+export type CrossReferencedEvent = z.infer<typeof crossReferencedEvent>;

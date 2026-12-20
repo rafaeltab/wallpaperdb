@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { branchTip, defaultBranch, defaultBranchSelection } from './branches.js';
+import { branchTip, defaultBranch, defaultBranchSelection } from './commits/branches.js';
 import type {
   BranchLookup,
   FieldSelection,
@@ -14,24 +14,24 @@ import type {
   ItemSelection,
   PullRequestLookup,
 } from './contract.js';
-import { fieldsOf } from './field-selection.js';
 import {
   type Issue,
   issueFragments,
   issueSchema,
   projectFieldDeclarations,
   projectFieldVariables,
-} from './issue.js';
-import { named } from './names.js';
-import { issueNumber, pullRequestNumber } from './numbers.js';
-import { pullRequestFragments, pullRequestSchema } from './pull-request.js';
-import { fragmentDefinitions } from './related-objects.js';
-import { type Decoder, type Requests, undecodable } from './requests.js';
+} from './issues/issue.js';
+import { named } from './objects/names.js';
+import { issueNumber, pullRequestNumber } from './objects/numbers.js';
+import { fragmentDefinitions } from './objects/related-objects.js';
+import { pullRequestFragments, pullRequestSchema } from './pull-requests/pull-request.js';
 import {
   type SelectedPullRequest,
   selectedPullRequestFragments,
   selectedPullRequestSchema,
-} from './selected-pull-request.js';
+} from './pull-requests/selected-pull-request.js';
+import { fieldsOf } from './transport/field-selection.js';
+import { type Decoder, type Requests, undecodable } from './transport/requests.js';
 
 type BatchedReads = Pick<
   GitHub,

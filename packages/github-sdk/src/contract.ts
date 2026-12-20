@@ -1,18 +1,18 @@
-import type { BranchRef } from './branch-ref.js';
-import type { CommitRelation } from './commit-relation.js';
-import type { CommitComparison } from './comparison.js';
-import type { Issue } from './issue.js';
-import type { ListedProjectItem, Project } from './project.js';
-import type { IndexedProjectItem } from './project-index.js';
-import type { RestIssue } from './issue-dependencies.js';
-import type { PullRequest } from './pull-request.js';
-import type { PullRequestMerge } from './pull-request-merge.js';
-import type { RateLimit } from './rate-limit.js';
-import type { RestPullRequest } from './rest-pull-request.js';
-import type { Repository } from './repository.js';
-import type { SelectedPullRequest } from './selected-pull-request.js';
-import type { Stack, StackDetails } from './stack.js';
-import type { WorkflowJob, WorkflowRun } from './workflow-runs.js';
+import type { WorkflowJob, WorkflowRun } from './checks/workflow-runs.js';
+import type { BranchRef } from './commits/branch-ref.js';
+import type { CommitRelation } from './commits/commit-relation.js';
+import type { CommitComparison } from './commits/comparison.js';
+import type { Issue } from './issues/issue.js';
+import type { RestIssue } from './issues/issue-dependencies.js';
+import type { ListedProjectItem, Project } from './projects/project.js';
+import type { IndexedProjectItem } from './projects/project-index.js';
+import type { PullRequest } from './pull-requests/pull-request.js';
+import type { PullRequestMerge } from './pull-requests/pull-request-merge.js';
+import type { RestPullRequest } from './pull-requests/rest-pull-request.js';
+import type { SelectedPullRequest } from './pull-requests/selected-pull-request.js';
+import type { RateLimit } from './quota/rate-limit.js';
+import type { Repository } from './repository/repository.js';
+import type { Stack, StackDetails } from './stacks/stack.js';
 
 export interface ProjectReference {
   readonly owner: string;

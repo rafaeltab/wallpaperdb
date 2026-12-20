@@ -1,7 +1,9 @@
-export type { BranchRef, CommitDetails, GitActor, GitSignature } from './branch-ref.js';
+export type { CheckRun, StatusCheckRollup, StatusContext } from './checks/status-checks.js';
+export type { WorkflowJob, WorkflowRun, WorkflowStep } from './checks/workflow-runs.js';
 export { createGitHub } from './client.js';
-export type { CommitRelation } from './commit-relation.js';
-export type { ChangedFile, CommitComparison, RestCommit } from './comparison.js';
+export type { BranchRef, CommitDetails, GitActor, GitSignature } from './commits/branch-ref.js';
+export type { CommitRelation } from './commits/commit-relation.js';
+export type { ChangedFile, CommitComparison, RestCommit } from './commits/comparison.js';
 export type {
   Access,
   BranchLookup,
@@ -45,25 +47,13 @@ export type {
   WorkflowRunList,
   WorkflowRunListOptions,
 } from './contract.js';
-export type { CrossReferencedEvent, Issue, ProjectItem, ProjectItemFieldValue } from './issue.js';
-export type { RestIssue } from './issue-dependencies.js';
 export type {
-  ListedProjectItem,
-  Project,
-  ProjectField,
-  ProjectItemContent,
-} from './project.js';
-export type { ProjectFieldValue } from './project-field-values.js';
-export type {
-  BaseRefEvent,
-  PullRequest,
-  PullRequestReview,
-  RequestedReviewer,
-  ReviewRequest,
-} from './pull-request.js';
-export type { PullRequestMerge } from './pull-request-merge.js';
-export type { IndexedProjectItem } from './project-index.js';
-export type { RateLimit, ResourceQuota } from './rate-limit.js';
+  CrossReferencedEvent,
+  Issue,
+  ProjectItem,
+  ProjectItemFieldValue,
+} from './issues/issue.js';
+export type { RestIssue } from './issues/issue-dependencies.js';
 export type {
   Actor,
   Commit,
@@ -72,16 +62,31 @@ export type {
   PullRequestReference,
   Ref,
   User,
-} from './related-objects.js';
-export type { Repository } from './repository.js';
-export type { RestLabel, RestUser } from './rest-objects.js';
-export type { RestPullRequest } from './rest-pull-request.js';
-export type { SelectedPullRequest } from './selected-pull-request.js';
+} from './objects/related-objects.js';
+export type { RestLabel, RestUser } from './objects/rest-objects.js';
+export type {
+  ListedProjectItem,
+  Project,
+  ProjectField,
+  ProjectItemContent,
+} from './projects/project.js';
+export type { ProjectFieldValue } from './projects/project-field-values.js';
+export type { IndexedProjectItem } from './projects/project-index.js';
+export type {
+  BaseRefEvent,
+  PullRequest,
+  PullRequestReview,
+  RequestedReviewer,
+  ReviewRequest,
+} from './pull-requests/pull-request.js';
+export type { PullRequestMerge } from './pull-requests/pull-request-merge.js';
+export type { RestPullRequest } from './pull-requests/rest-pull-request.js';
+export type { SelectedPullRequest } from './pull-requests/selected-pull-request.js';
+export type { RateLimit, ResourceQuota } from './quota/rate-limit.js';
+export type { Repository } from './repository/repository.js';
 export type {
   Stack,
   StackDetails,
   StackPullRequest,
   StackPullRequestDetails,
-} from './stack.js';
-export type { CheckRun, StatusCheckRollup, StatusContext } from './status-checks.js';
-export type { WorkflowJob, WorkflowRun, WorkflowStep } from './workflow-runs.js';
+} from './stacks/stack.js';

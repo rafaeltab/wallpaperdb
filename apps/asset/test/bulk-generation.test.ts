@@ -57,11 +57,18 @@ const counts = (
   ...values,
 });
 
-function harness(options: { populationPage?: number; pagesPerAdvance?: number } = {}) {
-  const store = controlledBulkGenerationStore();
-  store.activate('revision-a');
+function harness(
+  options: {
+    populationPage?: number;
+    pagesPerAdvance?: number;
+    replica?: MaterializationConfiguration;
+    store?: ReturnType<typeof controlledBulkGenerationStore>;
+  } = {}
+) {
+  const store = options.store ?? controlledBulkGenerationStore();
+  if (!options.store) store.activate('revision-a');
   const runtime = ManagedRuntime.make(
-    makeBulkGenerationLayer(active, options).pipe(
+    makeBulkGenerationLayer(options.replica ?? active, options).pipe(
       Layer.provide(Layer.succeed(BulkGenerationStore, store.port))
     )
   );
@@ -116,6 +123,34 @@ describe('bulk generation planning', capabilityTests, () => {
       });
     } finally {
       await bulk.close();
+    }
+  });
+
+  it('replays a plan for an Asset type the configuration has since dropped', async () => {
+    const store = controlledBulkGenerationStore();
+    store.activate('revision-a');
+    const before = harness({ store });
+    const after = harness({
+      store,
+      replica: { revision: 'revision-b', targets: { wallpaper: active.targets.wallpaper ?? [] } },
+    });
+    try {
+      const original = await before.plan({ kind: 'asset-types', assetTypes: ['picture'] }, 'key-1');
+      store.activate('revision-b');
+      expect(original.kind).toBe('created');
+      expect(await after.plan({ kind: 'asset-types', assetTypes: ['picture'] }, 'key-1')).toEqual(
+        original.kind === 'created' && { kind: 'replayed', plan: original.plan }
+      );
+      expect(
+        await after.plan({ kind: 'asset-types', assetTypes: ['picture', 'wallpaper'] }, 'key-1')
+      ).toEqual({ kind: 'rejected', reason: 'idempotency-conflict' });
+      expect(await after.plan({ kind: 'asset-types', assetTypes: ['picture'] }, 'key-2')).toEqual({
+        kind: 'rejected',
+        reason: 'unknown-asset-type',
+      });
+    } finally {
+      await before.close();
+      await after.close();
     }
   });
 

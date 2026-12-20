@@ -70,6 +70,9 @@ export interface PlanningWork {
 export type CreateOutcome =
   | { readonly kind: 'created' | 'replayed'; readonly plan: Plan }
   | { readonly kind: 'idempotency-conflict' | 'configuration-changed' };
+type ReplayOutcome =
+  | { readonly kind: 'replayed'; readonly plan: Plan }
+  | { readonly kind: 'idempotency-conflict' };
 
 /** Plans are created with their idempotency record and initial summaries atomically. The store
  * assigns the population high-water mark. Population pages are read after the leased cursor in
@@ -86,6 +89,12 @@ export interface BulkGenerationStorePort {
     readonly scope: PlanScope;
     readonly summaries: readonly TargetSummary[];
   }) => Effect.Effect<CreateOutcome, BulkGenerationFailure>;
+  /** The plan recorded under an idempotency key for an equal request, a conflict for a different
+   * one, or nothing when the key is unused. */
+  readonly replay: (
+    idempotencyKey: string,
+    request: string
+  ) => Effect.Effect<ReplayOutcome | undefined, BulkGenerationFailure>;
   /** The plan, and the currently active materialization revision. */
   readonly read: (
     planId: string

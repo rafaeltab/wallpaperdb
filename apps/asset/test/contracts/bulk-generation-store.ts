@@ -123,6 +123,14 @@ export function bulkGenerationStoreContract(
       expect(await run(harness.port.create({ ...draft, request: 'request-b' }))).toEqual({
         kind: 'idempotency-conflict',
       });
+      expect(await run(harness.port.replay(key, 'request-a'))).toEqual({
+        kind: 'replayed',
+        plan: created.plan,
+      });
+      expect(await run(harness.port.replay(key, 'request-b'))).toEqual({
+        kind: 'idempotency-conflict',
+      });
+      expect(await run(harness.port.replay(randomUUID(), 'request-a'))).toBeUndefined();
     })
   );
 

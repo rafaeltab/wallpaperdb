@@ -69,16 +69,19 @@ export function controlledBulkGenerationStore(
       );
     }
   };
+  const replayed = (idempotencyKey: string, request: string) => {
+    const recorded = requests.get(idempotencyKey);
+    if (!recorded) return undefined;
+    const stored = plans.get(recorded.planId);
+    if (recorded.request !== request || !stored) return { kind: 'idempotency-conflict' } as const;
+    return { kind: 'replayed', plan: stored.plan } as const;
+  };
   const port: BulkGenerationStorePort = {
+    replay: (idempotencyKey, request) => Effect.sync(() => replayed(idempotencyKey, request)),
     create: (draft) =>
       Effect.sync(() => {
-        const recorded = requests.get(draft.idempotencyKey);
-        if (recorded) {
-          const stored = plans.get(recorded.planId);
-          if (recorded.request !== draft.request || !stored)
-            return { kind: 'idempotency-conflict' } as const;
-          return { kind: 'replayed', plan: stored.plan } as const;
-        }
+        const recorded = replayed(draft.idempotencyKey, draft.request);
+        if (recorded) return recorded;
         if (active !== draft.revision) return { kind: 'configuration-changed' } as const;
         const plan: Plan = {
           planId: draft.planId,

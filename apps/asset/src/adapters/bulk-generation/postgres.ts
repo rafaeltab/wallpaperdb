@@ -80,6 +80,21 @@ async function activeRevision(tx: Transaction) {
   return active?.revision ?? null;
 }
 
+async function findReplay(db: Database | Transaction, idempotencyKey: string, request: string) {
+  const [recorded] = await db
+    .select()
+    .from(bulkGenerationRequests)
+    .where(eq(bulkGenerationRequests.idempotencyKey, idempotencyKey));
+  if (!recorded) return undefined;
+  if (recorded.request !== request) return { kind: 'idempotency-conflict' } as const;
+  const [row] = await db
+    .select()
+    .from(bulkGenerationPlans)
+    .where(eq(bulkGenerationPlans.id, recorded.resourceId));
+  if (!row) throw new BulkGenerationPersistenceError({ message: 'Plan missing' });
+  return { kind: 'replayed', plan: planOfRow(row) } as const;
+}
+
 async function addSummaries(tx: Transaction, planId: string, summaries: readonly TargetSummary[]) {
   if (summaries.length === 0) return;
   await tx
@@ -141,21 +156,7 @@ export function bulkGenerationPostgresLayer(options: Options) {
         create: (draft) =>
           run('create', (db) =>
             db.transaction(async (tx) => {
-              const replay = async () => {
-                const [recorded] = await tx
-                  .select()
-                  .from(bulkGenerationRequests)
-                  .where(eq(bulkGenerationRequests.idempotencyKey, draft.idempotencyKey));
-                if (!recorded) return undefined;
-                if (recorded.request !== draft.request)
-                  return { kind: 'idempotency-conflict' } as const;
-                const [row] = await tx
-                  .select()
-                  .from(bulkGenerationPlans)
-                  .where(eq(bulkGenerationPlans.id, recorded.resourceId));
-                if (!row) throw new BulkGenerationPersistenceError({ message: 'Plan missing' });
-                return { kind: 'replayed', plan: planOfRow(row) } as const;
-              };
+              const replay = () => findReplay(tx, draft.idempotencyKey, draft.request);
               const replayed = await replay();
               if (replayed) return replayed;
               if ((await activeRevision(tx)) !== draft.revision)
@@ -195,6 +196,8 @@ export function bulkGenerationPostgresLayer(options: Options) {
               return { kind: 'created', plan: planOfRow(row) } as const;
             })
           ),
+        replay: (idempotencyKey, request) =>
+          run('replay', (db) => findReplay(db, idempotencyKey, request)),
         read: (planId) =>
           run('read', (db) =>
             db.transaction(async (tx) => {

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { issue, issueConnections, issueNode, issueResponse } from './fixtures/issue-response.js';
 import { graphqlHeaders } from './fixtures/repository-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
@@ -62,10 +62,8 @@ const projectItem = {
   updatedAt: '2026-01-02T00:00:00Z',
 };
 
-it(
-  'reads an issue with every field GitHub answered and each connection as a complete list',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('issues', drivenAdapterIntegrationTests, () => {
+  it('reads an issue with every field GitHub answered and each connection as a complete list', async () => {
     await withGitHubStub(
       () => json(issueResponse(issueNode(issue)), graphqlHeaders),
       async ({ github }) => {
@@ -74,13 +72,9 @@ it(
         expect(result).toEqual({ ok: true, value: issue, ...graphqlFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'asks for the numbered issue of the configured repository and the named Project fields',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks for the numbered issue of the configured repository and the named Project fields', async () => {
     await withGitHubStub(
       () => json(issueResponse(issueNode(issue)), graphqlHeaders),
       async ({ github, requests }) => {
@@ -100,13 +94,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  "reads each named Project field of an issue's Project items by its name",
-  drivenAdapterIntegrationTests,
-  async () => {
+  it("reads each named Project field of an issue's Project items by its name", async () => {
     const answered = [
       { ...projectItem, projectField0: status, projectField1: estimate, projectField2: null },
     ];
@@ -130,66 +120,62 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  [
-    'a date',
-    {
-      __typename: 'ProjectV2ItemFieldDateValue',
-      createdAt: '2026-01-01T00:00:00Z',
-      databaseId: 903,
-      date: '2026-02-01',
-      field: { __typename: 'ProjectV2Field', dataType: 'DATE', id: 'PVTF_3', name: 'Due' },
-      id: 'PVTFDV_3',
-      updatedAt: '2026-01-02T00:00:00Z',
-    },
-  ],
-  [
-    'an iteration',
-    {
-      __typename: 'ProjectV2ItemFieldIterationValue',
-      createdAt: '2026-01-01T00:00:00Z',
-      databaseId: 904,
-      duration: 14,
-      field: {
-        __typename: 'ProjectV2IterationField',
-        dataType: 'ITERATION',
-        id: 'PVTIF_4',
-        name: 'Sprint',
+  it.each([
+    [
+      'a date',
+      {
+        __typename: 'ProjectV2ItemFieldDateValue',
+        createdAt: '2026-01-01T00:00:00Z',
+        databaseId: 903,
+        date: '2026-02-01',
+        field: { __typename: 'ProjectV2Field', dataType: 'DATE', id: 'PVTF_3', name: 'Due' },
+        id: 'PVTFDV_3',
+        updatedAt: '2026-01-02T00:00:00Z',
       },
-      id: 'PVTFIV_4',
-      iterationId: 'cfc16e4d',
-      startDate: '2026-01-05',
-      title: 'Sprint 1',
-      titleHTML: 'Sprint 1',
-      updatedAt: '2026-01-02T00:00:00Z',
-    },
-  ],
-  [
-    'text',
-    {
-      __typename: 'ProjectV2ItemFieldTextValue',
-      createdAt: '2026-01-01T00:00:00Z',
-      databaseId: null,
-      field: { __typename: 'ProjectV2Field', dataType: 'TEXT', id: 'PVTF_5', name: 'Notes' },
-      id: 'PVTFTV_5',
-      text: 'Waiting on review',
-      updatedAt: '2026-01-02T00:00:00Z',
-    },
-  ],
-  [
-    'a kind whose contents are not read',
-    {
-      __typename: 'ProjectV2ItemFieldLabelValue',
-      field: { __typename: 'ProjectV2Field', dataType: 'LABELS', id: 'PVTF_6', name: 'Labels' },
-    },
-  ],
-])(
-  'reads a Project field value that holds %s',
-  drivenAdapterIntegrationTests,
-  async (_kind, value) => {
+    ],
+    [
+      'an iteration',
+      {
+        __typename: 'ProjectV2ItemFieldIterationValue',
+        createdAt: '2026-01-01T00:00:00Z',
+        databaseId: 904,
+        duration: 14,
+        field: {
+          __typename: 'ProjectV2IterationField',
+          dataType: 'ITERATION',
+          id: 'PVTIF_4',
+          name: 'Sprint',
+        },
+        id: 'PVTFIV_4',
+        iterationId: 'cfc16e4d',
+        startDate: '2026-01-05',
+        title: 'Sprint 1',
+        titleHTML: 'Sprint 1',
+        updatedAt: '2026-01-02T00:00:00Z',
+      },
+    ],
+    [
+      'text',
+      {
+        __typename: 'ProjectV2ItemFieldTextValue',
+        createdAt: '2026-01-01T00:00:00Z',
+        databaseId: null,
+        field: { __typename: 'ProjectV2Field', dataType: 'TEXT', id: 'PVTF_5', name: 'Notes' },
+        id: 'PVTFTV_5',
+        text: 'Waiting on review',
+        updatedAt: '2026-01-02T00:00:00Z',
+      },
+    ],
+    [
+      'a kind whose contents are not read',
+      {
+        __typename: 'ProjectV2ItemFieldLabelValue',
+        field: { __typename: 'ProjectV2Field', dataType: 'LABELS', id: 'PVTF_6', name: 'Labels' },
+      },
+    ],
+  ])('reads a Project field value that holds %s', async (_kind, value) => {
     const answered = [{ ...projectItem, projectField0: value }];
 
     await withGitHubStub(
@@ -203,16 +189,12 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['lacks a field of its kind', { ...status, optionId: undefined }],
-  ['was not answered', undefined],
-])(
-  'fails as malformed when a named Project field value %s',
-  drivenAdapterIntegrationTests,
-  async (_reason, value) => {
+  it.each([
+    ['lacks a field of its kind', { ...status, optionId: undefined }],
+    ['was not answered', undefined],
+  ])('fails as malformed when a named Project field value %s', async (_reason, value) => {
     const answered = [{ ...projectItem, projectField0: value }];
 
     await withGitHubStub(
@@ -229,35 +211,30 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it.each(issueConnections)(
-  'fails as a whole when GitHub holds more %s than it returned',
-  drivenAdapterIntegrationTests,
-  async (truncated) => {
-    await withGitHubStub(
-      () => json(issueResponse(issueNode(issue, { truncated })), graphqlHeaders),
-      async ({ github }) => {
-        const result = await github.readIssue(42);
+  it.each(issueConnections)(
+    'fails as a whole when GitHub holds more %s than it returned',
+    async (truncated) => {
+      await withGitHubStub(
+        () => json(issueResponse(issueNode(issue, { truncated })), graphqlHeaders),
+        async ({ github }) => {
+          const result = await github.readIssue(42);
 
-        expect(result).toEqual({
-          ok: false,
-          failure: {
-            kind: 'incomplete-read',
-            message: `repository.issue.${truncated}: GitHub holds more entries than it returned`,
-          },
-          ...graphqlFacts,
-        });
-      }
-    );
-  }
-);
+          expect(result).toEqual({
+            ok: false,
+            failure: {
+              kind: 'incomplete-read',
+              message: `repository.issue.${truncated}: GitHub holds more entries than it returned`,
+            },
+            ...graphqlFacts,
+          });
+        }
+      );
+    }
+  );
 
-it(
-  'reports a truncated answer that also breaks the schema as malformed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a truncated answer that also breaks the schema as malformed', async () => {
     const node = { ...issueNode(issue, { truncated: 'labels' }), title: null };
 
     await withGitHubStub(
@@ -268,13 +245,9 @@ it(
         expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports an issue GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports an issue GitHub does not have as not found', async () => {
     const notFound = {
       type: 'NOT_FOUND',
       path: ['repository', 'issue'],
@@ -298,39 +271,34 @@ it(
         });
       }
     );
+  });
+
+  it.each([0, -3, 1.5, Number.NaN])(
+    'rejects %s as an issue number without calling GitHub',
+    async (number) => {
+      await withGitHubStub(
+        () => json(issueResponse(issueNode(issue)), graphqlHeaders),
+        async ({ github, requests }) => {
+          await expect(github.readIssue(number)).rejects.toThrow(RangeError);
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
+
+  const otherIssue = { ...issue, number: 43, title: 'Simulate GitHub', id: 'I_kwDOA4' };
+  const missingIssue = (alias: string, number: number) => ({
+    type: 'NOT_FOUND',
+    path: ['repository', alias],
+    locations: [{ line: 6, column: 5 }],
+    message: `Could not resolve to an Issue with the number of ${number}.`,
+  });
+
+  function issuesResponse(issues: Readonly<Record<string, unknown>>, errors?: readonly unknown[]) {
+    return { data: { repository: issues, rateLimit: { cost: 1 } }, ...(errors ? { errors } : {}) };
   }
-);
 
-it.each([0, -3, 1.5, Number.NaN])(
-  'rejects %s as an issue number without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (number) => {
-    await withGitHubStub(
-      () => json(issueResponse(issueNode(issue)), graphqlHeaders),
-      async ({ github, requests }) => {
-        await expect(github.readIssue(number)).rejects.toThrow(RangeError);
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
-
-const otherIssue = { ...issue, number: 43, title: 'Simulate GitHub', id: 'I_kwDOA4' };
-const missingIssue = (alias: string, number: number) => ({
-  type: 'NOT_FOUND',
-  path: ['repository', alias],
-  locations: [{ line: 6, column: 5 }],
-  message: `Could not resolve to an Issue with the number of ${number}.`,
-});
-
-function issuesResponse(issues: Readonly<Record<string, unknown>>, errors?: readonly unknown[]) {
-  return { data: { repository: issues, rateLimit: { cost: 1 } }, ...(errors ? { errors } : {}) };
-}
-
-it(
-  'reads many issues in one request and reports them in the order asked',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads many issues in one request and reports them in the order asked', async () => {
     await withGitHubStub(
       () =>
         json(
@@ -361,13 +329,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports an issue GitHub does not have for its number without hiding the others',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports an issue GitHub does not have for its number without hiding the others', async () => {
     await withGitHubStub(
       () =>
         json(
@@ -391,27 +355,27 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  [
-    'an issue could not be read for another reason',
-    { type: 'FORBIDDEN', path: ['repository', 'issue1'], message: 'Resource not accessible' },
-  ],
-  [
-    'the repository is missing',
-    { type: 'NOT_FOUND', path: ['repository'], message: 'Could not resolve to a Repository.' },
-  ],
-  [
-    'something inside an issue is missing',
-    { type: 'NOT_FOUND', path: ['repository', 'issue1', 'parent'], message: 'Could not resolve.' },
-  ],
-  ['an error names no path', { type: 'NOT_FOUND', message: 'Could not resolve.' }],
-])(
-  'fails a read of many issues as a whole when %s',
-  drivenAdapterIntegrationTests,
-  async (_reason, error) => {
+  it.each([
+    [
+      'an issue could not be read for another reason',
+      { type: 'FORBIDDEN', path: ['repository', 'issue1'], message: 'Resource not accessible' },
+    ],
+    [
+      'the repository is missing',
+      { type: 'NOT_FOUND', path: ['repository'], message: 'Could not resolve to a Repository.' },
+    ],
+    [
+      'something inside an issue is missing',
+      {
+        type: 'NOT_FOUND',
+        path: ['repository', 'issue1', 'parent'],
+        message: 'Could not resolve.',
+      },
+    ],
+    ['an error names no path', { type: 'NOT_FOUND', message: 'Could not resolve.' }],
+  ])('fails a read of many issues as a whole when %s', async (_reason, error) => {
     await withGitHubStub(
       () =>
         json(
@@ -436,13 +400,9 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails a read of many issues as a whole when one of them was not returned completely',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a read of many issues as a whole when one of them was not returned completely', async () => {
     await withGitHubStub(
       () =>
         json(
@@ -464,13 +424,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as malformed when GitHub leaves an asked issue out of its answer',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as malformed when GitHub leaves an asked issue out of its answer', async () => {
     await withGitHubStub(
       () => json(issuesResponse({ issue0: issueNode(issue) }), graphqlHeaders),
       async ({ github }) => {
@@ -482,34 +438,29 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['no issue number', [], 'Reading issues needs at least one issue number.'],
-  [
-    'a number that is not an issue number',
-    [42, 0],
-    'An issue number is a positive integer, not 0.',
-  ],
-])(
-  'rejects a read of many issues given %s, without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_case, numbers, message) => {
-    await withGitHubStub(
-      () => json(issuesResponse({}), graphqlHeaders),
-      async ({ github, requests }) => {
-        await expect(github.readIssues(numbers)).rejects.toThrow(new RangeError(message));
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
+  it.each([
+    ['no issue number', [], 'Reading issues needs at least one issue number.'],
+    [
+      'a number that is not an issue number',
+      [42, 0],
+      'An issue number is a positive integer, not 0.',
+    ],
+  ])(
+    'rejects a read of many issues given %s, without calling GitHub',
+    async (_case, numbers, message) => {
+      await withGitHubStub(
+        () => json(issuesResponse({}), graphqlHeaders),
+        async ({ github, requests }) => {
+          await expect(github.readIssues(numbers)).rejects.toThrow(new RangeError(message));
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
 
-it(
-  'fails the read of a missing issue with every error when GitHub lists another beside it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails the read of a missing issue with every error when GitHub lists another beside it', async () => {
     const notFound = {
       type: 'NOT_FOUND',
       path: ['repository', 'issue'],
@@ -535,5 +486,5 @@ it(
         });
       }
     );
-  }
-);
+  });
+});

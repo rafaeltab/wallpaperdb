@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { connection } from './fixtures/issue-response.js';
 import {
   draftItem,
@@ -34,10 +34,8 @@ const missingOwner = { data: { repositoryOwner: null, rateLimit: { cost: 1 } } }
 const variablesOf = (request: StubbedRequest) => JSON.parse(request.body).variables;
 const numbered = (number: number) => ({ ...issueItem, id: `PVTI_${number}` });
 
-it(
-  'reads the configured Project with every field GitHub answered and its fields as a complete list',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('projects', drivenAdapterIntegrationTests, () => {
+  it('reads the configured Project with every field GitHub answered and its fields as a complete list', async () => {
     await withGitHubStub(
       () => json(projectResponse(projectNode(project)), graphqlHeaders),
       async ({ github, requests }) => {
@@ -50,13 +48,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads whether the viewer can update the Project and how many items it lists',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads whether the viewer can update the Project and how many items it lists', async () => {
     const answered = projectNode(project, { viewerCanUpdate: false, items: { totalCount: 12 } });
 
     await withGitHubStub(
@@ -70,48 +64,44 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-const fieldCommon = {
-  createdAt: '2026-12-12T02:52:27Z',
-  databaseId: 459431500,
-  id: 'PVTF_other',
-  isIssueField: false,
-  updatedAt: '2026-12-12T02:52:27Z',
-};
-const sprint = {
-  duration: 14,
-  id: 'cfc16e4d',
-  startDate: '2026-01-05',
-  title: 'Sprint 1',
-  titleHTML: 'Sprint 1',
-};
+  const fieldCommon = {
+    createdAt: '2026-12-12T02:52:27Z',
+    databaseId: 459431500,
+    id: 'PVTF_other',
+    isIssueField: false,
+    updatedAt: '2026-12-12T02:52:27Z',
+  };
+  const sprint = {
+    duration: 14,
+    id: 'cfc16e4d',
+    startDate: '2026-01-05',
+    title: 'Sprint 1',
+    titleHTML: 'Sprint 1',
+  };
 
-it.each([
-  [
-    'an iteration field with its iterations',
-    {
-      __typename: 'ProjectV2IterationField',
-      ...fieldCommon,
-      configuration: { completedIterations: [], duration: 14, iterations: [sprint], startDay: 1 },
-      dataType: 'ITERATION',
-      name: 'Sprint',
-    },
-  ],
-  [
-    'a field of a kind without contents of its own',
-    {
-      __typename: 'ProjectV2MultiSelectField',
-      ...fieldCommon,
-      dataType: 'MULTI_SELECT',
-      name: 'Areas',
-    },
-  ],
-])(
-  'reads %s among the fields of the Project',
-  drivenAdapterIntegrationTests,
-  async (_kind, field) => {
+  it.each([
+    [
+      'an iteration field with its iterations',
+      {
+        __typename: 'ProjectV2IterationField',
+        ...fieldCommon,
+        configuration: { completedIterations: [], duration: 14, iterations: [sprint], startDay: 1 },
+        dataType: 'ITERATION',
+        name: 'Sprint',
+      },
+    ],
+    [
+      'a field of a kind without contents of its own',
+      {
+        __typename: 'ProjectV2MultiSelectField',
+        ...fieldCommon,
+        dataType: 'MULTI_SELECT',
+        name: 'Areas',
+      },
+    ],
+  ])('reads %s among the fields of the Project', async (_kind, field) => {
     const answered = projectNode(project, { fields: connection([field]) });
 
     await withGitHubStub(
@@ -122,13 +112,9 @@ it.each([
         expect(result).toMatchObject({ ok: true, value: { fields: [field] } });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole when the Project has more fields than GitHub returned',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole when the Project has more fields than GitHub returned', async () => {
     const answered = projectNode(project, { fields: connection(project.fields, true) });
 
     await withGitHubStub(
@@ -146,30 +132,26 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['a field the Project always has is missing', { viewerCanUpdate: undefined }],
-  [
-    'a single-select field lacks its options',
-    { fields: connection([{ ...project.fields[1], options: undefined }]) },
-  ],
-])('fails as malformed when %s', drivenAdapterIntegrationTests, async (_reason, changes) => {
-  await withGitHubStub(
-    () => json(projectResponse(projectNode(project, changes)), graphqlHeaders),
-    async ({ github }) => {
-      const result = await github.readProject();
+  it.each([
+    ['a field the Project always has is missing', { viewerCanUpdate: undefined }],
+    [
+      'a single-select field lacks its options',
+      { fields: connection([{ ...project.fields[1], options: undefined }]) },
+    ],
+  ])('fails as malformed when %s', async (_reason, changes) => {
+    await withGitHubStub(
+      () => json(projectResponse(projectNode(project, changes)), graphqlHeaders),
+      async ({ github }) => {
+        const result = await github.readProject();
 
-      expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
-    }
-  );
-});
+        expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
+      }
+    );
+  });
 
-it(
-  'reports a Project of an owner GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a Project of an owner GitHub does not have as not found', async () => {
     await withGitHubStub(
       () => json(missingOwner, graphqlHeaders),
       async ({ github }) => {
@@ -186,13 +168,9 @@ it(
         expect(listed).toEqual({ ok: false, failure, ...graphqlFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a Project number the owner does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a Project number the owner does not have as not found', async () => {
     const error = {
       type: 'NOT_FOUND',
       path: ['repositoryOwner', 'projectV2'],
@@ -224,13 +202,9 @@ it(
         expect(access).toEqual({ ok: false, failure, ...graphqlFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'lists the items of every page in order, with a request for each page',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists the items of every page in order, with a request for each page', async () => {
     const pages = [
       json(
         itemPage([itemNode(numbered(1)), itemNode(numbered(2))], {
@@ -265,13 +239,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'asks for the filter query, archived states and page size the caller names',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks for the filter query, archived states and page size the caller names', async () => {
     await withGitHubStub(
       () => json(itemPage([]), graphqlHeaders),
       async ({ github, requests }) => {
@@ -294,13 +264,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'stops at the limit, asking each page for no more than is left to read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stops at the limit, asking each page for no more than is left to read', async () => {
     const pages = [
       json(
         itemPage([itemNode(numbered(1)), itemNode(numbered(2))], {
@@ -327,13 +293,9 @@ it(
         expect(requests.map((request) => variablesOf(request).first)).toEqual([2, 1]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reads an item for an issue, a pull request, a draft and content the viewer cannot see',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads an item for an issue, a pull request, a draft and content the viewer cannot see', async () => {
     const items = [issueItem, pullRequestItem, draftItem, redactedItem];
 
     await withGitHubStub(
@@ -348,13 +310,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a field value of a kind GitHub answered without its field by its kind alone',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a field value of a kind GitHub answered without its field by its kind alone', async () => {
     const answered = itemNode(issueItem, {
       fieldValues: connection([{ __typename: 'ProjectV2ItemIssueFieldValue' }, repositoryValue]),
     });
@@ -379,38 +337,34 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  [
-    'an item has more field values than GitHub returned',
-    itemPage([itemNode(issueItem, { fieldValues: connection([statusValue], true) })]),
-    'repositoryOwner.projectV2.items.nodes.0.fieldValues: GitHub holds more entries than it returned',
-  ],
-  [
-    'GitHub announces a further page without its cursor',
-    {
-      data: {
-        repositoryOwner: {
-          projectV2: {
-            id: project.id,
-            items: {
-              totalCount: 5,
-              nodes: [itemNode(issueItem)],
-              pageInfo: { hasNextPage: true, endCursor: null },
+  it.each([
+    [
+      'an item has more field values than GitHub returned',
+      itemPage([itemNode(issueItem, { fieldValues: connection([statusValue], true) })]),
+      'repositoryOwner.projectV2.items.nodes.0.fieldValues: GitHub holds more entries than it returned',
+    ],
+    [
+      'GitHub announces a further page without its cursor',
+      {
+        data: {
+          repositoryOwner: {
+            projectV2: {
+              id: project.id,
+              items: {
+                totalCount: 5,
+                nodes: [itemNode(issueItem)],
+                pageInfo: { hasNextPage: true, endCursor: null },
+              },
             },
           },
+          rateLimit: { cost: 1 },
         },
-        rateLimit: { cost: 1 },
       },
-    },
-    'repositoryOwner.projectV2.items: GitHub announced a further page without its cursor',
-  ],
-])(
-  'fails as a whole when %s',
-  drivenAdapterIntegrationTests,
-  async (_reason, answered, message) => {
+      'repositoryOwner.projectV2.items: GitHub announced a further page without its cursor',
+    ],
+  ])('fails as a whole when %s', async (_reason, answered, message) => {
     await withGitHubStub(
       () => json(answered, graphqlHeaders),
       async ({ github }) => {
@@ -423,36 +377,32 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it('returns no item when a later page cannot be read', drivenAdapterIntegrationTests, async () => {
-  const pages = [
-    json(
-      itemPage([itemNode(numbered(1))], { endCursor: 'cursor-1', totalCount: 2 }),
-      graphqlHeaders
-    ),
-    json({ message: 'Server Error' }, {}, 502),
-  ];
+  it('returns no item when a later page cannot be read', async () => {
+    const pages = [
+      json(
+        itemPage([itemNode(numbered(1))], { endCursor: 'cursor-1', totalCount: 2 }),
+        graphqlHeaders
+      ),
+      json({ message: 'Server Error' }, {}, 502),
+    ];
 
-  await withGitHubStub(
-    () => pages.shift() ?? 'drop',
-    async ({ github }) => {
-      const result = await github.listProjectItems();
+    await withGitHubStub(
+      () => pages.shift() ?? 'drop',
+      async ({ github }) => {
+        const result = await github.listProjectItems();
 
-      expect(result).toMatchObject({
-        ok: false,
-        failure: { kind: 'server-error', status: 502 },
-      });
-      expect(result).not.toHaveProperty('value');
-    }
-  );
-});
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { kind: 'server-error', status: 502 },
+        });
+        expect(result).not.toHaveProperty('value');
+      }
+    );
+  });
 
-it(
-  'fails as a whole when a later page belongs to another Project',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole when a later page belongs to another Project', async () => {
     const pages = [
       json(
         itemPage([itemNode(numbered(1))], { endCursor: 'cursor-1', totalCount: 2 }),
@@ -480,18 +430,18 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  [{ pageSize: 101 }, 'A page holds between 1 and 100 entries, not 101.'],
-  [{ limit: 0 }, 'A limit is a positive integer, not 0.'],
-])('rejects %s without calling GitHub', drivenAdapterIntegrationTests, async (options, message) => {
-  await withGitHubStub(
-    () => 'drop',
-    async ({ github, requests }) => {
-      await expect(github.listProjectItems(options)).rejects.toThrow(new RangeError(message));
-      expect(requests).toHaveLength(0);
-    }
-  );
+  it.each([
+    [{ pageSize: 101 }, 'A page holds between 1 and 100 entries, not 101.'],
+    [{ limit: 0 }, 'A limit is a positive integer, not 0.'],
+  ])('rejects %s without calling GitHub', async (options, message) => {
+    await withGitHubStub(
+      () => 'drop',
+      async ({ github, requests }) => {
+        await expect(github.listProjectItems(options)).rejects.toThrow(new RangeError(message));
+        expect(requests).toHaveLength(0);
+      }
+    );
+  });
 });

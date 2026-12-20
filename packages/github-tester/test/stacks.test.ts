@@ -1,5 +1,5 @@
 import type { Stack, StackDetails, StackPullRequestDetails } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { httpDriver, runThroughEveryDriver, startGitHubTester } from '../src/index.js';
 import { mainTip } from './fixtures/new-pull-request.js';
 import { restUser } from './fixtures/rest-issue.js';
@@ -57,10 +57,8 @@ function listed(details: StackDetails): Stack {
   };
 }
 
-it(
-  'creates a stack from pull requests and answers with every field of the stack through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('stacks', drivenAdapterIntegrationTests, () => {
+  it('creates a stack from pull requests and answers with every field of the stack through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const tips = openChain(tester);
       tester.advanceTime(60_000);
@@ -72,13 +70,9 @@ it(
       value: written(observed.tips, [1, 2]),
       ...coreFacts,
     });
-  }
-);
+  });
 
-it(
-  'shows a created stack to a later read of each pull request in it, and of no other',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows a created stack to a later read of each pull request in it, and of no other', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const tips = openChain(tester);
       tester.advanceTime(60_000);
@@ -95,13 +89,9 @@ it(
       [],
     ]);
     expect(observed.stacks[0]).toMatchObject({ quota: { resource: 'core', used: 2 } });
-  }
-);
+  });
 
-it(
-  'adds a pull request to a stack, answers with the whole stack, and shows it to a later read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('adds a pull request to a stack, answers with the whole stack, and shows it to a later read', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const tips = openChain(tester);
       tester.advanceTime(60_000);
@@ -118,13 +108,9 @@ it(
     expect(observed.added).toMatchObject({ ok: true, quota: { used: 2 } });
     expect(observed.added.ok && observed.added.value).toEqual(stack);
     expect(observed.read.ok && observed.read.value).toEqual([listed(stack)]);
-  }
-);
+  });
 
-it(
-  'shows each pull request of a stack as it is now: a draft, a closed one, and a stack none is open in',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows each pull request of a stack as it is now: a draft, a closed one, and a stack none is open in', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openChain(tester);
       tester.createStack([1, 2]);
@@ -148,13 +134,9 @@ it(
       ],
     });
     expect(observed.closed).toMatchObject({ ok: true, value: [{ open: false }] });
-  }
-);
+  });
 
-it(
-  'reads every stack that holds a pull request page by page, the newest first',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads every stack that holds a pull request page by page, the newest first', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openChain(tester);
       const stacks = [
@@ -173,13 +155,9 @@ it(
       quota: { used: 2 },
     });
     expect(observed.requests).toEqual(['readPullRequestStacks', 'readPullRequestStacks']);
-  }
-);
+  });
 
-it(
-  'numbers a stack like an issue or a pull request, and lets the scenario extend and dissolve it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('numbers a stack like an issue or a pull request, and lets the scenario extend and dissolve it', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openChain(tester);
       const stack = tester.createStack([1, 2]);
@@ -207,13 +185,9 @@ it(
       },
       dissolved: { ok: true, value: [] },
     });
-  }
-);
+  });
 
-it(
-  'records each write of a stack once, whether GitHub applied or rejected it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records each write of a stack once, whether GitHub applied or rejected it', async () => {
     const requests = await runThroughEveryDriver(async (tester) => {
       openChain(tester);
       await tester.github.createStack([1, 2]);
@@ -236,13 +210,9 @@ it(
       { operation: 'addPullRequestsToStack', ...write },
       { operation: 'addPullRequestsToStack', ...write },
     ]);
-  }
-);
+  });
 
-it(
-  'receives each write of a stack as one request, and answers as GitHub’s REST API does',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('receives each write of a stack as one request, and answers as GitHub’s REST API does', async () => {
     const observed = await runThroughEveryDriver(
       async (tester) => {
         openChain(tester);
@@ -296,13 +266,9 @@ it(
         body: { message: 'Not Found', documentation_url: addDocumentation, status: '404' },
       },
     });
-  }
-);
+  });
 
-it(
-  'announces the other pages of the stacks of a pull request at the repository’s numbered address',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('announces the other pages of the stacks of a pull request at the repository’s numbered address', async () => {
     const observed = await runThroughEveryDriver(
       async (tester) => {
         openChain(tester);
@@ -326,68 +292,63 @@ it(
       link: `${page(1)}; rel="prev", ${page(3)}; rel="next", ${page(3)}; rel="last", ${page(1)}; rel="first"`,
       stacks: [6],
     });
-  }
-);
+  });
 
-it.each([
-  ['the stacks of a pull request', 'GET', 'stacks?pull_request=1', 'list-pull-request-stacks'],
-  ['a new stack', 'POST', 'stacks', 'create-a-pull-request-stack'],
-  ['an addition to a stack', 'POST', 'stacks/5/add', 'add-pull-requests-to-a-pull-request-stack'],
-])(
-  'answers a request for %s in another repository with a 404',
-  drivenAdapterIntegrationTests,
-  async (_case, method, path, documented) => {
-    const observed = await runThroughEveryDriver(
-      async (tester) => {
-        openChain(tester);
-        tester.createStack([1, 2]);
-        const answer = await fetch(`${tester.http?.baseUrl}/repos/octocat/other/${path}`, {
-          method,
-          headers: { authorization: `Bearer ${tester.http?.token}` },
-          ...(method === 'POST' ? { body: JSON.stringify({ pull_requests: [3] }) } : {}),
-        });
-        return { status: answer.status, body: await answer.json() };
-      },
-      { drivers: [httpDriver()] }
-    );
+  it.each([
+    ['the stacks of a pull request', 'GET', 'stacks?pull_request=1', 'list-pull-request-stacks'],
+    ['a new stack', 'POST', 'stacks', 'create-a-pull-request-stack'],
+    ['an addition to a stack', 'POST', 'stacks/5/add', 'add-pull-requests-to-a-pull-request-stack'],
+  ])(
+    'answers a request for %s in another repository with a 404',
+    async (_case, method, path, documented) => {
+      const observed = await runThroughEveryDriver(
+        async (tester) => {
+          openChain(tester);
+          tester.createStack([1, 2]);
+          const answer = await fetch(`${tester.http?.baseUrl}/repos/octocat/other/${path}`, {
+            method,
+            headers: { authorization: `Bearer ${tester.http?.token}` },
+            ...(method === 'POST' ? { body: JSON.stringify({ pull_requests: [3] }) } : {}),
+          });
+          return { status: answer.status, body: await answer.json() };
+        },
+        { drivers: [httpDriver()] }
+      );
 
-    expect(observed).toEqual({
-      status: 404,
-      body: {
-        message: 'Not Found',
-        documentation_url: `https://docs.github.com/rest/pulls/stacks#${documented}`,
-        status: '404',
-      },
-    });
-  }
-);
+      expect(observed).toEqual({
+        status: 404,
+        body: {
+          message: 'Not Found',
+          documentation_url: `https://docs.github.com/rest/pulls/stacks#${documented}`,
+          status: '404',
+        },
+      });
+    }
+  );
 
-it.each([
-  [
-    'every stack of the repository',
-    'GET',
-    'stacks',
-    undefined,
-    'the stacks of a repository without the pull request they hold',
-  ],
-  [
-    'a stack written from anything but pull request numbers',
-    'POST',
-    'stacks',
-    { pull_requests: ['1', '2'] },
-    'a stack written from anything but pull request numbers',
-  ],
-  [
-    'an addition of anything beside pull request numbers',
-    'POST',
-    'stacks/5/add',
-    { pull_requests: [3], position: 'top' },
-    'a stack written from anything but pull request numbers',
-  ],
-])(
-  'refuses a request for %s',
-  drivenAdapterIntegrationTests,
-  async (_case, method, path, body, feature) => {
+  it.each([
+    [
+      'every stack of the repository',
+      'GET',
+      'stacks',
+      undefined,
+      'the stacks of a repository without the pull request they hold',
+    ],
+    [
+      'a stack written from anything but pull request numbers',
+      'POST',
+      'stacks',
+      { pull_requests: ['1', '2'] },
+      'a stack written from anything but pull request numbers',
+    ],
+    [
+      'an addition of anything beside pull request numbers',
+      'POST',
+      'stacks/5/add',
+      { pull_requests: [3], position: 'top' },
+      'a stack written from anything but pull request numbers',
+    ],
+  ])('refuses a request for %s', async (_case, method, path, body, feature) => {
     const tester = await startGitHubTester({ driver: httpDriver() });
     openChain(tester);
 
@@ -399,5 +360,5 @@ it.each([
 
     expect(answer.status).toBe(501);
     await expect(tester.stop()).rejects.toThrow(`The GitHub tester does not support ${feature}.`);
-  }
-);
+  });
+});

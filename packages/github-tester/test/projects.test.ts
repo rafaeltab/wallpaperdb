@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createGitHub } from '@wallpaperdb/github-sdk';
 import {
   type GitHubTester,
@@ -32,20 +32,14 @@ function fillProject(tester: GitHubTester): void {
   }
 }
 
-it(
-  'reads every field of a new Project through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('projects', drivenAdapterIntegrationTests, () => {
+  it('reads every field of a new Project through both drivers', async () => {
     const result = await runThroughEveryDriver((tester) => tester.github.readProject());
 
     expect(result).toEqual({ ok: true, value: newProject, ...graphqlFacts(1) });
-  }
-);
+  });
 
-it(
-  'shows what the DSL changed about the Project, such as whether the viewer can update it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows what the DSL changed about the Project, such as whether the viewer can update it', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.advanceTime(60_000);
       tester.updateProject({
@@ -69,13 +63,9 @@ it(
         viewerCanUpdate: false,
       },
     });
-  }
-);
+  });
 
-it(
-  'shows a reopened Project as one that is not closed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows a reopened Project as one that is not closed', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.updateProject({ closed: true });
       tester.updateProject({ closed: false });
@@ -83,13 +73,9 @@ it(
     });
 
     expect(result).toMatchObject({ ok: true, value: { closed: false, closedAt: null } });
-  }
-);
+  });
 
-it(
-  'counts the items of the Project that are not archived',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('counts the items of the Project that are not archived', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       tester.archiveProjectItem(2);
@@ -97,13 +83,9 @@ it(
     });
 
     expect(result).toMatchObject({ ok: true, value: { items: { totalCount: 4 } } });
-  }
-);
+  });
 
-it(
-  'leaves archived items out of the list unless they are asked for',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('leaves archived items out of the list unless they are asked for', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       tester.archiveProjectItem(2);
@@ -127,24 +109,20 @@ it(
     });
     expect(observed.both).toEqual([1, 2, 3, 4, 5]);
     expect(observed.restored).toEqual([1, 2, 3, 4, 5]);
-  }
-);
+  });
 
-it.each([
-  ['', [1, 2, 3, 4, 5]],
-  ['is:issue', [1, 2, 3]],
-  ['is:pr', [4, 5]],
-  ['updated:>=2026-01-03', [3, 4, 5]],
-  ['updated:>2026-01-03', [4, 5]],
-  ['updated:<=2026-01-03', [1, 2, 3]],
-  ['updated:<2026-01-03', [1, 2]],
-  ['is:issue updated:>=2026-01-02', [2, 3]],
-  ['  updated:>=2026-01-04   is:pr ', [4, 5]],
-  ['is:issue is:pr', []],
-])(
-  'lists the items that match the filter query "%s"',
-  drivenAdapterIntegrationTests,
-  async (query, numbers) => {
+  it.each([
+    ['', [1, 2, 3, 4, 5]],
+    ['is:issue', [1, 2, 3]],
+    ['is:pr', [4, 5]],
+    ['updated:>=2026-01-03', [3, 4, 5]],
+    ['updated:>2026-01-03', [4, 5]],
+    ['updated:<=2026-01-03', [1, 2, 3]],
+    ['updated:<2026-01-03', [1, 2]],
+    ['is:issue updated:>=2026-01-02', [2, 3]],
+    ['  updated:>=2026-01-04   is:pr ', [4, 5]],
+    ['is:issue is:pr', []],
+  ])('lists the items that match the filter query "%s"', async (query, numbers) => {
     const result = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       return tester.github.listProjectItems({ query });
@@ -152,13 +130,9 @@ it.each([
 
     expect(numbersOf(result)).toEqual(numbers);
     expect(result).toMatchObject({ ok: true, value: { totalCount: numbers.length } });
-  }
-);
+  });
 
-it(
-  'matches an updated filter against the day the item changed, not the day its content did',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('matches an updated filter against the day the item changed, not the day its content did', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       tester.updateIssue(1, { title: 'Changed after it was added' });
@@ -167,18 +141,14 @@ it(
     });
 
     expect(numbersOf(result)).toEqual([2]);
-  }
-);
+  });
 
-it.each([
-  ['a qualifier outside the grammar', 'status:Todo'],
-  ['free text', 'roadmap'],
-  ['a time of day', 'updated:>=2026-01-03T00:00:00Z'],
-  ['a negated term', '-is:issue'],
-])(
-  'fails a scenario that filters items with %s',
-  drivenAdapterIntegrationTests,
-  async (_case, query) => {
+  it.each([
+    ['a qualifier outside the grammar', 'status:Todo'],
+    ['free text', 'roadmap'],
+    ['a time of day', 'updated:>=2026-01-03T00:00:00Z'],
+    ['a negated term', '-is:issue'],
+  ])('fails a scenario that filters items with %s', async (_case, query) => {
     const message = `The GitHub tester does not support the Project filter query "${query}".`;
     for (const driver of [httpDriver(), sdkDriver()]) {
       const tester = await startGitHubTester({ driver });
@@ -193,13 +163,9 @@ it.each([
       await expect(stopped).rejects.toThrow(UnsupportedByGitHubTester);
       await expect(stopped).rejects.toThrow(message);
     }
-  }
-);
+  });
 
-it(
-  'lists the items of every page in order, with a request for each page',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists the items of every page in order, with a request for each page', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       const result = await tester.github.listProjectItems({ pageSize: 2 });
@@ -219,13 +185,9 @@ it(
       ['listProjectItems', 1],
       ['listProjectItems', 1],
     ]);
-  }
-);
+  });
 
-it(
-  'stops listing at the limit and still reports how many items match',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stops listing at the limit and still reports how many items match', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       const result = await tester.github.listProjectItems({ limit: 3, pageSize: 2 });
@@ -235,13 +197,9 @@ it(
     expect(numbersOf(observed.result)).toEqual([1, 2, 3]);
     expect(observed.result).toMatchObject({ ok: true, value: { totalCount: 5 } });
     expect(observed.requests).toBe(2);
-  }
-);
+  });
 
-it(
-  'fails the list as a whole, with no partial list, when the quota runs out before the last page',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails the list as a whole, with no partial list, when the quota runs out before the last page', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       fillProject(tester);
       tester.setQuota('graphql', { limit: 5000, remaining: 1 });
@@ -262,63 +220,60 @@ it(
       { cost: 1, failure: null },
       { cost: 0, failure: { kind: 'primary-quota-exhausted' } },
     ]);
-  }
-);
+  });
 
-it.each([
-  [{ pageSize: 0 }, 'RangeError: A page holds between 1 and 100 entries, not 0.'],
-  [{ limit: 1.5 }, 'RangeError: A limit is a positive integer, not 1.5.'],
-])(
-  'rejects a list asked with %s the same way through both drivers',
-  drivenAdapterIntegrationTests,
-  async (options, rejection) => {
-    const observed = await runThroughEveryDriver(async (tester) => ({
-      rejection: await tester.github.listProjectItems(options).then(() => null, describeRejection),
-      requests: tester.requests(),
-    }));
+  it.each([
+    [{ pageSize: 0 }, 'RangeError: A page holds between 1 and 100 entries, not 0.'],
+    [{ limit: 1.5 }, 'RangeError: A limit is a positive integer, not 1.5.'],
+  ])(
+    'rejects a list asked with %s the same way through both drivers',
+    async (options, rejection) => {
+      const observed = await runThroughEveryDriver(async (tester) => ({
+        rejection: await tester.github
+          .listProjectItems(options)
+          .then(() => null, describeRejection),
+        requests: tester.requests(),
+      }));
 
-    expect(observed).toEqual({ rejection, requests: [] });
-  }
-);
+      expect(observed).toEqual({ rejection, requests: [] });
+    }
+  );
 
-it.each<[string, (tester: GitHubTester) => void, string]>([
-  [
-    'adds a number the repository does not have',
-    (tester) => tester.addProjectItem(9),
-    'RangeError: The simulated repository has no #9.',
-  ],
-  [
-    'sets a field of something that is not an item',
-    (tester) => tester.setProjectFieldValue(tester.createIssue(), 'Status', 'Todo'),
-    'RangeError: The simulated Project has no item for #1.',
-  ],
-  [
-    'archives something that is not an item',
-    (tester) => tester.archiveProjectItem(tester.createIssue()),
-    'RangeError: The simulated Project has no item for #1.',
-  ],
-  [
-    'chooses an option of a field that is not a single select',
-    (tester) => {
-      tester.addProjectItem(tester.createIssue());
-      tester.setProjectFieldValue(1, 'Title', 'Todo');
-    },
-    'RangeError: The Project field Title is not a single-select field.',
-  ],
-  [
-    'names more fields than GitHub allows a Project',
-    (tester) => {
-      tester.addProjectItem(tester.createIssue());
-      for (let field = 0; field <= 37; field += 1) {
-        tester.setProjectFieldValue(1, `Field ${field}`, 'Chosen');
-      }
-    },
-    'RangeError: GitHub allows a Project 50 fields.',
-  ],
-])(
-  'refuses a scenario that %s',
-  drivenAdapterIntegrationTests,
-  async (_case, scenario, rejection) => {
+  it.each<[string, (tester: GitHubTester) => void, string]>([
+    [
+      'adds a number the repository does not have',
+      (tester) => tester.addProjectItem(9),
+      'RangeError: The simulated repository has no #9.',
+    ],
+    [
+      'sets a field of something that is not an item',
+      (tester) => tester.setProjectFieldValue(tester.createIssue(), 'Status', 'Todo'),
+      'RangeError: The simulated Project has no item for #1.',
+    ],
+    [
+      'archives something that is not an item',
+      (tester) => tester.archiveProjectItem(tester.createIssue()),
+      'RangeError: The simulated Project has no item for #1.',
+    ],
+    [
+      'chooses an option of a field that is not a single select',
+      (tester) => {
+        tester.addProjectItem(tester.createIssue());
+        tester.setProjectFieldValue(1, 'Title', 'Todo');
+      },
+      'RangeError: The Project field Title is not a single-select field.',
+    ],
+    [
+      'names more fields than GitHub allows a Project',
+      (tester) => {
+        tester.addProjectItem(tester.createIssue());
+        for (let field = 0; field <= 37; field += 1) {
+          tester.setProjectFieldValue(1, `Field ${field}`, 'Chosen');
+        }
+      },
+      'RangeError: GitHub allows a Project 50 fields.',
+    ],
+  ])('refuses a scenario that %s', async (_case, scenario, rejection) => {
     const observed = await runThroughEveryDriver(async (tester) => {
       try {
         scenario(tester);
@@ -329,25 +284,21 @@ it.each<[string, (tester: GitHubTester) => void, string]>([
     });
 
     expect(observed).toBe(rejection);
-  }
-);
+  });
 
-async function send(baseUrl: string, variables: Record<string, unknown>) {
-  const query = `query ReadProject($owner: String!, $number: Int!) {
+  async function send(baseUrl: string, variables: Record<string, unknown>) {
+    const query = `query ReadProject($owner: String!, $number: Int!) {
     repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id } } }
   }`;
-  const response = await fetch(`${baseUrl}/graphql`, {
-    method: 'POST',
-    headers: { authorization: 'Bearer github-tester-token' },
-    body: JSON.stringify({ query, variables }),
-  });
-  return response.json();
-}
+    const response = await fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer github-tester-token' },
+      body: JSON.stringify({ query, variables }),
+    });
+    return response.json();
+  }
 
-it(
-  'answers a Project or an owner it does not simulate as GitHub answers one it does not have',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a Project or an owner it does not simulate as GitHub answers one it does not have', async () => {
     const tester = await startGitHubTester({
       driver: httpDriver(),
       project: { owner: 'octo-org', number: 7 },
@@ -373,13 +324,9 @@ it(
       ],
     });
     expect(answers).toEqual([missing(8), missing(7), { data: { repositoryOwner: null } }]);
-  }
-);
+  });
 
-it(
-  'lets the SDK report a Project it does not simulate as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lets the SDK report a Project it does not simulate as not found', async () => {
     const tester = await startGitHubTester({
       driver: httpDriver(),
       owner: 'octo-org',
@@ -409,5 +356,5 @@ it(
       failure,
       failure,
     ]);
-  }
-);
+  });
+});

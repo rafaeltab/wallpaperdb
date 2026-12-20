@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import {
   branch,
@@ -17,22 +17,16 @@ import {
 } from './helpers/pull-requests.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'reads every field of a new pull request through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull requests', drivenAdapterIntegrationTests, () => {
+  it('reads every field of a new pull request through both drivers', async () => {
     const result = await runThroughEveryDriver(async (tester) =>
       tester.github.readPullRequest(openPullRequest(tester))
     );
 
     expect(result).toEqual({ ok: true, value: newPullRequest, ...graphqlFacts(1) });
-  }
-);
+  });
 
-it(
-  'shows the body, labels, author and draft state the DSL gave a pull request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the body, labels, author and draft state the DSL gave a pull request', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.setLabel('bug', { color: 'd73a4a', description: 'Broken', isDefault: true });
       const number = tester.createPullRequest({
@@ -78,13 +72,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'gives a head branch the repository does not have a commit of its own',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('gives a head branch the repository does not have a commit of its own', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const first = tester.createPullRequest({ headRefName: 'one' });
       const second = tester.createPullRequest({ headRefName: 'two' });
@@ -95,13 +85,9 @@ it(
     expect(one?.headRefOid).toMatch(/^[0-9a-f]{40}$/);
     expect(one?.headRef?.target?.oid).toBe(one?.headRefOid);
     expect(two?.headRefOid).not.toBe(one?.headRefOid);
-  }
-);
+  });
 
-it(
-  'shows a draft made ready and the other changes the DSL made, at the time it made them',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows a draft made ready and the other changes the DSL made, at the time it made them', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = tester.createPullRequest({ headRefName: 'use-the-sdk', isDraft: true });
       tester.advanceTime(90_000);
@@ -127,13 +113,9 @@ it(
         updatedAt: '2026-01-01T00:01:30Z',
       },
     });
-  }
-);
+  });
 
-it(
-  'moves the head of a pull request to the commit the DSL names',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('moves the head of a pull request to the commit the DSL names', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.updatePullRequest(number, { headRefOid: pushedTip });
@@ -144,13 +126,9 @@ it(
       ok: true,
       value: { headRefOid: pushedTip, headRef: branch('use-the-sdk', pushedTip) },
     });
-  }
-);
+  });
 
-it(
-  'changes the base of a pull request and records the change',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('changes the base of a pull request and records the change', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const below = openPullRequest(tester, 'below');
       const number = tester.createPullRequest({ headRefName: 'above' });
@@ -179,13 +157,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'shows the base commit the DSL names until the base changes',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the base commit the DSL names until the base changes', async () => {
     const earlier = 'b'.repeat(40);
 
     const observed = await runThroughEveryDriver(async (tester) => {
@@ -201,13 +175,9 @@ it(
       value: { baseRefOid: earlier, timelineItems: [] },
     });
     expect(observed.changed).toMatchObject({ ok: true, value: { baseRefOid: observed.newBase } });
-  }
-);
+  });
 
-it(
-  'records a force push of the base on every open pull request with that base',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records a force push of the base on every open pull request with that base', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const closed = tester.createPullRequest({ headRefName: 'closed' });
       tester.closePullRequest(closed);
@@ -244,13 +214,9 @@ it(
         { pullRequest: { baseRefName: 'first', timelineItems: [] } },
       ],
     });
-  }
-);
+  });
 
-it(
-  'closes a pull request whose base branch the DSL deletes, and records the deletion',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('closes a pull request whose base branch the DSL deletes, and records the deletion', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const below = tester.createPullRequest({ headRefName: 'below', headRefOid: headTip });
       const above = tester.createPullRequest({ headRefName: 'above', baseRefName: 'below' });
@@ -293,38 +259,34 @@ it(
         },
       ],
     });
-  }
-);
-
-it('closes a pull request', drivenAdapterIntegrationTests, async () => {
-  const result = await runThroughEveryDriver(async (tester) => {
-    const number = openPullRequest(tester);
-    tester.advanceTime(60_000);
-    tester.closePullRequest(number);
-    tester.updatePullRequest(number, { viewerCanReopen: true });
-    return tester.github.readPullRequest(number);
   });
 
-  expect(result).toMatchObject({
-    ok: true,
-    value: {
-      state: 'CLOSED',
-      closed: true,
-      closedAt: '2026-01-01T00:01:00Z',
-      merged: false,
-      mergedAt: null,
-      mergedBy: null,
-      mergeCommit: null,
-      viewerCanReopen: true,
-      updatedAt: '2026-01-01T00:01:00Z',
-    },
-  });
-});
+  it('closes a pull request', async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      const number = openPullRequest(tester);
+      tester.advanceTime(60_000);
+      tester.closePullRequest(number);
+      tester.updatePullRequest(number, { viewerCanReopen: true });
+      return tester.github.readPullRequest(number);
+    });
 
-it(
-  'merges a pull request with a merge commit at the tip of its base',
-  drivenAdapterIntegrationTests,
-  async () => {
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        state: 'CLOSED',
+        closed: true,
+        closedAt: '2026-01-01T00:01:00Z',
+        merged: false,
+        mergedAt: null,
+        mergedBy: null,
+        mergeCommit: null,
+        viewerCanReopen: true,
+        updatedAt: '2026-01-01T00:01:00Z',
+      },
+    });
+  });
+
+  it('merges a pull request with a merge commit at the tip of its base', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.advanceTime(60_000);
@@ -355,13 +317,9 @@ it(
       ok: true,
       value: { defaultBranchRef: branch('main', mergeCommit?.oid ?? '') },
     });
-  }
-);
+  });
 
-it(
-  'keeps the head a pull request had when it closed, wherever its branch moves afterwards',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps the head a pull request had when it closed, wherever its branch moves afterwards', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const merged = openPullRequest(tester);
       tester.mergePullRequest(merged);
@@ -385,13 +343,9 @@ it(
         { pullRequest: { headRefOid: pushedTip } },
       ],
     });
-  }
-);
+  });
 
-it(
-  'merges a pull request with the merge commit a scenario names',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('merges a pull request with the merge commit a scenario names', async () => {
     const landed = 'd'.repeat(40);
     const result = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
@@ -404,13 +358,9 @@ it(
       merged: { value: { state: 'MERGED', mergeCommit: commit(landed) } },
       relation: { value: { status: 'identical' } },
     });
-  }
-);
+  });
 
-it(
-  'shows the issues a pull request closes, as they are now',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the issues a pull request closes, as they are now', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const kept = tester.createIssue({ title: 'Use the SDK' });
       const dropped = tester.createIssue({ title: 'Simulate GitHub' });
@@ -439,5 +389,5 @@ it(
         ],
       },
     });
-  }
-);
+  });
+});

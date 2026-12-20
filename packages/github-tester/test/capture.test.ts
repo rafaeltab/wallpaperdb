@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runCapture } from '../src/capture/index.js';
 import { capturedPullRequests } from '../src/capture/operations.js';
 import { token, withCaptureRepository } from './helpers/capture-scenario.js';
@@ -41,10 +41,8 @@ const storedFiles = [
   'selectPullRequests.json',
 ];
 
-it(
-  'stores what the SDK sent and GitHub answered for every operation',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('capture', drivenAdapterIntegrationTests, () => {
+  it('stores what the SDK sent and GitHub answered for every operation', async () => {
     await withCaptureRepository(async ({ capture, directory, stored }) => {
       const written = await capture();
 
@@ -93,13 +91,9 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it(
-  'stores no exchange besides the ones each operation made',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores no exchange besides the ones each operation made', async () => {
     await withCaptureRepository(async ({ capture, stored }) => {
       await capture();
 
@@ -108,25 +102,21 @@ it(
         2, 1, 1, 1, 1, 1, 1, 3, 3, 4, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2,
       ]);
     });
-  }
-);
-
-it('never stores the token', drivenAdapterIntegrationTests, async () => {
-  await withCaptureRepository(async ({ capture, directory, stored }) => {
-    await capture();
-
-    for (const name of await readdir(directory)) {
-      expect(await readFile(join(directory, name), 'utf8')).not.toContain(token);
-    }
-    const [{ request }] = (await stored('readRepository.json')).exchanges;
-    expect(request.headers.authorization).toBe('Bearer <redacted>');
   });
-});
 
-it(
-  'stores answers without the email addresses of people',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('never stores the token', async () => {
+    await withCaptureRepository(async ({ capture, directory, stored }) => {
+      await capture();
+
+      for (const name of await readdir(directory)) {
+        expect(await readFile(join(directory, name), 'utf8')).not.toContain(token);
+      }
+      const [{ request }] = (await stored('readRepository.json')).exchanges;
+      expect(request.headers.authorization).toBe('Bearer <redacted>');
+    });
+  });
+
+  it('stores answers without the email addresses of people', async () => {
     await withCaptureRepository(async ({ tester, capture, stored }) => {
       tester.updateRepository({
         viewerDefaultCommitEmail: 'octocat@example.org',
@@ -153,32 +143,28 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it('replaces the stored responses when it runs again', drivenAdapterIntegrationTests, async () => {
-  await withCaptureRepository(async ({ tester, capture, stored }) => {
-    await capture();
-    tester.updateRepository({ description: 'Changed since the last capture' });
+  it('replaces the stored responses when it runs again', async () => {
+    await withCaptureRepository(async ({ tester, capture, stored }) => {
+      await capture();
+      tester.updateRepository({ description: 'Changed since the last capture' });
 
-    await capture();
+      await capture();
 
-    expect(await stored('readRepository.json')).toMatchObject({
-      exchanges: [
-        {
-          response: {
-            body: { data: { repository: { description: 'Changed since the last capture' } } },
+      expect(await stored('readRepository.json')).toMatchObject({
+        exchanges: [
+          {
+            response: {
+              body: { data: { repository: { description: 'Changed since the last capture' } } },
+            },
           },
-        },
-      ],
+        ],
+      });
     });
   });
-});
 
-it(
-  'puts the base of the pull request it retargets back, so that it captures the change again',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('puts the base of the pull request it retargets back, so that it captures the change again', async () => {
     await withCaptureRepository(async ({ tester, capture, stored }) => {
       await capture();
       await capture();
@@ -199,13 +185,9 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it(
-  'dissolves the stack its last run left, so that it captures the stack being created again',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('dissolves the stack its last run left, so that it captures the stack being created again', async () => {
     await withCaptureRepository(async ({ tester, github, capture, stored }) => {
       await capture();
       const first = await tester.github.readPullRequestStacks(capturedPullRequests.stackBottom);
@@ -245,13 +227,9 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it(
-  'stores nothing when a stack its last run left cannot be dissolved',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when a stack its last run left cannot be dissolved', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       const { stackBottom, stackSecond } = capturedPullRequests;
       const stack = tester.createStack([stackBottom, stackSecond]);
@@ -268,69 +246,64 @@ it(
         'readPullRequestStacks',
       ]);
     }, 500);
-  }
-);
-
-it('runs from a token and a repository name alone', drivenAdapterIntegrationTests, async () => {
-  await withCaptureRepository(async ({ tester, directory }) => {
-    const reported: string[] = [];
-
-    const exitCode = await runCapture(
-      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
-      (line) => reported.push(line),
-      { baseUrl: tester.http?.baseUrl, directory }
-    );
-
-    expect(exitCode).toBe(0);
-    expect(await readdir(directory)).toEqual(storedFiles);
-    expect(reported).toEqual([
-      `Stored 29 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
-    ]);
   });
-});
 
-it.each([
-  ['no token', { GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
-  ['an empty token', { GITHUB_CAPTURE_TOKEN: '', GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
-  [
-    'a token with a line break',
-    { GITHUB_CAPTURE_TOKEN: `${token}\nsecond-line`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
-  ],
-  [
-    'a token with a space',
-    { GITHUB_CAPTURE_TOKEN: `Bearer ${token}`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
-  ],
-  ['no repository', { GITHUB_CAPTURE_TOKEN: token }],
-  [
-    'a repository without an owner',
-    { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'demo' },
-  ],
-  ['a repository path', { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'a/b/c' }],
-] as const)(
-  'explains what it needs when given %s, without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_missing, environment) => {
+  it('runs from a token and a repository name alone', async () => {
     await withCaptureRepository(async ({ tester, directory }) => {
       const reported: string[] = [];
 
-      const exitCode = await runCapture(environment, (line) => reported.push(line), {
-        baseUrl: tester.http?.baseUrl,
-        directory,
-      });
+      const exitCode = await runCapture(
+        { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+        (line) => reported.push(line),
+        { baseUrl: tester.http?.baseUrl, directory }
+      );
 
-      expect(exitCode).toBe(1);
+      expect(exitCode).toBe(0);
+      expect(await readdir(directory)).toEqual(storedFiles);
       expect(reported).toEqual([
-        'Set GITHUB_CAPTURE_TOKEN to a GitHub token and GITHUB_CAPTURE_REPOSITORY to the private capture repository as owner/name.',
+        `Stored 29 captures of octocat/demo in ${directory}: ${storedFiles.join(', ')}`,
       ]);
-      expect(tester.http?.requests()).toEqual([]);
     });
-  }
-);
+  });
 
-it(
-  'never reports the token, even when a refusal repeats it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it.each([
+    ['no token', { GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
+    ['an empty token', { GITHUB_CAPTURE_TOKEN: '', GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' }],
+    [
+      'a token with a line break',
+      { GITHUB_CAPTURE_TOKEN: `${token}\nsecond-line`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+    ],
+    [
+      'a token with a space',
+      { GITHUB_CAPTURE_TOKEN: `Bearer ${token}`, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+    ],
+    ['no repository', { GITHUB_CAPTURE_TOKEN: token }],
+    [
+      'a repository without an owner',
+      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'demo' },
+    ],
+    ['a repository path', { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'a/b/c' }],
+  ] as const)(
+    'explains what it needs when given %s, without calling GitHub',
+    async (_missing, environment) => {
+      await withCaptureRepository(async ({ tester, directory }) => {
+        const reported: string[] = [];
+
+        const exitCode = await runCapture(environment, (line) => reported.push(line), {
+          baseUrl: tester.http?.baseUrl,
+          directory,
+        });
+
+        expect(exitCode).toBe(1);
+        expect(reported).toEqual([
+          'Set GITHUB_CAPTURE_TOKEN to a GitHub token and GITHUB_CAPTURE_REPOSITORY to the private capture repository as owner/name.',
+        ]);
+        expect(tester.http?.requests()).toEqual([]);
+      });
+    }
+  );
+
+  it('never reports the token, even when a refusal repeats it', async () => {
     const refusing = createServer((request, response) => {
       request.resume();
       response.writeHead(404, { 'content-type': 'application/json' });
@@ -352,23 +325,23 @@ it(
     expect(reported).toEqual([
       'octocat/demo could not be read: not-found (Nothing is visible to <redacted>)',
     ]);
-  }
-);
+  });
 
-it('reports why a capture stopped and fails', drivenAdapterIntegrationTests, async () => {
-  await withCaptureRepository(async ({ tester, directory }) => {
-    tester.updateRepository({ visibility: 'PUBLIC' });
-    const reported: string[] = [];
+  it('reports why a capture stopped and fails', async () => {
+    await withCaptureRepository(async ({ tester, directory }) => {
+      tester.updateRepository({ visibility: 'PUBLIC' });
+      const reported: string[] = [];
 
-    const exitCode = await runCapture(
-      { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
-      (line) => reported.push(line),
-      { baseUrl: tester.http?.baseUrl, directory }
-    );
+      const exitCode = await runCapture(
+        { GITHUB_CAPTURE_TOKEN: token, GITHUB_CAPTURE_REPOSITORY: 'octocat/demo' },
+        (line) => reported.push(line),
+        { baseUrl: tester.http?.baseUrl, directory }
+      );
 
-    expect(exitCode).toBe(1);
-    expect(reported).toEqual([
-      'octocat/demo is PUBLIC. Captures are taken only from a private repository.',
-    ]);
+      expect(exitCode).toBe(1);
+      expect(reported).toEqual([
+        'octocat/demo is PUBLIC. Captures are taken only from a private repository.',
+      ]);
+    });
   });
 });

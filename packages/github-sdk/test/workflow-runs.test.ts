@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { coreFacts, coreHeaders } from './fixtures/blocked-by-response.js';
 import {
   queuedWorkflowJob,
@@ -18,10 +18,8 @@ const jobs = `${runs}/${run}/jobs?filter=latest`;
 const nextPage = (path: string, page: number) =>
   `<https://api.github.com/repositories/1492350441${path}&page=${page}>; rel="next"`;
 
-it(
-  'lists the workflow runs of the repository with every field in one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('workflow runs', drivenAdapterIntegrationTests, () => {
+  it('lists the workflow runs of the repository with every field in one request', async () => {
     const listed = [workflowRun(48883068884), queuedWorkflowRun(48883068804)];
 
     await withGitHubStub(
@@ -39,13 +37,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reads a repository without workflow runs as an empty list',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads a repository without workflow runs as an empty list', async () => {
     await withGitHubStub(
       () => json(workflowRunsAnswer([]), coreHeaders),
       async ({ github }) => {
@@ -56,13 +50,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'follows the pages GitHub announces and returns the workflow runs of them all',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('follows the pages GitHub announces and returns the workflow runs of them all', async () => {
     const pages = [
       json(workflowRunsAnswer([workflowRun(3)], 3), {
         ...coreHeaders,
@@ -92,13 +82,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reads up to a limit that ends inside a page in pages of one size, so that no run is read twice',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads up to a limit that ends inside a page in pages of one size, so that no run is read twice', async () => {
     const pages = [
       json(workflowRunsAnswer([workflowRun(5), workflowRun(4)], 5), {
         ...coreHeaders,
@@ -126,13 +112,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'stops at the limit, asking for no more workflow runs than are left to read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stops at the limit, asking for no more workflow runs than are left to read', async () => {
     await withGitHubStub(
       () =>
         json(workflowRunsAnswer([workflowRun(7831)], 7831), {
@@ -150,13 +132,9 @@ it(
         expect(requests.map(({ path }) => path)).toEqual([`${runs}?per_page=1&page=1`]);
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole, with no partial list, when a later page of workflow runs cannot be read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole, with no partial list, when a later page of workflow runs cannot be read', async () => {
     const pages = [
       json(workflowRunsAnswer([workflowRun(2)], 2), {
         ...coreHeaders,
@@ -174,13 +152,9 @@ it(
         expect(result).not.toHaveProperty('value');
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as an incomplete read when GitHub lists fewer workflow runs than it counts',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as an incomplete read when GitHub lists fewer workflow runs than it counts', async () => {
     await withGitHubStub(
       () => json(workflowRunsAnswer([workflowRun(2)], 2), coreHeaders),
       async ({ github }) => {
@@ -191,13 +165,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as malformed when a workflow run lacks a field of the run object',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as malformed when a workflow run lacks a field of the run object', async () => {
     const { head_sha: _headSha, ...headless } = workflowRun(1);
 
     await withGitHubStub(
@@ -209,13 +179,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads the jobs of a run’s latest attempt with every field and their steps in one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the jobs of a run’s latest attempt with every field and their steps in one request', async () => {
     const read = [workflowJob(150329473093), queuedWorkflowJob(150329473702)];
 
     await withGitHubStub(
@@ -229,13 +195,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'follows the pages GitHub announces and returns the jobs of them all',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('follows the pages GitHub announces and returns the jobs of them all', async () => {
     const pages = [
       json(workflowJobsAnswer([workflowJob(1)], 2), {
         ...coreHeaders,
@@ -260,13 +222,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reads no more jobs than the limit and still reports how many the run has',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads no more jobs than the limit and still reports how many the run has', async () => {
     await withGitHubStub(
       () =>
         json(workflowJobsAnswer([workflowJob(1), workflowJob(2)], 5), {
@@ -284,13 +242,9 @@ it(
         expect(requests).toHaveLength(1);
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as an incomplete read when GitHub returns fewer jobs than the run has',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as an incomplete read when GitHub returns fewer jobs than the run has', async () => {
     await withGitHubStub(
       () => json(workflowJobsAnswer([workflowJob(1)], 3), coreHeaders),
       async ({ github }) => {
@@ -301,13 +255,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports the jobs of a run GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the jobs of a run GitHub does not have as not found', async () => {
     await withGitHubStub(
       () => json({ message: 'Not Found', status: '404' }, coreHeaders, 404),
       async ({ github }) => {
@@ -318,13 +268,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as malformed when a job comes without its steps',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as malformed when a job comes without its steps', async () => {
     const { steps: _steps, ...stepless } = workflowJob(1);
 
     await withGitHubStub(
@@ -336,39 +282,34 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['a run id of 0', 0, {}, 'A workflow run id is a positive integer, not 0.'],
-  ['a fractional run id', 1.5, {}, 'A workflow run id is a positive integer, not 1.5.'],
-  [
-    'a page size above 100',
-    run,
-    { pageSize: 101 },
-    'A page holds between 1 and 100 entries, not 101.',
-  ],
-  ['a limit of 0', run, { limit: 0 }, 'A limit is a positive integer, not 0.'],
-])(
-  'rejects a read of jobs given %s without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_case, id, options, message) => {
-    await withGitHubStub(
-      () => json(workflowJobsAnswer([]), coreHeaders),
-      async ({ github, requests }) => {
-        await expect(github.readWorkflowRunJobs(id, options)).rejects.toThrow(
-          new RangeError(message)
-        );
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
+  it.each([
+    ['a run id of 0', 0, {}, 'A workflow run id is a positive integer, not 0.'],
+    ['a fractional run id', 1.5, {}, 'A workflow run id is a positive integer, not 1.5.'],
+    [
+      'a page size above 100',
+      run,
+      { pageSize: 101 },
+      'A page holds between 1 and 100 entries, not 101.',
+    ],
+    ['a limit of 0', run, { limit: 0 }, 'A limit is a positive integer, not 0.'],
+  ])(
+    'rejects a read of jobs given %s without calling GitHub',
+    async (_case, id, options, message) => {
+      await withGitHubStub(
+        () => json(workflowJobsAnswer([]), coreHeaders),
+        async ({ github, requests }) => {
+          await expect(github.readWorkflowRunJobs(id, options)).rejects.toThrow(
+            new RangeError(message)
+          );
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
 
-it(
-  'rejects a list of workflow runs given a page size of 0 without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a list of workflow runs given a page size of 0 without calling GitHub', async () => {
     await withGitHubStub(
       () => json(workflowRunsAnswer([]), coreHeaders),
       async ({ github, requests }) => {
@@ -378,5 +319,5 @@ it(
         expect(requests).toHaveLength(0);
       }
     );
-  }
-);
+  });
+});

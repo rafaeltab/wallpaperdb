@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { issue, issueNode } from './fixtures/issue-response.js';
 import {
   monalisa,
@@ -42,10 +42,8 @@ function batchResponse(nodes: Readonly<Record<string, unknown>>, errors?: readon
 const describeRejection = (error: unknown) =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
-it(
-  'reads a pull request with every field GitHub answered and each connection as a complete list',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull requests', drivenAdapterIntegrationTests, () => {
+  it('reads a pull request with every field GitHub answered and each connection as a complete list', async () => {
     await withGitHubStub(
       () => json(pullRequestResponse(pullRequestNode(pullRequest)), graphqlHeaders),
       async ({ github }) => {
@@ -54,13 +52,9 @@ it(
         expect(result).toEqual({ ok: true, value: pullRequest, ...graphqlFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'asks for the numbered pull request of the configured repository',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks for the numbered pull request of the configured repository', async () => {
     await withGitHubStub(
       () => json(pullRequestResponse(pullRequestNode(pullRequest)), graphqlHeaders),
       async ({ github, requests }) => {
@@ -74,38 +68,34 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-const bot = {
-  __typename: 'Bot',
-  avatarUrl: 'https://avatars.githubusercontent.com/in/29110?v=4',
-  id: 'BOT_kgDOA1',
-  login: 'dependabot',
-  resourcePath: '/apps/dependabot',
-  url: 'https://github.com/apps/dependabot',
-};
-const mannequin = { ...monalisa, __typename: 'Mannequin', id: 'MA_kgDOA1', name: null };
-const team = {
-  __typename: 'Team',
-  combinedSlug: 'octo-org/sdk-reviewers',
-  id: 'T_kwDOA1',
-  resourcePath: '/orgs/octo-org/teams/sdk-reviewers',
-  slug: 'sdk-reviewers',
-  url: 'https://github.com/orgs/octo-org/teams/sdk-reviewers',
-};
+  const bot = {
+    __typename: 'Bot',
+    avatarUrl: 'https://avatars.githubusercontent.com/in/29110?v=4',
+    id: 'BOT_kgDOA1',
+    login: 'dependabot',
+    resourcePath: '/apps/dependabot',
+    url: 'https://github.com/apps/dependabot',
+  };
+  const mannequin = { ...monalisa, __typename: 'Mannequin', id: 'MA_kgDOA1', name: null };
+  const team = {
+    __typename: 'Team',
+    combinedSlug: 'octo-org/sdk-reviewers',
+    id: 'T_kwDOA1',
+    resourcePath: '/orgs/octo-org/teams/sdk-reviewers',
+    slug: 'sdk-reviewers',
+    url: 'https://github.com/orgs/octo-org/teams/sdk-reviewers',
+  };
 
-it.each([
-  ['a user', monalisa, monalisa],
-  ['a bot', bot, bot],
-  ['a mannequin', mannequin, mannequin],
-  ['a team', { ...team, teamName: 'SDK reviewers' }, { ...team, name: 'SDK reviewers' }],
-  ['of a kind whose fields are not read', { __typename: 'EnterpriseTeam' }, undefined],
-  ['no longer there', null, null],
-])(
-  'reads a review request whose reviewer is %s',
-  drivenAdapterIntegrationTests,
-  async (_kind, answered, reported) => {
+  it.each([
+    ['a user', monalisa, monalisa],
+    ['a bot', bot, bot],
+    ['a mannequin', mannequin, mannequin],
+    ['a team', { ...team, teamName: 'SDK reviewers' }, { ...team, name: 'SDK reviewers' }],
+    ['of a kind whose fields are not read', { __typename: 'EnterpriseTeam' }, undefined],
+    ['no longer there', null, null],
+  ])('reads a review request whose reviewer is %s', async (_kind, answered, reported) => {
     const node = pullRequestNode(pullRequest, { reviewRequests: [reviewRequestNode(answered)] });
 
     await withGitHubStub(
@@ -123,13 +113,9 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads a review by an author that has no name, such as a bot, without one',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads a review by an author that has no name, such as a bot, without one', async () => {
     const [submitted] = pullRequest.reviews;
     const node = {
       ...pullRequestNode(pullRequest),
@@ -153,16 +139,12 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['a user without a login', { ...monalisa, login: undefined }],
-  ['a team without its name', team],
-])(
-  'fails as malformed when a requested reviewer is %s',
-  drivenAdapterIntegrationTests,
-  async (_kind, answered) => {
+  it.each([
+    ['a user without a login', { ...monalisa, login: undefined }],
+    ['a team without its name', team],
+  ])('fails as malformed when a requested reviewer is %s', async (_kind, answered) => {
     const node = pullRequestNode(pullRequest, { reviewRequests: [reviewRequestNode(answered)] });
 
     await withGitHubStub(
@@ -173,13 +155,9 @@ it.each([
         expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads a base-ref event of a kind it did not ask for as a malformed response',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads a base-ref event of a kind it did not ask for as a malformed response', async () => {
     const node = {
       ...pullRequestNode(pullRequest),
       timelineItems: { nodes: [{ __typename: 'MergedEvent' }], pageInfo: { hasNextPage: false } },
@@ -193,35 +171,31 @@ it(
         expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
       }
     );
-  }
-);
+  });
 
-it.each(pullRequestConnections)(
-  'fails as a whole when GitHub holds more %s than it returned',
-  drivenAdapterIntegrationTests,
-  async (truncated) => {
-    await withGitHubStub(
-      () => json(pullRequestResponse(pullRequestNode(pullRequest, { truncated })), graphqlHeaders),
-      async ({ github }) => {
-        const result = await github.readPullRequest(45);
+  it.each(pullRequestConnections)(
+    'fails as a whole when GitHub holds more %s than it returned',
+    async (truncated) => {
+      await withGitHubStub(
+        () =>
+          json(pullRequestResponse(pullRequestNode(pullRequest, { truncated })), graphqlHeaders),
+        async ({ github }) => {
+          const result = await github.readPullRequest(45);
 
-        expect(result).toEqual({
-          ok: false,
-          failure: {
-            kind: 'incomplete-read',
-            message: `repository.pullRequest.${truncated}: GitHub holds more entries than it returned`,
-          },
-          ...graphqlFacts,
-        });
-      }
-    );
-  }
-);
+          expect(result).toEqual({
+            ok: false,
+            failure: {
+              kind: 'incomplete-read',
+              message: `repository.pullRequest.${truncated}: GitHub holds more entries than it returned`,
+            },
+            ...graphqlFacts,
+          });
+        }
+      );
+    }
+  );
 
-it(
-  'reports a pull request GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a pull request GitHub does not have as not found', async () => {
     const error = notFound('pullRequest', 'a PullRequest', 45);
 
     await withGitHubStub(
@@ -244,31 +218,26 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
-  'rejects %s as a pull request number without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (number) => {
-    await withGitHubStub(
-      () => json(pullRequestResponse(pullRequestNode(pullRequest)), graphqlHeaders),
-      async ({ github, requests }) => {
-        const rejection = await github.readPullRequest(number).catch(describeRejection);
+  it.each([0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects %s as a pull request number without calling GitHub',
+    async (number) => {
+      await withGitHubStub(
+        () => json(pullRequestResponse(pullRequestNode(pullRequest)), graphqlHeaders),
+        async ({ github, requests }) => {
+          const rejection = await github.readPullRequest(number).catch(describeRejection);
 
-        expect(rejection).toBe(
-          `RangeError: A pull request number is a positive integer, not ${number}.`
-        );
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
+          expect(rejection).toBe(
+            `RangeError: A pull request number is a positive integer, not ${number}.`
+          );
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
 
-it(
-  'reads many pull requests in one request and reports them in the order asked',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads many pull requests in one request and reports them in the order asked', async () => {
     const other = { ...pullRequest, number: 46, title: 'Use the SDK for pull request reads' };
     const answer = batchResponse({
       pullRequest0: pullRequestNode(other),
@@ -295,13 +264,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a pull request GitHub does not have for its number without hiding the others',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a pull request GitHub does not have for its number without hiding the others', async () => {
     const answer = batchResponse(
       { pullRequest0: null, pullRequest1: pullRequestNode(pullRequest) },
       [notFound('pullRequest0', 'a PullRequest', 999)]
@@ -322,13 +287,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads issues and pull requests together in one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads issues and pull requests together in one request', async () => {
     const answer = batchResponse({
       issue0: issueNode(issue),
       pullRequest0: pullRequestNode(pullRequest),
@@ -360,13 +321,9 @@ it(
         expect(query).toContain('pullRequest0: pullRequest(number: $pullRequest0)');
       }
     );
-  }
-);
+  });
 
-it(
-  'defines each fragment once in a request for issues and pull requests',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('defines each fragment once in a request for issues and pull requests', async () => {
     const answer = batchResponse({
       issue0: issueNode(issue),
       pullRequest0: pullRequestNode(pullRequest),
@@ -390,13 +347,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a missing issue and a missing pull request each for its own number',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a missing issue and a missing pull request each for its own number', async () => {
     const answer = batchResponse(
       {
         issue0: null,
@@ -431,13 +384,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads the named Project fields of the issues in a request for issues and pull requests',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the named Project fields of the issues in a request for issues and pull requests', async () => {
     const answer = batchResponse({
       issue0: issueNode(issue),
       pullRequest0: pullRequestNode(pullRequest),
@@ -460,13 +409,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'names no Project field in a request that reads pull requests only',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('names no Project field in a request that reads pull requests only', async () => {
     const answer = batchResponse({ pullRequest0: pullRequestNode(pullRequest) });
 
     await withGitHubStub(
@@ -486,97 +431,96 @@ it(
         expect(query).not.toContain('IssueFields');
       }
     );
-  }
-);
+  });
 
-it.each([
-  [
-    'GitHub reports another error beside a missing pull request',
-    batchResponse({ issue0: issueNode(issue), pullRequest0: null }, [
-      notFound('pullRequest0', 'a PullRequest', 999),
-      { type: 'FORBIDDEN', path: ['repository', 'issue0', 'labels'], message: 'Not allowed.' },
-    ]),
-    'graphql-errors',
-  ],
-  [
-    'a pull request was not returned completely',
-    batchResponse({
-      issue0: issueNode(issue),
-      pullRequest0: pullRequestNode(pullRequest, { truncated: 'reviews' }),
-    }),
-    'incomplete-read',
-  ],
-  [
-    'GitHub leaves an asked pull request out',
-    batchResponse({ issue0: issueNode(issue) }),
-    'malformed-response',
-  ],
-])(
-  'fails a read of issues and pull requests as a whole when %s',
-  drivenAdapterIntegrationTests,
-  async (_reason, answer, kind) => {
-    await withGitHubStub(
-      () => json(answer, graphqlHeaders),
-      async ({ github }) => {
-        const result = await github.readIssuesAndPullRequests({
-          issues: [42],
-          pullRequests: [999],
-        });
+  it.each([
+    [
+      'GitHub reports another error beside a missing pull request',
+      batchResponse({ issue0: issueNode(issue), pullRequest0: null }, [
+        notFound('pullRequest0', 'a PullRequest', 999),
+        { type: 'FORBIDDEN', path: ['repository', 'issue0', 'labels'], message: 'Not allowed.' },
+      ]),
+      'graphql-errors',
+    ],
+    [
+      'a pull request was not returned completely',
+      batchResponse({
+        issue0: issueNode(issue),
+        pullRequest0: pullRequestNode(pullRequest, { truncated: 'reviews' }),
+      }),
+      'incomplete-read',
+    ],
+    [
+      'GitHub leaves an asked pull request out',
+      batchResponse({ issue0: issueNode(issue) }),
+      'malformed-response',
+    ],
+  ])(
+    'fails a read of issues and pull requests as a whole when %s',
+    async (_reason, answer, kind) => {
+      await withGitHubStub(
+        () => json(answer, graphqlHeaders),
+        async ({ github }) => {
+          const result = await github.readIssuesAndPullRequests({
+            issues: [42],
+            pullRequests: [999],
+          });
 
-        expect(result).toMatchObject({ ok: false, failure: { kind } });
-        expect(result).not.toHaveProperty('value');
-      }
-    );
-  }
-);
+          expect(result).toMatchObject({ ok: false, failure: { kind } });
+          expect(result).not.toHaveProperty('value');
+        }
+      );
+    }
+  );
 
-it.each([
-  [
-    'no number',
-    () => [] as number[],
-    'Reading pull requests needs at least one pull request number.',
-  ],
-  ['an invalid number', () => [45, 0], 'A pull request number is a positive integer, not 0.'],
-])(
-  'rejects a read of many pull requests given %s, without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_given, numbers, message) => {
-    await withGitHubStub(
-      () => json(batchResponse({}), graphqlHeaders),
-      async ({ github, requests }) => {
-        const rejection = await github.readPullRequests(numbers()).catch(describeRejection);
+  it.each([
+    [
+      'no number',
+      () => [] as number[],
+      'Reading pull requests needs at least one pull request number.',
+    ],
+    ['an invalid number', () => [45, 0], 'A pull request number is a positive integer, not 0.'],
+  ])(
+    'rejects a read of many pull requests given %s, without calling GitHub',
+    async (_given, numbers, message) => {
+      await withGitHubStub(
+        () => json(batchResponse({}), graphqlHeaders),
+        async ({ github, requests }) => {
+          const rejection = await github.readPullRequests(numbers()).catch(describeRejection);
 
-        expect(rejection).toBe(`RangeError: ${message}`);
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
+          expect(rejection).toBe(`RangeError: ${message}`);
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
 
-it.each([
-  ['no number', {}, 'Reading issues and pull requests needs at least one number.'],
-  [
-    'an invalid issue number',
-    { issues: [0], pullRequests: [45] },
-    'An issue number is a positive integer, not 0.',
-  ],
-  [
-    'an invalid pull request number',
-    { issues: [42], pullRequests: [-3] },
-    'A pull request number is a positive integer, not -3.',
-  ],
-])(
-  'rejects a read of issues and pull requests given %s, without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_given, numbers, message) => {
-    await withGitHubStub(
-      () => json(batchResponse({}), graphqlHeaders),
-      async ({ github, requests }) => {
-        const rejection = await github.readIssuesAndPullRequests(numbers).catch(describeRejection);
+  it.each([
+    ['no number', {}, 'Reading issues and pull requests needs at least one number.'],
+    [
+      'an invalid issue number',
+      { issues: [0], pullRequests: [45] },
+      'An issue number is a positive integer, not 0.',
+    ],
+    [
+      'an invalid pull request number',
+      { issues: [42], pullRequests: [-3] },
+      'A pull request number is a positive integer, not -3.',
+    ],
+  ])(
+    'rejects a read of issues and pull requests given %s, without calling GitHub',
+    async (_given, numbers, message) => {
+      await withGitHubStub(
+        () => json(batchResponse({}), graphqlHeaders),
+        async ({ github, requests }) => {
+          const rejection = await github
+            .readIssuesAndPullRequests(numbers)
+            .catch(describeRejection);
 
-        expect(rejection).toBe(`RangeError: ${message}`);
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
+          expect(rejection).toBe(`RangeError: ${message}`);
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
+});

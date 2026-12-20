@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { QuotaFacts } from '../src/index.js';
 import { graphqlHeaders, repositoryResponse } from './fixtures/repository-response.js';
 import { gitHubAt, json, withGitHubStub } from './helpers/github-stub.js';
@@ -50,16 +50,14 @@ const refusal = (message: string) => ({
   documentation_url: 'https://docs.github.com/rest',
 });
 
-it.each([
-  [401, 'Bad credentials', 'authentication'],
-  [403, 'Resource not accessible by personal access token', 'permission'],
-  [404, 'Not Found', 'not-found'],
-  [500, 'Server Error', 'server-error'],
-  [503, 'Service Unavailable', 'server-error'],
-] as const)(
-  'classifies an HTTP %i answer (%s) as %s',
-  drivenAdapterIntegrationTests,
-  async (status, message, kind) => {
+describe('failure classification', drivenAdapterIntegrationTests, () => {
+  it.each([
+    [401, 'Bad credentials', 'authentication'],
+    [403, 'Resource not accessible by personal access token', 'permission'],
+    [404, 'Not Found', 'not-found'],
+    [500, 'Server Error', 'server-error'],
+    [503, 'Service Unavailable', 'server-error'],
+  ] as const)('classifies an HTTP %i answer (%s) as %s', async (status, message, kind) => {
     await withGitHubStub(
       () => json(refusal(message), coreHeaders, status),
       async ({ github }) => {
@@ -75,40 +73,35 @@ it.each([
         expect(graphql).toEqual(expected);
       }
     );
-  }
-);
+  });
 
-it.each([
-  [422, 'Validation Failed'],
-  [400, 'Problems parsing JSON'],
-  [409, 'Stack is currently being modified'],
-  [410, 'Gone'],
-] as const)(
-  'classifies an HTTP %i answer (%s) as a rejected request that lists no errors',
-  drivenAdapterIntegrationTests,
-  async (status, message) => {
-    await withGitHubStub(
-      () => json(refusal(message), coreHeaders, status),
-      async ({ github }) => {
-        const [rest, graphql] = [await github.readRateLimit(), await github.readRepository()];
+  it.each([
+    [422, 'Validation Failed'],
+    [400, 'Problems parsing JSON'],
+    [409, 'Stack is currently being modified'],
+    [410, 'Gone'],
+  ] as const)(
+    'classifies an HTTP %i answer (%s) as a rejected request that lists no errors',
+    async (status, message) => {
+      await withGitHubStub(
+        () => json(refusal(message), coreHeaders, status),
+        async ({ github }) => {
+          const [rest, graphql] = [await github.readRateLimit(), await github.readRepository()];
 
-        const expected = {
-          ok: false,
-          failure: { kind: 'validation-rejected', status, message, errors: [] },
-          quota: coreQuota,
-          scopes: ['repo', 'project'],
-        };
-        expect(rest).toEqual(expected);
-        expect(graphql).toEqual(expected);
-      }
-    );
-  }
-);
+          const expected = {
+            ok: false,
+            failure: { kind: 'validation-rejected', status, message, errors: [] },
+            quota: coreQuota,
+            scopes: ['repo', 'project'],
+          };
+          expect(rest).toEqual(expected);
+          expect(graphql).toEqual(expected);
+        }
+      );
+    }
+  );
 
-it(
-  'reports each error GitHub lists with a rejected request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports each error GitHub lists with a rejected request', async () => {
     const rejection = {
       ...refusal('Validation Failed'),
       errors: [
@@ -164,16 +157,12 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['errors that are not a list', 'Validation Failed'],
-  ['an error that is neither text nor an object', [42]],
-])(
-  'reports a rejected request with %s as listing no errors',
-  drivenAdapterIntegrationTests,
-  async (_case, errors) => {
+  it.each([
+    ['errors that are not a list', 'Validation Failed'],
+    ['an error that is neither text nor an object', [42]],
+  ])('reports a rejected request with %s as listing no errors', async (_case, errors) => {
     await withGitHubStub(
       () => json({ ...refusal('Validation Failed'), errors }, coreHeaders, 422),
       async ({ github }) => {
@@ -185,13 +174,9 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'describes a refusal that has no GitHub error body by its status',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('describes a refusal that has no GitHub error body by its status', async () => {
     await withGitHubStub(
       () => ({ status: 502, body: '<html>Bad Gateway</html>' }),
       async ({ github }) => {
@@ -205,13 +190,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'treats an answer that is neither a success nor an error as malformed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('treats an answer that is neither a success nor an error as malformed', async () => {
     await withGitHubStub(
       () => ({ status: 304, body: '' }),
       async ({ github }) => {
@@ -223,16 +204,12 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['a 403', 403],
-  ['a 429', 429],
-])(
-  'classifies %s with no quota left as primary quota exhausted',
-  drivenAdapterIntegrationTests,
-  async (_case, status) => {
+  it.each([
+    ['a 403', 403],
+    ['a 429', 429],
+  ])('classifies %s with no quota left as primary quota exhausted', async (_case, status) => {
     await withGitHubStub(
       () => json(refusal(primaryLimitMessage), { ...coreHeaders, ...exhausted }, status),
       async ({ github }) => {
@@ -246,13 +223,9 @@ it.each([
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'classifies a GraphQL rate-limit error as primary quota exhausted',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('classifies a GraphQL rate-limit error as primary quota exhausted', async () => {
     const limited = { errors: [{ type: 'RATE_LIMITED', message: primaryLimitMessage }] };
     await withGitHubStub(
       () => json(limited, { ...graphqlHeaders, ...exhausted }),
@@ -267,101 +240,95 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it('reports the retry-after of a secondary rate limit', drivenAdapterIntegrationTests, async () => {
-  await withGitHubStub(
-    () => json(refusal(secondaryLimitMessage), { ...coreHeaders, 'retry-after': '60' }, 403),
-    async ({ github }) => {
-      const [rest, graphql] = [await github.readRateLimit(), await github.readRepository()];
+  it('reports the retry-after of a secondary rate limit', async () => {
+    await withGitHubStub(
+      () => json(refusal(secondaryLimitMessage), { ...coreHeaders, 'retry-after': '60' }, 403),
+      async ({ github }) => {
+        const [rest, graphql] = [await github.readRateLimit(), await github.readRepository()];
 
-      const expected = {
-        ok: false,
-        failure: { kind: 'secondary-rate-limit', status: 403, message: secondaryLimitMessage },
-        quota: { ...coreQuota, retryAfterSeconds: 60 },
-        scopes: ['repo', 'project'],
-      };
-      expect(rest).toEqual(expected);
-      expect(graphql).toEqual(expected);
+        const expected = {
+          ok: false,
+          failure: { kind: 'secondary-rate-limit', status: 403, message: secondaryLimitMessage },
+          quota: { ...coreQuota, retryAfterSeconds: 60 },
+          scopes: ['repo', 'project'],
+        };
+        expect(rest).toEqual(expected);
+        expect(graphql).toEqual(expected);
+      }
+    );
+  });
+
+  it.each([
+    ['names itself without a retry-after', 403, secondaryLimitMessage, coreHeaders],
+    [
+      'names itself while no quota is left',
+      403,
+      secondaryLimitMessage,
+      { ...coreHeaders, ...exhausted },
+    ],
+    [
+      'uses the older abuse-detection wording',
+      403,
+      'You have triggered an abuse detection mechanism. Please retry your request again later.',
+      coreHeaders,
+    ],
+    [
+      'sends a retry-after with a 403 that says nothing else',
+      403,
+      'Forbidden',
+      { ...coreHeaders, 'retry-after': '30' },
+    ],
+    ['is a 429 that says nothing else', 429, 'Too Many Requests', coreHeaders],
+  ])(
+    'classifies a refusal that %s as a secondary rate limit',
+    async (_case, status, message, headers) => {
+      await withGitHubStub(
+        () => json(refusal(message), headers, status),
+        async ({ github }) => {
+          const result = await github.readRateLimit();
+
+          expect(result).toMatchObject({
+            ok: false,
+            failure: { kind: 'secondary-rate-limit', status, message },
+          });
+        }
+      );
     }
   );
-});
 
-it.each([
-  ['names itself without a retry-after', 403, secondaryLimitMessage, coreHeaders],
-  [
-    'names itself while no quota is left',
-    403,
-    secondaryLimitMessage,
-    { ...coreHeaders, ...exhausted },
-  ],
-  [
-    'uses the older abuse-detection wording',
-    403,
-    'You have triggered an abuse detection mechanism. Please retry your request again later.',
-    coreHeaders,
-  ],
-  [
-    'sends a retry-after with a 403 that says nothing else',
-    403,
-    'Forbidden',
-    { ...coreHeaders, 'retry-after': '30' },
-  ],
-  ['is a 429 that says nothing else', 429, 'Too Many Requests', coreHeaders],
-])(
-  'classifies a refusal that %s as a secondary rate limit',
-  drivenAdapterIntegrationTests,
-  async (_case, status, message, headers) => {
-    await withGitHubStub(
-      () => json(refusal(message), headers, status),
-      async ({ github }) => {
-        const result = await github.readRateLimit();
+  it.each([
+    [
+      'an error that names the secondary rate limit',
+      { errors: [{ message: secondaryLimitMessage }] },
+      graphqlHeaders,
+      secondaryLimitMessage,
+    ],
+    [
+      'a rate-limit error that comes with a retry-after',
+      { errors: [{ type: 'RATE_LIMITED', message: 'Slow down.' }] },
+      { ...graphqlHeaders, 'retry-after': '45' },
+      'Slow down.',
+    ],
+  ])(
+    'classifies a GraphQL response with %s as a secondary rate limit',
+    async (_case, body, headers, message) => {
+      await withGitHubStub(
+        () => json(body, headers),
+        async ({ github }) => {
+          const result = await github.readRepository();
 
-        expect(result).toMatchObject({
-          ok: false,
-          failure: { kind: 'secondary-rate-limit', status, message },
-        });
-      }
-    );
-  }
-);
+          expect(result).toMatchObject({
+            ok: false,
+            failure: { kind: 'secondary-rate-limit', status: 200, message },
+          });
+        }
+      );
+    }
+  );
 
-it.each([
-  [
-    'an error that names the secondary rate limit',
-    { errors: [{ message: secondaryLimitMessage }] },
-    graphqlHeaders,
-    secondaryLimitMessage,
-  ],
-  [
-    'a rate-limit error that comes with a retry-after',
-    { errors: [{ type: 'RATE_LIMITED', message: 'Slow down.' }] },
-    { ...graphqlHeaders, 'retry-after': '45' },
-    'Slow down.',
-  ],
-])(
-  'classifies a GraphQL response with %s as a secondary rate limit',
-  drivenAdapterIntegrationTests,
-  async (_case, body, headers, message) => {
-    await withGitHubStub(
-      () => json(body, headers),
-      async ({ github }) => {
-        const result = await github.readRepository();
-
-        expect(result).toMatchObject({
-          ok: false,
-          failure: { kind: 'secondary-rate-limit', status: 200, message },
-        });
-      }
-    );
-  }
-);
-
-it(
-  'fails as a whole when a GraphQL response with complete data carries an error entry',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole when a GraphQL response with complete data carries an error entry', async () => {
     const partial = {
       ...repositoryResponse,
       errors: [
@@ -406,13 +373,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'exposes the details of a GraphQL error that left no data',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('exposes the details of a GraphQL error that left no data', async () => {
     const notFound = {
       data: { repository: null, rateLimit: { cost: 1 } },
       errors: [
@@ -444,13 +407,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'rejects a GraphQL error entry of the wrong shape as malformed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a GraphQL error entry of the wrong shape as malformed', async () => {
     await withGitHubStub(
       () => json({ ...repositoryResponse, errors: [{ type: 'NOT_FOUND' }] }, graphqlHeaders),
       async ({ github }) => {
@@ -462,13 +421,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'answers normally when a GraphQL response lists no errors',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers normally when a GraphQL response lists no errors', async () => {
     await withGitHubStub(
       () => json({ ...repositoryResponse, errors: [] }, graphqlHeaders),
       async ({ github }) => {
@@ -477,13 +432,9 @@ it(
         expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports GitHub as unavailable without quota facts when it cannot be reached',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports GitHub as unavailable without quota facts when it cannot be reached', async () => {
     let closedBaseUrl = '';
     await withGitHubStub(
       () => 'hang',
@@ -500,13 +451,9 @@ it(
       quota: noQuota,
       scopes: null,
     });
-  }
-);
+  });
 
-it(
-  'reports GitHub as unavailable when it drops the connection without answering',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports GitHub as unavailable when it drops the connection without answering', async () => {
     await withGitHubStub(
       () => 'drop',
       async ({ github }) => {
@@ -522,25 +469,37 @@ it(
         expect(graphql).toEqual(expected);
       }
     );
-  }
-);
+  });
 
-it(
-  'keeps the quota facts GitHub sent when the connection drops before the body completes',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps the quota facts GitHub sent when the connection drops before the body completes', async () => {
+    const headers = {
+      'x-oauth-scopes': 'repo, project',
+      'x-ratelimit-limit': '5000',
+      'x-ratelimit-remaining': '4962',
+      'x-ratelimit-reset': '1767227400',
+      'x-ratelimit-resource': 'graphql',
+      'x-ratelimit-used': '38',
+    };
     await withGitHubStub(
-      () => ({ headers: graphqlHeaders, body: '{"data":', dropped: true }),
+      () => ({ headers, body: '{"data":', dropped: true }),
       async ({ github }) => {
         const result = await github.readRepository();
 
         expect(result).toEqual({
           ok: false,
           failure: { kind: 'unavailable', message: expect.any(String) },
-          quota: graphqlQuota,
-          scopes: graphqlScopes,
+          quota: {
+            resource: 'graphql',
+            limit: 5000,
+            remaining: 4962,
+            used: 38,
+            resetAt: '2026-01-01T00:30:00.000Z',
+            retryAfterSeconds: null,
+            graphqlCost: null,
+          },
+          scopes: ['repo', 'project'],
         });
       }
     );
-  }
-);
+  });
+});

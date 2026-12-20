@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   pullRequest,
   pullRequestNode,
@@ -27,10 +27,8 @@ const withRollup = (statusCheckRollup: unknown) => ({
   statusCheckRollup,
 });
 
-it(
-  'reads the check runs and status contexts of a pull request’s head commit with every field',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('status checks', drivenAdapterIntegrationTests, () => {
+  it('reads the check runs and status contexts of a pull request’s head commit with every field', async () => {
     await withGitHubStub(
       () => json(pullRequestResponse(pullRequestNode(pullRequest)), graphqlHeaders),
       async ({ github }) => {
@@ -112,13 +110,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads a pull request whose head commit has no check as having no rollup',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads a pull request whose head commit has no check as having no rollup', async () => {
     await withGitHubStub(
       () => json(pullRequestResponse(withRollup(null)), graphqlHeaders),
       async ({ github }) => {
@@ -131,13 +125,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole when GitHub holds more check runs and status contexts than it returned',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole when GitHub holds more check runs and status contexts than it returned', async () => {
     const truncated = rollupNode(pullRequest.statusCheckRollup?.contexts ?? [], true);
 
     await withGitHubStub(
@@ -156,23 +146,19 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['is of a kind the SDK did not ask for', { __typename: 'DeploymentStatus', id: 'DS_kwDOA1' }],
-  [
-    'is a check run in a state GitHub does not document',
-    { ...pullRequest.statusCheckRollup?.contexts[0], status: 'ABANDONED' },
-  ],
-  [
-    'is a status context without its state',
-    { ...pullRequest.statusCheckRollup?.contexts[2], state: undefined },
-  ],
-])(
-  'fails as malformed when a context of the rollup %s',
-  drivenAdapterIntegrationTests,
-  async (_case, context) => {
+  it.each([
+    ['is of a kind the SDK did not ask for', { __typename: 'DeploymentStatus', id: 'DS_kwDOA1' }],
+    [
+      'is a check run in a state GitHub does not document',
+      { ...pullRequest.statusCheckRollup?.contexts[0], status: 'ABANDONED' },
+    ],
+    [
+      'is a status context without its state',
+      { ...pullRequest.statusCheckRollup?.contexts[2], state: undefined },
+    ],
+  ])('fails as malformed when a context of the rollup %s', async (_case, context) => {
     await withGitHubStub(
       () => json(pullRequestResponse(withRollup(rollupNode([context]))), graphqlHeaders),
       async ({ github }) => {
@@ -181,5 +167,5 @@ it.each([
         expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
       }
     );
-  }
-);
+  });
+});

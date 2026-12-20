@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { graphqlHeaders } from './fixtures/repository-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -65,10 +65,8 @@ const inOrder = (pages: readonly PageAnswer[]) => {
   return () => page(left.shift() ?? { nodes: [] });
 };
 
-it(
-  'reads what each page of items holds together with the default branch of the first page',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('project index', drivenAdapterIntegrationTests, () => {
+  it('reads what each page of items holds together with the default branch of the first page', async () => {
     const pages = [
       { nodes: [item(1, answeredIssue), item(2, answeredPullRequest)], endCursor: 'next' },
       { nodes: [item(3, { __typename: 'DraftIssue' }), item(4, null)], branch: 'later' },
@@ -109,13 +107,9 @@ it(
         }))
       );
     });
-  }
-);
+  });
 
-it(
-  'asks for and accepts only the content it is told to read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks for and accepts only the content it is told to read', async () => {
     const pages = [{ nodes: [item(1, answeredIssue), item(2, { __typename: 'PullRequest' })] }];
     await withGitHubStub(inOrder(pages), async ({ github, requests }) => {
       const result = await github.readProjectIndex({ contents: ['Issue'] });
@@ -128,52 +122,52 @@ it(
         value: { items: [{ content: { number: 1 } }, { content: { __typename: 'PullRequest' } }] },
       });
     });
-  }
-);
-
-it('reports a repository without commits', drivenAdapterIntegrationTests, async () => {
-  await withGitHubStub(inOrder([{ nodes: [], branch: null }]), async ({ github }) => {
-    const result = await github.readProjectIndex();
-
-    expect(result).toMatchObject({ ok: true, value: { defaultBranch: null, items: [] } });
   });
-});
 
-it('stops at its limit', drivenAdapterIntegrationTests, async () => {
-  const pages = [
-    { nodes: [item(1, answeredIssue), item(2, answeredPullRequest)], endCursor: 'next' },
-    { nodes: [item(3, null)], endCursor: 'further' },
-  ];
-  await withGitHubStub(inOrder(pages), async ({ github, requests }) => {
-    const result = await github.readProjectIndex({ limit: 3, pageSize: 2 });
+  it('reports a repository without commits', async () => {
+    await withGitHubStub(inOrder([{ nodes: [], branch: null }]), async ({ github }) => {
+      const result = await github.readProjectIndex();
 
-    expect(result.ok && result.value.items.map(({ id }) => id)).toEqual([
-      'PVTI_1',
-      'PVTI_2',
-      'PVTI_3',
-    ]);
-    expect(requests.map(({ body }) => JSON.parse(body).variables.first)).toEqual([2, 1]);
+      expect(result).toMatchObject({ ok: true, value: { defaultBranch: null, items: [] } });
+    });
   });
-});
 
-it.each<[string, readonly PageAnswer[], string]>([
-  [
-    'pages belong to different Projects',
+  it('stops at its limit', async () => {
+    const pages = [
+      { nodes: [item(1, answeredIssue), item(2, answeredPullRequest)], endCursor: 'next' },
+      { nodes: [item(3, null)], endCursor: 'further' },
+    ];
+    await withGitHubStub(inOrder(pages), async ({ github, requests }) => {
+      const result = await github.readProjectIndex({ limit: 3, pageSize: 2 });
+
+      expect(result.ok && result.value.items.map(({ id }) => id)).toEqual([
+        'PVTI_1',
+        'PVTI_2',
+        'PVTI_3',
+      ]);
+      expect(requests.map(({ body }) => JSON.parse(body).variables.first)).toEqual([2, 1]);
+    });
+  });
+
+  it.each<[string, readonly PageAnswer[], string]>([
     [
-      { nodes: [item(1, null)], endCursor: 'next' },
-      { nodes: [], projectId: 'PVT_2' },
+      'pages belong to different Projects',
+      [
+        { nodes: [item(1, null)], endCursor: 'next' },
+        { nodes: [], projectId: 'PVT_2' },
+      ],
+      'The pages GitHub answered belong to different Projects',
     ],
-    'The pages GitHub answered belong to different Projects',
-  ],
-  [
-    'a further page has no cursor',
-    [{ nodes: [item(1, null)], endCursor: null as unknown as string }],
-    'repositoryOwner.projectV2.items: GitHub announced a further page without its cursor',
-  ],
-])('fails as incomplete when %s', drivenAdapterIntegrationTests, async (_, pages, message) => {
-  await withGitHubStub(inOrder(pages), async ({ github }) => {
-    const result = await github.readProjectIndex();
+    [
+      'a further page has no cursor',
+      [{ nodes: [item(1, null)], endCursor: null as unknown as string }],
+      'repositoryOwner.projectV2.items: GitHub announced a further page without its cursor',
+    ],
+  ])('fails as incomplete when %s', async (_, pages, message) => {
+    await withGitHubStub(inOrder(pages), async ({ github }) => {
+      const result = await github.readProjectIndex();
 
-    expect(result).toMatchObject({ ok: false, failure: { kind: 'incomplete-read', message } });
+      expect(result).toMatchObject({ ok: false, failure: { kind: 'incomplete-read', message } });
+    });
   });
 });

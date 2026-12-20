@@ -1,50 +1,47 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { captureGitHub } from '../src/capture/index.js';
 import { capturedProject, capturedPullRequests } from '../src/capture/operations.js';
 import { type GitHubTester, httpDriver, startGitHubTester } from '../src/index.js';
 import { token, withCaptureRepository } from './helpers/capture-scenario.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it.each(['PUBLIC', 'INTERNAL'] as const)(
-  'refuses to capture a %s repository',
-  drivenAdapterIntegrationTests,
-  async (visibility) => {
+describe('capture failures', drivenAdapterIntegrationTests, () => {
+  it.each(['PUBLIC', 'INTERNAL'] as const)(
+    'refuses to capture a %s repository',
+    async (visibility) => {
+      await withCaptureRepository(async ({ tester, capture, directory }) => {
+        tester.updateRepository({ visibility });
+
+        await expect(capture()).rejects.toThrow(
+          `octocat/demo is ${visibility}. Captures are taken only from a private repository.`
+        );
+
+        expect(await readdir(directory)).toEqual([]);
+        expect(tester.requests().map(({ operation }) => operation)).toEqual(['readRepository']);
+      });
+    }
+  );
+
+  it('refuses to capture a public Project', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
-      tester.updateRepository({ visibility });
+      tester.updateProject({ public: true });
 
       await expect(capture()).rejects.toThrow(
-        `octocat/demo is ${visibility}. Captures are taken only from a private repository.`
+        'Project 2 of octocat is public. Captures are taken only from a private Project.'
       );
 
       expect(await readdir(directory)).toEqual([]);
-      expect(tester.requests().map(({ operation }) => operation)).toEqual(['readRepository']);
+      expect(tester.requests().map(({ operation }) => operation)).toEqual([
+        'readRepository',
+        'readProject',
+      ]);
     });
-  }
-);
-
-it('refuses to capture a public Project', drivenAdapterIntegrationTests, async () => {
-  await withCaptureRepository(async ({ tester, capture, directory }) => {
-    tester.updateProject({ public: true });
-
-    await expect(capture()).rejects.toThrow(
-      'Project 2 of octocat is public. Captures are taken only from a private Project.'
-    );
-
-    expect(await readdir(directory)).toEqual([]);
-    expect(tester.requests().map(({ operation }) => operation)).toEqual([
-      'readRepository',
-      'readProject',
-    ]);
   });
-});
 
-it(
-  'stores nothing when the capture Project cannot be read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when the capture Project cannot be read', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       tester.failNextRequest({ kind: 'http-status', status: 404 }, { operation: 'readProject' });
 
@@ -52,13 +49,9 @@ it(
 
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
+  });
 
-it(
-  'stores nothing when the capture repository cannot be read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when the capture repository cannot be read', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       tester.failNextRequest({ kind: 'http-status', status: 404 });
 
@@ -66,33 +59,29 @@ it(
 
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
+  });
 
-it.each<[string, (tester: GitHubTester) => void]>([
-  ['has no such pull request', () => {}],
-  [
-    'has a closed pull request from that branch',
-    (tester) => {
-      for (let number = 1; number < capturedPullRequests.stackBottom; number += 1) {
-        tester.createIssue();
-      }
-      tester.closePullRequest(tester.createPullRequest({ headRefName: 'capture/stack-a' }));
-    },
-  ],
-  [
-    'has a pull request from another branch under that number',
-    (tester) => {
-      for (let number = 1; number < capturedPullRequests.stackBottom; number += 1) {
-        tester.createIssue();
-      }
-      tester.createPullRequest({ headRefName: 'feature' });
-    },
-  ],
-])(
-  'writes nothing to a repository that %s',
-  drivenAdapterIntegrationTests,
-  async (_case, arrange) => {
+  it.each<[string, (tester: GitHubTester) => void]>([
+    ['has no such pull request', () => {}],
+    [
+      'has a closed pull request from that branch',
+      (tester) => {
+        for (let number = 1; number < capturedPullRequests.stackBottom; number += 1) {
+          tester.createIssue();
+        }
+        tester.closePullRequest(tester.createPullRequest({ headRefName: 'capture/stack-a' }));
+      },
+    ],
+    [
+      'has a pull request from another branch under that number',
+      (tester) => {
+        for (let number = 1; number < capturedPullRequests.stackBottom; number += 1) {
+          tester.createIssue();
+        }
+        tester.createPullRequest({ headRefName: 'feature' });
+      },
+    ],
+  ])('writes nothing to a repository that %s', async (_case, arrange) => {
     const project = { owner: 'octocat', number: capturedProject.number };
     const tester = await startGitHubTester({ driver: httpDriver(), token, project });
     const directory = await mkdtemp(join(tmpdir(), 'github-captures-'));
@@ -119,29 +108,25 @@ it.each<[string, (tester: GitHubTester) => void]>([
       'readProject',
       'readPullRequests',
     ]);
-  }
-);
+  });
 
-it.each([
-  [
-    'the pull requests it writes to cannot be read',
-    'readPullRequests',
-    'The pull requests the capture writes to could not be read: server-error (Server Error)',
-  ],
-  [
-    'the stacks of a pull request it stacks cannot be read',
-    'readPullRequestStacks',
-    'The stacks of pull request #11 could not be read: server-error (Server Error)',
-  ],
-  [
-    'the base of the pull request it retargets cannot be put back',
-    'changePullRequestBase',
-    'The base of pull request #14 could not be reset: server-error (Server Error)',
-  ],
-] as const)(
-  'stores nothing when %s',
-  drivenAdapterIntegrationTests,
-  async (_case, operation, message) => {
+  it.each([
+    [
+      'the pull requests it writes to cannot be read',
+      'readPullRequests',
+      'The pull requests the capture writes to could not be read: server-error (Server Error)',
+    ],
+    [
+      'the stacks of a pull request it stacks cannot be read',
+      'readPullRequestStacks',
+      'The stacks of pull request #11 could not be read: server-error (Server Error)',
+    ],
+    [
+      'the base of the pull request it retargets cannot be put back',
+      'changePullRequestBase',
+      'The base of pull request #14 could not be reset: server-error (Server Error)',
+    ],
+  ] as const)('stores nothing when %s', async (_case, operation, message) => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       tester.failNextRequest({ kind: 'http-status', status: 503 }, { operation });
 
@@ -149,23 +134,19 @@ it.each([
 
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
-
-it('stores nothing when GitHub refuses an operation', drivenAdapterIntegrationTests, async () => {
-  await withCaptureRepository(async ({ tester, capture, directory }) => {
-    tester.failNextRequest({ kind: 'http-status', status: 503 }, { operation: 'readRateLimit' });
-
-    await expect(capture()).rejects.toThrow('readRateLimit failed: server-error');
-
-    expect(await readdir(directory)).toEqual([]);
   });
-});
 
-it(
-  'stores the refusal of an operation whose capture is of GitHub refusing it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when GitHub refuses an operation', async () => {
+    await withCaptureRepository(async ({ tester, capture, directory }) => {
+      tester.failNextRequest({ kind: 'http-status', status: 503 }, { operation: 'readRateLimit' });
+
+      await expect(capture()).rejects.toThrow('readRateLimit failed: server-error');
+
+      expect(await readdir(directory)).toEqual([]);
+    });
+  });
+
+  it('stores the refusal of an operation whose capture is of GitHub refusing it', async () => {
     await withCaptureRepository(async ({ capture, stored }) => {
       await capture();
 
@@ -182,13 +163,9 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it(
-  'stores nothing when GitHub refuses an operation in another way than its capture is of',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when GitHub refuses an operation in another way than its capture is of', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       tester.failNextRequest(
         { kind: 'http-status', status: 503 },
@@ -199,13 +176,9 @@ it(
 
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
+  });
 
-it(
-  'stores nothing when GitHub drops the connection of an operation',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when GitHub drops the connection of an operation', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       tester.failNextRequest({ kind: 'unavailable' }, { operation: 'readRateLimit' });
 
@@ -213,13 +186,9 @@ it(
 
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
+  });
 
-it(
-  'stores nothing when an answer holds a credential-shaped value',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when an answer holds a credential-shaped value', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       const leaked = `ghp_${'a1B2'.repeat(9)}`;
       tester.updateRepository({ description: `Deploy with ${leaked}` });
@@ -232,13 +201,9 @@ it(
       expect(refusal).not.toContain(leaked);
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
+  });
 
-it(
-  'stores nothing when the token is left where the scrubbing does not look',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stores nothing when the token is left where the scrubbing does not look', async () => {
     await withCaptureRepository(async ({ tester, capture, directory }) => {
       tester.setQuota(token, { limit: 1 });
 
@@ -247,5 +212,5 @@ it(
       expect(refusal).toBe('readRateLimit holds the token. Nothing was stored.');
       expect(await readdir(directory)).toEqual([]);
     });
-  }
-);
+  });
+});

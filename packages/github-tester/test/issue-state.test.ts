@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { newIssue } from './fixtures/new-issue.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -12,10 +12,8 @@ const issueReference = (number: number, title: string, state = 'OPEN') => ({
   url: `https://github.com/octocat/demo/issues/${number}`,
 });
 
-it(
-  'shows the body, labels, assignees and comment count the DSL gave an issue',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('issue state', drivenAdapterIntegrationTests, () => {
+  it('shows the body, labels, assignees and comment count the DSL gave an issue', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.setLabel('bug', { color: 'd73a4a', description: 'Broken', isDefault: true });
       tester.setUser('hubot', { name: 'Hubot' });
@@ -96,13 +94,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'shows the changes the DSL made to an issue, at the time it made them',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the changes the DSL made to an issue, at the time it made them', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = tester.createIssue({ title: 'Use the SDK', labels: ['bug'] });
       tester.advanceTime(90_000);
@@ -129,13 +123,9 @@ it(
       },
     });
     expect(result.ok && result.value.labels).toHaveLength(1);
-  }
-);
+  });
 
-it(
-  'describes a label and a user the same way on every issue, whenever the DSL describes them',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('describes a label and a user the same way on every issue, whenever the DSL describes them', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = tester.createIssue({ labels: ['bug'], assignees: ['hubot'] });
       tester.advanceTime(60_000);
@@ -159,16 +149,12 @@ it(
         assignees: [{ login: 'hubot', name: 'Hubot' }],
       },
     });
-  }
-);
+  });
 
-it.each([
-  ['completed, unless the DSL gives another reason', {}, 'COMPLETED'],
-  ['for the reason the DSL gives', { stateReason: 'NOT_PLANNED' }, 'NOT_PLANNED'],
-] as const)(
-  'closes an issue as %s',
-  drivenAdapterIntegrationTests,
-  async (_reason, changes, stateReason) => {
+  it.each([
+    ['completed, unless the DSL gives another reason', {}, 'COMPLETED'],
+    ['for the reason the DSL gives', { stateReason: 'NOT_PLANNED' }, 'NOT_PLANNED'],
+  ] as const)('closes an issue as %s', async (_reason, changes, stateReason) => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = tester.createIssue();
       tester.advanceTime(5000);
@@ -186,26 +172,22 @@ it.each([
         updatedAt: '2026-01-01T00:00:05Z',
       },
     });
-  }
-);
-
-it('reopens a closed issue', drivenAdapterIntegrationTests, async () => {
-  const result = await runThroughEveryDriver(async (tester) => {
-    const number = tester.createIssue({ state: 'CLOSED' });
-    tester.updateIssue(number, { state: 'OPEN' });
-    return tester.github.readIssue(number);
   });
 
-  expect(result).toMatchObject({
-    ok: true,
-    value: { state: 'OPEN', closed: false, closedAt: null, stateReason: 'REOPENED' },
-  });
-});
+  it('reopens a closed issue', async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      const number = tester.createIssue({ state: 'CLOSED' });
+      tester.updateIssue(number, { state: 'OPEN' });
+      return tester.github.readIssue(number);
+    });
 
-it(
-  'keeps the time and reason an issue closed when the DSL changes something else',
-  drivenAdapterIntegrationTests,
-  async () => {
+    expect(result).toMatchObject({
+      ok: true,
+      value: { state: 'OPEN', closed: false, closedAt: null, stateReason: 'REOPENED' },
+    });
+  });
+
+  it('keeps the time and reason an issue closed when the DSL changes something else', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = tester.createIssue({ state: 'CLOSED', stateReason: 'DUPLICATE' });
       tester.advanceTime(5000);
@@ -222,13 +204,9 @@ it(
         updatedAt: '2026-01-01T00:00:05Z',
       },
     });
-  }
-);
+  });
 
-it(
-  'shows the parent and the blocked-by dependencies the DSL set, newest dependency first',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the parent and the blocked-by dependencies the DSL set, newest dependency first', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const parent = tester.createIssue({ title: 'Adopt the SDK' });
       const first = tester.createIssue({ title: 'Build the SDK', state: 'CLOSED' });
@@ -252,13 +230,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'no longer shows a parent or a dependency the DSL removed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('no longer shows a parent or a dependency the DSL removed', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const parent = tester.createIssue();
       const kept = tester.createIssue({ title: 'Still blocking' });
@@ -276,5 +250,5 @@ it(
       ok: true,
       value: { parent: null, blockedBy: [issueReference(2, 'Still blocking')] },
     });
-  }
-);
+  });
+});

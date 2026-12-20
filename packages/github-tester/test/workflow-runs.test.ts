@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   type GitHubTester,
   httpDriver,
@@ -12,10 +12,8 @@ import { createRuns, jobsNamed, progress } from './helpers/workflow-runs.js';
 const describeRejection = (error: unknown) =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
-it(
-  'answers a scripted failure of a workflow read as the SDK reports it',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('workflow runs', drivenAdapterIntegrationTests, () => {
+  it('answers a scripted failure of a workflow read as the SDK reports it', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
       tester.failNextRequest(
@@ -31,57 +29,52 @@ it(
     });
 
     expect(observed).toEqual({ runs: 'server-error', jobs: 'unavailable' });
-  }
-);
+  });
 
-it.each([
-  [
-    'a run id of zero',
-    (tester: GitHubTester) => tester.github.readWorkflowRunJobs(0),
-    'RangeError: A workflow run id is a positive integer, not 0.',
-  ],
-  [
-    'a run id that is not whole',
-    (tester: GitHubTester) => tester.github.readWorkflowRunJobs(1.5),
-    'RangeError: A workflow run id is a positive integer, not 1.5.',
-  ],
-  [
-    'a page of jobs larger than a hundred',
-    (tester: GitHubTester) => tester.github.readWorkflowRunJobs(1, { pageSize: 101 }),
-    'RangeError: A page holds between 1 and 100 entries, not 101.',
-  ],
-  [
-    'a limit of no job',
-    (tester: GitHubTester) => tester.github.readWorkflowRunJobs(1, { limit: 0 }),
-    'RangeError: A limit is a positive integer, not 0.',
-  ],
-  [
-    'a page of no run',
-    (tester: GitHubTester) => tester.github.listWorkflowRuns({ pageSize: 0 }),
-    'RangeError: A page holds between 1 and 100 entries, not 0.',
-  ],
-  [
-    'a limit of half a run',
-    (tester: GitHubTester) => tester.github.listWorkflowRuns({ limit: 0.5 }),
-    'RangeError: A limit is a positive integer, not 0.5.',
-  ],
-])(
-  'rejects %s without a request, the same through both drivers',
-  drivenAdapterIntegrationTests,
-  async (_case, call, rejection) => {
-    const observed = await runThroughEveryDriver(async (tester) => ({
-      rejection: await call(tester).then(() => 'resolved', describeRejection),
-      requests: tester.requests().length,
-    }));
+  it.each([
+    [
+      'a run id of zero',
+      (tester: GitHubTester) => tester.github.readWorkflowRunJobs(0),
+      'RangeError: A workflow run id is a positive integer, not 0.',
+    ],
+    [
+      'a run id that is not whole',
+      (tester: GitHubTester) => tester.github.readWorkflowRunJobs(1.5),
+      'RangeError: A workflow run id is a positive integer, not 1.5.',
+    ],
+    [
+      'a page of jobs larger than a hundred',
+      (tester: GitHubTester) => tester.github.readWorkflowRunJobs(1, { pageSize: 101 }),
+      'RangeError: A page holds between 1 and 100 entries, not 101.',
+    ],
+    [
+      'a limit of no job',
+      (tester: GitHubTester) => tester.github.readWorkflowRunJobs(1, { limit: 0 }),
+      'RangeError: A limit is a positive integer, not 0.',
+    ],
+    [
+      'a page of no run',
+      (tester: GitHubTester) => tester.github.listWorkflowRuns({ pageSize: 0 }),
+      'RangeError: A page holds between 1 and 100 entries, not 0.',
+    ],
+    [
+      'a limit of half a run',
+      (tester: GitHubTester) => tester.github.listWorkflowRuns({ limit: 0.5 }),
+      'RangeError: A limit is a positive integer, not 0.5.',
+    ],
+  ])(
+    'rejects %s without a request, the same through both drivers',
+    async (_case, call, rejection) => {
+      const observed = await runThroughEveryDriver(async (tester) => ({
+        rejection: await call(tester).then(() => 'resolved', describeRejection),
+        requests: tester.requests().length,
+      }));
 
-    expect(observed).toEqual({ rejection, requests: 0 });
-  }
-);
+      expect(observed).toEqual({ rejection, requests: 0 });
+    }
+  );
 
-it(
-  'refuses a workflow run for a commit the repository does not have',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('refuses a workflow run for a commit the repository does not have', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const refusal = (() => {
         try {
@@ -97,36 +90,32 @@ it(
       refusal: 'RangeError: The simulated repository has no branch or commit no-such-branch.',
       runs: [],
     });
-  }
-);
-
-async function withHttpTester(run: (tester: GitHubTester, baseUrl: string) => Promise<void>) {
-  const tester = await startGitHubTester({ driver: httpDriver() });
-  try {
-    await run(tester, tester.http?.baseUrl ?? '');
-  } finally {
-    await tester.stop();
-  }
-}
-
-async function get(address: string) {
-  const response = await fetch(address, {
-    headers: { authorization: 'Bearer github-tester-token' },
   });
-  return {
-    status: response.status,
-    link: response.headers.get('link'),
-    resource: response.headers.get('x-ratelimit-resource'),
-    body: (await response.json()) as Record<string, unknown>,
-  };
-}
 
-const idsOf = (entries: unknown) => (entries as { id: number }[]).map(({ id }) => id);
+  async function withHttpTester(run: (tester: GitHubTester, baseUrl: string) => Promise<void>) {
+    const tester = await startGitHubTester({ driver: httpDriver() });
+    try {
+      await run(tester, tester.http?.baseUrl ?? '');
+    } finally {
+      await tester.stop();
+    }
+  }
 
-it(
-  'sends the workflow reads to the REST endpoints of GitHub Actions',
-  drivenAdapterIntegrationTests,
-  async () => {
+  async function get(address: string) {
+    const response = await fetch(address, {
+      headers: { authorization: 'Bearer github-tester-token' },
+    });
+    return {
+      status: response.status,
+      link: response.headers.get('link'),
+      resource: response.headers.get('x-ratelimit-resource'),
+      body: (await response.json()) as Record<string, unknown>,
+    };
+  }
+
+  const idsOf = (entries: unknown) => (entries as { id: number }[]).map(({ id }) => id);
+
+  it('sends the workflow reads to the REST endpoints of GitHub Actions', async () => {
     await withHttpTester(async (tester) => {
       const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
 
@@ -150,13 +139,9 @@ it(
         body: '',
       });
     });
-  }
-);
+  });
 
-it(
-  'announces the pages of the workflow run list the way GitHub does, and serves each page it announces',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('announces the pages of the workflow run list the way GitHub does, and serves each page it announces', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       createRuns(tester, 3);
       const list = `${baseUrl}/repos/octocat/demo/actions/runs`;
@@ -180,13 +165,9 @@ it(
       expect(whole.link).toBeNull();
       expect(whole).toMatchObject({ status: 200, resource: 'core' });
     });
-  }
-);
+  });
 
-it(
-  'announces the pages of the jobs of a workflow run with the filter the request carried',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('announces the pages of the jobs of a workflow run with the filter the request carried', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build', 'lint') });
       const jobs = `${baseUrl}/repos/octocat/demo/actions/runs/${run}/jobs`;
@@ -212,13 +193,9 @@ it(
         body: { total_count: 2 },
       });
     });
-  }
-);
+  });
 
-it(
-  'answers a workflow run with the objects GitHub adds to it, which the SDK leaves out',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a workflow run with the objects GitHub adds to it, which the SDK leaves out', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       tester.createWorkflowRun({ commit: 'main' });
 
@@ -234,13 +211,9 @@ it(
         },
       ]);
     });
-  }
-);
+  });
 
-it(
-  'answers a workflow read of a missing run or of another repository with a 404',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a workflow read of a missing run or of another repository with a 404', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       tester.createWorkflowRun({ commit: 'main' });
       const documented = (section: string) => ({
@@ -264,13 +237,9 @@ it(
       const runs = documented('workflow-runs#list-workflow-runs-for-a-repository');
       expect(answers).toMatchObject([jobs, jobs, jobs, runs, runs]);
     });
-  }
-);
+  });
 
-it(
-  'fails a scenario that asks for the jobs of every attempt of a workflow run',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a scenario that asks for the jobs of every attempt of a workflow run', async () => {
     const tester = await startGitHubTester({ driver: httpDriver() });
     const run = tester.createWorkflowRun({ commit: 'main' });
 
@@ -284,57 +253,63 @@ it(
     expect(answer).toMatchObject({ status: 501, body: { message } });
     await expect(stopped).rejects.toThrow(UnsupportedByGitHubTester);
     await expect(stopped).rejects.toThrow(message);
-  }
-);
+  });
 
-it('moves a step of a running job on', drivenAdapterIntegrationTests, async () => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    const run = tester.createWorkflowRun({
-      commit: 'main',
-      jobs: [{ name: 'build', steps: [{ name: 'Test', status: 'queued' }, { name: 'Report' }] }],
+  it('moves a step of a running job on', async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const run = tester.createWorkflowRun({
+        commit: 'main',
+        jobs: [{ name: 'build', steps: [{ name: 'Test', status: 'queued' }, { name: 'Report' }] }],
+      });
+      const step = async () => {
+        const read = await tester.github.readWorkflowRunJobs(run);
+        return read.ok ? read.value.jobs[0].steps : read.failure;
+      };
+      const seen = [await step()];
+      for (const status of ['in_progress', 'completed'] as const) {
+        tester.advanceTime(60_000);
+        tester.updateWorkflowStep(run, 'build', { name: 'Test', status });
+        seen.push(await step());
+      }
+      return seen;
     });
-    const step = async () => {
-      const read = await tester.github.readWorkflowRunJobs(run);
-      return read.ok ? read.value.jobs[0].steps : read.failure;
-    };
-    const seen = [await step()];
-    for (const status of ['in_progress', 'completed'] as const) {
-      tester.advanceTime(60_000);
-      tester.updateWorkflowStep(run, 'build', { name: 'Test', status });
-      seen.push(await step());
-    }
-    return seen;
+
+    const test = { name: 'Test', number: 1 };
+    const report = expect.objectContaining({ name: 'Report', number: 2, conclusion: 'success' });
+    const started_at = '2026-01-01T00:01:00Z';
+    expect(observed).toEqual([
+      [
+        { ...test, status: 'queued', conclusion: null, started_at: null, completed_at: null },
+        report,
+      ],
+      [
+        { ...test, status: 'in_progress', conclusion: null, started_at, completed_at: null },
+        report,
+      ],
+      [
+        {
+          ...test,
+          status: 'completed',
+          conclusion: 'success',
+          started_at,
+          completed_at: '2026-01-01T00:02:00Z',
+        },
+        report,
+      ],
+    ]);
   });
 
-  const test = { name: 'Test', number: 1 };
-  const report = expect.objectContaining({ name: 'Report', number: 2, conclusion: 'success' });
-  const started_at = '2026-01-01T00:01:00Z';
-  expect(observed).toEqual([
-    [{ ...test, status: 'queued', conclusion: null, started_at: null, completed_at: null }, report],
-    [{ ...test, status: 'in_progress', conclusion: null, started_at, completed_at: null }, report],
-    [
-      {
-        ...test,
-        status: 'completed',
-        conclusion: 'success',
-        started_at,
-        completed_at: '2026-01-01T00:02:00Z',
-      },
-      report,
-    ],
-  ]);
-});
+  it('rejects a change to a step no job has', async () => {
+    const rejection = await runThroughEveryDriver(async (tester) => {
+      const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
+      try {
+        tester.updateWorkflowStep(run, 'build', { name: 'Test' });
+        return null;
+      } catch (error) {
+        return String(error);
+      }
+    });
 
-it('rejects a change to a step no job has', drivenAdapterIntegrationTests, async () => {
-  const rejection = await runThroughEveryDriver(async (tester) => {
-    const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
-    try {
-      tester.updateWorkflowStep(run, 'build', { name: 'Test' });
-      return null;
-    } catch (error) {
-      return String(error);
-    }
+    expect(rejection).toBe('RangeError: The job build of workflow run 1 has no step Test.');
   });
-
-  expect(rejection).toBe('RangeError: The job build of workflow run 1 has no step Test.');
 });

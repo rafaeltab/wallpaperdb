@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { connection } from './fixtures/issue-response.js';
 import { graphqlHeaders } from './fixtures/repository-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
@@ -21,10 +21,8 @@ const page = (nodes: readonly unknown[], endCursor: string | null = null) =>
     graphqlHeaders
   );
 
-it(
-  'lists the chosen fields of the matching pull requests, newest first',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request selection', drivenAdapterIntegrationTests, () => {
+  it('lists the chosen fields of the matching pull requests, newest first', async () => {
     const pages = [page([{ number: 9 }, { number: 8 }], 'cursor-2'), page([{ number: 7 }])];
     await withGitHubStub(
       () => pages.shift() ?? 'drop',
@@ -56,13 +54,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'stops at the limit and asks for every state, head and base when none is named',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stops at the limit and asks for every state, head and base when none is named', async () => {
     await withGitHubStub(
       () => page([{ number: 9 }], 'cursor-1'),
       async ({ github, requests }) => {
@@ -77,13 +71,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole when GitHub holds more of a chosen list than it returned',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole when GitHub holds more of a chosen list than it returned', async () => {
     await withGitHubStub(
       () => page([{ labels: connection([]) }, { labels: connection([], true) }]),
       async ({ github }) => {
@@ -99,5 +89,5 @@ it(
         });
       }
     );
-  }
-);
+  });
+});

@@ -1,5 +1,5 @@
 import type { GitHubFailure, RestPullRequest } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   type GitHubTester,
   httpDriver,
@@ -49,10 +49,8 @@ function invalidBase(message: string): GitHubFailure {
   };
 }
 
-it(
-  'changes the base of a pull request and answers with every field of the pull request through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request base', drivenAdapterIntegrationTests, () => {
+  it('changes the base of a pull request and answers with every field of the pull request through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const { number, below } = openPullRequest(tester);
       tester.advanceTime(60_000);
@@ -105,13 +103,9 @@ it(
       user: octocat,
     };
     expect(observed.result).toEqual({ ok: true, value: expected, ...coreFacts });
-  }
-);
+  });
 
-it(
-  'shows the new base and the change of base to a later read of the pull request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the new base and the change of base to a later read of the pull request', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const { number, below } = openPullRequest(tester);
       tester.advanceTime(60_000);
@@ -136,13 +130,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'answers with the labels, the reviewers asked for and the mergeability the pull request has',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers with the labels, the reviewers asked for and the mergeability the pull request has', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const { number } = openPullRequest(tester);
       tester.setLabel('bug', { color: 'd73a4a', description: 'Broken', isDefault: true });
@@ -185,13 +175,9 @@ it(
         requested_reviewers: [restUser('hubot', expect.any(Number))],
       },
     });
-  }
-);
+  });
 
-it(
-  'answers a conflicting pull request as one that cannot be merged',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a conflicting pull request as one that cannot be merged', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const { number } = openPullRequest(tester);
       tester.updatePullRequest(number, {
@@ -206,13 +192,9 @@ it(
       ok: true,
       value: { mergeable: false, mergeable_state: 'dirty', rebaseable: false },
     });
-  }
-);
+  });
 
-it(
-  'leaves a pull request that already has the base as it is',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('leaves a pull request that already has the base as it is', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const { number } = openPullRequest(tester);
       tester.advanceTime(60_000);
@@ -228,80 +210,75 @@ it(
       ok: true,
       value: { baseRefName: 'main', timelineItems: [], updatedAt: '2026-01-01T00:00:00Z' },
     });
-  }
-);
+  });
 
-it.each<[string, (tester: GitHubTester, number: number) => string, GitHubFailure]>([
-  [
-    'a base branch the repository does not have',
-    () => 'gone',
-    invalidBase("Proposed base branch 'gone' was not found"),
-  ],
-  [
-    'a closed pull request',
-    (tester, number) => {
-      tester.closePullRequest(number);
-      return 'below';
-    },
-    invalidBase('Cannot change the base branch of a closed pull request.'),
-  ],
-  [
-    'a merged pull request',
-    (tester, number) => {
-      tester.mergePullRequest(number);
-      return 'below';
-    },
-    invalidBase('Cannot change the base branch of a closed pull request.'),
-  ],
-  [
-    'the head branch as the base',
-    () => 'use-the-sdk',
-    invalidBase(
-      "There are no new commits between base branch 'use-the-sdk' and head branch 'use-the-sdk'"
-    ),
-  ],
-  [
-    'a base that already holds every commit of the head',
-    (tester) => {
-      tester.forceMoveBranch('ahead', headTip);
-      tester.pushCommit('ahead');
-      return 'ahead';
-    },
-    invalidBase(
-      "There are no new commits between base branch 'ahead' and head branch 'use-the-sdk'"
-    ),
-  ],
-])(
-  'rejects %s with the errors GitHub lists, and changes nothing',
-  drivenAdapterIntegrationTests,
-  async (_case, arrange, failure) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      const { number } = openPullRequest(tester);
-      const base = arrange(tester, number);
-      const result = await tester.github.changePullRequestBase(number, base);
-      const read = await tester.github.readPullRequest(number);
-      return {
-        result,
-        base: read.ok && read.value.baseRefName,
-        events: read.ok && read.value.timelineItems,
-      };
-    });
+  it.each<[string, (tester: GitHubTester, number: number) => string, GitHubFailure]>([
+    [
+      'a base branch the repository does not have',
+      () => 'gone',
+      invalidBase("Proposed base branch 'gone' was not found"),
+    ],
+    [
+      'a closed pull request',
+      (tester, number) => {
+        tester.closePullRequest(number);
+        return 'below';
+      },
+      invalidBase('Cannot change the base branch of a closed pull request.'),
+    ],
+    [
+      'a merged pull request',
+      (tester, number) => {
+        tester.mergePullRequest(number);
+        return 'below';
+      },
+      invalidBase('Cannot change the base branch of a closed pull request.'),
+    ],
+    [
+      'the head branch as the base',
+      () => 'use-the-sdk',
+      invalidBase(
+        "There are no new commits between base branch 'use-the-sdk' and head branch 'use-the-sdk'"
+      ),
+    ],
+    [
+      'a base that already holds every commit of the head',
+      (tester) => {
+        tester.forceMoveBranch('ahead', headTip);
+        tester.pushCommit('ahead');
+        return 'ahead';
+      },
+      invalidBase(
+        "There are no new commits between base branch 'ahead' and head branch 'use-the-sdk'"
+      ),
+    ],
+  ])(
+    'rejects %s with the errors GitHub lists, and changes nothing',
+    async (_case, arrange, failure) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        const { number } = openPullRequest(tester);
+        const base = arrange(tester, number);
+        const result = await tester.github.changePullRequestBase(number, base);
+        const read = await tester.github.readPullRequest(number);
+        return {
+          result,
+          base: read.ok && read.value.baseRefName,
+          events: read.ok && read.value.timelineItems,
+        };
+      });
 
-    expect(observed).toEqual({
-      result: { ok: false, failure, ...coreFacts },
-      base: 'main',
-      events: [],
-    });
-  }
-);
+      expect(observed).toEqual({
+        result: { ok: false, failure, ...coreFacts },
+        base: 'main',
+        events: [],
+      });
+    }
+  );
 
-it.each([
-  ['a pull request the repository does not have', 999],
-  ['an issue', 1],
-])(
-  'reports a change of the base of %s as not found',
-  drivenAdapterIntegrationTests,
-  async (_case, number) => {
+  it.each([
+    ['a pull request the repository does not have', 999],
+    ['an issue', 1],
+  ])('reports a change of the base of %s as not found', async (_case, number) => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.createIssue();
       tester.createPullRequest({ headRefName: 'use-the-sdk' });
@@ -313,35 +290,27 @@ it.each([
       failure: { kind: 'not-found', status: 404, message: 'Not Found' },
       ...coreFacts,
     });
-  }
-);
+  });
 
-it.each([
-  [
-    'a pull request number that is not positive',
-    0,
-    'main',
-    'A pull request number is a positive integer, not 0.',
-  ],
-  ['an empty base', 1, '', 'A base is not empty.'],
-  ['neither a number nor a base', 0, '', 'A pull request number is a positive integer, not 0.'],
-])(
-  'refuses %s before any request is made',
-  drivenAdapterIntegrationTests,
-  async (_case, number, base, message) => {
+  it.each([
+    [
+      'a pull request number that is not positive',
+      0,
+      'main',
+      'A pull request number is a positive integer, not 0.',
+    ],
+    ['an empty base', 1, '', 'A base is not empty.'],
+    ['neither a number nor a base', 0, '', 'A pull request number is a positive integer, not 0.'],
+  ])('refuses %s before any request is made', async (_case, number, base, message) => {
     const observed = await runThroughEveryDriver(async (tester) => ({
       rejection: await tester.github.changePullRequestBase(number, base).catch(describeRejection),
       requests: tester.requests(),
     }));
 
     expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: [] });
-  }
-);
+  });
 
-it(
-  'records a change of base once, whether GitHub applied or rejected it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records a change of base once, whether GitHub applied or rejected it', async () => {
     const requests = await runThroughEveryDriver(async (tester) => {
       const { number } = openPullRequest(tester);
       await tester.github.changePullRequestBase(number, 'below');
@@ -358,13 +327,9 @@ it(
       failure: null,
     };
     expect(requests).toEqual([write, write]);
-  }
-);
+  });
 
-it(
-  'sends the new base to the pull request, and answers as GitHub’s REST API does',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('sends the new base to the pull request, and answers as GitHub’s REST API does', async () => {
     const observed = await runThroughEveryDriver(
       async (tester) => {
         const { number } = openPullRequest(tester);
@@ -401,13 +366,9 @@ it(
         status: '422',
       },
     });
-  }
-);
+  });
 
-it(
-  'answers a change of base in another repository with a 404',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a change of base in another repository with a 404', async () => {
     const observed = await runThroughEveryDriver(
       async (tester) => {
         const { number } = openPullRequest(tester);
@@ -429,13 +390,9 @@ it(
         status: '404',
       },
     });
-  }
-);
+  });
 
-it(
-  'refuses an update of a pull request that changes anything but its base',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('refuses an update of a pull request that changes anything but its base', async () => {
     const tester = await startGitHubTester({ driver: httpDriver() });
     const { number } = openPullRequest(tester);
 
@@ -449,5 +406,5 @@ it(
     await expect(tester.stop()).rejects.toThrow(
       'The GitHub tester does not support an update of a pull request that changes anything but its base.'
     );
-  }
-);
+  });
+});

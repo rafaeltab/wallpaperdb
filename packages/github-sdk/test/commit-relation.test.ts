@@ -1,15 +1,15 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { changedFiles, divergedComparison } from './fixtures/commit-responses.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'reads how two commits relate, however many commits and changed files lie between them',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('commit relation', drivenAdapterIntegrationTests, () => {
+  it('reads how two commits relate, however many commits and changed files lie between them', async () => {
     const far = {
       ...divergedComparison,
       ahead_by: 5000,
+      behind_by: 3,
+      merge_base_commit: { ...divergedComparison.merge_base_commit, sha: 'a'.repeat(40) },
       commits: [],
       files: changedFiles(300),
       total_commits: 5000,
@@ -22,8 +22,8 @@ it(
         expect(result).toMatchObject({ ok: true });
         expect(result.ok && result.value).toEqual({
           ahead_by: 5000,
-          behind_by: divergedComparison.behind_by,
-          merge_base_commit: { sha: divergedComparison.merge_base_commit.sha },
+          behind_by: 3,
+          merge_base_commit: { sha: 'a'.repeat(40) },
           status: 'diverged',
         });
         expect(requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
@@ -31,16 +31,16 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it('rejects an empty base or head', drivenAdapterIntegrationTests, async () => {
-  await withGitHubStub(
-    () => 'drop',
-    async ({ github, requests }) => {
-      await expect(github.readCommitRelation('', 'main')).rejects.toThrow('A base is not empty.');
-      await expect(github.readCommitRelation('main', '')).rejects.toThrow('A head is not empty.');
-      expect(requests).toEqual([]);
-    }
-  );
+  it('rejects an empty base or head', async () => {
+    await withGitHubStub(
+      () => 'drop',
+      async ({ github, requests }) => {
+        await expect(github.readCommitRelation('', 'main')).rejects.toThrow('A base is not empty.');
+        await expect(github.readCommitRelation('main', '')).rejects.toThrow('A head is not empty.');
+        expect(requests).toEqual([]);
+      }
+    );
+  });
 });

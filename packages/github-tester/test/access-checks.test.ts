@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -8,26 +8,23 @@ const checks = [
   { check: 'checkProjectAccess', value: { readable: true, viewerCanUpdate: false } },
 ] as const;
 
-it.each(checks)(
-  'answers $check for one point of the GraphQL quota through both drivers',
-  drivenAdapterIntegrationTests,
-  async ({ check, value }) => {
-    const { result, requests } = await runThroughEveryDriver(async (tester) => {
-      tester.createIssue();
-      tester.createPullRequest({ headRefName: 'topic' });
-      tester.updateProject({ viewerCanUpdate: false });
-      return { result: await tester.github[check](), requests: tester.requests() };
-    });
+describe('access checks', drivenAdapterIntegrationTests, () => {
+  it.each(checks)(
+    'answers $check for one point of the GraphQL quota through both drivers',
+    async ({ check, value }) => {
+      const { result, requests } = await runThroughEveryDriver(async (tester) => {
+        tester.createIssue();
+        tester.createPullRequest({ headRefName: 'topic' });
+        tester.updateProject({ viewerCanUpdate: false });
+        return { result: await tester.github[check](), requests: tester.requests() };
+      });
 
-    expect(result).toMatchObject({ ok: true, value, quota: { used: 1, graphqlCost: 1 } });
-    expect(requests).toMatchObject([{ operation: check, resource: 'graphql', cost: 1 }]);
-  }
-);
+      expect(result).toMatchObject({ ok: true, value, quota: { used: 1, graphqlCost: 1 } });
+      expect(requests).toMatchObject([{ operation: check, resource: 'graphql', cost: 1 }]);
+    }
+  );
 
-it.each(checks)(
-  'refuses $check as scripted through both drivers',
-  drivenAdapterIntegrationTests,
-  async ({ check }) => {
+  it.each(checks)('refuses $check as scripted through both drivers', async ({ check }) => {
     const result = await runThroughEveryDriver((tester) => {
       tester.failNextRequest(
         { kind: 'graphql-errors', errors: [{ type: 'FORBIDDEN', message: 'Refused' }] },
@@ -40,5 +37,5 @@ it.each(checks)(
       ok: false,
       failure: { kind: 'graphql-errors', errors: [{ type: 'FORBIDDEN' }] },
     });
-  }
-);
+  });
+});

@@ -1,12 +1,10 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { GitHubTester } from '../src/index.js';
 import { withHttpTester } from './helpers/http-driver.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'records the HTTP requests the SDK sent for each issue operation',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('http driver issues', drivenAdapterIntegrationTests, () => {
+  it('records the HTTP requests the SDK sent for each issue operation', async () => {
     await withHttpTester(async (tester) => {
       tester.createIssue();
       await tester.github.readIssue(1, { projectFields: ['Status'] });
@@ -51,36 +49,32 @@ it(
         body: '',
       });
     });
-  }
-);
-
-/** Makes every issue created before the last one block it, and returns the last one's number. */
-function createBlockedIssue(tester: GitHubTester, blockers: number): number {
-  const blocking = Array.from({ length: blockers }, () => tester.createIssue());
-  const number = tester.createIssue();
-  for (const blocker of blocking) tester.addBlockedBy(number, blocker);
-  return number;
-}
-
-async function get(address: string) {
-  const response = await fetch(address, {
-    headers: { authorization: 'Bearer github-tester-token' },
   });
-  return {
-    status: response.status,
-    link: response.headers.get('link'),
-    resource: response.headers.get('x-ratelimit-resource'),
-    remaining: response.headers.get('x-ratelimit-remaining'),
-    body: await response.json(),
-  };
-}
 
-const numbersOf = (body: unknown) => (body as { number: number }[]).map(({ number }) => number);
+  /** Makes every issue created before the last one block it, and returns the last one's number. */
+  function createBlockedIssue(tester: GitHubTester, blockers: number): number {
+    const blocking = Array.from({ length: blockers }, () => tester.createIssue());
+    const number = tester.createIssue();
+    for (const blocker of blocking) tester.addBlockedBy(number, blocker);
+    return number;
+  }
 
-it(
-  'announces the pages of a blocked-by list the way GitHub does, and serves each page it announces',
-  drivenAdapterIntegrationTests,
-  async () => {
+  async function get(address: string) {
+    const response = await fetch(address, {
+      headers: { authorization: 'Bearer github-tester-token' },
+    });
+    return {
+      status: response.status,
+      link: response.headers.get('link'),
+      resource: response.headers.get('x-ratelimit-resource'),
+      remaining: response.headers.get('x-ratelimit-remaining'),
+      body: await response.json(),
+    };
+  }
+
+  const numbersOf = (body: unknown) => (body as { number: number }[]).map(({ number }) => number);
+
+  it('announces the pages of a blocked-by list the way GitHub does, and serves each page it announces', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const list = `${baseUrl}/repos/octocat/demo/issues/${createBlockedIssue(tester, 3)}/dependencies/blocked_by`;
       const announced = (page: number, relation: string) =>
@@ -112,13 +106,9 @@ it(
       expect(whole.link).toBeNull();
       expect(whole).toMatchObject({ status: 200, resource: 'core', remaining: '4995' });
     });
-  }
-);
+  });
 
-it(
-  'serves thirty blockers a page unless asked otherwise, and never more than a hundred',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('serves thirty blockers a page unless asked otherwise, and never more than a hundred', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const list = `${baseUrl}/repos/octocat/demo/issues/${createBlockedIssue(tester, 101)}/dependencies/blocked_by`;
 
@@ -132,13 +122,9 @@ it(
         30, 100, 30,
       ]);
     });
-  }
-);
+  });
 
-it(
-  'answers a blocker with the fields GitHub derives from its dependencies and sub-issues',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a blocker with the fields GitHub derives from its dependencies and sub-issues', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const blocker = tester.createIssue({ assignees: ['hubot'] });
       const closedBlocker = tester.createIssue({ state: 'CLOSED' });
@@ -194,13 +180,9 @@ it(
         },
       ]);
     });
-  }
-);
+  });
 
-it(
-  'answers a blocked-by read of a missing issue or of another repository with a 404',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a blocked-by read of a missing issue or of another repository with a 404', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       tester.createIssue();
 
@@ -225,13 +207,9 @@ it(
         },
       });
     });
-  }
-);
+  });
 
-it(
-  "answers a REST read with no quota left in GitHub's wire format",
-  drivenAdapterIntegrationTests,
-  async () => {
+  it("answers a REST read with no quota left in GitHub's wire format", async () => {
     await withHttpTester(async (tester, baseUrl) => {
       tester.createIssue();
       tester.setQuota('core', { limit: 5000, remaining: 0 });
@@ -250,5 +228,5 @@ it(
         },
       });
     });
-  }
-);
+  });
+});

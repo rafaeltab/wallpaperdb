@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { octocat } from './fixtures/new-pull-request.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -12,10 +12,8 @@ const pullRequestReference = (number: number, title: string, state = 'OPEN') => 
   url: `https://github.com/octocat/demo/pull/${number}`,
 });
 
-it(
-  'shows on an issue the pull requests that close it and each pull request that refers to it',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('issue links', drivenAdapterIntegrationTests, () => {
+  it('shows on an issue the pull requests that close it and each pull request that refers to it', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ title: 'Use the SDK' });
       tester.advanceTime(60_000);
@@ -75,13 +73,9 @@ it(
       },
     });
     expect(result.ok && result.value.timelineItems).toHaveLength(2);
-  }
-);
+  });
 
-it(
-  'shows an issue without pull requests as closed by none and referred to by none',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows an issue without pull requests as closed by none and referred to by none', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue();
       tester.createPullRequest({ headRefName: 'unrelated' });
@@ -92,13 +86,9 @@ it(
       ok: true,
       value: { closedByPullRequestsReferences: [], timelineItems: [] },
     });
-  }
-);
+  });
 
-it(
-  'closes the issues a pull request closes when it is merged into the default branch',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('closes the issues a pull request closes when it is merged into the default branch', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const closed = tester.createIssue({ title: 'Closed by the merge' });
       const mentioned = tester.createIssue({ title: 'Only mentioned' });
@@ -136,13 +126,9 @@ it(
         },
       ],
     });
-  }
-);
+  });
 
-it(
-  'leaves an issue open when the pull request that closes it is merged into another branch or closed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('leaves an issue open when the pull request that closes it is merged into another branch or closed', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue();
       const stacked = tester.createPullRequest({
@@ -167,13 +153,9 @@ it(
         timelineItems: [{ willCloseTarget: false }, { willCloseTarget: false }],
       },
     });
-  }
-);
+  });
 
-it(
-  'no longer shows a link the DSL removed, and keeps the time of one it kept',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('no longer shows a link the DSL removed, and keeps the time of one it kept', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const kept = tester.createIssue();
       const dropped = tester.createIssue();
@@ -198,13 +180,9 @@ it(
         { issue: { closedByPullRequestsReferences: [], timelineItems: [] } },
       ],
     });
-  }
-);
+  });
 
-it(
-  'lists issues with the pull requests that close them',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists issues with the pull requests that close them', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue();
       tester.createPullRequest({ headRefName: 'use-the-sdk', closingIssues: [issue] });
@@ -218,13 +196,9 @@ it(
         totalCount: 1,
       },
     });
-  }
-);
+  });
 
-it(
-  'fails an issue read as a whole when more pull requests refer to the issue than GitHub serves at once',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails an issue read as a whole when more pull requests refer to the issue than GitHub serves at once', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue();
       for (let index = 0; index < 101; index += 1) {
@@ -240,5 +214,5 @@ it(
         message: 'repository.issue.timelineItems: GitHub holds more entries than it returned',
       },
     });
-  }
-);
+  });
+});

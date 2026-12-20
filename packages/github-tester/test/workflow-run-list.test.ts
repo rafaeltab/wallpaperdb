@@ -1,14 +1,12 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { headTip, mainTip } from './fixtures/new-pull-request.js';
 import { restUser } from './fixtures/rest-issue.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 import { api, coreFacts, createRuns, jobsNamed, web } from './helpers/workflow-runs.js';
 
-it(
-  'lists a workflow run with every field through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('workflow run list', drivenAdapterIntegrationTests, () => {
+  it('lists a workflow run with every field through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const tip = tester.pushCommit('main', {
         message: 'Read workflow runs\n\nThrough the SDK.',
@@ -69,13 +67,9 @@ it(
       },
       ...coreFacts,
     });
-  }
-);
+  });
 
-it(
-  'lists workflow runs newest first, each numbered among the runs of its workflow',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists workflow runs newest first, each numbered among the runs of its workflow', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.createPullRequest({ headRefName: 'use-the-sdk', headRefOid: headTip });
       const created = [
@@ -134,13 +128,9 @@ it(
         head_sha: mainTip,
       },
     ]);
-  }
-);
+  });
 
-it(
-  'lists no workflow run in a repository where none ran, with one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists no workflow run in a repository where none ran, with one request', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const listed = await tester.github.listWorkflowRuns();
       return { listed, requests: tester.requests() };
@@ -161,19 +151,15 @@ it(
         failure: null,
       },
     ]);
-  }
-);
+  });
 
-it.each([
-  ['with a request for each page', { pageSize: 2 }, [5, 4, 3, 2, 1], 3],
-  ['of exactly one page with one request', { pageSize: 5 }, [5, 4, 3, 2, 1], 1],
-  ['a hundred a request unless told otherwise', {}, [5, 4, 3, 2, 1], 1],
-  ['up to a limit that ends inside a page', { limit: 3, pageSize: 2 }, [5, 4, 3], 2],
-  ['up to a limit of one with one request', { limit: 1 }, [5], 1],
-])(
-  'lists workflow runs %s',
-  drivenAdapterIntegrationTests,
-  async (_case, options, ids, requests) => {
+  it.each([
+    ['with a request for each page', { pageSize: 2 }, [5, 4, 3, 2, 1], 3],
+    ['of exactly one page with one request', { pageSize: 5 }, [5, 4, 3, 2, 1], 1],
+    ['a hundred a request unless told otherwise', {}, [5, 4, 3, 2, 1], 1],
+    ['up to a limit that ends inside a page', { limit: 3, pageSize: 2 }, [5, 4, 3], 2],
+    ['up to a limit of one with one request', { limit: 1 }, [5], 1],
+  ])('lists workflow runs %s', async (_case, options, ids, requests) => {
     const observed = await runThroughEveryDriver(async (tester) => {
       createRuns(tester, 5);
       const listed = await tester.github.listWorkflowRuns(options);
@@ -189,13 +175,9 @@ it.each([
       ids
     );
     expect(observed.requests).toEqual(Array.from({ length: requests }, () => 'listWorkflowRuns'));
-  }
-);
+  });
 
-it(
-  'lists more than a hundred workflow runs across requests',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists more than a hundred workflow runs across requests', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       createRuns(tester, 101);
       const listed = await tester.github.listWorkflowRuns();
@@ -206,5 +188,5 @@ it(
     });
 
     expect(observed).toEqual({ runs: 101, requests: 2 });
-  }
-);
+  });
+});

@@ -1,13 +1,11 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { commit, headTip, octocat } from './fixtures/new-pull-request.js';
 import { hubot, openPullRequest, pushedTip } from './helpers/pull-requests.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'shows a review with every field and the commit it reviewed',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request reviews', drivenAdapterIntegrationTests, () => {
+  it('shows a review with every field and the commit it reviewed', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.setUser('hubot', { name: 'Hubot' });
       const number = openPullRequest(tester);
@@ -58,13 +56,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'reviews as the repository owner, with a comment, unless the DSL says otherwise',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reviews as the repository owner, with a comment, unless the DSL says otherwise', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.addReview(number);
@@ -91,45 +85,41 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it.each<
-  [
-    string,
-    readonly ['hubot' | 'monalisa', 'APPROVED' | 'CHANGES_REQUESTED' | 'DISMISSED'][],
-    string | null,
-  ]
->([
-  ['an approval', [['hubot', 'APPROVED']], 'APPROVED'],
-  [
-    'a request for changes beside an approval',
+  it.each<
     [
-      ['hubot', 'CHANGES_REQUESTED'],
-      ['monalisa', 'APPROVED'],
-    ],
-    'CHANGES_REQUESTED',
-  ],
-  [
-    'an approval by the reviewer who had requested changes',
+      string,
+      readonly ['hubot' | 'monalisa', 'APPROVED' | 'CHANGES_REQUESTED' | 'DISMISSED'][],
+      string | null,
+    ]
+  >([
+    ['an approval', [['hubot', 'APPROVED']], 'APPROVED'],
     [
-      ['hubot', 'CHANGES_REQUESTED'],
-      ['hubot', 'APPROVED'],
+      'a request for changes beside an approval',
+      [
+        ['hubot', 'CHANGES_REQUESTED'],
+        ['monalisa', 'APPROVED'],
+      ],
+      'CHANGES_REQUESTED',
     ],
-    'APPROVED',
-  ],
-  [
-    'a dismissed approval',
     [
-      ['hubot', 'APPROVED'],
-      ['hubot', 'DISMISSED'],
+      'an approval by the reviewer who had requested changes',
+      [
+        ['hubot', 'CHANGES_REQUESTED'],
+        ['hubot', 'APPROVED'],
+      ],
+      'APPROVED',
     ],
-    null,
-  ],
-])(
-  'reaches the review decision GitHub reaches from %s',
-  drivenAdapterIntegrationTests,
-  async (_reviews, reviews, decision) => {
+    [
+      'a dismissed approval',
+      [
+        ['hubot', 'APPROVED'],
+        ['hubot', 'DISMISSED'],
+      ],
+      null,
+    ],
+  ])('reaches the review decision GitHub reaches from %s', async (_reviews, reviews, decision) => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       for (const [author, state] of reviews) tester.addReview(number, { author, state });
@@ -137,13 +127,9 @@ it.each<
     });
 
     expect(result).toMatchObject({ ok: true, value: { reviewDecision: decision } });
-  }
-);
+  });
 
-it(
-  'keeps the review decision the DSL set, whatever the reviews say',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps the review decision the DSL set, whatever the reviews say', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.updatePullRequest(number, { reviewDecision: 'REVIEW_REQUIRED' });
@@ -152,13 +138,9 @@ it(
     });
 
     expect(result).toMatchObject({ ok: true, value: { reviewDecision: 'REVIEW_REQUIRED' } });
-  }
-);
+  });
 
-it(
-  'shows a review request until the requested reviewer reviews',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows a review request until the requested reviewer reviews', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.setUser('hubot', { name: 'Hubot' });
       const number = openPullRequest(tester);
@@ -200,5 +182,5 @@ it(
       },
     });
     expect(observed.reviewed).toMatchObject({ ok: true, value: { reviewRequests: [monalisa] } });
-  }
-);
+  });
+});

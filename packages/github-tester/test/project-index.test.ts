@@ -1,11 +1,9 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'indexes the items of the Project page by page with the default branch',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('project index', drivenAdapterIntegrationTests, () => {
+  it('indexes the items of the Project page by page with the default branch', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const tip = tester.pushCommit('main');
       const issue = tester.createIssue();
@@ -51,13 +49,9 @@ it(
       quota: { graphqlCost: 2 },
     });
     expect(observed.costs).toEqual([1, 1]);
-  }
-);
+  });
 
-it(
-  'indexes only the content it is told to read and the items that match',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('indexes only the content it is told to read and the items that match', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.addProjectItem(tester.createIssue());
       tester.addProjectItem(tester.createPullRequest({ headRefName: 'index' }));
@@ -78,13 +72,9 @@ it(
       ok: true,
       value: { items: [{ content: { number: 1 } }], totalCount: 1 },
     });
-  }
-);
+  });
 
-it(
-  'can claim a further page of the index that has no cursor',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('can claim a further page of the index that has no cursor', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.addProjectItem(tester.createIssue());
       tester.failNextRequest(
@@ -102,5 +92,5 @@ it(
           'repositoryOwner.projectV2.items: GitHub announced a further page without its cursor',
       },
     });
-  }
-);
+  });
+});

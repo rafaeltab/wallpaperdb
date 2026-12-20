@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { json, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -22,10 +22,8 @@ const rateLimitHeaders = {
   'x-ratelimit-used': '277',
 };
 
-it(
-  'reads the current quota of every resource GitHub reports',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('rate limit', drivenAdapterIntegrationTests, () => {
+  it('reads the current quota of every resource GitHub reports', async () => {
     await withGitHubStub(
       () => json(rateLimitBody, rateLimitHeaders),
       async ({ github }) => {
@@ -70,13 +68,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'asks the REST rate limit endpoint with the configured token',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks the REST rate limit endpoint with the configured token', async () => {
     await withGitHubStub(
       () => json(rateLimitBody, rateLimitHeaders),
       async ({ github, requests }) => {
@@ -96,5 +90,5 @@ it(
         });
       }
     );
-  }
-);
+  });
+});

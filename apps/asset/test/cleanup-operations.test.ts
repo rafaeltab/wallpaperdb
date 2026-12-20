@@ -115,6 +115,7 @@ it(
                         )
                       : Effect.void;
                   }),
+                reclaimMaterialized: () => Effect.void,
               })
             )
           )

@@ -19,6 +19,7 @@ import {
   assetDeletions,
   sourceReads,
 } from '../../db/schema.js';
+import { claimedBy, forgetMaterialized, listMaterialized } from './materialized.js';
 
 class CleanupOperationCancelledError extends Data.TaggedError('CleanupOperationCancelledError')<{
   readonly message: string;
@@ -198,13 +199,22 @@ export function cleanupPostgresLayer(options: Options) {
         context: row.context ?? undefined,
         leaseId: row.leaseId ?? undefined,
       });
-      const match = (work: CleanupWork) =>
-        and(
-          eq(sourceCleanup.id, work.id),
-          eq(sourceCleanup.leaseId, work.leaseId),
-          eq(sourceCleanup.status, 'reclaiming')
-        );
+      const match = claimedBy;
       return {
+        materialized: (work, limit) =>
+          run('materialized', (db) => listMaterialized(db, work, limit)),
+        forgetMaterialized: (work, materializedIds) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            yield* observeCleanup(
+              'asset.cleanup.forget-materialized',
+              work,
+              run('forget-materialized', (db) =>
+                forgetMaterialized(db, work, materializedIds, new Date(now + options.leaseMs))
+              ),
+              { 'cleanup.materialized_count': materializedIds.length }
+            );
+          }),
         claim: (limit) =>
           Effect.gen(function* () {
             const now = new Date(yield* Clock.currentTimeMillis);

@@ -14,7 +14,11 @@ import {
 import { Context, Data, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { stagedFile } from './staged-file.js';
-import { CleanupBytes, CleanupFailure } from '../../capabilities/cleanup/index.js';
+import {
+  CleanupBytes,
+  CleanupFailure,
+  type CleanupWork,
+} from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../telemetry/index.js';
 import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
 import {
@@ -348,67 +352,85 @@ export function sourceStorageLayer(options: Options) {
             )
           ),
       };
+      // Atomic replacement leaves no gap for a delayed conditional writer.
+      // Empty fences survive metadata purge because identities are never reused.
+      async function fence(key: string, signal: AbortSignal) {
+        try {
+          await client.send(
+            new PutObjectCommand({
+              Bucket: options.bucket,
+              Key: key,
+              Body: new Uint8Array(),
+              ContentLength: 0,
+              Metadata: { reclaimed: 'true' },
+            }),
+            { abortSignal: signal }
+          );
+        } catch (cause) {
+          const head = await client
+            .send(new HeadObjectCommand({ Bucket: options.bucket, Key: key }), {
+              abortSignal: signal,
+            })
+            .catch(() => null);
+          if (head?.Metadata?.reclaimed !== 'true' || head.ContentLength !== 0) throw cause;
+        }
+      }
+      const reclamation = (
+        operation: string,
+        keys: readonly string[],
+        work: CleanupWork | undefined,
+        span: string,
+        extra?: Readonly<Record<string, number>>
+      ) => {
+        const fenced = run(operation, async (signal) => {
+          // One deadline bounds the whole batch of fences.
+          const deadline = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(operations.reclamationTimeoutMs),
+          ]);
+          for (const key of keys) await fence(key, deadline);
+        }).pipe(
+          Effect.mapError(
+            (error) => new CleanupFailure({ operation: error.operation, cause: error.cause })
+          )
+        );
+        return work
+          ? observeCleanup(span, work, fenced.pipe(Effect.as('reclaimed')), extra).pipe(
+              Effect.asVoid
+            )
+          : fenced;
+      };
       return Context.make(SourceBytes, storage).pipe(
         Context.add(MaterializedBytes, materialized),
         Context.add(MandatoryInspection, inspection),
         Context.add(CleanupBytes, {
-          reclaim: (target, work) => {
-            const reclamation = run('reclaim', async (signal) => {
-              const deadline = AbortSignal.any([
-                signal,
-                AbortSignal.timeout(operations.reclamationTimeoutMs),
-              ]);
-              const keys =
-                target.kind === 'candidate'
-                  ? [
-                      candidateKey(target.candidateId),
-                      `asset-layout-1/private/candidates/${target.candidateId}/canonical`,
-                    ]
-                  : [sourceKey(target.assetId, target.sourceId)];
-              // Atomic replacement leaves no gap for a delayed conditional writer.
-              // Empty fences survive metadata purge because identities are never reused.
-              for (const key of keys) {
-                try {
-                  await client.send(
-                    new PutObjectCommand({
-                      Bucket: options.bucket,
-                      Key: key,
-                      Body: new Uint8Array(),
-                      ContentLength: 0,
-                      Metadata: { reclaimed: 'true' },
-                    }),
-                    { abortSignal: deadline }
-                  );
-                } catch (cause) {
-                  const head = await client
-                    .send(
-                      new HeadObjectCommand({
-                        Bucket: options.bucket,
-                        Key: key,
-                      }),
-                      { abortSignal: deadline }
-                    )
-                    .catch(() => null);
-                  if (head?.Metadata?.reclaimed !== 'true' || head.ContentLength !== 0) throw cause;
-                }
-              }
-            }).pipe(
-              Effect.mapError(
-                (error) =>
-                  new CleanupFailure({
-                    operation: error.operation,
-                    cause: error.cause,
-                  })
-              )
-            );
-            return work
-              ? observeCleanup(
-                  'asset.cleanup.reclaim-bytes',
+          reclaim: (target, work) =>
+            reclamation(
+              'reclaim',
+              target.kind === 'candidate'
+                ? [
+                    candidateKey(target.candidateId),
+                    `asset-layout-1/private/candidates/${target.candidateId}/canonical`,
+                  ]
+                : [sourceKey(target.assetId, target.sourceId)],
+              work,
+              'asset.cleanup.reclaim-bytes'
+            ),
+          reclaimMaterialized: (assetId, materializedIds, work) =>
+            materializedIds.every(isMaterializedId)
+              ? reclamation(
+                  'reclaim-materialized',
+                  materializedIds.map((id) => materializedKey(assetId, id)),
                   work,
-                  reclamation.pipe(Effect.as('reclaimed'))
-                ).pipe(Effect.asVoid)
-              : reclamation;
-          },
+                  'asset.cleanup.reclaim-materialized-bytes',
+                  { 'cleanup.materialized_count': materializedIds.length }
+                )
+              : Effect.fail(
+                  new CleanupFailure({
+                    operation: 'reclaim-materialized',
+                    cause: new SourceStorageError({ message: 'Invalid Materialized identity' }),
+                  })
+                ),
         })
       );
     })

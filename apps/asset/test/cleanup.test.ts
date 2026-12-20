@@ -36,6 +36,8 @@ it(
           Layer.merge(
             Layer.succeed(CleanupStore, {
               claim: () => Effect.succeed([first, second]),
+              materialized: () => Effect.succeed([]),
+              forgetMaterialized: () => Effect.void,
               completed: (work) =>
                 Effect.sync(() => {
                   completed.push(work.id);
@@ -55,6 +57,7 @@ it(
                   : Effect.fail(
                       new CleanupFailure({ operation: 'reclaim', cause: 'storage offline' })
                     ),
+              reclaimMaterialized: () => Effect.void,
             })
           )
         )
@@ -67,6 +70,138 @@ it(
       });
       expect(completed).toEqual(['first']);
       expect(failed).toEqual(['second']);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);
+
+it(
+  'fences and forgets a retired Source’s Materialized renditions in bounded pages before completing it',
+  capabilityTests,
+  async () => {
+    const source: CleanupWork = {
+      id: 'source:retired',
+      assetId: 'asset',
+      leaseId: 'lease',
+      attempts: 1,
+      target: { kind: 'source', assetId: 'asset', sourceId: 'retired' },
+    };
+    const candidate: CleanupWork = {
+      id: 'candidate:old',
+      assetId: 'asset',
+      leaseId: 'lease',
+      attempts: 1,
+      target: { kind: 'candidate', candidateId: 'old' },
+    };
+    const remaining = Array.from({ length: 70 }, (_, index) =>
+      index.toString(16).padStart(64, '0')
+    );
+    const steps: string[] = [],
+      limits: number[] = [];
+    const runtime = ManagedRuntime.make(
+      cleanupLayer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(CleanupStore, {
+              claim: () => Effect.succeed([candidate, source]),
+              materialized: (work, limit) =>
+                Effect.sync(() => {
+                  limits.push(limit);
+                  steps.push(`list:${work.id}`);
+                  return remaining.slice(0, limit);
+                }),
+              forgetMaterialized: (_, ids) =>
+                Effect.sync(() => {
+                  steps.push(`forget:${ids.length}`);
+                  remaining.splice(0, ids.length);
+                }),
+              completed: (work) => Effect.sync(() => steps.push(`complete:${work.id}`)),
+              failed: (work) => Effect.sync(() => steps.push(`fail:${work.id}`)),
+              pendingAlerts: () => Effect.succeed([]),
+              alerted: () => Effect.void,
+              recover: () => Effect.succeed(false),
+            }),
+            Layer.succeed(CleanupBytes, {
+              reclaim: (target) => Effect.sync(() => steps.push(`reclaim:${target.kind}`)),
+              reclaimMaterialized: (assetId, ids) =>
+                Effect.sync(() => steps.push(`fence:${assetId}:${ids.length}`)),
+            })
+          )
+        )
+      )
+    );
+    try {
+      expect(await runtime.runPromise(Cleanup.use((cleanup) => cleanup.run(10)))).toEqual({
+        completed: 2,
+        failed: 0,
+      });
+      expect(remaining).toEqual([]);
+      expect(limits.every((limit) => limit === limits[0] && limit < 70)).toBe(true);
+      const page = limits[0] ?? 0;
+      expect(steps).toEqual([
+        'reclaim:candidate',
+        'complete:candidate:old',
+        'list:source:retired',
+        `fence:asset:${page}`,
+        `forget:${page}`,
+        'list:source:retired',
+        `fence:asset:${page}`,
+        `forget:${page}`,
+        'list:source:retired',
+        `fence:asset:${70 - 2 * page}`,
+        `forget:${70 - 2 * page}`,
+        'list:source:retired',
+        'reclaim:source',
+        'complete:source:retired',
+      ]);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);
+
+it(
+  'keeps Materialized rows whose fencing failed and leaves the Source responsibility retryable',
+  capabilityTests,
+  async () => {
+    const source: CleanupWork = {
+      id: 'source:retired',
+      assetId: 'asset',
+      leaseId: 'lease',
+      attempts: 1,
+      target: { kind: 'source', assetId: 'asset', sourceId: 'retired' },
+    };
+    const steps: string[] = [];
+    const runtime = ManagedRuntime.make(
+      cleanupLayer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(CleanupStore, {
+              claim: () => Effect.succeed([source]),
+              materialized: () => Effect.succeed(['a'.repeat(64)]),
+              forgetMaterialized: () => Effect.sync(() => steps.push('forget')),
+              completed: () => Effect.sync(() => steps.push('complete')),
+              failed: () => Effect.sync(() => steps.push('fail')),
+              pendingAlerts: () => Effect.succeed([]),
+              alerted: () => Effect.void,
+              recover: () => Effect.succeed(false),
+            }),
+            Layer.succeed(CleanupBytes, {
+              reclaim: () => Effect.sync(() => steps.push('reclaim')),
+              reclaimMaterialized: () =>
+                Effect.fail(new CleanupFailure({ operation: 'reclaim', cause: 'storage offline' })),
+            })
+          )
+        )
+      )
+    );
+    try {
+      expect(await runtime.runPromise(Cleanup.use((cleanup) => cleanup.run(10)))).toEqual({
+        completed: 0,
+        failed: 1,
+      });
+      expect(steps).toEqual(['fail']);
     } finally {
       await runtime.dispose();
     }

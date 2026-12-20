@@ -378,7 +378,6 @@ function ready(pr: PublishedPull, passed: boolean) {
 }
 
 const workflowJobsLimit = 100;
-/** The facts of a CI job whose change counts as progress. */
 function jobFacts({ id, run_id, head_sha, status, conclusion, steps }: WorkflowJob) {
   return {
     id,
@@ -426,7 +425,6 @@ async function observeWorkflowJobs(
   return jobs;
 }
 
-/** The facts of a check whose change counts as progress. */
 function checkFacts(check: HeadChecks[number]) {
   if (check.__typename === 'StatusContext') return { context: check.context, state: check.state };
   const { name, status, conclusion, detailsUrl, startedAt, completedAt } = check;

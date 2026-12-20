@@ -7,10 +7,7 @@ function spreads(fragment: string, other: string): boolean {
   return new RegExp(`\\.\\.\\.${nameOf(other)}\\b`).test(fragment);
 }
 
-/**
- * Defines a fragment that selects `fields` of an object, each with its `nested` selection or as it
- * is, together with the `shared` fragments it needs. GitHub rejects a fragment no query uses.
- */
+/** GitHub rejects a fragment no query uses. */
 export function selectFields(
   { name, type }: { readonly name: string; readonly type: string },
   fields: readonly string[],

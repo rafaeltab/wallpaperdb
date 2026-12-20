@@ -141,7 +141,6 @@ function itemRead<Item>(number: number, subject: string, answered: unknown, item
     : ({ number, ok: false, failure: undecodable(decoded.error) } as const);
 }
 
-/** Decodes each item by itself, so one that cannot be read leaves the others readable. */
 function itemReads<Item>(
   numbers: readonly number[],
   alias: (index: number) => string,

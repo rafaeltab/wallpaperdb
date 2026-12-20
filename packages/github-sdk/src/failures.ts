@@ -75,7 +75,6 @@ function refusalKind(status: number, headers: Headers, message: string): GitHubR
   return status >= 500 ? 'server-error' : 'validation-rejected';
 }
 
-/** Classifies an answer whose status is not a success. */
 export function refusalOf(status: number, headers: Headers, body: unknown): GitHubFailure {
   const described = refusalBody.safeParse(body);
   const message = described.success ? described.data.message : `GitHub answered HTTP ${status}`;
@@ -86,7 +85,6 @@ export function refusalOf(status: number, headers: Headers, body: unknown): GitH
   return { kind, status, message, errors: listed.success ? listed.data.errors : [] };
 }
 
-/** Classifies a successful GraphQL answer that lists at least one error. */
 export function graphqlFailureOf(
   status: number,
   headers: Headers,

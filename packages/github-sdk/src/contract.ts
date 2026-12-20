@@ -61,7 +61,6 @@ export interface IssueListOptions extends IssueReadOptions {
 }
 
 export interface IssueList {
-  /** In the order the issues were created. */
   readonly issues: readonly Issue[];
   /** How many issues GitHub holds in the listed states, which `limit` can keep the list below. */
   readonly totalCount: number;
@@ -109,7 +108,6 @@ export interface FieldSelection<Field extends string> {
   readonly fields: readonly Field[];
 }
 
-/** One item of a read that reports each item by itself. */
 export type ItemRead<Item> =
   | { readonly number: number; readonly ok: true; readonly item: Item }
   | { readonly number: number; readonly ok: false; readonly failure: GitHubFailure };
@@ -160,7 +158,6 @@ export interface WorkflowRunListOptions extends PagedOptions {
 }
 
 export interface WorkflowRunList {
-  /** Newest first. */
   readonly workflowRuns: readonly WorkflowRun[];
   /** How many workflow runs GitHub holds, which `limit` can keep the list below. */
   readonly totalCount: number;
@@ -308,12 +305,8 @@ export interface GitHub {
     numbers: readonly number[],
     options?: IssueReadOptions
   ): Promise<GitHubResult<readonly IssueLookup[]>>;
-  /** Reads every page, each with a request of its own, or fails as a whole. */
   listIssues(options?: IssueListOptions): Promise<GitHubResult<IssueList>>;
-  /**
-   * Reads the issues that block an issue through the REST dependencies endpoint, in the order the
-   * dependencies were added. Reads every page, each with a request of its own, or fails as a whole.
-   */
+  /** Reads through the REST dependencies endpoint, in the order the dependencies were added. */
   readIssueBlockedBy(
     number: number,
     options?: PagedOptions

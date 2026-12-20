@@ -40,7 +40,6 @@ export function ofKnownProject<Value extends object>(
 export function projectOperations(requests: Requests, config: GitHubConfig): ProjectOperations {
   const project = { owner: config.project.owner, number: config.project.number };
 
-  /** Reads the pages of one Project's items and fails when GitHub answers with another Project. */
   async function readItems<Read extends Page<unknown, string> & { readonly projectId: string }>(
     bounds: PageBounds,
     options: CallOptions,

@@ -16,10 +16,7 @@ export function reportIncomplete(
   context.addIssue({ code: 'custom', message, path: [...path], params: incomplete });
 }
 
-/**
- * Decodes a connection that was selected with its nodes and `pageInfo { hasNextPage }` into the
- * list of its nodes. A connection with a further page is an incomplete read, never a shorter list.
- */
+/** A connection with a further page is an incomplete read, never a shorter list. */
 export function completeConnection<Node extends z.ZodTypeAny>(node: Node) {
   return z
     .object({ nodes: z.array(node), pageInfo: z.object({ hasNextPage: z.boolean() }) })
@@ -30,10 +27,6 @@ export function completeConnection<Node extends z.ZodTypeAny>(node: Node) {
     .transform(({ nodes }) => nodes);
 }
 
-/**
- * Decodes one page of a list that was selected with its `totalCount`, its nodes and
- * `pageInfo { hasNextPage endCursor }`.
- */
 export function connectionPage<Node extends z.ZodTypeAny>(node: Node) {
   return z
     .object({

@@ -107,7 +107,9 @@ describe('bulk generation dashboard', componentTests, () => {
     await screen.findByText('offline');
     fireEvent.click(screen.getByTestId('admin-create-plan'));
     await waitFor(() => expect(api.createPlan).toHaveBeenCalledTimes(2));
-    fireEvent.change(screen.getByLabelText(/Asset IDs \(at most 500\)/), { target: { value: 'asset_a' } });
+    fireEvent.change(screen.getByLabelText(/Asset IDs \(at most 500\)/), {
+      target: { value: 'asset_a' },
+    });
     fireEvent.click(screen.getByTestId('admin-create-plan'));
     await waitFor(() => expect(api.createPlan).toHaveBeenCalledTimes(3));
     const [first, second, third] = api.createPlan.mock.calls;

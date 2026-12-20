@@ -258,7 +258,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     await page.getByRole('button', { name: '◇ Preview plan', exact: true }).click();
     const plan = page.getByRole('dialog', { name: 'Plan preview' });
     await submitCommand(plan.getByRole('button', { name: 'Generate plan preview' }));
-    await browserExpect(plan.getByRole('heading', { name: 'Proposed work' })).toBeVisible();
+    await browserExpect(plan.getByRole('heading', { name: 'Deferred' })).toBeVisible();
     await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
     if (directory) await page.screenshot({ path: `${directory}/factory-plan.png` });
     await plan.getByRole('button', { name: 'Close Plan preview' }).click();

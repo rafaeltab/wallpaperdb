@@ -2517,7 +2517,7 @@ it(
     publish();
     await restorePage();
     await screen.findByText('Planning completed');
-    expect(screen.getByText('Proposed work')).toBeTruthy();
+    expect(screen.getByText('Deferred')).toBeTruthy();
     expect(screen.getByText('Applicability: current')).toBeTruthy();
     expect(reads).toBe(2);
 

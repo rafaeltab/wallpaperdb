@@ -20,6 +20,11 @@ import {
   type InspectionExecution as InspectionExecutionPort,
 } from './inspection.js';
 import { registerRenditionRoutes } from './renditions.js';
+import { BulkGeneration } from '../capabilities/bulk-generation/index.js';
+import {
+  registerBulkGenerationRoutes,
+  type BulkGenerationExecution as BulkGenerationExecutionPort,
+} from './bulk-generation.js';
 
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -144,7 +149,34 @@ const inspectionExecutionLayer = Layer.effect(
     };
   })
 );
-export async function createHttpApp<E, EAuthor = never, ESource = never, EInspection = never>(
+const BulkGenerationExecution = Context.Service<BulkGenerationExecutionPort>(
+  'asset/http/BulkGenerationExecution'
+);
+const bulkGenerationExecutionLayer = Layer.effect(
+  BulkGenerationExecution,
+  Effect.gen(function* () {
+    yield* BulkGeneration;
+    const fibers = yield* FiberSet.make();
+    const run = yield* FiberSet.runtimePromise(fibers)<BulkGeneration>();
+    return {
+      run: <A, E>(
+        effect: Effect.Effect<A, E, BulkGeneration>,
+        headers: IncomingHttpHeaders,
+        signal?: AbortSignal
+      ) => {
+        const parent = trace.getSpan(propagation.extract(context.active(), headers))?.spanContext();
+        return run(parent ? OtelTracer.withSpanContext(effect, parent) : effect, { signal });
+      },
+    };
+  })
+);
+export async function createHttpApp<
+  E,
+  EAuthor = never,
+  ESource = never,
+  EInspection = never,
+  EBulk = never,
+>(
   config: HttpConfig,
   services: Layer.Layer<Availability | AssetDelivery, E>,
   options: {
@@ -154,6 +186,7 @@ export async function createHttpApp<E, EAuthor = never, ESource = never, EInspec
     readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
     readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
     readonly inspectionServices?: Layer.Layer<Inspection, EInspection>;
+    readonly bulkGenerationServices?: Layer.Layer<BulkGeneration, EBulk>;
   } = {}
 ): Promise<FastifyInstance> {
   const authorExecution = options.authorServices
@@ -171,11 +204,17 @@ export async function createHttpApp<E, EAuthor = never, ESource = never, EInspec
     : Layer.succeed(InspectionExecution, {
         run: () => Promise.reject(new Error('Inspection is not configured')),
       });
+  const bulkGenerationExecution = options.bulkGenerationServices
+    ? bulkGenerationExecutionLayer.pipe(Layer.provide(options.bulkGenerationServices))
+    : Layer.succeed(BulkGenerationExecution, {
+        run: () => Promise.reject(new Error('Bulk generation is not configured')),
+      });
   const graph = Layer.mergeAll(
     executionLayer.pipe(Layer.provide(services)),
     authorExecution,
     sourceExecution,
-    inspectionExecution
+    inspectionExecution,
+    bulkGenerationExecution
   ).pipe(Layer.provide(tracingLayer));
   const runtime = ManagedRuntime.make(graph);
   const app = Fastify({
@@ -363,6 +402,8 @@ export async function createHttpApp<E, EAuthor = never, ESource = never, EInspec
     registerDeliveryRoutes(app, run);
     if (options.inspectionServices)
       registerInspectionRoutes(app, await runtime.runPromise(InspectionExecution));
+    if (options.bulkGenerationServices)
+      registerBulkGenerationRoutes(app, await runtime.runPromise(BulkGenerationExecution));
     if (options.sourceServices) {
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);

@@ -1,0 +1,123 @@
+import { randomUUID } from 'node:crypto';
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Layer, ManagedRuntime } from 'effect';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { bulkGenerationPostgresLayer } from '../src/adapters/bulk-generation/index.js';
+import { parseAuthority } from '../src/authority.js';
+import {
+  BulkGeneration,
+  BulkGenerationStore,
+  makeBulkGenerationLayer,
+  type PopulationAsset,
+} from '../src/capabilities/bulk-generation/index.js';
+import { bulkGenerationStoreContract } from './contracts/bulk-generation-store.js';
+import { authorityFixture } from './fixtures/authority.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+
+const revision = 'a'.repeat(64);
+let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
+let pool: Pool;
+beforeAll(async () => {
+  container = await new PostgreSqlContainer('postgres:16-alpine').start();
+  pool = new Pool({ connectionString: container.getConnectionUri() });
+  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  await pool.query(
+    'INSERT INTO asset_configuration (id, revision, materialization_revision) VALUES (1, $1, $2)',
+    ['configuration', revision]
+  );
+}, 60000);
+afterAll(async () => {
+  await pool?.end();
+  await container?.stop();
+});
+
+async function addAsset(assetType: string, outcomes: PopulationAsset['outcomes'] = []) {
+  const assetId = `asset_${randomUUID()}`;
+  await pool.query(
+    `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, 'wallpaper', $2, 'clerk', 'owner')`,
+    [assetId, assetType]
+  );
+  for (const outcome of outcomes)
+    await pool.query(
+      'INSERT INTO materialization_outcomes (asset_id, target, revision, kind) VALUES ($1, $2, $3, $4)',
+      [assetId, outcome.target, outcome.revision, outcome.kind]
+    );
+  return assetId;
+}
+const store = () =>
+  bulkGenerationPostgresLayer({ databaseUrl: container.getConnectionUri(), leaseMs: 30000 });
+
+bulkGenerationStoreContract(drivenAdapterIntegrationTests, async () => {
+  const runtime = ManagedRuntime.make(store());
+  return {
+    port: await runtime.runPromise(BulkGenerationStore),
+    revision,
+    activate: async (next) => {
+      await pool.query('UPDATE asset_configuration SET materialization_revision = $1', [next]);
+    },
+    addAsset,
+    deleteAsset: async (assetId) => {
+      await pool.query('UPDATE owned_assets SET deleted_at = now() WHERE id = $1', [assetId]);
+    },
+    expireLease: async (planId) => {
+      await pool.query(
+        "UPDATE bulk_generation_plans SET available_at = now() - interval '1 second' WHERE id = $1",
+        [planId]
+      );
+    },
+    close: () => runtime.dispose(),
+  };
+});
+
+it(
+  'plans a population over several database pages and shows its summaries',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const configuration = { ...parseAuthority(authorityFixture()).materialization, revision };
+    const [target] = configuration.targets.picture ?? [];
+    if (!target) throw new Error('Expected a configured picture target');
+    await addAsset('picture', [{ target: target.identity, revision, kind: 'materialized' }]);
+    for (let index = 0; index < 4; index++) await addAsset('picture');
+    const runtime = ManagedRuntime.make(
+      makeBulkGenerationLayer(configuration, { populationPage: 2, pagesPerAdvance: 1 }).pipe(
+        Layer.provide(store())
+      )
+    );
+    try {
+      const all = await runtime.runPromise(
+        BulkGeneration.use((bulk) =>
+          bulk.plan({
+            idempotencyKey: randomUUID(),
+            scope: { kind: 'asset-types', assetTypes: ['picture'] },
+          })
+        )
+      );
+      if (all.kind !== 'created') throw new Error('Expected a plan');
+      for (let index = 0; index < 100; index++)
+        if (!(await runtime.runPromise(BulkGeneration.use((bulk) => bulk.advance()))).progressed)
+          break;
+      const inspected = await runtime.runPromise(
+        BulkGeneration.use((bulk) => bulk.inspect(all.plan.planId, { limit: 100 }))
+      );
+      const configured = configuration.targets.picture?.length ?? 0;
+      expect(inspected).toMatchObject({ readiness: 'ready', plan: { assets: 5 } });
+      if (inspected.kind !== 'plan') throw new Error('Expected the plan');
+      expect(inspected.summaries).toHaveLength(configured);
+      expect(inspected.summaries.find((item) => item.target === target.identity)).toMatchObject({
+        applicable: 5,
+        unchanged: 1,
+        new: 4,
+      });
+      expect(
+        inspected.summaries
+          .filter((item) => item.target !== target.identity)
+          .every((item) => item.applicable === 5 && item.new === 5)
+      ).toBe(true);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);

@@ -47,6 +47,12 @@ import {
   MaterializationHealth,
 } from './adapters/materialization/index.js';
 import { nativeWorkLayer } from './adapters/native/index.js';
+import { makeBulkGenerationLayer } from './capabilities/bulk-generation/index.js';
+import {
+  bulkGenerationPostgresLayer,
+  bulkGenerationWorkerLayer,
+  BulkGenerationHealth,
+} from './adapters/bulk-generation/index.js';
 import { makeInspectionLayer } from './capabilities/inspection/index.js';
 import {
   inspectionPostgresLayer,
@@ -77,6 +83,7 @@ function authorityComposition(config: Config) {
       authors: undefined,
       sourceAuthors: undefined,
       inspection: undefined,
+      bulkGeneration: undefined,
     };
   const persistence = lifecyclePostgresLayer({
     databaseUrl: config.databaseUrl,
@@ -186,6 +193,10 @@ function authorityComposition(config: Config) {
   const materializationWorker = materializationWorkerLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(materialization, materializationPersistence))
   );
+  const bulkGeneration = makeBulkGenerationLayer(authority.materialization).pipe(
+    Layer.provide(bulkGenerationPostgresLayer({ databaseUrl: config.databaseUrl, leaseMs: 30000 }))
+  );
+  const planner = bulkGenerationWorkerLayer(authority.delivery).pipe(Layer.provide(bulkGeneration));
   const notifications = operatorWebhookLayer({
     ...commandOptions,
     target: authority.operatorNotification,
@@ -201,6 +212,7 @@ function authorityComposition(config: Config) {
       const cleanupHealth = yield* CleanupHealth;
       const inspectionHealth = yield* InspectionHealth;
       const materializationHealth = yield* MaterializationHealth;
+      const planning = yield* BulkGenerationHealth;
       return {
         identity: identity.check,
         check: () =>
@@ -211,6 +223,7 @@ function authorityComposition(config: Config) {
             cleanupHealth.check(),
             inspectionHealth.check(),
             materializationHealth.check(),
+            planning.check(),
           ]).pipe(Effect.map((values) => values.every(Boolean))),
       };
     })
@@ -223,7 +236,8 @@ function authorityComposition(config: Config) {
         sourcePublisher,
         reclamation,
         inspectionWorker,
-        materializationWorker
+        materializationWorker,
+        planner
       )
     )
   );
@@ -232,7 +246,7 @@ function authorityComposition(config: Config) {
   );
   const authors = Layer.merge(inspectedLifecycle, authentication);
   const sourceAuthors = Layer.merge(sources, authentication);
-  return { operations, authors, sourceAuthors, inspection };
+  return { operations, authors, sourceAuthors, inspection, bulkGeneration };
 }
 
 interface AppOptions {
@@ -338,6 +352,7 @@ export function createApp(config: Config, options: AppOptions = {}): Promise<Fas
       authorServices: authority.authors,
       sourceServices: authority.sourceAuthors,
       inspectionServices: authority.inspection,
+      bulkGenerationServices: authority.bulkGeneration,
     }
   );
 }

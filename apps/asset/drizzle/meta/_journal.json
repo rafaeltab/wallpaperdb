@@ -176,6 +176,13 @@
       "when": 1797737813148,
       "tag": "0024_materialization-jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797747671717,
+      "tag": "0025_bulk-generation-plans",
+      "breakpoints": true
     }
   ]
 }

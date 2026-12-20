@@ -3,7 +3,7 @@ name: do-work
 description: Implement a change, review it, and publish a PR.
 ---
 
-If given a predecessor PR, stack on it.
+If given a predecessor PR, build on it.
 
 1. $implement
 2. $review-loop

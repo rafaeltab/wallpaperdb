@@ -14,7 +14,7 @@ Launch worker threads with `notifyOnCompletion: true`. End each brief, and each 
 
 1. Read the spec and its tickets, and work out which tickets block which.
 2. If the tickets need exploration, have a subagent explore the relevant code and docs and save notes outside the repository. Link the notes in every worker brief.
-3. Start a worker for each ticket on the frontier. Branch it from the top of the trunk, or the stack's base branch while the trunk is empty. Have it run $do-work, publishing a PR that targets the top of the trunk. Tell it that you own the stack, so it publishes without joining one.
+3. Start a worker for each ticket on the frontier. Branch it from the top of the trunk, or the stack's base branch while the trunk is empty. Have it run $do-work, publishing a PR that targets the top of the trunk, and tell it that a coordinator owns the stack.
 4. Join finished tickets to the trunk one at a time. Join tickets that other tickets wait on first, then the rest in the order they finished. To join a ticket, have its worker:
    1. Rebase onto the top of the trunk, retarget its PR there, and add it to the stack with `gh stack link`.
    2. Run `make ci` if resolving conflicts changed code. If those changes are substantial, run $review-loop for one round on them.

@@ -42,7 +42,7 @@ async function bulk<A>(use: (port: (typeof BulkGeneration)['Service']) => Promis
 }
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
-/** Assets accepted before their targets were generated: no outcomes and no per-Asset job. */
+/** Assets accepted before per-Asset generation existed: no outcomes and no job. */
 async function forgetGeneration(assetIds: readonly string[]) {
   await stack.pool.query('DELETE FROM materialization_outcomes WHERE asset_id = ANY($1::text[])', [
     assetIds,
@@ -70,12 +70,13 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
     const broken = await stack.createWallpaper();
     await stack.add(healthy, '0', await photo(1920, 1080));
     await stack.add(broken, '0', await photo(1920, 1080));
-    await stack.reconcile();
+    await stack.inspect();
     await forgetGeneration([healthy, broken]);
     await corrupt(broken);
 
     // Per-Asset generation loses one commit outcome during the run, and replays it.
     stack.hooks.ambiguousRecords = 1;
+    stack.hooks.written.length = 0;
     const planId = await bulk(async (port) => {
       const created = await run(
         port.plan({
@@ -116,5 +117,7 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
       outcome.kind === 'materialized' ? [outcome.materializedId] : []
     );
     expect(stored.length).toBeGreaterThan(0);
+    // Each identity was written once: the replay did not generate again.
+    expect([...stack.hooks.written].sort()).toEqual([...stored].sort());
   });
 });

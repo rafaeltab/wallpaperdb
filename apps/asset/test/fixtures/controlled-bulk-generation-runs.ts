@@ -109,7 +109,8 @@ export function controlledRuns(world: ControlledWorld) {
   const finishIfSettled = (stored: StoredRun) => {
     const { state } = stored.run;
     if (runningOf(stored.run.runId) > 0) return false;
-    if (stored.exhausted && state !== 'needs-replan')
+    // A pausing run pauses even with nothing left: resuming it then completes it.
+    if (stored.exhausted && dispatching(stored.run))
       stored.run = {
         ...stored.run,
         state: finishedStates(stored.run.progress.failed),

@@ -178,7 +178,7 @@ export function bulkGenerationControlContract(
   );
 
   it(
-    'completes a pausing run that dispatched every page once its files finish',
+    'pauses a run that dispatched every page once its files finish, and completes it on resume',
     options,
     withHarness(async (harness) => {
       const type = uniqueType();
@@ -188,6 +188,10 @@ export function bulkGenerationControlContract(
       await control(harness, 'pause', runInfo.runId);
       await harness.finishGeneration(assetId);
       expect(await run(harness.port.settle(dispatched.work))).toMatchObject({ finished: true });
+      expect(await stateOf(harness, runInfo.runId)).toBe('paused');
+      await control(harness, 'resume', runInfo.runId);
+      const resumed = await claimedRun(harness, runInfo.runId);
+      expect(await run(harness.port.settle(resumed))).toMatchObject({ finished: true });
       expect(await stateOf(harness, runInfo.runId)).toBe('completed');
     })
   );

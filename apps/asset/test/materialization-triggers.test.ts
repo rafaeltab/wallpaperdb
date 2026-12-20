@@ -85,8 +85,7 @@ describe('target reconciliation after Asset changes', serviceCompositionTests, (
       headers,
       payload: {
         sourceId: wide.sourceId,
-        expectedSourceSetRevision: selected.json<{ sourceSetRevision: string }>()
-          .sourceSetRevision,
+        expectedSourceSetRevision: selected.json<{ sourceSetRevision: string }>().sourceSetRevision,
       },
     });
     expect(restored.statusCode).toBe(200);

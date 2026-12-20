@@ -78,6 +78,22 @@ describe('target reconciliation after Asset changes', serviceCompositionTests, (
     const delivered = await stack.app.inject({ url: `/assets/${assetId}?w=2400&h=1350` });
     expect(delivered.statusCode).toBe(200);
     expect(String(delivered.headers.etag)).not.toContain(before.materializedId);
+
+    const restored = await stack.app.inject({
+      method: 'PUT',
+      url: `/assets/${assetId}/default-source`,
+      headers,
+      payload: {
+        sourceId: wide.sourceId,
+        expectedSourceSetRevision: selected.json<{ sourceSetRevision: string }>()
+          .sourceSetRevision,
+      },
+    });
+    expect(restored.statusCode).toBe(200);
+    await stack.materialize();
+    // Native processing reproduces the retired output, so its kept bytes are recorded again.
+    expect(outcomeOf(await stack.report(assetId), fullResolution)).toEqual(before);
+    expect(await recorded(assetId)).toContain(before.materializedId);
   });
 
   it('reconciles once useful inspection completes', { timeout: 180000 }, async () => {

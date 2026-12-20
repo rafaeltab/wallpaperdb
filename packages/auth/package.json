@@ -27,12 +27,6 @@
     "test:watch": "turbo watch test --filter=@wallpaperdb/auth",
     "check-types": "tsc --noEmit"
   },
-  "dependencies": {
-    "@clerk/fastify": "^3.1.19",
-    "@opentelemetry/api": "^1.9.0",
-    "reflect-metadata": "^0.2.2",
-    "tsyringe": "^4.10.0"
-  },
   "peerDependencies": {
     "@wallpaperdb/openapi": "workspace:*",
     "fastify": "^5.0.0"

@@ -26,6 +26,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { expect, test, type TestContext } from "vitest";
+import { freePorts } from "./test-ports.ts";
 import { commandTests } from "./test-tags.ts";
 
 function diagnosticsDirectory(output: string) {
@@ -445,19 +446,8 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		server.closeAllConnections();
 		server.close();
 	});
-	// Reserve another eight ports independently; startup itself is controlled by the Docker adapter.
-	const ports: number[] = [];
-	const reservations = [];
-	for (let index = 0; index < 8; index++) {
-		const reservation = createServer();
-		await new Promise<void>((resolve) =>
-			reservation.listen(0, "0.0.0.0", () => resolve()),
-		);
-		ports.push((reservation.address() as import("node:net").AddressInfo).port);
-		reservations.push(reservation);
-	}
-	for (const reservation of reservations)
-		await new Promise<void>((resolve) => reservation.close(() => resolve()));
+	// Startup itself is controlled by the Docker adapter.
+	const ports = await freePorts(8);
 	const keys = [
 		"INGRESS_PORT",
 		"POSTGRES_HOST_PORT",

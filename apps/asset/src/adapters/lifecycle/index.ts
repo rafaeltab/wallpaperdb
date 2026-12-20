@@ -15,7 +15,6 @@ import {
   type ResultOutboxPort,
   type ResultPublication,
 } from '../../capabilities/lifecycle/index.js';
-import type { ActiveMaterialization } from '../../capabilities/sources/index.js';
 import {
   assetCommands,
   assetConfiguration,
@@ -297,7 +296,10 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
  * materialization revision and target identities that later plans and jobs record. */
 export interface ActivatedConfiguration {
   readonly identity: string;
-  readonly materialization: ActiveMaterialization;
+  readonly materialization: {
+    readonly revision: string;
+    readonly targets: Readonly<Record<string, readonly { readonly identity: string }[]>>;
+  };
 }
 const configurationRow = ({ identity, materialization }: ActivatedConfiguration) => ({
   revision: identity,

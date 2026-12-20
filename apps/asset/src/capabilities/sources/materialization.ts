@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { RenditionLimits, RenditionRequest, ReuseQualityGate } from './contract.js';
 import * as messages from './messages.js';
 import { normalizeRenditionRequest } from './rendition-request.js';
@@ -6,18 +5,18 @@ import { materializationProfiles } from './rendition-reuse.js';
 
 /** One configured materialization target. The identity is the canonical request: long axis
  * names, every default explicit (omitted fit is `none`), sorted keys and integer dimensions. */
-export interface MaterializationTarget {
+interface MaterializationTarget {
   readonly identity: string;
   readonly request: RenditionRequest;
 }
-/** The activated materialization targets, per Asset type, and the revision of every setting
- * that changes what materialization produces. */
-export interface ActiveMaterialization {
-  readonly revision: string;
-  readonly targets: Readonly<Record<string, readonly MaterializationTarget[]>>;
-}
-export type MaterializationResolution =
-  | ({ readonly kind: 'valid' } & ActiveMaterialization)
+/** The materialization targets per Asset type, and the canonical text of every setting that
+ * changes what materialization produces; its digest is the materialization revision. */
+type MaterializationResolution =
+  | {
+      readonly kind: 'valid';
+      readonly fingerprint: string;
+      readonly targets: Readonly<Record<string, readonly MaterializationTarget[]>>;
+    }
   | { readonly kind: 'invalid'; readonly reason: string };
 
 /** Deterministic JSON: sorted object keys, no whitespace. */
@@ -67,7 +66,7 @@ function resolveType(
 
 /** Activation-time owner of materialization configuration: parses every entry with the shared
  * Rendition request parser, rejects malformed, unsupported or duplicate equivalent entries, and
- * computes a revision over only the targets, processing limits, reuse gate and stored profiles. */
+ * fingerprints only the targets, processing limits, reuse gate and stored profiles. */
 export function resolveMaterialization(input: {
   readonly types: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>>;
   readonly limits: RenditionLimits;
@@ -89,9 +88,5 @@ export function resolveMaterialization(input: {
         .map(([type, list]) => [type, list.map((target) => target.identity)])
     ),
   };
-  return {
-    kind: 'valid',
-    revision: createHash('sha256').update(canonicalJson(relevant)).digest('hex'),
-    targets,
-  };
+  return { kind: 'valid', fingerprint: canonicalJson(relevant), targets };
 }

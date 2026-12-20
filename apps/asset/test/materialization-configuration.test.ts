@@ -25,8 +25,7 @@ describe('materialization target activation', capabilityTests, () => {
       '"motion":"preserve","range":"sdr","transparency":"preserve","width":1920}';
     expect(short.targets.wallpaper?.map((target) => target.identity)).toEqual([identity]);
     expect(long.targets.wallpaper?.map((target) => target.identity)).toEqual([identity]);
-    expect(long.revision).toBe(short.revision);
-    expect(long.revision).toMatch(/^[a-f0-9]{64}$/);
+    expect(long.fingerprint).toBe(short.fingerprint);
   });
 
   it('keeps omitted depth distinct from preserved depth and canonicalizes colors', () => {
@@ -75,16 +74,16 @@ describe('materialization target activation', capabilityTests, () => {
   });
 
   it('changes the revision only for relevant requests and processing support', () => {
-    const base = valid(resolve([{ w: 800 }, { w: 400 }])).revision;
-    expect(valid(resolve([{ w: 400 }, { w: 800 }])).revision).toBe(base);
-    expect(valid(resolve([{ w: 800 }, { w: 401 }])).revision).not.toBe(base);
+    const base = valid(resolve([{ w: 800 }, { w: 400 }])).fingerprint;
+    expect(valid(resolve([{ w: 400 }, { w: 800 }])).fingerprint).toBe(base);
+    expect(valid(resolve([{ w: 800 }, { w: 401 }])).fingerprint).not.toBe(base);
     expect(
       valid(
         resolve([{ w: 800 }, { w: 400 }], {
           ...settings,
           limits: { ...settings.limits, timeoutMs: 1000 },
         })
-      ).revision
+      ).fingerprint
     ).not.toBe(base);
     expect(
       valid(
@@ -92,13 +91,13 @@ describe('materialization target activation', capabilityTests, () => {
           ...settings,
           reuse: { ...settings.reuse, lossyMaxPsnrLossDb: 0.1 },
         })
-      ).revision
+      ).fingerprint
     ).not.toBe(base);
     const otherType = resolveMaterialization({
       types: { wallpaper: [{ w: 800 }, { w: 400 }], picture: [] },
       ...settings,
     });
-    expect(valid(otherType).revision).toBe(base);
+    expect(valid(otherType).fingerprint).toBe(base);
   });
 });
 
@@ -138,6 +137,7 @@ describe('materialization authority', functionalDetailTests, () => {
     const authority = parseAuthority(raw);
     expect(authority.materialization.targets.wallpaper).toHaveLength(25);
     expect(authority.materialization.targets.picture).toHaveLength(28);
+    expect(authority.materialization.revision).toMatch(/^[a-f0-9]{64}$/);
   });
 
   it('refuses configuration that cannot be activated', () => {

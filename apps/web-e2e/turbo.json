@@ -6,6 +6,7 @@
       "passThroughEnv": [
         "PLAYWRIGHT_BASE_URL",
         "INGRESS_PORT",
+        "POSTGRES_HOST_PORT",
         "E2E_BASE_TEST_EMAIL",
         "E2E_BASE_TEST_PASSWORD",
         "CLERK_SECRET_KEY",

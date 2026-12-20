@@ -66,13 +66,15 @@ describe('target reconciliation after Asset changes', serviceCompositionTests, (
       sourceId: srgb.sourceId,
     });
     expect(await recorded(assetId)).not.toContain(before.materializedId);
+    // The retired output keeps its bytes, marked for Source cleanup to fence.
     expect(
       (
-        await stack.pool.query('SELECT 1 FROM materialization_writes WHERE asset_id = $1', [
-          assetId,
-        ])
+        await stack.pool.query(
+          'SELECT source_id, materialized_id FROM materialization_writes WHERE asset_id = $1',
+          [assetId]
+        )
       ).rows
-    ).toEqual([]);
+    ).toEqual([{ source_id: wide.sourceId, materialized_id: before.materializedId }]);
     const delivered = await stack.app.inject({ url: `/assets/${assetId}?w=2400&h=1350` });
     expect(delivered.statusCode).toBe(200);
     expect(String(delivered.headers.etag)).not.toContain(before.materializedId);

@@ -182,39 +182,23 @@ export function makeMaterializationLayer(
           ),
         }));
 
-      /** Withdraws outputs of active Sources that no target of this run produces, then discards
-       * their bytes and those of abandoned writes, so the same identity can be written again.
-       * Each run retires a bounded batch; `unfinished` asks for another run. */
+      /** Withdraws outputs of active Sources that no target of this run produces from
+       * eligibility. Their bytes stay, so a stale run can never delete an identity a newer run
+       * records again; a later record reuses them and Source cleanup fences them. Each run
+       * retires a bounded batch; `unfinished` asks for another run. */
       const retireObsolete = Effect.fnUntraced(function* (
         work: MaterializationWork,
         state: SourceState,
-        wanted: ReadonlySet<string>,
-        settled: string[]
+        wanted: ReadonlySet<string>
       ) {
-        const recorded = new Set(state.materialized?.map((item) => item.materializedId));
-        const obsolete = [...recorded].filter((id) => !wanted.has(id));
+        const obsolete = (state.materialized ?? [])
+          .map((item) => item.materializedId)
+          .filter((id) => !wanted.has(id));
         const retired = yield* store.retire(work, revision, obsolete.slice(0, retirementBatch));
-        const active = (sourceId: string) =>
-          state.sources.some((source) => source.sourceId === sourceId);
-        const abandoned = (yield* store.pendingWrites(work)).filter(
-          (write) =>
-            !wanted.has(write.materializedId) &&
-            !recorded.has(write.materializedId) &&
-            !settled.includes(write.materializedId) &&
-            active(write.sourceId)
-        );
-        const discarded = [...retired, ...abandoned].slice(0, retirementBatch);
-        for (const { materializedId } of discarded) {
-          // A lapsed lease must not delete bytes a newer run may have recorded again.
-          yield* store.renew(work);
-          yield* bytes
-            .discard(work.assetId, materializedId)
-            .pipe(Effect.mapError(fromSources('discard-obsolete')));
-          settled.push(materializedId);
-        }
-        return (
-          obsolete.length > retired.length || retired.length + abandoned.length > discarded.length
-        );
+        return {
+          retired: retired.map((write) => write.materializedId),
+          unfinished: obsolete.length > retired.length,
+        };
       });
 
       /** Reconciles every planned target, naming the writes each settles in `settled`. */
@@ -272,8 +256,12 @@ export function makeMaterializationLayer(
         }
         // A failed replacement keeps every earlier output until a later run succeeds.
         const failed = reports.some((report) => report.outcome.kind === 'failed');
-        const unfinished = failed ? false : yield* retireObsolete(work, state, wanted, settled);
-        const settlement = { reports, settled: [...new Set(settled)], unfinished };
+        const { retired, unfinished } = failed
+          ? { retired: [], unfinished: false }
+          : yield* retireObsolete(work, state, wanted);
+        // A retired output stays pending, so Source cleanup still finds its bytes.
+        const kept = settled.filter((id) => !retired.includes(id));
+        const settlement = { reports, settled: [...new Set(kept)], unfinished };
         yield* store.finished(work, revision, settlement);
         return failed ? ('failed' as const) : ('completed' as const);
       });

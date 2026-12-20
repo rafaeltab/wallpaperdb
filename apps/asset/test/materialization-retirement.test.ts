@@ -83,9 +83,12 @@ describe('retirement of obsolete targets', capabilityTests, () => {
         kind: 'source',
         sourceId: 'source_srgb',
       });
-      // The output no target produces is withdrawn and its bytes are gone.
-      expect(asset.bytes.objects.size).toBe(0);
-      expect(await asset.pendingWrites()).toEqual([]);
+      // The output no target produces is withdrawn; its bytes stay until Source cleanup.
+      expect(asset.sources.recorded).toEqual([]);
+      expect(asset.bytes.objects.size).toBe(1);
+      expect(await asset.pendingWrites()).toEqual([
+        { sourceId: 'source_p3', materializedId: materializedIds([before])[0] },
+      ]);
     } finally {
       await asset.dispose();
     }
@@ -103,7 +106,9 @@ describe('retirement of obsolete targets', capabilityTests, () => {
       asset.store.schedule('asset_1');
       expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
       expect(materializedIds(await asset.report())).toEqual(first);
+      expect(asset.sources.recorded).toEqual(first);
       expect([...asset.bytes.objects.keys()]).toEqual([`asset_1/${first[0]}`]);
+      expect(await asset.pendingWrites()).toEqual([]);
     } finally {
       await asset.dispose();
     }
@@ -117,6 +122,7 @@ describe('retirement of obsolete targets', capabilityTests, () => {
       asset.store.schedule('asset_1');
       await asset.run();
       expect(materializedIds(await asset.report())).toEqual(kept);
+      expect(asset.sources.recorded).toEqual([...kept].sort());
       expect([...asset.bytes.objects.keys()].sort()).toEqual(
         kept.map((id) => `asset_1/${id}`).sort()
       );
@@ -136,12 +142,11 @@ describe('retirement of obsolete targets', capabilityTests, () => {
     try {
       expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
       // The first run stores its target and retires one bounded batch.
-      expect(asset.bytes.objects.size).toBe(1 + 20 - 16);
+      expect(asset.sources.recorded).toHaveLength(1 + 20 - 16);
       // The unfinished run is pending again without spending an attempt.
       expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
-      expect([...asset.bytes.objects.keys()]).toEqual(
-        materializedIds(await asset.report()).map((id) => `asset_1/${id}`)
-      );
+      expect(asset.sources.recorded).toEqual(materializedIds(await asset.report()));
+      expect(await asset.pendingWrites()).toHaveLength(20);
       expect(await asset.run()).toEqual({ completed: 0, failed: 0 });
     } finally {
       await asset.dispose();
@@ -174,25 +179,7 @@ describe('retirement of obsolete targets', capabilityTests, () => {
       failing = true;
       expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
       expect(summary(await asset.report())).toEqual(['inheritxinherit sdr: failed (processing)']);
-      expect([...asset.bytes.objects.keys()]).toEqual(earlier.map((id) => `asset_1/${id}`));
-    } finally {
-      await asset.dispose();
-    }
-  });
-
-  it('discards bytes of an interrupted write that no current target produces', async () => {
-    const asset = harness(wideGamutDefault(), {
-      configuration: fullResolution,
-      recordFailures: 1,
-    });
-    try {
-      expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
-      expect(asset.bytes.objects.size).toBe(1);
-      await selectDefault(asset, 'source_srgb');
-      asset.store.schedule('asset_1');
-      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
-      expect(asset.bytes.objects.size).toBe(0);
-      expect(await asset.pendingWrites()).toEqual([]);
+      expect(asset.sources.recorded).toEqual(earlier);
     } finally {
       await asset.dispose();
     }

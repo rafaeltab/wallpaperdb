@@ -117,10 +117,14 @@ function harness(
     ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
     readonly recordFailures?: number;
     readonly refuseRecords?: 'conflict';
+    /** Another Asset scheduled beside `state`. */
+    readonly other?: SourceState;
   } = {}
 ) {
   const configuration = options.configuration ?? configured;
   const sources = controlledSources(state);
+  const other = options.other && controlledSources(options.other);
+  const owning = (assetId: string) => (other && assetId === other.state.asset.id ? other : sources);
   const bytes = controlledMaterializedBytes();
   const store = controlledMaterializationStore({ revision: () => configuration.revision });
   const jobs: RenditionProcessingJob[] = [];
@@ -132,19 +136,23 @@ function harness(
     },
   });
   store.schedule(state.asset.id);
+  if (options.other) store.schedule(options.other.asset.id);
   const runtime = ManagedRuntime.make(
     makeMaterializationLayer(configuration).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(MaterializationStore, store.port),
-          Layer.succeed(SourceStore, sources.port),
+          Layer.succeed(SourceStore, {
+            ...sources.port,
+            transact: (assetId, ...rest) => owning(assetId).port.transact(assetId, ...rest),
+          }),
           Layer.succeed(MaterializedRecords, {
             record: (assetId, rendition) =>
               recordFailures-- > 0
                 ? Effect.fail(new SourceFailure({ operation: 'record', cause: 'lost' }))
                 : options.refuseRecords
                   ? Effect.succeed(options.refuseRecords)
-                  : sources.records.record(assetId, rendition),
+                  : owning(assetId).records.record(assetId, rendition),
           }),
           Layer.succeed(MaterializedBytes, bytes),
           Layer.succeed(RenditionProcessor, processor)
@@ -158,7 +166,8 @@ function harness(
     store,
     sources,
     run: () => runtime.runPromise(Materialization.use((port) => port.run(1))),
-    report: () => runtime.runPromise(Materialization.use((port) => port.report(state.asset.id))),
+    report: (assetId = state.asset.id) =>
+      runtime.runPromise(Materialization.use((port) => port.report(assetId))),
     dispose: () => runtime.dispose(),
   };
 }
@@ -460,6 +469,39 @@ describe('materialization of configured targets', capabilityTests, () => {
       expect(asset.jobs.filter((job) => job.width === 1920)).toHaveLength(1);
       expect(asset.bytes.objects.size).toBe(2);
       expect(await asset.run()).toEqual({ completed: 0, failed: 0 });
+      const alerts = await Effect.runPromise(asset.store.port.pendingAlerts(['wallpaper']));
+      expect(alerts.alerts.map((alert) => alert.assetId)).toEqual(['asset_1']);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('keeps materializing other targets and Assets when one target fails terminally', async () => {
+    const configuration = customTargets(
+      { w: 1920, h: 1080, range: 'sdr', gamut: 'srgb' },
+      { w: 1280, h: 720, range: 'sdr', gamut: 'srgb' }
+    );
+    const first = wallpaper([jpeg('source_a', 2560, 1440)]);
+    const second = wallpaper([jpeg('source_b', 2560, 1440)]);
+    const asset = harness(first, {
+      configuration,
+      other: { ...second, asset: { ...second.asset, id: 'asset_2' } },
+      onProcess: (job) =>
+        job.assetId === 'asset_1' && job.width === 1920
+          ? Effect.succeed({ kind: 'output-limit-exceeded' })
+          : processed(job),
+    });
+    try {
+      expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
+      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
+      expect(summary(await asset.report())).toEqual([
+        '1920x1080 sdr: failed (output-limit-exceeded)',
+        '1280x720 sdr: materialized',
+      ]);
+      expect(summary(await asset.report('asset_2'))).toEqual([
+        '1920x1080 sdr: materialized',
+        '1280x720 sdr: materialized',
+      ]);
       const alerts = await Effect.runPromise(asset.store.port.pendingAlerts(['wallpaper']));
       expect(alerts.alerts.map((alert) => alert.assetId)).toEqual(['asset_1']);
     } finally {

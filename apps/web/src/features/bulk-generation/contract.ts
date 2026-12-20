@@ -34,7 +34,16 @@ export interface PlanView extends PlanReference {
   readonly targets: readonly TargetSummary[];
   readonly nextCursor?: string;
 }
-export type RunState = 'planned' | 'running' | 'completed' | 'completed-with-failures';
+/** A paused run is `pausing` until its running files finish. A run that `needs-replan` was
+ * replaced by another configuration and never resumes; a new plan recovers its Assets. */
+export type RunState =
+  | 'planned'
+  | 'running'
+  | 'pausing'
+  | 'paused'
+  | 'needs-replan'
+  | 'completed'
+  | 'completed-with-failures';
 export interface RunReference {
   readonly runId: string;
   readonly planId: string;
@@ -79,6 +88,10 @@ export interface BulkGenerationApi {
   /** Starting a started plan returns its run; repeating a request with its key replays it. */
   startPlan(planId: string, idempotencyKey: string): Promise<RunReference>;
   run(runId: string, signal?: AbortSignal): Promise<RunView>;
+  /** Pausing a paused run changes nothing; repeating a request with its key replays it. */
+  pauseRun(runId: string, idempotencyKey: string): Promise<RunReference>;
+  /** Resuming continues from durable progress; repeating a request with its key replays it. */
+  resumeRun(runId: string, idempotencyKey: string): Promise<RunReference>;
 }
 /** A rejection the operator can act on, with a message safe to show. */
 export class BulkGenerationError extends Error {

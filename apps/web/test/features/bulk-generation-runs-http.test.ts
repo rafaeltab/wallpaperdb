@@ -50,6 +50,45 @@ it('starts a plan with the caller idempotency key', drivenAdapterUnitTests, asyn
   });
 });
 
+it.each([
+  ['pauseRun', 'pause'],
+  ['resumeRun', 'resume'],
+] as const)('%s with the caller idempotency key', drivenAdapterUnitTests, async (method, path) => {
+  const fetcher = vi.fn(async () => Response.json({ ...reference, state: 'pausing' }));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(browserBulkGenerationApi()[method]('run/1', 'key-1')).resolves.toEqual({
+    ...reference,
+    state: 'pausing',
+  });
+  expect(fetcher).toHaveBeenCalledWith(`/asset/bulk-generation/runs/run%2F1/${path}`, {
+    method: 'POST',
+    headers: new Headers({ 'Idempotency-Key': 'key-1' }),
+  });
+});
+
+it.each([
+  ['needs-replan', 'Plan and start its Assets again'],
+  ['run-finished', 'already finished'],
+])('explains a %s control rejection', drivenAdapterUnitTests, async (name, message) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => problem(name, 409))
+  );
+  await expect(browserBulkGenerationApi().resumeRun('run_1', 'key')).rejects.toThrow(message);
+});
+
+it.each(['pausing', 'paused', 'needs-replan'])(
+  'reads a %s run',
+  drivenAdapterUnitTests,
+  async (state) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ...view, state }))
+    );
+    await expect(browserBulkGenerationApi().run('run_1')).resolves.toMatchObject({ state });
+  }
+);
+
 it('reads a run with its failures and recovery', drivenAdapterUnitTests, async () => {
   const fetcher = vi.fn(async () => Response.json(view));
   vi.stubGlobal('fetch', fetcher);

@@ -22,10 +22,16 @@ const problems: Record<string, string> = {
   'overlapping-run':
     'An unfinished run already covers some of these Assets. Start this plan after it finishes.',
   'run-not-found': 'This run does not exist.',
+  'run-finished': 'This run already finished.',
+  'needs-replan':
+    'The configuration changed since this run was planned. Plan and start its Assets again.',
 };
 const runStates: readonly RunState[] = [
   'planned',
   'running',
+  'pausing',
+  'paused',
+  'needs-replan',
   'completed',
   'completed-with-failures',
 ];
@@ -182,6 +188,15 @@ async function request(path: string, init: RequestInit = {}) {
   throw new Error(`Bulk generation request failed with status ${response.status}`);
 }
 
+async function control(runId: string, operation: 'pause' | 'resume', idempotencyKey: string) {
+  return runReference(
+    await request(`/bulk-generation/runs/${encodeURIComponent(runId)}/${operation}`, {
+      method: 'POST',
+      headers: new Headers({ 'Idempotency-Key': idempotencyKey }),
+    })
+  );
+}
+
 export function browserBulkGenerationApi(): BulkGenerationApi {
   return {
     async configuration(signal) {
@@ -212,6 +227,12 @@ export function browserBulkGenerationApi(): BulkGenerationApi {
           headers: new Headers({ 'Idempotency-Key': idempotencyKey }),
         })
       );
+    },
+    async pauseRun(runId, idempotencyKey) {
+      return control(runId, 'pause', idempotencyKey);
+    },
+    async resumeRun(runId, idempotencyKey) {
+      return control(runId, 'resume', idempotencyKey);
     },
     async run(runId, signal) {
       return runView(

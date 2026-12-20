@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { GitHubTarget } from '@wallpaperdb/factory-adapter-github';
 import { defaultAgentReconciliationLimit } from '@wallpaperdb/factory-capabilities/job';
 import { z } from 'zod';
 
@@ -13,6 +14,12 @@ const httpUrl = z
       return false;
     }
   }, 'Expected an HTTP or HTTPS URL');
+
+export const wallpaperdbGitHub: GitHubTarget = {
+  owner: 'rafaeltab',
+  repository: 'wallpaperdb',
+  project: { owner: 'rafaeltab', number: 7 },
+};
 
 /** Reads Factory's configuration from its environment, with the defaults of each setting. */
 export function factoryConfiguration(environment: NodeJS.ProcessEnv) {

@@ -2,6 +2,7 @@ import { githubClient } from '@wallpaperdb/factory-adapter-github';
 import { command } from '@wallpaperdb/factory-platform';
 import { Effect } from 'effect';
 import { z } from 'zod';
+import { wallpaperdbGitHub } from './configuration.js';
 
 type GitHubLogin =
   | { readonly kind: 'token'; readonly token: string }
@@ -32,7 +33,8 @@ async function githubLogin(project: string, signal: AbortSignal): Promise<GitHub
 export const githubAccess = (project: string, baseUrl: string, signal: AbortSignal) =>
   Effect.gen(function* () {
     const login = yield* Effect.promise(() => githubLogin(project, signal));
-    if (login.kind === 'token') return githubClient({ baseUrl, token: login.token });
+    if (login.kind === 'token')
+      return githubClient({ baseUrl, token: login.token }, wallpaperdbGitHub);
     if (login.kind === 'unavailable')
       yield* Effect.logWarning('GitHub login could not be read', { reason: login.reason });
     return login.kind;

@@ -17,7 +17,10 @@ const run = promisify(execFile);
 
 // The request fails either way, so only the guard can fail this test.
 it.fails('fails a test that reaches the real GitHub', drivenAdapterIntegrationTests, async () => {
-  const github = githubClient({ baseUrl: 'https://api.github.com', token: 'unused' });
+  const github = githubClient(
+    { baseUrl: 'https://api.github.com', token: 'unused' },
+    { owner: 'octo-org', repository: 'demo', project: { owner: 'octo-org', number: 1 } }
+  );
   expect(await github.readRateLimit()).toMatchObject({ ok: false });
 });
 

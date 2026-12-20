@@ -1,10 +1,11 @@
-import { createGitHub, type GitHub } from '@wallpaperdb/github-sdk';
+import { createGitHub, type GitHub, type GitHubConfig } from '@wallpaperdb/github-sdk';
 
-export function githubClient(access: { baseUrl: string; token: string }): GitHub {
-  return createGitHub({
-    ...access,
-    owner: 'rafaeltab',
-    repository: 'wallpaperdb',
-    project: { owner: 'rafaeltab', number: 7 },
-  });
+/** The repository and Project that Factory works on. */
+export type GitHubTarget = Pick<GitHubConfig, 'owner' | 'repository' | 'project'>;
+
+export function githubClient(
+  access: { baseUrl: string; token: string },
+  target: GitHubTarget
+): GitHub {
+  return createGitHub({ ...access, ...target });
 }

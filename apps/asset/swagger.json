@@ -1304,7 +1304,7 @@
                           },
                           "applicable": {
                             "type": "integer",
-                            "description": "Assets of the type the target applies to."
+                            "description": "Assets of the type, except those found inapplicable under the plan revision."
                           },
                           "new": {
                             "type": "integer",

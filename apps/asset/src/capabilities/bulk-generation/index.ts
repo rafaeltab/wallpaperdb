@@ -5,6 +5,7 @@ export {
   BulkGenerationStore,
   type BulkGenerationStorePort,
   bulkGenerationLimits,
+  bulkGenerationPatterns,
   type InspectOutcome,
   type Plan,
   type PlanningWork,

@@ -7,6 +7,7 @@ import {
   BulkGeneration,
   type BulkGenerationPort,
   bulkGenerationLimits,
+  bulkGenerationPatterns,
   type Plan,
   type PlanRejection,
   type SummaryKey,
@@ -37,7 +38,7 @@ const problems = {
 type ProblemName = keyof typeof problems;
 const dependencyRetryAfterSeconds = 5;
 
-const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const identifier = z.string().regex(bulkGenerationPatterns.identifier);
 const planRequest = z.union([
   z
     .object({
@@ -50,7 +51,7 @@ const planRequest = z.union([
     .strict()
     .describe('These Assets.'),
 ]);
-const idempotencyKey = z.string().regex(/^[\x21-\x7e]{1,128}$/);
+const idempotencyKey = z.string().regex(bulkGenerationPatterns.idempotencyKey);
 const scope = z.union([
   z.object({ assetTypes: z.array(z.string()) }),
   z.object({ assetIds: z.array(z.string()) }),
@@ -71,7 +72,10 @@ const targetSummary = z.object({
   configured: z
     .boolean()
     .describe('False for a target the Asset type no longer configures; it only counts retired.'),
-  applicable: z.number().int().describe('Assets of the type the target applies to.'),
+  applicable: z
+    .number()
+    .int()
+    .describe('Assets of the type, except those found inapplicable under the plan revision.'),
   new: z.number().int().describe('Applicable Assets not yet settled under the plan revision.'),
   unchanged: z.number().int().describe('Applicable Assets already settled under the revision.'),
   retired: z.number().int().describe('Assets with an outcome for a target no longer configured.'),

@@ -279,7 +279,7 @@ export function bulkGenerationPostgresLayer(options: Options) {
                 )
               )
               .orderBy(asc(ownedAssets.position))
-              .limit(Math.max(1, Math.min(1000, Math.floor(limit))));
+              .limit(limit);
             if (assets.length === 0) return [];
             const outcomes = await db
               .select({

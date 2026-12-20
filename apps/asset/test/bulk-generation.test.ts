@@ -139,7 +139,7 @@ describe('bulk generation planning', capabilityTests, () => {
     }
   });
 
-  it('counts targets as unchanged only when settled under the plan revision without failing', async () => {
+  it('counts a target as applicable unless it was found inapplicable under the plan revision', async () => {
     const bulk = harness();
     try {
       bulk.store.addAsset('wallpaper', [
@@ -148,9 +148,11 @@ describe('bulk generation planning', capabilityTests, () => {
       ]);
       bulk.store.addAsset('wallpaper', [
         { target: large, revision: 'revision-a', kind: 'failed' },
-        { target: small, revision: 'revision-old', kind: 'source' },
+        { target: small, revision: 'revision-a', kind: 'unqualified' },
       ]);
       bulk.store.addAsset('wallpaper', [
+        { target: large, revision: 'revision-old', kind: 'inapplicable' },
+        { target: small, revision: 'revision-a', kind: 'source' },
         { target: '{"retired":true}', revision: 'revision-old', kind: 'materialized' },
       ]);
       bulk.store.addAsset('picture');
@@ -164,7 +166,7 @@ describe('bulk generation planning', capabilityTests, () => {
       expect(inspected.kind === 'plan' && inspected.summaries).toEqual(
         [
           counts('wallpaper', large, { applicable: 3, new: 2, unchanged: 1 }),
-          counts('wallpaper', small, { applicable: 3, new: 2, unchanged: 1 }),
+          counts('wallpaper', small, { applicable: 1, unchanged: 1 }),
           { ...counts('wallpaper', '{"retired":true}', { retired: 1 }), configured: false },
         ].sort((a, b) => (a.target < b.target ? -1 : 1))
       );

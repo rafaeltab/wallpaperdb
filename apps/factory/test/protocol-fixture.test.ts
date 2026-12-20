@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { githubClient } from '@wallpaperdb/factory-adapter-github';
@@ -10,6 +11,7 @@ import { initializeState } from '@wallpaperdb/factory-platform';
 import {
   drivenAdapterIntegrationTests,
   protocol,
+  runProtocol,
   sqliteProcessPath,
 } from '@wallpaperdb/factory-test-fixtures';
 
@@ -206,6 +208,35 @@ it(
         fileURLToPath(new URL('./durable.js', import.meta.resolve('@wallpaperdb/factory-platform')))
       );
     } finally {
+      await host.cleanup();
+    }
+  }
+);
+
+it(
+  'keeps an in-process hold until release while the test clock moves forward',
+  drivenAdapterIntegrationTests,
+  async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = await protocol();
+    try {
+      await host.save({ holds: ['boundary'] });
+      const errors: string[] = [];
+      const holding = runProtocol(
+        { FACTORY_FIXTURE: host.configFile },
+        [process.execPath, 'gh', 'hold', 'boundary'],
+        { log: () => undefined, error: (text) => errors.push(text) }
+      );
+      await vi.waitFor(async () =>
+        expect(await readFile(join(host.directory, 'held-boundary'), 'utf8')).toBe('boundary')
+      );
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      // biome-ignore lint/plugin/noTestSetTimeout: lets the hold poll its deadline several times after the test clock moved
+      await delay(200);
+      await writeFile(join(host.directory, 'release-boundary'), 'continue');
+      expect({ code: await holding, errors }).toEqual({ code: 0, errors: [] });
+    } finally {
+      vi.useRealTimers();
       await host.cleanup();
     }
   }

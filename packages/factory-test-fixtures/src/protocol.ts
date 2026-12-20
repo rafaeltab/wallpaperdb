@@ -386,10 +386,10 @@ export async function runProtocol(
       writeFileSync(join(config.directory, separate ? `held-${boundary}` : 'held'), boundary);
       writeFileSync(join(config.directory, `held-${boundary}.pid`), String(process.pid));
       const { setTimeout } = await import('node:timers/promises');
-      const deadline = Date.now() + 20000;
+      const deadline = performance.now() + 20000;
       while (!existsSync(join(config.directory, separate ? `release-${boundary}` : 'release'))) {
-        if (Date.now() > deadline) throw new Error('Controlled protocol hold expired');
-        // biome-ignore lint/plugin/noTestSetTimeout: standalone child CLI fixture (outside Vitest) polling for release marker with a bounded deadline
+        if (performance.now() > deadline) throw new Error('Controlled protocol hold expired');
+        // biome-ignore lint/plugin/noTestSetTimeout: polls its release marker until a monotonic deadline that a faked Date cannot move
         await setTimeout(20, undefined, { signal });
       }
       writeFileSync(join(config.directory, 'released'), boundary);

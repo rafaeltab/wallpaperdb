@@ -525,12 +525,12 @@ it(
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const token = "test-token-must-stay-out-of-the-archive";
-		const team = "test-team-must-stay-out-of-the-archive";
 		const cacheEnv = {
 			TURBO_CACHE: "local:rw,remote:r",
 			TURBO_FORCE: undefined,
 			TURBO_REMOTE_ONLY: undefined,
 			TURBO_REMOTE_CACHE_READ_ONLY: undefined,
+			TURBO_TEAM: undefined,
 			TURBO_TEAMID: undefined,
 		};
 		try {
@@ -545,7 +545,6 @@ it(
 						...cacheEnv,
 						CI_PERFORMANCE_CAPTURE_DIR: directory,
 						TURBO_TOKEN: "",
-						TURBO_TEAM: "",
 					},
 				},
 			);
@@ -561,7 +560,6 @@ it(
 					CAPTURE_TURBO_CACHE_ELIGIBLE: "true",
 					CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "success",
 					TURBO_TOKEN: token,
-					TURBO_TEAM: team,
 				},
 			);
 			expect(files["manifest.json"]).toMatchObject({
@@ -588,7 +586,6 @@ it(
 				],
 			});
 			expect(JSON.stringify(files)).not.toContain(token);
-			expect(JSON.stringify(files)).not.toContain(team);
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}

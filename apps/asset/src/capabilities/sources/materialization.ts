@@ -1,5 +1,6 @@
 import type { RenditionLimits, RenditionRequest, ReuseQualityGate } from './contract.js';
 import * as messages from './messages.js';
+import { withinLimits } from './proportional-geometry.js';
 import { normalizeRenditionRequest } from './rendition-request.js';
 import { materializationProfiles } from './rendition-reuse.js';
 
@@ -31,14 +32,13 @@ export function canonicalJson(value: unknown): string {
 }
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-function exceedsLimits(request: RenditionRequest, limits: RenditionLimits) {
-  const { width, height } = request;
-  return (
-    (typeof width === 'number' && width > limits.maxWidth) ||
-    (typeof height === 'number' && height > limits.maxHeight) ||
-    (typeof width === 'number' && typeof height === 'number' && width * height > limits.maxPixels)
+/** An inherited axis is only known per Source, so it is checked there rather than here. */
+const exceedsLimits = ({ width, height }: RenditionRequest, limits: RenditionLimits) =>
+  !withinLimits(
+    typeof width === 'number' ? width : 1,
+    typeof height === 'number' ? height : 1,
+    limits
   );
-}
 
 function resolveType(
   type: string,

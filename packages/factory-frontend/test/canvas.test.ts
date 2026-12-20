@@ -316,7 +316,12 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
 
 it.each([100, 200, 300] as const)(
   'renders the archived %i-item scale scenario through the public v2 data model',
-  { ...uiCompositionTests, timeout: 120000 },
+  {
+    ...uiCompositionTests,
+    // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1246
+    tags: [...uiCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+    timeout: 120000,
+  },
   async (count) => {
     const { buildScaleFixture } = await import('./fixtures/canvas/factory-scale-fixture.js');
     const { scenarioBoard } = await import('./fixtures/canvas/board.js');

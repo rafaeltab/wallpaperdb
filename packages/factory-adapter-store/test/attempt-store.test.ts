@@ -196,23 +196,6 @@ it(
       expect(
         client.prepare('SELECT result FROM planning_attempts WHERE id = ?').get(attempt.id)
       ).toEqual({ result: legacy });
-      client.prepare('UPDATE planning_attempts SET result = ? WHERE id = ?').run(
-        JSON.stringify({
-          ...result,
-          selected: [{ issue: 42, reason: 'Retired proposal choice', includeCodeFromIssues: [40] }],
-        }),
-        attempt.id
-      );
-      const retired = await Effect.runPromise(sqliteAttemptStore(directory).get(attempt.id));
-      expect(retired?.result).not.toHaveProperty('selected');
-      expect(retired?.result?.rejected).toEqual([
-        ...result.rejected,
-        {
-          issue: 42,
-          reason:
-            'Historical advisory selection: Retired proposal choice. Included code: 40. No execution authority.',
-        },
-      ]);
       const corrupt = JSON.stringify({
         ...result,
         selected: [{ issue: -1, reason: 'Invalid stored selection', includeCodeFromIssues: [] }],
@@ -235,6 +218,61 @@ it(
       } finally {
         inspected.close();
       }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+it(
+  'decodes a stored proposal selection into a historical rejected note',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'factory-attempt-selection-'));
+    try {
+      initializeState(directory);
+      const store = sqliteAttemptStore(directory);
+      const attempt = {
+        id: randomUUID(),
+        revision: 0,
+        startedAt: 100,
+        deadline: 120100,
+        phase: 'discovery' as const,
+      };
+      await Effect.runPromise(store.create(attempt));
+      const result = {
+        kind: 'preview' as const,
+        rejected: [{ issue: 43, reason: 'Unsettled API' }],
+        input: { issues: [{ number: 42, title: 'Synthetic issue', blockers: [], parents: [] }] },
+      };
+      await Effect.runPromise(
+        store.save({ ...attempt, revision: 1, phase: 'succeeded', finishedAt: 500, result })
+      );
+      const { default: Database } = await import('better-sqlite3');
+      const client = new Database(join(directory, 'factory.sqlite'));
+      try {
+        client.prepare('UPDATE planning_attempts SET result = ? WHERE id = ?').run(
+          JSON.stringify({
+            ...result,
+            selected: [
+              { issue: 42, reason: 'Retired proposal choice', includeCodeFromIssues: [40] },
+            ],
+          }),
+          attempt.id
+        );
+      } finally {
+        client.close();
+      }
+      const retired = await Effect.runPromise(sqliteAttemptStore(directory).get(attempt.id));
+      expect(retired?.result).not.toHaveProperty('selected');
+      expect(retired?.result?.rejected).toEqual([
+        ...result.rejected,
+        {
+          issue: 42,
+          reason:
+            'Historical advisory selection: Retired proposal choice. Included code: 40. No execution authority.',
+        },
+      ]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

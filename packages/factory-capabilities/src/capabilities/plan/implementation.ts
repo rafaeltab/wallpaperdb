@@ -587,7 +587,6 @@ function boundedInput(input: PlanningInput): PlanningInput {
 const joinEvidence =
   /^Verified issue-only join: https:\/\/github\.com\/rafaeltab\/wallpaperdb\/pull\/[1-9]\d* at [a-f0-9]{40}, tree [a-f0-9]{40}, parent [a-f0-9]{40}\. CI passed on this replayed tree\. Original independent review commit [a-f0-9]{40}; prior published head [a-f0-9]{40}\. Automatic replays retain original review; conflict recovery records classification and applicable review separately in durable operation state\.$/;
 
-/** Identifies the requirements of the scoped issues, or of every issue without a scope. */
 export function requirementsIdentity(input: PlanningInput, scope: readonly number[] = []) {
   const numbers = new Set(scope);
   if (!scope.length)

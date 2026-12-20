@@ -170,25 +170,16 @@ const bulkGenerationExecutionLayer = Layer.effect(
     };
   })
 );
-export async function createHttpApp<
-  E,
-  EAuthor = never,
-  ESource = never,
-  EInspection = never,
-  EBulk = never,
->(
-  config: HttpConfig,
-  services: Layer.Layer<Availability | AssetDelivery, E>,
-  options: {
-    readonly logger?: boolean;
-    readonly signal?: AbortSignal;
-    readonly shutdownTimeoutMs?: number;
-    readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
-    readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
-    readonly inspectionServices?: Layer.Layer<Inspection, EInspection>;
-    readonly bulkGenerationServices?: Layer.Layer<BulkGeneration, EBulk>;
-  } = {}
-): Promise<FastifyInstance> {
+interface ExecutionServices<EAuthor, ESource, EInspection, EBulk> {
+  readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
+  readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
+  readonly inspectionServices?: Layer.Layer<Inspection, EInspection>;
+  readonly bulkGenerationServices?: Layer.Layer<BulkGeneration, EBulk>;
+}
+/** Route executions; one whose services are absent refuses every call. */
+function routeExecutions<EAuthor, ESource, EInspection, EBulk>(
+  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk>
+) {
   const authorExecution = options.authorServices
     ? authorExecutionLayer.pipe(Layer.provide(options.authorServices))
     : Layer.succeed(AuthorExecution, {
@@ -209,12 +200,31 @@ export async function createHttpApp<
     : Layer.succeed(BulkGenerationExecution, {
         run: () => Promise.reject(new Error('Bulk generation is not configured')),
       });
-  const graph = Layer.mergeAll(
-    executionLayer.pipe(Layer.provide(services)),
+  return Layer.mergeAll(
     authorExecution,
     sourceExecution,
     inspectionExecution,
     bulkGenerationExecution
+  );
+}
+export async function createHttpApp<
+  E,
+  EAuthor = never,
+  ESource = never,
+  EInspection = never,
+  EBulk = never,
+>(
+  config: HttpConfig,
+  services: Layer.Layer<Availability | AssetDelivery, E>,
+  options: {
+    readonly logger?: boolean;
+    readonly signal?: AbortSignal;
+    readonly shutdownTimeoutMs?: number;
+  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk> = {}
+): Promise<FastifyInstance> {
+  const graph = Layer.mergeAll(
+    executionLayer.pipe(Layer.provide(services)),
+    routeExecutions(options)
   ).pipe(Layer.provide(tracingLayer));
   const runtime = ManagedRuntime.make(graph);
   const app = Fastify({

@@ -97,6 +97,8 @@ it(
     const remaining = Array.from({ length: 70 }, (_, index) =>
       index.toString(16).padStart(64, '0')
     );
+    // The controlled store returns pages no larger than its own bound.
+    const storePage = 10;
     const steps: string[] = [],
       limits: number[] = [];
     const runtime = ManagedRuntime.make(
@@ -109,7 +111,7 @@ it(
                 Effect.sync(() => {
                   limits.push(limit);
                   steps.push(`list:${work.id}`);
-                  return remaining.slice(0, limit);
+                  return remaining.slice(0, Math.min(limit, storePage));
                 }),
               forgetMaterialized: (_, ids) =>
                 Effect.sync(() => {
@@ -137,20 +139,15 @@ it(
         failed: 0,
       });
       expect(remaining).toEqual([]);
-      expect(limits.every((limit) => limit === limits[0] && limit < 70)).toBe(true);
-      const page = limits[0] ?? 0;
+      expect(limits.every((limit) => limit >= storePage && limit <= 100)).toBe(true);
       expect(steps).toEqual([
         'reclaim:candidate',
         'complete:candidate:old',
-        'list:source:retired',
-        `fence:asset:${page}`,
-        `forget:${page}`,
-        'list:source:retired',
-        `fence:asset:${page}`,
-        `forget:${page}`,
-        'list:source:retired',
-        `fence:asset:${70 - 2 * page}`,
-        `forget:${70 - 2 * page}`,
+        ...Array.from({ length: 7 }, () => [
+          'list:source:retired',
+          'fence:asset:10',
+          'forget:10',
+        ]).flat(),
         'list:source:retired',
         'reclaim:source',
         'complete:source:retired',

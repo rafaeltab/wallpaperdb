@@ -199,7 +199,6 @@ export function cleanupPostgresLayer(options: Options) {
         context: row.context ?? undefined,
         leaseId: row.leaseId ?? undefined,
       });
-      const match = claimedBy;
       return {
         materialized: (work, limit) =>
           run('materialized', (db) => listMaterialized(db, work, limit)),
@@ -211,7 +210,7 @@ export function cleanupPostgresLayer(options: Options) {
               work,
               run('forget-materialized', (db) =>
                 forgetMaterialized(db, work, materializedIds, new Date(now + options.leaseMs))
-              ),
+              ).pipe(Effect.as('forgotten')),
               { 'cleanup.materialized_count': materializedIds.length }
             );
           }),
@@ -362,7 +361,7 @@ export function cleanupPostgresLayer(options: Options) {
                 const rows = await tx
                   .update(sourceCleanup)
                   .set({ status: 'completed', leaseId: null })
-                  .where(match(work))
+                  .where(claimedBy(work))
                   .returning({ assetId: sourceCleanup.assetId });
                 if (!rows[0]) return 'stale-claim';
                 if (work.target.kind === 'source')
@@ -393,7 +392,7 @@ export function cleanupPostgresLayer(options: Options) {
                     Date.now() + Math.min(30000, options.retryDelayMs * 2 ** (work.attempts - 1))
                   ),
                 })
-                .where(match(work))
+                .where(claimedBy(work))
                 .returning({ id: sourceCleanup.id });
               return rows.length
                 ? work.attempts >= options.maxAttempts

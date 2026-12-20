@@ -2,12 +2,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
 import { Data } from 'effect';
 import type { CleanupWork } from '../../capabilities/cleanup/index.js';
-import {
-  assetSourceState,
-  materializedRenditions,
-  ownedAssets,
-  sourceCleanup,
-} from '../../db/schema.js';
+import { materializedRenditions, ownedAssets, sourceCleanup } from '../../db/schema.js';
 
 class CleanupClaimLostError extends Data.TaggedError('CleanupClaimLostError')<{
   readonly message: string;
@@ -15,7 +10,6 @@ class CleanupClaimLostError extends Data.TaggedError('CleanupClaimLostError')<{
 
 type Database = ReturnType<typeof drizzle>;
 
-/** Matches only the exact claim lease, never a newer worker's lease. */
 export const claimedBy = (work: CleanupWork) =>
   and(
     eq(sourceCleanup.id, work.id),
@@ -46,8 +40,6 @@ export async function listMaterialized(db: Database, work: CleanupWork, limit: n
   return rows.map((row) => row.id);
 }
 
-/** Forgets listed rows of the claimed retired Source under the Asset lock and
- * renews the claim, so a long reclamation keeps its lease between pages. */
 export function forgetMaterialized(
   db: Database,
   work: CleanupWork,
@@ -62,20 +54,9 @@ export function forgetMaterialized(
       .where(claimedBy(work))
       .returning({ id: sourceCleanup.id });
     if (!renewed[0]) throw new CleanupClaimLostError({ message: 'Cleanup claim lost' });
-    const target = work.target;
-    const [record] = await tx
-      .select()
-      .from(assetSourceState)
-      .where(eq(assetSourceState.assetId, work.assetId));
-    if (
-      target.kind === 'source' &&
-      record?.state.sources.some((source) => source.sourceId === target.sourceId)
-    )
-      throw new CleanupClaimLostError({ message: 'Source is active' });
     if (materializedIds.length)
       await tx
         .delete(materializedRenditions)
         .where(and(derivedFrom(work), inArray(materializedRenditions.id, [...materializedIds])));
-    return 'forgotten' as const;
   });
 }

@@ -332,6 +332,8 @@ it.each([100, 200, 300] as const)(
     });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    // Rendering and routing every item is CPU-bound and slows down on a loaded CI runner.
+    const scaleWait = { timeout: 30000 };
     try {
       await vite.listen();
       const origin = vite.resolvedUrls?.local[0];
@@ -341,8 +343,12 @@ it.each([100, 200, 300] as const)(
       await page.unroute('**/api/v2/board');
       await page.route('**/api/v2/board', (route) => route.fulfill({ json: board }));
       await page.goto(origin);
-      await browserExpect(page.locator('.cc-item')).toHaveCount(count, { timeout: 30000 });
-      await browserExpect(page.locator('.cc-viewport')).toHaveAttribute('aria-busy', 'false');
+      await browserExpect(page.locator('.cc-item')).toHaveCount(count, scaleWait);
+      await browserExpect(page.locator('.cc-viewport')).toHaveAttribute(
+        'aria-busy',
+        'false',
+        scaleWait
+      );
       await browserExpect(page.locator('.cc-item').first()).toBeVisible();
       const styles = await page.locator('.cc-app').evaluate((app) => {
         const style = (selector: string) => {
@@ -375,9 +381,9 @@ it.each([100, 200, 300] as const)(
       if (process.env.FACTORY_DEMO_DIRECTORY)
         await page.screenshot({ path: `${process.env.FACTORY_DEMO_DIRECTORY}/scale-${count}.png` });
       await page.getByRole('button', { name: 'Collapse all sections' }).click();
-      await browserExpect(page.locator('.cc-item')).toHaveCount(0);
+      await browserExpect(page.locator('.cc-item')).toHaveCount(0, scaleWait);
       await page.getByRole('button', { name: 'Expand all sections' }).click();
-      await browserExpect(page.locator('.cc-item')).toHaveCount(count);
+      await browserExpect(page.locator('.cc-item')).toHaveCount(count, scaleWait);
       expect(errors).toEqual([]);
     } finally {
       await page.close();

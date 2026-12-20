@@ -1,6 +1,12 @@
-# Git runs hooks outside the mise shell, so use the pinned toolchain when mise is installed.
+# Git runs hooks outside the mise shell, so use the pinned toolchain when mise is installed,
+# even if it is only at its default location and not on PATH.
 if command -v mise >/dev/null 2>&1; then
-	mise exec -- pnpm --workspace-root run lint:file-size --staged --write
+	mise=mise
+elif [ -x "$HOME/.local/bin/mise" ]; then
+	mise="$HOME/.local/bin/mise"
+fi
+if [ -n "${mise:-}" ]; then
+	"$mise" exec -- pnpm --workspace-root run lint:file-size --staged --write
 else
 	pnpm --workspace-root run lint:file-size --staged --write
 fi

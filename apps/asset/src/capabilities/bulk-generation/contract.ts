@@ -1,6 +1,8 @@
 import { Context, Data, type Effect } from 'effect';
 import type { MaterializationFailureReason, TargetOutcome } from '../materialization/index.js';
-import type { RunState } from './run-states.js';
+import type { RunState } from './contract/run-states.js';
+
+export * from './contract/run-states.js';
 
 export class BulkGenerationFailure extends Data.TaggedError('BulkGenerationFailure')<{
   readonly operation: string;

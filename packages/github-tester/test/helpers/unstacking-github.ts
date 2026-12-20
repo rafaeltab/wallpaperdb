@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { receiveRequest } from '../../src/http-request.js';
+import { receiveRequest } from '../../src/http-driver/http-request.js';
 import type { GitHubTester, RecordedHttpRequest } from '../../src/index.js';
 
 const unstackPath = /^\/repos\/[^/]+\/[^/]+\/stacks\/(\d+)\/unstack$/;

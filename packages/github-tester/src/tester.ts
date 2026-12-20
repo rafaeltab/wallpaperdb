@@ -1,5 +1,5 @@
 import type { GitHubTester, GitHubTesterOptions } from './contract.js';
-import { createSimulation } from './simulation.js';
+import { createSimulation } from './model/simulation.js';
 
 export async function startGitHubTester(options: GitHubTesterOptions): Promise<GitHubTester> {
   const owner = options.owner ?? 'octocat';

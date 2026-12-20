@@ -28,7 +28,7 @@ Supervised permission levels, such as approval-required, can leave unattended wo
 
 ### Startup permissions
 
-Settings shows whether Factory's GitHub, Git and T3 credentials have the access it needs. Factory reads the [token of the `gh` login](src/composition/github-login.ts) once at startup. A confirmed denial blocks automatic work. **Could not verify** means the provider gave no evidence.
+Settings shows whether Factory's GitHub, Git and T3 credentials have the access it needs. A confirmed denial blocks automatic work. **Could not verify** means the provider gave no evidence.
 
 To fix a denial:
 

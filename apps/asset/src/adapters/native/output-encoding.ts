@@ -1,19 +1,14 @@
 import type { Sharp } from 'sharp';
-import {
-  encodeStored,
-  type StoredEncodingProfile,
-  storedProfileFormats,
-} from './materialization-profile.js';
+import { encodeStored, type StoredEncodingProfile } from './materialization-profile.js';
 
-/** Encodes rendition output: with its stored profile when it will be stored, otherwise with the
- * on-request delivery settings. */
+/** Encodes rendition output: with its stored profile when it will be stored, which refuses a
+ * format outside that profile, otherwise with the on-request delivery settings. */
 export function encodeRendition(
   image: Sharp,
   format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif',
   storedProfile?: StoredEncodingProfile
 ): Sharp {
-  if (storedProfile && storedProfileFormats[storedProfile].has(format))
-    return encodeStored(image, format, storedProfile);
+  if (storedProfile) return encodeStored(image, format, storedProfile);
   switch (format) {
     case 'jpg':
       return image.jpeg({ quality: 90, progressive: true });

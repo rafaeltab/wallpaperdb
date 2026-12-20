@@ -52,6 +52,7 @@ export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
 export { canonicalJson, resolveMaterialization } from './materialization.js';
 export { decideMaterialization } from './materialization-planning.js';
+export { storedProfileFor } from './rendition-reuse.js';
 export { processingFactsMatch } from './processing-facts.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {

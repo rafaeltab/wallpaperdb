@@ -27,12 +27,10 @@ import {
   SourceBytes,
   type SourceFacts,
   type StoredProfile,
+  storedProfileFor,
 } from '../src/capabilities/sources/index.js';
 
 type SourceFormat = 'jpg' | 'png' | 'webp';
-/** The profile each stored format is materialized with. */
-const profileOf = (format: RenditionFormat): StoredProfile =>
-  format === 'avif' || format === 'gif' ? 'sdr-hq-2' : 'sdr-hq-1';
 const objects = new Map<string, Buffer>();
 const body = (key: string) =>
   Effect.sync(() => {
@@ -198,7 +196,7 @@ function storedRecord(
     materializedId,
     sourceId: name,
     sourceDigest: sourceFacts.digest,
-    profileRevision: profileOf(format),
+    profileRevision: storedProfileFor(format),
     provenance: {
       path: 'sdr-resize',
       sdrPrecedence: 'authored-sdr',
@@ -271,7 +269,7 @@ async function measureSource(contentName: string, master: Buffer, format: Source
         storedWidth,
         storedHeight,
         undefined,
-        profileOf(storedFormat)
+        storedProfileFor(storedFormat)
       );
       const stored = storedRecord(
         name,

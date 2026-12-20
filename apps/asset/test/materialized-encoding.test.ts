@@ -171,6 +171,21 @@ describe('Materialized encoding profiles', drivenAdapterIntegrationTests, () => 
     expect(psnrDb(stored.raw, raw)).toBe(Infinity);
   });
 
+  it('runs on the native build the stored profiles and their reuse evidence were measured on', () => {
+    // A different build changes stored bytes: measure again and add a profile revision.
+    expect(sharp.versions).toMatchObject({
+      sharp: '0.33.5',
+      vips: '8.15.3',
+      mozjpeg: '4.1.5',
+      spng: '0.7.4',
+      webp: '1.4.0',
+      aom: '3.9.1',
+      heif: '1.18.2',
+      cgif: '0.4.1',
+      imagequant: '2.4.1',
+    });
+  });
+
   it('refuses to encode a format outside the profile', () => {
     expect(() => encodeStored(sharp(columns()), 'avif', 'sdr-hq-1')).toThrow(
       'The sdr-hq-1 profile does not encode avif'

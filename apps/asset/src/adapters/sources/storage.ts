@@ -272,19 +272,28 @@ export function sourceStorageLayer(options: Options) {
         discard: (assetId, materializedId) =>
           run('discard-materialized', async (signal) => {
             const key = materializedKey(assetId, materializedId);
+            const bounded = AbortSignal.any([
+              signal,
+              AbortSignal.timeout(operations.reclamationTimeoutMs),
+            ]);
             const head = await client
               .send(new HeadObjectCommand({ Bucket: options.bucket, Key: key }), {
-                abortSignal: signal,
+                abortSignal: bounded,
               })
               .catch((cause: { name?: string }) => {
                 if (cause?.name === 'NotFound') return null;
                 throw cause;
               });
-            // A reclaimed fence outlives every retirement of its identity.
-            if (!head || head.Metadata?.reclaimed === 'true') return;
-            await client.send(new DeleteObjectCommand({ Bucket: options.bucket, Key: key }), {
-              abortSignal: signal,
-            });
+            if (!head?.ETag || head.Metadata?.reclaimed === 'true') return;
+            // Only the inspected output goes: a fence written since then stays.
+            await client
+              .send(
+                new DeleteObjectCommand({ Bucket: options.bucket, Key: key, IfMatch: head.ETag }),
+                { abortSignal: bounded }
+              )
+              .catch((cause: { name?: string; $metadata?: { httpStatusCode?: number } }) => {
+                if (cause?.$metadata?.httpStatusCode !== 412) throw cause;
+              });
           }),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
           run('read-materialized', async (signal) => {

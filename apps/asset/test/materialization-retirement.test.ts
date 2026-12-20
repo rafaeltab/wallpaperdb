@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import type { SourceState } from '../src/capabilities/sources/index.js';
+import { SourceFailure, type SourceState } from '../src/capabilities/sources/index.js';
 import {
   customTargets,
   harness,
@@ -10,7 +10,7 @@ import {
   summary,
   wallpaper,
 } from './fixtures/materialization-harness.js';
-import { storedOutput } from './fixtures/materialized.js';
+import { processed, storedOutput } from './fixtures/materialized.js';
 import { capabilityTests } from './helpers/tags.js';
 
 /** The full-resolution SDR target: the Default Source's own size, converted to sRGB. */
@@ -143,6 +143,38 @@ describe('retirement of obsolete targets', capabilityTests, () => {
         materializedIds(await asset.report()).map((id) => `asset_1/${id}`)
       );
       expect(await asset.run()).toEqual({ completed: 0, failed: 0 });
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('keeps the earlier output while its replacement fails', async () => {
+    let failing = false;
+    const wide = wideGamutDefault();
+    const asset = harness(
+      {
+        ...wide,
+        inspections: { ...wide.inspections, source_srgb: wide.inspections?.source_p3 ?? inspected },
+      },
+      {
+        configuration: fullResolution,
+        onProcess: (job) =>
+          failing
+            ? Effect.fail(
+                new SourceFailure({ operation: 'process', cause: 'corrupt', persistent: true })
+              )
+            : processed(job),
+      }
+    );
+    try {
+      await asset.run();
+      const earlier = materializedIds(await asset.report());
+      await selectDefault(asset, 'source_srgb');
+      asset.store.schedule('asset_1');
+      failing = true;
+      expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
+      expect(summary(await asset.report())).toEqual(['inheritxinherit sdr: failed (processing)']);
+      expect([...asset.bytes.objects.keys()]).toEqual(earlier.map((id) => `asset_1/${id}`));
     } finally {
       await asset.dispose();
     }

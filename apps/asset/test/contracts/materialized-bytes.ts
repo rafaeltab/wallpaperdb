@@ -115,4 +115,24 @@ export function materializedBytesContract(
       await readFailure(port, { ...value, facts: { ...value.facts, digest: sha256(changed) } })
     ).toMatchObject(sourceFailure);
   });
+
+  scenario('discards a retired output so the same identity can be put again', async (port) => {
+    const value = rendition('a'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    await Effect.runPromise(port.discard('asset', value.materializedId));
+    await Effect.runPromise(port.discard('asset', value.materializedId));
+    expect(await readFailure(port, value)).toMatchObject(sourceFailure);
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    expect(await read(port, value)).toEqual([5, 6, 7, 8, 9]);
+  });
+
+  scenario('keeps a reclaimed fence when an output is discarded', async (port) => {
+    const value = rendition('b'.repeat(64));
+    await Effect.runPromise(port.put('asset', value.materializedId, bytes, sha256(bytes)));
+    await Effect.runPromise(port.reclaim('asset', value.materializedId));
+    await Effect.runPromise(port.discard('asset', value.materializedId));
+    expect(
+      await failure(port.put('asset', value.materializedId, bytes, sha256(bytes)))
+    ).toMatchObject(sourceFailure);
+  });
 }

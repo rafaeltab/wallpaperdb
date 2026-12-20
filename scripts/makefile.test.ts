@@ -1190,7 +1190,7 @@ test(
 		const turboRuns = ci
 			.split("\n")
 			.filter((line) => line.includes("/.bin/turbo"));
-		expect(turboRuns).toHaveLength(2);
+		expect(turboRuns).toHaveLength(4);
 		expect(turboRuns[0]).toMatch(/run build lint check-types format:check /);
 		expect(turboRuns[1]).toMatch(/run coverage --filter=\/\//);
 		expect(ci).toMatch(/run coverage --filter=\/\/ --force/);
@@ -1274,13 +1274,13 @@ test(
 			[...output("ci", ...args).matchAll(/--output-logs="([^"]*)"/g)].map(
 				([, mode]) => mode,
 			);
-		expect(ciLogs()).toEqual(["errors-only", "errors-only"]);
-		expect(ciLogs("COMPACT_OUTPUT=0")).toEqual(["full", "full"]);
-		expect(ciLogs("CI_OUTPUT_LOGS=new-only")).toEqual(["new-only", "new-only"]);
-		expect(ciLogs("COMPACT_OUTPUT=0", "CI_OUTPUT_LOGS=errors-only")).toEqual([
-			"errors-only",
-			"errors-only",
-		]);
+		const all = (m: string) => [m, m, m];
+		expect(ciLogs()).toEqual(all("errors-only"));
+		expect(ciLogs("COMPACT_OUTPUT=0")).toEqual(all("full"));
+		expect(ciLogs("CI_OUTPUT_LOGS=new-only")).toEqual(all("new-only"));
+		expect(ciLogs("COMPACT_OUTPUT=0", "CI_OUTPUT_LOGS=errors-only")).toEqual(
+			all("errors-only"),
+		);
 	},
 );
 

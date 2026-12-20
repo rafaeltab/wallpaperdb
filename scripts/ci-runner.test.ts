@@ -34,7 +34,12 @@ function runCi(
 			join(directory, "turbo"),
 			`#!/bin/sh
 stage=workspace
-case "$*" in *test:e2e*) stage=e2e ;; *"run coverage"*) stage=coverage ;; esac
+case "$*" in
+	*test:e2e*) stage=e2e ;;
+	*"run coverage"*) stage=coverage ;;
+	*"run crap:validate"*) stage=crap-threshold ;;
+	*"run check-crap"*) stage=crap ;;
+esac
 printf '%s\\t%s\\t%s\\t%s\\n' "$stage" "$*" "\${WALLPAPERDB_SUITE_SLOTS:-}" "\${WALLPAPERDB_DOCKER_SLOTS:-}" >> "$CI_TEST_LOG"
 test "$stage" != "$CI_TEST_FAILURE"
 `,
@@ -99,6 +104,23 @@ test "$stage" != "$CI_TEST_FAILURE"
 	}
 }
 
+function crapCalls(mode = "errors-only") {
+	return [
+		{
+			stage: "crap-threshold",
+			args: "run crap:validate --filter=// --output-logs=errors-only",
+			suiteSlots: "",
+			dockerSlots: "",
+		},
+		{
+			stage: "crap",
+			args: `run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=${mode}`,
+			suiteSlots: "",
+			dockerSlots: "",
+		},
+	];
+}
+
 describe.each(["", "1"])(
 	"ci FORCE=%s failure propagation",
 	serviceCompositionTests,
@@ -106,6 +128,14 @@ describe.each(["", "1"])(
 		it.each([
 			{ stage: "workspace", calls: ["workspace"] },
 			{ stage: "coverage", calls: ["workspace", "coverage"] },
+			{
+				stage: "crap-threshold",
+				calls: ["workspace", "coverage", "crap-threshold"],
+			},
+			{
+				stage: "crap",
+				calls: ["workspace", "coverage", "crap-threshold", "crap"],
+			},
 		])(
 			"stops after $stage fails and does not report success",
 			({ stage, calls }) => {
@@ -123,6 +153,8 @@ describe.each(["", "1"])(
 			expect(result.calls.map(({ stage }) => stage)).toEqual([
 				"workspace",
 				"coverage",
+				"crap-threshold",
+				"crap",
 			]);
 			expect(result.output).toMatch(/All local CI checks passed in \d+s/);
 			expect(result.output).toContain("Coverage report: coverage/lcov.info");
@@ -136,7 +168,7 @@ it.each([
 	{ overrides: [], mode: "errors-only" },
 	{ overrides: ["CI_OUTPUT_LOGS=full"], mode: "full" },
 ])(
-	"sets $mode output for both CI stages",
+	"sets $mode output for every CI stage",
 	serviceCompositionTests,
 	({ overrides, mode }) => {
 		const result = runCi("", "none", ...overrides);
@@ -154,12 +186,13 @@ it.each([
 				suiteSlots: "2",
 				dockerSlots: "1",
 			},
+			...crapCalls(mode),
 		]);
 	},
 );
 
 it(
-	"serializes both CI stages when CI_CONCURRENCY=1",
+	"serializes every CI stage when CI_CONCURRENCY=1",
 	serviceCompositionTests,
 	() => {
 		const result = runCi("", "none", "CI_CONCURRENCY=1");
@@ -177,6 +210,7 @@ it(
 				suiteSlots: "1",
 				dockerSlots: "1",
 			},
+			...crapCalls(),
 		]);
 	},
 );
@@ -200,6 +234,7 @@ it(
 				suiteSlots: "1",
 				dockerSlots: "1",
 			},
+			...crapCalls(),
 		]);
 	},
 );

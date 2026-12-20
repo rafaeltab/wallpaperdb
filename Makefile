@@ -274,7 +274,8 @@ COVERAGE_DOCKER ?= $(if $(and $(COVERAGE_MANIFEST),$(filter-out url-ipv4-resolve
 COVERAGE_CONCURRENCY ?= $(if $(filter 1,$(CI_CONCURRENCY)),1,2)
 COVERAGE_DOCKER_CONCURRENCY ?= 1
 COVERAGE_TURBO_CONCURRENCY ?= $(if $(filter 1,$(COVERAGE_CONCURRENCY)),1,12)
-CRAP_FILTERS = $(if $(PACKAGE),,--filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e') $(TURBO_FLAGS)
+CRAP_EXCLUDED = --filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e'
+CRAP_FILTERS = $(if $(PACKAGE),,$(CRAP_EXCLUDED)) $(TURBO_FLAGS)
 run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(or $(4),$(1)) --)) $(TURBO) run $(1) $(2) --concurrency=$(or $(3),1)
 
 coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
@@ -296,13 +297,15 @@ check-crap: ## Check CRAP scores against CRAP_THRESHOLD (default 12; optional PA
 worktree-remove: ## Tear down this worktree and release its slot
 	@node scripts/teardown-worktree.ts
 
-ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packages)
+ci: ## Run local checks and the CRAP limit, excluding E2E (FORCE=1 bypasses cache; always all packages)
 	@echo "Running local build, lint, type, formatting, unit, and integration checks..."
 	@echo "E2E excluded (browser and container). GitHub Actions enforces E2E; opt in locally with make test-e2e."
 	@set -e; \
 	start_time=$$(date +%s); \
 	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check $(REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
 	WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY) node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=$(COVERAGE_TURBO_CONCURRENCY) --output-logs="$(CI_OUTPUT_LOGS)"; \
+	$(TURBO) run crap:validate --filter=// --output-logs=errors-only >&2; \
+	node scripts/docker-validation.ts --label check-crap -- $(TURBO) run check-crap $(CRAP_EXCLUDED) --concurrency=1 --output-logs="$(CI_OUTPUT_LOGS)"; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \
 	echo ""; \

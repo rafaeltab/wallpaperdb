@@ -124,9 +124,9 @@
     "packages/factory-http-contract/test/v2-http.test.ts": [23325],
     "packages/factory-test-fixtures/src/protocol.ts": [86003],
     "packages/vitest-config/test/coverage-slots.test.ts": [33894],
-    "scripts/ci-performance.test.ts": [36607],
-    "scripts/docker-validation.test.ts": [23120],
-    "scripts/local-e2e.test.ts": [64198],
+    "scripts/ci-performance.test.ts": [36606],
+    "scripts/docker-validation.test.ts": [22999],
+    "scripts/local-e2e.test.ts": [63909],
     "scripts/local-e2e.ts": [26572],
     "scripts/makefile.test.ts": [49866],
     "scripts/setup-worktree.ts": [22895]

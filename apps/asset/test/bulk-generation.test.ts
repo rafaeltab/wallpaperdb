@@ -13,6 +13,7 @@ import {
   initialReuseQualityGate,
   resolveMaterialization,
 } from '../src/capabilities/sources/index.js';
+import { bulkGenerationControlContract } from './contracts/bulk-generation-controls.js';
 import { bulkGenerationRunContract } from './contracts/bulk-generation-runs.js';
 import {
   type BulkGenerationStoreHarness,
@@ -127,6 +128,7 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
 };
 bulkGenerationStoreContract(capabilityTests, storeHarness);
 bulkGenerationRunContract(capabilityTests, storeHarness);
+bulkGenerationControlContract(capabilityTests, storeHarness);
 
 describe('bulk generation planning', capabilityTests, () => {
   it('shows the active revision and how many targets each Asset type configures', async () => {

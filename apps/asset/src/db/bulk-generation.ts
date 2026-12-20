@@ -108,7 +108,7 @@ export const bulkGenerationRuns = pgTable(
     index('bulk_generation_runs_ready').on(table.state, table.availableAt),
     check(
       'bulk_generation_runs_state',
-      sql`${table.state} IN ('planned', 'running', 'completed', 'completed-with-failures')`
+      sql`${table.state} IN ('planned', 'running', 'pausing', 'paused', 'needs-replan', 'completed', 'completed-with-failures')`
     ),
     check('bulk_generation_runs_cursor', sql`${table.cursor} <= ${table.highWaterMark}`),
     check(

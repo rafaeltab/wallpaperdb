@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { Layer, ManagedRuntime } from 'effect';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { bulkGenerationPostgresLayer } from '../src/adapters/bulk-generation/index.js';
+import { activateLifecycle } from '../src/adapters/lifecycle/index.js';
 import { parseAuthority } from '../src/authority.js';
 import {
   BulkGeneration,
@@ -14,6 +15,7 @@ import {
   makeBulkGenerationLayer,
   type PopulationAsset,
 } from '../src/capabilities/bulk-generation/index.js';
+import { bulkGenerationControlContract } from './contracts/bulk-generation-controls.js';
 import { bulkGenerationRunContract } from './contracts/bulk-generation-runs.js';
 import {
   type BulkGenerationStoreHarness,
@@ -84,12 +86,22 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
   return {
     port: await runtime.runPromise(BulkGenerationStore),
     revision,
-    activate: async (next, targets = {}) => {
-      await pool.query(
-        'UPDATE asset_configuration SET materialization_revision = $1, materialization_targets = $2',
-        [next, JSON.stringify(targets)]
-      );
-    },
+    activate: (next, targets = {}) =>
+      Effect.runPromise(
+        activateLifecycle(container.getConnectionUri(), {
+          identity: `configuration-${next}`,
+          materialization: {
+            revision: next,
+            supportRevision: 'support',
+            targets: Object.fromEntries(
+              Object.entries(targets).map(([type, identities]) => [
+                type,
+                identities.map((identity) => ({ identity })),
+              ])
+            ),
+          },
+        })
+      ),
     addAsset,
     deleteAsset: async (assetId) => {
       await pool.query('UPDATE owned_assets SET deleted_at = now() WHERE id = $1', [assetId]);
@@ -119,6 +131,7 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
 };
 bulkGenerationStoreContract(drivenAdapterIntegrationTests, storeHarness);
 bulkGenerationRunContract(drivenAdapterIntegrationTests, storeHarness);
+bulkGenerationControlContract(drivenAdapterIntegrationTests, storeHarness);
 
 it(
   'plans a population over several database pages and shows its summaries',

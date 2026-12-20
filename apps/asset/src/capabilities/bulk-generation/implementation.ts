@@ -173,6 +173,27 @@ export function makeBulkGenerationLayer(
         return { work, dispatched, finished: false };
       });
 
+      const control = Effect.fnUntraced(function* (
+        operation: 'pause' | 'resume',
+        request: { readonly idempotencyKey: string; readonly runId: string }
+      ) {
+        if (!idempotencyKey.test(request.idempotencyKey) || !identifier.test(request.runId))
+          return { kind: 'rejected', reason: 'invalid-request' } as const;
+        const outcome = yield* store[operation]({
+          runId: request.runId,
+          idempotencyKey: request.idempotencyKey,
+          request: JSON.stringify({ operation, runId: request.runId }),
+        });
+        switch (outcome.kind) {
+          case 'changed':
+          case 'unchanged':
+          case 'replayed':
+            return outcome;
+          default:
+            return { kind: 'rejected', reason: outcome.kind } as const;
+        }
+      });
+
       return BulkGeneration.of({
         configuration: Effect.fn('asset.bulk-generation.configuration')(function* () {
           const activated = yield* store.active();
@@ -276,6 +297,12 @@ export function makeBulkGenerationLayer(
               return { kind: 'rejected', reason: outcome.kind } as const;
           }
         }),
+        pause: Effect.fn('asset.bulk-generation.pause')(function* (request) {
+          return yield* control('pause', request);
+        }),
+        resume: Effect.fn('asset.bulk-generation.resume')(function* (request) {
+          return yield* control('resume', request);
+        }),
         run: Effect.fn('asset.bulk-generation.read-run')(function* (runId) {
           const found = yield* store.readRun(runId, bulkGenerationLimits.maxRunFiles);
           return found ? ({ kind: 'run', ...found } as const) : ({ kind: 'unavailable' } as const);
@@ -285,6 +312,11 @@ export function makeBulkGenerationLayer(
           if (!claimed) return { progressed: false };
           const settled = yield* store.settle(claimed);
           if (settled.finished) return { progressed: true };
+          if (settled.work.state !== 'planned' && settled.work.state !== 'running') {
+            // A pausing run, or one needing a replan, only waits for its running files.
+            yield* store.releaseRun(settled.work);
+            return { progressed: settled.settled > 0 };
+          }
           const { work, dispatched, finished } = yield* dispatchPages(settled.work);
           if (!finished) yield* store.releaseRun(work);
           return { progressed: settled.settled > 0 || dispatched };

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import type { BulkGenerationStorePort, RunWork } from '../../capabilities/bulk-generation/index.js';
 import {
   bulkGenerationPlans,
@@ -17,7 +17,9 @@ import {
   type Transaction,
 } from './persistence.js';
 import {
+  blockingRun,
   dispatchFiles,
+  dispatchingStates,
   failureReason,
   failureSchema,
   finishOrRenew,
@@ -25,8 +27,7 @@ import {
   overlapping,
   runOfRow,
   runWorkOf,
-  startLock,
-  unfinishedRun,
+  controlLock,
 } from './run-rows.js';
 
 type RunOperations = Pick<
@@ -56,7 +57,7 @@ export function runOperations(run: Persist, leaseMs: number): RunOperations {
     start: (draft) =>
       run('start', (db) =>
         db.transaction(async (tx) => {
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(${startLock})`);
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(${controlLock})`);
           const [recorded] = await tx
             .select()
             .from(bulkGenerationRequests)
@@ -99,7 +100,7 @@ export function runOperations(run: Persist, leaseMs: number): RunOperations {
           const [overlap] = await tx
             .select({ id: bulkGenerationRuns.id })
             .from(bulkGenerationRuns)
-            .where(and(unfinishedRun, overlapping(scope)))
+            .where(and(blockingRun, overlapping(scope)))
             .orderBy(asc(bulkGenerationRuns.createdAt), asc(bulkGenerationRuns.id))
             .limit(1);
           if (overlap) return { kind: 'overlapping-run', runId: overlap.id } as const;
@@ -178,9 +179,18 @@ export function runOperations(run: Persist, leaseMs: number): RunOperations {
             .from(bulkGenerationRuns)
             .where(
               and(
-                unfinishedRun,
-                eq(bulkGenerationRuns.revision, revision),
-                lte(bulkGenerationRuns.availableAt, now)
+                lte(bulkGenerationRuns.availableAt, now),
+                or(
+                  and(
+                    inArray(bulkGenerationRuns.state, ['planned', 'running', 'pausing']),
+                    eq(bulkGenerationRuns.revision, revision)
+                  ),
+                  // Files dispatched before a replan still settle, under any revision.
+                  and(
+                    eq(bulkGenerationRuns.state, 'needs-replan'),
+                    sql`EXISTS (SELECT 1 FROM ${bulkGenerationRunFiles} WHERE ${bulkGenerationRunFiles.runId} = ${bulkGenerationRuns.id} AND ${bulkGenerationRunFiles.status} = 'running')`
+                  )
+                )
               )
             )
             .orderBy(asc(bulkGenerationRuns.availableAt), asc(bulkGenerationRuns.id))
@@ -296,6 +306,16 @@ export function runOperations(run: Persist, leaseMs: number): RunOperations {
       run('dispatch', (db) =>
         db.transaction(async (tx) => {
           const row = await lockRun(tx, work);
+          if (!dispatchingStates.includes(row.state)) {
+            // Paused or replaced since the claim: the run's next pass only settles.
+            const [released] = await tx
+              .update(bulkGenerationRuns)
+              .set({ leaseId: null, availableAt: new Date() })
+              .where(leasedRun(work))
+              .returning();
+            if (!released) throw runClaimLost();
+            return { work: await runWorkOf(tx, released, work.leaseId), finished: true };
+          }
           // A replayed or concurrent dispatch from a stale cursor never runs twice.
           if (row.cursor !== work.cursor || row.exhausted) throw runClaimLost();
           const dispatched = await dispatchFiles(tx, work.runId, page.assetIds);

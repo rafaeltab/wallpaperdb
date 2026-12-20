@@ -30,6 +30,7 @@ import {
   scopeSchema,
   type Transaction,
 } from './persistence.js';
+import { controlOperations } from './controls.js';
 import { runOperations } from './runs.js';
 
 interface Options {
@@ -346,6 +347,7 @@ export function bulkGenerationPostgresLayer(options: Options) {
               .where(leased(work));
           }),
         ...runOperations(run, options.leaseMs),
+        ...controlOperations(run),
       };
       return BulkGenerationStore.of(store);
     })

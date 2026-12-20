@@ -13,7 +13,7 @@ import { resolveReuseQualityGate } from './policy.js';
 import type { ProcessingPlan } from './processing-plan.js';
 import { resolveMaterializationGeometry } from './proportional-geometry.js';
 import { decideRendition } from './rendition-planning.js';
-import { sdrHq2Profile } from './rendition-reuse.js';
+import { storedProfileFor } from './rendition-reuse.js';
 import { sdrPrecedenceOf } from './sdr-precedence.js';
 
 /** How one configured request resolves for an Asset's current Sources. */
@@ -133,11 +133,12 @@ function generation(
     { range: inspected.range, depth: inspected.depth },
     plan.path
   );
+  const profile = storedProfileFor(plan.format);
   return {
     kind: 'generate',
-    resolvedPlan: canonicalJson(resolvedPlan(plan, inspected, sdrHq2Profile)),
+    resolvedPlan: canonicalJson(resolvedPlan(plan, inspected, profile)),
     plan,
-    profile: sdrHq2Profile,
+    profile,
     provenance: { path: plan.path, sdrPrecedence, privacy: generatedOutputPrivacy },
   };
 }
@@ -162,17 +163,6 @@ function covered(state: SourceState, request: RenditionRequest) {
   );
 }
 
-/** A GIF that keeps Source alpha has no path from fractional alpha; say so for the Default. */
-function unservedReason(request: RenditionRequest, state: SourceState) {
-  const inspected = state.defaultSourceId
-    ? state.inspections?.[state.defaultSourceId]?.facts
-    : undefined;
-  return (
-    (request.format === 'gif' ? gifIneligibility(inspected, true) : undefined) ??
-    'no-qualified-path'
-  );
-}
-
 /** Selects the supplying Source with delivery's own rules, from the Sources alone, and admits
  * only full-frame matching-aspect static 8-bit SDR output, and GIF only where it keeps the
  * Source's alpha and precision. HDR requests are not qualified for storage yet, and nothing is
@@ -188,23 +178,40 @@ export function decideMaterialization(
   const retryAt = pendingInspection(state, now);
   if (retryAt !== undefined) return { kind: 'pending', retryAt };
   if (!covered(state, request)) return { kind: 'inapplicable', reason: 'no-full-frame-source' };
-  const decision = decideRendition(
-    { ...state, materialized: [] },
-    request,
-    undefined,
-    limits,
-    now,
-    qualification,
-    { gate: resolveReuseQualityGate(), excluded: new Set() }
-  );
-  return fromRendition(decision, request, state, now);
+  const decide = (candidate: RenditionRequest) =>
+    decideRendition(
+      { ...state, materialized: [] },
+      candidate,
+      undefined,
+      limits,
+      now,
+      qualification,
+      { gate: resolveReuseQualityGate(), excluded: new Set() }
+    );
+  return fromRendition(decide(request), request, state, now, decide);
+}
+
+/** A GIF that keeps Source alpha has no path when the selected Source has fractional alpha;
+ * coercing its alpha would select that Source and threshold it, which names the reason. */
+function unservedReason(
+  request: RenditionRequest,
+  state: SourceState,
+  decide: (candidate: RenditionRequest) => ReturnType<typeof decideRendition>
+) {
+  if (request.format !== 'gif' || request.transparency === 'coerce') return 'no-qualified-path';
+  const coerced = decide({ ...request, transparency: 'coerce' });
+  if (coerced.kind !== 'process' || coerced.plan.alphaOperation.kind !== 'threshold')
+    return 'no-qualified-path';
+  const inspected = state.inspections?.[coerced.plan.sourceId]?.facts;
+  return gifIneligibility(inspected, true) ?? 'no-qualified-path';
 }
 
 function fromRendition(
   decision: ReturnType<typeof decideRendition>,
   request: RenditionRequest,
   state: SourceState,
-  now: number
+  now: number,
+  decide: (candidate: RenditionRequest) => ReturnType<typeof decideRendition>
 ): MaterializationDecision {
   switch (decision.kind) {
     case 'exact':
@@ -218,6 +225,6 @@ function fromRendition(
     case 'inspection-failed':
       return { kind: 'inapplicable', reason: decision.kind };
     default:
-      return { kind: 'inapplicable', reason: unservedReason(request, state) };
+      return { kind: 'inapplicable', reason: unservedReason(request, state, decide) };
   }
 }

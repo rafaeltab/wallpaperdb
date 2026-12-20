@@ -12,8 +12,12 @@ import { resolveMaterializationGeometry, sameDepth } from './proportional-geomet
 /** The first stored encoding profile, for JPEG, PNG and WebP; see `encodeStored` in the native
  * adapter. Its outputs stay eligible. */
 const sdrHq1Profile = 'sdr-hq-1';
-/** The stored encoding profile new output uses: `sdr-hq-1` plus AVIF and GIF. */
-export const sdrHq2Profile = 'sdr-hq-2';
+/** The stored encoding profile for AVIF and GIF. */
+const sdrHq2Profile = 'sdr-hq-2';
+/** The profile a new stored output of this format uses: the earliest that encodes it, so
+ * JPEG, PNG and WebP keep their `sdr-hq-1` identities. */
+export const storedProfileFor = (format: RenditionFormat): StoredProfile =>
+  format === 'avif' || format === 'gif' ? sdrHq2Profile : sdrHq1Profile;
 /** Encoding profiles whose stored outputs this service can reuse. */
 export const materializationProfiles: ReadonlySet<string> = new Set<StoredProfile>([
   sdrHq1Profile,
@@ -55,8 +59,8 @@ const losslessOutputs: ReadonlySet<RenditionFormat> = new Set(['png']);
  * smooth Sources stored at 3840x2160, 2560x1440 and 1920x1080, targets down to 1280x720. Repeat
  * the measurement when a profile, its encoder settings or the native build change.
  *
- * Stored JPEG, PNG and WebP inputs, which `sdr-hq-1` and `sdr-hq-2` encode identically; the
- * `sdr-hq-2` measurement reproduced every value. */
+ * `sdr-hq-1` stored JPEG, PNG and WebP inputs; the measurement that added `sdr-hq-2`
+ * reproduced every value. */
 const measuredSdr: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
   {
     input: 'jpg',
@@ -517,10 +521,7 @@ const measuredAvifGif: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
 
 const reuseEvidence: readonly ReuseEvidence[] = [
   ...measuredSdr.map((item) => ({ profileRevision: sdrHq1Profile, ...item })),
-  ...[...measuredSdr, ...measuredAvifGif].map((item) => ({
-    profileRevision: sdrHq2Profile,
-    ...item,
-  })),
+  ...measuredAvifGif.map((item) => ({ profileRevision: sdrHq2Profile, ...item })),
 ];
 
 const passes = (evidence: ReuseEvidence, gate: ReuseQualityGate) =>

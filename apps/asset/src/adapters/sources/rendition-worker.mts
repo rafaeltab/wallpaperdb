@@ -62,6 +62,8 @@ const input = z
   .strict()
   .refine((value) => value.gamutOperation === 'keep' || value.gamut !== 'rec2020')
   .parse(JSON.parse(process.argv[2] ?? 'null'));
+// Stored profiles pin their encoder threads.
+if (input.profile) sharp.concurrency(1);
 
 const sharpFormats = {
   jpg: 'jpeg',
@@ -69,13 +71,6 @@ const sharpFormats = {
   webp: 'webp',
   avif: 'heif',
   gif: 'gif',
-} as const;
-const mimeByFormat = {
-  jpg: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  gif: 'image/gif',
 } as const;
 const convertGamut = input.gamutOperation === 'convert';
 const compositeColor =
@@ -117,7 +112,7 @@ const canvasOptions = { failOn: 'warning', limitInputPixels: input.width * input
 let basePath = input.inputPath;
 let dropAlphaInPipeline = false;
 
-/** Opens the upright image a pipeline starts from: the staged Source or one frame. */
+/** Opens the upright Source image a pipeline starts from: the staged Source or one frame. */
 type Open = () => sharp.Sharp;
 const openSource: Open = () => sharp(basePath, openOptions).rotate();
 
@@ -324,7 +319,7 @@ const animationOptions = (pixels: number) =>
   ({ sequentialRead: true, failOn: 'warning', limitInputPixels: pixels, animated: true }) as const;
 
 /** Applies the framing, padding and composite to one fully composed 8-bit RGBA frame. Resizing
- * each frame alone keeps resampling from mixing neighbouring frames. */
+ * each frame on its own keeps resampling from mixing neighbouring frames. */
 function shapeFrame(frame: Buffer, sourceMeta: Metadata, padding: Padding | undefined) {
   const { width, height } = displayedSize(sourceMeta);
   const open: Open = () => sharp(frame, { raw: { width, height, channels: 4 } });
@@ -441,7 +436,7 @@ async function encodeBounded(sourceMeta: Metadata, preserveCicp: Buffer | undefi
   }
 }
 
-/** Encoders may merge identical consecutive frames; an animation never gains frames. */
+/** Encoders may merge identical consecutive frames, so an animation never gains frames. */
 const matchesEncoding = (outMeta: Metadata) =>
   outMeta.format === sharpFormats[input.format] &&
   (input.format !== 'avif' || outMeta.compression === 'av1') &&
@@ -483,7 +478,7 @@ async function inspectOutput(byteLength: number, digest: string) {
     width: input.width,
     height: input.height,
     format: input.format,
-    mimeType: mimeByFormat[input.format],
+    mimeType: `image/${input.format === 'jpg' ? 'jpeg' : input.format}`,
     byteLength,
     digest,
     motion: animation ? ('animated' as const) : ('static' as const),

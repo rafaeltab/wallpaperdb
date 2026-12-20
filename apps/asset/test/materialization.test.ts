@@ -107,7 +107,7 @@ describe('materialization of configured targets', capabilityTests, () => {
           height,
           format: 'jpg',
           framing: 'proportional',
-          storedProfile: 'sdr-hq-2',
+          storedProfile: 'sdr-hq-1',
           sourceId: 'source_a',
         }))
       );

@@ -2,7 +2,7 @@
  * Repeatable fidelity measurement of stored-input reuse against direct Source processing.
  *
  * Generates admitted wallpaper Sources with grainy and smooth content and stores full-frame
- * `sdr-hq-2` Materialized inputs from each of them, in the Source format and as AVIF and GIF,
+ * Materialized inputs from each of them, in the Source format and as AVIF and GIF,
  * with the production rendition processor (isolated child, background native lane). It then
  * processes the same request from the Source and from each stored input (foreground lane) and
  * compares both outputs with the unencoded direct resize of the Source. The worst result per
@@ -30,7 +30,9 @@ import {
 } from '../src/capabilities/sources/index.js';
 
 type SourceFormat = 'jpg' | 'png' | 'webp';
-const profile: StoredProfile = 'sdr-hq-2';
+/** The profile each stored format is materialized with. */
+const profileOf = (format: RenditionFormat): StoredProfile =>
+  format === 'avif' || format === 'gif' ? 'sdr-hq-2' : 'sdr-hq-1';
 const objects = new Map<string, Buffer>();
 const body = (key: string) =>
   Effect.sync(() => {
@@ -196,7 +198,7 @@ function storedRecord(
     materializedId,
     sourceId: name,
     sourceDigest: sourceFacts.digest,
-    profileRevision: profile,
+    profileRevision: profileOf(format),
     provenance: {
       path: 'sdr-resize',
       sdrPrecedence: 'authored-sdr',
@@ -269,7 +271,7 @@ async function measureSource(contentName: string, master: Buffer, format: Source
         storedWidth,
         storedHeight,
         undefined,
-        profile
+        profileOf(storedFormat)
       );
       const stored = storedRecord(
         name,
@@ -336,7 +338,7 @@ async function measureEfforts() {
       ...(['avif', 'gif'] as const).map((format) => ({
         format,
         effort: 'profile',
-        encode: (image: sharp.Sharp) => encodeStored(image, format, profile),
+        encode: (image: sharp.Sharp) => encodeStored(image, format, 'sdr-hq-2'),
       })),
     ];
     for (const candidate of candidates) {
@@ -387,7 +389,7 @@ async function main() {
       maxP999Levels: Math.max(Number(prior?.maxP999Levels ?? 0), row.reusedP999),
     });
   }
-  return { profile, evidence: [...evidence.values()], rows };
+  return { evidence: [...evidence.values()], rows };
 }
 
 try {

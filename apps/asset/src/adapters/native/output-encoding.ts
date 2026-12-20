@@ -1,4 +1,4 @@
-import sharp, { type Sharp } from 'sharp';
+import type { Sharp } from 'sharp';
 import {
   encodeStored,
   type StoredEncodingProfile,
@@ -12,11 +12,8 @@ export function encodeRendition(
   format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif',
   storedProfile?: StoredEncodingProfile
 ): Sharp {
-  if (storedProfile && storedProfileFormats[storedProfile].has(format)) {
-    // A stored profile pins one libvips thread; this runs in a single-job worker process.
-    sharp.concurrency(1);
+  if (storedProfile && storedProfileFormats[storedProfile].has(format))
     return encodeStored(image, format, storedProfile);
-  }
   switch (format) {
     case 'jpg':
       return image.jpeg({ quality: 90, progressive: true });

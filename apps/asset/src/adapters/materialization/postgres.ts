@@ -97,7 +97,7 @@ const outcomeSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('unqualified'),
-    reason: z.enum(['hdr', 'motion', 'depth']),
+    reason: z.enum(['hdr', 'encoding', 'motion', 'depth']),
   }),
   z.object({
     kind: z.literal('failed'),

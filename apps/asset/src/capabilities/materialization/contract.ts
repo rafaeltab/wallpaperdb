@@ -33,7 +33,12 @@ export type InapplicableReason =
   /** A GIF would narrow Source samples wider than 8 bits. */
   | 'gif-precision';
 /** Why an applicable target is outside what this service may store yet. */
-export type UnqualifiedReason = 'hdr' | 'motion' | 'depth';
+export type UnqualifiedReason =
+  | 'hdr'
+  | 'motion'
+  | 'depth'
+  /** Reported by earlier revisions for AVIF and GIF targets, before sdr-hq-2. */
+  | 'encoding';
 export type MaterializationFailureReason =
   | 'output-limit-exceeded'
   | 'output-mismatch'

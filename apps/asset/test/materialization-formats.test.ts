@@ -10,11 +10,12 @@ import {
 import { capabilityTests } from './helpers/tags.js';
 
 describe('materialization of AVIF and GIF targets', capabilityTests, () => {
-  it('stores AVIF and GIF targets with the sdr-hq-2 profile', async () => {
+  it('stores AVIF and GIF targets with sdr-hq-2 and keeps JPEG on sdr-hq-1', async () => {
     const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
       configuration: customTargets(
         { w: 1280, h: 720, format: 'avif', range: 'sdr', gamut: 'srgb' },
-        { w: 1280, h: 720, format: 'gif', range: 'sdr', gamut: 'srgb' }
+        { w: 1280, h: 720, format: 'gif', range: 'sdr', gamut: 'srgb' },
+        { w: 1280, h: 720, format: 'jpg', range: 'sdr', gamut: 'srgb' }
       ),
     });
     try {
@@ -24,10 +25,12 @@ describe('materialization of AVIF and GIF targets', capabilityTests, () => {
       ).toEqual([
         ['avif', 'materialized'],
         ['gif', 'materialized'],
+        ['jpg', 'materialized'],
       ]);
       expect(asset.jobs.map(({ format, storedProfile }) => [format, storedProfile])).toEqual([
         ['avif', 'sdr-hq-2'],
         ['gif', 'sdr-hq-2'],
+        ['jpg', 'sdr-hq-1'],
       ]);
     } finally {
       await asset.dispose();
@@ -77,4 +80,46 @@ describe('materialization of AVIF and GIF targets', capabilityTests, () => {
       }
     }
   );
+
+  /** One GIF target of a PNG Source with these inspected alpha and gamut facts. */
+  async function gifOutcome(
+    alpha: 'binary' | 'fractional',
+    gif: Record<string, unknown>,
+    gamut: 'srgb' | 'p3' = 'srgb'
+  ) {
+    const asset = harness(
+      wallpaper([png('source_a', 2560, 1440, true)], {
+        status: 'inspected',
+        facts: { range: 'sdr', gamut, depth: { kind: 'single', bits: 8 }, alpha },
+      }),
+      { configuration: customTargets({ w: 1280, h: 720, format: 'gif', range: 'sdr', ...gif }) }
+    );
+    try {
+      await asset.run();
+      return (await asset.report()).map(({ outcome }) => outcome);
+    } finally {
+      await asset.dispose();
+    }
+  }
+
+  it.each([
+    ['binary alpha', 'binary', {}],
+    ['fractional alpha on a background color', 'fractional', { transparency: '#ffffff' }],
+  ] as const)('stores a GIF of a Source with %s', async (_, alpha, request) => {
+    expect(await gifOutcome(alpha, { gamut: 'srgb', ...request })).toEqual([
+      expect.objectContaining({ kind: 'materialized' }),
+    ]);
+  });
+
+  it('reports fractional alpha that a coerced GIF would threshold', async () => {
+    expect(await gifOutcome('fractional', { gamut: 'srgb', transparency: 'coerce' })).toEqual([
+      { kind: 'inapplicable', reason: 'gif-fractional-alpha' },
+    ]);
+  });
+
+  it('blames no alpha for a GIF that its gamut leaves unserved', async () => {
+    expect(await gifOutcome('fractional', { gamut: 'inherit' }, 'p3')).toEqual([
+      { kind: 'inapplicable', reason: 'no-qualified-path' },
+    ]);
+  });
 });

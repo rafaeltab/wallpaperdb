@@ -123,7 +123,7 @@
     "packages/factory-http-contract/test/v2-http.test.ts": [23325],
     "packages/factory-test-fixtures/src/protocol.ts": [84054],
     "packages/vitest-config/test/coverage-slots.test.ts": [33894],
-    "scripts/ci-performance.test.ts": [36606],
+    "scripts/ci-performance.test.ts": [36476],
     "scripts/docker-validation.test.ts": [22999],
     "scripts/local-e2e.test.ts": [63909],
     "scripts/local-e2e.ts": [26572],

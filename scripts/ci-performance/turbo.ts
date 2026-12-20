@@ -18,9 +18,7 @@ const stepSnapshots = ".turbo-cache-steps.jsonl";
 
 function cacheSettings() {
 	const env = process.env;
-	const credentials = Boolean(
-		env.TURBO_TOKEN && (env.TURBO_TEAM || env.TURBO_TEAMID),
-	);
+	const credentials = Boolean(env.TURBO_TOKEN);
 	const requested = env.TURBO_CACHE;
 	const force = env.TURBO_FORCE === "true" || env.TURBO_FORCE === "1";
 	const remoteOnly =

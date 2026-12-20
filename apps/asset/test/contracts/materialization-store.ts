@@ -10,6 +10,8 @@ export interface MaterializationStoreHarness {
   readonly port: MaterializationStorePort;
   /** Schedules reconciliation of the Asset the way Source acceptance does. */
   readonly schedule: (assetId: string) => Promise<void>;
+  /** Lets the Asset's running lease lapse, as when its worker crashes. */
+  readonly expireLease: (assetId: string) => Promise<void>;
   /** The activated materialization revision; the store allows at most three attempts. */
   readonly revision: string;
   readonly close: () => Promise<void>;
@@ -198,6 +200,26 @@ export function materializationStoreContract(
       );
       await run(harness.port.finished(stale, harness.revision, { reports: [], settled: [] }));
       expect(await run(harness.port.outcomes('asset_writes'))).toEqual([noOp('a')]);
+    })
+  );
+
+  it(
+    'reclaims work after its worker crashes and fences the abandoned lease',
+    options,
+    withHarness(async (harness) => {
+      await harness.schedule('asset_crash');
+      const abandoned = await claim(harness, 'asset_crash');
+      if (!abandoned) throw new Error('Expected work');
+      expect(await claim(harness, 'asset_crash')).toBeUndefined();
+      await harness.expireLease('asset_crash');
+      const replay = await claim(harness, 'asset_crash');
+      expect(replay).toMatchObject({ assetId: 'asset_crash', attempts: 2 });
+      expect(Exit.isFailure(await Effect.runPromiseExit(harness.port.renew(abandoned)))).toBe(true);
+      if (!replay) throw new Error('Expected replay');
+      await run(
+        harness.port.finished(replay, harness.revision, { reports: [noOp('a')], settled: [] })
+      );
+      expect(await run(harness.port.outcomes('asset_crash'))).toEqual([noOp('a')]);
     })
   );
 }

@@ -20,7 +20,7 @@
     "apps/asset/test/inspection-postgres.test.ts": [24917],
     "apps/asset/test/inspection.test.ts": [27858],
     "apps/asset/test/lifecycle-postgres.test.ts": [24243],
-    "apps/asset/test/materialized-reuse.test.ts": [27276],
+    "apps/asset/test/materialized-reuse.test.ts": [21920],
     "apps/asset/test/picture-sources.test.ts": [21330],
     "apps/asset/test/rendition-delivery.test.ts": [53442],
     "apps/asset/test/rendition-processor.test.ts": [102888],

@@ -116,6 +116,7 @@ function harness(
       sources: ReturnType<typeof controlledSources>
     ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
     readonly recordFailures?: number;
+    readonly refuseRecords?: 'conflict';
   } = {}
 ) {
   const configuration = options.configuration ?? configured;
@@ -141,7 +142,9 @@ function harness(
             record: (assetId, rendition) =>
               recordFailures-- > 0
                 ? Effect.fail(new SourceFailure({ operation: 'record', cause: 'lost' }))
-                : sources.records.record(assetId, rendition),
+                : options.refuseRecords
+                  ? Effect.succeed(options.refuseRecords)
+                  : sources.records.record(assetId, rendition),
           }),
           Layer.succeed(MaterializedBytes, bytes),
           Layer.succeed(RenditionProcessor, processor)
@@ -179,10 +182,17 @@ function customTargets(...entries: Record<string, unknown>[]): MaterializationCo
 }
 
 materializationStoreContract(capabilityTests, async () => {
-  const store = controlledMaterializationStore({ revision: () => 'revision-a' });
+  let skew = 0;
+  const store = controlledMaterializationStore({
+    revision: () => 'revision-a',
+    now: () => Date.now() + skew,
+  });
   return {
     port: store.port,
     schedule: async (assetId) => store.schedule(assetId),
+    expireLease: async () => {
+      skew += 30001;
+    },
     revision: 'revision-a',
     close: async () => undefined,
   };
@@ -254,6 +264,44 @@ describe('materialization of configured targets', capabilityTests, () => {
       );
       // Only generated targets are stored; no-ops create no file.
       expect(asset.bytes.objects.size).toBe(3);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('records authored-SDR provenance and private output with each stored target', async () => {
+    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
+      configuration: customTargets({ w: 1280, h: 720, range: 'sdr', gamut: 'srgb' }),
+    });
+    try {
+      await asset.run();
+      const state = await Effect.runPromise(
+        asset.sources.port.transact(
+          'asset_1',
+          null,
+          (current) => ({ state: null, result: current }),
+          {
+            includeMaterialized: true,
+          }
+        )
+      );
+      expect(state?.materialized?.map((item) => item.provenance)).toEqual([
+        { path: 'sdr-resize', sdrPrecedence: 'authored-sdr', privacy: 'generated-output-1' },
+      ]);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('rejects a conflicting result for an existing identity and quarantines', async () => {
+    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
+      configuration: customTargets({ w: 1280, h: 720, range: 'sdr', gamut: 'srgb' }),
+      refuseRecords: 'conflict',
+    });
+    try {
+      expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
+      expect(summary(await asset.report())).toEqual(['1280x720 sdr: failed (identity-conflict)']);
+      expect(await asset.run()).toEqual({ completed: 0, failed: 0 });
     } finally {
       await asset.dispose();
     }

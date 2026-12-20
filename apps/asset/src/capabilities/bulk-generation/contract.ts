@@ -27,9 +27,10 @@ export interface Plan {
 /** `stale` means the active materialization revision is no longer the plan's revision. */
 export type PlanReadiness = 'planning' | 'ready' | 'stale';
 
-/** How one target applies to the plan's population. Each applicable Asset of the target's type is
- * either `unchanged`, already settled under the plan's revision, or `new` work for that revision.
- * `retired` counts Assets with a settled outcome for a target their type no longer configures. */
+/** How one target applies to the plan's population. An Asset of the target's type is applicable
+ * unless it settled the target as inapplicable or unqualified under the plan's revision. Each
+ * applicable Asset is either `unchanged`, already settled under that revision, or `new` work for
+ * it. `retired` counts Assets with a settled outcome for a target their type no longer configures. */
 export interface TargetSummary {
   readonly assetType: string;
   readonly target: string;
@@ -149,6 +150,11 @@ export interface ActiveConfiguration {
   readonly assetTypes: readonly { readonly assetType: string; readonly targets: number }[];
 }
 
+/** Accepted Asset type and Asset ID text, and idempotency key text. */
+export const bulkGenerationPatterns = {
+  identifier: /^[A-Za-z0-9_-]{1,128}$/,
+  idempotencyKey: /^[\x21-\x7e]{1,128}$/,
+} as const;
 export const bulkGenerationLimits = {
   maxAssetTypes: 32,
   maxAssetIds: 500,

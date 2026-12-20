@@ -4,6 +4,7 @@ import {
   BulkGeneration,
   BulkGenerationStore,
   bulkGenerationLimits,
+  bulkGenerationPatterns,
   type PlanningWork,
   type PlanScope,
   type PopulationAsset,
@@ -11,8 +12,7 @@ import {
   type TargetSummary,
 } from './contract.js';
 
-const idempotencyKey = /^[\x21-\x7e]{1,128}$/;
-const identifier = /^[A-Za-z0-9_-]{1,128}$/;
+const { identifier, idempotencyKey } = bulkGenerationPatterns;
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const keyOf = ({ assetType, target }: SummaryKey) => `${assetType}\u0000${target}`;
 
@@ -51,32 +51,45 @@ export function makeBulkGenerationLayer(
   const configured = (assetType: string) =>
     (configuration.targets[assetType] ?? []).map((target) => target.identity);
 
-  /** Each configured target of an Asset is unchanged when the Asset already settled it under the
-   * plan's revision without failing, and new otherwise; settled targets its type no longer
-   * configures are retired. */
+  /** A configured target applies to an Asset unless the Asset settled it as inapplicable or
+   * unqualified under the plan's revision. It is unchanged when settled there without failing, and
+   * new otherwise. Settled targets its type no longer configures are retired. */
   function summarize(page: readonly PopulationAsset[], planRevision: string) {
     const totals = new Map<string, TargetSummary>();
     const add = (
       assetType: string,
       target: string,
       isConfigured: boolean,
-      field: 'new' | 'unchanged' | 'retired'
+      field: 'new' | 'unchanged' | 'retired' | undefined
     ) => {
       const key = keyOf({ assetType, target });
       const current = totals.get(key) ?? summary(assetType, target, isConfigured);
-      totals.set(key, {
-        ...current,
-        [field]: current[field] + 1,
-        applicable: current.applicable + (field === 'retired' ? 0 : 1),
-      });
+      totals.set(
+        key,
+        field
+          ? {
+              ...current,
+              [field]: current[field] + 1,
+              applicable: current.applicable + (field === 'retired' ? 0 : 1),
+            }
+          : current
+      );
+    };
+    const classify = (outcome: PopulationAsset['outcomes'][number] | undefined) => {
+      if (outcome?.revision !== planRevision || outcome.kind === 'failed') return 'new';
+      return outcome.kind === 'inapplicable' || outcome.kind === 'unqualified'
+        ? undefined
+        : 'unchanged';
     };
     for (const asset of page) {
       const targets = new Set(configured(asset.assetType));
-      for (const target of targets) {
-        const outcome = asset.outcomes.find((item) => item.target === target);
-        const unchanged = outcome?.revision === planRevision && outcome.kind !== 'failed';
-        add(asset.assetType, target, true, unchanged ? 'unchanged' : 'new');
-      }
+      for (const target of targets)
+        add(
+          asset.assetType,
+          target,
+          true,
+          classify(asset.outcomes.find((item) => item.target === target))
+        );
       for (const outcome of asset.outcomes)
         if (!targets.has(outcome.target)) add(asset.assetType, outcome.target, false, 'retired');
     }

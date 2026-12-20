@@ -3,10 +3,12 @@ import { readFileSync } from 'node:fs';
 import { AssetIdentifierSchema, OwnerValueSchema } from '@wallpaperdb/events/schemas';
 import { z } from 'zod';
 import {
+  canonicalJson,
   initialRenditionLimits,
   initialReuseQualityGate,
   resolveRenditionLimits,
   resolveReuseQualityGate,
+  resolveMaterialization,
   resolveSourceOperations,
 } from './capabilities/sources/index.js';
 import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
@@ -61,6 +63,10 @@ const sourcePolicy = z
       .strict(),
     retention: z.object({ evidenceMs: positive, candidateMs: positive }).strict(),
     temporaryInput: z.object({ maxBytes: positive, abandonedMs: positive }).strict(),
+    materialization: z
+      .object({ renditions: z.array(z.record(z.string(), z.unknown())) })
+      .strict()
+      .optional(),
   })
   .strict();
 const schema = z
@@ -155,15 +161,6 @@ const schema = z
   })
   .strict();
 export type IdentityProvider = z.infer<typeof provider>;
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object')
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-      .join(',')}}`;
-  return JSON.stringify(value);
-}
 function validateAuthorityRelationships(parsed: z.infer<typeof schema>) {
   const namespaces = new Set(
     Object.values(parsed.identityProviders).map((entry) => entry.ownerNamespace)
@@ -208,6 +205,18 @@ export function parseAuthority(input: unknown) {
   )
     throw new Error('Picture policy requires one canonical WebP Source and full-set replacement');
   const users = validateAuthorityRelationships(parsed);
+  const materialization = resolveMaterialization({
+    types: Object.fromEntries(
+      Object.entries(parsed.assetTypes).map(([type, policy]) => [
+        type,
+        policy.materialization?.renditions ?? [],
+      ])
+    ),
+    limits: parsed.renditionProcessing,
+    reuse: parsed.renditionReuse,
+  });
+  if (materialization.kind === 'invalid')
+    throw new Error(`Materialization cannot be activated: ${materialization.reason}`);
   const applications = Object.fromEntries(
     Object.entries(parsed.applications).map(([id, entry]) => [
       id,
@@ -252,10 +261,15 @@ export function parseAuthority(input: unknown) {
       ])
     ),
   };
+  const { kind: _kind, ...active } = materialization;
   return {
     ...parsed,
     applications,
-    identity: createHash('sha256').update(canonical(effective)).digest('hex'),
+    materialization: active,
+    // The materialization revision also pins code-owned stored profiles, so it joins the identity.
+    identity: createHash('sha256')
+      .update(canonicalJson({ ...effective, materializationRevision: active.revision }))
+      .digest('hex'),
   };
 }
 export type Authority = ReturnType<typeof parseAuthority>;

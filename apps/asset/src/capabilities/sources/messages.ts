@@ -7,3 +7,8 @@ export const conflictingAliases = (short: string, long: string) => `Use either $
 export const unknownSelector = (name: string) => `${name} is not a Rendition selector`;
 export const repeatedSelector = (name: string) => `${name} is repeated`;
 export const paddingRequiresContain = 'padding requires fit=contain';
+export const invalidMaterialization = (type: string, position: number, reason: string) =>
+  `${type} materialization rendition ${position}: ${reason}`;
+export const duplicateMaterialization = (type: string, position: number, first: number) =>
+  `${type} materialization rendition ${position} repeats rendition ${first}`;
+export const exceedsProcessingLimits = 'exceeds the Rendition processing limits';

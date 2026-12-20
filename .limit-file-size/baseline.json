@@ -64,7 +64,7 @@
     "apps/wallpaper/test/workflow-store.test.ts": [42224],
     "apps/web-e2e/specs/profile-picture-journey.spec.ts": [21145],
     "apps/web-e2e/test/playwright-config.test.ts": [21300],
-    "apps/web/src/components/profile/profile-inline-field.tsx": [20741],
+    "apps/web/src/components/profile/profile-inline-field.tsx": [20113],
     "apps/web/src/components/profile/profile-picture-settings.tsx": [20729],
     "apps/web/test/browser/profile-picture-editor.spec.tsx": [28522],
     "apps/web/test/components/profile/profile-inline-field.dom.test.tsx": [21062],

@@ -12,7 +12,7 @@ import {
   materializationJobs,
   ownedAssets,
 } from '../../db/schema.js';
-import { scheduleMaterialization } from '../sources/materialized-rows.js';
+import { scheduleMaterialization } from '../materialization-rows/index.js';
 import { scopeSchema, type Transaction } from './persistence.js';
 
 export const failureReason = z.enum([

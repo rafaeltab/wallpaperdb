@@ -1,11 +1,13 @@
 import { Context, Data, type Effect } from 'effect';
 import type { OwnedAsset, Owner, CommandContext } from '../lifecycle/index.js';
 import type {
+  MaterializedProvenance,
   MaterializedRecordOutcome,
-  MaterializedRendition,
+  QualifiedPathKind,
   StoredProfile,
-} from './materialized-rendition.js';
-export * from './materialized-rendition.js';
+} from './contract/materialized.js';
+export * from './contract/materialized.js';
+export type { RenditionLimits, ReuseQualityGate } from './contract/limits.js';
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
   readonly maxActiveSources: number;
@@ -25,27 +27,6 @@ export interface SourcePolicy {
 export interface SourceOperations {
   readonly readLifetimeMs: number;
   readonly reclamationTimeoutMs: number;
-}
-export interface RenditionLimits {
-  readonly maxWidth: number;
-  readonly maxHeight: number;
-  readonly maxPixels: number;
-  readonly maxOutputBytes: number;
-  readonly timeoutMs: number;
-  /** Animated output decodes, shapes and encodes every frame of its Source. */
-  readonly maxAnimationFrames: number;
-  /** Frames times displayed Source pixels per frame. */
-  readonly maxAnimationPixels: number;
-}
-/** Fidelity a stored-input path must show against direct Source processing of the same
- * request to qualify. Lossy outputs compare both results with the unencoded direct
- * resize; lossless outputs, which direct processing reproduces exactly, compare the reused
- * result with it. Errors are 8-bit levels at the 99.9th percentile of channel differences. */
-export interface ReuseQualityGate {
-  readonly lossyMaxPsnrLossDb: number;
-  readonly lossyMaxP999IncreaseLevels: number;
-  readonly losslessMinPsnrDb: number;
-  readonly losslessMaxP999Levels: number;
 }
 export class SourceFailure extends Data.TaggedError('SourceFailure')<{
   readonly operation: string;
@@ -130,7 +111,6 @@ export type RenditionMotion = 'static' | 'animated';
 export type RenditionRange = 'sdr' | 'hdr';
 export type RenditionGamut = 'srgb' | 'p3' | 'rec2020';
 export type RenditionAlpha = 'opaque' | 'binary' | 'fractional';
-export type QualifiedPathKind = 'sdr-resize' | 'embedded-sdr-base' | 'hdr-to-sdr' | 'convert';
 /** How a qualified path keeps the Source's primaries: `keep` retains the Source encoding and
  * profile, `convert` transforms the pixels into the output gamut's profile. */
 export type RenditionGamutOperation = 'keep' | 'convert';
@@ -331,6 +311,18 @@ export interface Candidate extends CandidateIntent {
   facts?: SourceFacts;
   reason?: string;
   sourceSetRevision?: string;
+}
+/** A stored Generated rendition of one Source. It is recorded only after its bytes are durable,
+ * with the actual facts of those bytes and the encoding profile that produced them. */
+export interface MaterializedRendition {
+  /** Immutable identity: 64 lowercase hexadecimal characters. */
+  readonly materializedId: string;
+  readonly sourceId: string;
+  /** Digest of the Source bytes it was generated from. */
+  readonly sourceDigest: string;
+  readonly profileRevision: string;
+  readonly facts: RenditionProcessingFacts;
+  readonly provenance: MaterializedProvenance;
 }
 export interface AcceptedSource {
   readonly sourceId: string;

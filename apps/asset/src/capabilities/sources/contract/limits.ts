@@ -1,0 +1,21 @@
+export interface RenditionLimits {
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly maxPixels: number;
+  readonly maxOutputBytes: number;
+  readonly timeoutMs: number;
+  /** Animated output decodes, shapes and encodes every frame of its Source. */
+  readonly maxAnimationFrames: number;
+  /** Frames times displayed Source pixels per frame. */
+  readonly maxAnimationPixels: number;
+}
+/** Fidelity a stored-input path must show against direct Source processing of the same
+ * request to qualify. Lossy outputs compare both results with the unencoded direct
+ * resize; lossless outputs, which direct processing reproduces exactly, compare the reused
+ * result with it. Errors are 8-bit levels at the 99.9th percentile of channel differences. */
+export interface ReuseQualityGate {
+  readonly lossyMaxPsnrLossDb: number;
+  readonly lossyMaxP999IncreaseLevels: number;
+  readonly losslessMinPsnrDb: number;
+  readonly losslessMaxP999Levels: number;
+}

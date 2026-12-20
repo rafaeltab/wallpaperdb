@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test, type TestContext } from "vitest";
 import { fileURLToPath } from "node:url";
-import { serviceCompositionTests } from "./helpers/tags.mts";
+import { commandTests } from "./helpers/tags.mts";
 
 // Coverage payloads can omit positions or carry null columns before normalization.
 type FixturePosition = { line?: number; column?: number | null };
@@ -109,7 +109,7 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 
 test(
 	"the merger reads only the given reports and requires every input",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { merge, report, workspace } = fixture(t);
 		const integration = path.join(
@@ -139,7 +139,7 @@ test(
 
 test(
 	"the merger combines shifted ranges for the same source callback",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const { coverage, merge, report, workspace } = fixture(t);
 		const integration = path.join(
@@ -242,7 +242,7 @@ test(
 
 test(
 	"workspace CRAP scores owned code while coverage preserves dependency hits",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = fixture(t);
 		const result = project.run();
@@ -261,7 +261,7 @@ test(
 
 test(
 	"Vitest 5 line-end columns and implicit else locations preserve uncovered decisions",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = fixture(t);
 		const line = (start: number, end = start) => ({
@@ -325,7 +325,7 @@ test(
 
 test(
 	"an uncovered implicit else still reduces otherwise complete function coverage",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = fixture(t);
 		const line = (number: number) => ({
@@ -362,7 +362,7 @@ test(
 
 test(
 	"an uncalled wrapped callback fails threshold 30 and passes equality at 56",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = fixture(t);
 		const line = (start: number, end = start) => ({
@@ -440,7 +440,7 @@ test(
 
 test(
 	"a failed check guides only near misses toward lowering CRAP further",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = fixture(t);
 		const line = (number: number) => ({
@@ -535,35 +535,31 @@ for (const [name, corrupt] of [
 		},
 	],
 ] as const) {
-	test(
-		`Vitest normalization still rejects ${name}`,
-		serviceCompositionTests,
-		(t) => {
-			const project = fixture(t);
-			const span = () => ({
-				start: { line: 1, column: 0 },
-				end: { line: 1, column: 40 },
-			});
-			const data: CorruptibleCoverage = {
-				statementMap: { 0: span() },
-				s: { 0: 1 },
-				fnMap: { 0: { name: "identity", decl: span(), loc: span(), line: 1 } },
-				f: { 0: 1 },
-				branchMap: {},
-				b: {},
-			};
-			corrupt(data);
-			project.coverage("export function identity() { return 1; }", data);
-			const result = project.run();
-			expect(result.status).toBe(1);
-			expect(result.stderr).toMatch(/Invalid raw coverage file/);
-		},
-	);
+	test(`Vitest normalization still rejects ${name}`, commandTests, (t) => {
+		const project = fixture(t);
+		const span = () => ({
+			start: { line: 1, column: 0 },
+			end: { line: 1, column: 40 },
+		});
+		const data: CorruptibleCoverage = {
+			statementMap: { 0: span() },
+			s: { 0: 1 },
+			fnMap: { 0: { name: "identity", decl: span(), loc: span(), line: 1 } },
+			f: { 0: 1 },
+			branchMap: {},
+			b: {},
+		};
+		corrupt(data);
+		project.coverage("export function identity() { return 1; }", data);
+		const result = project.run();
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(/Invalid raw coverage file/);
+	});
 }
 
 test(
 	"scoped CRAP includes maintained .mts source functions",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const project = fixture(t, "mts");
 		project.coverage("export function identity() { return 1; }\n", {

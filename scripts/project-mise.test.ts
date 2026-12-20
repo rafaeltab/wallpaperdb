@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 const noTools = "[tools]\n";
 const unlockedJq = '[tools]\njq = "1.8.2"\n';
@@ -66,7 +66,7 @@ function projectMise(fixture: Fixture, ...args: string[]) {
 
 const lockedProject = { projectConfig: noTools, lockfile: "" };
 
-describe("project mise", serviceCompositionTests, () => {
+describe("project mise", commandTests, () => {
 	test.each([
 		["global", { globalConfig: unlockedJq }],
 		["system", { systemConfig: unlockedJq }],

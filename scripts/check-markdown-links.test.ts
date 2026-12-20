@@ -19,7 +19,7 @@ import {
 	TURBO_ROOT_GITIGNORE,
 	writeGitIgnoredLintArtifacts,
 } from "./test-fixtures/turbo-lint-fixture.ts";
-import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
+import { functionalDetailTests, commandTests } from "./test-tags.ts";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const checkerScript = join(
@@ -353,7 +353,7 @@ test(
 
 test(
 	"CLI exits zero for valid fixtures and non-zero with diagnostics for broken and skill links",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const validFixture = createFixture(t);
 		validFixture.write("docs/target.md", "# Target\n");
@@ -405,7 +405,7 @@ test(
 
 test(
 	"Turbo caches //#lint:markdown and invalidates when checked Markdown files, linked targets, skills-lock.json, or the checker change",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const fixture = createFixture(t);
 		const productionConfig = JSON.parse(

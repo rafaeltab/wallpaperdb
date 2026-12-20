@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { serviceCompositionTests, functionalDetailTests } from "./test-tags.ts";
+import { commandTests, functionalDetailTests } from "./test-tags.ts";
 
 const capture = fileURLToPath(
 	new URL("ci-performance/capture.ts", import.meta.url),
@@ -105,7 +105,7 @@ ${tests}`,
 
 it(
 	"keeps normal Vitest output and records the tests that actually ran",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
 		try {
@@ -161,7 +161,7 @@ it.each([
 	},
 ])(
 	"keeps earlier Vitest rows when $scenario in a later invocation",
-	serviceCompositionTests,
+	commandTests,
 	async ({ fixture, error }) => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
 		try {
@@ -261,7 +261,7 @@ async function finishWithJobApi(
 
 it(
 	"archives Docker build and layer timings even when a build fails",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const started = "2026-12-03T17:00:04.100Z";
@@ -418,7 +418,7 @@ esac
 
 it(
 	"keeps runner data when the Docker builder has no available history",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const metadata = { visible_vcpus: 4 };
@@ -461,7 +461,7 @@ it(
 
 it(
 	"keeps complete Turbo summaries and reports an interrupted summary after a failed workload",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const summary = {
@@ -524,7 +524,7 @@ it(
 
 it(
 	"records local-only E2E test cache settings even when remote caching is configured for the job",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const token = "test-token-must-stay-out-of-the-archive";
@@ -600,7 +600,7 @@ it(
 
 it(
 	"marks Turbo cache data partial when the E2E test step has no recorded snapshot",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		try {
@@ -630,7 +630,7 @@ it(
 
 it(
 	"reports unknown cache modes for overlapping Turbo cache settings",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		try {
@@ -655,7 +655,7 @@ it(
 
 it(
 	"packages a failed job's available sources and reports those that never started",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const producerData = { events: [{ name: "workload started" }] };
@@ -718,7 +718,7 @@ it(
 
 it(
 	"keeps complete test executions when a reporter is interrupted",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
 		const event = {
@@ -767,7 +767,7 @@ it(
 
 it(
 	"identifies the tested checkout when it differs from the event commit",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const checkoutSha = "8d88c59b17ab1d9e3cfed1ef2db3786f1803d71c";
@@ -789,7 +789,7 @@ it(
 
 it(
 	"preserves GitHub step timestamps and marks an in-progress job snapshot partial",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const step = {
@@ -845,7 +845,7 @@ it(
 
 it(
 	"keeps collected runner data when the GitHub job response is truncated",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		const metadata = { visible_vcpus: 4, total_memory_kib: 16_000_000 };
@@ -900,7 +900,7 @@ it.each([
 	{ daemon: "unavailable", reachable: false },
 ])(
 	"distinguishes an $daemon Docker Engine without losing runner data",
-	serviceCompositionTests,
+	commandTests,
 	async ({ reachable }) => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-docker-runtime-"));
 		const socket = join(directory, "engine.sock");
@@ -982,7 +982,7 @@ it.each([
 	{ stream: "after an interruption", interrupted: true },
 ])(
 	"packages Docker lifecycle events and resource samples $stream",
-	serviceCompositionTests,
+	commandTests,
 	async ({ interrupted }) => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-docker-runtime-"));
 		const socket = join(directory, "engine.sock");
@@ -1121,7 +1121,7 @@ it.each([
 
 it(
 	"saves live CPU and memory samples with the actual sampling bounds",
-	serviceCompositionTests,
+	commandTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 		try {
@@ -1240,49 +1240,45 @@ it(
 	},
 );
 
-it(
-	"keeps the cpu-memory profile to CPU and memory",
-	serviceCompositionTests,
-	async () => {
-		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-		try {
-			const envFile = join(directory, "env");
-			const result = spawnSync(
-				process.execPath,
-				[capture, "start", "cpu-memory"],
-				{
-					encoding: "utf8",
-					timeout: 5000,
-					env: { ...process.env, RUNNER_TEMP: directory, GITHUB_ENV: envFile },
-				},
-			);
-			expect(result.status, result.stderr).toBe(0);
-			const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
-			const samples = join(captureDir, "runner-samples.jsonl");
-			await expect
-				.poll(
-					() =>
-						existsSync(samples) && readFileSync(samples, "utf8").endsWith("\n"),
-					{ timeout: 3500 },
-				)
-				.toBe(true);
-			const { files } = await finishWithJobApi(
-				directory,
-				(response) => response.writeHead(404).end(),
-				{ CI_PERFORMANCE_CAPTURE_DIR: captureDir },
-			);
-			expect(files["manifest.json"]).toMatchObject({
-				runner_profile: "cpu-memory",
-				sources: { "runner-samples.jsonl": "available" },
-			});
-			expect(Object.keys(files["runner-samples.jsonl"][0]).sort()).toEqual([
-				"clock",
-				"cpu_ticks",
-				"memory_kib",
-				"runnable_processes",
-			]);
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
-	},
-);
+it("keeps the cpu-memory profile to CPU and memory", commandTests, async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	try {
+		const envFile = join(directory, "env");
+		const result = spawnSync(
+			process.execPath,
+			[capture, "start", "cpu-memory"],
+			{
+				encoding: "utf8",
+				timeout: 5000,
+				env: { ...process.env, RUNNER_TEMP: directory, GITHUB_ENV: envFile },
+			},
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
+		const samples = join(captureDir, "runner-samples.jsonl");
+		await expect
+			.poll(
+				() =>
+					existsSync(samples) && readFileSync(samples, "utf8").endsWith("\n"),
+				{ timeout: 3500 },
+			)
+			.toBe(true);
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{ CI_PERFORMANCE_CAPTURE_DIR: captureDir },
+		);
+		expect(files["manifest.json"]).toMatchObject({
+			runner_profile: "cpu-memory",
+			sources: { "runner-samples.jsonl": "available" },
+		});
+		expect(Object.keys(files["runner-samples.jsonl"][0]).sort()).toEqual([
+			"clock",
+			"cpu_ticks",
+			"memory_kib",
+			"runnable_processes",
+		]);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 type Workload = import("node:child_process").ChildProcessWithoutNullStreams & {
 	done: Promise<{
 		status: number | null;
@@ -29,7 +29,7 @@ const runner = new URL("./docker-validation.ts", import.meta.url).pathname;
 
 test(
 	"Make automatically coordinates CI and integration, and provides queue status and experiments",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		for (const target of [
 			"ci",
@@ -178,7 +178,7 @@ function fixture(t: TestContext & object) {
 
 test(
 	"fixture teardown kills a coordinator that cannot process SIGTERM",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		let workloadPid: number | undefined;
 		t.onTestFinished(() => {
@@ -258,7 +258,7 @@ function blockedFlockWaiters(file: string) {
 
 test(
 	"Docker validation exposes the owner and executes waiting work in admission order",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = f.start(
@@ -291,7 +291,7 @@ test(
 
 test(
 	"timing out or interrupting queued work never runs its command or blocks later work",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = f.start(
@@ -321,7 +321,7 @@ test(
 
 test(
 	"validation coordinates with legacy flock users without replacing the lock",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const legacy = spawn(
@@ -349,7 +349,7 @@ test(
 
 test(
 	"a later blocking flock user cannot repeatedly overtake the queue head",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = spawn(
@@ -409,7 +409,7 @@ test(
 
 test(
 	"a queue head waiting on a legacy lock cancels without waiting for its deadline",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = spawn(
@@ -454,7 +454,7 @@ test(
 
 test(
 	"a killed waiter leaves no permanent queue blockage",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = f.start(
@@ -475,7 +475,7 @@ test(
 
 test(
 	"an unreaped zombie waiter does not block later validation",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = f.start(
@@ -533,7 +533,7 @@ while (!fs.existsSync('reap-child') && Date.now() < deadline) Atomics.wait(barri
 
 test(
 	"a nested coordinated command borrows its inherited lock instead of waiting on itself",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const nested = f.start(
@@ -547,7 +547,7 @@ test(
 
 test(
 	"an unlocked descriptor for the same inode is rejected without acquiring a lease",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const f = fixture(t);
 		const fd = openSync(f.env.DOCKER_VALIDATION_LOCK_FILE, "w", 0o600);
@@ -586,7 +586,7 @@ test(
 
 test(
 	"a nested launcher that drops the descriptor fails clearly before execution",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const nested = f.start(
@@ -605,7 +605,7 @@ test(
 
 test(
 	"killing a coordinator keeps the host locked until its surviving command exits",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const owner = f.start(
@@ -639,7 +639,7 @@ test(
 
 test(
 	"interruption completes promptly when the workload group exits",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const child = f.start(
@@ -665,7 +665,7 @@ test(
 for (const inherit of [true, false] as const) {
 	test(
 		`interruption kills a surviving descendant after its parent exits, inherited lock=${inherit}`,
-		serviceCompositionTests,
+		commandTests,
 		async (t) => {
 			let pid: number | undefined;
 			t.onTestFinished(() => {
@@ -706,7 +706,7 @@ for (const inherit of [true, false] as const) {
 
 test(
 	"docker validation provisions an isolated coverage slot directory and cleans it up on exit",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const record = join(f.root, "slot-dir.txt");
@@ -737,7 +737,7 @@ test(
 
 test(
 	"docker validation preserves an inherited coverage slot directory without deleting it",
-	serviceCompositionTests,
+	commandTests,
 	async (t) => {
 		const f = fixture(t);
 		const inheritedSlotDir = join(f.root, "inherited-slots");

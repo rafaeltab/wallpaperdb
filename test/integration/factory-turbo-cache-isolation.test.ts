@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { serviceCompositionTests } from "../helpers/tags.ts";
+import { commandTests } from "../helpers/tags.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -164,7 +164,7 @@ function expectIsolatedFrom(
 	}
 }
 
-describe("Factory Turbo cache isolation", serviceCompositionTests, () => {
+describe("Factory Turbo cache isolation", commandTests, () => {
 	test("enables Turbo caching on every Factory task", () => {
 		for (const pkg of FACTORY_PACKAGES) {
 			for (const taskId of packageTaskIds(pkg)) {

@@ -8,7 +8,7 @@ import {
 	TURBO_ROOT_GITIGNORE,
 	writeGitIgnoredLintArtifacts,
 } from "./test-fixtures/turbo-lint-fixture.ts";
-import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
+import { functionalDetailTests, commandTests } from "./test-tags.ts";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const knipBin = join(repositoryRoot, "node_modules", ".bin", "knip");
@@ -30,7 +30,7 @@ function runKnip(cwd: string) {
 
 test(
 	"configured checker accepts valid monorepo entry points and rejects unused exports, orphaned helpers, unused types, and dead modules",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const fixture = createTemporaryFixture(t, "dead-code-checker-");
 		const productionKnip = JSON.parse(
@@ -406,7 +406,7 @@ test(
 
 test(
 	"maintained repository passes the configured dead-code checker cleanly",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = runKnip(repositoryRoot);
 		expect(result.error, result.error?.message).toBe(undefined);
@@ -416,7 +416,7 @@ test(
 
 test(
 	"Turbo caches //#lint:dead-code, ignores gitignored files, and invalidates on knip.json or source edits",
-	serviceCompositionTests,
+	commandTests,
 	(t) => {
 		const fixture = createTemporaryFixture(t, "dead-code-checker-");
 		const productionTurbo = JSON.parse(

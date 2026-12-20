@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
-import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
+import { functionalDetailTests, commandTests } from "./test-tags.ts";
 
 const repository = resolve(import.meta.dirname, "..");
 
@@ -31,7 +31,7 @@ test.each([
 
 test(
 	"scripts build hashes exactly the files its compilation reads",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const scripts = resolve(repository, "scripts");
 		const compiled = spawnSync(

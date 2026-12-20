@@ -10,12 +10,12 @@ import { createCoverageMap, publishReports } from "../dist/publish-reports.mjs";
 import { reportInput } from "../dist/report-input.mjs";
 import {
 	functionalDetailTests,
-	serviceCompositionTests,
+	packageInterfaceTests,
 } from "./helpers/tags.mts";
 
 test(
 	"publish-reports preserves the coverage contract",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	async () => {
 		const directory = await mkdtemp(resolve(tmpdir(), "coverage-publication-"));
 		try {

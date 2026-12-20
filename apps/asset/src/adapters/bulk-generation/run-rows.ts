@@ -165,7 +165,8 @@ export async function dispatchFiles(tx: Transaction, runId: string, assetIds: re
 /** Once nothing runs, finishes an exhausted run, pauses a pausing one and releases one needing
  * a replan; otherwise renews the lease. */
 export async function finishOrRenew(tx: Transaction, work: RunWork, leaseMs: number) {
-  const exhausted = sql`${bulkGenerationRuns.exhausted} AND ${bulkGenerationRuns.state} <> 'needs-replan'`;
+  // A pausing run pauses even with nothing left: resuming it then completes it.
+  const exhausted = sql`${bulkGenerationRuns.exhausted} AND ${bulkGenerationRuns.state} IN ('planned', 'running')`;
   const [finished] = await tx
     .update(bulkGenerationRuns)
     .set({

@@ -284,7 +284,7 @@ export interface BulkGenerationStorePort {
   ) => Effect.Effect<RunWork | undefined, BulkGenerationFailure>;
   /** Settles each running file whose per-Asset generation finished every schedule since the run
    * dispatched it: completed, or failed with its failed targets when it quarantined. Once
-   * nothing runs, finishes an exhausted run, pauses a pausing one, and releases one needing a
+   * nothing runs, finishes an exhausted dispatching run, pauses a pausing one, and releases one needing a
    * replan; `finished` then means the run needs no further pass. Returns the renewed work and
    * how many files settled. Fails when the lease was lost. */
   readonly settle: (

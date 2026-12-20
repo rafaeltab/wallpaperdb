@@ -105,11 +105,16 @@ export async function configureDevelopment(
         assetTypes: structuredClone(initialSourcePolicies),
         delivery: { maxAttempts: 3, retryDelayMs: 1000, pollMs: 1000, shutdownTimeoutMs: 5000 },
       };
-  // Explicit setup upgrades the former empty type entries while preserving credentials.
+  // Explicit setup upgrades the former empty type entries and adds the initial materialization
+  // arrays to entries without any, while preserving credentials.
   let upgraded = false;
   for (const [type, policy] of Object.entries(initialSourcePolicies)) {
-    if (raw.assetTypes?.[type] && Object.keys(raw.assetTypes[type]).length === 0) {
+    const entry = raw.assetTypes?.[type];
+    if (entry && Object.keys(entry).length === 0) {
       raw.assetTypes[type] = structuredClone(policy);
+      upgraded = true;
+    } else if (entry && !('materialization' in entry)) {
+      entry.materialization = structuredClone(policy.materialization);
       upgraded = true;
     }
   }

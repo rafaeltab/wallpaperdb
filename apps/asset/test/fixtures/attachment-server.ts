@@ -139,7 +139,7 @@ try {
         } finally {
           await pool.end();
         }
-        await Effect.runPromise(activateLifecycle(options.databaseUrl, authority.identity));
+        await Effect.runPromise(activateLifecycle(options.databaseUrl, authority));
         for (const id of ['user', 'wallpaper']) {
           const connection = await connect({
             servers: options.natsUrl,

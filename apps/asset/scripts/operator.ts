@@ -129,7 +129,7 @@ export async function runOperator(args: readonly string[]) {
       );
     if (mode === 'bootstrap') {
       if (!databaseUrl) throw new Error('DATABASE_URL required');
-      await Effect.runPromise(initializeLifecycle(databaseUrl, authority.identity));
+      await Effect.runPromise(initializeLifecycle(databaseUrl, authority));
     }
     return {
       outcome: mode === 'bootstrap' ? 'initialized' : 'provisioned',
@@ -138,7 +138,7 @@ export async function runOperator(args: readonly string[]) {
   }
   if (mode === 'activate') {
     if (!databaseUrl) throw new Error('DATABASE_URL required');
-    await Effect.runPromise(activateLifecycle(databaseUrl, authority.identity));
+    await Effect.runPromise(activateLifecycle(databaseUrl, authority));
     return { outcome: 'activated', configuration: authority.identity };
   }
   if (mode === 'recover-source-confirmation') {

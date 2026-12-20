@@ -58,7 +58,7 @@ beforeAll(async () => {
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   const s3 = tester.getS3();
   stagingDir = await mkdtemp(join(tmpdir(), 'materialized-delivery-staging-'));
   const native = nativeWorkLayer(authority.nativeProcessing);

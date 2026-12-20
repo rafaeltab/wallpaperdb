@@ -174,3 +174,32 @@ it.each([
     }
   }
 );
+
+// classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
+it(
+  'adds the initial materialization arrays to an existing development authority without them',
+  drivingAdapterIntegrationTests,
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'asset-dev-materialization-'));
+    const options = {
+      issuer: 'https://selected.clerk.accounts.dev',
+      ingress: 'http://localhost:8970',
+    };
+    try {
+      await configureDevelopment(directory, options);
+      const path = join(directory, 'apps/asset/.authority.json');
+      const initial = readAuthority(path);
+      const existing = JSON.parse(await readFile(path, 'utf8'));
+      delete existing.assetTypes.wallpaper.materialization;
+      existing.assetTypes.picture.materialization = { renditions: [] };
+      await writeFile(path, JSON.stringify(existing));
+      await configureDevelopment(directory, options);
+      const configured = readAuthority(path);
+      expect(configured.assetTypes.wallpaper).toEqual(initial.assetTypes.wallpaper);
+      expect(configured.assetTypes.picture?.materialization).toEqual({ renditions: [] });
+      expect(configured.broker).toEqual(initial.broker);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);

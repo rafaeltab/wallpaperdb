@@ -242,7 +242,7 @@ it(
       };
       let notifications = startNotifications();
       await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-      await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+      await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
       await provisionAssetBroker(operator, authority, 'wallpaper');
       const manager = await operator.jetstreamManager();
       const originalConfig = (await manager.streams.info('ASSET_RESULTS')).config;

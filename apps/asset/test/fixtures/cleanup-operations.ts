@@ -102,7 +102,7 @@ export async function withCleanupOperationsFixture(
     await faults.afterAcquisition?.(fixture);
     const { pool, postgres, authority, url, connections } = fixture;
     await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-    await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+    await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
     for (const app of Object.values(authority.applications)) {
       const connection = await connect({
         servers: url,

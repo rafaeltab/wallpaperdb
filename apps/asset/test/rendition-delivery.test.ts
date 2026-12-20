@@ -79,7 +79,7 @@ beforeAll(async () => {
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   const address = proxy.address();
   if (!address || typeof address === 'string') throw new Error('Missing proxy');

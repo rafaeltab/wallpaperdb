@@ -28,7 +28,7 @@ import {
   ResultOutbox,
   lifecycleLayer,
 } from '../src/capabilities/lifecycle/index.js';
-import { authorityFixture } from './fixtures/authority.js';
+import { activateAs, authorityFixture } from './fixtures/authority.js';
 import { runOperator } from '../scripts/operator.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
@@ -72,7 +72,7 @@ beforeAll(async () => {
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   broker = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([
       { content: renderBrokerConfiguration(authority), target: '/etc/nats/asset.conf' },
@@ -559,9 +559,7 @@ it(
     const manager = await operator.jetstreamManager();
     try {
       await notifier.runPromise(OperatorNotificationHealth);
-      await Effect.runPromise(
-        activateLifecycle(postgres.getConnectionUri(), 'temporarily-inactive')
-      );
+      await activateAs(postgres, 'temporarily-inactive');
       try {
         await application.jetstream().publish('asset.commands.user.delete', bytes);
         await expect
@@ -611,7 +609,7 @@ it(
           )
         ).toMatchObject({ kind: 'found' });
       } finally {
-        await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority.identity));
+        await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
       }
       await recoverQuarantine(operator, authority, 'user', 1);
       const recoveredSequence = (await manager.streams.info('ASSET_COMMANDS')).state.last_seq;

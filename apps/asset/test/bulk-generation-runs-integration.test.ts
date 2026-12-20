@@ -167,6 +167,43 @@ describe('bulk generation runs on PostgreSQL', drivenAdapterIntegrationTests, ()
     }
   });
 
+  it('pauses, survives a restart, and resumes from the durable cursor without redoing files', async () => {
+    const assets = [await addAsset(), await addAsset(), await addAsset()];
+    const first = service();
+    const started = await first.start(await first.ready(assets));
+    if (started.kind !== 'started') throw new Error('Expected a run');
+    const { runId } = started.run;
+    const control = (owner: ReturnType<typeof service>, operation: 'pause' | 'resume') =>
+      owner.use((bulk) => bulk[operation]({ idempotencyKey: randomUUID(), runId }));
+    await first.drain();
+    expect(await control(first, 'pause')).toMatchObject({ run: { state: 'pausing' } });
+    await first.drain();
+    expect((await first.read(runId)).run.state).toBe('pausing');
+    await complete(assets.slice(0, 2));
+    await expireRunLease(runId);
+    await first.drain();
+    expect((await first.read(runId)).run).toMatchObject({
+      state: 'paused',
+      progress: { dispatched: 2, completed: 2 },
+    });
+    await first.close();
+    const second = service();
+    try {
+      expect(await control(second, 'resume')).toMatchObject({ run: { state: 'running' } });
+      await second.drain();
+      await complete(assets.slice(2));
+      await expireRunLease(runId);
+      await second.drain();
+      expect((await second.read(runId)).run).toMatchObject({
+        state: 'completed',
+        progress: { dispatched: 3, completed: 3 },
+      });
+      expect(await schedules(assets)).toEqual([1, 1, 1]);
+    } finally {
+      await second.close();
+    }
+  });
+
   it('never dispatches or settles twice when a commit outcome is lost', async () => {
     const assets = [await addAsset(), await addAsset()];
     const lost = (operation: string) =>

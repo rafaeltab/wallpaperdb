@@ -14,9 +14,8 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
-      id-token: write
     env:
-      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && github.ref == 'refs/heads/main' }}
+      USE_REMOTE_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && github.ref == 'refs/heads/main' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -33,15 +32,18 @@ jobs:
       - name: Install dependencies
         run: make install
 
-      - name: Set up Vercel Remote Cache
-        if: env.USE_VERCEL_CACHE == 'true'
-        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
-        with:
-          team: ${{ vars.TURBO_TEAM }}
+      - name: Set up Turbo remote cache
+        if: env.USE_REMOTE_CACHE == 'true'
+        run: |
+          echo "TURBO_TOKEN=$TURBO_TOKEN" >> "$GITHUB_ENV"
+          echo "TURBO_REMOTE_CACHE_SIGNATURE_KEY=$TURBO_REMOTE_CACHE_SIGNATURE_KEY" >> "$GITHUB_ENV"
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Report unavailable Turbo cache
-        if: env.USE_VERCEL_CACHE != 'true'
-        run: echo '::warning::Vercel Remote Cache is unavailable for this run; every service is mutation-tested again.'
+        if: env.USE_REMOTE_CACHE != 'true'
+        run: echo '::warning::The Turbo remote cache is unavailable for this run; every service is mutation-tested again.'
 
       # Services unchanged since an earlier run are restored from the cache.
       # Surviving mutants do not fail the job.

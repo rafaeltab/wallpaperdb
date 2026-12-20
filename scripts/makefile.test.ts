@@ -870,7 +870,7 @@ test(
 );
 
 test(
-	"E2E workflow enables Vercel Remote Cache for container E2E while keeping browser E2E uncached",
+	"E2E workflow enables the Turbo remote cache for container E2E while keeping browser E2E uncached",
 	packageInterfaceTests,
 	() => {
 		const source = readFileSync(".github/workflows/e2e.yml", "utf8");
@@ -884,11 +884,10 @@ test(
 		expect(jobs.container_e2e).toBeTruthy();
 
 		expect(jobs.e2e).toMatch(/TURBO_TOKEN:\s*''/);
-		expect(jobs.e2e).toMatch(/TURBO_TEAM:\s*''/);
+		expect(jobs.e2e).toMatch(/TURBO_REMOTE_CACHE_SIGNATURE_KEY:\s*''/);
 		expect(jobs.e2e).toMatch(/turbo-cache-override-step:/);
 
 		expect(jobs.container_e2e).not.toMatch(/TURBO_TOKEN:\s*''/);
-		expect(jobs.container_e2e).not.toMatch(/TURBO_TEAM:\s*''/);
 		expect(jobs.container_e2e).not.toMatch(/turbo-cache-override-step:/);
 	},
 );

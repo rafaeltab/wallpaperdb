@@ -22,7 +22,7 @@ import { errorCode, errorMessage } from "./lib/errors.ts";
 // runs. The stack reuses this worktree's ports under its own Compose project,
 // so it never touches the development stack's containers or volumes.
 
-const root = resolve(import.meta.dirname, "..");
+const root = process.env.VERIFY_ROOT || resolve(import.meta.dirname, "..");
 const portKeys = [
 	"INGRESS_PORT",
 	"POSTGRES_HOST_PORT",

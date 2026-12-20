@@ -14,7 +14,7 @@ export interface AvailabilityProbe {
 }
 
 export const AvailabilityProbe = Context.Service<AvailabilityProbe>(
-  'wallpaperdb.user.AvailabilityProbe'
+  'wallpaperdb.user.availability.AvailabilityProbe'
 );
 
 export interface Health {
@@ -35,4 +35,6 @@ export interface Availability {
   ready(shuttingDown: boolean, initialized: boolean): Effect.Effect<Readiness>;
 }
 
-export const Availability = Context.Service<Availability>('wallpaperdb.user.Availability');
+export const Availability = Context.Service<Availability>(
+  'wallpaperdb.user.availability.Availability'
+);

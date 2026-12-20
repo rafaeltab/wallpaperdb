@@ -70,7 +70,7 @@ export interface BoardStore {
     id: string
   ): Effect.Effect<import('./contract/model.js').PlanAttempt['basis'] | undefined, Unavailable>;
 }
-export const BoardStore = Context.Service<BoardStore>('wallpaperdb.factory.BoardStore');
+export const BoardStore = Context.Service<BoardStore>('wallpaperdb.factory.board.BoardStore');
 export interface BoardCommands {
   execute(
     command: BoardCommand,
@@ -86,7 +86,9 @@ export interface BoardCommands {
     Unavailable
   >;
 }
-export const BoardCommands = Context.Service<BoardCommands>('wallpaperdb.factory.BoardCommands');
+export const BoardCommands = Context.Service<BoardCommands>(
+  'wallpaperdb.factory.board.BoardCommands'
+);
 
 export type BoardPlan = Omit<PlanningAttempt, 'deadline'> & {
   deadline: number | null;
@@ -106,7 +108,7 @@ export interface ReconciliationReset {
 }
 
 export const ReconciliationReset = Context.Service<ReconciliationReset>(
-  'wallpaperdb.factory.ReconciliationReset'
+  'wallpaperdb.factory.board.ReconciliationReset'
 );
 
 export interface Board {

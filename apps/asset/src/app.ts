@@ -59,7 +59,7 @@ import {
 class AuthorityHealth extends Context.Service<
   AuthorityHealth,
   { readonly check: () => Effect.Effect<boolean>; readonly identity: () => Effect.Effect<boolean> }
->()('asset/composition/AuthorityHealth') {}
+>()('wallpaperdb.asset.composition.AuthorityHealth') {}
 function authorityComposition(config: Config) {
   const authority = config.authority;
   if (!authority)

@@ -27,7 +27,7 @@ export interface ObservationCheckpoints {
   ) => Effect.Effect<boolean, Unavailable>;
 }
 export const ObservationCheckpoints = Context.Service<ObservationCheckpoints>(
-  'wallpaperdb.factory.ObservationCheckpoints'
+  'wallpaperdb.factory.observe.ObservationCheckpoints'
 );
 export interface ObservedUser {
   id: string;
@@ -164,7 +164,9 @@ export interface ReportingStore {
   begin(): Effect.Effect<number, Unavailable>;
   publish(generation: number, items: readonly ItemObservation[]): Effect.Effect<void, Unavailable>;
 }
-export const ReportingStore = Context.Service<ReportingStore>('wallpaperdb.factory.ReportingStore');
+export const ReportingStore = Context.Service<ReportingStore>(
+  'wallpaperdb.factory.observe.ReportingStore'
+);
 export interface ReportingState {
   completedGeneration?: number;
   generation: number;
@@ -191,7 +193,7 @@ export interface ObservationStore {
   jobs(jobs: readonly Status[], observedAt: number): Effect.Effect<void, Unavailable>;
 }
 export const ObservationStore = Context.Service<ObservationStore>(
-  'wallpaperdb.factory.ObservationStore'
+  'wallpaperdb.factory.observe.ObservationStore'
 );
 export type CollectedObservation =
   | { kind: 'issue'; value: IssueObservation; pullRequestsUnobserved?: true }
@@ -203,7 +205,7 @@ export interface ObservationSource {
   ): Effect.Effect<Facts, Unavailable>;
 }
 export const ObservationSource = Context.Service<ObservationSource>(
-  'wallpaperdb.factory.ObservationSource'
+  'wallpaperdb.factory.observe.ObservationSource'
 );
 // Coalesced metadata demand waits at least five minutes between collections.
 // Provider budgeting may delay it further. Idle services do not collect metadata.
@@ -243,7 +245,9 @@ export interface Observations {
   refresh(): Effect.Effect<void, Unavailable>;
   schedule(): Effect.Effect<ScheduleSnapshot, Unavailable>;
 }
-export const Observations = Context.Service<Observations>('wallpaperdb.factory.Observations');
+export const Observations = Context.Service<Observations>(
+  'wallpaperdb.factory.observe.Observations'
+);
 
 export interface LocalSnapshot {
   read(): Effect.Effect<
@@ -254,7 +258,9 @@ export interface LocalSnapshot {
     Unavailable
   >;
 }
-export const LocalSnapshot = Context.Service<LocalSnapshot>('wallpaperdb.factory.LocalSnapshot');
+export const LocalSnapshot = Context.Service<LocalSnapshot>(
+  'wallpaperdb.factory.observe.LocalSnapshot'
+);
 
 export interface ThreadMetadata {
   threadId: string;
@@ -300,16 +306,18 @@ export interface ThreadStore {
   read(): Effect.Effect<ThreadState, Unavailable>;
   save(value: ThreadState): Effect.Effect<void, Unavailable>;
 }
-export const ThreadStore = Context.Service<ThreadStore>('wallpaperdb.factory.ThreadStore');
+export const ThreadStore = Context.Service<ThreadStore>('wallpaperdb.factory.observe.ThreadStore');
 export interface ThreadSource {
   read(): Effect.Effect<ThreadFacts, Unavailable>;
 }
-export const ThreadSource = Context.Service<ThreadSource>('wallpaperdb.factory.ThreadSource');
+export const ThreadSource = Context.Service<ThreadSource>(
+  'wallpaperdb.factory.observe.ThreadSource'
+);
 export interface Threads {
   snapshot(): Effect.Effect<ThreadSnapshot, Unavailable>;
   refresh(): Effect.Effect<void, Unavailable>;
 }
-export const Threads = Context.Service<Threads>('wallpaperdb.factory.Threads');
+export const Threads = Context.Service<Threads>('wallpaperdb.factory.observe.Threads');
 
 export interface Reporting {
   begin(): Effect.Effect<number, Unavailable>;
@@ -320,4 +328,4 @@ export interface Reporting {
   ): Effect.Effect<void, Unavailable>;
   flush(): Effect.Effect<void, Unavailable>;
 }
-export const Reporting = Context.Service<Reporting>('wallpaperdb.factory.Reporting');
+export const Reporting = Context.Service<Reporting>('wallpaperdb.factory.observe.Reporting');

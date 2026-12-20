@@ -34,7 +34,7 @@ export interface PermissionReport {
 }
 
 export const StartupPermissions = Context.Service<PermissionReport>(
-  'wallpaperdb.factory.StartupPermissions'
+  'wallpaperdb.factory.plan.StartupPermissions'
 );
 
 export interface PlanningIssue {
@@ -75,7 +75,7 @@ export interface PlanningIssue {
 }
 export interface PlanningInput {
   readonly actionPlan?: readonly ActionRecord[];
-  /** Remaining admission allowance for new implementations with concrete bases. Concurrency never bounds a proposal; it bounds how many accepted actions run at once. */
+  /** Remaining admission allowance for new implementations with concrete bases. Concurrency bounds only how many accepted actions run at once, never a proposal. */
   readonly maximumSelections?: number;
   /** Accepted issue and PR associations before CI eligibility is applied. */
   readonly publicationSources?: readonly { readonly issue: number; readonly pr: number }[];
@@ -97,7 +97,7 @@ export interface PlanningInput {
     readonly occupied?: number;
   };
 }
-/** Complete bounded discovery, including parent and blocker context. Failure must not yield partial facts. */
+/** Complete bounded discovery, including parent and blocker context. Failure yields no partial facts. */
 export interface PlanningSource {
   /** Read-only verification of the requested comparison and mandatory blockers.
    * For an action-backed base, Plan refreshes requirements with read and the runner
@@ -111,7 +111,9 @@ export interface PlanningSource {
   poll?(): Effect.Effect<PlanningInput | undefined, Unavailable>;
   read(): Effect.Effect<PlanningInput, Unavailable>;
 }
-export const PlanningSource = Context.Service<PlanningSource>('wallpaperdb.factory.PlanningSource');
+export const PlanningSource = Context.Service<PlanningSource>(
+  'wallpaperdb.factory.plan.PlanningSource'
+);
 export interface Proposal {
   readonly additions?: readonly ProposedAction[];
   readonly selected: readonly {
@@ -144,7 +146,7 @@ export interface IPlanner {
     }
   ): Effect.Effect<Proposal | { readonly kind: 'paused' | 'stale' }, Unavailable>;
 }
-export const IPlanner = Context.Service<IPlanner>('wallpaperdb.factory.IPlanner');
+export const IPlanner = Context.Service<IPlanner>('wallpaperdb.factory.plan.IPlanner');
 export interface Preview {
   readonly additions?: readonly ProposedAction[];
   readonly modelAttemptId?: string;
@@ -176,7 +178,7 @@ export interface Plan {
     progress: (phase: 'discovery' | 'handoff' | 'freshness') => Effect.Effect<void, Unavailable>;
   }): Effect.Effect<Preview, Unavailable>;
 }
-export const Plan = Context.Service<Plan>('wallpaperdb.factory.Plan');
+export const Plan = Context.Service<Plan>('wallpaperdb.factory.plan.Plan');
 
 export interface ResumeClaim {
   readonly retryThreadId?: string;
@@ -212,7 +214,7 @@ export interface ScheduleState {
   readonly allowance: number;
   readonly paused: boolean;
   /** Durable active-slot claims for resumption, including uncertain sends,
-   * without another distinct admission. */
+   * without another admission. */
   readonly resuming?: readonly ResumeClaim[];
   /** Reservations survive uncertain starts. Verified dependency handback can release a
    * started reservation. A definitive pre-launch rejection can release an unused explicit
@@ -233,7 +235,7 @@ export interface ScheduleStore {
    * waits recursively. Release on interruption/process exit; retained batch state survives. */
   withCycle<A>(work: Effect.Effect<A, Unavailable>): Effect.Effect<Option.Option<A>, Unavailable>;
   read(): Effect.Effect<ScheduleState, Unavailable>;
-  /** Guarded saves atomically verify exact job identity and uncancelled verification revision, retire each job journal against further mutation/delivery, and commit the schedule CAS. */
+  /** Guarded saves atomically verify job identity and uncancelled verification revision, retire each job journal against further mutation/delivery and commit the schedule CAS. */
   save(
     state: ScheduleState,
     handbacks?: readonly HandbackGuard[]
@@ -246,7 +248,9 @@ export const initialScheduleState: ScheduleState = {
   paused: false,
   admissions: [],
 };
-export const ScheduleStore = Context.Service<ScheduleStore>('wallpaperdb.factory.ScheduleStore');
+export const ScheduleStore = Context.Service<ScheduleStore>(
+  'wallpaperdb.factory.plan.ScheduleStore'
+);
 /** Isolated current-generation lifecycle per issue, including after reopening the runtime. */
 export interface JobPool {
   job(
@@ -255,22 +259,22 @@ export interface JobPool {
     plannedAction?: true
   ): Effect.Effect<import('../job/index.js').Job, Unavailable>;
 }
-export const JobPool = Context.Service<JobPool>('wallpaperdb.factory.JobPool');
+export const JobPool = Context.Service<JobPool>('wallpaperdb.factory.plan.JobPool');
 export interface ScheduleStatus {
   readonly state: ScheduleState;
   readonly jobs: readonly Status[];
 }
 /** Persist each completed external observation before downstream planning can block or fail.
  * Snapshot reads never invoke this port. It publishes no admission authority.
- * A technical publication failure aborts the current operation before downstream
- * planning/admission; it must not be represented as successfully published facts. */
+ * A technical publication failure aborts the operation before downstream
+ * planning/admission and never counts as published facts. */
 export interface ScheduleObservations {
   /** Reads retained facts without reconciling or advancing a job. */
   retained?(): Effect.Effect<ScheduleStatus, Unavailable>;
   publish(snapshot: ScheduleStatus): Effect.Effect<void, Unavailable>;
 }
 export const ScheduleObservations = Context.Service<ScheduleObservations>(
-  'wallpaperdb.factory.ScheduleObservations'
+  'wallpaperdb.factory.plan.ScheduleObservations'
 );
 export interface Scheduler {
   retry(
@@ -303,7 +307,7 @@ export interface Scheduler {
   ): Effect.Effect<import('../job/index.js').StartResult, Unavailable>;
   cancel(jobId: string): Effect.Effect<import('../job/index.js').StartResult, Unavailable>;
 }
-export const Scheduler = Context.Service<Scheduler>('wallpaperdb.factory.Scheduler');
+export const Scheduler = Context.Service<Scheduler>('wallpaperdb.factory.plan.Scheduler');
 
 export interface PlannerOwnership {
   readonly observedExecution?: import('../job/index.js').ObservedExecution;
@@ -336,7 +340,7 @@ export interface PlanningAttempt {
   id: string;
   revision: number;
   startedAt: number;
-  /** Legacy persisted attempt metadata. Model timing is owned by PlannerOwnership. */
+  /** Legacy persisted attempt metadata; PlannerOwnership owns model timing. */
   deadline: number;
   phase: 'discovery' | 'handoff' | 'freshness' | 'succeeded' | 'failed';
   finishedAt?: number;
@@ -352,7 +356,7 @@ export interface AttemptStore {
   create(attempt: PlanningAttempt): Effect.Effect<boolean, Unavailable>;
   save(attempt: PlanningAttempt): Effect.Effect<boolean, Unavailable>;
 }
-export const AttemptStore = Context.Service<AttemptStore>('wallpaperdb.factory.AttemptStore');
+export const AttemptStore = Context.Service<AttemptStore>('wallpaperdb.factory.plan.AttemptStore');
 export interface Attempts {
   submit(id: string): Effect.Effect<AttemptSubmission, Unavailable>;
   observe(id: string): Effect.Effect<
@@ -368,7 +372,7 @@ export interface Attempts {
   pending(): Effect.Effect<PlanningAttempt | undefined, Unavailable>;
   execute(id: string): Effect.Effect<void, Unavailable>;
 }
-export const Attempts = Context.Service<Attempts>('wallpaperdb.factory.Attempts');
+export const Attempts = Context.Service<Attempts>('wallpaperdb.factory.plan.Attempts');
 
 export type AttemptSubmission =
   | { kind: 'permissions-blocked' }
@@ -393,7 +397,7 @@ export interface PlanningDiscovery {
   snapshot(): Effect.Effect<PlanningDiscoveryFacts>;
 }
 export const PlanningDiscovery = Context.Service<PlanningDiscovery>(
-  'wallpaperdb.factory.PlanningDiscovery'
+  'wallpaperdb.factory.plan.PlanningDiscovery'
 );
 
 type RepairCheckObservation =
@@ -405,7 +409,7 @@ type RepairCheckObservation =
   | {
       readonly kind: 'passing';
       readonly head: string;
-      /** Checks that actually passed on this head. */
+      /** Checks that passed on this head. */
       readonly checks: readonly string[];
       /** Exact exclusions from the saved policy used to classify this observation. */
       readonly ignored?: readonly string[];
@@ -427,9 +431,9 @@ export type RepairObservation =
           readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
         }
     ) & {
-      /** Authenticated failed names before applying any exclusions. */
+      /** Authenticated failed names before exclusions. */
       readonly rawFailure?: Pick<ObservedCiFailure, 'head' | 'checks'>;
-      /** Worker provenance can be verified while applicable checks are still pending. */
+      /** Worker provenance can be verified while applicable checks are pending. */
       readonly workerVerified?: true;
     });
 
@@ -453,7 +457,9 @@ export interface CiRepairChecks {
     checkPassingHead: boolean
   ): Effect.Effect<RepairObservation, Unavailable>;
 }
-export const CiRepairChecks = Context.Service<CiRepairChecks>('wallpaperdb.factory.CiRepairChecks');
+export const CiRepairChecks = Context.Service<CiRepairChecks>(
+  'wallpaperdb.factory.plan.CiRepairChecks'
+);
 
 type RepairWork =
   | 'pending'
@@ -484,7 +490,9 @@ export interface CiRepairWorker {
   ): Effect.Effect<'verified' | 'pending' | 'foreign', Unavailable>;
   release(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
 }
-export const CiRepairWorker = Context.Service<CiRepairWorker>('wallpaperdb.factory.CiRepairWorker');
+export const CiRepairWorker = Context.Service<CiRepairWorker>(
+  'wallpaperdb.factory.plan.CiRepairWorker'
+);
 
 export interface RepairDispatchOptions {
   readonly allowLaunch: boolean;
@@ -516,7 +524,7 @@ export interface CiRepair {
   ): Effect.Effect<readonly string[] | undefined, Unavailable>;
   release?(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
 }
-export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.CiRepair');
+export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.plan.CiRepair');
 
 export interface CiFailureEvidence {
   readonly pr: number;

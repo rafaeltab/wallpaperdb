@@ -52,7 +52,7 @@ export const noticeSchema = z
 export class OperatorNotificationHealth extends Context.Service<
   OperatorNotificationHealth,
   { readonly check: () => Effect.Effect<boolean> }
->()('asset/commands/OperatorNotificationHealth') {}
+>()('wallpaperdb.asset.commands.OperatorNotificationHealth') {}
 interface NotificationOptions {
   readonly url: string;
   readonly credential: { readonly user: string; readonly password: string };

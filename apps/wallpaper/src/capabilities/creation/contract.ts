@@ -14,7 +14,7 @@ export class CreatorAuthentication extends Context.Service<
       authorization: string | undefined
     ) => Effect.Effect<Creator | null, WorkflowFailure>;
   }
->()('wallpaper/creation/Authentication') {}
+>()('wallpaperdb.wallpaper.creation.CreatorAuthentication') {}
 export interface SourceIntent {
   readonly candidateId: string;
   readonly intentId: string;
@@ -93,7 +93,7 @@ export interface CreationPort {
   ) => Effect.Effect<'applied' | 'ignored', WorkflowFailure>;
 }
 export class Creation extends Context.Service<Creation, CreationPort>()(
-  'wallpaper/creation/Creation'
+  'wallpaperdb.wallpaper.creation.Creation'
 ) {}
 export interface WorkflowStorePort {
   readonly list: (
@@ -122,7 +122,7 @@ export interface WorkflowStorePort {
   ) => Effect.Effect<A, WorkflowFailure>;
 }
 export class WorkflowStore extends Context.Service<WorkflowStore, WorkflowStorePort>()(
-  'wallpaper/creation/Store'
+  'wallpaperdb.wallpaper.creation.WorkflowStore'
 ) {}
 
 export interface WorkflowPublication {
@@ -169,10 +169,10 @@ export interface WorkflowDeliveryPort {
   readonly recover: (id: string) => Effect.Effect<boolean, WorkflowFailure>;
 }
 export class WorkflowDelivery extends Context.Service<WorkflowDelivery, WorkflowDeliveryPort>()(
-  'wallpaper/creation/Delivery'
+  'wallpaperdb.wallpaper.creation.WorkflowDelivery'
 ) {}
 
 export class WorkflowHealth extends Context.Service<
   WorkflowHealth,
   { readonly check: () => Effect.Effect<boolean> }
->()('wallpaper/creation/WorkflowHealth') {}
+>()('wallpaperdb.wallpaper.creation.WorkflowHealth') {}

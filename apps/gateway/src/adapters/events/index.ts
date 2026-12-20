@@ -114,7 +114,7 @@ export interface NatsProjectionConsumer {
   check(): Effect.Effect<boolean>;
 }
 export const NatsProjectionConsumer = Context.Service<NatsProjectionConsumer>(
-  'wallpaperdb/gateway/adapters/events/NatsProjectionConsumer'
+  'wallpaperdb.gateway.events.NatsProjectionConsumer'
 );
 
 export class NatsProjectionStartupError extends Schema.TaggedError<NatsProjectionStartupError>()(

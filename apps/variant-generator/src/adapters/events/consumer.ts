@@ -11,7 +11,7 @@ export interface ConsumerHealth {
   check(): Effect.Effect<boolean>;
 }
 export const ConsumerHealth = Context.Service<ConsumerHealth>(
-  'wallpaperdb/variant-generator/ConsumerHealth'
+  'wallpaperdb.variant-generator.events.ConsumerHealth'
 );
 const durable = 'variant-generator-wallpaper-uploaded-consumer';
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));

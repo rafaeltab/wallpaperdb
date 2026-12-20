@@ -10,11 +10,11 @@ export class AuthorAuthentication extends Context.Service<
       authorization: string | undefined
     ) => Effect.Effect<Owner | null, AuthorAuthenticationFailure>;
   }
->()('asset/authors/Authentication') {}
+>()('wallpaperdb.asset.authors.AuthorAuthentication') {}
 
 export class AuthorAuthenticationHealth extends Context.Service<
   AuthorAuthenticationHealth,
   {
     readonly check: () => Effect.Effect<boolean>;
   }
->()('asset/authors/Health') {}
+>()('wallpaperdb.asset.authors.AuthorAuthenticationHealth') {}

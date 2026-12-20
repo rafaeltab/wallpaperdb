@@ -31,8 +31,8 @@ export interface RenditionLimits {
   /** Frames times displayed Source pixels per frame. */
   readonly maxAnimationPixels: number;
 }
-/** Fidelity a stored-input processing path must show against direct Source processing of the
- * same request before it qualifies. Lossy outputs compare both results with the unencoded direct
+/** Fidelity a stored-input path must show against direct Source processing of the same
+ * request to qualify. Lossy outputs compare both results with the unencoded direct
  * resize; lossless outputs, which direct processing reproduces exactly, compare the reused
  * result with it. Errors are 8-bit levels at the 99.9th percentile of channel differences. */
 export interface ReuseQualityGate {
@@ -44,11 +44,9 @@ export interface ReuseQualityGate {
 export class SourceFailure extends Data.TaggedError('SourceFailure')<{
   readonly operation: string;
   readonly cause: unknown;
-  /** Set when the request's own deadline or the service's shutdown ended the work, rather
-   * than a fault of its input. */
+  /** Set when the request's deadline or service shutdown ended the work, not its input. */
   readonly bound?: 'deadline' | 'shutdown';
-  /** Set when the same request would fail the same way again, such as bytes or facts the
-   * processor rejects; retrying cannot help. */
+  /** Set when retrying cannot help, such as bytes or facts the processor rejects. */
   readonly persistent?: true;
 }> {}
 export interface SourceFacts {
@@ -166,7 +164,7 @@ export interface Rendition {
   readonly byteLength?: number;
   readonly facts?: RenditionProcessingFacts;
 }
-/** `knownValidators` lists validators a caller already holds; `any` accepts every Rendition. */
+/** `knownValidators` lists validators the caller holds; `any` accepts every Rendition. */
 export interface RenditionRead {
   readonly bytes: boolean;
   readonly knownValidators?: 'any' | readonly string[];
@@ -296,7 +294,7 @@ export interface RenditionProcessorPort {
 export class RenditionProcessor extends Context.Service<
   RenditionProcessor,
   RenditionProcessorPort
->()('asset/sources/RenditionProcessor') {}
+>()('wallpaperdb.asset.sources.RenditionProcessor') {}
 export type SourceOperation = 'add' | 'replace-one' | 'replace-set';
 export interface CandidateIntent {
   readonly operation: SourceOperation;
@@ -393,7 +391,7 @@ export type SourceChangeOutcome =
     }
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'rejected'; readonly reason: string };
-/** Serializes one Asset. The callback is pure, receives a detached state, and cannot
+/** Serializes one Asset. The pure callback receives a detached state and cannot
  * escape transaction resources. State, immutable Source metadata, cleanup deadlines,
  * initial analysis provenance and confirmation outbox commit together. Retirement records
  * evidence expiry once on the immutable Source row, without hydrating retirement history.
@@ -436,7 +434,7 @@ export interface SourceStorePort {
   readonly releaseRead: (readId: string) => Effect.Effect<void, SourceFailure>;
 }
 export class SourceStore extends Context.Service<SourceStore, SourceStorePort>()(
-  'asset/sources/Store'
+  'wallpaperdb.asset.sources.SourceStore'
 ) {}
 /** Conditional immutable objects, verified by digest on replay including an ambiguous
  * successful write. Prepare copies to the reserved immutable Source identity before
@@ -467,7 +465,7 @@ export interface SourceBytesPort {
   >;
 }
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
-  'asset/sources/Bytes'
+  'wallpaperdb.asset.sources.SourceBytes'
 ) {}
 export interface MaterializedRecordsPort {
   readonly record: (
@@ -478,7 +476,7 @@ export interface MaterializedRecordsPort {
 export class MaterializedRecords extends Context.Service<
   MaterializedRecords,
   MaterializedRecordsPort
->()('asset/sources/MaterializedRecords') {}
+>()('wallpaperdb.asset.sources.MaterializedRecords') {}
 export interface MaterializedBytesPort {
   readonly put: (
     assetId: string,
@@ -500,7 +498,7 @@ export interface MaterializedBytesPort {
   >;
 }
 export class MaterializedBytes extends Context.Service<MaterializedBytes, MaterializedBytesPort>()(
-  'asset/sources/MaterializedBytes'
+  'wallpaperdb.asset.sources.MaterializedBytes'
 ) {}
 export interface MandatoryInspectionPort {
   readonly inspect: (
@@ -515,7 +513,7 @@ export interface MandatoryInspectionPort {
 export class MandatoryInspection extends Context.Service<
   MandatoryInspection,
   MandatoryInspectionPort
->()('asset/sources/MandatoryInspection') {}
+>()('wallpaperdb.asset.sources.MandatoryInspection') {}
 /** A driving stream owns cancellation of a blocked next() and its transport resources. */
 export interface SourceUpload extends AsyncIterable<Uint8Array> {
   readonly cancel: () => void;
@@ -615,7 +613,9 @@ export interface SourcesPort {
     SourceFailure
   >;
 }
-export class Sources extends Context.Service<Sources, SourcesPort>()('asset/sources/Sources') {}
+export class Sources extends Context.Service<Sources, SourcesPort>()(
+  'wallpaperdb.asset.sources.Sources'
+) {}
 export interface SourcePublication {
   readonly confirmation: SourceConfirmation;
   readonly id: string;
@@ -638,4 +638,4 @@ export interface SourceAcceptanceOutboxPort {
 export class SourceAcceptanceOutbox extends Context.Service<
   SourceAcceptanceOutbox,
   SourceAcceptanceOutboxPort
->()('asset/sources/AcceptanceOutbox') {}
+>()('wallpaperdb.asset.sources.SourceAcceptanceOutbox') {}

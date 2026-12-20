@@ -22,7 +22,7 @@ class CommandRoutingError extends Data.TaggedError('CommandRoutingError')<{
 export class ProtectedCommandHealth extends Context.Service<
   ProtectedCommandHealth,
   { readonly check: () => Effect.Effect<boolean> }
->()('asset/commands/Health') {}
+>()('wallpaperdb.asset.commands.ProtectedCommandHealth') {}
 export interface ProtectedCommandOptions {
   readonly url: string;
   readonly credential: { readonly user: string; readonly password: string };

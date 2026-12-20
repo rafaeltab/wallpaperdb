@@ -57,7 +57,9 @@ export interface RebaseHosting {
     readonly destinationPr?: number;
   }): Effect.Effect<boolean, Unavailable>;
 }
-export const RebaseHosting = Context.Service<RebaseHosting>('wallpaperdb.factory.RebaseHosting');
+export const RebaseHosting = Context.Service<RebaseHosting>(
+  'wallpaperdb.factory.rebase.RebaseHosting'
+);
 
 export interface ReplayComparison {
   readonly expectedHead: string;
@@ -95,7 +97,9 @@ export interface RebaseSource {
     classification?: ResolutionClassification
   ): Effect.Effect<'published' | 'lease-rejected', Unavailable>;
 }
-export const RebaseSource = Context.Service<RebaseSource>('wallpaperdb.factory.RebaseSource');
+export const RebaseSource = Context.Service<RebaseSource>(
+  'wallpaperdb.factory.rebase.RebaseSource'
+);
 
 export interface PublishedPull {
   readonly pr: number;
@@ -150,7 +154,9 @@ export interface RebaseResolver {
     Unavailable
   >;
 }
-export const RebaseResolver = Context.Service<RebaseResolver>('wallpaperdb.factory.RebaseResolver');
+export const RebaseResolver = Context.Service<RebaseResolver>(
+  'wallpaperdb.factory.rebase.RebaseResolver'
+);
 
 export type RebaseProgress =
   | { readonly phase: 'pinned'; readonly comparison: PinnedComparison }
@@ -192,4 +198,6 @@ export interface ManagedRebase {
     progress?: RebaseProgress
   ): Effect.Effect<RebaseOutcome, Unavailable>;
 }
-export const ManagedRebase = Context.Service<ManagedRebase>('wallpaperdb.factory.ManagedRebase');
+export const ManagedRebase = Context.Service<ManagedRebase>(
+  'wallpaperdb.factory.rebase.ManagedRebase'
+);

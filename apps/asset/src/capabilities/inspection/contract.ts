@@ -77,7 +77,7 @@ export interface InspectionStorePort {
   ) => Effect.Effect<boolean, InspectionFailure>;
 }
 export class InspectionStore extends Context.Service<InspectionStore, InspectionStorePort>()(
-  'asset/inspection/Store'
+  'wallpaperdb.asset.inspection.InspectionStore'
 ) {}
 /** Reads only the immutable Source bytes. Interruption stops and reaps native work. */
 export interface SupplementaryInspectorPort {
@@ -91,7 +91,7 @@ export interface SupplementaryInspectorPort {
 export class SupplementaryInspector extends Context.Service<
   SupplementaryInspector,
   SupplementaryInspectorPort
->()('asset/inspection/Inspector') {}
+>()('wallpaperdb.asset.inspection.SupplementaryInspector') {}
 
 export type CapabilityFormat = 'jpg' | 'png' | 'webp' | 'avif' | 'gif';
 /** The #458 capability snapshot, also the successful capabilities read. */
@@ -149,5 +149,5 @@ export interface InspectionPort {
   ) => Effect.Effect<{ readonly completed: number; readonly failed: number }, InspectionFailure>;
 }
 export class Inspection extends Context.Service<Inspection, InspectionPort>()(
-  'asset/inspection/Inspection'
+  'wallpaperdb.asset.inspection.Inspection'
 ) {}

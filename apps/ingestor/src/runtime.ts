@@ -42,7 +42,7 @@ export class HttpExecution extends Context.Service<
     run<A, E>(effect: Effect.Effect<A, E, HttpServices>, options?: Effect.RunOptions): Promise<A>;
     drain(timeoutMs: number): Effect.Effect<void>;
   }
->()('wallpaperdb.ingestor/http/Execution') {}
+>()('wallpaperdb.ingestor.http.Execution') {}
 
 /** Requests share services and remain owned by the application's resource scope. */
 export const httpExecutionLayer = Layer.effect(

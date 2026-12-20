@@ -32,14 +32,16 @@ export interface EventsHealth {
   check(): Effect.Effect<boolean>;
 }
 export const EventsHealth = Context.Service<EventsHealth>(
-  'wallpaperdb/color-extractor/EventsHealth'
+  'wallpaperdb.color-extractor.events.EventsHealth'
 );
 export interface NatsBroker {
   readonly connection: NatsConnection;
   readonly client: JetStreamClient;
   readonly manager: JetStreamManager;
 }
-export const NatsBroker = Context.Service<NatsBroker>('wallpaperdb/color-extractor/NatsBroker');
+export const NatsBroker = Context.Service<NatsBroker>(
+  'wallpaperdb.color-extractor.events.NatsBroker'
+);
 export function broker<A>(operation: string, run: () => Promise<A>) {
   return Effect.tryPromise({
     try: run,

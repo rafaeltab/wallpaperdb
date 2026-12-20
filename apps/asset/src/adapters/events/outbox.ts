@@ -8,7 +8,7 @@ import { broker, BrokerFailure, NatsBroker, type NatsEventsOptions } from './bro
 export interface OutboxHealth {
   check(): Effect.Effect<boolean>;
 }
-export const OutboxHealth = Context.Service<OutboxHealth>('wallpaperdb/asset/OutboxHealth');
+export const OutboxHealth = Context.Service<OutboxHealth>('wallpaperdb.asset.events.OutboxHealth');
 // Keep the historical CloudEvent source and deduplication key across the service rename.
 // See the service upgrade guide before changing persistent event identities.
 const publish = Effect.fn('asset.events.publish-envelope')(function* (

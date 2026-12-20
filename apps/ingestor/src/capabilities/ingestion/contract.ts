@@ -59,7 +59,7 @@ export interface ContentInspection {
 }
 
 export const ContentInspection = Context.Service<ContentInspection>(
-  'wallpaperdb.ingestor.ingestion.inspection'
+  'wallpaperdb.ingestor.ingestion.ContentInspection'
 );
 
 export interface AssetReference {
@@ -84,7 +84,9 @@ export interface AssetStorage {
   >;
 }
 
-export const AssetStorage = Context.Service<AssetStorage>('wallpaperdb.ingestor.ingestion.assets');
+export const AssetStorage = Context.Service<AssetStorage>(
+  'wallpaperdb.ingestor.ingestion.AssetStorage'
+);
 
 export interface UploadedWallpaper {
   readonly id: string;
@@ -110,7 +112,9 @@ export interface UploadEvents {
   publish(event: UploadedEvent): Effect.Effect<void, IngestionUnavailable>;
 }
 
-export const UploadEvents = Context.Service<UploadEvents>('wallpaperdb.ingestor.ingestion.events');
+export const UploadEvents = Context.Service<UploadEvents>(
+  'wallpaperdb.ingestor.ingestion.UploadEvents'
+);
 
 export interface UploadReceipt {
   readonly id: string;
@@ -142,7 +146,7 @@ export interface Ingestion {
   cleanup(): Effect.Effect<void, IngestionUnavailable>;
 }
 
-export const Ingestion = Context.Service<Ingestion>('wallpaperdb.ingestor.ingestion');
+export const Ingestion = Context.Service<Ingestion>('wallpaperdb.ingestor.ingestion.Ingestion');
 
 export interface IngestionIdentity {
   next(): Effect.Effect<{
@@ -155,7 +159,7 @@ export interface IngestionIdentity {
 }
 
 export const IngestionIdentity = Context.Service<IngestionIdentity>(
-  'wallpaperdb.ingestor.ingestion.identity'
+  'wallpaperdb.ingestor.ingestion.IngestionIdentity'
 );
 
 export interface UploadRecord {
@@ -199,5 +203,5 @@ export interface IngestionStore {
 }
 
 export const IngestionStore = Context.Service<IngestionStore>(
-  'wallpaperdb.ingestor.ingestion.store'
+  'wallpaperdb.ingestor.ingestion.IngestionStore'
 );

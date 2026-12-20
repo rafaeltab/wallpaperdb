@@ -12,7 +12,7 @@ export interface ConsumerHealth {
   check(): Effect.Effect<boolean>;
 }
 export const ConsumerHealth = Context.Service<ConsumerHealth>(
-  'wallpaperdb/color-extractor/ConsumerHealth'
+  'wallpaperdb.color-extractor.events.ConsumerHealth'
 );
 const durable = 'color-extractor-wallpaper-uploaded-consumer';
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));

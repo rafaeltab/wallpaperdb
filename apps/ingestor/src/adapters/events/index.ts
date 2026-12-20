@@ -24,7 +24,7 @@ export interface UploadEventsHealth {
   check(): Effect.Effect<boolean>;
 }
 export const UploadEventsHealth = Context.Service<UploadEventsHealth>(
-  'wallpaperdb.ingestor.events.health'
+  'wallpaperdb.ingestor.events.UploadEventsHealth'
 );
 const broker = <A>(operation: string, send: () => Promise<A>) =>
   Effect.tryPromise({

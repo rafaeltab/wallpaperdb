@@ -12,7 +12,7 @@ import { encodeSourceConfirmation } from './confirmation.js';
 export class SourceConfirmationHealth extends Context.Service<
   SourceConfirmationHealth,
   { readonly check: () => Effect.Effect<boolean> }
->()('asset/sources/ConfirmationHealth') {}
+>()('wallpaperdb.asset.sources.SourceConfirmationHealth') {}
 interface Options {
   readonly url: string;
   readonly credential: { readonly password: string };

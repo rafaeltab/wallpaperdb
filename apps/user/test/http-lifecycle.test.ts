@@ -7,7 +7,7 @@ import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './helpe
 
 describe('HTTP composition startup', drivingAdapterUnitTests, () => {
   it('releases already acquired resources when a later layer fails to start', async () => {
-    const Resource = Context.Service<{ readonly acquired: true }>('test.startup.Resource');
+    const Resource = Context.Service<{ readonly acquired: true }>('wallpaperdb.user.test.Resource');
     const events: string[] = [];
     const resource = Layer.effect(
       Resource,

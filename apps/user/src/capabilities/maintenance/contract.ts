@@ -46,7 +46,7 @@ export interface MaintenanceStore {
 }
 
 export const MaintenanceStore = Context.Service<MaintenanceStore>(
-  'wallpaperdb.user.MaintenanceStore'
+  'wallpaperdb.user.maintenance.MaintenanceStore'
 );
 
 /** Publishes the recorded event using its original identity; success requires durable broker acceptance. */
@@ -54,7 +54,9 @@ export interface ProfileEvents {
   publish(eventId: string): Effect.Effect<void, MaintenanceFailure>;
 }
 
-export const ProfileEvents = Context.Service<ProfileEvents>('wallpaperdb.user.ProfileEvents');
+export const ProfileEvents = Context.Service<ProfileEvents>(
+  'wallpaperdb.user.maintenance.ProfileEvents'
+);
 
 export interface Maintenance {
   expireAliases(
@@ -69,4 +71,4 @@ export interface Maintenance {
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
 }
 
-export const Maintenance = Context.Service<Maintenance>('wallpaperdb.user.Maintenance');
+export const Maintenance = Context.Service<Maintenance>('wallpaperdb.user.maintenance.Maintenance');

@@ -86,7 +86,7 @@ export interface CatalogProjectionPort {
 }
 
 export class CatalogProjection extends Context.Service<CatalogProjection, CatalogProjectionPort>()(
-  'asset/catalog/CatalogProjection'
+  'wallpaperdb.asset.catalog.CatalogProjection'
 ) {}
 
 /** Publications may repeat after an ambiguous broker response. Identity and payload
@@ -101,7 +101,7 @@ export interface CatalogOutboxPort {
 }
 
 export class CatalogOutbox extends Context.Service<CatalogOutbox, CatalogOutboxPort>()(
-  'asset/catalog/CatalogOutbox'
+  'wallpaperdb.asset.catalog.CatalogOutbox'
 ) {}
 
 export interface CatalogHealthPort {
@@ -109,5 +109,5 @@ export interface CatalogHealthPort {
 }
 
 export class CatalogHealth extends Context.Service<CatalogHealth, CatalogHealthPort>()(
-  'asset/catalog/CatalogHealth'
+  'wallpaperdb.asset.catalog.CatalogHealth'
 ) {}

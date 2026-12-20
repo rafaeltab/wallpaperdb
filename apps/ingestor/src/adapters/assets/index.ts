@@ -25,7 +25,9 @@ export interface AssetsConfig {
 export interface AssetsHealth {
   check(): Effect.Effect<boolean>;
 }
-export const AssetsHealth = Context.Service<AssetsHealth>('wallpaperdb.ingestor.assets.health');
+export const AssetsHealth = Context.Service<AssetsHealth>(
+  'wallpaperdb.ingestor.assets.AssetsHealth'
+);
 
 const key = (reference: AssetReference) =>
   `${reference.wallpaperId}/original.${reference.extension}`;

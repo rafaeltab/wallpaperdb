@@ -20,7 +20,6 @@ export {
   type PopulationAsset,
   type Run,
   type RunOutcome,
-  type RunState,
   type RunWork,
   type StartRejection,
   type StartResult,

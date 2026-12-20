@@ -68,7 +68,8 @@ export async function scheduleMaterialization(
         generation: sql`${materializationJobs.generation} + 1`,
         context: sql`excluded.context`,
         status: sql`CASE WHEN ${running} THEN 'running' ELSE 'pending' END`,
-        attempts: sql`CASE WHEN ${running} THEN ${materializationJobs.attempts} ELSE 0 END`,
+        // A running holder settles a changed generation as fresh; a crashed one gets a full budget.
+        attempts: 0,
         availableAt: sql`CASE WHEN ${running} THEN ${materializationJobs.availableAt} ELSE now() END`,
         notifiedAt: null,
         notificationId: sql`gen_random_uuid()::text`,

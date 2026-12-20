@@ -129,12 +129,13 @@ export function controlledMaterializationStore(
       Effect.sync(() => {
         const job = held(work);
         if (!job) return;
-        Object.assign(job, {
-          status: 'pending',
-          attempts: Math.max(0, job.attempts - 1),
-          availableAt: retryAt,
-          leaseId: null,
-        });
+        release(job, work, () =>
+          Object.assign(job, {
+            status: 'pending',
+            attempts: Math.max(0, job.attempts - 1),
+            availableAt: retryAt,
+          })
+        );
       }),
     pendingAlerts: (applicationIds) =>
       Effect.sync(() => {
@@ -180,9 +181,8 @@ export function controlledMaterializationStore(
         return;
       }
       job.generation++;
-      Object.assign(job, { notified: false, notificationId: randomUUID() });
-      if (job.status !== 'running')
-        Object.assign(job, { status: 'pending', attempts: 0, availableAt: 0 });
+      Object.assign(job, { attempts: 0, notified: false, notificationId: randomUUID() });
+      if (job.status !== 'running') Object.assign(job, { status: 'pending', availableAt: 0 });
     },
   };
 }

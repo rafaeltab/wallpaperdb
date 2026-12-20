@@ -222,4 +222,20 @@ export function materializationStoreContract(
       expect(await run(harness.port.outcomes('asset_crash'))).toEqual([noOp('a')]);
     })
   );
+
+  it(
+    'gives work rescheduled during its final attempt a fresh attempt after its worker crashes',
+    options,
+    withHarness(async (harness) => {
+      await harness.schedule('asset_rescheduled');
+      for (let attempt = 1; attempt < 3; attempt++) {
+        expect(await claim(harness, 'asset_rescheduled')).toMatchObject({ attempts: attempt });
+        await harness.expireLease('asset_rescheduled');
+      }
+      expect(await claim(harness, 'asset_rescheduled')).toMatchObject({ attempts: 3 });
+      await harness.schedule('asset_rescheduled');
+      await harness.expireLease('asset_rescheduled');
+      expect(await claim(harness, 'asset_rescheduled')).toMatchObject({ attempts: 1 });
+    })
+  );
 }

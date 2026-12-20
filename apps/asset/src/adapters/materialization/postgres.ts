@@ -317,9 +317,13 @@ export function materializationPostgresLayer(options: Options) {
               await tx
                 .update(materializationJobs)
                 .set({
-                  status: 'pending',
-                  attempts: Math.max(0, row.attempts - 1),
-                  availableAt: new Date(retryAt),
+                  ...(rescheduled(row, work)
+                    ? fresh
+                    : {
+                        status: 'pending',
+                        attempts: Math.max(0, row.attempts - 1),
+                        availableAt: new Date(retryAt),
+                      }),
                   leaseId: null,
                 })
                 .where(leased(work));

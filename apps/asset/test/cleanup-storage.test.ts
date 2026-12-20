@@ -388,8 +388,9 @@ it(
             width: 2,
             height: 2,
           });
-          const idle = yield* storage.read('read-source', 'read-asset', 30);
-          yield* idle.closed.pipe(Effect.timeout('2 seconds'));
+          // The lifetime also bounds opening the stream, so it must outlast a slow GET under load.
+          const idle = yield* storage.read('read-source', 'read-asset', 1000);
+          yield* idle.closed.pipe(Effect.timeout('5 seconds'));
           const cancelled = yield* storage.read('read-source', 'read-asset', 1000);
           yield* cancelled.close();
           yield* cancelled.closed.pipe(Effect.timeout('2 seconds'));

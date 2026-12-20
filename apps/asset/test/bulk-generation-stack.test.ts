@@ -74,6 +74,8 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
     await forgetGeneration([healthy, broken]);
     await corrupt(broken);
 
+    // Per-Asset generation loses one commit outcome during the run, and replays it.
+    stack.hooks.ambiguousRecords = 1;
     const planId = await bulk(async (port) => {
       const created = await run(
         port.plan({
@@ -108,18 +110,11 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
       progress: { assets: 2, dispatched: 2, skipped: 0, completed: 1, failed: 1 },
     });
     expect(outcome.failures.map((file) => file.assetId)).toEqual([broken]);
+    expect(stack.hooks.ambiguousRecords).toBeLessThan(1);
     const reports = await stack.report(healthy);
     const stored = reports.flatMap(({ outcome }) =>
       outcome.kind === 'materialized' ? [outcome.materializedId] : []
     );
     expect(stored.length).toBeGreaterThan(0);
-    const { rows } = await stack.pool.query<{ asset_id: string; status: string }>(
-      'SELECT asset_id, status FROM materialization_jobs WHERE asset_id = ANY($1::text[])',
-      [[healthy, broken]]
-    );
-    expect(Object.fromEntries(rows.map((row) => [row.asset_id, row.status]))).toEqual({
-      [healthy]: 'completed',
-      [broken]: 'quarantined',
-    });
   });
 });

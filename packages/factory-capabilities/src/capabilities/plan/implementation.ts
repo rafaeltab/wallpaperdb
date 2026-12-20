@@ -119,15 +119,15 @@ function selectionEvidence(input: PlanningInput, implementations: readonly Imple
 type SelectionEvidence = ReturnType<typeof selectionEvidence>;
 
 function selectionReason(
-  item: ImplementationSelection,
+  action: ImplementationAction,
   input: PlanningInput,
   duplicates: boolean,
-  evidence: SelectionEvidence,
-  action?: ImplementationAction
+  evidence: SelectionEvidence
 ) {
+  const item = implementationSelection(action);
   const issue = input.issues.find((i) => i.number === item.issue);
   if (!issue) return messages.unknownIssueInProposal;
-  const actionBackedBase = action?.base.kind === 'action';
+  const actionBackedBase = action.base.kind === 'action';
   const excluded = exclusion(issue, actionBackedBase);
   if (excluded) return excluded;
   if (evidence.cyclic(item.issue)) return messages.cyclicExplicitDependencies;
@@ -135,11 +135,8 @@ function selectionReason(
   if (actionBackedBase)
     return semanticReason(item, input.admissions, evidence, evidence.actionBackedJobs);
 
-  const jobs = action
-    ? filterRebasedCiWait(evidence.jobs, includedIssues(action), evidence.plan)
-    : evidence.jobs;
-  if (locallyBlocked(issue.blockers, action ? jobs : (input.jobs ?? [])))
-    return messages.prerequisiteJobActiveOrParked;
+  const jobs = filterRebasedCiWait(evidence.jobs, item.includeCodeFromIssues, evidence.plan);
+  if (locallyBlocked(issue.blockers, jobs)) return messages.prerequisiteJobActiveOrParked;
   return semanticReason(item, input.admissions, evidence, jobs);
 }
 
@@ -181,10 +178,14 @@ function repeated(issue: number, proposal: Selections) {
   );
 }
 function validate(
-  proposal: Selections,
+  deferred: Proposal['deferred'],
   input: PlanningInput,
   implementations: readonly ImplementationAction[] = []
 ) {
+  const proposal: Selections = {
+    selections: implementations.map(implementationSelection),
+    deferred,
+  };
   const evidence = selectionEvidence(input, implementations);
   const selectedIssues = new Set(proposal.selections.map((item) => item.issue));
   const actionBackedBases = new Set(
@@ -214,20 +215,15 @@ function validate(
       (evidence.cyclic(i.number) ? messages.cyclicExplicitDependencies : undefined);
     return reason ? [{ issue: i.number, reason }] : [];
   });
-  for (const item of proposal.selections) {
+  for (const action of implementations) {
+    const item = implementationSelection(action);
     const reason = omittedMandatory
       ? messages.mandatoryPrerequisiteOmitted
       : invalidBatch
         ? messages.inclusionNamesUnfinishedSelectedWork
         : overCapacity
           ? messages.proposalExceedsMaximumSelections
-          : selectionReason(
-              item,
-              input,
-              repeated(item.issue, proposal),
-              evidence,
-              implementations.find((action) => action.issue === item.issue)
-            );
+          : selectionReason(action, input, repeated(item.issue, proposal), evidence);
     if (reason) rejected.push({ issue: item.issue, reason });
     else selected.push(item);
   }
@@ -262,8 +258,8 @@ function validateActionProposal(proposal: Proposal, input: PlanningInput) {
   const selections = implementations.map(implementationSelection);
   const rejected = invalid
     ? [{ issue: 0, reason: invalid }]
-    : validate({ selections, deferred: proposal.deferred }, input, implementations).rejected.filter(
-        (item) => selections.some((selection) => selection.issue === item.issue)
+    : validate(proposal.deferred, input, implementations).rejected.filter((item) =>
+        selections.some((selection) => selection.issue === item.issue)
       );
   if (rejected.length) return { additions: [], rejected };
   return { additions, rejected: proposal.deferred };
@@ -447,7 +443,7 @@ export const PlanLive = Layer.effect(
             const validated =
               input.actionPlan !== undefined || proposal.additions
                 ? validateActionProposal(proposal, input)
-                : validate({ selections: [], deferred: proposal.deferred }, input);
+                : validate(proposal.deferred, input);
             const preview: Preview = { kind: 'preview', ...validated, input, modelAttemptId };
             const rejected = yield* verifyPreview(proposal, preview, attempt);
             if (rejected) return rejected;

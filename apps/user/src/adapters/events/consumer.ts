@@ -28,7 +28,7 @@ export interface ConsumerHealth {
   check(): Effect.Effect<boolean>;
 }
 export const ConsumerHealth = Context.Service<ConsumerHealth>(
-  'wallpaperdb.user.adapters.ConsumerHealth'
+  'wallpaperdb.user.events.ConsumerHealth'
 );
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 const retryDelay = (message: JsMsg, options: EventsOptions) =>

@@ -14,11 +14,11 @@ export interface EventsBroker {
   readonly client: JetStreamClient;
   readonly manager: JetStreamManager;
 }
-export const EventsBroker = Context.Service<EventsBroker>('wallpaperdb.user.adapters.EventsBroker');
+export const EventsBroker = Context.Service<EventsBroker>('wallpaperdb.user.events.EventsBroker');
 export interface EventsHealth {
   check(): Effect.Effect<boolean>;
 }
-export const EventsHealth = Context.Service<EventsHealth>('wallpaperdb.user.adapters.EventsHealth');
+export const EventsHealth = Context.Service<EventsHealth>('wallpaperdb.user.events.EventsHealth');
 export function broker<A>(operation: string, run: () => Promise<A>) {
   return Effect.tryPromise({
     try: run,

@@ -5,6 +5,8 @@ import type { RenditionRequest } from '../sources/index.js';
 export class MaterializationFailure extends Data.TaggedError('MaterializationFailure')<{
   readonly operation: string;
   readonly cause: unknown;
+  /** Set when the work stopped because the process is shutting down, not because it failed. */
+  readonly bound?: 'shutdown';
 }> {}
 
 /** One configured target: its canonical request identity and the normalized request. */

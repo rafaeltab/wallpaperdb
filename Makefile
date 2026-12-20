@@ -78,7 +78,7 @@ FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
-        format lint lint-fix check-types check run docker-status docker-run boat-start boat-sync boat-run boat-forward boat-stop \
+        format lint lint-fix check-types check check-package run docker-status docker-run boat-start boat-sync boat-run boat-forward boat-stop \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
@@ -159,6 +159,13 @@ check-types: ## Type-check workspaces and root tooling (optional PACKAGE)
 
 check: ## Build, lint, and type-check (optional PACKAGE)
 	@$(TURBO) run build lint check-types $(REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+
+CHECK_PACKAGE_TASKS := build lint lint:architecture check-types format:check test:unit test:integration coverage check-crap
+
+check-package: ## Build, lint, type-check, format-check, test, cover, and CRAP-check one workspace before make ci (requires PACKAGE)
+	$(if $(PACKAGE),,$(error check-package requires PACKAGE, e.g. make check-package PACKAGE=web))
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,$(TURBO) run crap:validate --filter=// $(TURBO_OUTPUT) >&2)
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,$(CHECK_PACKAGE_TASKS),$(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped,$(COVERAGE_TURBO_CONCURRENCY),check-package)
 
 run: ## Run a package.json script (requires PACKAGE and SCRIPT; optional ARGS)
 	$(if $(PACKAGE),,$(error run requires PACKAGE, e.g. make run PACKAGE=web SCRIPT=preview))
@@ -268,7 +275,7 @@ COVERAGE_CONCURRENCY ?= $(if $(filter 1,$(CI_CONCURRENCY)),1,2)
 COVERAGE_DOCKER_CONCURRENCY ?= 1
 COVERAGE_TURBO_CONCURRENCY ?= $(if $(filter 1,$(COVERAGE_CONCURRENCY)),1,12)
 CRAP_FILTERS = $(if $(PACKAGE),,--filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e') $(TURBO_FLAGS)
-run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(1) --)) $(TURBO) run $(1) $(2) --concurrency=$(or $(3),1)
+run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(or $(4),$(1)) --)) $(TURBO) run $(1) $(2) --concurrency=$(or $(3),1)
 
 coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,coverage,$(if $(PACKAGE),$(TURBO_FLAGS),--filter=// $(TURBO_FLAGS)) $(TURBO_OUTPUT),$(COVERAGE_TURBO_CONCURRENCY))

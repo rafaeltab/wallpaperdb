@@ -29,7 +29,7 @@ export type MaterializationDecision =
         | 'inspection-failed'
         | GifIneligibility;
     }
-  | { readonly kind: 'unqualified'; readonly reason: 'hdr' | 'encoding' | 'motion' | 'depth' }
+  | { readonly kind: 'unqualified'; readonly reason: 'hdr' | 'motion' | 'depth' }
   /** The selected Source's bytes are the target; nothing is generated or identified. */
   | { readonly kind: 'source'; readonly sourceId: string }
   | {
@@ -43,8 +43,6 @@ export type MaterializationDecision =
 
 /** GIF keeps neither fractional alpha nor more than 8 bits per sample. */
 type GifIneligibility = 'gif-fractional-alpha' | 'gif-precision';
-
-const storedFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp', 'avif', 'gif']);
 
 /** Why a GIF of these Source pixels would lose fidelity the Source has: alpha that only a
  * threshold could keep, or samples wider than 8 bits. */
@@ -109,7 +107,6 @@ const fullFrame = (request: RenditionRequest, state: SourceState, plan: Processi
 
 function unqualified(plan: ProcessingPlan) {
   if (plan.range !== 'sdr') return 'hdr' as const;
-  if (!storedFormats.has(plan.format)) return 'encoding' as const;
   if (plan.motion !== 'static') return 'motion' as const;
   if (plan.depth.kind !== 'single' || plan.depth.bits !== 8) return 'depth' as const;
   return undefined;
@@ -177,8 +174,9 @@ function unservedReason(request: RenditionRequest, state: SourceState) {
 }
 
 /** Selects the supplying Source with delivery's own rules, from the Sources alone, and admits
- * only full-frame matching-aspect SDR output in a stored encoding. HDR requests are not
- * qualified for storage yet, and nothing is cropped, padded, stretched or enlarged. */
+ * only full-frame matching-aspect static 8-bit SDR output, and GIF only where it keeps the
+ * Source's alpha and precision. HDR requests are not qualified for storage yet, and nothing is
+ * cropped, padded, stretched or enlarged. */
 export function decideMaterialization(
   state: SourceState,
   request: RenditionRequest,

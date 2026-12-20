@@ -104,23 +104,6 @@ test "$stage" != "$CI_TEST_FAILURE"
 	}
 }
 
-function crapCalls(mode = "errors-only") {
-	return [
-		{
-			stage: "crap-threshold",
-			args: "run crap:validate --filter=// --output-logs=errors-only",
-			suiteSlots: "",
-			dockerSlots: "",
-		},
-		{
-			stage: "crap",
-			args: `run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=${mode}`,
-			suiteSlots: "",
-			dockerSlots: "",
-		},
-	];
-}
-
 describe.each(["", "1"])(
 	"ci FORCE=%s failure propagation",
 	serviceCompositionTests,
@@ -147,7 +130,7 @@ describe.each(["", "1"])(
 			},
 		);
 
-		it("reports success only after every stage succeeds", () => {
+		it("reports success only after every stage succeeds, checking CRAP without forcing coverage again", () => {
 			const result = runCi(force, "none");
 			expect(result.status).toBe(0);
 			expect(result.calls.map(({ stage }) => stage)).toEqual([
@@ -155,6 +138,20 @@ describe.each(["", "1"])(
 				"coverage",
 				"crap-threshold",
 				"crap",
+			]);
+			expect(result.calls.slice(2)).toEqual([
+				{
+					stage: "crap-threshold",
+					args: "run crap:validate --filter=// --output-logs=errors-only",
+					suiteSlots: "",
+					dockerSlots: "",
+				},
+				{
+					stage: "crap",
+					args: "run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=errors-only",
+					suiteSlots: "",
+					dockerSlots: "",
+				},
 			]);
 			expect(result.output).toMatch(/All local CI checks passed in \d+s/);
 			expect(result.output).toContain("Coverage report: coverage/lcov.info");
@@ -168,7 +165,7 @@ it.each([
 	{ overrides: [], mode: "errors-only" },
 	{ overrides: ["CI_OUTPUT_LOGS=full"], mode: "full" },
 ])(
-	"sets $mode output for every CI stage",
+	"sets $mode output for the workspace, coverage, and CRAP stages",
 	serviceCompositionTests,
 	({ overrides, mode }) => {
 		const result = runCi("", "none", ...overrides);
@@ -186,7 +183,18 @@ it.each([
 				suiteSlots: "2",
 				dockerSlots: "1",
 			},
-			...crapCalls(mode),
+			{
+				stage: "crap-threshold",
+				args: "run crap:validate --filter=// --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
+			},
+			{
+				stage: "crap",
+				args: `run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=${mode}`,
+				suiteSlots: "",
+				dockerSlots: "",
+			},
 		]);
 	},
 );
@@ -210,7 +218,18 @@ it(
 				suiteSlots: "1",
 				dockerSlots: "1",
 			},
-			...crapCalls(),
+			{
+				stage: "crap-threshold",
+				args: "run crap:validate --filter=// --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
+			},
+			{
+				stage: "crap",
+				args: "run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
+			},
 		]);
 	},
 );
@@ -234,7 +253,18 @@ it(
 				suiteSlots: "1",
 				dockerSlots: "1",
 			},
-			...crapCalls(),
+			{
+				stage: "crap-threshold",
+				args: "run crap:validate --filter=// --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
+			},
+			{
+				stage: "crap",
+				args: "run check-crap --filter=!@wallpaperdb/scripts --filter=!@wallpaperdb/web-e2e --concurrency=1 --output-logs=errors-only",
+				suiteSlots: "",
+				dockerSlots: "",
+			},
 		]);
 	},
 );

@@ -275,9 +275,21 @@ const project = z.object({
   viewerCanUpdate: z.boolean(),
 });
 
+export const missingOwner = 'missing-owner';
+export const missingProject = 'missing-project';
+/** What GitHub answers for a Project owner or a Project number it does not have. */
+export type MissingProject = typeof missingOwner | typeof missingProject;
+
+export function ownedProject<Owned>(
+  owner: { readonly projectV2: Owned | null } | null
+): Owned | MissingProject {
+  if (owner === null) return missingOwner;
+  return owner.projectV2 ?? missingProject;
+}
+
 export const readProjectData = z
-  .object({ repositoryOwner: z.object({ projectV2: project }).nullable() })
-  .transform((data) => data.repositoryOwner?.projectV2 ?? null);
+  .object({ repositoryOwner: z.object({ projectV2: project.nullable() }).nullable() })
+  .transform((data) => ownedProject(data.repositoryOwner));
 
 const contentRepository = z.object({ id: z.string(), nameWithOwner: z.string() });
 
@@ -348,15 +360,16 @@ export const projectItemPage = z
   .object({
     repositoryOwner: z
       .object({
-        projectV2: z.object({ id: z.string(), items: connectionPage(listedProjectItem) }),
+        projectV2: z
+          .object({ id: z.string(), items: connectionPage(listedProjectItem) })
+          .nullable(),
       })
       .nullable(),
   })
-  .transform(({ repositoryOwner }) =>
-    repositoryOwner === null
-      ? null
-      : { ...repositoryOwner.projectV2.items, projectId: repositoryOwner.projectV2.id }
-  );
+  .transform(({ repositoryOwner }) => {
+    const owned = ownedProject(repositoryOwner);
+    return typeof owned === 'string' ? owned : { ...owned.items, projectId: owned.id };
+  });
 
 export type Project = z.infer<typeof project>;
 export type ProjectField = z.infer<typeof projectField>;

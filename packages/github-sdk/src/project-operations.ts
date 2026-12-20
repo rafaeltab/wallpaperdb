@@ -1,26 +1,40 @@
-import type { CallOptions, GitHub, GitHubConfig, GitHubResult } from './contract.js';
+import type {
+  CallOptions,
+  GitHub,
+  GitHubConfig,
+  GitHubResult,
+  ProjectReference,
+} from './contract.js';
+import { notFound, reportsMissing } from './missing-objects.js';
 import { type Page, type PageBounds, pageBounds, readPages } from './pagination.js';
-import { indexedContents, projectIndexDocument, projectIndexPage } from './project-index.js';
 import {
   listProjectItemsDocument,
+  type MissingProject,
+  missingOwner,
   projectItemPage,
   readProjectData,
   readProjectDocument,
 } from './project.js';
+import { indexedContents, projectIndexDocument, projectIndexPage } from './project-index.js';
 import type { Requests } from './requests.js';
 import type { CallScope } from './transport.js';
 
 type ProjectOperations = Pick<GitHub, 'readProject' | 'listProjectItems' | 'readProjectIndex'>;
 
-export function ofKnownOwner<Value>(
-  read: GitHubResult<Value | null>,
-  owner: string
+export const reportsMissingProject = reportsMissing('repositoryOwner', 'projectV2');
+
+export function ofKnownProject<Value extends object>(
+  read: GitHubResult<Value | MissingProject>,
+  { owner, number }: ProjectReference
 ): GitHubResult<Value> {
   if (!read.ok) return read;
-  const { value, quota, scopes } = read;
-  if (value !== null) return { ok: true, value, quota, scopes };
-  const message = `GitHub has no user or organization ${owner}.`;
-  return { ok: false, failure: { kind: 'not-found', status: 200, message }, quota, scopes };
+  const { value } = read;
+  if (typeof value === 'object') return { ...read, value };
+  const message =
+    value === missingOwner
+      ? `GitHub has no user or organization ${owner}.`
+      : `${owner} has no Project ${number}.`;
+  return notFound(message, read);
 }
 
 export function projectOperations(requests: Requests, config: GitHubConfig): ProjectOperations {
@@ -34,7 +48,7 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
       after: string | null,
       first: number,
       call: CallScope
-    ) => Promise<GitHubResult<Read | null>>
+    ) => Promise<GitHubResult<Read | MissingProject>>
   ) {
     let first: Read | undefined;
     const read = await readPages(
@@ -42,7 +56,7 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
       bounds,
       options,
       async (after: string | null, size, call) => {
-        const page = ofKnownOwner(await readPage(after, size, call), project.owner);
+        const page = ofKnownProject(await readPage(after, size, call), project);
         if (!page.ok) return page;
         first ??= page.value;
         if (page.value.projectId === first.projectId) return page;
@@ -57,8 +71,14 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
 
   return {
     async readProject(options = {}) {
-      const read = await requests.graphql(readProjectDocument, project, readProjectData, options);
-      return ofKnownOwner(read, project.owner);
+      const read = await requests.graphql(
+        readProjectDocument,
+        project,
+        readProjectData,
+        options,
+        reportsMissingProject
+      );
+      return ofKnownProject(read, project);
     },
 
     async listProjectItems({ query = '', archivedStates, limit, pageSize, ...options } = {}) {
@@ -68,7 +88,8 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
           listProjectItemsDocument,
           { ...project, first, after, ...filter },
           projectItemPage,
-          call
+          call,
+          reportsMissingProject
         )
       );
       if (!read.ok) return read;
@@ -99,7 +120,8 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
             query,
           },
           projectIndexPage(contents),
-          call
+          call,
+          reportsMissingProject
         )
       );
       if (!read.ok) return read;

@@ -8,6 +8,7 @@ import {
   projectFieldVariables,
 } from './issue.js';
 import { restIssuePage } from './issue-dependencies.js';
+import { foundOr, reportsMissing } from './missing-objects.js';
 import { issueNumber } from './numbers.js';
 import { pageBounds, readPages } from './pagination.js';
 import { fragmentDefinitions } from './related-objects.js';
@@ -63,14 +64,17 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
   const repositoryPath = `repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}`;
   return {
     async readIssue(number, { projectFields = [], ...options } = {}) {
-      return requests.graphql(
+      const wanted = issueNumber(number);
+      const read = await requests.graphql(
         readIssueDocument(projectFields),
-        { ...repository, number: issueNumber(number), ...projectFieldVariables(projectFields) },
+        { ...repository, number: wanted, ...projectFieldVariables(projectFields) },
         z
-          .object({ repository: z.object({ issue: issueSchema(projectFields) }) })
+          .object({ repository: z.object({ issue: issueSchema(projectFields).nullable() }) })
           .transform((data) => data.repository.issue),
-        options
+        options,
+        reportsMissing('repository', 'issue')
       );
+      return foundOr(read, `The repository has no issue ${wanted}.`);
     },
 
     async listIssues({ projectFields = [], states, limit, pageSize, ...options } = {}) {

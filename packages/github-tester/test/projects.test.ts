@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { createGitHub } from '@wallpaperdb/github-sdk';
 import {
   type GitHubTester,
   httpDriver,
@@ -372,5 +373,41 @@ it(
       ],
     });
     expect(answers).toEqual([missing(8), missing(7), { data: { repositoryOwner: null } }]);
+  }
+);
+
+it(
+  'lets the SDK report a Project it does not simulate as not found',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const tester = await startGitHubTester({
+      driver: httpDriver(),
+      owner: 'octo-org',
+      repository: 'demo',
+      project: { owner: 'octo-org', number: 7 },
+    });
+    const github = createGitHub({
+      baseUrl: tester.http?.baseUrl ?? '',
+      token: tester.http?.token ?? '',
+      owner: 'octo-org',
+      repository: 'demo',
+      project: { owner: 'octo-org', number: 8 },
+    });
+
+    const reads = [
+      await github.readProject(),
+      await github.listProjectItems(),
+      await github.readProjectIndex(),
+      await github.checkProjectAccess(),
+    ];
+    await tester.stop();
+
+    const failure = { kind: 'not-found', status: 200, message: 'octo-org has no Project 8.' };
+    expect(reads.map((read) => (read.ok ? read.value : read.failure))).toEqual([
+      failure,
+      failure,
+      failure,
+      failure,
+    ]);
   }
 );

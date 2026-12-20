@@ -219,7 +219,7 @@ it.each(pullRequestConnections)(
 );
 
 it(
-  'reports a pull request GitHub does not have as a not-found GraphQL error',
+  'reports a pull request GitHub does not have as not found',
   drivenAdapterIntegrationTests,
   async () => {
     const error = notFound('pullRequest', 'a PullRequest', 45);
@@ -235,7 +235,11 @@ it(
 
         expect(result).toEqual({
           ok: false,
-          failure: { kind: 'graphql-errors', errors: [{ ...error, extensions: null }] },
+          failure: {
+            kind: 'not-found',
+            status: 200,
+            message: 'The repository has no pull request 45.',
+          },
           ...graphqlFacts,
         });
       }

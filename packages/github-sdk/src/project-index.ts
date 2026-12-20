@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defaultBranch, defaultBranchSelection } from './branches.js';
 import { connectionPage } from './connections.js';
+import { ownedProject } from './project.js';
 import { issueState, pullRequestState } from './related-objects.js';
 import { count } from './scalars.js';
 
@@ -90,19 +91,17 @@ export function projectIndexPage(contents: readonly ContentKind[]) {
       repository: z.object({ defaultBranchRef: defaultBranch }),
       repositoryOwner: z
         .object({
-          projectV2: z.object({ id: z.string(), items: connectionPage(indexedItem(contents)) }),
+          projectV2: z
+            .object({ id: z.string(), items: connectionPage(indexedItem(contents)) })
+            .nullable(),
         })
         .nullable(),
     })
-    .transform(({ repository, repositoryOwner }) =>
-      repositoryOwner === null
-        ? null
-        : {
-            ...repositoryOwner.projectV2.items,
-            projectId: repositoryOwner.projectV2.id,
-            defaultBranch: repository.defaultBranchRef,
-          }
-    );
+    .transform(({ repository, repositoryOwner }) => {
+      const owned = ownedProject(repositoryOwner);
+      if (typeof owned === 'string') return owned;
+      return { ...owned.items, projectId: owned.id, defaultBranch: repository.defaultBranchRef };
+    });
 }
 
 /**

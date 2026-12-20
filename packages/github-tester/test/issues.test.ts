@@ -33,7 +33,7 @@ it(
 );
 
 it(
-  'reports an issue the repository does not have as a not-found GraphQL error',
+  'reports an issue the repository does not have as not found',
   drivenAdapterIntegrationTests,
   async () => {
     const result = await runThroughEveryDriver(async (tester) => {
@@ -43,18 +43,7 @@ it(
 
     expect(result).toEqual({
       ok: false,
-      failure: {
-        kind: 'graphql-errors',
-        errors: [
-          {
-            type: 'NOT_FOUND',
-            message: 'Could not resolve to an Issue with the number of 2.',
-            path: ['repository', 'issue'],
-            locations: [{ line: 3, column: 5 }],
-            extensions: null,
-          },
-        ],
-      },
+      failure: { kind: 'not-found', status: 200, message: 'The repository has no issue 2.' },
       ...graphqlFacts(1),
     });
   }
@@ -82,6 +71,29 @@ it(
         ],
       },
     });
+  }
+);
+
+it(
+  'reads an issue when the only error GitHub was scripted to report calls it missing',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const result = await runThroughEveryDriver(async (tester) => {
+      const number = tester.createIssue({ title: 'Use the SDK' });
+      tester.failNextRequest({
+        kind: 'graphql-errors',
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            message: 'Could not resolve to an Issue with the number of 1.',
+            path: ['repository', 'issue'],
+          },
+        ],
+      });
+      return tester.github.readIssue(number);
+    });
+
+    expect(result).toEqual({ ok: true, value: newIssue, ...graphqlFacts(1) });
   }
 );
 

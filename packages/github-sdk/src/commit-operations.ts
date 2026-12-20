@@ -2,6 +2,7 @@ import { readBranchRefData, readBranchRefDocument } from './branch-ref.js';
 import { commitRelation } from './commit-relation.js';
 import { comparisonSchema } from './comparison.js';
 import type { GitHub, GitHubConfig } from './contract.js';
+import { foundOr } from './missing-objects.js';
 import { named } from './names.js';
 import type { Requests } from './requests.js';
 
@@ -43,15 +44,7 @@ export function commitOperations(requests: Requests, config: GitHubConfig): Comm
         readBranchRefData,
         options
       );
-      if (!read.ok) return read;
-      const { value, quota, scopes } = read;
-      if (value !== null) return { ok: true, value, quota, scopes };
-      return {
-        ok: false,
-        failure: { kind: 'not-found', status: 200, message: missingBranchMessage(name) },
-        quota,
-        scopes,
-      };
+      return foundOr(read, missingBranchMessage(name));
     },
   };
 }

@@ -6,6 +6,7 @@ import {
   missingIssueMessage,
   pageBounds,
   queryCost,
+  reportsMissing,
   withProjectFields,
 } from './reads.js';
 import { restBlockedBy } from './rest-issues.js';
@@ -33,12 +34,17 @@ export function issueOperations(simulation: GitHubSimulation, answer: Answer): I
     async readIssue(number, { projectFields, ...options } = {}) {
       const wanted = issueNumber(number);
       return answer('readIssue', options, (): Reading<Issue> => {
+        const expects = reportsMissing('repository', 'issue');
         const issue = simulation.issue(wanted);
         if (!issue) {
-          return { failure: { kind: 'graphql-errors', errors: [missingIssue(wanted)] } };
+          const message = `The repository has no issue ${wanted}.`;
+          const failure: GitHubFailure = { kind: 'not-found', status: 200, message };
+          return { failure, errors: [missingIssue(wanted)], expects };
         }
         const failure = incompleteReads([{ issue, path: 'repository.issue' }]);
-        return failure ? { failure } : { value: withProjectFields(issue, projectFields) };
+        return failure
+          ? { failure, expects }
+          : { value: withProjectFields(issue, projectFields), expects };
       });
     },
 

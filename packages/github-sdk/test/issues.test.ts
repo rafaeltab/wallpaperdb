@@ -272,7 +272,7 @@ it(
 );
 
 it(
-  'reports an issue GitHub does not have as a not-found GraphQL error',
+  'reports an issue GitHub does not have as not found',
   drivenAdapterIntegrationTests,
   async () => {
     const notFound = {
@@ -293,7 +293,7 @@ it(
 
         expect(result).toEqual({
           ok: false,
-          failure: { kind: 'graphql-errors', errors: [{ ...notFound, extensions: null }] },
+          failure: { kind: 'not-found', status: 200, message: 'The repository has no issue 999.' },
           ...graphqlFacts,
         });
       }
@@ -501,6 +501,38 @@ it.each([
       async ({ github, requests }) => {
         await expect(github.readIssues(numbers)).rejects.toThrow(new RangeError(message));
         expect(requests).toHaveLength(0);
+      }
+    );
+  }
+);
+
+it(
+  'fails the read of a missing issue with every error when GitHub lists another beside it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const notFound = {
+      type: 'NOT_FOUND',
+      path: ['repository', 'issue'],
+      message: 'Could not resolve to an Issue with the number of 999.',
+    };
+    const other = { type: 'SERVICE_UNAVAILABLE', message: 'Something went wrong' };
+
+    await withGitHubStub(
+      () =>
+        json(
+          {
+            data: { repository: { issue: null }, rateLimit: { cost: 1 } },
+            errors: [notFound, other],
+          },
+          graphqlHeaders
+        ),
+      async ({ github }) => {
+        const result = await github.readIssue(999);
+
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { kind: 'graphql-errors', errors: [notFound, other] },
+        });
       }
     );
   }

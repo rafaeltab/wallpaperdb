@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { connectionPage } from './connections.js';
 import type { GitHub, GitHubConfig, PullRequestSelection } from './contract.js';
 import { fieldsOf } from './field-selection.js';
+import { foundOr, reportsMissing } from './missing-objects.js';
 import { named } from './names.js';
 import { pullRequestNumber } from './numbers.js';
 import { pageBounds, readPages } from './pagination.js';
@@ -83,7 +84,7 @@ const selectPullRequestsDocument = (
 ${fragmentDefinitions(definitions)}`;
 
 const readPullRequestData = z
-  .object({ repository: z.object({ pullRequest: pullRequestSchema }) })
+  .object({ repository: z.object({ pullRequest: pullRequestSchema.nullable() }) })
   .transform((data) => data.repository.pullRequest);
 
 const pullRequestPage = <Node extends z.ZodTypeAny>(node: Node) =>
@@ -111,12 +112,15 @@ export function pullRequestOperations(
     },
 
     async readPullRequest(number, options = {}) {
-      return requests.graphql(
+      const wanted = pullRequestNumber(number);
+      const read = await requests.graphql(
         readPullRequestDocument,
-        { ...repository, number: pullRequestNumber(number) },
+        { ...repository, number: wanted },
         readPullRequestData,
-        options
+        options,
+        reportsMissing('repository', 'pullRequest')
       );
+      return foundOr(read, `The repository has no pull request ${wanted}.`);
     },
 
     async listPullRequests({ states, head, base, limit, pageSize, ...options } = {}) {

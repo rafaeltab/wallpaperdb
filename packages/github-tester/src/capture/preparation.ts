@@ -40,7 +40,7 @@ async function dissolve(stack: number, target: WrittenRepository): Promise<void>
     headers: {
       accept: 'application/vnd.github+json',
       authorization: `Bearer ${token}`,
-      'user-agent': 'wallpaperdb-github-sdk',
+      'user-agent': 'github-tester',
       'x-github-api-version': '2022-11-28',
     },
   });

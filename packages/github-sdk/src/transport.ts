@@ -57,7 +57,7 @@ export function createTransport(config: GitHubConfig): Transport {
   const headers = {
     accept: 'application/vnd.github+json',
     authorization: `Bearer ${config.token}`,
-    'user-agent': 'wallpaperdb-github-sdk',
+    'user-agent': config.userAgent ?? 'github-sdk',
     'x-github-api-version': '2022-11-28',
   };
 

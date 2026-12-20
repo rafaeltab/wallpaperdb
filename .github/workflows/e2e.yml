@@ -51,9 +51,8 @@ jobs:
     permissions:
       actions: read
       contents: read
-      id-token: write
     env:
-      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      USE_REMOTE_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
       COMPOSE_PROJECT_NAME: wallpaperdb
       COMPOSE_PROFILES: ''
       NODE_APP_BUILD_TARGET: testing
@@ -92,16 +91,19 @@ jobs:
       - name: Configure the non-secure browser test origin
         run: make run PACKAGE=asset SCRIPT=dev:configure ARGS='--authorized-origin http://wallpaperdb-http.test:$(INGRESS_PORT)'
 
-      - name: Set up Vercel Remote Cache
+      - name: Set up Turbo remote cache
         id: remote-cache
-        if: env.USE_VERCEL_CACHE == 'true'
-        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
-        with:
-          team: ${{ vars.TURBO_TEAM }}
+        if: env.USE_REMOTE_CACHE == 'true'
+        run: |
+          echo "TURBO_TOKEN=$TURBO_TOKEN" >> "$GITHUB_ENV"
+          echo "TURBO_REMOTE_CACHE_SIGNATURE_KEY=$TURBO_REMOTE_CACHE_SIGNATURE_KEY" >> "$GITHUB_ENV"
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Report unavailable Turbo cache
-        if: env.USE_VERCEL_CACHE != 'true'
-        run: echo '::warning::Vercel Remote Cache is unavailable for this run; Turbo tasks have no shared cache.'
+        if: env.USE_REMOTE_CACHE != 'true'
+        run: echo '::warning::The Turbo remote cache is unavailable for this run; Turbo tasks have no shared cache.'
 
       - name: Build
         run: make build
@@ -200,7 +202,7 @@ jobs:
         env:
           CAPTURE_STEP_NAME: *browser-test-step
           TURBO_TOKEN: ''
-          TURBO_TEAM: ''
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ''
 
       - name: Capture browser E2E service diagnostics
         if: failure()
@@ -239,7 +241,7 @@ jobs:
           docker-builds: 'true'
           docker-runtime: 'true'
           turbo-cache-override-step: *browser-test-step
-          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-eligible: ${{ env.USE_REMOTE_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}
 
   container_e2e:
@@ -251,9 +253,8 @@ jobs:
     permissions:
       actions: read
       contents: read
-      id-token: write
     env:
-      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      USE_REMOTE_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
       - name: Checkout code
         id: checkout
@@ -280,16 +281,19 @@ jobs:
       - name: Install dependencies
         run: make install
 
-      - name: Set up Vercel Remote Cache
+      - name: Set up Turbo remote cache
         id: remote-cache
-        if: env.USE_VERCEL_CACHE == 'true'
-        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
-        with:
-          team: ${{ vars.TURBO_TEAM }}
+        if: env.USE_REMOTE_CACHE == 'true'
+        run: |
+          echo "TURBO_TOKEN=$TURBO_TOKEN" >> "$GITHUB_ENV"
+          echo "TURBO_REMOTE_CACHE_SIGNATURE_KEY=$TURBO_REMOTE_CACHE_SIGNATURE_KEY" >> "$GITHUB_ENV"
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Report unavailable Turbo cache
-        if: env.USE_VERCEL_CACHE != 'true'
-        run: echo '::warning::Vercel Remote Cache is unavailable for this run; Turbo tasks have no shared cache.'
+        if: env.USE_REMOTE_CACHE != 'true'
+        run: echo '::warning::The Turbo remote cache is unavailable for this run; Turbo tasks have no shared cache.'
 
       - name: Build
         run: make build
@@ -309,5 +313,5 @@ jobs:
           source-files: vitest-tests.jsonl
           docker-runtime: 'true'
           turbo-summaries: 'true'
-          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-eligible: ${{ env.USE_REMOTE_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

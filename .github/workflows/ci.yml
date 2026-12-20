@@ -48,11 +48,10 @@ jobs:
     permissions:
       actions: read
       contents: read
-      id-token: write
     env:
       CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
       TURBO_RUN_SUMMARY: 'true'
-      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      USE_REMOTE_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
       - name: Checkout code
         id: checkout
@@ -86,16 +85,19 @@ jobs:
           E2E_BASE_TEST_EMAIL: ${{ secrets.E2E_BASE_TEST_EMAIL }}
           E2E_BASE_TEST_PASSWORD: ${{ secrets.E2E_BASE_TEST_PASSWORD }}
 
-      - name: Set up Vercel Remote Cache
+      - name: Set up Turbo remote cache
         id: remote-cache
-        if: env.USE_VERCEL_CACHE == 'true'
-        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
-        with:
-          team: ${{ vars.TURBO_TEAM }}
+        if: env.USE_REMOTE_CACHE == 'true'
+        run: |
+          echo "TURBO_TOKEN=$TURBO_TOKEN" >> "$GITHUB_ENV"
+          echo "TURBO_REMOTE_CACHE_SIGNATURE_KEY=$TURBO_REMOTE_CACHE_SIGNATURE_KEY" >> "$GITHUB_ENV"
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Report unavailable Turbo cache
-        if: env.USE_VERCEL_CACHE != 'true'
-        run: echo '::warning::Vercel Remote Cache is unavailable for this run; Turbo tasks have no shared cache.'
+        if: env.USE_REMOTE_CACHE != 'true'
+        run: echo '::warning::The Turbo remote cache is unavailable for this run; Turbo tasks have no shared cache.'
 
       - name: Build, lint, and type-check
         run: make check
@@ -137,5 +139,5 @@ jobs:
           source-files: vitest-tests.jsonl
           docker-runtime: 'true'
           turbo-summaries: 'true'
-          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-eligible: ${{ env.USE_REMOTE_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

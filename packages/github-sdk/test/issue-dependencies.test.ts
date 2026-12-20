@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   blockedByAnswer,
   blockingIssue,
@@ -12,10 +12,8 @@ const list = 'https://api.github.com/repositories/1492350441/issues/42/dependenc
 const link = (page: number, relation: string) =>
   `<${list}?per_page=100&page=${page}>; rel="${relation}"`;
 
-it(
-  'reads the issues that block an issue through the REST dependencies endpoint',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('issue dependencies', drivenAdapterIntegrationTests, () => {
+  it('reads the issues that block an issue through the REST dependencies endpoint', async () => {
     await withGitHubStub(
       () =>
         json([blockedByAnswer(blockingIssue(40)), blockedByAnswer(blockingIssue(41))], coreHeaders),
@@ -35,26 +33,18 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reads an issue that nothing blocks as an empty list',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads an issue that nothing blocks as an empty list', async () => {
     await withGitHubStub(
       () => json([], coreHeaders),
       async ({ github }) => {
         expect(await github.readIssueBlockedBy(42)).toEqual({ ok: true, value: [], ...coreFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'follows the pages GitHub announces and returns the blockers of them all',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('follows the pages GitHub announces and returns the blockers of them all', async () => {
     const pages = [
       json([blockedByAnswer(blockingIssue(40))], {
         ...coreHeaders,
@@ -87,13 +77,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'asks its own GitHub for the next page, whatever address the announcement names',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks its own GitHub for the next page, whatever address the announcement names', async () => {
     const elsewhere = '<https://elsewhere.example/blocked_by?per_page=100&page=2>; rel="next"';
     const pages = [
       json([blockedByAnswer(blockingIssue(40))], { ...coreHeaders, link: elsewhere }),
@@ -109,13 +95,9 @@ it(
         expect(requests).toHaveLength(2);
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole, with no partial list, when a later page of blockers cannot be read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole, with no partial list, when a later page of blockers cannot be read', async () => {
     const pages = [
       json([blockedByAnswer(blockingIssue(40))], { ...coreHeaders, link: link(2, 'next') }),
       json({ message: 'Not Found', status: '404' }, coreHeaders, 404),
@@ -133,13 +115,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as an incomplete read when GitHub announces a page after one that holds nothing',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as an incomplete read when GitHub announces a page after one that holds nothing', async () => {
     await withGitHubStub(
       () => json([], { ...coreHeaders, link: link(2, 'next') }),
       async ({ github, requests }) => {
@@ -156,25 +134,25 @@ it(
         expect(requests).toHaveLength(1);
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['an issue GitHub does not have', 404, { kind: 'not-found', status: 404, message: 'Not Found' }],
-  [
-    'a GitHub that no longer serves dependencies',
-    410,
-    { kind: 'validation-rejected', status: 410, message: 'Gone', errors: [] },
-  ],
-  [
-    'an issue whose dependencies cannot be listed',
-    422,
-    { kind: 'validation-rejected', status: 422, message: 'Validation Failed', errors: [] },
-  ],
-])(
-  'reports %s as a classified failure',
-  drivenAdapterIntegrationTests,
-  async (_case, status, failure) => {
+  it.each([
+    [
+      'an issue GitHub does not have',
+      404,
+      { kind: 'not-found', status: 404, message: 'Not Found' },
+    ],
+    [
+      'a GitHub that no longer serves dependencies',
+      410,
+      { kind: 'validation-rejected', status: 410, message: 'Gone', errors: [] },
+    ],
+    [
+      'an issue whose dependencies cannot be listed',
+      422,
+      { kind: 'validation-rejected', status: 422, message: 'Validation Failed', errors: [] },
+    ],
+  ])('reports %s as a classified failure', async (_case, status, failure) => {
     await withGitHubStub(
       () => json({ message: failure.message, status: String(status) }, coreHeaders, status),
       async ({ github }) => {
@@ -183,13 +161,9 @@ it.each([
         expect(result).toEqual({ ok: false, failure, ...coreFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as malformed when a blocker lacks a field of the issue object',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as malformed when a blocker lacks a field of the issue object', async () => {
     const { number: _number, ...unnumbered } = blockedByAnswer(blockingIssue(40));
 
     await withGitHubStub(
@@ -203,21 +177,17 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['an issue number of 0', 0, {}, 'An issue number is a positive integer, not 0.'],
-  [
-    'a page size above 100',
-    42,
-    { pageSize: 500 },
-    'A page holds between 1 and 100 entries, not 500.',
-  ],
-])(
-  'rejects %s without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_case, number, options, message) => {
+  it.each([
+    ['an issue number of 0', 0, {}, 'An issue number is a positive integer, not 0.'],
+    [
+      'a page size above 100',
+      42,
+      { pageSize: 500 },
+      'A page holds between 1 and 100 entries, not 500.',
+    ],
+  ])('rejects %s without calling GitHub', async (_case, number, options, message) => {
     await withGitHubStub(
       () => json([], coreHeaders),
       async ({ github, requests }) => {
@@ -227,5 +197,5 @@ it.each([
         expect(requests).toHaveLength(0);
       }
     );
-  }
-);
+  });
+});

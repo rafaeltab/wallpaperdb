@@ -1,5 +1,5 @@
 import type { GitHubResult, WorkflowJobList } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { headTip, mainTip } from './fixtures/new-pull-request.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -10,10 +10,8 @@ function jobProgress(read: GitHubResult<WorkflowJobList>) {
   return read.value.jobs.map(({ name, status, conclusion }) => ({ name, status, conclusion }));
 }
 
-it(
-  'reads the latest jobs of a workflow run with their steps and every field through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('workflow run jobs', drivenAdapterIntegrationTests, () => {
+  it('reads the latest jobs of a workflow run with their steps and every field through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.advanceTime(60_000);
       const run = tester.createWorkflowRun({
@@ -137,13 +135,9 @@ it(
       },
       ...coreFacts,
     });
-  }
-);
+  });
 
-it(
-  'shows each job of a workflow run as a check run of the commit, at the address of the job',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows each job of a workflow run as a check run of the commit, at the address of the job', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = tester.createPullRequest({ headRefName: 'use-the-sdk', headRefOid: headTip });
       tester.createWorkflowRun({ commit: 'use-the-sdk', jobs: jobsNamed('build') });
@@ -180,13 +174,9 @@ it(
     ]);
     expect(observed.run).toBe(2);
     expect(observed.jobs).toEqual([{ id: 2, node_id: 'CR_2' }]);
-  }
-);
+  });
 
-it(
-  'completes a job and its workflow run when the check run of the job completes',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('completes a job and its workflow run when the check run of the job completes', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build', 'lint') });
       tester.advanceTime(60_000);
@@ -227,81 +217,76 @@ it(
         completed_at: '2026-01-01T00:02:00Z',
       },
     ]);
-  }
-);
+  });
 
-it.each([
-  ['queued while it has no job', [], [], 'queued', null],
-  ['queued while every job is queued', ['QUEUED', 'QUEUED'], [], 'queued', null],
-  ['in progress once a job runs', ['QUEUED', 'IN_PROGRESS'], [], 'in_progress', null],
-  [
-    'in progress while a job is still queued',
-    ['QUEUED', 'IN_PROGRESS'],
-    ['SUCCESS'],
-    'in_progress',
-    null,
-  ],
-  [
-    'a success when every job succeeded',
-    ['IN_PROGRESS', 'IN_PROGRESS'],
-    ['SUCCESS', 'SUCCESS'],
-    'completed',
-    'success',
-  ],
-  [
-    'a success when the other jobs were skipped or neutral',
-    ['IN_PROGRESS', 'IN_PROGRESS', 'IN_PROGRESS'],
-    ['SUCCESS', 'SKIPPED', 'NEUTRAL'],
-    'completed',
-    'success',
-  ],
-  [
-    'a failure when a job failed',
-    ['IN_PROGRESS', 'IN_PROGRESS'],
-    ['SUCCESS', 'FAILURE'],
-    'completed',
-    'failure',
-  ],
-  ['a failure when a job timed out', ['IN_PROGRESS'], ['TIMED_OUT'], 'completed', 'failure'],
-  [
-    'a failure when one job failed and another was cancelled',
-    ['IN_PROGRESS', 'IN_PROGRESS'],
-    ['CANCELLED', 'FAILURE'],
-    'completed',
-    'failure',
-  ],
-  [
-    'cancelled when a job was cancelled and none failed',
-    ['IN_PROGRESS', 'IN_PROGRESS'],
-    ['CANCELLED', 'SUCCESS'],
-    'completed',
-    'cancelled',
-  ],
-] as const)(
-  'reports a workflow run as %s',
-  drivenAdapterIntegrationTests,
-  async (_case, statuses, conclusions, status, conclusion) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      const names = statuses.map((_status, index) => `job ${index + 1}`);
-      tester.createWorkflowRun({
-        commit: 'main',
-        jobs: names.map((name, index) => ({ name, status: statuses[index] })),
+  it.each([
+    ['queued while it has no job', [], [], 'queued', null],
+    ['queued while every job is queued', ['QUEUED', 'QUEUED'], [], 'queued', null],
+    ['in progress once a job runs', ['QUEUED', 'IN_PROGRESS'], [], 'in_progress', null],
+    [
+      'in progress while a job is still queued',
+      ['QUEUED', 'IN_PROGRESS'],
+      ['SUCCESS'],
+      'in_progress',
+      null,
+    ],
+    [
+      'a success when every job succeeded',
+      ['IN_PROGRESS', 'IN_PROGRESS'],
+      ['SUCCESS', 'SUCCESS'],
+      'completed',
+      'success',
+    ],
+    [
+      'a success when the other jobs were skipped or neutral',
+      ['IN_PROGRESS', 'IN_PROGRESS', 'IN_PROGRESS'],
+      ['SUCCESS', 'SKIPPED', 'NEUTRAL'],
+      'completed',
+      'success',
+    ],
+    [
+      'a failure when a job failed',
+      ['IN_PROGRESS', 'IN_PROGRESS'],
+      ['SUCCESS', 'FAILURE'],
+      'completed',
+      'failure',
+    ],
+    ['a failure when a job timed out', ['IN_PROGRESS'], ['TIMED_OUT'], 'completed', 'failure'],
+    [
+      'a failure when one job failed and another was cancelled',
+      ['IN_PROGRESS', 'IN_PROGRESS'],
+      ['CANCELLED', 'FAILURE'],
+      'completed',
+      'failure',
+    ],
+    [
+      'cancelled when a job was cancelled and none failed',
+      ['IN_PROGRESS', 'IN_PROGRESS'],
+      ['CANCELLED', 'SUCCESS'],
+      'completed',
+      'cancelled',
+    ],
+  ] as const)(
+    'reports a workflow run as %s',
+    async (_case, statuses, conclusions, status, conclusion) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        const names = statuses.map((_status, index) => `job ${index + 1}`);
+        tester.createWorkflowRun({
+          commit: 'main',
+          jobs: names.map((name, index) => ({ name, status: statuses[index] })),
+        });
+        // The last jobs complete, so that a job still queued is the first.
+        conclusions.forEach((concluded, index) => {
+          tester.completeCheck('main', names[names.length - 1 - index], { conclusion: concluded });
+        });
+        return progress(await tester.github.listWorkflowRuns());
       });
-      // The last jobs complete, so that a job still queued is the first.
-      conclusions.forEach((concluded, index) => {
-        tester.completeCheck('main', names[names.length - 1 - index], { conclusion: concluded });
-      });
-      return progress(await tester.github.listWorkflowRuns());
-    });
 
-    expect(observed).toEqual([{ id: 1, status, conclusion }]);
-  }
-);
+      expect(observed).toEqual([{ id: 1, status, conclusion }]);
+    }
+  );
 
-it(
-  'keeps a job that is started again as the job of its workflow run, under a new id',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps a job that is started again as the job of its workflow run, under a new id', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const run = tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
       tester.completeCheck('main', 'build', { conclusion: 'FAILURE' });
@@ -323,17 +308,13 @@ it(
       jobs: [{ id: 2, node_id: 'CR_2', html_url: `${web}/actions/runs/1/job/2` }],
       progress: [{ name: 'build', status: 'in_progress', conclusion: null }],
     });
-  }
-);
+  });
 
-it.each([
-  ['with a request for each page', { pageSize: 2 }, ['job 1', 'job 2', 'job 3'], 2],
-  ['a hundred a request unless told otherwise', {}, ['job 1', 'job 2', 'job 3'], 1],
-  ['up to a limit, asking for no more than it', { limit: 2 }, ['job 1', 'job 2'], 1],
-])(
-  'reads the jobs of a workflow run %s',
-  drivenAdapterIntegrationTests,
-  async (_case, options, names, requests) => {
+  it.each([
+    ['with a request for each page', { pageSize: 2 }, ['job 1', 'job 2', 'job 3'], 2],
+    ['a hundred a request unless told otherwise', {}, ['job 1', 'job 2', 'job 3'], 1],
+    ['up to a limit, asking for no more than it', { limit: 2 }, ['job 1', 'job 2'], 1],
+  ])('reads the jobs of a workflow run %s', async (_case, options, names, requests) => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const run = tester.createWorkflowRun({
         commit: 'main',
@@ -355,13 +336,9 @@ it.each([
     expect(observed.requests).toEqual(
       Array.from({ length: requests }, () => ({ operation: 'readWorkflowRunJobs', cost: 1 }))
     );
-  }
-);
+  });
 
-it(
-  'reports the jobs of a workflow run the repository does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the jobs of a workflow run the repository does not have as not found', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.createWorkflowRun({ commit: 'main', jobs: jobsNamed('build') });
       return tester.github.readWorkflowRunJobs(2);
@@ -372,5 +349,5 @@ it(
       failure: { kind: 'not-found', status: 404, message: 'Not Found' },
       ...coreFacts,
     });
-  }
-);
+  });
+});

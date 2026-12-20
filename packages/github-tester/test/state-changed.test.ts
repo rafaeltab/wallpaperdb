@@ -1,5 +1,5 @@
 import type { GitHubFailure } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -103,33 +103,30 @@ const writes: readonly Write[] = [
   },
 ];
 
-it.each(writes.map((write) => [write.operation, write] as const))(
-  'rejects %s as GitHub does when the state changed underneath it, and writes nothing',
-  drivenAdapterIntegrationTests,
-  async (_operation, { prepare, write, written, failure, before, after }) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      openStack(tester);
-      prepare(tester);
-      tester.failNextRequest({ kind: 'state-changed' });
-      const rejected = await write(tester);
-      const left = await written(tester);
-      const repeated = await write(tester);
-      return { rejected, left, repeated: repeated.ok, written: await written(tester) };
-    });
+describe('state changed', drivenAdapterIntegrationTests, () => {
+  it.each(writes.map((write) => [write.operation, write] as const))(
+    'rejects %s as GitHub does when the state changed underneath it, and writes nothing',
+    async (_operation, { prepare, write, written, failure, before, after }) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        openStack(tester);
+        prepare(tester);
+        tester.failNextRequest({ kind: 'state-changed' });
+        const rejected = await write(tester);
+        const left = await written(tester);
+        const repeated = await write(tester);
+        return { rejected, left, repeated: repeated.ok, written: await written(tester) };
+      });
 
-    expect(observed).toEqual({
-      rejected: { ok: false, failure, ...unspentFacts },
-      left: before,
-      repeated: true,
-      written: after,
-    });
-  }
-);
+      expect(observed).toEqual({
+        rejected: { ok: false, failure, ...unspentFacts },
+        left: before,
+        repeated: true,
+        written: after,
+      });
+    }
+  );
 
-it(
-  'records a write rejected because the state changed once, without a quota cost',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records a write rejected because the state changed once, without a quota cost', async () => {
     const requests = await runThroughEveryDriver(async (tester) => {
       openStack(tester);
       tester.failNextRequest({ kind: 'state-changed' }, { times: 3 });
@@ -148,13 +145,9 @@ it(
       { operation: 'addPullRequestsToStack', ...rejected },
       { operation: 'addPullRequestsToStack', ...write, cost: 1, failure: null },
     ]);
-  }
-);
+  });
 
-it(
-  'holds a state change for the next write, and for the write a script names',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('holds a state change for the next write, and for the write a script names', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openStack(tester);
       tester.failNextRequest({ kind: 'state-changed' }, { operation: 'addPullRequestsToStack' });
@@ -178,5 +171,5 @@ it(
       'validation-rejected',
       null,
     ]);
-  }
-);
+  });
+});

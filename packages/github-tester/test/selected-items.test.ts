@@ -1,13 +1,11 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const manyLabels = Array.from({ length: 101 }, (_, index) => `label-${index}`);
 
-it(
-  'reads the chosen fields of issues and pull requests in one request and each failure by itself',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('selected items', drivenAdapterIntegrationTests, () => {
+  it('reads the chosen fields of issues and pull requests in one request and each failure by itself', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ title: 'Choose fields', labels: ['bug'] });
       const crowded = tester.createIssue({ labels: manyLabels });
@@ -52,13 +50,9 @@ it(
       { operation: 'selectIssuesAndPullRequests', api: 'graphql', cost: 1, failure: null },
       { operation: 'selectIssuesAndPullRequests', api: 'graphql', cost: 1, failure: null },
     ]);
-  }
-);
+  });
 
-it(
-  'reports the reviews, review requests and checks of a chosen pull request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the reviews, review requests and checks of a chosen pull request', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = tester.createPullRequest({ headRefName: 'choose-fields' });
       const head = tester.pushCommit('choose-fields');
@@ -118,13 +112,9 @@ it(
         },
       },
     });
-  }
-);
+  });
 
-it(
-  'reports the tips of named branches and of the default branch with the chosen items',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the tips of named branches and of the default branch with the chosen items', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const pullRequest = tester.createPullRequest({ headRefName: 'choose-fields' });
       const head = tester.pushCommit('choose-fields');
@@ -147,13 +137,9 @@ it(
       defaultBranch: { name: 'main', oid: expect.stringMatching(/^[0-9a-f]{40}$/) },
     });
     expect(observed.requests).toBe(1);
-  }
-);
+  });
 
-it(
-  'reports the latest hundred base-ref events of a pull request that has more',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the latest hundred base-ref events of a pull request that has more', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const base = tester.pushCommit('base');
       const number = tester.createPullRequest({ headRefName: 'topic', baseRefName: 'main' });
@@ -194,13 +180,9 @@ it(
       __typename: 'BaseRefDeletedEvent',
       baseRefName: 'base',
     });
-  }
-);
+  });
 
-it(
-  'charges a selection by the lists it chooses of each item',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('charges a selection by the lists it chooses of each item', async () => {
     const costs = await runThroughEveryDriver(async (tester) => {
       const numbers = Array.from({ length: 50 }, () => tester.createIssue());
       const chosen = [
@@ -223,16 +205,12 @@ it(
     });
 
     expect(costs).toEqual([1, 2, 2, 3]);
-  }
-);
+  });
 
-it.each<[string, readonly number[], readonly ('number' | 'title')[], string]>([
-  ['no number', [], ['number'], 'Reading issues and pull requests needs at least one number.'],
-  ['no field', [1], [], 'Selecting issues needs at least one field.'],
-])(
-  'rejects a selection with %s',
-  drivenAdapterIntegrationTests,
-  async (_, numbers, fields, message) => {
+  it.each<[string, readonly number[], readonly ('number' | 'title')[], string]>([
+    ['no number', [], ['number'], 'Reading issues and pull requests needs at least one number.'],
+    ['no field', [1], [], 'Selecting issues needs at least one field.'],
+  ])('rejects a selection with %s', async (_, numbers, fields, message) => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const rejection = await tester.github
         .selectIssuesAndPullRequests({ issues: { numbers, fields } })
@@ -241,5 +219,5 @@ it.each<[string, readonly number[], readonly ('number' | 'title')[], string]>([
     });
 
     expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: 0 });
-  }
-);
+  });
+});

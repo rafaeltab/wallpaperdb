@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
 import { headTip, newPullRequest } from './fixtures/new-pull-request.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -21,10 +21,8 @@ function openPullRequests(tester: GitHubTester): void {
 const numbersOf = (result: Awaited<ReturnType<GitHubTester['github']['listPullRequests']>>) =>
   result.ok ? result.value.pullRequests.map(({ number }) => number) : result.failure;
 
-it(
-  'lists every pull request with every field, in the order they were created',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request list', drivenAdapterIntegrationTests, () => {
+  it('lists every pull request with every field, in the order they were created', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.createPullRequest({
         headRefName: 'use-the-sdk',
@@ -59,34 +57,34 @@ it(
       },
       scopes: ['repo', 'project'],
     });
-  }
-);
-
-it('lists a repository without pull requests as none', drivenAdapterIntegrationTests, async () => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    tester.createIssue();
-    const result = await tester.github.listPullRequests();
-    return { result, requests: tester.requests().length };
   });
 
-  expect(observed.result).toMatchObject({
-    ok: true,
-    value: { pullRequests: [], totalCount: 0 },
-  });
-  expect(observed.requests).toBe(1);
-});
+  it('lists a repository without pull requests as none', async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.createIssue();
+      const result = await tester.github.listPullRequests();
+      return { result, requests: tester.requests().length };
+    });
 
-it.each([
-  ['from one head', { head: 'one' }, [1, 4]],
-  ['on one base', { base: 'one' }, [5]],
-  ['in one state', { states: ['OPEN'] }, [1, 2, 5]],
-  ['in one of several states', { states: ['CLOSED', 'MERGED'] }, [3, 4]],
-  ['from a head, on a base and in a state', { head: 'one', base: 'main', states: ['MERGED'] }, [4]],
-  ['from a head no pull request has', { head: 'nine' }, []],
-] as const)(
-  'lists only the pull requests %s',
-  drivenAdapterIntegrationTests,
-  async (_filter, filter, numbers) => {
+    expect(observed.result).toMatchObject({
+      ok: true,
+      value: { pullRequests: [], totalCount: 0 },
+    });
+    expect(observed.requests).toBe(1);
+  });
+
+  it.each([
+    ['from one head', { head: 'one' }, [1, 4]],
+    ['on one base', { base: 'one' }, [5]],
+    ['in one state', { states: ['OPEN'] }, [1, 2, 5]],
+    ['in one of several states', { states: ['CLOSED', 'MERGED'] }, [3, 4]],
+    [
+      'from a head, on a base and in a state',
+      { head: 'one', base: 'main', states: ['MERGED'] },
+      [4],
+    ],
+    ['from a head no pull request has', { head: 'nine' }, []],
+  ] as const)('lists only the pull requests %s', async (_filter, filter, numbers) => {
     const result = await runThroughEveryDriver(async (tester) => {
       openPullRequests(tester);
       return tester.github.listPullRequests(filter);
@@ -94,13 +92,9 @@ it.each([
 
     expect(numbersOf(result)).toEqual(numbers);
     expect(result).toMatchObject({ ok: true, value: { totalCount: numbers.length } });
-  }
-);
+  });
 
-it(
-  'reads a list longer than a page with a request for each page',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads a list longer than a page with a request for each page', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openPullRequests(tester);
       const result = await tester.github.listPullRequests({ pageSize: 2, states: ['OPEN'] });
@@ -113,13 +107,9 @@ it(
       { operation: 'listPullRequests', cost: 1 },
       { operation: 'listPullRequests', cost: 1 },
     ]);
-  }
-);
+  });
 
-it(
-  'stops at the limit and still reports how many pull requests match',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stops at the limit and still reports how many pull requests match', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openPullRequests(tester);
       const result = await tester.github.listPullRequests({ limit: 3, pageSize: 2 });
@@ -129,13 +119,9 @@ it(
     expect(numbersOf(observed.result)).toEqual([1, 2, 3]);
     expect(observed.result).toMatchObject({ ok: true, value: { totalCount: 5 } });
     expect(observed.requests).toBe(2);
-  }
-);
+  });
 
-it(
-  'fails the list as a whole, with no partial list, when the quota runs out before the last page',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails the list as a whole, with no partial list, when the quota runs out before the last page', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       openPullRequests(tester);
       tester.setQuota('graphql', { limit: 5000, remaining: 1 });
@@ -156,21 +142,17 @@ it(
       { cost: 1, failure: null },
       { cost: 0, failure: { kind: 'primary-quota-exhausted' } },
     ]);
-  }
-);
+  });
 
-it.each([
-  ['is unavailable', { kind: 'unavailable' }, { kind: 'unavailable' }],
-  ['answers 502', { kind: 'http-status', status: 502 }, { kind: 'server-error', status: 502 }],
-  [
-    'reports a GraphQL error',
-    { kind: 'graphql-errors', errors: [{ type: 'INTERNAL', message: 'Something went wrong' }] },
-    { kind: 'graphql-errors' },
-  ],
-] as const)(
-  'fails the list as a whole when GitHub %s',
-  drivenAdapterIntegrationTests,
-  async (_case, scripted, failure) => {
+  it.each([
+    ['is unavailable', { kind: 'unavailable' }, { kind: 'unavailable' }],
+    ['answers 502', { kind: 'http-status', status: 502 }, { kind: 'server-error', status: 502 }],
+    [
+      'reports a GraphQL error',
+      { kind: 'graphql-errors', errors: [{ type: 'INTERNAL', message: 'Something went wrong' }] },
+      { kind: 'graphql-errors' },
+    ],
+  ] as const)('fails the list as a whole when GitHub %s', async (_case, scripted, failure) => {
     const result = await runThroughEveryDriver(async (tester) => {
       openPullRequests(tester);
       tester.failNextRequest(scripted, { operation: 'listPullRequests' });
@@ -179,13 +161,9 @@ it.each([
 
     expect(result).toMatchObject({ ok: false, failure });
     expect(result).not.toHaveProperty('value');
-  }
-);
+  });
 
-it(
-  'fails the list as a whole when a listed pull request has more labels than GitHub serves at once',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails the list as a whole when a listed pull request has more labels than GitHub serves at once', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.createPullRequest({ headRefName: 'one' });
       tester.createPullRequest({
@@ -203,21 +181,17 @@ it(
           'repository.pullRequests.nodes.1.labels: GitHub holds more entries than it returned',
       },
     });
-  }
-);
+  });
 
-it.each([
-  ['a page size of 101', { pageSize: 101 }, 'A page holds between 1 and 100 entries, not 101.'],
-  ['a limit of 0', { limit: 0 }, 'A limit is a positive integer, not 0.'],
-])(
-  'rejects %s without a request, through both drivers',
-  drivenAdapterIntegrationTests,
-  async (_given, options, message) => {
+  it.each([
+    ['a page size of 101', { pageSize: 101 }, 'A page holds between 1 and 100 entries, not 101.'],
+    ['a limit of 0', { limit: 0 }, 'A limit is a positive integer, not 0.'],
+  ])('rejects %s without a request, through both drivers', async (_given, options, message) => {
     const observed = await runThroughEveryDriver(async (tester) => ({
       rejection: await tester.github.listPullRequests(options).catch(describeRejection),
       requests: tester.requests().length,
     }));
 
     expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: 0 });
-  }
-);
+  });
+});

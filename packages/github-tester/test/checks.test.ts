@@ -1,5 +1,5 @@
 import type { CheckRun, StatusCheckRollup } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
 import { commit, headTip } from './fixtures/new-pull-request.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -18,10 +18,8 @@ async function rollupOf(tester: GitHubTester, number: number): Promise<StatusChe
   return read.value.statusCheckRollup;
 }
 
-it(
-  'reads the check runs and status contexts of a pull request’s head commit with every field through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('checks', drivenAdapterIntegrationTests, () => {
+  it('reads the check runs and status contexts of a pull request’s head commit with every field through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.advanceTime(60_000);
@@ -101,13 +99,9 @@ it(
       state: 'FAILURE',
     });
     expect(new Set([observed.build, observed.lint, observed.deploy]).size).toBe(3);
-  }
-);
+  });
 
-it(
-  'starts a new commit on a pull request’s head with no rollup until a check is added to it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('starts a new commit on a pull request’s head with no rollup until a check is added to it', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       const before = await rollupOf(tester, number);
@@ -129,13 +123,9 @@ it(
         contexts: [{ context: 'ci/deploy', state: 'SUCCESS', description: null, targetUrl: null }],
       },
     });
-  }
-);
+  });
 
-it(
-  'attaches a check named by a branch to the commit the branch points at',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('attaches a check named by a branch to the commit the branch points at', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.startCheck('use-the-sdk', 'build');
@@ -151,79 +141,75 @@ it(
         { context: 'ci/deploy' },
       ],
     });
-  }
-);
-
-const conclusions: NonNullable<CheckRun['conclusion']>[] = [
-  'ACTION_REQUIRED',
-  'TIMED_OUT',
-  'CANCELLED',
-  'FAILURE',
-  'SUCCESS',
-  'NEUTRAL',
-  'SKIPPED',
-  'STARTUP_FAILURE',
-  'STALE',
-];
-
-it('completes a check with any conclusion GitHub has', drivenAdapterIntegrationTests, async () => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    const number = openPullRequest(tester);
-    for (const conclusion of conclusions) {
-      tester.startCheck(headTip, conclusion);
-      tester.completeCheck(headTip, conclusion, { conclusion });
-    }
-    return rollupOf(tester, number);
   });
 
-  expect(observed?.contexts).toMatchObject(
-    conclusions.map((conclusion) => ({
-      name: conclusion,
-      status: 'COMPLETED',
-      conclusion,
-      completedAt: '2026-01-01T00:00:00Z',
-    }))
-  );
-});
-
-type Check = (tester: GitHubTester) => void;
-
-const running: Check = (tester) => tester.startCheck(headTip, 'running');
-const queued: Check = (tester) => tester.startCheck(headTip, 'queued', { status: 'QUEUED' });
-const concluded =
-  (conclusion: NonNullable<CheckRun['conclusion']>): Check =>
-  (tester) => {
-    tester.startCheck(headTip, conclusion);
-    tester.completeCheck(headTip, conclusion, { conclusion });
-  };
-const status =
-  (state: 'EXPECTED' | 'ERROR' | 'FAILURE' | 'PENDING' | 'SUCCESS'): Check =>
-  (tester) =>
-    tester.setCommitStatus(headTip, `status/${state}`, { state });
-
-it.each<[string, readonly Check[], StatusCheckRollup['state']]>([
-  [
-    'succeeded, was neutral or was skipped',
-    ['SUCCESS', 'NEUTRAL', 'SKIPPED'].map((c) => concluded(c as 'SUCCESS')),
+  const conclusions: NonNullable<CheckRun['conclusion']>[] = [
+    'ACTION_REQUIRED',
+    'TIMED_OUT',
+    'CANCELLED',
+    'FAILURE',
     'SUCCESS',
-  ],
-  ['succeeded beside a successful status', [concluded('SUCCESS'), status('SUCCESS')], 'SUCCESS'],
-  ['is still running', [concluded('SUCCESS'), running], 'PENDING'],
-  ['is still queued', [status('SUCCESS'), queued], 'PENDING'],
-  ['is a pending status', [concluded('SUCCESS'), status('PENDING')], 'PENDING'],
-  ['is an expected status', [status('SUCCESS'), status('EXPECTED')], 'PENDING'],
-  ['failed while another is running', [running, concluded('FAILURE')], 'FAILURE'],
-  ['is a failed status beside a pending one', [status('PENDING'), status('FAILURE')], 'FAILURE'],
-  ['is a status in error', [status('SUCCESS'), status('ERROR')], 'FAILURE'],
-  ['timed out', [concluded('TIMED_OUT')], 'FAILURE'],
-  ['was cancelled', [concluded('CANCELLED')], 'FAILURE'],
-  ['requires action', [concluded('ACTION_REQUIRED')], 'FAILURE'],
-  ['failed to start', [concluded('STARTUP_FAILURE')], 'FAILURE'],
-  ['went stale', [concluded('STALE')], 'FAILURE'],
-])(
-  'rolls a commit up as its checks when one %s',
-  drivenAdapterIntegrationTests,
-  async (_case, checks, state) => {
+    'NEUTRAL',
+    'SKIPPED',
+    'STARTUP_FAILURE',
+    'STALE',
+  ];
+
+  it('completes a check with any conclusion GitHub has', async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const number = openPullRequest(tester);
+      for (const conclusion of conclusions) {
+        tester.startCheck(headTip, conclusion);
+        tester.completeCheck(headTip, conclusion, { conclusion });
+      }
+      return rollupOf(tester, number);
+    });
+
+    expect(observed?.contexts).toMatchObject(
+      conclusions.map((conclusion) => ({
+        name: conclusion,
+        status: 'COMPLETED',
+        conclusion,
+        completedAt: '2026-01-01T00:00:00Z',
+      }))
+    );
+  });
+
+  type Check = (tester: GitHubTester) => void;
+
+  const running: Check = (tester) => tester.startCheck(headTip, 'running');
+  const queued: Check = (tester) => tester.startCheck(headTip, 'queued', { status: 'QUEUED' });
+  const concluded =
+    (conclusion: NonNullable<CheckRun['conclusion']>): Check =>
+    (tester) => {
+      tester.startCheck(headTip, conclusion);
+      tester.completeCheck(headTip, conclusion, { conclusion });
+    };
+  const status =
+    (state: 'EXPECTED' | 'ERROR' | 'FAILURE' | 'PENDING' | 'SUCCESS'): Check =>
+    (tester) =>
+      tester.setCommitStatus(headTip, `status/${state}`, { state });
+
+  it.each<[string, readonly Check[], StatusCheckRollup['state']]>([
+    [
+      'succeeded, was neutral or was skipped',
+      ['SUCCESS', 'NEUTRAL', 'SKIPPED'].map((c) => concluded(c as 'SUCCESS')),
+      'SUCCESS',
+    ],
+    ['succeeded beside a successful status', [concluded('SUCCESS'), status('SUCCESS')], 'SUCCESS'],
+    ['is still running', [concluded('SUCCESS'), running], 'PENDING'],
+    ['is still queued', [status('SUCCESS'), queued], 'PENDING'],
+    ['is a pending status', [concluded('SUCCESS'), status('PENDING')], 'PENDING'],
+    ['is an expected status', [status('SUCCESS'), status('EXPECTED')], 'PENDING'],
+    ['failed while another is running', [running, concluded('FAILURE')], 'FAILURE'],
+    ['is a failed status beside a pending one', [status('PENDING'), status('FAILURE')], 'FAILURE'],
+    ['is a status in error', [status('SUCCESS'), status('ERROR')], 'FAILURE'],
+    ['timed out', [concluded('TIMED_OUT')], 'FAILURE'],
+    ['was cancelled', [concluded('CANCELLED')], 'FAILURE'],
+    ['requires action', [concluded('ACTION_REQUIRED')], 'FAILURE'],
+    ['failed to start', [concluded('STARTUP_FAILURE')], 'FAILURE'],
+    ['went stale', [concluded('STALE')], 'FAILURE'],
+  ])('rolls a commit up as its checks when one %s', async (_case, checks, state) => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       for (const check of checks) check(tester);
@@ -231,13 +217,9 @@ it.each<[string, readonly Check[], StatusCheckRollup['state']]>([
     });
 
     expect(observed?.state).toBe(state);
-  }
-);
+  });
 
-it(
-  'runs a check anew, in its place, when it is started again',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('runs a check anew, in its place, when it is started again', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       const first = tester.startCheck(headTip, 'build');
@@ -264,13 +246,9 @@ it(
       ],
       state: 'PENDING',
     });
-  }
-);
+  });
 
-it(
-  'replaces a commit status, in its place, when its context is set again',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('replaces a commit status, in its place, when its context is set again', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       const first = tester.setCommitStatus(headTip, 'ci/deploy', {
@@ -297,13 +275,9 @@ it(
       ],
       state: 'FAILURE',
     });
-  }
-);
+  });
 
-it(
-  'keeps a check run and a commit status of the same name apart',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps a check run and a commit status of the same name apart', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.startCheck(headTip, 'build');
@@ -318,13 +292,9 @@ it(
         { __typename: 'StatusContext', context: 'build', state: 'PENDING' },
       ],
     });
-  }
-);
+  });
 
-it(
-  'keeps the rollup of the head a pull request had when it was merged',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps the rollup of the head a pull request had when it was merged', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       tester.startCheck(headTip, 'build');
@@ -339,13 +309,9 @@ it(
       contexts: [{ name: 'build' }],
       state: 'SUCCESS',
     });
-  }
-);
+  });
 
-it(
-  'fails a read as incomplete, through both drivers, when a head commit has more checks than GitHub serves at once',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a read as incomplete, through both drivers, when a head commit has more checks than GitHub serves at once', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = openPullRequest(tester);
       for (let index = 0; index < 100; index += 1) tester.startCheck(headTip, `check-${index}`);
@@ -363,13 +329,9 @@ it(
           'repository.pullRequest0.statusCheckRollup.contexts: GitHub holds more entries than it returned',
       },
     });
-  }
-);
+  });
 
-it(
-  'reads the rollup of each pull request of a list and of a read of many',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the rollup of each pull request of a list and of a read of many', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const checked = openPullRequest(tester);
       const unchecked = tester.createPullRequest({ headRefName: 'unchecked' });
@@ -387,34 +349,34 @@ it(
 
     const rollup = { contexts: [{ name: 'build' }], state: 'PENDING' };
     expect(observed).toMatchObject({ listed: [rollup, null], found: [null, rollup] });
-  }
-);
-
-it.each<[string, (tester: GitHubTester) => unknown, string]>([
-  [
-    'completing a check that was never started',
-    (tester) => tester.completeCheck(headTip, 'build'),
-    `RangeError: Commit ${headTip} has no check run named build.`,
-  ],
-  [
-    'starting a check on a commit the repository does not have',
-    (tester) => tester.startCheck('dddddddddddddddddddddddddddddddddddddddd', 'build'),
-    'RangeError: The simulated repository has no branch or commit dddddddddddddddddddddddddddddddddddddddd.',
-  ],
-  [
-    'setting a status on a branch the repository does not have',
-    (tester) => tester.setCommitStatus('gone', 'ci/deploy'),
-    'RangeError: The simulated repository has no branch or commit gone.',
-  ],
-])('refuses %s', drivenAdapterIntegrationTests, async (_case, use, message) => {
-  const rejection = await runThroughEveryDriver(async (tester) => {
-    openPullRequest(tester);
-    try {
-      return use(tester);
-    } catch (error) {
-      return describeRejection(error);
-    }
   });
 
-  expect(rejection).toBe(message);
+  it.each<[string, (tester: GitHubTester) => unknown, string]>([
+    [
+      'completing a check that was never started',
+      (tester) => tester.completeCheck(headTip, 'build'),
+      `RangeError: Commit ${headTip} has no check run named build.`,
+    ],
+    [
+      'starting a check on a commit the repository does not have',
+      (tester) => tester.startCheck('dddddddddddddddddddddddddddddddddddddddd', 'build'),
+      'RangeError: The simulated repository has no branch or commit dddddddddddddddddddddddddddddddddddddddd.',
+    ],
+    [
+      'setting a status on a branch the repository does not have',
+      (tester) => tester.setCommitStatus('gone', 'ci/deploy'),
+      'RangeError: The simulated repository has no branch or commit gone.',
+    ],
+  ])('refuses %s', async (_case, use, message) => {
+    const rejection = await runThroughEveryDriver(async (tester) => {
+      openPullRequest(tester);
+      try {
+        return use(tester);
+      } catch (error) {
+        return describeRejection(error);
+      }
+    });
+
+    expect(rejection).toBe(message);
+  });
 });

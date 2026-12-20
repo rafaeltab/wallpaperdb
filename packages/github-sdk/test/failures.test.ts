@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { QuotaFacts } from '../src/index.js';
 import { graphqlHeaders, repositoryResponse } from './fixtures/repository-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
@@ -24,10 +24,8 @@ const graphqlQuota: QuotaFacts = {
 };
 const scopes = ['gist', 'project', 'read:org', 'repo', 'workflow'];
 
-it(
-  'rejects a repository response that misses a field instead of returning a partial value',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('failures', drivenAdapterIntegrationTests, () => {
+  it('rejects a repository response that misses a field instead of returning a partial value', async () => {
     const { visibility: _visibility, ...withoutVisibility } = repositoryResponse.data.repository;
     await withGitHubStub(
       () =>
@@ -43,13 +41,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'rejects a repository response whose field has an unknown value',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a repository response whose field has an unknown value', async () => {
     const unknownPermission = {
       data: {
         repository: { ...repositoryResponse.data.repository, viewerPermission: 'OWNER' },
@@ -70,24 +64,20 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it('rejects a rate limit response of the wrong shape', drivenAdapterIntegrationTests, async () => {
-  await withGitHubStub(
-    () => json({ resources: { core: { limit: '5000' } } }),
-    async ({ github }) => {
-      const result = await github.readRateLimit();
+  it('rejects a rate limit response of the wrong shape', async () => {
+    await withGitHubStub(
+      () => json({ resources: { core: { limit: '5000' } } }),
+      async ({ github }) => {
+        const result = await github.readRateLimit();
 
-      expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
-    }
-  );
-});
+        expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
+      }
+    );
+  });
 
-it(
-  'rejects a rate limit reset time that is not a real instant',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a rate limit reset time that is not a real instant', async () => {
     const quota = { limit: 1, used: 0, remaining: 1, reset: 8_640_000_000_001 };
     await withGitHubStub(
       () => json({ resources: {}, rate: quota }),
@@ -100,13 +90,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'rejects a successful response whose body is not JSON',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a successful response whose body is not JSON', async () => {
     await withGitHubStub(
       () => ({ body: '<html>maintenance</html>' }),
       async ({ github }) => {
@@ -117,13 +103,9 @@ it(
         expect(graphql).toEqual({ ok: false, failure, quota: noQuota, scopes: null });
       }
     );
-  }
-);
+  });
 
-it(
-  'rejects a GraphQL response that is not a GraphQL envelope',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a GraphQL response that is not a GraphQL envelope', async () => {
     await withGitHubStub(
       () => json({ errors: 'unavailable' }, graphqlHeaders),
       async ({ github }) => {
@@ -136,13 +118,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'leaves out quota facts that GitHub sent in an unusable form',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('leaves out quota facts that GitHub sent in an unusable form', async () => {
     const headers = {
       'x-ratelimit-limit': 'many',
       'x-ratelimit-remaining': '-1',
@@ -159,5 +137,5 @@ it(
         expect(result.quota).toEqual({ ...noQuota, resource: 'core' });
       }
     );
-  }
-);
+  });
+});

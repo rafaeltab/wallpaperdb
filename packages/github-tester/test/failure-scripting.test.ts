@@ -1,5 +1,5 @@
 import type { GitHubFailure, ResponseFacts } from '@wallpaperdb/github-sdk';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   httpDriver,
   runThroughEveryDriver,
@@ -48,85 +48,82 @@ const secondaryLimit: GitHubFailure = {
     'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
 };
 
-it.each<[string, ScriptedFailure, GitHubFailure, readonly [ResponseFacts, ResponseFacts]]>([
-  ['GitHub being unavailable', { kind: 'unavailable' }, connectionClosed, [noFacts, noFacts]],
-  [
-    'HTTP 401',
-    { kind: 'http-status', status: 401 },
-    { kind: 'authentication', status: 401, message: 'Bad credentials' },
-    [noFacts, noFacts],
-  ],
-  [
-    'HTTP 403',
-    { kind: 'http-status', status: 403 },
-    {
-      kind: 'permission',
-      status: 403,
-      message: 'Resource not accessible by personal access token',
-    },
-    [graphqlFacts, coreFacts],
-  ],
-  [
-    'HTTP 404',
-    { kind: 'http-status', status: 404 },
-    { kind: 'not-found', status: 404, message: 'Not Found' },
-    [graphqlFacts, coreFacts],
-  ],
-  [
-    'HTTP 410',
-    { kind: 'http-status', status: 410 },
-    { kind: 'validation-rejected', status: 410, message: 'Gone', errors: [] },
-    [graphqlFacts, coreFacts],
-  ],
-  [
-    'HTTP 422',
-    { kind: 'http-status', status: 422 },
-    { kind: 'validation-rejected', status: 422, message: 'Validation Failed', errors: [] },
-    [graphqlFacts, coreFacts],
-  ],
-  [
-    'HTTP 500',
-    { kind: 'http-status', status: 500 },
-    { kind: 'server-error', status: 500, message: 'Server Error' },
-    [noFacts, noFacts],
-  ],
-  [
-    'HTTP 503',
-    { kind: 'http-status', status: 503 },
-    { kind: 'server-error', status: 503, message: 'Server Error' },
-    [noFacts, noFacts],
-  ],
-  [
-    'a secondary rate limit without a retry-after',
-    { kind: 'secondary-rate-limit' },
-    secondaryLimit,
-    [graphqlFacts, coreFacts],
-  ],
-])(
-  'reports scripted %s identically through both drivers',
-  drivenAdapterIntegrationTests,
-  async (_case, scripted, failure, [graphql, core]) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      tester.failNextRequest(scripted, { times: 2 });
-      return [
-        await tester.github.readRepository(),
-        await tester.github.readRateLimit(),
-        (await tester.github.readRepository()).ok,
-      ];
-    });
+describe('failure scripting', drivenAdapterIntegrationTests, () => {
+  it.each<[string, ScriptedFailure, GitHubFailure, readonly [ResponseFacts, ResponseFacts]]>([
+    ['GitHub being unavailable', { kind: 'unavailable' }, connectionClosed, [noFacts, noFacts]],
+    [
+      'HTTP 401',
+      { kind: 'http-status', status: 401 },
+      { kind: 'authentication', status: 401, message: 'Bad credentials' },
+      [noFacts, noFacts],
+    ],
+    [
+      'HTTP 403',
+      { kind: 'http-status', status: 403 },
+      {
+        kind: 'permission',
+        status: 403,
+        message: 'Resource not accessible by personal access token',
+      },
+      [graphqlFacts, coreFacts],
+    ],
+    [
+      'HTTP 404',
+      { kind: 'http-status', status: 404 },
+      { kind: 'not-found', status: 404, message: 'Not Found' },
+      [graphqlFacts, coreFacts],
+    ],
+    [
+      'HTTP 410',
+      { kind: 'http-status', status: 410 },
+      { kind: 'validation-rejected', status: 410, message: 'Gone', errors: [] },
+      [graphqlFacts, coreFacts],
+    ],
+    [
+      'HTTP 422',
+      { kind: 'http-status', status: 422 },
+      { kind: 'validation-rejected', status: 422, message: 'Validation Failed', errors: [] },
+      [graphqlFacts, coreFacts],
+    ],
+    [
+      'HTTP 500',
+      { kind: 'http-status', status: 500 },
+      { kind: 'server-error', status: 500, message: 'Server Error' },
+      [noFacts, noFacts],
+    ],
+    [
+      'HTTP 503',
+      { kind: 'http-status', status: 503 },
+      { kind: 'server-error', status: 503, message: 'Server Error' },
+      [noFacts, noFacts],
+    ],
+    [
+      'a secondary rate limit without a retry-after',
+      { kind: 'secondary-rate-limit' },
+      secondaryLimit,
+      [graphqlFacts, coreFacts],
+    ],
+  ])(
+    'reports scripted %s identically through both drivers',
+    async (_case, scripted, failure, [graphql, core]) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        tester.failNextRequest(scripted, { times: 2 });
+        return [
+          await tester.github.readRepository(),
+          await tester.github.readRateLimit(),
+          (await tester.github.readRepository()).ok,
+        ];
+      });
 
-    expect(observed).toEqual([
-      { ok: false, failure, ...graphql },
-      { ok: false, failure, ...core },
-      true,
-    ]);
-  }
-);
+      expect(observed).toEqual([
+        { ok: false, failure, ...graphql },
+        { ok: false, failure, ...core },
+        true,
+      ]);
+    }
+  );
 
-it(
-  'reports the retry-after of a scripted secondary rate limit',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the retry-after of a scripted secondary rate limit', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.failNextRequest({ kind: 'secondary-rate-limit', retryAfterSeconds: 60 }, { times: 2 });
       return [await tester.github.readRepository(), await tester.github.readRateLimit()];
@@ -146,13 +143,9 @@ it(
         scopes: ['repo', 'project'],
       },
     ]);
-  }
-);
+  });
 
-it(
-  'reports a scripted 403 on a resource with no quota left as the exhausted quota GitHub signals',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a scripted 403 on a resource with no quota left as the exhausted quota GitHub signals', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.setQuota('graphql', { limit: 5000, remaining: 0 });
       tester.failNextRequest({ kind: 'http-status', status: 403 }, { times: 2 });
@@ -169,33 +162,29 @@ it(
       },
       { ok: false, failure: { kind: 'permission', status: 403, message }, ...coreFacts },
     ]);
-  }
-);
-
-it('lets a call time out when GitHub does not answer', drivenAdapterIntegrationTests, async () => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    tester.failNextRequest({ kind: 'timing-out' }, { times: 2 });
-    return [
-      await tester.github.readRepository({ timeoutMs: 20 }),
-      await tester.github.readRateLimit({
-        timeoutMs: 20,
-        signal: new AbortController().signal,
-      }),
-      (await tester.github.readRepository({ timeoutMs: 30_000 })).ok,
-    ];
   });
 
-  expect(observed).toEqual([
-    { ok: false, failure: { kind: 'timeout' }, ...noFacts },
-    { ok: false, failure: { kind: 'timeout' }, ...noFacts },
-    true,
-  ]);
-});
+  it('lets a call time out when GitHub does not answer', async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.failNextRequest({ kind: 'timing-out' }, { times: 2 });
+      return [
+        await tester.github.readRepository({ timeoutMs: 20 }),
+        await tester.github.readRateLimit({
+          timeoutMs: 20,
+          signal: new AbortController().signal,
+        }),
+        (await tester.github.readRepository({ timeoutMs: 30_000 })).ok,
+      ];
+    });
 
-it(
-  'lets the caller cancel a call GitHub does not answer',
-  drivenAdapterIntegrationTests,
-  async () => {
+    expect(observed).toEqual([
+      { ok: false, failure: { kind: 'timeout' }, ...noFacts },
+      { ok: false, failure: { kind: 'timeout' }, ...noFacts },
+      true,
+    ]);
+  });
+
+  it('lets the caller cancel a call GitHub does not answer', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.failNextRequest({ kind: 'timing-out' });
       const caller = new AbortController();
@@ -206,31 +195,26 @@ it(
     });
 
     expect(observed).toEqual({ ok: false, failure: { kind: 'cancelled' }, ...noFacts });
-  }
-);
+  });
 
-it.each([
-  ['http', httpDriver],
-  ['sdk', sdkDriver],
-] as const)(
-  'ends a call GitHub never answered when the tester stops, through the %s driver',
-  drivenAdapterIntegrationTests,
-  async (_name, driver) => {
-    const tester = await startGitHubTester({ driver: driver() });
-    tester.failNextRequest({ kind: 'timing-out' });
-    const call = tester.github.readRepository();
-    await vi.waitFor(() => expect(tester.requests()).toHaveLength(1));
+  it.each([
+    ['http', httpDriver],
+    ['sdk', sdkDriver],
+  ] as const)(
+    'ends a call GitHub never answered when the tester stops, through the %s driver',
+    async (_name, driver) => {
+      const tester = await startGitHubTester({ driver: driver() });
+      tester.failNextRequest({ kind: 'timing-out' });
+      const call = tester.github.readRepository();
+      await vi.waitFor(() => expect(tester.requests()).toHaveLength(1));
 
-    await tester.stop();
+      await tester.stop();
 
-    expect(await call).toEqual({ ok: false, failure: connectionClosed, ...noFacts });
-  }
-);
+      expect(await call).toEqual({ ok: false, failure: connectionClosed, ...noFacts });
+    }
+  );
 
-it(
-  'rejects a timeout that is not a duration through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects a timeout that is not a duration through both drivers', async () => {
     const observed = await runThroughEveryDriver((tester) =>
       tester.github.readRepository({ timeoutMs: -1 }).then(
         () => 'answered',
@@ -239,13 +223,9 @@ it(
     );
 
     expect(observed).toBe('RangeError');
-  }
-);
+  });
 
-it(
-  'fails a GraphQL read as a whole when scripted errors accompany its data',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a GraphQL read as a whole when scripted errors accompany its data', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.failNextRequest({
         kind: 'graphql-errors',
@@ -293,43 +273,39 @@ it(
       },
       true,
     ]);
-  }
-);
-
-const failureKinds = (results: readonly { ok: boolean; failure?: GitHubFailure }[]) =>
-  results.map((result) => result.failure?.kind ?? null);
-
-it('uses scripted failures in order, one request each', drivenAdapterIntegrationTests, async () => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    tester.failNextRequest({ kind: 'http-status', status: 503 });
-    tester.failNextRequest({ kind: 'http-status', status: 404 });
-    return failureKinds([
-      await tester.github.readRepository(),
-      await tester.github.readRepository(),
-      await tester.github.readRepository(),
-    ]);
   });
 
-  expect(observed).toEqual(['server-error', 'not-found', null]);
-});
+  const failureKinds = (results: readonly { ok: boolean; failure?: GitHubFailure }[]) =>
+    results.map((result) => result.failure?.kind ?? null);
 
-it('fails only the operation a script names', drivenAdapterIntegrationTests, async () => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    tester.failNextRequest({ kind: 'http-status', status: 404 }, { operation: 'readRepository' });
-    return failureKinds([
-      await tester.github.readRateLimit(),
-      await tester.github.readRepository(),
-      await tester.github.readRepository(),
-    ]);
+  it('uses scripted failures in order, one request each', async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.failNextRequest({ kind: 'http-status', status: 503 });
+      tester.failNextRequest({ kind: 'http-status', status: 404 });
+      return failureKinds([
+        await tester.github.readRepository(),
+        await tester.github.readRepository(),
+        await tester.github.readRepository(),
+      ]);
+    });
+
+    expect(observed).toEqual(['server-error', 'not-found', null]);
   });
 
-  expect(observed).toEqual([null, 'not-found', null]);
-});
+  it('fails only the operation a script names', async () => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      tester.failNextRequest({ kind: 'http-status', status: 404 }, { operation: 'readRepository' });
+      return failureKinds([
+        await tester.github.readRateLimit(),
+        await tester.github.readRepository(),
+        await tester.github.readRepository(),
+      ]);
+    });
 
-it(
-  'keeps failing every request until the test clears the script',
-  drivenAdapterIntegrationTests,
-  async () => {
+    expect(observed).toEqual([null, 'not-found', null]);
+  });
+
+  it('keeps failing every request until the test clears the script', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.failNextRequest({ kind: 'unavailable' }, { times: Number.POSITIVE_INFINITY });
       const duringOutage = [
@@ -342,13 +318,9 @@ it(
     });
 
     expect(observed).toEqual(['unavailable', 'unavailable', 'unavailable', null]);
-  }
-);
+  });
 
-it(
-  'records refused and unanswered requests without a quota cost',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records refused and unanswered requests without a quota cost', async () => {
     const requests = await runThroughEveryDriver(async (tester) => {
       tester.failNextRequest({ kind: 'unavailable' });
       tester.failNextRequest({ kind: 'http-status', status: 404 });
@@ -384,33 +356,29 @@ it(
       },
       { ...repository, cost: 0, failure: { kind: 'primary-quota-exhausted' } },
     ]);
-  }
-);
+  });
 
-it.each<[string, ScriptedFailure, object, string]>([
-  ['no request', { kind: 'unavailable' }, { times: 0 }, 'A script cannot fail 0 requests.'],
-  [
-    'part of a request',
-    { kind: 'unavailable' },
-    { times: 1.5 },
-    'A script cannot fail 1.5 requests.',
-  ],
-  [
-    'a retry-after in the past',
-    { kind: 'secondary-rate-limit', retryAfterSeconds: -1 },
-    {},
-    'GitHub cannot ask to retry after -1 seconds.',
-  ],
-  [
-    'a GraphQL failure without an error',
-    { kind: 'graphql-errors', errors: [] },
-    {},
-    'A scripted GraphQL failure needs at least one error.',
-  ],
-])(
-  'refuses a script for %s',
-  drivenAdapterIntegrationTests,
-  async (_case, failure, scope, message) => {
+  it.each<[string, ScriptedFailure, object, string]>([
+    ['no request', { kind: 'unavailable' }, { times: 0 }, 'A script cannot fail 0 requests.'],
+    [
+      'part of a request',
+      { kind: 'unavailable' },
+      { times: 1.5 },
+      'A script cannot fail 1.5 requests.',
+    ],
+    [
+      'a retry-after in the past',
+      { kind: 'secondary-rate-limit', retryAfterSeconds: -1 },
+      {},
+      'GitHub cannot ask to retry after -1 seconds.',
+    ],
+    [
+      'a GraphQL failure without an error',
+      { kind: 'graphql-errors', errors: [] },
+      {},
+      'A scripted GraphQL failure needs at least one error.',
+    ],
+  ])('refuses a script for %s', async (_case, failure, scope, message) => {
     const observed = await runThroughEveryDriver(async (tester) => {
       try {
         tester.failNextRequest(failure, scope);
@@ -421,52 +389,47 @@ it.each<[string, ScriptedFailure, object, string]>([
     });
 
     expect(observed).toEqual(new RangeError(message));
-  }
-);
+  });
 
-const claimsMore: ScriptedFailure = { kind: 'page-claims-more-results' };
+  const claimsMore: ScriptedFailure = { kind: 'page-claims-more-results' };
 
-it.each([
-  ['listIssues', 'repository.issues'],
-  ['listPullRequests', 'repository.pullRequests'],
-  ['listProjectItems', 'repositoryOwner.projectV2.items'],
-] as const)(
-  'fails %s as a whole when a page claims more results than can be fetched',
-  drivenAdapterIntegrationTests,
-  async (operation, path) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      tester.addProjectItem(tester.createIssue());
-      tester.createPullRequest({ headRefName: 'claimed' });
-      tester.failNextRequest(claimsMore, { operation });
-      const results = [await tester.github[operation](), await tester.github[operation]()];
-      return {
-        results,
-        requests: tester.requests().map(({ cost, failure }) => ({ cost, failure })),
-      };
-    });
+  it.each([
+    ['listIssues', 'repository.issues'],
+    ['listPullRequests', 'repository.pullRequests'],
+    ['listProjectItems', 'repositoryOwner.projectV2.items'],
+  ] as const)(
+    'fails %s as a whole when a page claims more results than can be fetched',
+    async (operation, path) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        tester.addProjectItem(tester.createIssue());
+        tester.createPullRequest({ headRefName: 'claimed' });
+        tester.failNextRequest(claimsMore, { operation });
+        const results = [await tester.github[operation](), await tester.github[operation]()];
+        return {
+          results,
+          requests: tester.requests().map(({ cost, failure }) => ({ cost, failure })),
+        };
+      });
 
-    const [claimed, complete] = observed.results;
-    expect(claimed).toMatchObject({
-      ok: false,
-      failure: {
-        kind: 'incomplete-read',
-        message: `${path}: GitHub announced a further page without its cursor`,
-      },
-      quota: { resource: 'graphql', graphqlCost: expect.any(Number) },
-    });
-    expect(claimed).not.toHaveProperty('value');
-    expect(complete.ok).toBe(true);
-    expect(observed.requests).toEqual([
-      { cost: claimed.quota.graphqlCost, failure: claimsMore },
-      { cost: claimed.quota.graphqlCost, failure: null },
-    ]);
-  }
-);
+      const [claimed, complete] = observed.results;
+      expect(claimed).toMatchObject({
+        ok: false,
+        failure: {
+          kind: 'incomplete-read',
+          message: `${path}: GitHub announced a further page without its cursor`,
+        },
+        quota: { resource: 'graphql', graphqlCost: expect.any(Number) },
+      });
+      expect(claimed).not.toHaveProperty('value');
+      expect(complete.ok).toBe(true);
+      expect(observed.requests).toEqual([
+        { cost: claimed.quota.graphqlCost, failure: claimsMore },
+        { cost: claimed.quota.graphqlCost, failure: null },
+      ]);
+    }
+  );
 
-it(
-  'holds a page that claims more results for the next read of a list',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('holds a page that claims more results for the next read of a list', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.failNextRequest(claimsMore);
       return failureKinds([
@@ -478,13 +441,9 @@ it(
     });
 
     expect(observed).toEqual([null, null, 'incomplete-read', null]);
-  }
-);
+  });
 
-it(
-  'reports what an entry of a page left incomplete before the results the page claims',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports what an entry of a page left incomplete before the results the page claims', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const labels = Array.from({ length: 101 }, (_, index) => `label-${index}`);
       tester.createIssue({ labels });
@@ -499,5 +458,5 @@ it(
         message: 'repository.issues.nodes.0.labels: GitHub holds more entries than it returned',
       },
     });
-  }
-);
+  });
+});

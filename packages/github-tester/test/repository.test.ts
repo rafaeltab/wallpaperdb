@@ -1,12 +1,10 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { newRepository } from './fixtures/new-repository.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'reads every field of a new repository through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('repository', drivenAdapterIntegrationTests, () => {
+  it('reads every field of a new repository through both drivers', async () => {
     const result = await runThroughEveryDriver((tester) => tester.github.readRepository());
 
     expect(result).toEqual({
@@ -23,13 +21,9 @@ it(
       },
       scopes: ['repo', 'project'],
     });
-  }
-);
+  });
 
-it(
-  'shows repository changes made through the DSL through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows repository changes made through the DSL through both drivers', async () => {
     const tip = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
     const result = await runThroughEveryDriver(async (tester) => {
@@ -74,47 +68,38 @@ it(
         },
       },
     });
-  }
-);
+  });
 
-it.each([
-  ['PUBLIC', false],
-  ['PRIVATE', true],
-  ['INTERNAL', true],
-] as const)(
-  'reports a %s repository as private: %s',
-  drivenAdapterIntegrationTests,
-  async (visibility, isPrivate) => {
+  it.each([
+    ['PUBLIC', false],
+    ['PRIVATE', true],
+    ['INTERNAL', true],
+  ] as const)('reports a %s repository as private: %s', async (visibility, isPrivate) => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.updateRepository({ visibility });
       return tester.github.readRepository();
     });
 
     expect(result).toMatchObject({ ok: true, value: { visibility, isPrivate } });
-  }
-);
+  });
 
-it.each([
-  ['ADMIN', true],
-  ['WRITE', false],
-  [null, false],
-] as const)(
-  'reports whether a viewer with %s permission administers the repository',
-  drivenAdapterIntegrationTests,
-  async (viewerPermission, viewerCanAdminister) => {
-    const result = await runThroughEveryDriver(async (tester) => {
-      tester.updateRepository({ viewerPermission });
-      return tester.github.readRepository();
-    });
+  it.each([
+    ['ADMIN', true],
+    ['WRITE', false],
+    [null, false],
+  ] as const)(
+    'reports whether a viewer with %s permission administers the repository',
+    async (viewerPermission, viewerCanAdminister) => {
+      const result = await runThroughEveryDriver(async (tester) => {
+        tester.updateRepository({ viewerPermission });
+        return tester.github.readRepository();
+      });
 
-    expect(result).toMatchObject({ ok: true, value: { viewerPermission, viewerCanAdminister } });
-  }
-);
+      expect(result).toMatchObject({ ok: true, value: { viewerPermission, viewerCanAdminister } });
+    }
+  );
 
-it(
-  'simulates the owner, repository and start time the test selects',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('simulates the owner, repository and start time the test selects', async () => {
     const result = await runThroughEveryDriver((tester) => tester.github.readRepository(), {
       owner: 'hubot',
       repository: 'wallpapers',
@@ -131,5 +116,5 @@ it(
       },
       quota: { resetAt: '2030-06-15T13:00:00.000Z' },
     });
-  }
-);
+  });
+});

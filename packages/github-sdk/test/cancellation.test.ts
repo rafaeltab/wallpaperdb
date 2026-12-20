@@ -16,11 +16,9 @@ const noQuota: QuotaFacts = {
 };
 const operations = ['readRepository', 'readRateLimit'] as const satisfies readonly (keyof GitHub)[];
 
-describe.each(operations)('%s', (operation) => {
-  it(
-    'stops waiting when the caller aborts the call in flight',
-    drivenAdapterIntegrationTests,
-    async () => {
+describe('cancellation', drivenAdapterIntegrationTests, () => {
+  describe.each(operations)('%s', (operation) => {
+    it('stops waiting when the caller aborts the call in flight', async () => {
       const caller = new AbortController();
       await withGitHubStub(
         () => {
@@ -38,13 +36,9 @@ describe.each(operations)('%s', (operation) => {
           });
         }
       );
-    }
-  );
+    });
 
-  it(
-    'sends nothing when the signal is already aborted',
-    drivenAdapterIntegrationTests,
-    async () => {
+    it('sends nothing when the signal is already aborted', async () => {
       await withGitHubStub(
         () => 'hang',
         async ({ github, requests }) => {
@@ -54,13 +48,9 @@ describe.each(operations)('%s', (operation) => {
           expect(requests).toEqual([]);
         }
       );
-    }
-  );
+    });
 
-  it(
-    'gives up when GitHub does not answer within the timeout',
-    drivenAdapterIntegrationTests,
-    async () => {
+    it('gives up when GitHub does not answer within the timeout', async () => {
       await withGitHubStub(
         () => 'hang',
         async ({ github, requests }) => {
@@ -78,14 +68,10 @@ describe.each(operations)('%s', (operation) => {
           expect(requests).toHaveLength(1);
         }
       );
-    }
-  );
-});
+    });
+  });
 
-it(
-  'answers normally when GitHub responds before the timeout',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers normally when GitHub responds before the timeout', async () => {
     await withGitHubStub(
       () => json(repositoryResponse, graphqlHeaders),
       async ({ github }) => {
@@ -94,15 +80,19 @@ it(
         expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octo-org/demo' } });
       }
     );
-  }
-);
+  });
 
-it(
-  'keeps the quota facts GitHub sent when the response body never completes',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps the quota facts GitHub sent when the response body never completes', async () => {
+    const headers = {
+      'x-oauth-scopes': 'repo, project',
+      'x-ratelimit-limit': '5000',
+      'x-ratelimit-remaining': '4962',
+      'x-ratelimit-reset': '1767227400',
+      'x-ratelimit-resource': 'graphql',
+      'x-ratelimit-used': '38',
+    };
     await withGitHubStub(
-      () => ({ headers: graphqlHeaders, body: '{"data":', stalled: true }),
+      () => ({ headers, body: '{"data":', stalled: true }),
       async ({ github }) => {
         const result = await github.readRepository({ timeoutMs: 50 });
 
@@ -118,17 +108,13 @@ it(
             retryAfterSeconds: null,
             graphqlCost: null,
           },
-          scopes: ['gist', 'project', 'read:org', 'repo', 'workflow'],
+          scopes: ['repo', 'project'],
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'gives up on a read of four pages that each answer within the timeout but together outlast it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('gives up on a read of four pages that each answer within the timeout but together outlast it', async () => {
     const nextPage = (page: number) =>
       `<https://api.github.com/repositories/1/issues/42/dependencies/blocked_by?page=${page + 1}>; rel="next"`;
     await withGitHubStub(
@@ -149,5 +135,5 @@ it(
         expect(requests).toHaveLength(3);
       }
     );
-  }
-);
+  });
+});

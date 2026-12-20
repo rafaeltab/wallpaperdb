@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { graphqlHeaders } from './fixtures/repository-response.js';
 import { json, type StubbedRequest, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -34,45 +34,38 @@ const checks = [
   },
 ] as const;
 
-it.each(checks)(
-  '$check selects nothing beyond what the answer needs',
-  drivenAdapterIntegrationTests,
-  async ({ check, data, value, variables, selects }) => {
-    await withGitHubStub(
-      () => json({ data: { ...data, ...cost } }, graphqlHeaders),
-      async ({ github, requests }) => {
-        const result = await github[check]();
+describe('access checks', drivenAdapterIntegrationTests, () => {
+  it.each(checks)(
+    '$check selects nothing beyond what the answer needs',
+    async ({ check, data, value, variables, selects }) => {
+      await withGitHubStub(
+        () => json({ data: { ...data, ...cost } }, graphqlHeaders),
+        async ({ github, requests }) => {
+          const result = await github[check]();
 
-        expect(result).toMatchObject({ ok: true, value, quota: { graphqlCost: 1 } });
-        expect(requests).toHaveLength(1);
-        const { query, variables: named } = sent(requests[0]);
-        expect(named).toEqual(variables);
-        expect(query.replace(/\s+/g, ' ')).toContain(selects);
-      }
-    );
-  }
-);
+          expect(result).toMatchObject({ ok: true, value, quota: { graphqlCost: 1 } });
+          expect(requests).toHaveLength(1);
+          const { query, variables: named } = sent(requests[0]);
+          expect(named).toEqual(variables);
+          expect(query.replace(/\s+/g, ' ')).toContain(selects);
+        }
+      );
+    }
+  );
 
-it.each([
-  { check: 'checkIssueAccess', data: { repository: { issues: { nodes: [] } } } },
-  { check: 'checkPullRequestAccess', data: { repository: { pullRequests: { nodes: [] } } } },
-] as const)(
-  '$check reports access to a repository that holds none',
-  drivenAdapterIntegrationTests,
-  async ({ check, data }) => {
+  it.each([
+    { check: 'checkIssueAccess', data: { repository: { issues: { nodes: [] } } } },
+    { check: 'checkPullRequestAccess', data: { repository: { pullRequests: { nodes: [] } } } },
+  ] as const)('$check reports access to a repository that holds none', async ({ check, data }) => {
     await withGitHubStub(
       () => json({ data: { ...data, ...cost } }, graphqlHeaders),
       async ({ github }) => {
         expect(await github[check]()).toMatchObject({ ok: true, value: { readable: true } });
       }
     );
-  }
-);
+  });
 
-it.each(checks)(
-  '$check reports a refused field as a failure',
-  drivenAdapterIntegrationTests,
-  async ({ check }) => {
+  it.each(checks)('$check reports a refused field as a failure', async ({ check }) => {
     const error = { type: 'INSUFFICIENT_SCOPES', message: 'A scope is missing.' };
     await withGitHubStub(
       () => json({ errors: [error] }, graphqlHeaders),
@@ -83,13 +76,9 @@ it.each(checks)(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a Project owner GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a Project owner GitHub does not have as not found', async () => {
     await withGitHubStub(
       () => json({ data: { repositoryOwner: null, ...cost } }, graphqlHeaders),
       async ({ github }) => {
@@ -99,5 +88,5 @@ it(
         });
       }
     );
-  }
-);
+  });
+});

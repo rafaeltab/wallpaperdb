@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
 import { newRestIssue, restUser } from './fixtures/rest-issue.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -24,10 +24,8 @@ function createBlockedIssue(tester: GitHubTester, blockers: number): number {
   return number;
 }
 
-it(
-  'reads every field of the issues that block an issue through the REST dependencies endpoint',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('issue dependencies', drivenAdapterIntegrationTests, () => {
+  it('reads every field of the issues that block an issue through the REST dependencies endpoint', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const blocker = tester.createIssue({ title: 'Build the SDK' });
       const number = tester.createIssue({ title: 'Use the SDK' });
@@ -41,13 +39,9 @@ it(
       quota: coreQuota,
       scopes: ['repo', 'project'],
     });
-  }
-);
+  });
 
-it(
-  'shows what the DSL gave a blocker in the words of the REST API',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows what the DSL gave a blocker in the words of the REST API', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const blocker = tester.createIssue({
         title: 'Build the SDK',
@@ -102,13 +96,9 @@ it(
         },
       ],
     });
-  }
-);
+  });
 
-it(
-  'reads the same blockers through the GraphQL field and the REST endpoint, in the order of each',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the same blockers through the GraphQL field and the REST endpoint, in the order of each', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = createBlockedIssue(tester, 3);
       tester.removeBlockedBy(number, 2);
@@ -123,13 +113,9 @@ it(
     });
 
     expect(observed).toEqual({ graphql: [3, 1], rest: [1, 3] });
-  }
-);
+  });
 
-it(
-  'reads an issue that nothing blocks as an empty list, with one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads an issue that nothing blocks as an empty list, with one request', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const result = await tester.github.readIssueBlockedBy(tester.createIssue());
       return { result, requests: tester.requests().length };
@@ -142,55 +128,47 @@ it(
       scopes: ['repo', 'project'],
     });
     expect(observed.requests).toBe(1);
-  }
-);
-
-it.each([
-  ['with a request for each page', { pageSize: 2 }, 3],
-  ['of exactly one page with one request', { pageSize: 5 }, 1],
-  ['a hundred a request unless told otherwise', {}, 1],
-])('reads blockers %s', drivenAdapterIntegrationTests, async (_case, options, requests) => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    const result = await tester.github.readIssueBlockedBy(createBlockedIssue(tester, 5), options);
-    return { result, requests: tester.requests() };
   });
 
-  expect(observed.result).toMatchObject({
-    ok: true,
-    quota: { resource: 'core', used: requests, remaining: 5000 - requests, graphqlCost: null },
-  });
-  expect(observed.result.ok && observed.result.value.map(({ number }) => number)).toEqual([
-    1, 2, 3, 4, 5,
-  ]);
-  expect(observed.requests).toEqual(
-    Array.from({ length: requests }, () => ({
-      operation: 'readIssueBlockedBy',
-      api: 'rest',
-      resource: 'core',
-      cost: 1,
-      at: '2026-01-01T00:00:00.000Z',
-      failure: null,
-    }))
-  );
-});
+  it.each([
+    ['with a request for each page', { pageSize: 2 }, 3],
+    ['of exactly one page with one request', { pageSize: 5 }, 1],
+    ['a hundred a request unless told otherwise', {}, 1],
+  ])('reads blockers %s', async (_case, options, requests) => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      const result = await tester.github.readIssueBlockedBy(createBlockedIssue(tester, 5), options);
+      return { result, requests: tester.requests() };
+    });
 
-it(
-  'reads more than a hundred blockers across requests',
-  drivenAdapterIntegrationTests,
-  async () => {
+    expect(observed.result).toMatchObject({
+      ok: true,
+      quota: { resource: 'core', used: requests, remaining: 5000 - requests, graphqlCost: null },
+    });
+    expect(observed.result.ok && observed.result.value.map(({ number }) => number)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+    expect(observed.requests).toEqual(
+      Array.from({ length: requests }, () => ({
+        operation: 'readIssueBlockedBy',
+        api: 'rest',
+        resource: 'core',
+        cost: 1,
+        at: '2026-01-01T00:00:00.000Z',
+        failure: null,
+      }))
+    );
+  });
+
+  it('reads more than a hundred blockers across requests', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const result = await tester.github.readIssueBlockedBy(createBlockedIssue(tester, 101));
       return { blockers: result.ok && result.value.length, requests: tester.requests().length };
     });
 
     expect(observed).toEqual({ blockers: 101, requests: 2 });
-  }
-);
+  });
 
-it(
-  'reports an issue the repository does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports an issue the repository does not have as not found', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.createIssue();
       const result = await tester.github.readIssueBlockedBy(2);
@@ -207,13 +185,9 @@ it(
       scopes: ['repo', 'project'],
     });
     expect(observed.requests).toEqual([{ cost: 1, failure: null }]);
-  }
-);
+  });
 
-it(
-  'refuses the read once the REST quota is exhausted, until the quota resets',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('refuses the read once the REST quota is exhausted, until the quota resets', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = createBlockedIssue(tester, 1);
       tester.setQuota('core', { limit: 5000, remaining: 0 });
@@ -236,13 +210,9 @@ it(
       },
       afterReset: [true, 4999],
     });
-  }
-);
+  });
 
-it(
-  'fails the read as a whole when the quota runs out before the last page of blockers',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails the read as a whole when the quota runs out before the last page of blockers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = createBlockedIssue(tester, 3);
       tester.setQuota('core', { limit: 5000, remaining: 2 });
@@ -264,36 +234,31 @@ it(
       { cost: 1, failure: null },
       { cost: 0, failure: { kind: 'primary-quota-exhausted' } },
     ]);
-  }
-);
+  });
 
-it.each([
-  ['is unavailable', { kind: 'unavailable' }, { kind: 'unavailable' }],
-  ['answers 502', { kind: 'http-status', status: 502 }, { kind: 'server-error', status: 502 }],
-  [
-    'limits the rate of requests',
-    { kind: 'secondary-rate-limit', retryAfterSeconds: 60 },
-    { kind: 'secondary-rate-limit', status: 403 },
-  ],
-] as const)(
-  'fails the read of blockers as a whole when GitHub %s',
-  drivenAdapterIntegrationTests,
-  async (_case, scripted, failure) => {
-    const result = await runThroughEveryDriver(async (tester) => {
-      const number = createBlockedIssue(tester, 2);
-      tester.failNextRequest(scripted, { operation: 'readIssueBlockedBy' });
-      return tester.github.readIssueBlockedBy(number);
-    });
+  it.each([
+    ['is unavailable', { kind: 'unavailable' }, { kind: 'unavailable' }],
+    ['answers 502', { kind: 'http-status', status: 502 }, { kind: 'server-error', status: 502 }],
+    [
+      'limits the rate of requests',
+      { kind: 'secondary-rate-limit', retryAfterSeconds: 60 },
+      { kind: 'secondary-rate-limit', status: 403 },
+    ],
+  ] as const)(
+    'fails the read of blockers as a whole when GitHub %s',
+    async (_case, scripted, failure) => {
+      const result = await runThroughEveryDriver(async (tester) => {
+        const number = createBlockedIssue(tester, 2);
+        tester.failNextRequest(scripted, { operation: 'readIssueBlockedBy' });
+        return tester.github.readIssueBlockedBy(number);
+      });
 
-    expect(result).toMatchObject({ ok: false, failure });
-    expect(result).not.toHaveProperty('value');
-  }
-);
+      expect(result).toMatchObject({ ok: false, failure });
+      expect(result).not.toHaveProperty('value');
+    }
+  );
 
-it(
-  'gives up on a page of blockers GitHub never answers when the timeout of the call elapses',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('gives up on a page of blockers GitHub never answers when the timeout of the call elapses', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = createBlockedIssue(tester, 1);
       tester.failNextRequest({ kind: 'timing-out' }, { operation: 'readIssueBlockedBy' });
@@ -301,13 +266,9 @@ it(
     });
 
     expect(result).toMatchObject({ ok: false, failure: { kind: 'timeout' } });
-  }
-);
+  });
 
-it(
-  'cancels the read before it reaches GitHub when the signal is already aborted',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('cancels the read before it reaches GitHub when the signal is already aborted', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const number = createBlockedIssue(tester, 1);
       const result = await tester.github.readIssueBlockedBy(number, {
@@ -317,30 +278,29 @@ it(
     });
 
     expect(observed).toEqual({ failure: { kind: 'cancelled' }, requests: [] });
-  }
-);
+  });
 
-it.each([
-  ['an issue number of 0', 0, {}, 'An issue number is a positive integer, not 0.'],
-  ['a fractional issue number', 1.5, {}, 'An issue number is a positive integer, not 1.5.'],
-  ['a page size of 0', 1, { pageSize: 0 }, 'A page holds between 1 and 100 entries, not 0.'],
-  [
-    'a page size above 100',
-    1,
-    { pageSize: 101 },
-    'A page holds between 1 and 100 entries, not 101.',
-  ],
-])(
-  'rejects %s without a request, through both drivers',
-  drivenAdapterIntegrationTests,
-  async (_case, number, options, message) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      const rejection = await tester.github
-        .readIssueBlockedBy(number, options)
-        .catch(describeRejection);
-      return { rejection, requests: tester.requests() };
-    });
+  it.each([
+    ['an issue number of 0', 0, {}, 'An issue number is a positive integer, not 0.'],
+    ['a fractional issue number', 1.5, {}, 'An issue number is a positive integer, not 1.5.'],
+    ['a page size of 0', 1, { pageSize: 0 }, 'A page holds between 1 and 100 entries, not 0.'],
+    [
+      'a page size above 100',
+      1,
+      { pageSize: 101 },
+      'A page holds between 1 and 100 entries, not 101.',
+    ],
+  ])(
+    'rejects %s without a request, through both drivers',
+    async (_case, number, options, message) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        const rejection = await tester.github
+          .readIssueBlockedBy(number, options)
+          .catch(describeRejection);
+        return { rejection, requests: tester.requests() };
+      });
 
-    expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: [] });
-  }
-);
+      expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: [] });
+    }
+  );
+});

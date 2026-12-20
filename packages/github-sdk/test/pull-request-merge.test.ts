@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { json, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -12,10 +12,8 @@ const merge = {
   number: 9,
 };
 
-it(
-  'reads where a pull request was merged in one REST request',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request merge', drivenAdapterIntegrationTests, () => {
+  it('reads where a pull request was merged in one REST request', async () => {
     await withGitHubStub(
       () => json({ ...merge, title: 'Use the SDK', body: null }),
       async ({ github, requests }) => {
@@ -25,13 +23,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a pull request GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a pull request GitHub does not have as not found', async () => {
     await withGitHubStub(
       () => json({ message: 'Not Found' }, {}, 404),
       async ({ github }) => {
@@ -41,15 +35,15 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it('refuses a number that is not positive', drivenAdapterIntegrationTests, async () => {
-  await withGitHubStub(
-    () => 'drop',
-    async ({ github, requests }) => {
-      await expect(github.readPullRequestMerge(0)).rejects.toThrow(RangeError);
-      expect(requests).toEqual([]);
-    }
-  );
+  it('refuses a number that is not positive', async () => {
+    await withGitHubStub(
+      () => 'drop',
+      async ({ github, requests }) => {
+        await expect(github.readPullRequestMerge(0)).rejects.toThrow(RangeError);
+        expect(requests).toEqual([]);
+      }
+    );
+  });
 });

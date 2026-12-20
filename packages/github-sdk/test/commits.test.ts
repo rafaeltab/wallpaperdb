@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { coreFacts, coreHeaders } from './fixtures/blocked-by-response.js';
 import {
   branchRefAnswer,
@@ -28,10 +28,8 @@ const describeRejection = (error: unknown) =>
 
 const refResponse = (ref: unknown) => ({ data: { repository: { ref }, rateLimit: { cost: 1 } } });
 
-it(
-  'compares two commits with every field of GitHub’s comparison in one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('commits', drivenAdapterIntegrationTests, () => {
+  it('compares two commits with every field of GitHub’s comparison in one request', async () => {
     await withGitHubStub(
       () => json(divergedComparison, coreHeaders),
       async ({ github, requests }) => {
@@ -43,13 +41,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a comparison with a commit GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a comparison with a commit GitHub does not have as not found', async () => {
     await withGitHubStub(
       () => json({ message: 'Not Found', status: '404' }, coreHeaders, 404),
       async ({ github }) => {
@@ -60,13 +54,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails a comparison as incomplete when GitHub leaves out commits or may leave out files',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a comparison as incomplete when GitHub leaves out commits or may leave out files', async () => {
     const answers = [
       json({ ...divergedComparison, total_commits: 251 }, coreHeaders),
       json({ ...divergedComparison, files: changedFiles(300) }, coreHeaders),
@@ -95,13 +85,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a comparison with an unknown status as malformed',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a comparison with an unknown status as malformed', async () => {
     await withGitHubStub(
       () => json({ ...divergedComparison, status: 'sideways' }, coreHeaders),
       async ({ github }) => {
@@ -110,13 +96,9 @@ it(
         expect(result).toMatchObject({ ok: false, failure: { kind: 'malformed-response' } });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads a branch ref with every field of the commit it points at',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads a branch ref with every field of the commit it points at', async () => {
     await withGitHubStub(
       () => json(refResponse(branchRefAnswer()), graphqlHeaders),
       async ({ github, requests }) => {
@@ -128,13 +110,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a branch the repository does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a branch the repository does not have as not found', async () => {
     await withGitHubStub(
       () => json(refResponse(null), graphqlHeaders),
       async ({ github }) => {
@@ -149,13 +127,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails a branch ref read as incomplete when its commit has more parents than GitHub returned',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a branch ref read as incomplete when its commit has more parents than GitHub returned', async () => {
     await withGitHubStub(
       () => json(refResponse(branchRefAnswer(true)), graphqlHeaders),
       async ({ github }) => {
@@ -169,13 +143,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'rejects an empty branch name or commit before calling GitHub',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects an empty branch name or commit before calling GitHub', async () => {
     await withGitHubStub(
       () => 'drop',
       async ({ github, requests }) => {
@@ -195,5 +165,5 @@ it(
         expect(requests).toEqual([]);
       }
     );
-  }
-);
+  });
+});

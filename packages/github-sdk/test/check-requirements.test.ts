@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { graphqlHeaders } from './fixtures/repository-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -37,10 +37,8 @@ const missingPullRequest = (alias: string, number: number) => ({
   message: `Could not resolve to a pull request with the number of '${number}'`,
 });
 
-it(
-  'reads whether each check run and status context is required of its pull request in one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('check requirements', drivenAdapterIntegrationTests, () => {
+  it('reads whether each check run and status context is required of its pull request in one request', async () => {
     await withGitHubStub(
       () =>
         json(
@@ -82,13 +80,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports no requirement for a check or a pull request GitHub does not have, without hiding the others',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports no requirement for a check or a pull request GitHub does not have, without hiding the others', async () => {
     await withGitHubStub(
       () =>
         json(
@@ -123,30 +117,28 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  [
-    'GitHub reports an error other than a missing check or pull request',
-    answer({ check0: null }, [{ type: 'FORBIDDEN', path: ['check0'], message: 'Not accessible' }]),
-    'graphql-errors',
-  ],
-  [
-    'GitHub reports something missing that is not a check of the read',
-    answer({ check0: null }, [{ type: 'NOT_FOUND', path: ['viewer'], message: 'Gone' }]),
-    'graphql-errors',
-  ],
-  ['GitHub leaves an asked check out', answer({}), 'malformed-response'],
-  [
-    'a requirement is not a boolean',
-    answer({ check0: { __typename: 'CheckRun', isRequired: 'yes' } }),
-    'malformed-response',
-  ],
-])(
-  'fails a read of check requirements as a whole when %s',
-  drivenAdapterIntegrationTests,
-  async (_reason, answered, kind) => {
+  it.each([
+    [
+      'GitHub reports an error other than a missing check or pull request',
+      answer({ check0: null }, [
+        { type: 'FORBIDDEN', path: ['check0'], message: 'Not accessible' },
+      ]),
+      'graphql-errors',
+    ],
+    [
+      'GitHub reports something missing that is not a check of the read',
+      answer({ check0: null }, [{ type: 'NOT_FOUND', path: ['viewer'], message: 'Gone' }]),
+      'graphql-errors',
+    ],
+    ['GitHub leaves an asked check out', answer({}), 'malformed-response'],
+    [
+      'a requirement is not a boolean',
+      answer({ check0: { __typename: 'CheckRun', isRequired: 'yes' } }),
+      'malformed-response',
+    ],
+  ])('fails a read of check requirements as a whole when %s', async (_reason, answered, kind) => {
     await withGitHubStub(
       () => json(answered, graphqlHeaders),
       async ({ github }) => {
@@ -156,29 +148,28 @@ it.each([
         expect(result).not.toHaveProperty('value');
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['no check', [], 'Reading check requirements needs at least one check.'],
-  ['a check without an id', [{ id: '', pullRequest: 45 }], 'A check id is not empty.'],
-  [
-    'an invalid pull request number',
-    [{ id: 'CR_kwDOA1', pullRequest: 0 }],
-    'A pull request number is a positive integer, not 0.',
-  ],
-])(
-  'rejects a read of check requirements given %s, without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_given, checks, message) => {
-    await withGitHubStub(
-      () => json(answer({}), graphqlHeaders),
-      async ({ github, requests }) => {
-        const rejection = await github.readCheckRequirements(checks).catch(describeRejection);
+  it.each([
+    ['no check', [], 'Reading check requirements needs at least one check.'],
+    ['a check without an id', [{ id: '', pullRequest: 45 }], 'A check id is not empty.'],
+    [
+      'an invalid pull request number',
+      [{ id: 'CR_kwDOA1', pullRequest: 0 }],
+      'A pull request number is a positive integer, not 0.',
+    ],
+  ])(
+    'rejects a read of check requirements given %s, without calling GitHub',
+    async (_given, checks, message) => {
+      await withGitHubStub(
+        () => json(answer({}), graphqlHeaders),
+        async ({ github, requests }) => {
+          const rejection = await github.readCheckRequirements(checks).catch(describeRejection);
 
-        expect(rejection).toBe(`RangeError: ${message}`);
-        expect(requests).toHaveLength(0);
-      }
-    );
-  }
-);
+          expect(rejection).toBe(`RangeError: ${message}`);
+          expect(requests).toHaveLength(0);
+        }
+      );
+    }
+  );
+});

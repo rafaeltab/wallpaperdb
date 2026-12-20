@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
 import { commit, mainTip, octocat } from './fixtures/new-pull-request.js';
 import { coreFacts, describeRejection, summary, web } from './helpers/commits.js';
@@ -11,10 +11,8 @@ const graphqlFacts = {
   quota: { ...coreFacts.quota, resource: 'graphql', graphqlCost: 1 },
 };
 
-it(
-  'reads a branch ref with every field of the commit it points at through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('branches', drivenAdapterIntegrationTests, () => {
+  it('reads a branch ref with every field of the commit it points at through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.setUser('octocat', { name: 'The Octocat' });
       tester.advanceTime(60_000);
@@ -68,13 +66,9 @@ it(
       },
       ...graphqlFacts,
     });
-  }
-);
+  });
 
-it(
-  'reads the commit GitHub made for a merge with both parents and GitHub’s signature',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the commit GitHub made for a merge with both parents and GitHub’s signature', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const head = tester.pushCommit('feature');
       tester.mergePullRequest(tester.createPullRequest({ headRefName: 'feature', title: 'Feat' }));
@@ -102,13 +96,9 @@ it(
         },
       },
     });
-  }
-);
+  });
 
-it(
-  'reports a branch the repository does not have, or no longer has, as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a branch the repository does not have, or no longer has, as not found', async () => {
     const results = await runThroughEveryDriver(async (tester) => {
       tester.pushCommit('doomed');
       tester.deleteBranch('doomed');
@@ -122,13 +112,9 @@ it(
       { kind: 'not-found', status: 200, message: 'The repository has no branch gone.' },
       { kind: 'not-found', status: 200, message: 'The repository has no branch doomed.' },
     ]);
-  }
-);
+  });
 
-it(
-  'shows commits pushed to the default branch as its tip',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows commits pushed to the default branch as its tip', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const pushed = tester.pushCommit('main');
       const before = await tester.github.readRepository();
@@ -140,13 +126,9 @@ it(
     });
 
     expect(observed.tips).toEqual([observed.pushed, observed.onTrunk]);
-  }
-);
+  });
 
-it(
-  'force-moves a branch, and records a force push on the pull requests based on it only when commits are left behind',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('force-moves a branch, and records a force push on the pull requests based on it only when commits are left behind', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const base = tester.pushCommit('base');
       const based = tester.createPullRequest({ headRefName: 'topic', baseRefName: 'base' });
@@ -183,29 +165,29 @@ it(
         ],
       },
     });
-  }
-);
-
-it.each<[string, (tester: GitHubTester) => void, string]>([
-  [
-    'delete a branch the repository does not have',
-    (tester) => tester.deleteBranch('gone'),
-    'The simulated repository has no branch gone.',
-  ],
-  [
-    'delete the default branch',
-    (tester) => tester.deleteBranch('main'),
-    'The default branch main cannot be deleted.',
-  ],
-])('refuses to %s', drivenAdapterIntegrationTests, async (_case, run, message) => {
-  const observed = await runThroughEveryDriver(async (tester) => {
-    try {
-      run(tester);
-      return 'accepted';
-    } catch (error) {
-      return describeRejection(error);
-    }
   });
 
-  expect(observed).toBe(`RangeError: ${message}`);
+  it.each<[string, (tester: GitHubTester) => void, string]>([
+    [
+      'delete a branch the repository does not have',
+      (tester) => tester.deleteBranch('gone'),
+      'The simulated repository has no branch gone.',
+    ],
+    [
+      'delete the default branch',
+      (tester) => tester.deleteBranch('main'),
+      'The default branch main cannot be deleted.',
+    ],
+  ])('refuses to %s', async (_case, run, message) => {
+    const observed = await runThroughEveryDriver(async (tester) => {
+      try {
+        run(tester);
+        return 'accepted';
+      } catch (error) {
+        return describeRejection(error);
+      }
+    });
+
+    expect(observed).toBe(`RangeError: ${message}`);
+  });
 });

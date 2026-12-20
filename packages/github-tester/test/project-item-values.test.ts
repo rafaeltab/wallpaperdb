@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import {
   newIssueItem,
@@ -10,10 +10,8 @@ import {
 import { graphqlFacts, numbersOf } from './helpers/projects.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-it(
-  'lists an added issue and pull request with their content and every item field',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('project item values', drivenAdapterIntegrationTests, () => {
+  it('lists an added issue and pull request with their content and every item field', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ title: 'Use the SDK' });
       const pullRequest = tester.createPullRequest({ headRefName: 'sdk', title: 'Add the SDK' });
@@ -51,13 +49,9 @@ it(
       },
       ...graphqlFacts(1),
     });
-  }
-);
+  });
 
-it(
-  'keeps the item an issue already has when it is added again',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps the item an issue already has when it is added again', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue();
       const items = [tester.addProjectItem(issue), tester.addProjectItem(issue)];
@@ -65,13 +59,9 @@ it(
     });
 
     expect(observed).toEqual({ items: ['PVTI_1', 'PVTI_1'], listed: [1] });
-  }
-);
+  });
 
-it(
-  'shows the option the DSL chose for each single-select field of an item',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('shows the option the DSL chose for each single-select field of an item', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.addProjectItem(tester.createIssue({ title: 'Use the SDK' }));
       tester.setProjectFieldValue(1, 'Status', 'In Progress');
@@ -115,13 +105,9 @@ it(
       },
     });
     expect(result.ok && result.value.items[0].fieldValues).toHaveLength(4);
-  }
-);
+  });
 
-it(
-  'keeps a field value and moves its time when the DSL chooses another option',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('keeps a field value and moves its time when the DSL chooses another option', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.addProjectItem(tester.createIssue({ title: 'Use the SDK' }));
       tester.setProjectFieldValue(1, 'Status', 'Todo');
@@ -145,13 +131,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  'adds the fields and options the DSL named to the fields of the Project',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('adds the fields and options the DSL named to the fields of the Project', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.addProjectItem(tester.createIssue());
       tester.setProjectFieldValue(1, 'Status', 'In Review');
@@ -197,13 +179,9 @@ it(
       ],
       updatedAt: '2026-01-01T00:00:00Z',
     });
-  }
-);
+  });
 
-it(
-  'lists a value for the assignees, labels and linked pull requests an item has',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists a value for the assignees, labels and linked pull requests an item has', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ labels: ['bug'], assignees: ['octocat'] });
       tester.createPullRequest({ headRefName: 'fix', closingIssues: [issue], labels: ['bug'] });
@@ -231,13 +209,9 @@ it(
         'ProjectV2ItemFieldTextValue: Title',
       ],
     ]);
-  }
-);
+  });
 
-it(
-  "shows an issue's Project item with the values of the Project fields the read names",
-  drivenAdapterIntegrationTests,
-  async () => {
+  it("shows an issue's Project item with the values of the Project fields the read names", async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ title: 'Use the SDK' });
       tester.addProjectItem(issue);
@@ -277,13 +251,9 @@ it(
         ],
       },
     });
-  }
-);
+  });
 
-it(
-  "shows an issue's Project item to every read of issues, with only the fields a read names",
-  drivenAdapterIntegrationTests,
-  async () => {
+  it("shows an issue's Project item to every read of issues, with only the fields a read names", async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue();
       tester.createIssue();
@@ -318,5 +288,5 @@ it(
       mixed: [[item]],
       unnamed: [expect.objectContaining({ id: 'PVTI_1', fieldValues: {} })],
     });
-  }
-);
+  });
+});

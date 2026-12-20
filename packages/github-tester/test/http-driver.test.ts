@@ -1,14 +1,12 @@
 import { createGitHub } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { withHttpTester } from './helpers/http-driver.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const target = { owner: 'octocat', repository: 'demo', project: { owner: 'octocat', number: 1 } };
 
-it(
-  'serves the model to any SDK instance configured with its base URL and token',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('http driver', drivenAdapterIntegrationTests, () => {
+  it('serves the model to any SDK instance configured with its base URL and token', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const github = createGitHub({ ...target, baseUrl, token: 'github-tester-token' });
 
@@ -22,13 +20,9 @@ it(
         value: { resources: { graphql: { used: 1 } } },
       });
     });
-  }
-);
+  });
 
-it(
-  'records the HTTP requests the SDK sent for each operation',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records the HTTP requests the SDK sent for each operation', async () => {
     await withHttpTester(async (tester) => {
       await tester.github.readRateLimit();
       await tester.github.readRepository();
@@ -50,13 +44,9 @@ it(
         variables: { owner: 'octocat', name: 'demo' },
       });
     });
-  }
-);
+  });
 
-it(
-  'refuses a token the simulated GitHub did not issue',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('refuses a token the simulated GitHub did not issue', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const github = createGitHub({ ...target, baseUrl, token: 'someone-elses-token' });
 
@@ -70,13 +60,9 @@ it(
       expect(tester.requests()).toEqual([]);
       expect(tester.http?.requests()).toHaveLength(1);
     });
-  }
-);
+  });
 
-it(
-  'answers a query for another repository the way GitHub does',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a query for another repository the way GitHub does', async () => {
     await withHttpTester(async (_tester, baseUrl) => {
       const response = await fetch(`${baseUrl}/graphql`, {
         method: 'POST',
@@ -102,13 +88,9 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it(
-  'finds the repository whatever the letter case of its name',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('finds the repository whatever the letter case of its name', async () => {
     await withHttpTester(async (_tester, baseUrl) => {
       const github = createGitHub({
         ...target,
@@ -122,13 +104,9 @@ it(
 
       expect(result).toMatchObject({ ok: true, value: { nameWithOwner: 'octocat/demo' } });
     });
-  }
-);
+  });
 
-it(
-  'reports a failed read of another repository through the SDK',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a failed read of another repository through the SDK', async () => {
     await withHttpTester(async (_tester, baseUrl) => {
       const github = createGitHub({
         ...target,
@@ -154,13 +132,9 @@ it(
         quota: { resource: 'graphql', remaining: 4999, graphqlCost: 1 },
       });
     });
-  }
-);
+  });
 
-it(
-  'answers a query that misses a variable with a GraphQL error',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a query that misses a variable with a GraphQL error', async () => {
     await withHttpTester(async (_tester, baseUrl) => {
       const response = await fetch(`${baseUrl}/graphql`, {
         method: 'POST',
@@ -182,13 +156,9 @@ it(
         ],
       });
     });
-  }
-);
+  });
 
-it(
-  'answers a scripted partial failure with the data and the errors together',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers a scripted partial failure with the data and the errors together', async () => {
     await withHttpTester(async (tester, baseUrl) => {
       tester.failNextRequest({
         kind: 'graphql-errors',
@@ -211,13 +181,9 @@ it(
         errors: [{ type: 'FORBIDDEN', path: ['repository', 'name'], message: 'Not allowed.' }],
       });
     });
-  }
-);
+  });
 
-it(
-  "answers scripted refusals and an exhausted quota in GitHub's wire format",
-  drivenAdapterIntegrationTests,
-  async () => {
+  it("answers scripted refusals and an exhausted quota in GitHub's wire format", async () => {
     await withHttpTester(async (tester, baseUrl) => {
       const send = async (path: string, method: string, body?: string) => {
         const response = await fetch(`${baseUrl}${path}`, {
@@ -273,13 +239,9 @@ it(
         },
       });
     });
-  }
-);
+  });
 
-it(
-  'answers with what the model holds once the scenario has prepared the request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('answers with what the model holds once the scenario has prepared the request', async () => {
     const prepared: string[] = [];
     let prepare = () => {};
     await withHttpTester(
@@ -298,13 +260,9 @@ it(
         },
       }
     );
-  }
-);
+  });
 
-it(
-  'does not answer or charge a request its caller stopped waiting for',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('does not answer or charge a request its caller stopped waiting for', async () => {
     const stopped = new AbortController();
     await withHttpTester(
       async (tester) => {
@@ -320,13 +278,9 @@ it(
         },
       }
     );
-  }
-);
+  });
 
-it(
-  'leaves a request unanswered and fails the test when preparing it fails',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('leaves a request unanswered and fails the test when preparing it fails', async () => {
     const run = withHttpTester(
       async (tester) => {
         expect(await tester.github.readRepository()).toMatchObject({
@@ -338,5 +292,5 @@ it(
     );
 
     await expect(run).rejects.toMatchObject({ errors: [{ message: 'Nothing prepared' }] });
-  }
-);
+  });
+});

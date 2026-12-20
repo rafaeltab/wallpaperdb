@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type GitHubTester, runThroughEveryDriver } from '../src/index.js';
 import { newIssue } from './fixtures/new-issue.js';
 import { headTip, newPullRequest } from './fixtures/new-pull-request.js';
@@ -30,10 +30,8 @@ const describeRejection = (error: unknown) =>
 
 const manyLabels = Array.from({ length: 101 }, (_, index) => `label-${index}`);
 
-it(
-  'reads many pull requests in one request and reports a missing one without hiding the others',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('batched reads', drivenAdapterIntegrationTests, () => {
+  it('reads many pull requests in one request and reports a missing one without hiding the others', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.createPullRequest({
         headRefName: 'use-the-sdk',
@@ -58,13 +56,9 @@ it(
       ],
       ...graphqlFacts(1),
     });
-  }
-);
+  });
 
-it(
-  'reads issues and pull requests together in one request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads issues and pull requests together in one request', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const pullRequest = tester.createPullRequest({
         headRefName: 'use-the-sdk',
@@ -90,13 +84,9 @@ it(
     expect(observed.requests).toMatchObject([
       { operation: 'readIssuesAndPullRequests', api: 'graphql', cost: 1, failure: null },
     ]);
-  }
-);
+  });
 
-it(
-  'finds an issue only among the issues and a pull request only among the pull requests',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('finds an issue only among the issues and a pull request only among the pull requests', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ title: 'Use the SDK' });
       const pullRequest = tester.createPullRequest({ headRefName: 'use-the-sdk' });
@@ -121,13 +111,9 @@ it(
       },
       ...graphqlFacts(1),
     });
-  }
-);
+  });
 
-it(
-  'lists the error for each missing item, issues first, before the errors GitHub was scripted to report',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('lists the error for each missing item, issues first, before the errors GitHub was scripted to report', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.createIssue();
       tester.failNextRequest({
@@ -156,13 +142,9 @@ it(
       },
       ...graphqlFacts(1),
     });
-  }
-);
+  });
 
-it(
-  'reads issues and pull requests when the only error GitHub was scripted to report calls a pull request missing',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads issues and pull requests when the only error GitHub was scripted to report calls a pull request missing', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const pullRequest = tester.createPullRequest({ headRefName: 'use-the-sdk' });
       tester.failNextRequest({
@@ -176,13 +158,9 @@ it(
       ok: true,
       value: { issues: [], pullRequests: [{ number: 1, pullRequest: { number: 1 } }] },
     });
-  }
-);
+  });
 
-it(
-  'fails a read of issues and pull requests as a whole when one has a list longer than GitHub serves at once',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a read of issues and pull requests as a whole when one has a list longer than GitHub serves at once', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const issue = tester.createIssue({ labels: manyLabels });
       const pullRequest = tester.createPullRequest({
@@ -204,13 +182,9 @@ it(
       },
       ...graphqlFacts(1),
     });
-  }
-);
+  });
 
-it(
-  'fails a read of many pull requests as a whole when GitHub is scripted to refuse it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a read of many pull requests as a whole when GitHub is scripted to refuse it', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       const number = tester.createPullRequest({ headRefName: 'use-the-sdk' });
       tester.failNextRequest(
@@ -222,70 +196,72 @@ it(
 
     expect(result).toMatchObject({ ok: false, failure: { kind: 'not-found', status: 404 } });
     expect(result).not.toHaveProperty('value');
-  }
-);
+  });
 
-it.each([
-  [0, 24, 1],
-  [0, 25, 2],
-  [10, 10, 1],
-  [12, 16, 2],
-  [20, 30, 3],
-])(
-  'charges a read of %i issues and %i pull requests %i points, as GitHub does',
-  drivenAdapterIntegrationTests,
-  async (issues, pullRequests, cost) => {
-    const observed = await runThroughEveryDriver(async (tester) => {
-      const result = await tester.github.readIssuesAndPullRequests({
-        issues: Array.from({ length: issues }, () => tester.createIssue()),
-        pullRequests: Array.from({ length: pullRequests }, (_, index) =>
-          tester.createPullRequest({ headRefName: `branch-${index}` })
-        ),
+  it.each([
+    [0, 24, 1],
+    [0, 25, 2],
+    [10, 10, 1],
+    [12, 16, 2],
+    [20, 30, 3],
+  ])(
+    'charges a read of %i issues and %i pull requests %i points, as GitHub does',
+    async (issues, pullRequests, cost) => {
+      const observed = await runThroughEveryDriver(async (tester) => {
+        const result = await tester.github.readIssuesAndPullRequests({
+          issues: Array.from({ length: issues }, () => tester.createIssue()),
+          pullRequests: Array.from({ length: pullRequests }, (_, index) =>
+            tester.createPullRequest({ headRefName: `branch-${index}` })
+          ),
+        });
+        return { ok: result.ok, quota: result.quota, requests: tester.requests() };
       });
-      return { ok: result.ok, quota: result.quota, requests: tester.requests() };
-    });
 
-    expect(observed.ok).toBe(true);
-    expect(observed.quota).toMatchObject({ used: cost, remaining: 5000 - cost, graphqlCost: cost });
-    expect(observed.requests).toMatchObject([{ operation: 'readIssuesAndPullRequests', cost }]);
-  }
-);
+      expect(observed.ok).toBe(true);
+      expect(observed.quota).toMatchObject({
+        used: cost,
+        remaining: 5000 - cost,
+        graphqlCost: cost,
+      });
+      expect(observed.requests).toMatchObject([{ operation: 'readIssuesAndPullRequests', cost }]);
+    }
+  );
 
-it.each<[string, (github: GitHubTester['github']) => Promise<unknown>, string]>([
-  [
-    'no pull request number',
-    (github) => github.readPullRequests([]),
-    'Reading pull requests needs at least one pull request number.',
-  ],
-  [
-    'an invalid pull request number',
-    (github) => github.readPullRequests([1, 0]),
-    'A pull request number is a positive integer, not 0.',
-  ],
-  [
-    'no number at all',
-    (github) => github.readIssuesAndPullRequests({}),
-    'Reading issues and pull requests needs at least one number.',
-  ],
-  [
-    'an invalid issue number beside a pull request',
-    (github) => github.readIssuesAndPullRequests({ issues: [1.5], pullRequests: [1] }),
-    'An issue number is a positive integer, not 1.5.',
-  ],
-  [
-    'an invalid pull request number beside an issue',
-    (github) => github.readIssuesAndPullRequests({ issues: [1], pullRequests: [-2] }),
-    'A pull request number is a positive integer, not -2.',
-  ],
-])(
-  'rejects a read of many given %s, without a request, through both drivers',
-  drivenAdapterIntegrationTests,
-  async (_given, read, message) => {
-    const observed = await runThroughEveryDriver(async (tester) => ({
-      rejection: await read(tester.github).catch(describeRejection),
-      requests: tester.requests().length,
-    }));
+  it.each<[string, (github: GitHubTester['github']) => Promise<unknown>, string]>([
+    [
+      'no pull request number',
+      (github) => github.readPullRequests([]),
+      'Reading pull requests needs at least one pull request number.',
+    ],
+    [
+      'an invalid pull request number',
+      (github) => github.readPullRequests([1, 0]),
+      'A pull request number is a positive integer, not 0.',
+    ],
+    [
+      'no number at all',
+      (github) => github.readIssuesAndPullRequests({}),
+      'Reading issues and pull requests needs at least one number.',
+    ],
+    [
+      'an invalid issue number beside a pull request',
+      (github) => github.readIssuesAndPullRequests({ issues: [1.5], pullRequests: [1] }),
+      'An issue number is a positive integer, not 1.5.',
+    ],
+    [
+      'an invalid pull request number beside an issue',
+      (github) => github.readIssuesAndPullRequests({ issues: [1], pullRequests: [-2] }),
+      'A pull request number is a positive integer, not -2.',
+    ],
+  ])(
+    'rejects a read of many given %s, without a request, through both drivers',
+    async (_given, read, message) => {
+      const observed = await runThroughEveryDriver(async (tester) => ({
+        rejection: await read(tester.github).catch(describeRejection),
+        requests: tester.requests().length,
+      }));
 
-    expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: 0 });
-  }
-);
+      expect(observed).toEqual({ rejection: `RangeError: ${message}`, requests: 0 });
+    }
+  );
+});

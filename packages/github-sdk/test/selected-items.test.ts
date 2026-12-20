@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { GitHub } from '../src/index.js';
 import { connection } from './fixtures/issue-response.js';
 import { monalisa, reviewRequestNode } from './fixtures/pull-request-response.js';
@@ -17,10 +17,8 @@ const missing = (alias: string) => ({
 
 const oid = 'b'.repeat(40);
 
-it(
-  'asks GitHub only for the chosen fields and the fragments and variables they use',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('selected items', drivenAdapterIntegrationTests, () => {
+  it('asks GitHub only for the chosen fields and the fragments and variables they use', async () => {
     await withGitHubStub(
       () => answer({ issue0: { number: 42, state: 'OPEN' }, pullRequest0: { number: 7 } }),
       async ({ github, requests }) => {
@@ -68,13 +66,9 @@ fragment PullRequestFields on PullRequest {
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports an item that is missing or cannot be read beside the items that can',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports an item that is missing or cannot be read beside the items that can', async () => {
     await withGitHubStub(
       () =>
         answer(
@@ -127,13 +121,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole when GitHub reports an error other than a missing item',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole when GitHub reports an error other than a missing item', async () => {
     const forbidden = { ...missing('issue0'), type: 'FORBIDDEN' };
     await withGitHubStub(
       () => answer({ issue0: null }, [forbidden]),
@@ -145,13 +135,9 @@ it(
         expect(result).toMatchObject({ ok: false, failure: { kind: 'graphql-errors' } });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a requested team by its kind only, without asking for what needs organization access',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a requested team by its kind only, without asking for what needs organization access', async () => {
     const requested = [monalisa, { __typename: 'Team' }, null];
     await withGitHubStub(
       () =>
@@ -179,13 +165,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports reviews and checks with the states GitHub names, also ones it adds later',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports reviews and checks with the states GitHub names, also ones it adds later', async () => {
     const reviews = [
       {
         author: monalisa,
@@ -241,13 +223,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads the named Project fields when Project items are chosen',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the named Project fields when Project items are chosen', async () => {
     await withGitHubStub(
       () => answer({ issue0: { projectItems: connection([]) } }),
       async ({ github, requests }) => {
@@ -265,13 +243,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reads the named branches and the default branch in the request that reads the items',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reads the named branches and the default branch in the request that reads the items', async () => {
     await withGitHubStub(
       () =>
         answer({
@@ -309,13 +283,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports the latest base-ref events of a chosen pull request and whether it has earlier ones',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports the latest base-ref events of a chosen pull request and whether it has earlier ones', async () => {
     const events = [
       { __typename: 'BaseRefChangedEvent' },
       null,
@@ -352,43 +322,41 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each<[string, (github: GitHub) => Promise<unknown>, string]>([
-  [
-    'an empty branch name',
-    (github) =>
-      github.selectIssuesAndPullRequests({
-        issues: { numbers: [1], fields: ['number'] },
-        branches: [''],
-      }),
-    'A branch name is not empty.',
-  ],
-  [
-    'no field of the pull requests it lists',
-    (github) => github.selectPullRequests({ fields: [] }),
-    'Selecting pull requests needs at least one field.',
-  ],
-  [
-    'no number',
-    (github) => github.selectIssuesAndPullRequests({ issues: { numbers: [], fields: ['number'] } }),
-    'Reading issues and pull requests needs at least one number.',
-  ],
-  [
-    'no issue field',
-    (github) => github.selectIssuesAndPullRequests({ issues: { numbers: [1], fields: [] } }),
-    'Selecting issues needs at least one field.',
-  ],
-  [
-    'no pull request field',
-    (github) => github.selectIssuesAndPullRequests({ pullRequests: { numbers: [1], fields: [] } }),
-    'Selecting pull requests needs at least one field.',
-  ],
-])(
-  'rejects a selection with %s before calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_, select, message) => {
+  it.each<[string, (github: GitHub) => Promise<unknown>, string]>([
+    [
+      'an empty branch name',
+      (github) =>
+        github.selectIssuesAndPullRequests({
+          issues: { numbers: [1], fields: ['number'] },
+          branches: [''],
+        }),
+      'A branch name is not empty.',
+    ],
+    [
+      'no field of the pull requests it lists',
+      (github) => github.selectPullRequests({ fields: [] }),
+      'Selecting pull requests needs at least one field.',
+    ],
+    [
+      'no number',
+      (github) =>
+        github.selectIssuesAndPullRequests({ issues: { numbers: [], fields: ['number'] } }),
+      'Reading issues and pull requests needs at least one number.',
+    ],
+    [
+      'no issue field',
+      (github) => github.selectIssuesAndPullRequests({ issues: { numbers: [1], fields: [] } }),
+      'Selecting issues needs at least one field.',
+    ],
+    [
+      'no pull request field',
+      (github) =>
+        github.selectIssuesAndPullRequests({ pullRequests: { numbers: [1], fields: [] } }),
+      'Selecting pull requests needs at least one field.',
+    ],
+  ])('rejects a selection with %s before calling GitHub', async (_, select, message) => {
     await withGitHubStub(
       () => 'drop',
       async ({ github, requests }) => {
@@ -396,5 +364,5 @@ it.each<[string, (github: GitHub) => Promise<unknown>, string]>([
         expect(requests).toEqual([]);
       }
     );
-  }
-);
+  });
+});

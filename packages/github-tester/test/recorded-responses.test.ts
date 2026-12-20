@@ -1,5 +1,5 @@
 import type { CommitComparison, GitHubFailure, PullRequestMerge } from '@wallpaperdb/github-sdk';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { CapturedOperation } from '../src/capture/index.js';
 import {
   capturedFailures,
@@ -507,36 +507,37 @@ const preparingAnswers: Partial<Record<CapturedOperation, number>> = {
   addPullRequestsToStack: 1,
 };
 
-it.each(operations)(
-  'the SDK reports every field and fact GitHub answered to %s',
-  drivenAdapterIntegrationTests,
-  async (operation) => {
-    const { exchanges } = await stored(operation);
-    const answers = exchanges.map(({ response }) => response.body);
-    const headers = exchanges[exchanges.length - 1].response.headers;
-    const reported = answers.slice(preparingAnswers[operation] ?? 0);
-    const costs = (reported as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
-      ({ data }) => (data ? [data.rateLimit.cost] : [])
-    );
+describe('recorded responses', drivenAdapterIntegrationTests, () => {
+  it.each(operations)(
+    'the SDK reports every field and fact GitHub answered to %s',
+    async (operation) => {
+      const { exchanges } = await stored(operation);
+      const answers = exchanges.map(({ response }) => response.body);
+      const headers = exchanges[exchanges.length - 1].response.headers;
+      const reported = answers.slice(preparingAnswers[operation] ?? 0);
+      const costs = (reported as { readonly data?: { rateLimit: { cost: number } } }[]).flatMap(
+        ({ data }) => (data ? [data.rateLimit.cost] : [])
+      );
 
-    const reportedValue = reportedValues[operation](answers);
+      const reportedValue = reportedValues[operation](answers);
 
-    const result = await replayed(operation);
+      const result = await replayed(operation);
 
-    expect(result).toEqual({
-      ...(operation in capturedFailures
-        ? { ok: false, failure: reportedValue }
-        : { ok: true, value: reportedValue }),
-      quota: {
-        resource: headers['x-ratelimit-resource'],
-        limit: Number(headers['x-ratelimit-limit']),
-        remaining: Number(headers['x-ratelimit-remaining']),
-        used: Number(headers['x-ratelimit-used']),
-        resetAt: instant(Number(headers['x-ratelimit-reset'])),
-        retryAfterSeconds: null,
-        graphqlCost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost) : null,
-      },
-      scopes: headers['x-oauth-scopes'].split(', '),
-    });
-  }
-);
+      expect(result).toEqual({
+        ...(operation in capturedFailures
+          ? { ok: false, failure: reportedValue }
+          : { ok: true, value: reportedValue }),
+        quota: {
+          resource: headers['x-ratelimit-resource'],
+          limit: Number(headers['x-ratelimit-limit']),
+          remaining: Number(headers['x-ratelimit-remaining']),
+          used: Number(headers['x-ratelimit-used']),
+          resetAt: instant(Number(headers['x-ratelimit-reset'])),
+          retryAfterSeconds: null,
+          graphqlCost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost) : null,
+        },
+        scopes: headers['x-oauth-scopes'].split(', '),
+      });
+    }
+  );
+});

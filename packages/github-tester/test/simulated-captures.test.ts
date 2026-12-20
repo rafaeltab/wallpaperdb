@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   type Capture,
   type CapturedOperation,
@@ -58,43 +58,39 @@ async function captureSimulatedGitHub(): Promise<readonly Capture[]> {
   }
 }
 
-it.each(operations)(
-  'the SDK sends, and the fake server answers, %s as captured from GitHub',
-  drivenAdapterIntegrationTests,
-  async (operation) => {
-    const simulated = (await captureSimulatedGitHub()).find(
-      (capture) => capture.operation === operation
-    );
+describe('simulated captures', drivenAdapterIntegrationTests, () => {
+  it.each(operations)(
+    'the SDK sends, and the fake server answers, %s as captured from GitHub',
+    async (operation) => {
+      const simulated = (await captureSimulatedGitHub()).find(
+        (capture) => capture.operation === operation
+      );
 
-    expect(simulated && captureDifferences(simulated, await stored(operation))).toEqual([]);
-  }
-);
+      expect(simulated && captureDifferences(simulated, await stored(operation))).toEqual([]);
+    }
+  );
 
-it.each(operations)(
-  'both drivers report %s the way the SDK reports GitHub',
-  drivenAdapterIntegrationTests,
-  async (operation) => {
-    const { target, scopes } = await captureRepository();
-    const real = await replayed(operation);
+  it.each(operations)(
+    'both drivers report %s the way the SDK reports GitHub',
+    async (operation) => {
+      const { target, scopes } = await captureRepository();
+      const real = await replayed(operation);
 
-    const simulated = await runThroughEveryDriver(async (tester) => {
-      resemble(tester, target.owner, scopes);
-      writtenBefore[operation]?.(tester);
-      return capturedCalls[operation](tester.github);
-    }, target);
+      const simulated = await runThroughEveryDriver(async (tester) => {
+        resemble(tester, target.owner, scopes);
+        writtenBefore[operation]?.(tester);
+        return capturedCalls[operation](tester.github);
+      }, target);
 
-    expect(shapeDifferences(simulated, real)).toEqual([]);
-    expect(simulated).toMatchObject({
-      quota: { resource: real.quota.resource, graphqlCost: real.quota.graphqlCost },
-      scopes: real.scopes,
-    });
-  }
-);
+      expect(shapeDifferences(simulated, real)).toEqual([]);
+      expect(simulated).toMatchObject({
+        quota: { resource: real.quota.resource, graphqlCost: real.quota.graphqlCost },
+        scopes: real.scopes,
+      });
+    }
+  );
 
-it(
-  'a new simulated GitHub grants each resource the quota GitHub grants',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('a new simulated GitHub grants each resource the quota GitHub grants', async () => {
     const limits = (resources: Readonly<Record<string, { readonly limit: number }>>) =>
       Object.fromEntries(
         Object.entries(resources).map(([resource, { limit }]) => [resource, limit])
@@ -108,5 +104,5 @@ it(
     expect(rateLimit.ok && limits(rateLimit.value.resources)).toEqual(
       limits((response.body as RateLimitAnswer).resources)
     );
-  }
-);
+  });
+});

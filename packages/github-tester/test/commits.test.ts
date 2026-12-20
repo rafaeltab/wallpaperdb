@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runThroughEveryDriver } from '../src/index.js';
 import { mainTip } from './fixtures/new-pull-request.js';
 import { coreFacts, describeRejection, summary, web } from './helpers/commits.js';
@@ -27,10 +27,8 @@ const octocatRest = {
   user_view_type: 'public',
 };
 
-it(
-  'compares a pushed commit with its base with every field of the comparison through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('commits', drivenAdapterIntegrationTests, () => {
+  it('compares a pushed commit with its base with every field of the comparison through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       tester.advanceTime(60_000);
       const pushed = tester.pushCommit('feature/sdk', {
@@ -114,13 +112,9 @@ it(
       },
       ...coreFacts,
     });
-  }
-);
+  });
 
-it(
-  'reports commits GitHub made itself as committed and signed by GitHub',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports commits GitHub made itself as committed and signed by GitHub', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.pushCommit('feature');
       return tester.github.compareCommits('feature', 'main');
@@ -146,13 +140,9 @@ it(
         },
       },
     });
-  }
-);
+  });
 
-it(
-  'reports identical, ahead, behind and diverged histories with their merge base through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports identical, ahead, behind and diverged histories with their merge base through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const shared = tester.pushCommit('main', { files: ['shared.md'] });
       tester.forceMoveBranch('topic', shared);
@@ -193,13 +183,9 @@ it(
         files: ['topic.md'],
       },
     });
-  }
-);
+  });
 
-it(
-  'compares commits named by their ids, and a merged branch as behind its base',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('compares commits named by their ids, and a merged branch as behind its base', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const first = tester.pushCommit('feature', { files: ['first.md'] });
       const second = tester.pushCommit('feature', { files: ['second.md'] });
@@ -226,13 +212,9 @@ it(
         commits: [],
       },
     });
-  }
-);
+  });
 
-it(
-  'reports a comparison with a branch or commit the repository does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a comparison with a branch or commit the repository does not have as not found', async () => {
     const results = await runThroughEveryDriver(async (tester) => [
       await tester.github.compareCommits('main', 'gone'),
       await tester.github.compareCommits('9'.repeat(40), 'main'),
@@ -250,13 +232,9 @@ it(
         quota: { ...coreFacts.quota, remaining: 4998, used: 2 },
       },
     ]);
-  }
-);
+  });
 
-it(
-  'fails a comparison as incomplete when GitHub would leave out commits or changed files',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails a comparison as incomplete when GitHub would leave out commits or changed files', async () => {
     const results = await runThroughEveryDriver(async (tester) => {
       for (let pushed = 0; pushed < 251; pushed += 1) tester.pushCommit('long', { files: [] });
       const files = (count: number) => Array.from({ length: count }, (_, index) => `${index}.md`);
@@ -277,13 +255,9 @@ it(
       },
       { status: 'ahead', ahead_by: 1 },
     ]);
-  }
-);
+  });
 
-it(
-  'records a comparison as one REST request and a branch ref read as one GraphQL request',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('records a comparison as one REST request and a branch ref read as one GraphQL request', async () => {
     const requests = await runThroughEveryDriver(async (tester) => {
       await tester.github.compareCommits('main', 'main');
       await tester.github.readBranchRef('main');
@@ -299,40 +273,35 @@ it(
       { operation: 'compareCommits', api: 'rest', resource: 'core', cost: 1 },
       { operation: 'readBranchRef', api: 'graphql', resource: 'graphql', cost: 1 },
     ]);
-  }
-);
+  });
 
-it.each([
-  ['unavailable', { kind: 'unavailable' }, { kind: 'unavailable' }],
-  [
-    'out of secondary rate limit',
-    { kind: 'secondary-rate-limit', retryAfterSeconds: 30 },
-    { kind: 'secondary-rate-limit', status: 403 },
-  ],
-  ['answering 502', { kind: 'http-status', status: 502 }, { kind: 'server-error', status: 502 }],
-] as const)(
-  'fails a comparison and a branch ref read when GitHub is scripted to be %s',
-  drivenAdapterIntegrationTests,
-  async (_state, failure, reported) => {
-    const results = await runThroughEveryDriver(async (tester) => {
-      tester.failNextRequest(failure, { times: 2 });
-      return [
-        await tester.github.compareCommits('main', 'main'),
-        await tester.github.readBranchRef('main'),
-      ];
-    });
+  it.each([
+    ['unavailable', { kind: 'unavailable' }, { kind: 'unavailable' }],
+    [
+      'out of secondary rate limit',
+      { kind: 'secondary-rate-limit', retryAfterSeconds: 30 },
+      { kind: 'secondary-rate-limit', status: 403 },
+    ],
+    ['answering 502', { kind: 'http-status', status: 502 }, { kind: 'server-error', status: 502 }],
+  ] as const)(
+    'fails a comparison and a branch ref read when GitHub is scripted to be %s',
+    async (_state, failure, reported) => {
+      const results = await runThroughEveryDriver(async (tester) => {
+        tester.failNextRequest(failure, { times: 2 });
+        return [
+          await tester.github.compareCommits('main', 'main'),
+          await tester.github.readBranchRef('main'),
+        ];
+      });
 
-    expect(results).toMatchObject([
-      { ok: false, failure: reported },
-      { ok: false, failure: reported },
-    ]);
-  }
-);
+      expect(results).toMatchObject([
+        { ok: false, failure: reported },
+        { ok: false, failure: reported },
+      ]);
+    }
+  );
 
-it(
-  'refuses a comparison once the REST quota is exhausted',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('refuses a comparison once the REST quota is exhausted', async () => {
     const result = await runThroughEveryDriver(async (tester) => {
       tester.setQuota('core', { limit: 5000, remaining: 0 });
       return tester.github.compareCommits('main', 'main');
@@ -343,13 +312,9 @@ it(
       failure: { kind: 'primary-quota-exhausted', status: 403 },
       quota: { resource: 'core', remaining: 0 },
     });
-  }
-);
+  });
 
-it(
-  'rejects an empty branch name or commit without a request, through both drivers',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('rejects an empty branch name or commit without a request, through both drivers', async () => {
     const observed = await runThroughEveryDriver(async (tester) => ({
       rejections: [
         await tester.github.compareCommits('', 'main').catch(describeRejection),
@@ -367,13 +332,9 @@ it(
       ],
       requests: 0,
     });
-  }
-);
+  });
 
-it(
-  'reports how two commits relate also when the comparison is too large to list',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports how two commits relate also when the comparison is too large to list', async () => {
     const observed = await runThroughEveryDriver(async (tester) => {
       const base = tester.pushCommit('main');
       tester.pushCommit('feature', {
@@ -400,5 +361,5 @@ it(
     });
     expect(observed.missing).toMatchObject({ ok: false, failure: { kind: 'not-found' } });
     expect(observed.requests).toEqual(Array(3).fill(['readCommitRelation', 1]));
-  }
-);
+  });
+});

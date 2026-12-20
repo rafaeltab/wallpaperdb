@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { pullRequest, pullRequestNode } from './fixtures/pull-request-response.js';
 import { graphqlHeaders } from './fixtures/repository-response.js';
 import { json, type StubbedRequest, withGitHubStub } from './helpers/github-stub.js';
@@ -39,10 +39,8 @@ const usedHeaders = (used: number) => ({
 });
 const everything = { states: null, head: null, base: null };
 
-it(
-  'lists the pull requests of every page in order, with a request for each page',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request list', drivenAdapterIntegrationTests, () => {
+  it('lists the pull requests of every page in order, with a request for each page', async () => {
     const pages = [
       json(
         pullRequestPage([1, 2], { endCursor: 'cursor-2', totalCount: 3, cost: 5 }),
@@ -77,13 +75,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'asks for the head, base, states and page size the caller names, oldest first',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('asks for the head, base, states and page size the caller names, oldest first', async () => {
     await withGitHubStub(
       () => json(pullRequestPage([1]), graphqlHeaders),
       async ({ github, requests }) => {
@@ -109,13 +103,9 @@ it(
         );
       }
     );
-  }
-);
+  });
 
-it(
-  'stops at the limit, asking each page for no more than is left to read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('stops at the limit, asking each page for no more than is left to read', async () => {
     const pages = [
       json(pullRequestPage([1, 2], { endCursor: 'cursor-2', totalCount: 9 }), graphqlHeaders),
       json(pullRequestPage([3], { endCursor: 'cursor-3', totalCount: 9 }), graphqlHeaders),
@@ -133,13 +123,9 @@ it(
         expect(requests.map(variablesOf)).toMatchObject([{ first: 2 }, { first: 1 }]);
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as a whole, with no partial list, when a later page cannot be read',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as a whole, with no partial list, when a later page cannot be read', async () => {
     const pages = [
       json(pullRequestPage([1, 2], { endCursor: 'cursor-2', totalCount: 3 }), graphqlHeaders),
       json({ message: 'Server Error' }, {}, 502),
@@ -154,13 +140,9 @@ it(
         expect(result).not.toHaveProperty('value');
       }
     );
-  }
-);
+  });
 
-it(
-  'fails the list as an incomplete read when GitHub announces a further page without its cursor',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails the list as an incomplete read when GitHub announces a further page without its cursor', async () => {
     await withGitHubStub(
       () => json(pullRequestPage([1], { hasNextPage: true, totalCount: 2 }), graphqlHeaders),
       async ({ github }) => {
@@ -175,16 +157,12 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  ['a page size of 0', { pageSize: 0 }, 'A page holds between 1 and 100 entries, not 0.'],
-  ['a limit of 0', { limit: 0 }, 'A limit is a positive integer, not 0.'],
-])(
-  'rejects %s without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_given, options, message) => {
+  it.each([
+    ['a page size of 0', { pageSize: 0 }, 'A page holds between 1 and 100 entries, not 0.'],
+    ['a limit of 0', { limit: 0 }, 'A limit is a positive integer, not 0.'],
+  ])('rejects %s without calling GitHub', async (_given, options, message) => {
     await withGitHubStub(
       () => json(pullRequestPage([1]), graphqlHeaders),
       async ({ github, requests }) => {
@@ -196,5 +174,5 @@ it.each([
         expect(requests).toHaveLength(0);
       }
     );
-  }
-);
+  });
+});

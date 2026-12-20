@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { coreFacts, coreHeaders } from './fixtures/blocked-by-response.js';
 import { pullRequestAnswer, retargetedPullRequest } from './fixtures/rest-pull-request-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
@@ -9,10 +9,8 @@ const documentation = 'https://docs.github.com/rest/pulls/pulls#update-a-pull-re
 const describeRejection = (error: unknown) =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
-it(
-  'changes the base of a pull request in one request and reports every field GitHub answers',
-  drivenAdapterIntegrationTests,
-  async () => {
+describe('pull request base', drivenAdapterIntegrationTests, () => {
+  it('changes the base of a pull request in one request and reports every field GitHub answers', async () => {
     await withGitHubStub(
       () => json(pullRequestAnswer(retargetedPullRequest), coreHeaders),
       async ({ github, requests }) => {
@@ -36,13 +34,9 @@ it(
         ]);
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a pull request without an author, a body or a head owner as GitHub answers it',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a pull request without an author, a body or a head owner as GitHub answers it', async () => {
     const orphaned = {
       ...retargetedPullRequest,
       body: null,
@@ -58,13 +52,9 @@ it(
         expect(result).toEqual({ ok: true, value: orphaned, ...coreFacts });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a base GitHub rejects with the errors GitHub lists',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a base GitHub rejects with the errors GitHub lists', async () => {
     const rejection = {
       message: 'Validation Failed',
       errors: [
@@ -104,13 +94,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'reports a pull request GitHub does not have as not found',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('reports a pull request GitHub does not have as not found', async () => {
     await withGitHubStub(
       () =>
         json(
@@ -126,13 +112,9 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it(
-  'fails as malformed when the answer lacks a field of the pull request object',
-  drivenAdapterIntegrationTests,
-  async () => {
+  it('fails as malformed when the answer lacks a field of the pull request object', async () => {
     const { base: _base, ...baseless } = pullRequestAnswer(retargetedPullRequest);
 
     await withGitHubStub(
@@ -146,27 +128,23 @@ it(
         });
       }
     );
-  }
-);
+  });
 
-it.each([
-  [
-    'a pull request number that is not positive',
-    0,
-    'release',
-    'A pull request number is a positive integer, not 0.',
-  ],
-  [
-    'a pull request number that is not whole',
-    1.5,
-    'release',
-    'A pull request number is a positive integer, not 1.5.',
-  ],
-  ['an empty base', 14, '', 'A base is not empty.'],
-])(
-  'refuses %s without calling GitHub',
-  drivenAdapterIntegrationTests,
-  async (_case, number, base, message) => {
+  it.each([
+    [
+      'a pull request number that is not positive',
+      0,
+      'release',
+      'A pull request number is a positive integer, not 0.',
+    ],
+    [
+      'a pull request number that is not whole',
+      1.5,
+      'release',
+      'A pull request number is a positive integer, not 1.5.',
+    ],
+    ['an empty base', 14, '', 'A base is not empty.'],
+  ])('refuses %s without calling GitHub', async (_case, number, base, message) => {
     await withGitHubStub(
       () => 'drop',
       async ({ github, requests }) => {
@@ -176,5 +154,5 @@ it.each([
         expect(requests).toEqual([]);
       }
     );
-  }
-);
+  });
+});

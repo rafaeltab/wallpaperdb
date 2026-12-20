@@ -2,8 +2,35 @@ import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { Data } from 'effect';
 import { z } from 'zod';
-import type { MaterializedRendition, SourceFacts } from '../../capabilities/sources/index.js';
+import {
+  isMaterializedId,
+  type MaterializedRendition,
+  type SourceFacts,
+} from '../../capabilities/sources/index.js';
+
+export class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
+  readonly message: string;
+}> {}
+
+export class Bounded extends Error {
+  constructor(
+    readonly bound: 'deadline' | 'shutdown' | 'capacity',
+    override readonly cause: unknown
+  ) {
+    super(bound);
+  }
+}
+
+export const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
+export const sourceKey = (asset: string, source: string) =>
+  `asset-layout-1/assets/${asset}/sources/${source}/original`;
+export function materializedKey(asset: string, materializedId: string) {
+  if (!isMaterializedId(materializedId))
+    throw new SourceStorageError({ message: 'Invalid Materialized identity' });
+  return `asset-layout-1/assets/${asset}/materialized/${materializedId}/output`;
+}
 
 const factsSchema = z.object({
   model: z.string(),
@@ -68,8 +95,12 @@ export function parseMandatoryInspection(stdout: Buffer) {
 
 class Oversized extends Error {}
 
-/** Copies at most the expected bytes to `path` and reports whether length and digest match. */
-export async function stageVerified(body: Readable, path: string, expected: MaterializedRendition) {
+export async function stageVerified(
+  body: Readable,
+  path: string,
+  expected: MaterializedRendition,
+  signal?: AbortSignal
+) {
   const hash = createHash('sha256');
   let length = 0;
   const verify = new Transform({
@@ -81,7 +112,12 @@ export async function stageVerified(body: Readable, path: string, expected: Mate
     },
   });
   try {
-    await pipeline(body, verify, createWriteStream(path, { flags: 'wx' }));
+    await pipeline(
+      body,
+      verify,
+      createWriteStream(path, { flags: 'wx' }),
+      signal ? { signal } : {}
+    );
   } catch (cause) {
     if (cause instanceof Oversized) return false;
     throw cause;

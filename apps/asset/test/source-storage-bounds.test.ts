@@ -255,6 +255,88 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
     }
   });
 
+  it('releases staged bytes and transfer slots on mid-download interruption and stalled candidate opens', async () => {
+    let stall = true;
+    const requestsSeen: string[] = [];
+    const server = createServer((request, response) => {
+      requestsSeen.push(request.url ?? '');
+      if (stall) {
+        response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        response.write(Buffer.from('partial'));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    const stagingDir = await mkdtemp(join(tmpdir(), 'interrupted-staging-'));
+    const bytes = Buffer.from('partial-and-more-bytes');
+    const budget = createStagedByteBudget(bytes.length);
+    const rendition = storedOutput({
+      materializedId: 'f'.repeat(64),
+      sourceId: 'src_interrupt',
+      sourceDigest: 'a'.repeat(64),
+      bytes,
+      width: 4,
+      height: 4,
+      format: 'png',
+    });
+    const runtime = ManagedRuntime.make(
+      sourceStorageLayer({
+        endpoint: `http://127.0.0.1:${address.port}`,
+        region: 'us-east-1',
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+        bucket: 'source-bounds',
+        maxConcurrentTransfers: 1,
+        stagedBudget: budget,
+        inspectionTimeoutMs: 300,
+        transferTimeoutMs: 5000,
+        stagingDir,
+      }).pipe(Layer.provide(nativeWorkLayer()))
+    );
+    try {
+      // Interrupting MaterializedBytes.read mid-download releases both staged bytes and staging dir.
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const materialized = yield* MaterializedBytes;
+          const fiber = yield* materialized
+            .read('asset_interrupt', rendition)
+            .pipe(Effect.forkChild);
+          yield* Effect.promise(async () => {
+            while (requestsSeen.length === 0) await new Promise((resolve) => setImmediate(resolve));
+          });
+          yield* Fiber.interrupt(fiber);
+        })
+      );
+      expect(budget.usedBytes()).toBe(0);
+      expect(await readdir(stagingDir)).toEqual([]);
+
+      // A stalled open-candidate hits inspectionTimeoutMs and releases its transfer slot.
+      const stalledInspect = await runtime.runPromiseExit(
+        MandatoryInspection.use((intake) =>
+          intake.inspect('cand_stalled_open', initialSourcePolicies.wallpaper)
+        )
+      );
+      expect(Exit.isFailure(stalledInspect)).toBe(true);
+      expect(JSON.stringify(stalledInspect)).toContain('"bound":"deadline"');
+      // Verify the single transfer slot is free again (next request hits 404, not capacity).
+      stall = false;
+      const after = await runtime.runPromiseExit(
+        SourceBytes.use((storage) => storage.read('missing', 'asset_missing'))
+      );
+      expect(Exit.isFailure(after)).toBe(true);
+      expect(JSON.stringify(after)).not.toContain('"bound":"capacity"');
+    } finally {
+      await runtime.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(stagingDir, { recursive: true, force: true });
+    }
+  });
+
   it('shares one staged-bytes budget across source storage and rendition processing', async () => {
     const s3 = tester.getS3();
     const stagingDir = await mkdtemp(join(tmpdir(), 'shared-staging-budget-'));

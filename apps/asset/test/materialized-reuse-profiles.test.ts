@@ -50,19 +50,17 @@ describe('Materialized rendition reuse across encoding profiles', capabilityTest
   it.each([
     ['avif', 'image/avif', 'webp', true],
     ['avif', 'image/avif', 'jpg', true],
+    ['avif', 'image/avif', 'png', true],
+    ['avif', 'image/avif', 'gif', true],
     ['gif', 'image/gif', 'webp', false],
     ['gif', 'image/gif', 'avif', false],
+    ['png', 'image/png', 'webp', true],
+    ['webp', 'image/webp', 'jpg', true],
   ] as const)(
     'converts a same-size stored %s input to %s only where its measured evidence passes',
     async (format, mimeType, output, reused) => {
-      const input = stored(
-        'a',
-        d,
-        1920,
-        1080,
-        { format, mimeType },
-        { profileRevision: 'sdr-hq-2' }
-      );
+      const profileRevision = format === 'avif' || format === 'gif' ? 'sdr-hq-2' : 'sdr-hq-1';
+      const input = stored('a', d, 1920, 1080, { format, mimeType }, { profileRevision });
       const h = harness(asset([d], [input]));
       try {
         await h.deliver({ w: 1920, format: output }, { bytes: true });

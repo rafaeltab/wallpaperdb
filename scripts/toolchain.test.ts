@@ -169,7 +169,9 @@ test(
 			const jobs = source
 				.slice(source.indexOf("\njobs:\n"))
 				.split(/^ {2}(?=[\w-]+:\n)/m)
-				.filter((job) => job.includes("runs-on:"));
+				.filter((job) => job.includes("runs-on:"))
+				// Change detection runs no project tools.
+				.filter((job) => !job.includes("uses: dorny/paths-filter@"));
 			expect(jobs.length > 0).toBeTruthy();
 			for (const job of jobs) {
 				expect(job).toMatch(/uses: jdx\/mise-action@/);

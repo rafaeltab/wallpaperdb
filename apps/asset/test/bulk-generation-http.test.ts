@@ -7,6 +7,9 @@ import {
   type InspectOutcome,
   type Plan,
   type PlanOutcome,
+  type Run,
+  type RunOutcome,
+  type StartResult,
   type SummaryKey,
   type TargetSummary,
 } from '../src/capabilities/bulk-generation/index.js';
@@ -28,6 +31,22 @@ const plan: Plan = Object.assign(
     plannedAt: new Date('2026-12-01T10:00:05.000Z'),
   } satisfies Plan,
   internals
+);
+/** Internal run facts; the run's own cursor is public. */
+const runInternals = { leaseId: 'lease-secret', storageKey: 'assets/secret/key' };
+const startedRun: Run = Object.assign(
+  {
+    runId: 'run_1',
+    planId: 'plan_1',
+    revision: 'revision-a',
+    scope: { kind: 'asset-types', assetTypes: ['wallpaper'] },
+    highWaterMark: 42,
+    state: 'running',
+    cursor: 7,
+    progress: { assets: 10, dispatched: 6, skipped: 1, completed: 3, failed: 1 },
+    createdAt: new Date('2026-12-01T11:00:00.000Z'),
+  } satisfies Run,
+  runInternals
 );
 const target = (name: string): TargetSummary => ({
   assetType: 'wallpaper',
@@ -61,6 +80,72 @@ beforeAll(async () => {
       bulkGenerationServices: Layer.succeed(BulkGeneration, {
         configuration: () => Effect.sync(() => activated),
         advance: () => Effect.die('HTTP never plans'),
+        execute: () => Effect.die('HTTP never executes'),
+        start: (request) =>
+          Effect.suspend((): Effect.Effect<StartResult, BulkGenerationFailure> => {
+            calls.push(request);
+            const rejected = (reason: Extract<StartResult, { kind: 'rejected' }>['reason']) =>
+              Effect.succeed({ kind: 'rejected' as const, reason });
+            switch (request.idempotencyKey) {
+              case 'outage':
+                return Effect.fail(new BulkGenerationFailure({ operation: 'start', cause: 'x' }));
+              case 'again':
+                return Effect.succeed({ kind: 'already-started' as const, run: startedRun });
+              case 'overlap':
+                return Effect.succeed({ kind: 'overlapping-run' as const, runId: 'run_other' });
+              case 'conflict':
+                return rejected('idempotency-conflict');
+              case 'changed':
+                return rejected('configuration-changed');
+              case 'planning':
+                return rejected('plan-not-ready');
+              case 'missing':
+                return rejected('plan-not-found');
+              default:
+                return Effect.succeed({ kind: 'started' as const, run: startedRun });
+            }
+          }),
+        run: (runId) =>
+          Effect.suspend((): Effect.Effect<RunOutcome, BulkGenerationFailure> => {
+            calls.push({ runId });
+            if (runId === 'run_outage')
+              return Effect.fail(new BulkGenerationFailure({ operation: 'read', cause: 'x' }));
+            if (runId !== 'run_1') return Effect.succeed({ kind: 'unavailable' as const });
+            return Effect.succeed({
+              kind: 'run' as const,
+              run: startedRun,
+              activeRevision: 'revision-a',
+              running: [
+                Object.assign(
+                  { assetId: 'asset_a', dispatchedAt: new Date('2026-12-01T11:00:01.000Z') },
+                  runInternals
+                ),
+              ],
+              failures: [
+                {
+                  assetId: 'asset_b',
+                  failedAt: new Date('2026-12-01T11:00:02.000Z'),
+                  failure: Object.assign(
+                    {
+                      kind: 'targets' as const,
+                      targets: [
+                        Object.assign(
+                          { target: '{"width":1920}', reason: 'processing' as const },
+                          runInternals
+                        ),
+                      ],
+                    },
+                    runInternals
+                  ),
+                },
+                {
+                  assetId: 'asset_c',
+                  failedAt: new Date('2026-12-01T11:00:03.000Z'),
+                  failure: { kind: 'exhausted' as const },
+                },
+              ],
+            });
+          }),
         plan: (request) =>
           Effect.suspend((): Effect.Effect<PlanOutcome, BulkGenerationFailure> => {
             calls.push(request);
@@ -100,6 +185,7 @@ beforeAll(async () => {
               plan,
               readiness: 'ready' as const,
               activeRevision: 'revision-a',
+              runId: 'run_1',
               summaries: [target('{"width":1280}'), target('{"width":1920}')],
               ...(page.after ? {} : { next }),
             });
@@ -230,6 +316,7 @@ describe('bulk generation plan controls', drivingAdapterUnitTests, () => {
       activeRevision: 'revision-a',
       assets: 3,
       plannedAt: '2026-12-01T10:00:05.000Z',
+      runId: 'run_1',
       targets: [target('{"width":1280}'), target('{"width":1920}')],
       nextCursor: expect.any(String),
     });
@@ -269,6 +356,115 @@ describe('bulk generation plan controls', drivingAdapterUnitTests, () => {
 
   it('reports a failed plan read as temporarily unavailable', async () => {
     const response = await app.inject({ url: '/bulk-generation/plans/plan_outage' });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ type: problemType('processing-unavailable') });
+  });
+});
+
+const startPlan = (planId: string, key?: string) =>
+  app.inject({
+    method: 'POST',
+    url: `/bulk-generation/plans/${planId}/start`,
+    headers: key === undefined ? {} : { 'idempotency-key': key },
+  });
+const runReference = {
+  runId: 'run_1',
+  planId: 'plan_1',
+  revision: 'revision-a',
+  highWaterMark: 42,
+  scope: { assetTypes: ['wallpaper'] },
+  state: 'running',
+  createdAt: '2026-12-01T11:00:00.000Z',
+};
+
+describe('bulk generation run controls', drivingAdapterUnitTests, () => {
+  it('starts the exact plan and locates its run', async () => {
+    calls.length = 0;
+    const response = await startPlan('plan_1', 'start');
+    expect(response.statusCode).toBe(201);
+    expect(response.headers.location).toBe('/bulk-generation/runs/run_1');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.json()).toEqual(runReference);
+    expect(calls).toEqual([{ idempotencyKey: 'start', planId: 'plan_1' }]);
+  });
+
+  it('returns the same run for a plan that was already started', async () => {
+    const response = await startPlan('plan_1', 'again');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers.location).toBe('/bulk-generation/runs/run_1');
+    expect(response.json()).toEqual(runReference);
+  });
+
+  it('names the unfinished run that overlaps the plan', async () => {
+    const response = await startPlan('plan_1', 'overlap');
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({
+      type: problemType('overlapping-run'),
+      runId: 'run_other',
+    });
+  });
+
+  it.each([
+    ['conflict', 409, 'idempotency-conflict'],
+    ['changed', 409, 'configuration-changed'],
+    ['planning', 409, 'plan-not-ready'],
+    ['missing', 404, 'plan-not-found'],
+    ['outage', 503, 'processing-unavailable'],
+  ])('answers a %s start with its problem', async (key, status, type) => {
+    const response = await startPlan('plan_1', key);
+    expect(response.statusCode).toBe(status);
+    expect(response.json()).toMatchObject({ type: problemType(type), status });
+  });
+
+  it.each([
+    ['no idempotency key', 'plan_1', undefined],
+    ['a malformed plan ID', 'plan%20one', 'key'],
+  ])('rejects a start with %s', async (_name, planId, key) => {
+    calls.length = 0;
+    const response = await startPlan(planId, key);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ type: problemType('invalid-request') });
+    expect(calls).toEqual([]);
+  });
+
+  it('shows run progress, running work and safe failure summaries with a recovery path', async () => {
+    const response = await app.inject({ url: '/bulk-generation/runs/run_1' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      ...runReference,
+      activeRevision: 'revision-a',
+      cursor: 7,
+      progress: { assets: 10, dispatched: 6, skipped: 1, running: 2, completed: 3, failed: 1 },
+      running: [{ assetId: 'asset_a', dispatchedAt: '2026-12-01T11:00:01.000Z' }],
+      failures: [
+        {
+          assetId: 'asset_b',
+          failedAt: '2026-12-01T11:00:02.000Z',
+          failure: {
+            kind: 'targets',
+            targets: [{ target: '{"width":1920}', reason: 'processing' }],
+          },
+        },
+        {
+          assetId: 'asset_c',
+          failedAt: '2026-12-01T11:00:03.000Z',
+          failure: { kind: 'exhausted' },
+        },
+      ],
+      recovery: 'new-scoped-plan',
+    });
+    for (const secret of Object.values(runInternals))
+      expect(response.body).not.toContain(String(secret));
+  });
+
+  it('reports an unknown run as not found', async () => {
+    const response = await app.inject({ url: '/bulk-generation/runs/run_missing' });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ type: problemType('run-not-found') });
+  });
+
+  it('reports a failed run read as temporarily unavailable', async () => {
+    const response = await app.inject({ url: '/bulk-generation/runs/run_outage' });
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({ type: problemType('processing-unavailable') });
   });

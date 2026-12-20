@@ -3,6 +3,7 @@ import { Effect, Exit } from 'effect';
 import { expect, it, type TestOptions } from 'vitest';
 import type {
   BulkGenerationStorePort,
+  FileFailure,
   PlanningWork,
   PlanScope,
   PopulationAsset,
@@ -19,14 +20,25 @@ export interface BulkGenerationStoreHarness {
     targets?: Readonly<Record<string, readonly string[]>>
   ) => Promise<void>;
   /** Creates an owned Asset with the given settled target outcomes. */
-  readonly addAsset: (assetType: string, outcomes?: PopulationAsset['outcomes']) => Promise<string>;
+  readonly addAsset: (
+    assetType: string,
+    outcomes?: PopulationAsset['outcomes'],
+    applicationId?: string
+  ) => Promise<string>;
   readonly deleteAsset: (assetId: string) => Promise<void>;
   /** Lets the plan's planning lease lapse, as when its worker crashes. */
   readonly expireLease: (planId: string) => Promise<void>;
+  /** Lets the run's lease lapse, as when its worker crashes. */
+  readonly expireRunLease: (runId: string) => Promise<void>;
+  /** Schedules the Asset's per-Asset generation again, as a Source change does. */
+  readonly reschedule: (assetId: string) => Promise<void>;
+  /** Per-Asset generation finishes its latest schedule: completed, or quarantined with the
+   * failure. */
+  readonly finishGeneration: (assetId: string, failure?: FileFailure) => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
-const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+export const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 const summary = (assetType: string, target: string, counts: Partial<TargetSummary> = {}) => ({
   assetType,
   target,
@@ -38,9 +50,9 @@ const summary = (assetType: string, target: string, counts: Partial<TargetSummar
   ...counts,
 });
 /** Each case owns a unique Asset type, so cases sharing a store never see each other's Assets. */
-const uniqueType = () => `type_${randomUUID().slice(0, 8)}`;
+export const uniqueType = () => `type_${randomUUID().slice(0, 8)}`;
 
-async function create(
+export async function create(
   harness: BulkGenerationStoreHarness,
   scope: PlanScope,
   summaries: readonly TargetSummary[] = []
@@ -59,7 +71,7 @@ async function create(
   return created.plan;
 }
 /** Claims until the given plan is claimed, finishing the other plans it meets. */
-async function claim(harness: BulkGenerationStoreHarness, planId: string) {
+export async function claim(harness: BulkGenerationStoreHarness, planId: string) {
   for (let index = 0; index < 50; index++) {
     const work = await run(harness.port.claim(harness.revision));
     if (!work) return undefined;

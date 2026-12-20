@@ -10,10 +10,15 @@ import { parseAuthority } from '../src/authority.js';
 import {
   BulkGeneration,
   BulkGenerationStore,
+  type FileFailure,
   makeBulkGenerationLayer,
   type PopulationAsset,
 } from '../src/capabilities/bulk-generation/index.js';
-import { bulkGenerationStoreContract } from './contracts/bulk-generation-store.js';
+import { bulkGenerationRunContract } from './contracts/bulk-generation-runs.js';
+import {
+  type BulkGenerationStoreHarness,
+  bulkGenerationStoreContract,
+} from './contracts/bulk-generation-store.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -34,11 +39,15 @@ afterAll(async () => {
   await container?.stop();
 });
 
-async function addAsset(assetType: string, outcomes: PopulationAsset['outcomes'] = []) {
+async function addAsset(
+  assetType: string,
+  outcomes: PopulationAsset['outcomes'] = [],
+  applicationId = 'wallpaper'
+) {
   const assetId = `asset_${randomUUID()}`;
   await pool.query(
-    `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, 'wallpaper', $2, 'clerk', 'owner')`,
-    [assetId, assetType]
+    `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, $3, $2, 'clerk', 'owner')`,
+    [assetId, assetType, applicationId]
   );
   for (const outcome of outcomes)
     await pool.query(
@@ -47,10 +56,30 @@ async function addAsset(assetType: string, outcomes: PopulationAsset['outcomes']
     );
   return assetId;
 }
+/** Per-Asset generation scheduled again, as a Source change does. */
+async function reschedule(assetId: string) {
+  await pool.query(
+    "UPDATE materialization_jobs SET generation = generation + 1, status = 'pending' WHERE asset_id = $1",
+    [assetId]
+  );
+}
+/** Per-Asset generation finishes its latest schedule, settling failed targets when given. */
+async function finishGeneration(assetId: string, failure?: FileFailure) {
+  await pool.query('UPDATE materialization_jobs SET status = $2 WHERE asset_id = $1', [
+    assetId,
+    failure ? 'quarantined' : 'completed',
+  ]);
+  if (failure?.kind === 'targets')
+    for (const { target, reason } of failure.targets)
+      await pool.query(
+        "INSERT INTO materialization_outcomes (asset_id, target, revision, kind, reason) VALUES ($1, $2, $3, 'failed', $4)",
+        [assetId, target, revision, reason]
+      );
+}
 const store = () =>
   bulkGenerationPostgresLayer({ databaseUrl: container.getConnectionUri(), leaseMs: 30000 });
 
-bulkGenerationStoreContract(drivenAdapterIntegrationTests, async () => {
+const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
   const runtime = ManagedRuntime.make(store());
   return {
     port: await runtime.runPromise(BulkGenerationStore),
@@ -71,9 +100,19 @@ bulkGenerationStoreContract(drivenAdapterIntegrationTests, async () => {
         [planId]
       );
     },
+    expireRunLease: async (runId) => {
+      await pool.query(
+        "UPDATE bulk_generation_runs SET available_at = now() - interval '1 second' WHERE id = $1",
+        [runId]
+      );
+    },
+    reschedule,
+    finishGeneration,
     close: () => runtime.dispose(),
   };
-});
+};
+bulkGenerationStoreContract(drivenAdapterIntegrationTests, storeHarness);
+bulkGenerationRunContract(drivenAdapterIntegrationTests, storeHarness);
 
 it(
   'plans a population over several database pages and shows its summaries',

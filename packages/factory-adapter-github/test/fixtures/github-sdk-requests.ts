@@ -15,7 +15,7 @@ export interface OwnerOptions {
   readonly signal?: AbortSignal;
 }
 
-export const noon = Date.UTC(2026, 10, 7, 12);
+const noon = Date.UTC(2026, 10, 7, 12);
 
 export interface Scenario {
   github: GitHubTester;

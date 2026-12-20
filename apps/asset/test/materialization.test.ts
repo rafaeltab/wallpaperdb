@@ -1,167 +1,18 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { parseAuthority } from '../src/authority.js';
-import {
-  makeMaterializationLayer,
-  Materialization,
-  MaterializationStore,
-  type MaterializationConfiguration,
-  type TargetReport,
-} from '../src/capabilities/materialization/index.js';
-import {
-  initialRenditionLimits,
-  initialReuseQualityGate,
-  MaterializedBytes,
-  MaterializedRecords,
-  RenditionProcessor,
-  resolveMaterialization,
-  SourceFailure,
-  SourceStore,
-  type AcceptedSource,
-  type RenditionProcessingJob,
-  type RenditionProcessingResult,
-  type SourceInspection,
-  type SourceState,
-} from '../src/capabilities/sources/index.js';
-import { materializationStoreContract } from './contracts/materialization-store.js';
-import { authorityFixture } from './fixtures/authority.js';
 import { controlledMaterializationStore } from './fixtures/controlled-materialization.js';
-import { processed } from './fixtures/materialized.js';
 import {
-  controlledMaterializedBytes,
-  controlledRenditionProcessor,
-  controlledSources,
-} from './fixtures/controlled-sources.js';
+  customTargets,
+  harness,
+  jpeg,
+  request,
+  summary,
+  wallpaper,
+} from './fixtures/materialization-harness.js';
+import { processed } from './fixtures/materialized.js';
+import { materializationStoreContract } from './contracts/materialization-store.js';
+import { SourceFailure } from '../src/capabilities/sources/index.js';
 import { capabilityTests } from './helpers/tags.js';
-
-const configured = parseAuthority(authorityFixture()).materialization;
-const inspected: SourceInspection = {
-  status: 'inspected',
-  facts: { range: 'sdr', gamut: 'srgb', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' },
-};
-
-function jpeg(sourceId: string, width: number, height: number): AcceptedSource {
-  return {
-    sourceId,
-    layout: 'asset-layout-1',
-    facts: {
-      model: 'sdr-jpeg',
-      mimeType: 'image/jpeg',
-      width,
-      height,
-      byteLength: 100,
-      digest: sourceId.padEnd(64, '0'),
-      hasAlpha: false,
-    },
-  };
-}
-
-function wallpaper(
-  sources: AcceptedSource[],
-  inspection: SourceInspection = inspected
-): SourceState {
-  const defaultSourceId = sources[0]?.sourceId ?? null;
-  return {
-    asset: {
-      id: 'asset_1',
-      applicationId: 'wallpaper',
-      assetType: 'wallpaper',
-      owner: { namespace: 'clerk', subject: 'owner' },
-    },
-    sourceSetRevision: '1',
-    deliveryRevision: '1',
-    defaultSourceId,
-    initialAnalysisSourceId: defaultSourceId,
-    sources,
-    candidates: [],
-    nonterminalCandidateCount: 0,
-    inspections: Object.fromEntries(sources.map((source) => [source.sourceId, inspection])),
-    materialized: [],
-  };
-}
-
-function harness(
-  state: SourceState,
-  options: {
-    readonly configuration?: MaterializationConfiguration;
-    readonly onProcess?: (
-      job: RenditionProcessingJob,
-      sources: ReturnType<typeof controlledSources>
-    ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
-    readonly recordFailures?: number;
-    readonly refuseRecords?: 'conflict';
-    /** Another Asset scheduled beside `state`. */
-    readonly other?: SourceState;
-  } = {}
-) {
-  const configuration = options.configuration ?? configured;
-  const sources = controlledSources(state);
-  const other = options.other && controlledSources(options.other);
-  const owning = (assetId: string) => (other && assetId === other.state.asset.id ? other : sources);
-  const bytes = controlledMaterializedBytes();
-  const store = controlledMaterializationStore({ revision: () => configuration.revision });
-  const jobs: RenditionProcessingJob[] = [];
-  let recordFailures = options.recordFailures ?? 0;
-  const processor = controlledRenditionProcessor({
-    onProcess: (job) => {
-      jobs.push(job);
-      return options.onProcess ? options.onProcess(job, sources) : processed(job);
-    },
-  });
-  store.schedule(state.asset.id);
-  if (options.other) store.schedule(options.other.asset.id);
-  const runtime = ManagedRuntime.make(
-    makeMaterializationLayer(configuration).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(MaterializationStore, store.port),
-          Layer.succeed(SourceStore, {
-            ...sources.port,
-            transact: (assetId, ...rest) => owning(assetId).port.transact(assetId, ...rest),
-          }),
-          Layer.succeed(MaterializedRecords, {
-            record: (assetId, rendition) =>
-              recordFailures-- > 0
-                ? Effect.fail(new SourceFailure({ operation: 'record', cause: 'lost' }))
-                : options.refuseRecords
-                  ? Effect.succeed(options.refuseRecords)
-                  : owning(assetId).records.record(assetId, rendition),
-          }),
-          Layer.succeed(MaterializedBytes, bytes),
-          Layer.succeed(RenditionProcessor, processor)
-        )
-      )
-    )
-  );
-  return {
-    jobs,
-    bytes,
-    store,
-    sources,
-    run: () => runtime.runPromise(Materialization.use((port) => port.run(1))),
-    report: (assetId = state.asset.id) =>
-      runtime.runPromise(Materialization.use((port) => port.report(assetId))),
-    dispose: () => runtime.dispose(),
-  };
-}
-
-const request = (identity: string): Record<string, unknown> => JSON.parse(identity);
-const summary = (reports: readonly TargetReport[]) =>
-  reports.map(({ target, outcome }) => {
-    const { width, height, range } = request(target);
-    const detail = 'reason' in outcome ? outcome.reason : outcome.kind;
-    return `${width}x${height} ${range}: ${outcome.kind}${detail === outcome.kind ? '' : ` (${detail})`}`;
-  });
-
-function customTargets(...entries: Record<string, unknown>[]): MaterializationConfiguration {
-  const resolved = resolveMaterialization({
-    types: { wallpaper: entries },
-    limits: initialRenditionLimits,
-    reuse: initialReuseQualityGate,
-  });
-  if (resolved.kind === 'invalid') throw new Error(resolved.reason);
-  return { revision: 'custom', targets: resolved.targets };
-}
 
 materializationStoreContract(capabilityTests, async () => {
   let skew = 0;
@@ -283,6 +134,8 @@ describe('materialization of configured targets', capabilityTests, () => {
     try {
       expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
       expect(summary(await asset.report())).toEqual(['1280x720 sdr: failed (identity-conflict)']);
+      // The unrecorded output stays pending until its Source retires and cleanup fences it.
+      expect(await asset.pendingWrites()).toHaveLength(1);
       expect(await asset.run()).toEqual({ completed: 0, failed: 0 });
     } finally {
       await asset.dispose();
@@ -412,6 +265,7 @@ describe('materialization of configured targets', capabilityTests, () => {
         expect.stringMatching(/^asset_1\/[a-f0-9]{64}$/),
       ]);
       expect(asset.jobs.map((job) => job.sourceId)).toEqual(['source_b', 'source_a']);
+      expect(await asset.pendingWrites()).toEqual([]);
     } finally {
       await asset.dispose();
     }

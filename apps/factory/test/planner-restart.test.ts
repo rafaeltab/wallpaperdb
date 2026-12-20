@@ -77,7 +77,7 @@ it(
             },
           ],
         },
-        planner: { status: 'running', proposal: { selected: [], deferred: [] } },
+        planner: { status: 'running', proposal: { deferred: [] } },
       });
       const submitted = await client.submit('preview-plan', {});
       const receipt = await client.finish(submitted);
@@ -119,14 +119,14 @@ it(
             },
           ],
         },
-        planner: { runId: 'post-restart-continuation', proposal: { selected: [], deferred: [] } },
+        planner: { runId: 'post-restart-continuation', proposal: { deferred: [] } },
       });
       await vi.waitFor(
         async () => {
           const recovered = await fetch(`${origin}/api/v2/plans/${encodeURIComponent(id)}`);
           expect(recovered.status).toBe(200);
           expect(await recovered.json()).toMatchObject({
-            attempt: { id, phase: 'succeeded', result: { selected: [] } },
+            attempt: { id, phase: 'succeeded', result: {} },
           });
         },
         { timeout: 10000, interval: 50 }

@@ -32,7 +32,7 @@ it(
       base: host.base,
       planning: { candidates: [], issues },
       // A cycle that plans before the proposal below is saved proposes nothing.
-      planner: { proposal: { selected: [], deferred: [] } },
+      planner: { proposal: { deferred: [] } },
     };
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {
@@ -70,7 +70,6 @@ it(
         planning: { candidates: [578], issues },
         planner: {
           proposal: {
-            selected: [],
             additions: [
               {
                 id: 'implement-578',

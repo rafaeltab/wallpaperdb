@@ -95,7 +95,7 @@ async function exercise(
     await host.save({
       ...settings,
       planning: { candidates: [consumer], issues: [...baseIssues, downstream] },
-      planner: { proposal: { selected: [], additions, deferred: [] } },
+      planner: { proposal: { additions, deferred: [] } },
     });
     expect(
       await Effect.runPromise(
@@ -177,7 +177,7 @@ async function exercise(
     const provider = {
       ...settings,
       // The dependent stays discoverable on the Project, so planning keeps running.
-      planner: { proposal: { selected: [], deferred: [] } },
+      planner: { proposal: { deferred: [] } },
       ...(clean
         ? {}
         : {

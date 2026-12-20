@@ -367,11 +367,10 @@ it.each(['preview', 'stale'] as const)(
       blockersReady: true,
       prerequisiteEvidence: 'Synthetic verified prerequisite',
     };
-    const selected =
-      kind === 'preview'
-        ? [{ issue: 42, reason: 'Thin experiment', includeCodeFromIssues: [] }]
-        : [];
-    const rejected = kind === 'stale' ? [{ issue: 0, reason: 'Inputs changed' }] : [];
+    const rejected =
+      kind === 'stale'
+        ? [{ issue: 0, reason: 'Inputs changed' }]
+        : [{ issue: 42, reason: 'Thin experiment deferred' }];
     let calls = 0;
     const runtime = ManagedRuntime.make(
       AttemptsLive.pipe(
@@ -390,7 +389,7 @@ it.each(['preview', 'stale'] as const)(
                   expect(attempt.requestId).toBe(original.id);
                   calls++;
                   yield* attempt.progress('freshness');
-                  return { kind, selected, rejected, input: { ...input, issues: [issue] } };
+                  return { kind, rejected, input: { ...input, issues: [issue] } };
                 }),
             }),
             Layer.succeed(Time, { now: () => Effect.succeed(500) })
@@ -403,7 +402,6 @@ it.each(['preview', 'stale'] as const)(
       await runtime.runPromise(attempts.execute(original.id));
       const expected = {
         kind,
-        selected,
         rejected,
         input: {
           issues: [
@@ -551,7 +549,7 @@ it(
                 Effect.sync(() => {
                   expect(attempt?.deadline).toBeUndefined();
                   expect(phases).toEqual(attempt?.requestId ? ['discovery', 'handoff'] : []);
-                  return { selected: [], deferred: [] };
+                  return { deferred: [] };
                 }),
             })
           )

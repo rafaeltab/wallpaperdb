@@ -25,7 +25,6 @@ export function hasRebaseInputs(input: PlanningInput) {
 
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
   const additions = proposal.additions ?? [];
-  if (proposal.selected.length) return messages.explicitActionsRequireEmptySelected;
   if (additions.length > 1000) return messages.tooManyActionAdditions;
 
   const records = input.actionPlan ?? [];

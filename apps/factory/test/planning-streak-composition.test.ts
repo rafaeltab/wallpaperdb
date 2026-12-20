@@ -48,7 +48,7 @@ it(
     const planner = {
       status: 'running',
       interruptCompletes: true,
-      proposal: { selected: [], deferred: [] },
+      proposal: { deferred: [] },
     };
     const settlement = 'planner-settle';
     const release = `${host.directory}/release-${settlement}`;

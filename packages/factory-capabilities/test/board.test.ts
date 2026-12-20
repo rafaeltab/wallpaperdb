@@ -919,7 +919,6 @@ it(
       finishedAt: 8000,
       result: {
         kind: 'preview',
-        selected: [{ issue: 3, reason: 'Ready next', includeCodeFromIssues: [] }],
         rejected: [{ issue: 4, reason: 'Blocked' }],
         input: {
           issues: [{ number: 3, title: 'Ready Standalone', blockers: [], parents: [] }],
@@ -1820,7 +1819,6 @@ it(
       finishedAt: 5000,
       result: {
         kind: 'stale',
-        selected: [],
         rejected: [],
         input: { issues: [] },
       },

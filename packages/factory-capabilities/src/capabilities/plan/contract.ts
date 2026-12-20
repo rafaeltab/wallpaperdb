@@ -103,7 +103,7 @@ export interface PlanningSource {
    * For an action-backed base, Plan refreshes requirements with read and the runner
    * verifies exact code and mandatory blockers once that rebase publishes. */
   verify(
-    selection: Proposal['selected'][number],
+    selection: ImplementationSelection,
     action?: ImplementationAction & { readonly base: ConcreteImplementationBase }
   ): Effect.Effect<string | undefined, Unavailable>;
   /** Periodic discovery may coalesce demand without returning cached authority.
@@ -114,13 +114,13 @@ export interface PlanningSource {
 export const PlanningSource = Context.Service<PlanningSource>(
   'wallpaperdb.factory.plan.PlanningSource'
 );
+export interface ImplementationSelection {
+  readonly issue: number;
+  readonly reason: string;
+  readonly includeCodeFromIssues: readonly number[];
+}
 export interface Proposal {
   readonly additions?: readonly ProposedAction[];
-  readonly selected: readonly {
-    issue: number;
-    reason: string;
-    includeCodeFromIssues: readonly number[];
-  }[];
   readonly deferred: readonly { issue: number; reason: string }[];
 }
 /** Preview only. No adapter may dispatch implementation work. */
@@ -151,7 +151,6 @@ export interface Preview {
   readonly additions?: readonly ProposedAction[];
   readonly modelAttemptId?: string;
   readonly kind: 'preview' | 'stale' | 'paused';
-  readonly selected: Proposal['selected'];
   readonly rejected: readonly { issue: number; reason: string }[];
   readonly input: PlanningInput;
 }
@@ -325,7 +324,6 @@ export interface PlannerOwnership {
 }
 export interface AttemptResult {
   kind: Exclude<Preview['kind'], 'paused'>;
-  selected: Preview['selected'];
   rejected: Preview['rejected'];
   input: {
     issues: readonly {

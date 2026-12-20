@@ -22,23 +22,11 @@ import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
 type PlannerInput = Parameters<IPlanner['propose']>[0];
 type PlannerAttempt = Parameters<IPlanner['propose']>[1];
-const numbers = z.array(z.number().int().positive().safe()).max(1000);
 const reason = z.string().min(1).max(16000);
 const proposalSchema = z
   .object({
     requestId: z.string(),
     additions: z.array(proposedActionSchema).max(1000).optional(),
-    selected: z
-      .array(
-        z
-          .object({
-            issue: z.number().int().positive().safe(),
-            reason,
-            includeCodeFromIssues: numbers,
-          })
-          .strict()
-      )
-      .max(1000),
     deferred: z
       .array(z.object({ issue: z.number().int().positive().safe(), reason }).strict())
       .max(1000),
@@ -657,7 +645,6 @@ function translateProposal(
   if (proposal.requestId !== requestId)
     throw new T3AdapterError({ message: 'Planner request mismatch' });
   return {
-    selected: proposal.selected,
     deferred: proposal.deferred,
     additions: proposal.additions,
   };

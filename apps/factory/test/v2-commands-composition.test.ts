@@ -1592,7 +1592,7 @@ it(
                 id: planId,
                 phase: 'succeeded',
                 basis: { controlVersion: before.meta.factory.version },
-                result: { selected: [{ issueId: 'issue:rafaeltab/wallpaperdb/577' }] },
+                result: { deferred: [], rejected: [] },
               },
             });
           },
@@ -1633,7 +1633,6 @@ it(
       {
         planner: {
           proposal: {
-            selected: [],
             additions: [
               {
                 id: 'implement-577',

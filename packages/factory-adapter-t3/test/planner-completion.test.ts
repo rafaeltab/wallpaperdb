@@ -14,7 +14,7 @@ it.each(['planner-run', 'background-completion-turn', 'maintainer-continuation']
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
-      await host.save({ planner: { runId, proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { runId, proposal: { deferred: [] } } });
       const planner = t3Planner({
         ...host.mcp,
         binary: host.binary,
@@ -30,7 +30,7 @@ it.each(['planner-run', 'background-completion-turn', 'maintainer-continuation']
             capacity: { concurrency: 1, admission: 2 },
           })
         )
-      ).resolves.toEqual({ selected: [], deferred: [] });
+      ).resolves.toEqual({ deferred: [] });
       const cleanups = (await host.calls()).filter(
         (call) => call.args[0] === 'acp-mcp-call' && call.args[1] === 't3_thread_organize'
       );
@@ -56,7 +56,7 @@ it.each(['settleFails', 'settleUnconfirmed'])(
     const host = await protocol();
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
-    const proposal = { selected: [], deferred: [] };
+    const proposal = { deferred: [] };
     const input = {
       issues: [],
       job: { kind: 'empty' as const },
@@ -114,7 +114,7 @@ it.each([false, true])(
     try {
       await host.save({
         holds: ['planner-observation'],
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
       });
       const planner = t3Planner({
         ...host.mcp,
@@ -147,15 +147,14 @@ it.each([false, true])(
       if (timely)
         await host.save({
           planner: {
-            proposal: { selected: [], deferred: [] },
+            proposal: { deferred: [] },
             completedAt: new Date(ownership.deadline - 1).toISOString(),
           },
         });
       vi.setSystemTime(ownership.deadline + 1);
       await writeFile(`${host.directory}/release-planner-observation`, 'late completion');
       const outcome = await result;
-      if (timely)
-        expect(outcome).toEqual({ kind: 'success', value: { selected: [], deferred: [] } });
+      if (timely) expect(outcome).toEqual({ kind: 'success', value: { deferred: [] } });
       else
         expect(outcome).toMatchObject({ kind: 'failure', error: { operation: 'model-deadline' } });
       expect(await Effect.runPromise(planner.ownership(false))).toMatchObject({
@@ -186,7 +185,7 @@ it.each([false, true])(
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
     let pending: Promise<unknown> | undefined;
-    const proposal = { selected: [], deferred: [] };
+    const proposal = { deferred: [] };
     try {
       await host.save({
         holds: ['planner-observation'],
@@ -273,7 +272,7 @@ it(
     const controller = new AbortController();
     let pending: Promise<unknown> | undefined;
     try {
-      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { status: 'running', proposal: { deferred: [] } } });
       const original = t3Planner(configuration);
       pending = Effect.runPromise(original.propose(input, { automatic: true }), {
         signal: controller.signal,
@@ -327,7 +326,7 @@ it(
     try {
       await host.save({
         holds: ['planner-observation'],
-        planner: { status: 'running', proposal: { selected: [], deferred: [] } },
+        planner: { status: 'running', proposal: { deferred: [] } },
       });
       const planner = t3Planner({
         ...host.mcp,
@@ -410,7 +409,7 @@ it.each([
       },
     };
     try {
-      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { status: 'running', proposal: { deferred: [] } } });
       const original = t3Planner(configuration);
       pending = Effect.runPromise(
         original.propose(
@@ -437,7 +436,7 @@ it.each([
                   ownership.deadline + (timing === 'early' ? -1 : 1)
                 ).toISOString(),
               }),
-          proposal: { selected: [], deferred: [] },
+          proposal: { deferred: [] },
         },
       });
       vi.setSystemTime(ownership.deadline + 10000);

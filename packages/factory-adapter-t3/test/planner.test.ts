@@ -38,7 +38,7 @@ it(
     });
     try {
       await host.save({
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
         executionCatalog: {
           runtimeMode: 'full-access',
           providers: [
@@ -56,12 +56,12 @@ it(
       ).toHaveLength(0);
       expect(handoffs).toBe(0);
       expect(await Effect.runPromise(t3Planner(config).ownership(false))).toBeUndefined();
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       expect(
         await Effect.runPromise(
           t3Planner(config).propose(input, { requestId: 'preflight-recovered', prepared })
         )
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
       expect(handoffs).toBe(1);
       expect(
         (await host.calls()).filter((call) => call.args[1] === 't3_thread_launch')
@@ -99,11 +99,11 @@ it(
       capacity: { concurrency: 1, admission: 1 },
     };
     try {
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       const adapter = t3Planner({ ...config, readExecution: async () => execution });
       expect(
         await Effect.runPromise(adapter.propose(input, { requestId: 'configured-preview' }))
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
       const reopened = t3Planner({
         ...config,
         readExecution: async () => ({ ...execution, model: 'gpt-6.1-sol' }),
@@ -111,7 +111,7 @@ it(
       expect(await Effect.runPromise(reopened.ownership(false))).toMatchObject({ execution });
       expect(
         await Effect.runPromise(reopened.propose(input, { requestId: 'configured-preview' }))
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
       expect(
         (await host.calls()).filter((call) => call.args[1] === 't3_thread_launch')
       ).toHaveLength(1);
@@ -139,7 +139,7 @@ it(
     };
     try {
       await host.save({
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
         executionCatalog: {
           runtimeMode: 'full-access',
           providers: [
@@ -175,7 +175,7 @@ it(
             { requestId: 'claude-preview' }
           )
         )
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
       const launch = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
       if (!launch) throw new Error('Missing planner launch');
       expect(JSON.parse(launch.args[2]).modelSelection).toEqual({
@@ -222,7 +222,7 @@ it(
     };
     try {
       await host.save({
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
         executionCatalog: {
           runtimeMode: 'full-access',
           providers: [
@@ -255,7 +255,7 @@ it(
             { requestId: 'antigravity-preview' }
           )
         )
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
       const launch = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
       if (!launch) throw new Error('Missing planner launch');
       expect(JSON.parse(launch.args[2]).modelSelection).toEqual({
@@ -288,7 +288,7 @@ it(
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
       await host.save({
-        planner: { proposal: { selected: [], deferred: [] }, reportedProvider: 'claudeAgent' },
+        planner: { proposal: { deferred: [] }, reportedProvider: 'claudeAgent' },
       });
       const adapter = t3Planner({
         binary: host.binary,
@@ -326,7 +326,6 @@ it(
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
     const proposal = {
-      selected: [],
       deferred: [],
       additions: [
         {
@@ -371,10 +370,7 @@ it(
     const host = await protocol();
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
-    const proposal = {
-      selected: [{ issue: 580, reason: 'Thin end-to-end preview', includeCodeFromIssues: [] }],
-      deferred: [],
-    };
+    const proposal = { deferred: [{ issue: 580, reason: 'Thin end-to-end preview' }] };
     try {
       const adapter = t3Planner({
         binary: host.binary,
@@ -458,7 +454,6 @@ it(
         dependsOn: [retainedRebase.id],
       };
       const explicit = {
-        selected: [],
         deferred: [],
         additions: [
           dependentRebase,
@@ -701,7 +696,7 @@ it(
       expect(
         JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).prompt
       ).not.toContain('Preview only; preserve this scope');
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       await expect(
         Effect.runPromise(
           t3Planner({
@@ -753,7 +748,7 @@ it(
         job: { kind: 'empty' as const },
         capacity: { concurrency: 1, admission: 1 },
       };
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       available = false;
       await expect(Effect.runPromise(t3Planner(config).propose(input))).rejects.toMatchObject({
         _tag: 'Unavailable',
@@ -766,7 +761,6 @@ it(
       });
       available = true;
       expect(await Effect.runPromise(t3Planner(config).propose(input))).toEqual({
-        selected: [],
         deferred: [],
       });
       expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(1);
@@ -847,7 +841,7 @@ it(
     process.env.FACTORY_FIXTURE = host.configFile;
     const abort = new AbortController();
     try {
-      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { status: 'running', proposal: { deferred: [] } } });
       const adapter = t3Planner({
         binary: host.binary,
         project: host.repository,
@@ -983,9 +977,8 @@ it(
       await expect(Effect.runPromise(t3Planner(config).propose(input))).rejects.toMatchObject({
         _tag: 'Unavailable',
       });
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       expect(await Effect.runPromise(t3Planner(config).propose(input))).toEqual({
-        selected: [],
         deferred: [],
       });
     } finally {
@@ -1005,7 +998,7 @@ it(
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
       await writeFile(`${host.directory}/calls.jsonl`, '');
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       const config = {
         binary: host.binary,
         project: host.repository,
@@ -1061,7 +1054,6 @@ it(
       });
       expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(0);
       expect(await Effect.runPromise(t3Planner(config).propose({ ...input, issues: [] }))).toEqual({
-        selected: [],
         deferred: [],
       });
     } finally {
@@ -1104,7 +1096,7 @@ it(
         run: { threadId: 'planner-thread', runId: 'planner-run' },
         phase: 'running',
       });
-      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { status: 'running', proposal: { deferred: [] } } });
       expect(await Effect.runPromise(t3Planner(config).ownership())).toMatchObject({
         requestId,
         deadline: expect.any(Number),
@@ -1112,7 +1104,7 @@ it(
       });
       expect((await journal.read())?.retired).not.toBe(true);
       await host.save({
-        planner: { status: 'completed', proposal: { selected: [], deferred: [] } },
+        planner: { status: 'completed', proposal: { deferred: [] } },
       });
       expect(await Effect.runPromise(t3Planner(config).ownership())).toMatchObject({
         requestId,
@@ -1121,7 +1113,6 @@ it(
       });
       expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(0);
       expect(await Effect.runPromise(t3Planner(config).propose(input))).toEqual({
-        selected: [],
         deferred: [],
       });
       expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(1);
@@ -1162,9 +1153,8 @@ it(
           handoffs++;
         }),
       };
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       expect(await Effect.runPromise(t3Planner(config).propose(input, attempt))).toEqual({
-        selected: [],
         deferred: [],
       });
       const saved = await plannerState(config.stateDirectory).read();
@@ -1175,7 +1165,6 @@ it(
         run: { threadId: 'planner-thread', runId: 'planner-run' },
       });
       expect(await Effect.runPromise(t3Planner(config).propose(input, attempt))).toEqual({
-        selected: [],
         deferred: [],
       });
       expect(handoffs).toBe(2);
@@ -1229,7 +1218,7 @@ it.each([
           }),
         },
         run = { threadId: 'planner-thread', runId: 'planner-run' },
-        proposal = { selected: [], deferred: [] };
+        proposal = { deferred: [] };
       await plannerState(config.stateDirectory).save({
         revision: 0,
         requestId: attempt.requestId,
@@ -1334,7 +1323,7 @@ it(
       };
       const input = { issues: [], job, jobs: [job], capacity: { concurrency: 1, admission: 1 } };
       const attempt = { requestId: 'same-attempt', deadline: Date.now() + 60000 };
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       await Effect.runPromise(t3Planner(config).propose(input, attempt));
       expect(
         await Effect.runPromise(
@@ -1343,7 +1332,7 @@ it(
             attempt
           )
         )
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
       expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(1);
     } finally {
       if (previous === undefined) delete process.env.FACTORY_FIXTURE;
@@ -1452,7 +1441,7 @@ it(
           { issue: 4, pr: 40 },
         ],
       };
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       const config = {
         binary: host.binary,
         project: host.repository,
@@ -1612,7 +1601,7 @@ it(
         maximumSelections: 3,
         capacity: { concurrency: 3, admission: 10 },
       };
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       await expect(
         Effect.runPromise(
           t3Planner({
@@ -1623,7 +1612,7 @@ it(
             stateDirectory: `${host.directory}/planner-state`,
           }).propose(input)
         )
-      ).resolves.toEqual({ selected: [], deferred: [] });
+      ).resolves.toEqual({ deferred: [] });
       const { prompt } = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8'));
       expect(prompt.length).toBeLessThan(60_000);
       expect(prompt).not.toContain('UNNECESSARY_CI_HISTORY_');
@@ -1683,7 +1672,7 @@ it(
         capacity: { concurrency: 1, admission: 2 },
       };
       const attempt = { requestId: 'retained-automatic-request', automatic: true };
-      const proposal = { selected: [], deferred: [] };
+      const proposal = { deferred: [] };
       await host.save({ planner: { status: 'running', proposal } });
       pending = Effect.runPromise(t3Planner(configuration).propose(input, attempt), {
         signal: controller.signal,
@@ -1743,7 +1732,7 @@ it(
     const controller = new AbortController();
     let firstAttempt: Promise<unknown> | undefined;
     try {
-      await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { proposal: { deferred: [] } } });
       const adapter = t3Planner({
         binary: host.binary,
         project: host.repository,
@@ -1791,7 +1780,7 @@ it(
       expect(firstSettled).toBe(true);
       expect(
         await Effect.runPromise(adapter.propose(input, { requestId: 'after-settle' }))
-      ).toEqual({ selected: [], deferred: [] });
+      ).toEqual({ deferred: [] });
     } finally {
       releaseExecution?.();
       controller.abort();

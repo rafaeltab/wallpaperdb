@@ -2679,7 +2679,6 @@ it(
         phase: 'succeeded',
         result: {
           kind: 'preview',
-          selected: [{ issue: 1, reason: 'Next', includeCodeFromIssues: [] }],
           rejected: [{ issue: 2, reason: 'Not ready' }],
           input: {
             issues: [
@@ -2700,12 +2699,10 @@ it(
       ).json();
       expect(plan.attempt).toMatchObject({
         phase: 'succeeded',
-        result: {
-          selected: [{ issueId: 'issue:rafaeltab/wallpaperdb/1' }],
-          rejected: [{ issueId: 'issue:rafaeltab/wallpaperdb/2' }],
-        },
+        result: { rejected: [{ issueId: 'issue:rafaeltab/wallpaperdb/2' }] },
       });
-      expect(plan.entities.issues['issue:rafaeltab/wallpaperdb/1']).toBeDefined();
+      expect(plan.attempt.result).not.toHaveProperty('selected');
+      expect(plan.entities.issues['issue:rafaeltab/wallpaperdb/2']).toBeDefined();
       await board.publish({ ...input, state: { ...input.state, revision: 1 } });
       expect(
         (
@@ -4211,8 +4208,11 @@ it.each(['startup', 'publication'])(
       phase: 'succeeded',
       result: {
         kind: 'preview',
-        selected: [{ issue: 99, reason: 'Historical selection', includeCodeFromIssues: [98] }],
-        rejected: [{ issue: 100, reason: 'Not ready' }],
+        rejected: [
+          { issue: 98, reason: 'Historical prerequisite' },
+          { issue: 99, reason: 'Historical advisory selection: Historical selection' },
+          { issue: 100, reason: 'Not ready' },
+        ],
         input: {
           issues: [98, 99, 100].map((number) => ({
             number,
@@ -5874,7 +5874,6 @@ it(
       finishedAt: 2000,
       result: {
         kind: 'preview',
-        selected: [],
         rejected: [],
         input: { issues: [] },
       },
@@ -7457,7 +7456,6 @@ it.each(['Rejected unsafe selection', 'Included PR unavailable'])(
       finishedAt: 900,
       result: {
         kind: 'preview',
-        selected: [],
         rejected: [{ issue: 580, reason }],
         input: { issues: [] },
       },

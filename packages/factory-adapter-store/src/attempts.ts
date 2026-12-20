@@ -6,18 +6,10 @@ import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { stateConnection, planningAttempts as table } from '@wallpaperdb/factory-platform';
 import { StoreAdapterError } from './errors.js';
 const numbers = z.array(z.number().int().positive().safe());
+const issue = z.number().int().positive();
 const currentResultSchema = z
   .object({
     kind: z.enum(['preview', 'stale']),
-    selected: z.array(
-      z
-        .object({
-          issue: z.number().int().positive(),
-          reason: z.string(),
-          includeCodeFromIssues: numbers,
-        })
-        .strict()
-    ),
     rejected: z.array(
       z.object({ issue: z.number().int().nonnegative(), reason: z.string() }).strict()
     ),
@@ -40,28 +32,37 @@ const currentResultSchema = z
       .strict(),
   })
   .strict();
-// Legacy previews are retained as historical diagnostics, never executable selections.
-const legacySelection = z
-  .object({
-    issue: z.number().int().positive(),
-    reason: z.string(),
-    dependsOn: numbers,
-    conflicts: numbers,
-  })
-  .strict();
+// Retired proposal selections are retained as historical diagnostics, never executable work.
+const historicalSelection = z.union([
+  z
+    .object({ issue, reason: z.string(), includeCodeFromIssues: numbers })
+    .strict()
+    .transform((item) => ({
+      issue: item.issue,
+      detail: `${item.reason}. Included code: ${item.includeCodeFromIssues.join(', ') || 'none'}`,
+    })),
+  z
+    .object({ issue, reason: z.string(), dependsOn: numbers, conflicts: numbers })
+    .strict()
+    .transform((item) => ({
+      issue: item.issue,
+      detail: `${item.reason}. Dependencies: ${item.dependsOn.join(', ') || 'none'}. Conflicts: ${item.conflicts.join(', ') || 'none'}`,
+    })),
+]);
 const resultSchema = z.union([
   currentResultSchema,
-  currentResultSchema.extend({ selected: z.array(legacySelection) }).transform((result) => ({
-    ...result,
-    selected: [],
-    rejected: [
-      ...result.rejected,
-      ...result.selected.map((item) => ({
-        issue: item.issue,
-        reason: `Historical advisory selection: ${item.reason}. Dependencies: ${item.dependsOn.join(', ') || 'none'}. Conflicts: ${item.conflicts.join(', ') || 'none'}. No execution authority.`,
-      })),
-    ],
-  })),
+  currentResultSchema
+    .extend({ selected: z.array(historicalSelection) })
+    .transform(({ selected, ...result }) => ({
+      ...result,
+      rejected: [
+        ...result.rejected,
+        ...selected.map(({ issue, detail }) => ({
+          issue,
+          reason: `Historical advisory selection: ${detail}. No execution authority.`,
+        })),
+      ],
+    })),
 ]);
 const schema = z
   .object({

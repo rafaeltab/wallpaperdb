@@ -317,7 +317,7 @@ export const SchedulerLive = Layer.effect(
         if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);
         const input = yield* source.read();
         if (
-          requirementsIdentity(input, []) === cycle.scope &&
+          requirementsIdentity(input) === cycle.scope &&
           dispatchControlsMatch(cycle, snapshot.state)
         ) {
           lastInput = planningInputIdentity({
@@ -426,7 +426,7 @@ export const SchedulerLive = Layer.effect(
         // Retain the completed attempt before acceptance bookkeeping.
         const acceptedCycle: ExecutionCycle = {
           ...cycle,
-          scope: requirementsIdentity(preview.input, []),
+          scope: requirementsIdentity(preview.input),
           modelAttemptId: preview.modelAttemptId,
         };
         if (preview.additions?.length)

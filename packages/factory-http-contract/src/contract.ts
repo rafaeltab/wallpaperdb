@@ -476,11 +476,6 @@ export interface PlanAttempt extends Entity<EntityId<'plan'>> {
   readonly applicability: 'current' | 'stale' | 'unknown';
   /** Advisory only. None of these edges grant admission or prerequisite readiness. */
   readonly result: {
-    readonly selected: readonly {
-      readonly issueId: IssueId;
-      readonly reason: string;
-      readonly includeCodeFromIssues: readonly IssueId[];
-    }[];
     readonly deferred: readonly { readonly issueId: IssueId; readonly reason: string }[];
     readonly rejected: readonly { readonly issueId: IssueId; readonly reason: string }[];
   } | null;

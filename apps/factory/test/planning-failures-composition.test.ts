@@ -83,7 +83,7 @@ it(
         planner: {
           status: 'running',
           interruptCompletes: true,
-          proposal: { selected: [], deferred: [] },
+          proposal: { deferred: [] },
         },
       });
       await Effect.runPromise(

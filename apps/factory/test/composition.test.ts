@@ -448,7 +448,6 @@ it(
       planning: { issues: [candidate] },
       planner: {
         proposal: {
-          selected: [],
           additions: [
             {
               id: 'implement-581',

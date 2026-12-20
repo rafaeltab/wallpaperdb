@@ -841,60 +841,8 @@ function renderPlanResult(
     const issue = issues[id];
     return issue ? `#${issue.number} ${title(issue)}` : 'Issue unavailable';
   };
-  const selected = result.selected ?? [];
   return (
     <>
-      <h3>Proposed work</h3>
-      <div className="fc-plan-graph">
-        <svg aria-hidden="true" width="560" height={Math.max(60, selected.length * 100)}>
-          <defs>
-            <marker
-              id="plan-arrow"
-              markerWidth="7"
-              markerHeight="7"
-              refX="6"
-              refY="3"
-              orient="auto"
-            >
-              <path d="M0 0L6 3L0 6" fill="none" stroke="currentColor" />
-            </marker>
-          </defs>
-          {selected.flatMap((s, i) =>
-            s.includeCodeFromIssues.map((dep) => {
-              const target = selected.findIndex((s) => s.issueId === dep);
-              if (target < 0) return null;
-              return (
-                <path
-                  key={`${s.issueId}:${dep}`}
-                  d={`M480 ${i * 100 + 30}H${510 + i * 8}V${target * 100 + 30}H480`}
-                  fill="none"
-                  stroke="#8ebca9"
-                  markerEnd="url(#plan-arrow)"
-                />
-              );
-            })
-          )}
-        </svg>
-        <ol>
-          {selected.map((s) => (
-            <li key={s.issueId}>
-              <strong>{issueName(s.issueId)}</strong>
-              <p>{s.reason}</p>
-            </li>
-          ))}
-        </ol>
-      </div>
-      {selected.map((s) => (
-        <section key={s.issueId}>
-          <h4>{issueName(s.issueId)}</h4>
-          <p>
-            Include code from:{' '}
-            {s.includeCodeFromIssues.length
-              ? s.includeCodeFromIssues.map(issueName).join(', ')
-              : 'None'}
-          </p>
-        </section>
-      ))}
       <h3>Deferred</h3>
       {result.deferred.length ? (
         result.deferred.map((s) => (

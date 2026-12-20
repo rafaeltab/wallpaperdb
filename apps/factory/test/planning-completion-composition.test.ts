@@ -37,7 +37,6 @@ it(
         },
         planner: {
           proposal: {
-            selected: [],
             additions: [
               {
                 id: 'implement-581',
@@ -185,7 +184,6 @@ it(
         },
         planner: {
           proposal: {
-            selected: [],
             additions: [
               {
                 id: 'implement-581',

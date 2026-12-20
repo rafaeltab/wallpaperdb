@@ -331,27 +331,6 @@ body {
 .fc-search [aria-pressed="true"] {
   border-color: #82cbb1;
 }
-.fc-plan-graph {
-  position: relative;
-  overflow: auto;
-}
-.fc-plan-graph svg {
-  position: absolute;
-  pointer-events: none;
-}
-.fc-plan-graph ol {
-  padding: 0;
-  list-style: none;
-  width: 480px;
-}
-.fc-plan-graph li {
-  height: 80px;
-  margin-bottom: 20px;
-  padding: 12px;
-  border: 1px dashed #779c8d;
-  border-radius: 5px;
-  background: #14221d;
-}
 
 /* Real command panels use the prototype's floating surfaces. */
 .fc-dialog.cc-floating {

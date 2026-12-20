@@ -96,7 +96,7 @@ it.each([false, true])(
         planner: {
           status: 'running',
           interruptCompletes: true,
-          proposal: { selected: [], deferred: [] },
+          proposal: { deferred: [] },
         },
       });
       running = await startFactory(configuration);
@@ -112,7 +112,7 @@ it.each([false, true])(
           status: 'running',
           interruptCompletes: true,
           completedAt: new Date(failedAt).toISOString(),
-          proposal: { selected: [], deferred: [] },
+          proposal: { deferred: [] },
         },
       });
       vi.setSystemTime(failedAt);
@@ -129,7 +129,6 @@ it.each([false, true])(
         planner: {
           status: 'completed',
           proposal: {
-            selected: [],
             additions: [
               {
                 id: 'implement-581',
@@ -192,7 +191,6 @@ it.each([false, true])(
           planner: {
             status: 'completed',
             proposal: {
-              selected: [],
               deferred: [{ issue: 581, reason: 'Changed scope is deferred' }],
             },
           },

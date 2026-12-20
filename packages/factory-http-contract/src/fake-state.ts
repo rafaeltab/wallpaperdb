@@ -311,17 +311,6 @@ export function fakeState(epoch: string, now: () => number, historyLimit: number
         basis: { boardCursor: snapshot.cursor, inputVersion, controlVersion: meta.factory.version },
         applicability: 'current',
         result: {
-          selected: Object.values(entities.issues)
-            .filter(
-              (issue) =>
-                issue.eligibility.state === 'allowed' &&
-                !Object.values(entities.jobs).some((job) => job.issueId === issue.id)
-            )
-            .map((issue) => ({
-              issueId: issue.id,
-              reason: 'Eligible sample work.',
-              includeCodeFromIssues: [],
-            })),
           deferred: [],
           rejected: [],
         },

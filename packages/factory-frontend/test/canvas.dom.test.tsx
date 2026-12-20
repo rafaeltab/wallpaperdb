@@ -2370,7 +2370,7 @@ it.each([
         controlVersion: board.meta.factory.version,
       },
       applicability: 'current',
-      result: { selected: [], deferred: [], rejected: [] },
+      result: { deferred: [], rejected: [] },
     } satisfies import('@wallpaperdb/factory-http-contract').FactoryV2PlanDetails['attempt'];
     board = {
       ...board,
@@ -2406,83 +2406,55 @@ it.each([
   }
 );
 
-it(
-  'draws plan dependencies between selected issues while retaining outside dependencies in the text',
-  componentTests,
-  async () => {
-    const seed = await sample();
-    const attempt = {
-      id: 'plan:dependencies',
-      version: '1',
-      startedAt: seed.committedAt,
-      deadline: null,
-      finishedAt: seed.committedAt,
-      phase: 'succeeded',
-      progress: 'Planning completed',
-      threadId: null,
-      basis: {
-        boardCursor: seed.cursor,
-        inputVersion: '1',
-        controlVersion: seed.meta.factory.version,
-      },
-      applicability: 'current',
-      result: {
-        selected: [
-          {
-            issueId: 'issue:1001',
-            reason: 'Finish the search experience',
-            includeCodeFromIssues: ['issue:1002', 'issue:1007'],
-          },
-          {
-            issueId: 'issue:1002',
-            reason: 'Provide the command surface',
-            includeCodeFromIssues: [],
-          },
-        ],
-        deferred: [],
-        rejected: [{ issueId: 'issue:1005', reason: 'Needs an operator decision' }],
-      },
-    } satisfies import('@wallpaperdb/factory-http-contract').FactoryV2PlanDetails['attempt'];
-    const board: FactoryV2Snapshot = {
-      ...seed,
-      meta: { ...seed.meta, currentPlanId: attempt.id },
-      entities: { ...seed.entities, plans: { [attempt.id]: attempt } },
-    };
-    const client = new FactoryClient(async (path) =>
-      json(
-        String(path).includes('/plans/')
-          ? { apiVersion: 2, attempt, entities: board.entities }
-          : board
-      )
-    );
-    const user = userEvent.setup();
-    render(<FactoryApp client={client} />);
-    await user.click(await screen.findByRole('button', { name: '◇ Preview plan' }));
+it('shows deferred and rejected plan notes without proposed work', componentTests, async () => {
+  const seed = await sample();
+  const attempt = {
+    id: 'plan:dependencies',
+    version: '1',
+    startedAt: seed.committedAt,
+    deadline: null,
+    finishedAt: seed.committedAt,
+    phase: 'succeeded',
+    progress: 'Planning completed',
+    threadId: null,
+    basis: {
+      boardCursor: seed.cursor,
+      inputVersion: '1',
+      controlVersion: seed.meta.factory.version,
+    },
+    applicability: 'current',
+    result: {
+      deferred: [{ issueId: 'issue:1001', reason: 'Waits for the command surface' }],
+      rejected: [{ issueId: 'issue:1005', reason: 'Needs an operator decision' }],
+    },
+  } satisfies import('@wallpaperdb/factory-http-contract').FactoryV2PlanDetails['attempt'];
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: { ...seed.meta, currentPlanId: attempt.id },
+    entities: { ...seed.entities, plans: { [attempt.id]: attempt } },
+  };
+  const client = new FactoryClient(async (path) =>
+    json(
+      String(path).includes('/plans/')
+        ? { apiVersion: 2, attempt, entities: board.entities }
+        : board
+    )
+  );
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(await screen.findByRole('button', { name: '◇ Preview plan' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Plan preview' });
-    const panel = within(dialog);
-    await panel.findByRole('heading', { name: 'Proposed work' });
-    expect(panel.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      '#1001 Add a searchable issue listFinish the search experience',
-      '#1002 Implement the command centreProvide the command surface',
-    ]);
-    const graph = dialog.querySelector('.fc-plan-graph svg');
-    expect(graph?.getAttribute('aria-hidden')).toBe('true');
-    expect(
-      Array.from(graph?.querySelectorAll('path[marker-end]') ?? [], (edge) =>
-        edge.getAttribute('d')
-      )
-    ).toEqual(['M480 30H510V130H480']);
-    expect(
-      panel.getByText(
-        'Include code from: #1002 Implement the command centre, #1007 Publish after prerequisites'
-      )
-    ).toBeTruthy();
-    expect(
-      panel.getByText('#1005 Reconcile a paused worker · Needs an operator decision')
-    ).toBeTruthy();
-  }
-);
+  const dialog = screen.getByRole('dialog', { name: 'Plan preview' });
+  const panel = within(dialog);
+  await panel.findByRole('heading', { name: 'Deferred' });
+  expect(panel.queryByRole('heading', { name: 'Proposed work' })).toBeNull();
+  expect(
+    panel.getByText('#1001 Add a searchable issue list · Waits for the command surface')
+  ).toBeTruthy();
+  expect(
+    panel.getByText('#1005 Reconcile a paused worker · Needs an operator decision')
+  ).toBeTruthy();
+});
 
 it(
   'refreshes an open plan when the same attempt completes and its applicability changes',
@@ -2540,7 +2512,7 @@ it(
       progress: 'Planning completed',
       finishedAt: board.committedAt,
       applicability: 'current',
-      result: { selected: [], rejected: [], deferred: [] },
+      result: { rejected: [], deferred: [] },
     };
     publish();
     await restorePage();

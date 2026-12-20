@@ -127,7 +127,7 @@ export async function runProtocol(
     // The Project these fixtures sync also feeds the planner. Unless a test scripts
     // its planner, it proposes nothing and leaves the work to the test.
     if (!planningFixture && !config.planner && (config.manualIssues?.length || config.join))
-      config.planner = { proposal: { selected: [], deferred: [] } };
+      config.planner = { proposal: { deferred: [] } };
     const joinStatePath = join(config.directory, 'join-live.json');
     const readJoinState = () =>
       existsSync(joinStatePath) ? JSON.parse(readFileSync(joinStatePath, 'utf8')) : config.join;

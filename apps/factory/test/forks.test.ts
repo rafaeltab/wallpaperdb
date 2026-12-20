@@ -143,7 +143,6 @@ it(
           ownership: () => Effect.succeed(undefined),
           propose: (input) =>
             Effect.succeed({
-              selected: [],
               additions: [574, 575]
                 .filter((issue) => !input.admissions?.includes(issue))
                 .slice(0, input.maximumSelections)

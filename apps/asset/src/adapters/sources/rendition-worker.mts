@@ -27,10 +27,11 @@ class RenditionWorkerError extends Error {
 }
 
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/);
+const formats = z.enum(['jpg', 'png', 'webp', 'avif', 'gif']);
 const input = z
   .object({
-    sourceFormat: z.enum(['jpg', 'png', 'webp']),
-    format: z.enum(['jpg', 'png', 'webp', 'avif', 'gif']),
+    sourceFormat: formats,
+    format: formats,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     framing: z.enum(['proportional', 'contain', 'cover', 'fill']),
@@ -47,7 +48,7 @@ const input = z
     ]),
     depthBits: z.union([z.literal(8), z.literal(16)]),
     motion: z.enum(['static', 'animated']),
-    profile: z.literal('sdr-hq-1').optional(),
+    profile: z.enum(['sdr-hq-1', 'sdr-hq-2']).optional(),
     sourceFrames: z.number().int().positive(),
     sourceByteLength: z.number().int().positive(),
     sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -116,7 +117,7 @@ const canvasOptions = { failOn: 'warning', limitInputPixels: input.width * input
 let basePath = input.inputPath;
 let dropAlphaInPipeline = false;
 
-/** Opens the upright Source image a pipeline starts from: the staged Source or one frame. */
+/** Opens the upright image a pipeline starts from: the staged Source or one frame. */
 type Open = () => sharp.Sharp;
 const openSource: Open = () => sharp(basePath, openOptions).rotate();
 
@@ -323,7 +324,7 @@ const animationOptions = (pixels: number) =>
   ({ sequentialRead: true, failOn: 'warning', limitInputPixels: pixels, animated: true }) as const;
 
 /** Applies the framing, padding and composite to one fully composed 8-bit RGBA frame. Resizing
- * each frame on its own keeps resampling from mixing neighbouring frames. */
+ * each frame alone keeps resampling from mixing neighbouring frames. */
 function shapeFrame(frame: Buffer, sourceMeta: Metadata, padding: Padding | undefined) {
   const { width, height } = displayedSize(sourceMeta);
   const open: Open = () => sharp(frame, { raw: { width, height, channels: 4 } });
@@ -440,7 +441,7 @@ async function encodeBounded(sourceMeta: Metadata, preserveCicp: Buffer | undefi
   }
 }
 
-/** Encoders may merge identical consecutive frames, so an animation never gains frames. */
+/** Encoders may merge identical consecutive frames; an animation never gains frames. */
 const matchesEncoding = (outMeta: Metadata) =>
   outMeta.format === sharpFormats[input.format] &&
   (input.format !== 'avif' || outMeta.compression === 'av1') &&

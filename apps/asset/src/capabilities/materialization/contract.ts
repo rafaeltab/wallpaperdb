@@ -27,7 +27,11 @@ export type InapplicableReason =
   | 'no-qualified-path'
   | 'source-uninspectable'
   | 'inspection-failed'
-  | 'source-withdrawn';
+  | 'source-withdrawn'
+  /** A GIF would threshold the Source's fractional alpha. */
+  | 'gif-fractional-alpha'
+  /** A GIF would narrow Source samples wider than 8 bits. */
+  | 'gif-precision';
 /** Why an applicable target is outside what this service may store yet. */
 export type UnqualifiedReason = 'hdr' | 'encoding' | 'motion' | 'depth';
 export type MaterializationFailureReason =

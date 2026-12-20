@@ -20,7 +20,7 @@ import {
   supplementaryInspectorLayer,
 } from '../src/adapters/inspection/index.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
-import { encodeSdrHq1, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { encodeStored, nativeWorkLayer } from '../src/adapters/native/index.js';
 import {
   renditionProcessorLayer,
   sourcePostgresLayer,
@@ -321,9 +321,10 @@ async function storedAndDirectAssets(materializedId: string) {
   await inspectionRunner.runPromise(Inspection.use((i) => i.run(10)));
   const capabilitiesBefore = (await app.inject({ url: `/assets/${reused}/capabilities` })).json();
   // Generated directly from the Source like #457 will.
-  const storedBytes = await encodeSdrHq1(
+  const storedBytes = await encodeStored(
     sharp(source).resize(640, 360, { fit: 'fill' }),
-    'jpg'
+    'jpg',
+    'sdr-hq-1'
   ).toBuffer();
   const facts = { bytes: storedBytes, width: 640, height: 360 };
   const good = await storeRendition(
@@ -364,7 +365,11 @@ it('serves a faithful exact stored output after falling back past unsuitable one
     undefined,
     facts
   );
-  const other = await encodeSdrHq1(sharp(source).resize(640, 360).negate(), 'jpg').toBuffer();
+  const other = await encodeStored(
+    sharp(source).resize(640, 360).negate(),
+    'jpg',
+    'sdr-hq-1'
+  ).toBuffer();
   await stored.runPromise(
     MaterializedBytes.use((port) => port.put(reused, '1'.repeat(64), other, sha256(other)))
   );

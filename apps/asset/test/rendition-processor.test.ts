@@ -9,7 +9,6 @@ import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  encodeSdrHq1,
   encodingSignals,
   NativeWork,
   nativeWorkLayer,
@@ -2601,10 +2600,10 @@ describe('native animation and static extraction', drivenAdapterIntegrationTests
 
 describe('native stored-input rendition processing', drivenAdapterIntegrationTests, () => {
   async function storedInput(source: Buffer, width: number, height: number) {
-    const bytes = await encodeSdrHq1(
-      sharp(source).resize(width, height, { fit: 'fill' }),
-      'webp'
-    ).toBuffer();
+    const bytes = await sharp(source)
+      .resize(width, height, { fit: 'fill' })
+      .webp({ lossless: true })
+      .toBuffer();
     const materializedId = createHash('sha256').update(bytes).digest('hex');
     storedInputs.set(`asset_native/${materializedId}`, bytes);
     return storedOutput({

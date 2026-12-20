@@ -129,8 +129,7 @@ export function actionRunner(
           },
         };
       }),
-    checkAdmission: (action: ImplementationAction) =>
-      issues.checkAdmission?.(action.issue) ?? Effect.succeed({ kind: 'admitted' as const }),
+    checkAdmission: (action: ImplementationAction) => issues.checkAdmission(action.issue),
     readPublication: (action: ImplementationAction) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);

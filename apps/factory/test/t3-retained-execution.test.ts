@@ -39,6 +39,7 @@ it(
         Layer.succeed(JobStore, store),
         Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
         Layer.succeed(Issues, {
+          checkAdmission: () => Effect.succeed({ kind: 'admitted' as const }),
           inspect: () =>
             Effect.succeed({
               open: true,

@@ -324,7 +324,7 @@ export interface Issues {
    * latest complete sync when the issue was not inspected since its last check. It rejects only
    * when an admission rule fails, a blocker was added or a direct blocker's pull request
    * changed its head or state. An unreadable check fails; it never admits. */
-  checkAdmission?(issue: number): Effect.Effect<AdmissionCheck, Unavailable>;
+  checkAdmission(issue: number): Effect.Effect<AdmissionCheck, Unavailable>;
 }
 export const Issues = Context.Service<Issues>('wallpaperdb.factory.Issues');
 export type AdmissionCheck =

@@ -186,6 +186,19 @@ describe('Materialized encoding profiles', drivenAdapterIntegrationTests, () => 
     });
   });
 
+  it('stores sdr-hq-1 JPEG with full chroma and PNG and WebP losslessly', async () => {
+    const image = () => sharp(noise(), { raw: { width: size, height: size, channels: 3 } });
+    const jpg = await encodeStored(image(), 'jpg', 'sdr-hq-1').toBuffer();
+    expect(await sharp(jpg).metadata()).toMatchObject({
+      format: 'jpeg',
+      chromaSubsampling: '4:4:4',
+    });
+    for (const format of ['png', 'webp'] as const) {
+      const bytes = await encodeStored(image(), format, 'sdr-hq-1').toBuffer();
+      expect(psnrDb(await sharp(bytes).removeAlpha().raw().toBuffer(), noise())).toBe(Infinity);
+    }
+  });
+
   it('refuses to encode a format outside the profile', () => {
     expect(() => encodeStored(sharp(columns()), 'avif', 'sdr-hq-1')).toThrow(
       'The sdr-hq-1 profile does not encode avif'

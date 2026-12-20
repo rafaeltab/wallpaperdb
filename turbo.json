@@ -2,7 +2,13 @@
     "$schema": "https://turborepo.dev/schema.json",
     "cacheDir": ".turbo/cache",
     "futureFlags": {
-        "experimentalObservability": true
+        "experimentalObservability": true,
+        "longerSignatureKey": true
+    },
+    "remoteCache": {
+        "apiUrl": "https://wallpaperdb-turbo-cache.up.railway.app",
+        "teamSlug": "wallpaperdb",
+        "signature": true
     },
     "experimentalObservability": {
         "otel": {

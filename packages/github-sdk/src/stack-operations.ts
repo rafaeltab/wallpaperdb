@@ -16,8 +16,8 @@ export function stackOperations(requests: Requests, config: GitHubConfig): Stack
   return {
     async readPullRequestStacks(pullRequest, { pageSize, ...options } = {}) {
       const path = `${stacksPath}?pull_request=${pullRequestNumber(pullRequest)}`;
-      const read = await readPages(1, pageBounds(pageSize), (page, size) =>
-        requests.restPage(path, { number: page, size }, stackPage, options)
+      const read = await readPages(1, pageBounds(pageSize), options, (page, size, call) =>
+        requests.restPage(path, { number: page, size }, stackPage, call)
       );
       return read.ok ? { ...read, value: read.value.entries } : read;
     },

@@ -1,4 +1,4 @@
-import type { GitHub, GitHubConfig, GitHubResult } from './contract.js';
+import type { CallOptions, GitHub, GitHubConfig, GitHubResult } from './contract.js';
 import { type Page, type PageBounds, pageBounds, readPages } from './pagination.js';
 import { indexedContents, projectIndexDocument, projectIndexPage } from './project-index.js';
 import {
@@ -8,6 +8,7 @@ import {
   readProjectDocument,
 } from './project.js';
 import type { Requests } from './requests.js';
+import type { CallScope } from './transport.js';
 
 type ProjectOperations = Pick<GitHub, 'readProject' | 'listProjectItems' | 'readProjectIndex'>;
 
@@ -28,18 +29,28 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
   /** Reads the pages of one Project's items and fails when GitHub answers with another Project. */
   async function readItems<Read extends Page<unknown, string> & { readonly projectId: string }>(
     bounds: PageBounds,
-    readPage: (after: string | null, first: number) => Promise<GitHubResult<Read | null>>
+    options: CallOptions,
+    readPage: (
+      after: string | null,
+      first: number,
+      call: CallScope
+    ) => Promise<GitHubResult<Read | null>>
   ) {
     let first: Read | undefined;
-    const read = await readPages(null, bounds, async (after: string | null, size) => {
-      const page = ofKnownOwner(await readPage(after, size), project.owner);
-      if (!page.ok) return page;
-      first ??= page.value;
-      if (page.value.projectId === first.projectId) return page;
-      const message = 'The pages GitHub answered belong to different Projects';
-      const { quota, scopes } = page;
-      return { ok: false, failure: { kind: 'incomplete-read', message }, quota, scopes };
-    });
+    const read = await readPages(
+      null,
+      bounds,
+      options,
+      async (after: string | null, size, call) => {
+        const page = ofKnownOwner(await readPage(after, size, call), project.owner);
+        if (!page.ok) return page;
+        first ??= page.value;
+        if (page.value.projectId === first.projectId) return page;
+        const message = 'The pages GitHub answered belong to different Projects';
+        const { quota, scopes } = page;
+        return { ok: false, failure: { kind: 'incomplete-read', message }, quota, scopes };
+      }
+    );
     if (!read.ok) return read;
     return { ...read, value: { ...read.value, first: first ?? read.value.last } };
   }
@@ -52,12 +63,12 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
 
     async listProjectItems({ query = '', archivedStates, limit, pageSize, ...options } = {}) {
       const filter = { query, archivedStates: archivedStates ?? null };
-      const read = await readItems(pageBounds(pageSize, limit), (after, first) =>
+      const read = await readItems(pageBounds(pageSize, limit), options, (after, first, call) =>
         requests.graphql(
           listProjectItemsDocument,
           { ...project, first, after, ...filter },
           projectItemPage,
-          options
+          call
         )
       );
       if (!read.ok) return read;
@@ -75,7 +86,7 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
       pageSize,
       ...options
     } = {}) {
-      const read = await readItems(pageBounds(pageSize, limit), (after, first) =>
+      const read = await readItems(pageBounds(pageSize, limit), options, (after, first, call) =>
         requests.graphql(
           projectIndexDocument(contents),
           {
@@ -88,7 +99,7 @@ export function projectOperations(requests: Requests, config: GitHubConfig): Pro
             query,
           },
           projectIndexPage(contents),
-          options
+          call
         )
       );
       if (!read.ok) return read;

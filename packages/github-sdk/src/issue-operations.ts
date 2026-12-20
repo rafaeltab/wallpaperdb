@@ -80,8 +80,9 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
       const read = await readPages(
         null,
         pageBounds(pageSize, limit),
-        (after: string | null, first) =>
-          requests.graphql(document, { ...repository, first, after, ...filter }, page, options)
+        options,
+        (after: string | null, first, call) =>
+          requests.graphql(document, { ...repository, first, after, ...filter }, page, call)
       );
       if (!read.ok) return read;
       const { entries, last } = read.value;
@@ -90,8 +91,8 @@ export function issueOperations(requests: Requests, config: GitHubConfig): Issue
 
     async readIssueBlockedBy(number, { pageSize, ...options } = {}) {
       const path = `${repositoryPath}/issues/${issueNumber(number)}/dependencies/blocked_by`;
-      const read = await readPages(1, pageBounds(pageSize), (page, size) =>
-        requests.restPage(path, { number: page, size }, restIssuePage, options)
+      const read = await readPages(1, pageBounds(pageSize), options, (page, size, call) =>
+        requests.restPage(path, { number: page, size }, restIssuePage, call)
       );
       return read.ok ? { ...read, value: read.value.entries } : read;
     },

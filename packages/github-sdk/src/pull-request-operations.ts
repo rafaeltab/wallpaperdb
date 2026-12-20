@@ -124,12 +124,13 @@ export function pullRequestOperations(
       const read = await readPages(
         null,
         pageBounds(pageSize, limit),
-        (after: string | null, first) =>
+        options,
+        (after: string | null, first, call) =>
           requests.graphql(
             listPullRequestsDocument,
             { ...repository, first, after, ...filter },
             pullRequestPage(pullRequestSchema),
-            options
+            call
           )
       );
       if (!read.ok) return read;
@@ -157,8 +158,9 @@ export function pullRequestOperations(
       const read = await readPages(
         null,
         pageBounds(pageSize, limit),
-        (after: string | null, first) =>
-          requests.graphql(document, { ...repository, first, after, ...filter }, page, options)
+        options,
+        (after: string | null, first, call) =>
+          requests.graphql(document, { ...repository, first, after, ...filter }, page, call)
       );
       if (!read.ok) return read;
       const { entries, last } = read.value;

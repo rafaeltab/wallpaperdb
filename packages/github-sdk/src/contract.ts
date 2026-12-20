@@ -32,7 +32,7 @@ export interface GitHubConfig {
 
 export interface CallOptions {
   readonly signal?: AbortSignal;
-  /** Applies to each request of a call that makes several. */
+  /** Covers the whole call, also one that makes several requests. */
   readonly timeoutMs?: number;
   /**
    * Called with the facts of each answer GitHub gives, also one that refuses the request, so the

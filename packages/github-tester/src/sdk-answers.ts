@@ -15,13 +15,27 @@ export type Reading<Value> = ({ readonly value: Value } | { readonly failure: Gi
   readonly expects?: (error: GraphqlErrorDetail) => boolean;
 };
 
+/** The options of one call. Its deadline starts with the call and covers every request it makes. */
+export interface CallScope {
+  readonly signal: AbortSignal | undefined;
+  readonly deadline: AbortSignal | undefined;
+  readonly onAnswer: CallOptions['onAnswer'];
+}
+
+export function startCall(options: CallOptions | CallScope): CallScope {
+  if ('deadline' in options) return options;
+  const { signal, timeoutMs, onAnswer } = options;
+  const deadline = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+  return { signal, deadline, onAnswer };
+}
+
 /**
  * Makes one request of the simulated GitHub and reports it as the SDK would. `read` is what GitHub
  * answers when it answers, and `cost` replaces the operation's usual cost.
  */
 export type Answer = <Value>(
   operation: OperationName,
-  options: CallOptions,
+  options: CallOptions | CallScope,
   read: () => Reading<Value>,
   cost?: number
 ) => Promise<GitHubResult<Value>>;
@@ -34,7 +48,8 @@ export interface Listed<Entry> {
 
 /**
  * Reads a list as the SDK does: page after page, each with a request of its own, until the list or
- * the limit is reached. Reports the facts of the last answer and the query cost of them all.
+ * the limit is reached. Reports the facts of the last answer and the query cost of them all. The
+ * timeout of `options` covers every page.
  * `page` is the part of the list GitHub answers one request with.
  */
 export async function answerPages<Entry>(
@@ -47,9 +62,10 @@ export async function answerPages<Entry>(
 ): Promise<GitHubResult<Listed<Entry>>> {
   const entries: Entry[] = [];
   let spent: number | null = null;
+  const call = startCall(options);
   for (;;) {
     const size = Math.min(pageSize, limit - entries.length);
-    const read = await answer(operation, options, () => page(entries.length, size), cost(size));
+    const read = await answer(operation, call, () => page(entries.length, size), cost(size));
     const charged = read.quota.graphqlCost;
     spent = charged === null ? spent : (spent ?? 0) + charged;
     const facts = { quota: { ...read.quota, graphqlCost: spent }, scopes: read.scopes };

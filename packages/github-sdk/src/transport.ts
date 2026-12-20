@@ -21,7 +21,21 @@ export type Exchange =
       readonly headers: Headers | null;
     };
 
-export type Transport = (request: TransportRequest, options: CallOptions) => Promise<Exchange>;
+/** The options of one call. Its deadline starts with the call and covers every request it makes. */
+export interface CallScope {
+  readonly signal: AbortSignal | undefined;
+  readonly deadline: AbortSignal | undefined;
+  readonly onAnswer: CallOptions['onAnswer'];
+}
+
+export function startCall(options: CallOptions | CallScope): CallScope {
+  if ('deadline' in options) return options;
+  const { signal, timeoutMs, onAnswer } = options;
+  const deadline = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+  return { signal, deadline, onAnswer };
+}
+
+export type Transport = (request: TransportRequest, call: CallScope) => Promise<Exchange>;
 
 function describe(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -61,21 +75,19 @@ export function createTransport(config: GitHubConfig): Transport {
     'x-github-api-version': '2022-11-28',
   };
 
-  return async (request, options) => {
-    const deadline =
-      options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
+  return async (request, { signal, deadline }) => {
     let response: Response | undefined;
     try {
       response = await fetch(new URL(request.path, base), {
         ...encode(request, headers),
-        signal: abortSignal(options.signal, deadline),
+        signal: abortSignal(signal, deadline),
       });
       const text = await response.text();
       return { answered: true, status: response.status, headers: response.headers, text };
     } catch (error) {
       return {
         answered: false,
-        failure: failureOf(error, options.signal, deadline),
+        failure: failureOf(error, signal, deadline),
         headers: response?.headers ?? null,
       };
     }

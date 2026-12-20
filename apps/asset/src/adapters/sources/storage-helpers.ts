@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { type Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { z } from 'zod';
+import type { MaterializedRendition, SourceFacts } from '../../capabilities/sources/index.js';
+
+const factsSchema = z.object({
+  model: z.string(),
+  mimeType: z.string(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  byteLength: z.number().int().positive(),
+  hasAlpha: z.boolean().optional(),
+  orientation: z.number().int().min(1).max(8).optional(),
+  animation: z
+    .object({
+      frames: z.number().int().min(2),
+      loop: z.number().int().min(0).max(65535),
+      delaysMs: z.array(z.number().int().min(0).max(16777215)),
+    })
+    .optional(),
+});
+
+const rejectedSchema = z.object({
+  rejected: z.enum([
+    'unsupported-source-model',
+    'encoded-size-limit',
+    'noncanonical-picture',
+    'geometry-limit',
+    'invalid-image',
+  ]),
+});
+
+/** Parses mandatory inspection worker stdout into a rejection or verified Source facts. */
+export function parseMandatoryInspection(stdout: Buffer) {
+  const parsed: unknown = JSON.parse(stdout.toString('utf8'));
+  const rejected = rejectedSchema.safeParse(parsed);
+  if (rejected.success) return { kind: 'rejected' as const, reason: rejected.data.rejected };
+  const facts: SourceFacts = factsSchema.parse(parsed);
+  return { kind: 'verified' as const, facts };
+}
+
+class Oversized extends Error {}
+
+/** Copies at most the expected bytes to `path` and reports whether length and digest match. */
+export async function stageVerified(body: Readable, path: string, expected: MaterializedRendition) {
+  const hash = createHash('sha256');
+  let length = 0;
+  const verify = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      length += chunk.length;
+      if (length > expected.facts.byteLength) return done(new Oversized());
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
+  try {
+    await pipeline(body, verify, createWriteStream(path, { flags: 'wx' }));
+  } catch (cause) {
+    if (cause instanceof Oversized) return false;
+    throw cause;
+  }
+  return length === expected.facts.byteLength && hash.digest('hex') === expected.facts.digest;
+}

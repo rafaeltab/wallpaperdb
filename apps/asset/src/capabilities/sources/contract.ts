@@ -7,7 +7,7 @@ import type {
   StoredProfile,
 } from './contract/materialized.js';
 export * from './contract/materialized.js';
-export type { RenditionLimits, ReuseQualityGate } from './contract/limits.js';
+export type { RenditionLimits, ReuseQualityGate, SourceOperations } from './contract/limits.js';
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
   readonly maxActiveSources: number;
@@ -24,15 +24,11 @@ export interface SourcePolicy {
   readonly retention: { readonly evidenceMs: number; readonly candidateMs: number };
   readonly temporaryInput: { readonly maxBytes: number; readonly abandonedMs: number };
 }
-export interface SourceOperations {
-  readonly readLifetimeMs: number;
-  readonly reclamationTimeoutMs: number;
-}
 export class SourceFailure extends Data.TaggedError('SourceFailure')<{
   readonly operation: string;
   readonly cause: unknown;
-  /** Set when the request's deadline or service shutdown ended the work, not its input. */
-  readonly bound?: 'deadline' | 'shutdown';
+  /** Set when a deadline, capacity budget or shutdown ended the work, not an input fault. */
+  readonly bound?: 'deadline' | 'shutdown' | 'capacity';
   /** Set when retrying cannot help, such as bytes or facts the processor rejects. */
   readonly persistent?: true;
 }> {}

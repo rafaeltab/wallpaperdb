@@ -83,7 +83,9 @@ export class InspectionStore extends Context.Service<InspectionStore, Inspection
 export interface SupplementaryInspectorPort {
   /** Holds one inspection slot while `work` runs, so work claimed inside it is leased only
    * for its own inspection rather than for time spent waiting on shared native capacity. */
-  readonly reserve: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  readonly reserve: <A, E, R>(
+    work: Effect.Effect<A, E, R>
+  ) => Effect.Effect<A, E | InspectionFailure, R>;
   /** Uses the slot held by an enclosing `reserve`, otherwise holds one for itself. A
    * reservation is not re-entrant and serves one inspection at a time. */
   readonly inspect: (work: InspectionWork) => Effect.Effect<InspectionOutcome, InspectionFailure>;

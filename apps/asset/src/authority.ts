@@ -114,6 +114,9 @@ const schema = z
       .object({
         readLifetimeMs: positive.max(3600000).optional(),
         reclamationTimeoutMs: positive.max(30000).optional(),
+        transferTimeoutMs: z.number().int().min(1000).max(600000).optional(),
+        maxConcurrentTransfers: z.number().int().min(1).max(512).optional(),
+        maxStagedBytes: z.number().int().min(1).max(4294967296).optional(),
       })
       .strict()
       .default({})
@@ -128,7 +131,8 @@ const schema = z
       .default({ timeoutMs: 30000 }),
     renditionProcessing: z
       .object({
-        // Confirmed 64 MiB cap and measured 8K/33.18 MP proportional SDR limits (scripts/measure-renditions.ts).
+        // Confirmed 64 MiB cap and measured 8K/33.18 MP SDR resize and materialization limits
+        // (scripts/measure-renditions.ts, scripts/measure-materialization.ts).
         maxOutputBytes: z.number().int().min(1).max(268435456).optional(),
         timeoutMs: z.number().int().min(1000).max(600000).optional(),
         maxWidth: z.number().int().min(1).max(20000).optional(),

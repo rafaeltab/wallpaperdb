@@ -21,7 +21,7 @@ export function nativeWorkerPath(name: string, base: string) {
 /** Spawns an isolated native worker as a scoped resource. Releasing the scope, including
  * by interruption, kills the worker and waits until it has exited and been reaped, so
  * an enclosing native slot is never returned while the process still runs. */
-export function nativeChild(path: string, argument: string, active?: Set<NativeChild>) {
+function nativeChild(path: string, argument: string, active?: Set<NativeChild>) {
   return Effect.acquireRelease(
     Effect.sync((): NativeChild => {
       const child = spawn(

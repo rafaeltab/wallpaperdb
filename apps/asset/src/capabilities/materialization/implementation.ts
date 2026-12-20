@@ -1,4 +1,4 @@
-import { Clock, Effect, Layer } from 'effect';
+import { Clock, Data, Effect, Layer } from 'effect';
 import {
   decideMaterialization,
   MaterializedBytes,
@@ -28,6 +28,9 @@ type Generate = Extract<MaterializationDecision, { readonly kind: 'generate' }> 
 type Planned =
   | Exclude<MaterializationDecision, { readonly kind: 'pending' | 'generate' }>
   | Generate;
+class StagedOutputLimitError extends Data.TaggedError('StagedOutputLimitError')<{
+  readonly message: string;
+}> {}
 /** A technical failure that another attempt may not repeat. */
 const transient = { kind: 'transient' } as const;
 type Transient = typeof transient;
@@ -96,7 +99,15 @@ export function makeMaterializationLayer(
         Effect.tryPromise({
           try: async () => {
             const chunks: Uint8Array[] = [];
-            for await (const chunk of stream) chunks.push(chunk);
+            let size = 0;
+            for await (const chunk of stream) {
+              size += chunk.byteLength;
+              if (size > resolvedLimits.maxOutputBytes)
+                throw new StagedOutputLimitError({
+                  message: 'Staged rendition exceeded the configured output limit',
+                });
+              chunks.push(chunk);
+            }
             return Buffer.concat(chunks);
           },
           catch: (cause) => new SourceFailure({ operation: 'read-output', cause }),

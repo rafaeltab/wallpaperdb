@@ -77,7 +77,7 @@
     "docs/research/hdr-conversion.md": [30702],
     "packages/biome-test-rules/src/ported/valid-vitest-fn-call-chains.ts": [39703],
     "packages/biome-test-rules/test/algorithm-contracts.test.ts": [35388],
-    "packages/biome-test-rules/test/native-policy.test.ts": [58455],
+    "packages/biome-test-rules/test/native-policy.test.ts": [58447],
     "packages/crap-typescript-core/test/coverage.test.ts": [41977],
     "packages/events/test/schemas.test.ts": [20023],
     "packages/factory-adapter-github/src/observations.ts": [30374],

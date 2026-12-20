@@ -1603,7 +1603,7 @@ test.each([
 	[
 		"uppercase ABOUT:BLANK with whitespace in auth package",
 		stringLiteral("  ABOUT:BLANK  "),
-		"packages/auth/src/register-auth.ts",
+		"packages/auth/src/index.ts",
 		true,
 	],
 	[

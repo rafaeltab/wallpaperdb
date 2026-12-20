@@ -43,7 +43,10 @@ export async function withRequestOwner(work: (scenario: Scenario) => Promise<voi
     signal.throwIfAborted();
     advance(milliseconds);
   };
-  const clock = { now: () => now, wait: (milliseconds: number, signal: AbortSignal) => wait(milliseconds, signal) };
+  const clock = {
+    now: () => now,
+    wait: (milliseconds: number, signal: AbortSignal) => wait(milliseconds, signal),
+  };
   try {
     await work({
       github,

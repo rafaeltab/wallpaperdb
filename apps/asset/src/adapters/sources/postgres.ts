@@ -6,13 +6,9 @@ import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../telemetry/index.js';
-import { sourceInspectionOfRow } from '../inspection-rows/index.js';
-import {
-  activeSource,
-  loadMaterialized,
-  materializedOfRow,
-  scheduleMaterialization,
-} from './materialized-rows.js';
+import { loadInspections } from '../inspection-rows/index.js';
+import { activeSource, loadMaterialized, materializedOfRow } from './materialized-rows.js';
+import { scheduleOnSelectionChange } from '../materialization-rows/index.js';
 import {
   isMaterializedId,
   MaterializedRecords,
@@ -160,27 +156,6 @@ async function loadCandidateWindow(
         : {}),
     };
   }
-}
-
-async function loadInspections(tx: SourceTransaction, initial: SourceState) {
-  const rows =
-    initial.sources.length === 0
-      ? []
-      : await tx
-          .select()
-          .from(sourceInspections)
-          .where(
-            inArray(
-              sourceInspections.sourceId,
-              initial.sources.map((source) => source.sourceId)
-            )
-          );
-  initial.inspections = Object.fromEntries(
-    initial.sources.map((source) => [
-      source.sourceId,
-      sourceInspectionOfRow(rows.find((row) => row.sourceId === source.sourceId)),
-    ])
-  );
 }
 
 async function hydrate(
@@ -396,7 +371,6 @@ async function ensureImmutableSources(
         .insert(sourceInspections)
         .values({ sourceId: source.sourceId, assetId, applicationId, context })
         .onConflictDoNothing();
-      await scheduleMaterialization(tx, assetId, applicationId, context);
     }
   }
 }
@@ -529,6 +503,7 @@ export function sourcePostgresLayer(options: Options) {
                 selection
               );
               const priorSources = initial?.sources.map((source) => source.sourceId) ?? [];
+              const priorDefault = initial?.defaultSourceId ?? null;
               const priorCandidates = new Map(
                 initial?.candidates.map((candidate) => [
                   candidate.candidateId,
@@ -576,6 +551,12 @@ export function sourcePostgresLayer(options: Options) {
                   changed.cleanupContext
                 );
                 await persistRetirements(tx, changed.state, cleanupIdentity, priorSources, changed);
+                await scheduleOnSelectionChange(
+                  tx,
+                  { sources: priorSources, defaultSourceId: priorDefault },
+                  changed.state,
+                  changed.cleanupContext
+                );
                 const {
                   candidatePage: _page,
                   inspections: _inspections,

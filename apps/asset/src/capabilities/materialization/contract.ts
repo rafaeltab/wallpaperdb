@@ -63,10 +63,12 @@ export interface PendingWrite {
   readonly materializedId: string;
 }
 /** What one run established: every target's outcome, and the pending writes it settled by
- * recording them or fencing their bytes. */
+ * recording them, discarding their bytes or fencing them. `unfinished` asks for another run
+ * because bounded retirement left obsolete outputs behind. */
 export interface Settlement {
   readonly reports: readonly TargetReport[];
   readonly settled: readonly string[];
+  readonly unfinished?: boolean;
 }
 export interface MaterializationAlert {
   readonly assetId: string;
@@ -75,7 +77,8 @@ export interface MaterializationAlert {
   readonly context?: CommandContext;
 }
 
-/** Source acceptance schedules reconciliation atomically with membership. Claims are bounded and
+/** Source acceptance, withdrawal, a Default change and useful inspection schedule reconciliation
+ * atomically with the change. A configuration change alone schedules nothing. Claims are bounded and
  * leased, recover after restart, and are made only while the active configuration has the
  * caller's materialization revision. Every write compares the exact lease. A settlement replaces
  * the Asset's reported outcomes and forgets its settled writes. A schedule made during a run
@@ -97,7 +100,15 @@ export interface MaterializationStorePort {
     work: MaterializationWork,
     write: PendingWrite
   ) => Effect.Effect<void, MaterializationFailure>;
-  /** Settles the run. Any failed target quarantines the work. */
+  /** Withdraws the Asset's recorded outputs with these identities from eligibility, unless the
+   * Asset was scheduled again during this run. Each retired output stays a pending write until
+   * the run discards its bytes and settles it. Returns the retired writes. */
+  readonly retire: (
+    work: MaterializationWork,
+    materializedIds: readonly string[]
+  ) => Effect.Effect<readonly PendingWrite[], MaterializationFailure>;
+  /** Settles the run. Any failed target quarantines the work; an unfinished run is pending
+   * again with fresh attempts. */
   readonly finished: (
     work: MaterializationWork,
     revision: string,
@@ -125,6 +136,9 @@ export interface MaterializationStorePort {
     MaterializationFailure
   >;
   readonly alerted: (alert: MaterializationAlert) => Effect.Effect<void, MaterializationFailure>;
+  /** After an activation changed delivery support, advances the delivery revision of up to
+   * `limit` more live Assets that accepted a Source, in Asset order. Returns how many. */
+  readonly announce: (limit: number) => Effect.Effect<number, MaterializationFailure>;
   /** The latest settled outcome of each target of the Asset, ordered by target. */
   readonly outcomes: (
     assetId: string
@@ -140,6 +154,9 @@ export interface MaterializationPort {
   readonly report: (
     assetId: string
   ) => Effect.Effect<readonly TargetReport[], MaterializationFailure>;
+  /** Announces changed delivery support to at most `limit` more Assets; returns how many. A
+   * configuration change starts no generation. */
+  readonly announce: (limit: number) => Effect.Effect<number, MaterializationFailure>;
   /** Reconciles at most `limit` claimed Assets. Technical failures stay durably retryable. */
   readonly run: (
     limit: number

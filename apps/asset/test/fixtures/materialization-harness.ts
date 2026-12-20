@@ -33,7 +33,7 @@ import {
 } from './controlled-sources.js';
 
 const configured = parseAuthority(authorityFixture()).materialization;
-const inspected: SourceInspection = {
+export const inspected: SourceInspection = {
   status: 'inspected',
   facts: { range: 'sdr', gamut: 'srgb', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' },
 };
@@ -101,7 +101,10 @@ export function harness(
   const other = options.other && controlledSources(options.other);
   const owning = (assetId: string) => (other && assetId === other.state.asset.id ? other : sources);
   const bytes = controlledMaterializedBytes();
-  const store = controlledMaterializationStore({ revision: () => configuration.revision });
+  const store = controlledMaterializationStore({
+    revision: () => configuration.revision,
+    retireRecorded: (assetId, ids) => owning(assetId).retire(assetId, ids),
+  });
   const jobs: RenditionProcessingJob[] = [];
   let recordFailures = options.recordFailures ?? 0;
   let lostCommits = options.lostCommits ?? 0;

@@ -20,6 +20,7 @@ import {
   sourceInspections,
 } from '../../db/schema.js';
 import { sourceInspectionOfRow } from '../inspection-rows/index.js';
+import { scheduleMaterialization } from '../materialization-rows/index.js';
 
 interface Options {
   readonly databaseUrl: string;
@@ -272,7 +273,16 @@ export function inspectionPostgresLayer(options: Options) {
                 .update(sourceInspections)
                 .set({ status: outcome.kind, facts, leaseId: null })
                 .where(leased(work));
-              if (!isDeepStrictEqual(facts, row.facts)) await advanceDeliveryRevision(tx, record);
+              const changed = !isDeepStrictEqual(facts, row.facts);
+              if (changed) await advanceDeliveryRevision(tx, record);
+              // New facts or a conclusive refusal change what each target can select.
+              if (changed || outcome.kind === 'uninspectable')
+                await scheduleMaterialization(
+                  tx,
+                  work.assetId,
+                  row.applicationId,
+                  row.context ?? undefined
+                );
             })
           ),
         failed: (work) =>

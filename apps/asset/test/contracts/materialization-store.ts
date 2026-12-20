@@ -3,6 +3,7 @@ import { expect, it, type TestOptions } from 'vitest';
 import type {
   MaterializationStorePort,
   MaterializationWork,
+  PendingWrite,
   TargetReport,
 } from '../../src/capabilities/materialization/index.js';
 
@@ -10,6 +11,8 @@ export interface MaterializationStoreHarness {
   readonly port: MaterializationStorePort;
   /** Schedules reconciliation of the Asset the way Source acceptance does. */
   readonly schedule: (assetId: string) => Promise<void>;
+  /** Records a stored output of the Asset, as a run that recorded it would have. */
+  readonly recordOutput: (assetId: string, write: PendingWrite) => Promise<void>;
   /** Lets the Asset's running lease lapse, as when its worker crashes. */
   readonly expireLease: (assetId: string) => Promise<void>;
   /** The activated materialization revision; the store allows at most three attempts. */
@@ -236,6 +239,62 @@ export function materializationStoreContract(
       await harness.schedule('asset_rescheduled');
       await harness.expireLease('asset_rescheduled');
       expect(await claim(harness, 'asset_rescheduled')).toMatchObject({ attempts: 1 });
+    })
+  );
+  it(
+    'retires recorded outputs into pending writes and runs unfinished work again',
+    options,
+    withHarness(async (harness) => {
+      await harness.schedule('asset_retire');
+      const retired = { sourceId: 'source_old', materializedId: 'c'.repeat(64) };
+      const other = { sourceId: 'source_old', materializedId: 'd'.repeat(64) };
+      await harness.recordOutput('asset_retire', retired);
+      await harness.recordOutput('asset_retire', other);
+      const work = await claim(harness, 'asset_retire');
+      if (!work) throw new Error('Expected work');
+      expect(
+        await run(harness.port.retire(work, [retired.materializedId, 'e'.repeat(64)]))
+      ).toEqual([retired]);
+      expect(await run(harness.port.retire(work, [retired.materializedId]))).toEqual([]);
+      expect(await run(harness.port.pendingWrites(work))).toEqual([retired]);
+      await run(
+        harness.port.finished(work, harness.revision, {
+          reports: [noOp('a')],
+          settled: [retired.materializedId],
+          unfinished: true,
+        })
+      );
+      const next = await claim(harness, 'asset_retire');
+      expect(next).toMatchObject({ attempts: 1 });
+      if (!next) throw new Error('Expected unfinished work');
+      expect(await run(harness.port.pendingWrites(next))).toEqual([]);
+      expect(await run(harness.port.retire(next, [other.materializedId]))).toEqual([other]);
+      expect(
+        Exit.isFailure(
+          await Effect.runPromiseExit(
+            harness.port.retire({ ...next, leaseId: 'stale' }, [other.materializedId])
+          )
+        )
+      ).toBe(true);
+    })
+  );
+
+  it(
+    'leaves retirement to the newer run once the Asset is scheduled again',
+    options,
+    withHarness(async (harness) => {
+      await harness.schedule('asset_retire_again');
+      const output = { sourceId: 'source_old', materializedId: 'f'.repeat(64) };
+      await harness.recordOutput('asset_retire_again', output);
+      const work = await claim(harness, 'asset_retire_again');
+      if (!work) throw new Error('Expected work');
+      await harness.schedule('asset_retire_again');
+      expect(await run(harness.port.retire(work, [output.materializedId]))).toEqual([]);
+      expect(await run(harness.port.pendingWrites(work))).toEqual([]);
+      await run(harness.port.finished(work, harness.revision, { reports: [], settled: [] }));
+      const newer = await claim(harness, 'asset_retire_again');
+      if (!newer) throw new Error('Expected newer work');
+      expect(await run(harness.port.retire(newer, [output.materializedId]))).toEqual([output]);
     })
   );
 }

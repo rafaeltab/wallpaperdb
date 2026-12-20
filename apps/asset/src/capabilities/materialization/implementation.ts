@@ -38,6 +38,8 @@ const identify = (resolvedPlan: string) =>
       await crypto.subtle.digest('SHA-256', new TextEncoder().encode(resolvedPlan))
     ).toString('hex')
   );
+/** Obsolete outputs retired by one run; more leave the work unfinished for another run. */
+const retirementBatch = 16;
 const fromSources = (operation: string) => (cause: SourceFailure) =>
   new MaterializationFailure({
     operation,
@@ -180,6 +182,39 @@ export function makeMaterializationLayer(
           ),
         }));
 
+      /** Withdraws outputs of active Sources that no target of this run produces, then discards
+       * their bytes and those of abandoned writes, so the same identity can be written again.
+       * Each run retires a bounded batch; `unfinished` asks for another run. */
+      const retireObsolete = Effect.fnUntraced(function* (
+        work: MaterializationWork,
+        state: SourceState,
+        wanted: ReadonlySet<string>,
+        settled: string[]
+      ) {
+        const recorded = new Set(state.materialized?.map((item) => item.materializedId));
+        const obsolete = [...recorded].filter((id) => !wanted.has(id));
+        const retired = yield* store.retire(work, obsolete.slice(0, retirementBatch));
+        const active = (sourceId: string) =>
+          state.sources.some((source) => source.sourceId === sourceId);
+        const abandoned = (yield* store.pendingWrites(work)).filter(
+          (write) =>
+            !wanted.has(write.materializedId) &&
+            !recorded.has(write.materializedId) &&
+            !settled.includes(write.materializedId) &&
+            active(write.sourceId)
+        );
+        const discarded = [...retired, ...abandoned].slice(0, retirementBatch);
+        for (const { materializedId } of discarded) {
+          yield* bytes
+            .discard(work.assetId, materializedId)
+            .pipe(Effect.mapError(fromSources('discard-obsolete')));
+          settled.push(materializedId);
+        }
+        return (
+          obsolete.length > retired.length || retired.length + abandoned.length > discarded.length
+        );
+      });
+
       /** Reconciles every planned target, naming the writes each settles in `settled`. */
       const reconcileTargets = Effect.fnUntraced(function* (
         work: MaterializationWork,
@@ -188,6 +223,7 @@ export function makeMaterializationLayer(
         settled: string[]
       ) {
         const reports: TargetReport[] = [];
+        const wanted = new Set<string>();
         let retry = false;
         for (const { target, decision: planned } of decisions) {
           if (planned.kind === 'pending') continue;
@@ -195,6 +231,7 @@ export function makeMaterializationLayer(
             planned.kind === 'generate'
               ? { ...planned, generatedId: yield* identify(planned.resolvedPlan) }
               : planned;
+          if (decision.kind === 'generate') wanted.add(decision.generatedId);
           const outcome = yield* reconcileTarget(work, state, decision);
           if (outcome.kind === 'transient') {
             retry = true;
@@ -206,7 +243,7 @@ export function makeMaterializationLayer(
           if (outcome.kind === 'inapplicable' && decision.kind === 'generate')
             settled.push(decision.generatedId);
         }
-        return { reports, retry };
+        return { reports, retry, wanted };
       });
 
       const reconcile = Effect.fnUntraced(function* (work: MaterializationWork) {
@@ -226,12 +263,13 @@ export function makeMaterializationLayer(
           yield* store.deferred(work, Math.max(now + 1000, Math.min(...waiting)));
           return 'deferred' as const;
         }
-        const { reports, retry } = yield* reconcileTargets(work, state, decisions, settled);
-        const settlement = { reports, settled: [...new Set(settled)] };
+        const { reports, retry, wanted } = yield* reconcileTargets(work, state, decisions, settled);
         if (retry) {
-          yield* store.failed(work, revision, settlement);
+          yield* store.failed(work, revision, { reports, settled: [...new Set(settled)] });
           return 'failed' as const;
         }
+        const unfinished = yield* retireObsolete(work, state, wanted, settled);
+        const settlement = { reports, settled: [...new Set(settled)], unfinished };
         yield* store.finished(work, revision, settlement);
         return reports.some((report) => report.outcome.kind === 'failed')
           ? ('failed' as const)
@@ -240,6 +278,7 @@ export function makeMaterializationLayer(
 
       return Materialization.of({
         report: (assetId) => store.outcomes(assetId),
+        announce: (limit) => store.announce(Math.max(1, Math.min(100, Math.floor(limit)))),
         run: Effect.fn('asset.materialization.run')(function* (limit) {
           let completed = 0,
             failed = 0;

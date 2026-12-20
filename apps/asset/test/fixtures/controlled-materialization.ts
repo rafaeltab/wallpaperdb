@@ -29,6 +29,8 @@ export function controlledMaterializationStore(
     readonly maxAttempts?: number;
     readonly leaseMs?: number;
     readonly now?: () => number;
+    /** Removes the Asset's recorded outputs with these identities, returning those it held. */
+    readonly retireRecorded?: (assetId: string, ids: readonly string[]) => readonly PendingWrite[];
   } = {}
 ) {
   const maxAttempts = options.maxAttempts ?? 3;
@@ -49,6 +51,11 @@ export function controlledMaterializationStore(
       [...reports].sort((a, b) => (a.target < b.target ? -1 : 1))
     );
     for (const id of settled) writes.get(work.assetId)?.delete(id);
+  };
+  const pending = (assetId: string) => {
+    const existing = writes.get(assetId) ?? new Map<string, PendingWrite>();
+    writes.set(assetId, existing);
+    return existing;
   };
   const release = (job: Job, work: MaterializationWork, next: () => void) => {
     if (job.generation !== work.generation)
@@ -100,10 +107,22 @@ export function controlledMaterializationStore(
     writing: (work, write) =>
       Effect.suspend(() => {
         if (!held(work)) return claimLost();
-        const pending = writes.get(work.assetId) ?? new Map<string, PendingWrite>();
-        if (!pending.has(write.materializedId)) pending.set(write.materializedId, write);
-        writes.set(work.assetId, pending);
+        const writing = pending(work.assetId);
+        if (!writing.has(write.materializedId)) writing.set(write.materializedId, write);
         return Effect.void;
+      }),
+    retire: (work, ids) =>
+      Effect.suspend(() => {
+        const job = held(work);
+        if (!job) return claimLost();
+        if (job.generation !== work.generation || ids.length === 0) return Effect.succeed([]);
+        const retired = [...(options.retireRecorded?.(work.assetId, ids) ?? [])].sort((a, b) =>
+          a.materializedId < b.materializedId ? -1 : 1
+        );
+        const writing = pending(work.assetId);
+        for (const write of retired)
+          if (!writing.has(write.materializedId)) writing.set(write.materializedId, write);
+        return Effect.succeed(retired);
       }),
     finished: (work, _revision, settlement) =>
       Effect.sync(() => {
@@ -112,7 +131,10 @@ export function controlledMaterializationStore(
         settle(work, settlement);
         const failed = settlement.reports.some((report) => report.outcome.kind === 'failed');
         release(job, work, () => {
-          job.status = failed ? 'quarantined' : 'completed';
+          if (failed) job.status = 'quarantined';
+          else if (settlement.unfinished)
+            Object.assign(job, { status: 'pending', attempts: 0, availableAt: 0 });
+          else job.status = 'completed';
         });
       }),
     failed: (work, _revision, settlement) =>
@@ -160,6 +182,7 @@ export function controlledMaterializationStore(
         if (job?.status === 'quarantined' && job.notificationId === alert.notificationId)
           job.notified = true;
       }),
+    announce: () => Effect.succeed(0),
     outcomes: (assetId) => Effect.sync(() => outcomes.get(assetId) ?? []),
   };
   return {

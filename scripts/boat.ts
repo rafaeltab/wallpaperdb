@@ -207,10 +207,10 @@ function syncSecrets(id: string) {
 			"mkdir -p .config/wallpaperdb",
 			"cd .config/wallpaperdb",
 			"cat > secrets.env",
-			// mise loads turbo.env into every Make command. Sandboxes only read the
-			// remote cache, so a run on uncommitted changes never feeds CI.
-			"grep -E '^TURBO_(TEAM|TOKEN)=' secrets.env > turbo.env || true",
-			'[ "$(wc -l < turbo.env)" = 2 ] && echo TURBO_CACHE=local:rw,remote:r >> turbo.env || true',
+			// mise loads turbo.env into every Make command. Without a token, the
+			// sandbox gets no remote cache configuration.
+			"grep -E '^TURBO_(TOKEN|REMOTE_CACHE_SIGNATURE_KEY)=' secrets.env > turbo.env || true",
+			"grep -q '^TURBO_TOKEN=' turbo.env || : > turbo.env",
 		].join("\n"),
 		{ input: existsSync(secrets) ? readFileSync(secrets) : "" },
 	);

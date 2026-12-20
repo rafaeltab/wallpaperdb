@@ -35,6 +35,8 @@ export interface BulkGenerationStoreHarness {
   /** Per-Asset generation finishes its latest schedule: completed, or quarantined with the
    * failure. */
   readonly finishGeneration: (assetId: string, failure?: FileFailure) => Promise<void>;
+  /** The Asset's per-Asset generation exhausted its attempts before any run. */
+  readonly quarantine: (assetId: string) => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -223,7 +225,13 @@ export function bulkGenerationStoreContract(
       if (!work) throw new Error('Expected the plan to be claimed');
       const page = await run(harness.port.population(work, 100));
       expect(page).toEqual([
-        { assetId: kept, assetType: type, position: expect.any(Number), outcomes },
+        {
+          assetId: kept,
+          assetType: type,
+          position: expect.any(Number),
+          outcomes,
+          quarantined: false,
+        },
       ]);
     })
   );
@@ -348,6 +356,25 @@ export function bulkGenerationStoreContract(
     options,
     withHarness(async (harness) => {
       expect(await run(harness.port.read('plan_unknown'))).toBeUndefined();
+    })
+  );
+
+  it(
+    'reports an Asset whose per-Asset generation is quarantined',
+    options,
+    withHarness(async (harness) => {
+      const type = uniqueType();
+      const quarantined = await harness.addAsset(type);
+      const healthy = await harness.addAsset(type);
+      await harness.quarantine(quarantined);
+      const plan = await create(harness, { kind: 'asset-types', assetTypes: [type] });
+      const work = await claim(harness, plan.planId);
+      if (!work) throw new Error('Expected the plan to be claimed');
+      const page = await run(harness.port.population(work, 100));
+      expect(page.map((asset) => [asset.assetId, asset.quarantined])).toEqual([
+        [quarantined, true],
+        [healthy, false],
+      ]);
     })
   );
 }

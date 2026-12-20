@@ -61,11 +61,11 @@ export function makeBulkGenerationLayer(
   const configured = (assetType: string) =>
     (configuration.targets[assetType] ?? []).map((target) => target.identity);
 
-  const classify = (
-    outcome: PopulationAsset['outcomes'][number] | undefined,
-    planRevision: string
-  ) => {
-    if (outcome?.revision !== planRevision || outcome.kind === 'failed') return 'new';
+  /** A quarantined Asset is new work for every configured target: a plan is its recovery. */
+  const classify = (asset: PopulationAsset, target: string, planRevision: string) => {
+    const outcome = asset.outcomes.find((item) => item.target === target);
+    if (asset.quarantined || outcome?.revision !== planRevision || outcome.kind === 'failed')
+      return 'new';
     return outcome.kind === 'inapplicable' || outcome.kind === 'unqualified'
       ? undefined
       : 'unchanged';
@@ -75,13 +75,8 @@ export function makeBulkGenerationLayer(
   const needsWork = (asset: PopulationAsset, runRevision: string) => {
     const targets = configured(asset.assetType);
     return (
-      targets.some(
-        (target) =>
-          classify(
-            asset.outcomes.find((item) => item.target === target),
-            runRevision
-          ) === 'new'
-      ) || asset.outcomes.some((outcome) => !targets.includes(outcome.target))
+      targets.some((target) => classify(asset, target, runRevision) === 'new') ||
+      asset.outcomes.some((outcome) => !targets.includes(outcome.target))
     );
   };
 
@@ -112,15 +107,7 @@ export function makeBulkGenerationLayer(
     for (const asset of page) {
       const targets = new Set(configured(asset.assetType));
       for (const target of targets)
-        add(
-          asset.assetType,
-          target,
-          true,
-          classify(
-            asset.outcomes.find((item) => item.target === target),
-            planRevision
-          )
-        );
+        add(asset.assetType, target, true, classify(asset, target, planRevision));
       for (const outcome of asset.outcomes)
         if (!targets.has(outcome.target)) add(asset.assetType, outcome.target, false, 'retired');
     }

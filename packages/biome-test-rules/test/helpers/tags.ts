@@ -8,9 +8,14 @@ export const functionalDetailTests = {
 };
 
 // Make, Turbo, Git and Biome run as real processes over an isolated repository.
-export const serviceCompositionTests = {
+export const commandTests = {
+	tags: ["scope/command", "boundary/integration", "type/functional", examples],
+};
+
+// The repository's tracked files and Biome configuration are read in-process.
+export const packageInterfaceTests = {
 	tags: [
-		"scope/service-composition",
+		"scope/package-interface",
 		"boundary/integration",
 		"type/functional",
 		examples,

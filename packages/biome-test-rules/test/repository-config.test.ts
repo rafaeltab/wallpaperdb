@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { commandTests } from "./helpers/tags.ts";
 import {
 	type Diagnostic,
 	type RepositoryLint,
@@ -595,7 +595,7 @@ function repositoryLint() {
 
 test(
 	"lints every included fixture once and skips workspace-excluded vendored source",
-	serviceCompositionTests,
+	commandTests,
 	() => {
 		const result = repositoryLint();
 		expect(result.checked).toBe(included.length);
@@ -606,7 +606,7 @@ test(
 
 test.each(cases)(
 	"%s enforced=%s in %s",
-	serviceCompositionTests,
+	commandTests,
 	(rule, isEnforced, _, workspaceDir, relativePath) => {
 		expect(existsSync(join(repository, workspaceDir)), workspaceDir).toBe(true);
 		const path = join(workspaceDir, relativePath);

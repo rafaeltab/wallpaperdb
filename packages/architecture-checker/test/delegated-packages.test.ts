@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import { delegatedLayoutFixture } from "./helpers/packages.ts";
-import { serviceCompositionTests } from "./helpers/tags.ts";
+import { packageInterfaceTests } from "./helpers/tags.ts";
 
 test(
 	"architecture accepts delegated adapter packages that use capability ports, shared adapter packages and other libraries",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = delegatedLayoutFixture(t);
 		project.write(
@@ -18,7 +18,7 @@ test(
 
 test(
 	"architecture rejects static, dynamic, type and relative imports between delegated adapter packages",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = delegatedLayoutFixture(t);
 		project.write(
@@ -43,7 +43,7 @@ test(
 
 test(
 	"architecture rejects shared adapter packages importing driven adapter packages",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = delegatedLayoutFixture(t);
 		project.write(
@@ -60,7 +60,7 @@ test(
 
 test(
 	"architecture rejects Symbol.for in delegated adapter and shared adapter packages",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = delegatedLayoutFixture(t);
 		project.write(
@@ -84,7 +84,7 @@ test(
 
 test(
 	"architecture requires every capability-based workspace dependency to be declared and every declared package to be a dependency",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const undeclared = delegatedLayoutFixture(t, {
 			adapterPackages: ["@wallpaperdb/example-adapter-a"],
@@ -153,7 +153,7 @@ test.for<[string, Record<string, unknown>, RegExp]>([
 	],
 ])(
 	"architecture rejects delegated package configuration with %s",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	([, config, expected], t) => {
 		const project = delegatedLayoutFixture(t, config);
 		const result = project.run("apps/example");
@@ -164,7 +164,7 @@ test.for<[string, Record<string, unknown>, RegExp]>([
 
 test(
 	"architecture applies contract placement and Symbol.for rules to a delegated capabilities package",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = delegatedLayoutFixture(t);
 		expect(project.run("packages/example-capabilities").status).toBe(0);
@@ -189,7 +189,7 @@ test(
 
 test(
 	"architecture requires transitively reachable capability-based packages to be declared and tolerates malformed sibling manifests",
-	serviceCompositionTests,
+	packageInterfaceTests,
 	(t) => {
 		const project = delegatedLayoutFixture(t);
 		project.write("packages/broken/package.json", "{bad");

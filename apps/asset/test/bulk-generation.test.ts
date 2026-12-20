@@ -1,0 +1,340 @@
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import { describe, expect, it } from 'vitest';
+import {
+  BulkGeneration,
+  type BulkGenerationPort,
+  BulkGenerationStore,
+  makeBulkGenerationLayer,
+  type PlanScope,
+} from '../src/capabilities/bulk-generation/index.js';
+import type { MaterializationConfiguration } from '../src/capabilities/materialization/index.js';
+import {
+  initialRenditionLimits,
+  initialReuseQualityGate,
+  resolveMaterialization,
+} from '../src/capabilities/sources/index.js';
+import { bulkGenerationStoreContract } from './contracts/bulk-generation-store.js';
+import { controlledBulkGenerationStore } from './fixtures/controlled-bulk-generation.js';
+import { capabilityTests } from './helpers/tags.js';
+
+const sdr = (w: number, h: number, format = 'inherit') => ({
+  w,
+  h,
+  format,
+  range: 'sdr',
+  gamut: 'srgb',
+});
+function configuration(revision: string): MaterializationConfiguration {
+  const resolved = resolveMaterialization({
+    types: { wallpaper: [sdr(1920, 1080), sdr(1280, 720)], picture: [sdr(24, 24, 'webp')] },
+    limits: initialRenditionLimits,
+    reuse: initialReuseQualityGate,
+  });
+  if (resolved.kind === 'invalid') throw new Error(resolved.reason);
+  return { revision, targets: resolved.targets };
+}
+const active = configuration('revision-a');
+const identityOf = (type: string, width: number) => {
+  const target = active.targets[type]?.find((item) => item.request.width === width);
+  if (!target) throw new Error('Expected a configured target');
+  return target.identity;
+};
+const large = identityOf('wallpaper', 1920);
+const small = identityOf('wallpaper', 1280);
+const picture = identityOf('picture', 24);
+const counts = (
+  assetType: string,
+  target: string,
+  values: { applicable?: number; new?: number; unchanged?: number; retired?: number } = {}
+) => ({
+  assetType,
+  target,
+  configured: true,
+  applicable: 0,
+  new: 0,
+  unchanged: 0,
+  retired: 0,
+  ...values,
+});
+
+function harness(options: { populationPage?: number; pagesPerAdvance?: number } = {}) {
+  const store = controlledBulkGenerationStore();
+  store.activate('revision-a');
+  const runtime = ManagedRuntime.make(
+    makeBulkGenerationLayer(active, options).pipe(
+      Layer.provide(Layer.succeed(BulkGenerationStore, store.port))
+    )
+  );
+  const use = <A, E>(f: (bulk: BulkGenerationPort) => Effect.Effect<A, E>) =>
+    runtime.runPromise(BulkGeneration.use(f));
+  const plan = (scope: PlanScope, idempotencyKey: string = crypto.randomUUID()) =>
+    use((bulk) => bulk.plan({ idempotencyKey, scope }));
+  const created = async (scope: PlanScope) => {
+    const outcome = await plan(scope);
+    if (outcome.kind !== 'created') throw new Error(`Expected a plan, got ${outcome.kind}`);
+    return outcome.plan;
+  };
+  const finish = async () => {
+    for (let index = 0; index < 100; index++)
+      if (!(await use((bulk) => bulk.advance())).progressed) return;
+    throw new Error('Planning did not finish');
+  };
+  const inspect = (
+    planId: string,
+    page: { after?: { assetType: string; target: string }; limit?: number } = {}
+  ) => use((bulk) => bulk.inspect(planId, page));
+  return { store, use, plan, created, finish, inspect, close: () => runtime.dispose() };
+}
+
+bulkGenerationStoreContract(capabilityTests, async () => {
+  let skew = 0;
+  const store = controlledBulkGenerationStore({ now: () => Date.now() + skew });
+  store.activate('revision-a');
+  return {
+    port: store.port,
+    revision: 'revision-a',
+    activate: async (revision) => store.activate(revision),
+    addAsset: async (type, outcomes) => store.addAsset(type, outcomes),
+    deleteAsset: async (assetId) => store.deleteAsset(assetId),
+    expireLease: async () => {
+      skew += 30001;
+    },
+    close: async () => undefined,
+  };
+});
+
+describe('bulk generation planning', capabilityTests, () => {
+  it('shows the active revision and how many targets each Asset type configures', async () => {
+    const bulk = harness();
+    try {
+      expect(await bulk.use((port) => Effect.sync(() => port.configuration()))).toEqual({
+        revision: 'revision-a',
+        assetTypes: [
+          { assetType: 'picture', targets: 1 },
+          { assetType: 'wallpaper', targets: 2 },
+        ],
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('records a plan with the active revision and lists its configured targets while planning', async () => {
+    const bulk = harness();
+    try {
+      bulk.store.addAsset('wallpaper');
+      const plan = await bulk.created({ kind: 'asset-types', assetTypes: ['wallpaper'] });
+      expect(plan).toMatchObject({ revision: 'revision-a', highWaterMark: 1, state: 'planning' });
+      expect(await bulk.inspect(plan.planId)).toEqual({
+        kind: 'plan',
+        plan,
+        readiness: 'planning',
+        activeRevision: 'revision-a',
+        summaries: [counts('wallpaper', large), counts('wallpaper', small)].sort((a, b) =>
+          a.target < b.target ? -1 : 1
+        ),
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('counts targets as unchanged only when settled under the plan revision without failing', async () => {
+    const bulk = harness();
+    try {
+      bulk.store.addAsset('wallpaper', [
+        { target: large, revision: 'revision-a', kind: 'materialized' },
+        { target: small, revision: 'revision-a', kind: 'inapplicable' },
+      ]);
+      bulk.store.addAsset('wallpaper', [
+        { target: large, revision: 'revision-a', kind: 'failed' },
+        { target: small, revision: 'revision-old', kind: 'source' },
+      ]);
+      bulk.store.addAsset('wallpaper', [
+        { target: '{"retired":true}', revision: 'revision-old', kind: 'materialized' },
+      ]);
+      bulk.store.addAsset('picture');
+      const plan = await bulk.created({ kind: 'asset-types', assetTypes: ['wallpaper'] });
+      await bulk.finish();
+      const inspected = await bulk.inspect(plan.planId);
+      expect(inspected).toMatchObject({
+        readiness: 'ready',
+        plan: { state: 'planned', assets: 3 },
+      });
+      expect(inspected.kind === 'plan' && inspected.summaries).toEqual(
+        [
+          counts('wallpaper', large, { applicable: 3, new: 2, unchanged: 1 }),
+          counts('wallpaper', small, { applicable: 3, new: 2, unchanged: 1 }),
+          { ...counts('wallpaper', '{"retired":true}', { retired: 1 }), configured: false },
+        ].sort((a, b) => (a.target < b.target ? -1 : 1))
+      );
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('summarizes a population larger than one page exactly once per Asset', async () => {
+    const bulk = harness({ populationPage: 2, pagesPerAdvance: 1 });
+    try {
+      for (let index = 0; index < 5; index++) bulk.store.addAsset('picture');
+      const plan = await bulk.created({ kind: 'asset-types', assetTypes: ['picture'] });
+      expect(await bulk.use((port) => port.advance())).toEqual({ progressed: true });
+      expect(await bulk.inspect(plan.planId)).toMatchObject({
+        readiness: 'planning',
+        plan: { assets: 2 },
+      });
+      await bulk.finish();
+      expect(await bulk.inspect(plan.planId)).toMatchObject({
+        readiness: 'ready',
+        plan: { assets: 5 },
+        summaries: [counts('picture', picture, { applicable: 5, new: 5 })],
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('summarizes explicit Assets under the targets of their own types', async () => {
+    const bulk = harness();
+    try {
+      const pictureAsset = bulk.store.addAsset('picture');
+      bulk.store.addAsset('wallpaper');
+      const plan = await bulk.created({
+        kind: 'asset-ids',
+        assetIds: [pictureAsset, 'asset_missing'],
+      });
+      await bulk.finish();
+      expect(await bulk.inspect(plan.planId)).toMatchObject({
+        plan: {
+          assets: 1,
+          scope: { kind: 'asset-ids', assetIds: [pictureAsset, 'asset_missing'].sort() },
+        },
+        summaries: [counts('picture', picture, { applicable: 1, new: 1 })],
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('pages target summaries with a continuation key and a bounded size', async () => {
+    const bulk = harness();
+    try {
+      const plan = await bulk.created({
+        kind: 'asset-types',
+        assetTypes: ['wallpaper', 'picture'],
+      });
+      const first = await bulk.inspect(plan.planId, { limit: 2 });
+      if (first.kind !== 'plan') throw new Error('Expected the plan');
+      expect(first.summaries.map((item) => item.assetType)).toEqual(['picture', 'wallpaper']);
+      expect(first.next).toEqual({
+        assetType: 'wallpaper',
+        target: first.summaries[1]?.target,
+      });
+      const rest = await bulk.inspect(plan.planId, {
+        limit: 2,
+        ...(first.next ? { after: first.next } : {}),
+      });
+      expect(rest.kind === 'plan' && rest.summaries.length).toBe(1);
+      expect(rest.kind === 'plan' && rest.next).toBeUndefined();
+      const clamped = await bulk.inspect(plan.planId, { limit: 1000 });
+      expect(clamped.kind === 'plan' && clamped.summaries.length).toBe(3);
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('reports a plan as stale once another revision is active', async () => {
+    const bulk = harness();
+    try {
+      const plan = await bulk.created({ kind: 'asset-types', assetTypes: ['wallpaper'] });
+      await bulk.finish();
+      bulk.store.activate('revision-b');
+      expect(await bulk.inspect(plan.planId)).toMatchObject({
+        readiness: 'stale',
+        activeRevision: 'revision-b',
+      });
+      expect(await bulk.plan({ kind: 'asset-types', assetTypes: ['wallpaper'] })).toEqual({
+        kind: 'rejected',
+        reason: 'configuration-changed',
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('replays an equal request, however ordered, and rejects a different one under its key', async () => {
+    const bulk = harness();
+    try {
+      const first = await bulk.plan(
+        { kind: 'asset-types', assetTypes: ['wallpaper', 'picture'] },
+        'key-1'
+      );
+      const replay = await bulk.plan(
+        { kind: 'asset-types', assetTypes: ['picture', 'wallpaper', 'picture'] },
+        'key-1'
+      );
+      expect(first.kind).toBe('created');
+      expect(replay).toEqual({ kind: 'replayed', plan: first.kind === 'created' && first.plan });
+      expect(await bulk.plan({ kind: 'asset-types', assetTypes: ['picture'] }, 'key-1')).toEqual({
+        kind: 'rejected',
+        reason: 'idempotency-conflict',
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it.each([
+    ['an empty scope', { kind: 'asset-types', assetTypes: [] }, 'key', 'invalid-request'],
+    [
+      'more Asset IDs than one plan accepts',
+      { kind: 'asset-ids', assetIds: Array.from({ length: 501 }, (_, index) => `asset_${index}`) },
+      'key',
+      'invalid-request',
+    ],
+    [
+      'a malformed Asset ID',
+      { kind: 'asset-ids', assetIds: ['asset 1'] },
+      'key',
+      'invalid-request',
+    ],
+    [
+      'a malformed idempotency key',
+      { kind: 'asset-types', assetTypes: ['wallpaper'] },
+      'a key',
+      'invalid-request',
+    ],
+    [
+      'an unknown Asset type',
+      { kind: 'asset-types', assetTypes: ['poster'] },
+      'key',
+      'unknown-asset-type',
+    ],
+  ] as const)('rejects %s', async (_name, scope, key, reason) => {
+    const bulk = harness();
+    try {
+      expect(await bulk.plan(scope, key)).toEqual({ kind: 'rejected', reason });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('accepts the largest explicit scope', async () => {
+    const bulk = harness();
+    try {
+      const assetIds = Array.from({ length: 500 }, (_, index) => `asset_${index}`);
+      expect((await bulk.plan({ kind: 'asset-ids', assetIds })).kind).toBe('created');
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('reports an unknown plan as unavailable', async () => {
+    const bulk = harness();
+    try {
+      expect(await bulk.inspect('plan_unknown')).toEqual({ kind: 'unavailable' });
+    } finally {
+      await bulk.close();
+    }
+  });
+});

@@ -156,8 +156,12 @@ export const ownedAssets = pgTable(
     ownerNamespace: text('owner_namespace').notNull(),
     ownerSubject: text('owner_subject').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Creation order; a bulk generation plan's population ends at its high-water mark. */
+    position: bigint('position', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
   },
   (table) => [
+    uniqueIndex('owned_assets_position').on(table.position),
+    index('owned_assets_type_position').on(table.assetType, table.position),
     check('owned_assets_application_id', sql`${table.applicationId} ~ '^[A-Za-z0-9_-]{1,64}$'`),
     check('owned_assets_type', sql`${table.assetType} ~ '^[A-Za-z0-9_-]{1,64}$'`),
     check('owned_assets_namespace', sql`octet_length(${table.ownerNamespace}) BETWEEN 1 AND 256`),
@@ -443,3 +447,8 @@ export const materializationWrites = pgTable(
   },
   (table) => [primaryKey({ columns: [table.assetId, table.materializedId] })]
 );
+export {
+  bulkGenerationPlans,
+  bulkGenerationPlanTargets,
+  bulkGenerationRequests,
+} from './bulk-generation.js';

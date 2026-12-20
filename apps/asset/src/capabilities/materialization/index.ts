@@ -8,6 +8,7 @@ export {
   type MaterializationWork,
   type PendingWrite,
   type Settlement,
+  type TargetOutcome,
   type TargetReport,
 } from './contract.js';
 export { makeMaterializationLayer } from './implementation.js';

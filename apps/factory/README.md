@@ -11,7 +11,7 @@ Composition shell and host runtime for repository-owned operational infrastructu
 - [`@wallpaperdb/factory-frontend`](../../packages/factory-frontend/README.md) — React/Vite Project canvas UI, DOM/browser contracts, and static asset bundle
 - [`@wallpaperdb/factory-platform`](../../packages/factory-platform/README.md) — SQLite durability platform, Drizzle schema and migrations, record schemas, subprocess runner, and cycle lock
 - [`@wallpaperdb/factory-adapter-store`](../../packages/factory-adapter-store/README.md) — SQLite-backed persistence adapters
-- [`@wallpaperdb/factory-adapter-github`](../../packages/factory-adapter-github/README.md) — GitHub CLI and GitHub SDK collection, publication, and request-budget adapters
+- [`@wallpaperdb/factory-adapter-github`](../../packages/factory-adapter-github/README.md) — GitHub SDK collection, publication, and request-budget adapters
 - [`@wallpaperdb/factory-adapter-t3`](../../packages/factory-adapter-t3/README.md) — T3 Code execution, semantic planning, restack, CI repair, MCP, and WebSocket observation adapters
 - [`@wallpaperdb/factory-adapter-git`](../../packages/factory-adapter-git/README.md) — managed Git worktree rebase and system clock adapters
 - [`@wallpaperdb/factory-test-fixtures`](../../packages/factory-test-fixtures/README.md) — shared protocol simulators, process helpers, and test tags

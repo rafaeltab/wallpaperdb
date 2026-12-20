@@ -1,8 +1,6 @@
-import { drivenAdapterIntegrationTests, protocol } from '@wallpaperdb/factory-test-fixtures';
-import { sdkDriver } from '@wallpaperdb/github-tester';
+import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
 import { expect, it, vi } from 'vitest';
-import { githubRequests } from '../src/index.js';
-import { noon, sent, withRequestOwner } from './fixtures/github-sdk-requests.js';
+import { sent, withRequestOwner } from './fixtures/github-sdk-requests.js';
 
 function heldRequests() {
   const started: string[] = [];
@@ -262,45 +260,9 @@ it(
     })
 );
 
-it.each([
-  { refusal: { kind: 'http-status', status: 401 }, status: 401, diagnostic: 'authentication' },
-  { refusal: { kind: 'http-status', status: 403 }, status: 403, diagnostic: 'permissions' },
-  { refusal: { kind: 'http-status', status: 404 }, status: 404, diagnostic: 'not-found' },
-  {
-    refusal: { kind: 'http-status', status: 502 },
-    status: 502,
-    diagnostic: 'unclassified-provider-error',
-  },
-  { refusal: { kind: 'unavailable' }, status: 200, diagnostic: 'connection' },
-  {
-    refusal: { kind: 'secondary-rate-limit', retryAfterSeconds: 5 },
-    status: 403,
-    diagnostic: 'rate-limit',
-  },
-] as const)(
-  'rejects a gh request with a $diagnostic cause when the quota discovery is refused',
-  drivenAdapterIntegrationTests,
-  ({ refusal, status, diagnostic }) =>
-    withRequestOwner(async ({ github, open }) => {
-      github.failNextRequest(refusal, { operation: 'readRateLimit' });
-
-      const rejection: unknown = await open()(['issue', 'view', '577', '--json', 'number']).catch(
-        (error: unknown) => error
-      );
-
-      expect(rejection).toMatchObject({ message: 'GitHub request failed' });
-      expect((rejection as Error).cause).toEqual({
-        rateLimited: diagnostic === 'rate-limit',
-        diagnostics: [diagnostic],
-        responses: [expect.objectContaining({ status })],
-      });
-      expect(sent(github)).toEqual(['readRateLimit']);
-    })
-);
-
 it('refuses every request as unauthenticated without a login', drivenAdapterIntegrationTests, () =>
   withRequestOwner(async ({ github, open }) => {
-    const requests = open('logged-out');
+    const requests = open({ github: 'logged-out' });
 
     const refused = await requests.send('readRepository', (read, options) => read(options));
 
@@ -308,10 +270,6 @@ it('refuses every request as unauthenticated without a login', drivenAdapterInte
       ok: false,
       failure: { kind: 'authentication', status: 401 },
       scopes: null,
-    });
-    await expect(requests(['issue', 'view', '577', '--json', 'number'])).rejects.toMatchObject({
-      message: 'GitHub request failed',
-      cause: { diagnostics: ['authentication'], rateLimited: false },
     });
     expect(sent(github)).toEqual([]);
   })
@@ -327,50 +285,4 @@ it('rejects a request the SDK cannot build and keeps serving', drivenAdapterInte
 
     expect((await requests.send('readRepository', (read, options) => read(options))).ok).toBe(true);
   })
-);
-
-it(
-  'holds a gh request back after a secondary rate limit of an SDK request',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const host = await protocol({ github: { driver: sdkDriver(), now: noon } });
-    const stop = new AbortController();
-    vi.stubEnv('PATH', `${host.directory}:${process.env.PATH}`);
-    vi.stubEnv('FACTORY_FIXTURE', host.configFile);
-    let now = noon;
-    try {
-      host.github.failNextRequest(
-        { kind: 'secondary-rate-limit', retryAfterSeconds: 120 },
-        { operation: 'readRepository' }
-      );
-      const requests = githubRequests({
-        project: host.repository,
-        directory: `${host.directory}/state`,
-        signal: stop.signal,
-        github: host.github.github,
-        clock: {
-          now: () => now,
-          wait: async (milliseconds, signal) => {
-            signal.throwIfAborted();
-            now += milliseconds;
-          },
-        },
-      });
-
-      const limited = await requests.send('readRepository', (read, options) => read(options));
-      const issue = await requests(['issue', 'view', '577', '--json', 'number']);
-
-      expect(limited).toMatchObject({ ok: false, failure: { kind: 'secondary-rate-limit' } });
-      expect(issue).toMatchObject({ number: 577 });
-      expect(now - noon).toBe(120_000);
-      expect(host.github.requests().map(({ operation }) => operation)).toEqual([
-        'readRateLimit',
-        'readRepository',
-      ]);
-    } finally {
-      stop.abort();
-      vi.unstubAllEnvs();
-      await host.cleanup();
-    }
-  }
 );

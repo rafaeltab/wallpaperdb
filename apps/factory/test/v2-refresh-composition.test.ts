@@ -161,7 +161,6 @@ it(
       for (const resource of ['core', 'graphql'])
         host.github.setQuota(resource, { limit: 7200, windowSeconds: 3000 });
       await host.save({
-        githubRate: { limit: 7200, remaining: 7200, reset: startedAt / 1000 + 3600, cost: 300 },
         planning: {
           candidates: [580],
           issues: [
@@ -330,7 +329,6 @@ it.each([
       for (const resource of ['core', 'graphql'])
         host.github.setQuota(resource, { limit, remaining });
       await host.save({
-        githubRate: { limit, remaining, reset: Date.now() / 1000 + 3600 },
         planning: {
           candidates: [580],
           issues: [

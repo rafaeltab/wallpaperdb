@@ -5,9 +5,7 @@ import type {
   GitHubResult,
   ResponseFacts,
 } from '@wallpaperdb/github-sdk';
-import type { Dispatch, Refused } from './request-dispatch.js';
-import type { RequestDiagnostic } from './request-diagnostics.js';
-import type { RateResponse } from './request-process.js';
+import type { Dispatch, RateResponse, Refused } from './request-dispatch.js';
 import { GitHubAdapterError } from './errors.js';
 
 export type SdkOperation = Exclude<keyof GitHub, 'readRateLimit'>;
@@ -185,6 +183,15 @@ function charges(
 
 /** What to reserve for a read of unknown length. Its unused part is refunded when it ends. */
 const pagedEstimate = 1000;
+
+/** A finite category of failure. Provider text may contain credentials or query data. */
+type RequestDiagnostic =
+  | 'rate-limit'
+  | 'authentication'
+  | 'connection'
+  | 'permissions'
+  | 'not-found'
+  | 'graphql';
 
 const diagnostics: Partial<Record<GitHubFailure['kind'], RequestDiagnostic>> = {
   unavailable: 'connection',

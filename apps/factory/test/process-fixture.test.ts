@@ -15,25 +15,19 @@ it(
     const readTraceFile = vi.fn((path: string, encoding: 'utf8') => readFile(path, encoding));
     const host = await protocol({ traceFiles: { readFile: readTraceFile } });
     t.onTestFinished(host.cleanup);
-    const call = { binary: 't3', args: ['thread', 'show'] };
-    const request = { at: 0, args: ['api', 'graphql'] };
-    for (const { filename, read, record } of [
-      { filename: 'calls.jsonl', read: host.calls, record: call },
-      { filename: 'github-requests.jsonl', read: host.githubRequests, record: request },
-    ]) {
-      const path = join(host.directory, filename);
-      const line = JSON.stringify(record);
-      await writeFile(path, `${line}\n${line.slice(0, -3)}`);
-      readTraceFile.mockImplementationOnce(async (tracePath, encoding) => {
-        expect(tracePath).toBe(path);
-        const snapshot = await readFile(tracePath, encoding);
-        await appendFile(path, `${line.slice(-3)}\n`);
-        return snapshot;
-      });
-      await expect(read()).resolves.toEqual([record, record]);
-      await appendFile(path, '{"unterminated\n{"pending');
-      await expect(read()).rejects.toThrow('Unterminated string');
-    }
+    const record = { binary: 't3', args: ['thread', 'show'] };
+    const path = join(host.directory, 'calls.jsonl');
+    const line = JSON.stringify(record);
+    await writeFile(path, `${line}\n${line.slice(0, -3)}`);
+    readTraceFile.mockImplementationOnce(async (tracePath, encoding) => {
+      expect(tracePath).toBe(path);
+      const snapshot = await readFile(tracePath, encoding);
+      await appendFile(path, `${line.slice(-3)}\n`);
+      return snapshot;
+    });
+    await expect(host.calls()).resolves.toEqual([record, record]);
+    await appendFile(path, '{"unterminated\n{"pending');
+    await expect(host.calls()).rejects.toThrow('Unterminated string');
   }
 );
 

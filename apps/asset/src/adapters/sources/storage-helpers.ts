@@ -85,6 +85,31 @@ export function createStagedByteBudget(maxBytes: number): StagedByteBudget {
   };
 }
 
+export function createTransferBudget(maxConcurrent: number) {
+  let active = 0;
+  const claim = () => {
+    if (active >= maxConcurrent) throw new Bounded('capacity', 'storage-transfer-limit');
+    active++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      active--;
+    };
+  };
+  return {
+    claim,
+    async run<A>(work: () => Promise<A>) {
+      const release = claim();
+      try {
+        return await work();
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
 export function parseMandatoryInspection(stdout: Buffer) {
   const parsed: unknown = JSON.parse(stdout.toString('utf8'));
   const rejected = rejectedSchema.safeParse(parsed);

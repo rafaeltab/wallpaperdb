@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -10,7 +10,7 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import {
   createStagedByteBudget,
@@ -255,18 +255,10 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
     }
   });
 
-  it('releases staged bytes and transfer slots on mid-download interruption and stalled candidate opens', async () => {
-    let stall = true;
-    const requestsSeen: string[] = [];
-    const server = createServer((request, response) => {
-      requestsSeen.push(request.url ?? '');
-      if (stall) {
-        response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-        response.write(Buffer.from('partial'));
-        return;
-      }
-      response.writeHead(404);
-      response.end();
+  it('releases staged bytes and removes staging when MaterializedBytes.read is interrupted mid-download', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      response.write(Buffer.from('partial'));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
@@ -290,31 +282,68 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
         accessKeyId: 'test',
         secretAccessKey: 'test',
         bucket: 'source-bounds',
-        maxConcurrentTransfers: 1,
         stagedBudget: budget,
-        inspectionTimeoutMs: 300,
         transferTimeoutMs: 5000,
         stagingDir,
       }).pipe(Layer.provide(nativeWorkLayer()))
     );
     try {
-      // Interrupting MaterializedBytes.read mid-download releases both staged bytes and staging dir.
       await runtime.runPromise(
         Effect.gen(function* () {
           const materialized = yield* MaterializedBytes;
           const fiber = yield* materialized
             .read('asset_interrupt', rendition)
             .pipe(Effect.forkChild);
-          yield* Effect.promise(async () => {
-            while (requestsSeen.length === 0) await new Promise((resolve) => setImmediate(resolve));
-          });
+          yield* Effect.promise(() =>
+            vi.waitFor(
+              async () => {
+                const entries = await readdir(stagingDir);
+                const dir = entries[0];
+                expect(dir).toBeDefined();
+                const info = await stat(join(stagingDir, dir ?? '', 'output'));
+                expect(info.size).toBeGreaterThan(0);
+              },
+              { timeout: 5000, interval: 10 }
+            )
+          );
           yield* Fiber.interrupt(fiber);
         })
       );
       expect(budget.usedBytes()).toBe(0);
-      expect(await readdir(stagingDir)).toEqual([]);
+      await vi.waitFor(async () => expect(await readdir(stagingDir)).toEqual([]), {
+        timeout: 5000,
+        interval: 10,
+      });
+    } finally {
+      await runtime.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(stagingDir, { recursive: true, force: true });
+    }
+  });
 
-      // A stalled open-candidate hits inspectionTimeoutMs and releases its transfer slot.
+  it('recovers its transfer slot when open-candidate stalls past inspectionTimeoutMs', async () => {
+    let stall = true;
+    const server = createServer((_request, response) => {
+      if (stall) return;
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    const runtime = ManagedRuntime.make(
+      sourceStorageLayer({
+        endpoint: `http://127.0.0.1:${address.port}`,
+        region: 'us-east-1',
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+        bucket: 'source-bounds',
+        maxConcurrentTransfers: 1,
+        inspectionTimeoutMs: 300,
+      }).pipe(Layer.provide(nativeWorkLayer()))
+    );
+    try {
       const stalledInspect = await runtime.runPromiseExit(
         MandatoryInspection.use((intake) =>
           intake.inspect('cand_stalled_open', initialSourcePolicies.wallpaper)
@@ -322,18 +351,21 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
       );
       expect(Exit.isFailure(stalledInspect)).toBe(true);
       expect(JSON.stringify(stalledInspect)).toContain('"bound":"deadline"');
-      // Verify the single transfer slot is free again (next request hits 404, not capacity).
       stall = false;
-      const after = await runtime.runPromiseExit(
-        SourceBytes.use((storage) => storage.read('missing', 'asset_missing'))
+      await vi.waitFor(
+        async () => {
+          const after = await runtime.runPromiseExit(
+            SourceBytes.use((storage) => storage.read('missing', 'asset_missing'))
+          );
+          expect(Exit.isFailure(after)).toBe(true);
+          expect(JSON.stringify(after)).not.toContain('"bound":"capacity"');
+        },
+        { timeout: 5000, interval: 10 }
       );
-      expect(Exit.isFailure(after)).toBe(true);
-      expect(JSON.stringify(after)).not.toContain('"bound":"capacity"');
     } finally {
       await runtime.dispose();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      await rm(stagingDir, { recursive: true, force: true });
     }
   });
 

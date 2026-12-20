@@ -10,8 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { expect, test, type TestContext } from "vitest";
-import { serviceCompositionTests } from "../test-tags.ts";
+import { describe, expect, test, type TestContext } from "vitest";
+import { packageInterfaceIntegrationTests } from "../test-tags.ts";
 import {
 	productionCoverage,
 	uncovered,
@@ -37,7 +37,6 @@ function collector(t: TestContext & object) {
 	};
 }
 
-// Writes the empty report an interrupted exit-time coverage write leaves behind.
 const interruptedReport = `const coverage = process.env.NODE_V8_COVERAGE;
 if (coverage) require('node:fs').writeFileSync(require('node:path').join(coverage, 'coverage-interrupted.json'), '');
 process.kill(process.pid, 'SIGKILL');`;
@@ -52,10 +51,8 @@ function recordedSources(directory: string) {
 	);
 }
 
-test(
-	"killed test-only Node commands leave no report in the production collector",
-	serviceCompositionTests,
-	(t) => {
+describe("node coverage isolation", packageInterfaceIntegrationTests, () => {
+	test("killed test-only Node commands leave no report in the production collector", (t) => {
 		const c = collector(t);
 		const [command, ...args] = uncovered([
 			process.execPath,
@@ -65,13 +62,9 @@ test(
 		const result = spawnSync(command, args, { env: c.env });
 		expect(result.signal).toBe("SIGKILL");
 		expect(readdirSync(c.directory)).toEqual([]);
-	},
-);
+	});
 
-test(
-	"killed test-only Node executables leave no report in the production collector",
-	serviceCompositionTests,
-	(t) => {
+	test("killed test-only Node executables leave no report in the production collector", (t) => {
 		const c = collector(t);
 		const executable = join(c.root, "fixture");
 		writeFileSync(
@@ -84,13 +77,9 @@ test(
 		const result = spawnSync(executable, { env: c.env });
 		expect(result.signal).toBe("SIGKILL");
 		expect(readdirSync(c.directory)).toEqual([]);
-	},
-);
+	});
 
-test(
-	"test-only Node programs given an empty collector write no report",
-	serviceCompositionTests,
-	(t) => {
+	test("test-only Node programs given an empty collector write no report", (t) => {
 		const c = collector(t);
 		const result = spawnSync(process.execPath, ["-e", interruptedReport], {
 			// Node copies its own collector into a child env that omits it.
@@ -98,25 +87,21 @@ test(
 		});
 		expect(result.signal).toBe("SIGKILL");
 		expect(readdirSync(c.directory)).toEqual([]);
-	},
-);
+	});
 
-test(
-	"a production child of an uncovered fixture still records coverage",
-	serviceCompositionTests,
-	(t) => {
+	test("a production child of an uncovered fixture still records coverage", (t) => {
 		const c = collector(t);
 		const restore = JSON.stringify(productionCoverage(c.env));
 		const [command, ...args] = uncovered([
 			process.execPath,
 			"-e",
 			`const { spawnSync } = require('node:child_process');
-process.exit(spawnSync(process.execPath, [${JSON.stringify(productionEntry)}, '--status'], { stdio: 'inherit', env: { ...process.env, ...${restore} } }).status);`,
+	process.exit(spawnSync(process.execPath, [${JSON.stringify(productionEntry)}, '--status'], { stdio: 'inherit', env: { ...process.env, ...${restore} } }).status);`,
 		]);
 		const result = spawnSync(command, args, { env: c.env, encoding: "utf8" });
 		expect(result.status, result.stderr).toBe(0);
 		expect(recordedSources(c.directory)).toContain(
 			pathToFileURL(productionEntry).href,
 		);
-	},
-);
+	});
+});

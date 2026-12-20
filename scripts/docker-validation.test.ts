@@ -85,6 +85,7 @@ function fixture(t: TestContext & object) {
 					child.stdin.end();
 					child.kill("SIGTERM");
 					if (await closedWithin(child, 1000)) return;
+					child.kill("SIGKILL");
 					if (existsSync(child.workloadFile)) {
 						const pid: number | undefined = Number(
 							readFileSync(child.workloadFile, "utf8"),
@@ -96,7 +97,6 @@ function fixture(t: TestContext & object) {
 							if (errorCode(caught) !== "ESRCH") throw caught;
 						}
 					}
-					child.kill("SIGKILL");
 					const closed = await closedWithin(child, 2000);
 					if (!closed)
 						for (const stream of [

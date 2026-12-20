@@ -14,6 +14,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
+import { storedOutput } from './fixtures/materialized.js';
 import {
   Cleanup,
   CleanupBytes,
@@ -76,29 +77,16 @@ const sourceFacts = (digest: string) => ({
   height: 2,
 });
 const outputBytes = (seed: string) => new TextEncoder().encode(`materialized:${seed}`);
-const rendition = (sourceId: string, sourceDigest: string, seed: string): MaterializedRendition => {
-  const bytes = outputBytes(seed);
-  return {
+const rendition = (sourceId: string, sourceDigest: string, seed: string): MaterializedRendition =>
+  storedOutput({
     materializedId: createHash('sha256').update(seed).digest('hex'),
     sourceId,
     sourceDigest,
-    profileRevision: 'sdr-hq-1',
-    facts: {
-      width: 1,
-      height: 1,
-      format: 'png',
-      mimeType: 'image/png',
-      byteLength: bytes.byteLength,
-      digest: createHash('sha256').update(bytes).digest('hex'),
-      motion: 'static',
-      range: 'sdr',
-      gamut: 'srgb',
-      depth: { kind: 'single', bits: 8 },
-      alpha: 'opaque',
-      orientation: 1,
-    },
-  };
-};
+    bytes: outputBytes(seed),
+    width: 1,
+    height: 1,
+    format: 'png',
+  });
 type Runtime = ManagedRuntime.ManagedRuntime<
   SourceStore | MaterializedRecords | MaterializedBytes,
   unknown

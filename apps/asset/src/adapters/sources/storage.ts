@@ -261,6 +261,13 @@ export function sourceStorageLayer(options: Options) {
           run('put-materialized', (signal) =>
             immutablePut(materializedKey(assetId, materializedId), bytes, digest, signal)
           ),
+        reclaim: (assetId, materializedId) =>
+          run('reclaim-materialized', (signal) =>
+            fence(
+              materializedKey(assetId, materializedId),
+              AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
+            )
+          ),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
           run('read-materialized', async (signal) => {
             const key = materializedKey(assetId, rendition.materializedId);

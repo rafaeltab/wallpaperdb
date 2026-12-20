@@ -16,13 +16,13 @@ import sharp from 'sharp';
 import { encodeSdrHq1, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
-  MaterializedBytes,
-  RenditionProcessor,
-  SourceBytes,
   initialRenditionLimits,
+  MaterializedBytes,
   type MaterializedRendition,
   type RenditionFormat,
   type RenditionProcessingJob,
+  RenditionProcessor,
+  SourceBytes,
   type SourceFacts,
 } from '../src/capabilities/sources/index.js';
 
@@ -52,6 +52,7 @@ const runtime = ManagedRuntime.make(
         }),
         Layer.succeed(MaterializedBytes, {
           put: () => Effect.die('unused'),
+          reclaim: () => Effect.die('unused'),
           read: (_assetId, stored) => body(stored.materializedId),
         })
       )
@@ -207,6 +208,11 @@ async function main() {
           sourceId: name,
           sourceDigest: sourceFacts.digest,
           profileRevision: 'sdr-hq-1',
+          provenance: {
+            path: 'sdr-resize',
+            sdrPrecedence: 'authored-sdr',
+            privacy: 'generated-output-1',
+          },
           facts: {
             width: storedWidth,
             height: storedHeight,

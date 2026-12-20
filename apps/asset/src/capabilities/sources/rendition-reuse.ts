@@ -9,7 +9,7 @@ import type { ProcessingPlan } from './processing-plan.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
 
 /** The stored encoding profile; see `encodeSdrHq1` in the native adapter. */
-const sdrHq1Profile = 'sdr-hq-1';
+export const sdrHq1Profile = 'sdr-hq-1';
 /** Encoding profiles whose stored outputs this service can reuse. */
 export const materializationProfiles: ReadonlySet<string> = new Set([sdrHq1Profile]);
 

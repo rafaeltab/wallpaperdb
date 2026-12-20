@@ -8,6 +8,12 @@ import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { observeWorkflow } from '../telemetry/index.js';
 import { sourceInspectionOfRow } from '../inspection-rows/index.js';
 import {
+  activeSource,
+  loadMaterialized,
+  materializedOfRow,
+  scheduleMaterialization,
+} from './materialized-rows.js';
+import {
   isMaterializedId,
   MaterializedRecords,
   SourceStore,
@@ -15,7 +21,6 @@ import {
   SourceFailure,
   sourceCandidatePageSize,
   type MaterializedRecordsPort,
-  type MaterializedRendition,
   type SourceState,
   type SourceStorePort,
   type SourcePublication,
@@ -176,42 +181,6 @@ async function loadInspections(tx: SourceTransaction, initial: SourceState) {
       sourceInspectionOfRow(rows.find((row) => row.sourceId === source.sourceId)),
     ])
   );
-}
-
-const materializedOfRow = (
-  row: typeof materializedRenditions.$inferSelect
-): MaterializedRendition => ({
-  materializedId: row.id,
-  sourceId: row.sourceId,
-  sourceDigest: row.sourceDigest,
-  profileRevision: row.profileRevision,
-  facts: row.facts,
-});
-
-const activeSource = (state: SourceState, sourceId: string, digest: string) =>
-  state.sources.some((source) => source.sourceId === sourceId && source.facts.digest === digest);
-
-/** Only stored renditions of current active Sources with their recorded digest are usable. */
-async function loadMaterialized(tx: SourceTransaction, initial: SourceState) {
-  const rows =
-    initial.sources.length === 0
-      ? []
-      : await tx
-          .select()
-          .from(materializedRenditions)
-          .where(
-            and(
-              eq(materializedRenditions.assetId, initial.asset.id),
-              inArray(
-                materializedRenditions.sourceId,
-                initial.sources.map((source) => source.sourceId)
-              )
-            )
-          )
-          .orderBy(asc(materializedRenditions.id));
-  initial.materialized = rows
-    .map(materializedOfRow)
-    .filter((item) => activeSource(initial, item.sourceId, item.sourceDigest));
 }
 
 async function hydrate(
@@ -427,6 +396,7 @@ async function ensureImmutableSources(
         .insert(sourceInspections)
         .values({ sourceId: source.sourceId, assetId, applicationId, context })
         .onConflictDoNothing();
+      await scheduleMaterialization(tx, assetId, applicationId, context);
     }
   }
 }
@@ -799,6 +769,7 @@ export function sourcePostgresLayer(options: Options) {
                       sourceDigest: rendition.sourceDigest,
                       profileRevision: rendition.profileRevision,
                       facts: rendition.facts,
+                      provenance: rendition.provenance,
                     })
                     .onConflictDoNothing()
                     .returning({ id: materializedRenditions.id });

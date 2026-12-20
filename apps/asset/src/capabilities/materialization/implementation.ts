@@ -1,0 +1,236 @@
+import { Clock, Effect, Layer } from 'effect';
+import {
+  decideMaterialization,
+  type MaterializationDecision,
+  MaterializedBytes,
+  MaterializedRecords,
+  processingFactsMatch,
+  type RenditionLimits,
+  RenditionProcessor,
+  resolveRenditionLimits,
+  SourceFailure,
+  type SourceState,
+  SourceStore,
+} from '../sources/index.js';
+import {
+  Materialization,
+  type MaterializationConfiguration,
+  MaterializationFailure,
+  MaterializationStore,
+  type MaterializationWork,
+  type TargetOutcome,
+  type TargetReport,
+} from './contract.js';
+
+type Generate = Extract<MaterializationDecision, { readonly kind: 'generate' }>;
+type Planned = Exclude<MaterializationDecision, { readonly kind: 'pending' }>;
+/** A technical failure that another attempt may not repeat. */
+const transient = { kind: 'transient' } as const;
+type Transient = typeof transient;
+const fromSources = (operation: string) => (cause: SourceFailure) =>
+  new MaterializationFailure({ operation, cause });
+const shuttingDown = (error: MaterializationFailure) =>
+  error.cause instanceof SourceFailure && error.cause.bound === 'shutdown';
+
+export function makeMaterializationLayer(
+  configuration: MaterializationConfiguration,
+  limits?: Partial<RenditionLimits>
+) {
+  const resolvedLimits = resolveRenditionLimits(limits);
+  return Layer.effect(
+    Materialization,
+    Effect.gen(function* () {
+      const store = yield* MaterializationStore;
+      const sources = yield* SourceStore;
+      const processor = yield* RenditionProcessor;
+      const bytes = yield* MaterializedBytes;
+      const records = yield* MaterializedRecords;
+      const { revision } = configuration;
+
+      const currentState = (assetId: string) =>
+        sources
+          .transact(assetId, null, (state) => ({ state: null, result: state }), {
+            includeInspections: true,
+            includeMaterialized: true,
+          })
+          .pipe(Effect.mapError(fromSources('read-sources')));
+
+      /** Fences the bytes of writes whose Source left the Asset: their identity names that Source,
+       * so they can never become eligible. Writes of active Sources stay pending. */
+      const reclaimOrphans = Effect.fnUntraced(function* (
+        work: MaterializationWork,
+        state: SourceState | null
+      ) {
+        const reclaimed: string[] = [];
+        for (const write of yield* store.pendingWrites(work)) {
+          const recorded = state?.materialized?.some(
+            (item) => item.materializedId === write.materializedId
+          );
+          if (recorded) reclaimed.push(write.materializedId);
+          else if (!state?.sources.some((source) => source.sourceId === write.sourceId)) {
+            yield* bytes
+              .reclaim(work.assetId, write.materializedId)
+              .pipe(Effect.mapError(fromSources('reclaim-orphan')));
+            reclaimed.push(write.materializedId);
+          }
+        }
+        return reclaimed;
+      });
+
+      const readAll = (stream: AsyncIterable<Uint8Array>) =>
+        Effect.tryPromise({
+          try: async () => {
+            const chunks: Uint8Array[] = [];
+            for await (const chunk of stream) chunks.push(chunk);
+            return Buffer.concat(chunks);
+          },
+          catch: (cause) => new SourceFailure({ operation: 'read-output', cause }),
+        });
+
+      /** Durable bytes and verified facts precede the record, which fences current state. */
+      const generate = Effect.fnUntraced(function* (work: MaterializationWork, decision: Generate) {
+        const { plan, generatedId } = decision;
+        yield* store.renew(work);
+        const now = yield* Clock.currentTimeMillis;
+        const processed = yield* processor.process({
+          ...plan,
+          assetId: work.assetId,
+          maxOutputBytes: resolvedLimits.maxOutputBytes,
+          readExpiresAt: now + resolvedLimits.timeoutMs,
+          storedProfile: decision.profile,
+        });
+        if (processed.kind === 'output-limit-exceeded')
+          return { kind: 'failed', reason: 'output-limit-exceeded' } as const;
+        const output = yield* readAll(processed.bytes).pipe(Effect.ensuring(processed.close()));
+        const { facts } = processed;
+        if (!processingFactsMatch(facts, plan, resolvedLimits.maxOutputBytes))
+          return { kind: 'failed', reason: 'output-mismatch' } as const;
+        yield* store.writing(work, { sourceId: plan.sourceId, materializedId: generatedId });
+        yield* bytes.put(work.assetId, generatedId, output, facts.digest);
+        const recorded = yield* records.record(work.assetId, {
+          materializedId: generatedId,
+          sourceId: plan.sourceId,
+          sourceDigest: plan.sourceFacts.digest,
+          profileRevision: decision.profile,
+          facts,
+          provenance: decision.provenance,
+        });
+        if (recorded === 'recorded' || recorded === 'replayed')
+          return {
+            kind: 'materialized',
+            sourceId: plan.sourceId,
+            materializedId: generatedId,
+          } as const;
+        if (recorded !== 'unavailable')
+          return { kind: 'failed', reason: 'identity-conflict' } as const;
+        // The Source left the Asset after selection; its output must not outlive the refusal.
+        yield* bytes.reclaim(work.assetId, generatedId);
+        return { kind: 'inapplicable', reason: 'source-withdrawn' } as const;
+      });
+
+      /** One target's outcome; a technical failure that may pass on retry is `transient`. */
+      const reconcileTarget = (
+        work: MaterializationWork,
+        state: SourceState,
+        decision: Planned
+      ): Effect.Effect<TargetOutcome | Transient, MaterializationFailure> => {
+        if (decision.kind !== 'generate') return Effect.succeed(decision);
+        const { plan, generatedId } = decision;
+        if (state.materialized?.some((item) => item.materializedId === generatedId))
+          return Effect.succeed({
+            kind: 'materialized',
+            sourceId: plan.sourceId,
+            materializedId: generatedId,
+          });
+        return generate(work, decision).pipe(
+          Effect.catchTag('SourceFailure', (failure) =>
+            failure.bound === 'shutdown'
+              ? Effect.fail(new MaterializationFailure({ operation: 'generate', cause: failure }))
+              : Effect.succeed(
+                  failure.persistent
+                    ? ({ kind: 'failed', reason: 'processing' } as const)
+                    : transient
+                )
+          )
+        );
+      };
+
+      const plan = (state: SourceState, now: number) =>
+        (configuration.targets[state.asset.assetType] ?? []).map((target) => ({
+          target: target.identity,
+          decision: decideMaterialization(
+            state,
+            target.request,
+            resolvedLimits,
+            processor.qualification,
+            now
+          ),
+        }));
+
+      const reconcile = Effect.fnUntraced(function* (work: MaterializationWork) {
+        const state = yield* currentState(work.assetId);
+        const settled = yield* reclaimOrphans(work, state);
+        if (!state || state.sources.length === 0) {
+          yield* store.finished(work, revision, { reports: [], settled });
+          return 'completed' as const;
+        }
+        const decisions = plan(state, yield* Clock.currentTimeMillis);
+        const waiting = decisions.flatMap(({ decision }) =>
+          decision.kind === 'pending' ? [decision.retryAt] : []
+        );
+        if (waiting.length > 0) {
+          yield* store.deferred(work, Math.min(...waiting));
+          return 'deferred' as const;
+        }
+        const reports: TargetReport[] = [];
+        let retry = false;
+        for (const { target, decision } of decisions) {
+          if (decision.kind === 'pending') continue;
+          const outcome = yield* reconcileTarget(work, state, decision);
+          if (outcome.kind === 'transient') {
+            retry = true;
+            reports.push({ target, outcome: { kind: 'failed', reason: 'processing' } });
+            continue;
+          }
+          reports.push({ target, outcome });
+          if (outcome.kind === 'materialized') settled.push(outcome.materializedId);
+          if (outcome.kind === 'inapplicable' && decision.kind === 'generate')
+            settled.push(decision.generatedId);
+        }
+        const settlement = { reports, settled: [...new Set(settled)] };
+        if (retry) {
+          yield* store.failed(work, revision, settlement);
+          return 'failed' as const;
+        }
+        yield* store.finished(work, revision, settlement);
+        return reports.some((report) => report.outcome.kind === 'failed')
+          ? ('failed' as const)
+          : ('completed' as const);
+      });
+
+      return Materialization.of({
+        run: Effect.fn('asset.materialization.run')(function* (limit) {
+          let completed = 0,
+            failed = 0;
+          for (let index = 0; index < Math.max(1, Math.min(100, Math.floor(limit))); index++) {
+            const [work] = yield* store.claim(revision, 1);
+            if (!work) break;
+            const result = yield* reconcile(work).pipe(
+              Effect.catchTag('MaterializationFailure', (error) =>
+                shuttingDown(error)
+                  ? Effect.fail(error)
+                  : store.failed(work, revision).pipe(Effect.as('failed' as const))
+              ),
+              Effect.withSpan('asset.materialization.reconcile', {
+                attributes: { 'asset.id': work.assetId },
+              })
+            );
+            if (result === 'completed') completed++;
+            else if (result === 'failed') failed++;
+          }
+          return { completed, failed };
+        }),
+      });
+    })
+  );
+}

@@ -368,10 +368,78 @@ export const materializedRenditions = pgTable(
     facts: jsonb('facts')
       .notNull()
       .$type<import('../capabilities/sources/index.js').RenditionProcessingFacts>(),
+    /** Null for rows recorded before provenance existed; those are never eligible. */
+    provenance:
+      jsonb('provenance').$type<
+        import('../capabilities/sources/index.js').MaterializedProvenance
+      >(),
     recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('materialized_renditions_asset').on(table.assetId),
     check('materialized_renditions_id', sql`${table.id} ~ '^[a-f0-9]{64}$'`),
   ]
+);
+
+/** Target reconciliation responsibility for one Asset. Source acceptance schedules it by
+ * advancing `generation`, so a run that started before the newest schedule does not finish it.
+ * Claims are leased; exhausted runs quarantine until deliberate recovery. */
+export const materializationJobs = pgTable(
+  'materialization_jobs',
+  {
+    assetId: text('asset_id').primaryKey(),
+    applicationId: text('application_id').notNull(),
+    context: jsonb('context').$type<import('../capabilities/lifecycle/index.js').CommandContext>(),
+    status: text('status').notNull().default('pending'),
+    generation: integer('generation').notNull().default(1),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+    leaseId: text('lease_id'),
+    /** Materialization revision of the latest finished evaluation. */
+    revision: text('revision'),
+    notifiedAt: timestamp('notified_at', { withTimezone: true }),
+    notificationId: text('notification_id').notNull().default(sql`gen_random_uuid()::text`),
+  },
+  (table) => [
+    index('materialization_jobs_ready').on(table.status, table.availableAt),
+    check(
+      'materialization_jobs_status',
+      sql`${table.status} IN ('pending', 'running', 'completed', 'quarantined', 'obsolete')`
+    ),
+    check('materialization_jobs_attempts', sql`${table.attempts} >= 0`),
+    check('materialization_jobs_generation', sql`${table.generation} >= 1`),
+  ]
+);
+/** The latest reported outcome of each configured target of an Asset. */
+export const materializationOutcomes = pgTable(
+  'materialization_outcomes',
+  {
+    assetId: text('asset_id').notNull(),
+    target: text('target').notNull(),
+    revision: text('revision').notNull(),
+    kind: text('kind').notNull(),
+    reason: text('reason'),
+    sourceId: text('source_id'),
+    materializedId: text('materialized_id'),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.assetId, table.target] }),
+    check(
+      'materialization_outcomes_kind',
+      sql`${table.kind} IN ('materialized', 'source', 'inapplicable', 'unqualified', 'failed')`
+    ),
+  ]
+);
+/** Output whose bytes may be written before its record, until it is recorded or its bytes are
+ * fenced, so a refused or abandoned record never orphans them. */
+export const materializationWrites = pgTable(
+  'materialization_writes',
+  {
+    assetId: text('asset_id').notNull(),
+    materializedId: text('materialized_id').notNull(),
+    sourceId: text('source_id').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.assetId, table.materializedId] })]
 );

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
@@ -14,7 +13,6 @@ import {
   sourcesLayer,
   type AcceptedSource,
   type MaterializedRendition,
-  type RenditionFormat,
   type RenditionProcessingJob,
   type RenditionRead,
   type ReuseQualityGate,
@@ -26,16 +24,10 @@ import {
   controlledRenditionProcessor,
   controlledSources,
 } from './fixtures/controlled-sources.js';
+import { storedOutput } from './fixtures/materialized.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const owner = { namespace: 'clerk', subject: 'owner' };
-const mime = {
-  jpg: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  gif: 'image/gif',
-} as const;
 const sdrSrgb = {
   range: 'sdr',
   gamut: 'srgb',
@@ -68,7 +60,6 @@ function jpeg(sourceId: string, width = 3840, height = 2160): AcceptedSource {
 
 const storedId = (seed: string) => seed.repeat(64).slice(0, 64);
 const storedBytes = (seed: string) => new TextEncoder().encode(`stored ${seed}`);
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 function stored(
   seed: string,
@@ -78,29 +69,16 @@ function stored(
   overrides: Partial<MaterializedRendition['facts']> = {},
   record: Partial<Omit<MaterializedRendition, 'facts'>> = {}
 ): MaterializedRendition {
-  const format: RenditionFormat = overrides.format ?? 'jpg';
-  return {
+  const base = storedOutput({
     materializedId: storedId(seed),
     sourceId: source.sourceId,
     sourceDigest: source.facts.digest,
-    profileRevision: 'sdr-hq-1',
-    ...record,
-    facts: {
-      width,
-      height,
-      format,
-      mimeType: mime[format],
-      byteLength: storedBytes(seed).byteLength,
-      digest: sha256(storedBytes(seed)),
-      motion: 'static',
-      range: 'sdr',
-      gamut: 'srgb',
-      depth: { kind: 'single', bits: 8 },
-      alpha: 'opaque',
-      orientation: 1,
-      ...overrides,
-    },
-  };
+    bytes: storedBytes(seed),
+    width,
+    height,
+    format: overrides.format ?? 'jpg',
+  });
+  return { ...base, ...record, facts: { ...base.facts, ...overrides } };
 }
 
 function asset(

@@ -11,6 +11,7 @@ import {
   inspectSharpFacts,
   convertSrgbPadding,
   createWebpAnimationWriter,
+  encodeRendition,
   pad16BitCanvas,
   type Padding16,
   readEncodingSignalsFile,
@@ -46,6 +47,7 @@ const input = z
     ]),
     depthBits: z.union([z.literal(8), z.literal(16)]),
     motion: z.enum(['static', 'animated']),
+    profile: z.literal('sdr-hq-1').optional(),
     sourceFrames: z.number().int().positive(),
     sourceByteLength: z.number().int().positive(),
     sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -102,23 +104,6 @@ async function streamSourceToFile(): Promise<boolean> {
   } catch (error) {
     writer.destroy();
     throw error;
-  }
-}
-
-function encodeFormat(transformer: sharp.Sharp) {
-  switch (input.format) {
-    case 'jpg':
-      return transformer.jpeg({ quality: 90, progressive: true });
-    case 'png':
-      return transformer.png({ compressionLevel: 6 });
-    case 'webp':
-      return transformer.webp({ quality: 90 });
-    case 'avif':
-      // Higher efforts took over 20 s for smooth 8K content in the rendition measurement.
-      return transformer.avif({ quality: 60, effort: 1 });
-    case 'gif':
-      // gifsave makes alpha binary: below 50 percent is transparent, otherwise opaque.
-      return transformer.gif();
   }
 }
 
@@ -307,8 +292,10 @@ function outputSpace(content: Content) {
 function finish(content: Content) {
   const space = outputSpace(content);
   const transformer = space ? content.image.toColourspace(space) : content.image;
-  return encodeFormat(
-    convertGamut ? transformer.withIccProfile(input.gamut) : transformer.keepIccProfile()
+  return encodeRendition(
+    convertGamut ? transformer.withIccProfile(input.gamut) : transformer.keepIccProfile(),
+    input.format,
+    input.profile
   );
 }
 

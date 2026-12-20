@@ -21,13 +21,13 @@ import {
   RenditionProcessor,
   SourceBytes,
   SourceFailure,
-  type MaterializedRendition,
   type RenditionProcessingJob,
   type SourceBytesPort,
 } from '../src/capabilities/sources/index.js';
 import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { animatedWebp, pictureAnimation } from './fixtures/animation.js';
 import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
+import { storedOutput } from './fixtures/materialized.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const stored = new Map<string, Buffer>();
@@ -2607,27 +2607,15 @@ describe('native stored-input rendition processing', drivenAdapterIntegrationTes
     ).toBuffer();
     const materializedId = createHash('sha256').update(bytes).digest('hex');
     storedInputs.set(`asset_native/${materializedId}`, bytes);
-    const input: MaterializedRendition = {
+    return storedOutput({
       materializedId,
       sourceId: 'stored-source',
       sourceDigest: '0'.repeat(64),
-      profileRevision: 'sdr-hq-1',
-      facts: {
-        width,
-        height,
-        format: 'webp',
-        mimeType: 'image/webp',
-        byteLength: bytes.length,
-        digest: materializedId,
-        motion: 'static',
-        range: 'sdr',
-        gamut: 'srgb',
-        depth: { kind: 'single', bits: 8 },
-        alpha: 'opaque',
-        orientation: 1,
-      },
-    };
-    return input;
+      bytes,
+      width,
+      height,
+      format: 'webp',
+    });
   }
 
   it('decodes the stored input instead of the Source and rejects stored bytes that changed', async () => {

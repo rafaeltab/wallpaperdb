@@ -9,7 +9,7 @@
  * the animation profiles.
  */
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { availableParallelism, cpus, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -17,11 +17,11 @@ import sharp from 'sharp';
 import { createWebpAnimationWriter, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
-  MaterializedBytes,
-  RenditionProcessor,
-  type RenditionProcessingJob,
-  SourceBytes,
   initialRenditionLimits,
+  MaterializedBytes,
+  type RenditionProcessingJob,
+  RenditionProcessor,
+  SourceBytes,
   type SourceFacts,
 } from '../src/capabilities/sources/index.js';
 
@@ -33,6 +33,7 @@ const runtime = ManagedRuntime.make(
         nativeWorkLayer(),
         Layer.succeed(MaterializedBytes, {
           put: () => Effect.die('unused'),
+          reclaim: () => Effect.die('unused'),
           read: () => Effect.die('unused'),
         }),
         Layer.succeed(SourceBytes, {

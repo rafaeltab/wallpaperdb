@@ -5,13 +5,11 @@ class StoredEncodingError extends Error {
 }
 
 type StoredFormat = 'jpg' | 'png' | 'webp' | 'avif' | 'gif';
-/** Materialized encoding profiles, pinned to sharp 0.33.5 / libvips 8.15.3 (aom 3.9.1, libheif
- * 1.18.2, cgif 0.4.1, libimagequant 2.4.1) at libvips concurrency 1. */
+/** Materialized encoding profiles, pinned to the native build test/materialized-encoding.test.ts
+ * asserts, at libvips concurrency 1. */
 export type StoredEncodingProfile = 'sdr-hq-1' | 'sdr-hq-2';
 
-export const storedProfileFormats: Readonly<
-  Record<StoredEncodingProfile, ReadonlySet<StoredFormat>>
-> = {
+const storedProfileFormats: Readonly<Record<StoredEncodingProfile, ReadonlySet<StoredFormat>>> = {
   'sdr-hq-1': new Set(['jpg', 'png', 'webp']),
   'sdr-hq-2': new Set(['avif', 'gif']),
 };

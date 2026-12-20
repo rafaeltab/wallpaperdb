@@ -69,6 +69,8 @@ interface Options {
 const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
 const sourceKey = (asset: string, source: string) =>
   `asset-layout-1/assets/${asset}/sources/${source}/original`;
+/** The object changed since it was inspected. */
+const preconditionFailed = (cause: unknown) => Object(cause).$metadata?.httpStatusCode === 412;
 function materializedKey(asset: string, materializedId: string) {
   if (!isMaterializedId(materializedId))
     throw new SourceStorageError({ message: 'Invalid Materialized identity' });
@@ -291,8 +293,8 @@ export function sourceStorageLayer(options: Options) {
                 new DeleteObjectCommand({ Bucket: options.bucket, Key: key, IfMatch: head.ETag }),
                 { abortSignal: bounded }
               )
-              .catch((cause: { name?: string; $metadata?: { httpStatusCode?: number } }) => {
-                if (cause?.$metadata?.httpStatusCode !== 412) throw cause;
+              .catch((cause: unknown) => {
+                if (!preconditionFailed(cause)) throw cause;
               });
           }),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>

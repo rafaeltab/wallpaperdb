@@ -6,7 +6,7 @@ import type {
   StatusCheckRollup,
   User,
 } from '@wallpaperdb/github-sdk';
-import { connectionSize } from './reads.js';
+import { connectionSize } from '../answers/reads.js';
 
 type SelectedBaseRefEvent = NonNullable<
   SelectedPullRequest['latestBaseRefEvents']['events'][number]

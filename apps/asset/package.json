@@ -36,6 +36,7 @@
     "proof:clerk": "tsx scripts/clerk-proof.ts",
     "test:mutation": "wallpaperdb-mutation-compile test && stryker run",
     "measure:inspection": "tsx scripts/measure-inspection.ts",
+    "measure:materialization": "tsx scripts/measure-materialization.ts",
     "measure:renditions": "tsx scripts/measure-renditions.ts",
     "measure:reuse": "tsx scripts/measure-reuse.ts"
   },

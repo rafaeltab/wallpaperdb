@@ -75,14 +75,24 @@ export function runNativeChild<A, E>(options: RunNativeChildOptions<A, E>): Effe
             if (size > options.maxStdoutBytes) child.kill();
             else output.push(chunk);
           });
+          // A child that exits stops its input, so slow storage cannot hold the slot after death.
+          // 'close' waits for stdin, so only 'exit' can end it. Destroying a stalled input waits
+          // for its source, so streaming is no longer awaited once the child has exited.
+          const exited = new AbortController();
+          const stopped = new Promise<void>((resolve) =>
+            exited.signal.addEventListener('abort', () => resolve(), { once: true })
+          );
+          child.process.once('exit', () => exited.abort());
+          if (child.process.exitCode !== null || child.process.signalCode !== null) exited.abort();
           try {
-            const [, code] = await Promise.all([
-              pipeline(Readable.from(options.input), child.process.stdin).catch((cause) => {
-                child.kill();
-                throw cause;
-              }),
-              child.exited,
-            ]);
+            const streamed = pipeline(Readable.from(options.input), child.process.stdin, {
+              signal: exited.signal,
+            }).catch((cause) => {
+              if (exited.signal.aborted) return;
+              child.kill();
+              throw cause;
+            });
+            const [, code] = await Promise.all([Promise.race([streamed, stopped]), child.exited]);
             if (code !== 0 || signal.aborted || size > options.maxStdoutBytes)
               throw new NativeWorkerError('Native worker did not finish', {
                 cause: { code, aborted: signal.aborted, oversize: size > options.maxStdoutBytes },

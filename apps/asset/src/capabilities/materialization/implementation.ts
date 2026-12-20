@@ -174,12 +174,14 @@ export function makeMaterializationLayer(
           yield* store.finished(work, revision, { reports: [], settled });
           return 'completed' as const;
         }
-        const decisions = plan(state, yield* Clock.currentTimeMillis);
+        const now = yield* Clock.currentTimeMillis;
+        const decisions = plan(state, now);
         const waiting = decisions.flatMap(({ decision }) =>
           decision.kind === 'pending' ? [decision.retryAt] : []
         );
         if (waiting.length > 0) {
-          yield* store.deferred(work, Math.min(...waiting));
+          // Never sooner than a second, so a claim never spins on the same Asset.
+          yield* store.deferred(work, Math.max(now + 1000, Math.min(...waiting)));
           return 'deferred' as const;
         }
         const reports: TargetReport[] = [];
@@ -209,6 +211,7 @@ export function makeMaterializationLayer(
       });
 
       return Materialization.of({
+        report: (assetId) => store.outcomes(assetId),
         run: Effect.fn('asset.materialization.run')(function* (limit) {
           let completed = 0,
             failed = 0;

@@ -13,7 +13,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, type TestContext, test } from "vitest";
-import { serviceCompositionTests } from "./test-tags.ts";
+import { commandTests } from "./test-tags.ts";
 
 // A stand-in docker CLI: it logs every call and reports resources on request.
 const fakeDocker = `#!/usr/bin/env node
@@ -108,7 +108,7 @@ function recordStack(stateFile: string) {
 	);
 }
 
-describe("verification stack ownership", serviceCompositionTests, () => {
+describe("verification stack ownership", commandTests, () => {
 	test("stop refuses and touches no containers when this skill started no stack", async (t) => {
 		const f = await fixture(t);
 

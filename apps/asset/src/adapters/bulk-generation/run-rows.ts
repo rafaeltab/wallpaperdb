@@ -62,7 +62,7 @@ export const runOfRow = (row: typeof bulkGenerationRuns.$inferSelect): Run => ({
 /** Serializes run starts and controls, so overlap and idempotency are decided against every
  * committed run. */
 export const controlLock = 0x6275_6c6b;
-export const unfinishedRun = notInArray(bulkGenerationRuns.state, finishedStates);
+const unfinishedRun = notInArray(bulkGenerationRuns.state, finishedStates);
 export const blockingRun = inArray(bulkGenerationRuns.state, blockingStates);
 export const leasedRun = (work: RunWork): SQL =>
   sql`${eq(bulkGenerationRuns.id, work.runId)} AND ${eq(

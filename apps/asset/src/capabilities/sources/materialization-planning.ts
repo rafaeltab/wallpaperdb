@@ -41,18 +41,19 @@ export type MaterializationDecision =
       readonly provenance: MaterializedProvenance;
     };
 
-/** GIF keeps neither fractional alpha nor more than 8 bits per sample. */
 type GifIneligibility = 'gif-fractional-alpha' | 'gif-precision';
 
 /** Why a GIF of these Source pixels would lose fidelity the Source has: alpha that only a
- * threshold could keep, or samples wider than 8 bits. */
+ * threshold could keep, or samples wider than 8 bits. An SDR plan of a gain-map Source reads
+ * only its SDR base. */
 function gifIneligibility(
   inspected: SupplementaryFacts | null | undefined,
   thresholdsAlpha: boolean
 ): GifIneligibility | undefined {
   if (thresholdsAlpha && inspected?.alpha === 'fractional') return 'gif-fractional-alpha';
   const depth = inspected?.depth;
-  if (depth && (depth.kind !== 'single' || depth.bits > 8)) return 'gif-precision';
+  const bits = depth?.kind === 'gain-map' ? depth.baseBits : depth?.bits;
+  if (bits !== undefined && bits > 8) return 'gif-precision';
   return undefined;
 }
 

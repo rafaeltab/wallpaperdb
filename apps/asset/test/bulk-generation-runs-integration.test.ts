@@ -58,8 +58,11 @@ async function schedules(assetIds: readonly string[]) {
   );
   return assetIds.map((id) => rows.find((row) => row.asset_id === id)?.generation ?? 0);
 }
-async function expireRunLeases() {
-  await pool.query("UPDATE bulk_generation_runs SET available_at = now() - interval '1 second'");
+async function expireRunLease(runId: string) {
+  await pool.query(
+    "UPDATE bulk_generation_runs SET available_at = now() - interval '1 second' WHERE id = $1",
+    [runId]
+  );
 }
 
 /** One Asset service's bulk generation over its own connection pool. `wrap` replaces store
@@ -109,8 +112,13 @@ describe('bulk generation runs on PostgreSQL', drivenAdapterIntegrationTests, ()
     const shared = await addAsset();
     const services = Array.from({ length: 4 }, () => service());
     try {
+      const assets = [shared];
       const plans = await Promise.all(
-        services.map(async (each) => each.ready([shared, await addAsset()]))
+        services.map(async (each) => {
+          const own = await addAsset();
+          assets.push(own);
+          return each.ready([shared, own]);
+        })
       );
       const outcomes = await Promise.all(
         services.map((each, index) => each.start(plans[index] ?? ''))
@@ -122,9 +130,10 @@ describe('bulk generation runs on PostgreSQL', drivenAdapterIntegrationTests, ()
         Array.from({ length: 3 }, () => ({ kind: 'overlapping-run', runId }))
       );
       // Later cases claim only their own runs.
-      await pool.query("UPDATE bulk_generation_runs SET state = 'completed' WHERE id = $1", [
-        runId,
-      ]);
+      await services[0]?.drain();
+      await complete(assets);
+      await services[0]?.drain();
+      expect((await services[0]?.read(runId ?? ''))?.run.state).toBe('completed');
     } finally {
       await Promise.all(services.map((each) => each.close()));
     }
@@ -143,7 +152,7 @@ describe('bulk generation runs on PostgreSQL', drivenAdapterIntegrationTests, ()
     try {
       await second.drain();
       expect((await second.read(started.run.runId)).run.progress.dispatched).toBe(2);
-      await expireRunLeases();
+      await expireRunLease(started.run.runId);
       await complete(assets.slice(0, 2));
       await second.drain();
       await complete(assets.slice(2));
@@ -189,10 +198,10 @@ describe('bulk generation runs on PostgreSQL', drivenAdapterIntegrationTests, ()
       const { runId } = started.run;
       await expect(faulty.drain()).rejects.toThrow();
       lose = 'settle';
-      await expireRunLeases();
+      await expireRunLease(runId);
       await complete(assets);
       await expect(faulty.drain()).rejects.toThrow();
-      await expireRunLeases();
+      await expireRunLease(runId);
       await healthy.drain();
       expect((await healthy.read(runId)).run).toMatchObject({
         state: 'completed',

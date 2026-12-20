@@ -1,5 +1,6 @@
 import type {
   MaterializedProvenance,
+  SupplementaryFacts,
   RenditionLimits,
   RenditionQualification,
   RenditionRequest,
@@ -44,9 +45,8 @@ const storedFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
 /** The resolved plan whose canonical SHA-256 is the generated identity: the Source and its
  * oriented facts, exact geometry, color operation, frame and alpha policy, the actual encoding
  * and depth, and the encoding profile. Proportional plans carry no padding. */
-function resolvedPlan(plan: ProcessingPlan, state: SourceState, profile: StoredProfile) {
+function resolvedPlan(plan: ProcessingPlan, inspected: SupplementaryFacts, profile: StoredProfile) {
   const { sourceFacts } = plan;
-  const inspected = state.inspections?.[plan.sourceId]?.facts ?? null;
   return {
     source: { id: plan.sourceId, digest: sourceFacts.digest },
     input: {
@@ -55,10 +55,10 @@ function resolvedPlan(plan: ProcessingPlan, state: SourceState, profile: StoredP
       mimeType: sourceFacts.mimeType,
       orientation: sourceFacts.orientation ?? 1,
       frames: sourceFacts.animation?.frames ?? 1,
-      range: inspected?.range ?? null,
-      gamut: inspected?.gamut ?? null,
-      depth: inspected?.depth ?? null,
-      alpha: inspected?.alpha ?? null,
+      range: inspected.range,
+      gamut: inspected.gamut,
+      depth: inspected.depth,
+      alpha: inspected.alpha,
     },
     geometry: {
       width: plan.width,
@@ -117,11 +117,31 @@ function generation(
   );
   return {
     kind: 'generate',
-    resolvedPlan: canonicalJson(resolvedPlan(plan, state, sdrHq1Profile)),
+    resolvedPlan: canonicalJson(resolvedPlan(plan, inspected, sdrHq1Profile)),
     plan,
     profile: sdrHq1Profile,
     provenance: { path: plan.path, sdrPrecedence, privacy: generatedOutputPrivacy },
   };
+}
+
+/** The earliest retry of a pending inspection: selection compares every Source, so it waits
+ * for each of them. */
+function pendingInspection(state: SourceState, now: number) {
+  const waiting = state.sources.flatMap((source) => {
+    const inspection = state.inspections?.[source.sourceId];
+    return inspection?.status === 'pending' ? [inspection.retryAt ?? now] : [];
+  });
+  return waiting.length > 0 ? Math.max(now, Math.min(...waiting)) : undefined;
+}
+
+function covered(state: SourceState, request: RenditionRequest) {
+  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
+  return (
+    reference !== undefined &&
+    state.sources.some((source) =>
+      resolveMaterializationGeometry(request, source.facts, reference.facts)
+    )
+  );
 }
 
 /** Selects the supplying Source with delivery's own rules, from the Sources alone, and admits
@@ -135,19 +155,9 @@ export function decideMaterialization(
   now: number
 ): MaterializationDecision {
   if (request.range === 'hdr') return { kind: 'unqualified', reason: 'hdr' };
-  // Selection compares every Source, so it waits for every pending inspection.
-  const waiting = state.sources.flatMap((source) => {
-    const inspection = state.inspections?.[source.sourceId];
-    return inspection?.status === 'pending' ? [inspection.retryAt ?? now] : [];
-  });
-  if (waiting.length > 0) return { kind: 'pending', retryAt: Math.max(now, Math.min(...waiting)) };
-  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
-  const covered =
-    reference !== undefined &&
-    state.sources.some((source) =>
-      resolveMaterializationGeometry(request, source.facts, reference.facts)
-    );
-  if (!covered) return { kind: 'inapplicable', reason: 'no-full-frame-source' };
+  const retryAt = pendingInspection(state, now);
+  if (retryAt !== undefined) return { kind: 'pending', retryAt };
+  if (!covered(state, request)) return { kind: 'inapplicable', reason: 'no-full-frame-source' };
   const decision = decideRendition(
     { ...state, materialized: [] },
     request,
@@ -157,6 +167,15 @@ export function decideMaterialization(
     qualification,
     { gate: resolveReuseQualityGate(), excluded: new Set() }
   );
+  return fromRendition(decision, request, state, now);
+}
+
+function fromRendition(
+  decision: ReturnType<typeof decideRendition>,
+  request: RenditionRequest,
+  state: SourceState,
+  now: number
+): MaterializationDecision {
   switch (decision.kind) {
     case 'exact':
     case 'not-modified':

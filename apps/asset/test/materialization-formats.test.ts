@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  decideMaterialization,
+  initialRenditionLimits,
+  normalizeRenditionRequest,
+  type RenditionQualification,
+} from '../src/capabilities/sources/index.js';
+import {
   customTargets,
   harness,
   jpeg,
@@ -121,5 +127,46 @@ describe('materialization of AVIF and GIF targets', capabilityTests, () => {
     expect(await gifOutcome('fractional', { gamut: 'inherit' }, 'p3')).toEqual([
       { kind: 'inapplicable', reason: 'no-qualified-path' },
     ]);
+  });
+
+  it('plans a GIF of the 8-bit SDR base of a gain-map Source', () => {
+    // Qualifies only the embedded SDR base, which the default qualification does not offer.
+    const embeddedBase: RenditionQualification = {
+      qualify: ({ target }) =>
+        target.range === 'sdr'
+          ? {
+              path: 'embedded-sdr-base',
+              format: target.format,
+              mimeType: `image/${target.format}`,
+              motion: 'static',
+              range: 'sdr',
+              gamut: target.gamut,
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'opaque',
+              gamutOperation: 'keep',
+              alphaOperation: { kind: 'keep' },
+            }
+          : undefined,
+      mayQualify: () => true,
+      outputs: () => [],
+    };
+    const parsed = normalizeRenditionRequest({ w: 1280, h: 720, format: 'gif', range: 'sdr' });
+    if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+    const state = wallpaper([jpeg('source_a', 2560, 1440)], {
+      status: 'inspected',
+      facts: {
+        range: 'hdr',
+        gamut: 'srgb',
+        depth: { kind: 'gain-map', baseBits: 8, mapBits: 8 },
+        alpha: 'opaque',
+      },
+    });
+    expect(
+      decideMaterialization(state, parsed.request, initialRenditionLimits, embeddedBase, 0)
+    ).toMatchObject({
+      kind: 'generate',
+      profile: 'sdr-hq-2',
+      provenance: { path: 'embedded-sdr-base', sdrPrecedence: 'embedded-sdr-base' },
+    });
   });
 });

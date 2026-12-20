@@ -3,11 +3,7 @@ name: E2E Tests
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
   pull_request:
-    paths-ignore:
-      - '**/*.md'
   workflow_dispatch:
     inputs:
       performance_capture:
@@ -19,8 +15,39 @@ env:
   CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
 
 jobs:
+  # Required checks stay pending when a path filter skips a whole workflow, so
+  # every workflow runs and its jobs skip themselves. Require this job too: when
+  # it fails, the jobs that need it are skipped, and a skipped job passes.
+  changes:
+    name: Detect E2E changes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      # A manual run checks everything.
+      code: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.code == 'true' }}
+    steps:
+      # Pull requests list their files through the API; pushes compare commits.
+      - name: Checkout code
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+
+      - name: Detect changed files
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v4
+        with:
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!**/*.md'
+
   e2e:
     name: E2E Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -218,6 +245,8 @@ jobs:
 
   container_e2e:
     name: Container E2E Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # The locked Playwright installer requires a supported browser host OS.
     runs-on: ubuntu-24.04
     permissions:

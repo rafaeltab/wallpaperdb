@@ -8,7 +8,7 @@ import {
 import { orientationFixture } from '@wallpaperdb/test-utils/fixtures';
 import { ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { sharpTransformerLayer } from '../src/adapters/assets/index.js';
+import { limitedTransformer } from './fixtures/native.js';
 import { type AssetBody, ImageTransformer } from '../src/capabilities/delivery/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -31,7 +31,7 @@ describe('native image operation metrics', drivenAdapterIntegrationTests, () => 
       });
       const provider = new MeterProvider({ readers: [reader] });
       metrics.setGlobalMeterProvider(provider);
-      const runtime = ManagedRuntime.make(sharpTransformerLayer({ maxInputPixels: 268435456 }));
+      const runtime = ManagedRuntime.make(limitedTransformer({ maxInputPixels: 268435456 }));
       try {
         const original = await orientationFixture('png', 6);
         const resized = await runtime.runPromise(

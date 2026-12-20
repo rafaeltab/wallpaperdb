@@ -1,6 +1,10 @@
 import { Deferred, Effect, Fiber, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
-import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
+import {
+  NativeWork,
+  nativeWorkLayer,
+  processNativeWorkLayer,
+} from '../src/adapters/native/index.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 function harness(limits = { maxFiles: 2, maxBackgroundFiles: 1 }) {
@@ -120,3 +124,29 @@ it('rejects background limits above the total native limit', drivenAdapterUnitTe
   );
   expect(() => nativeWorkLayer({ maxFiles: 0, maxBackgroundFiles: 0 })).toThrow();
 });
+
+it(
+  'refuses a second process limiter while one is live, so one process never splits its budget',
+  drivenAdapterUnitTests,
+  async () => {
+    const limits = { maxFiles: 1, maxBackgroundFiles: 1 };
+    const first = ManagedRuntime.make(processNativeWorkLayer(limits));
+    const second = ManagedRuntime.make(processNativeWorkLayer(limits));
+    try {
+      await first.runPromise(NativeWork.use(() => Effect.void));
+      await expect(second.runPromise(NativeWork.use(() => Effect.void))).rejects.toThrow(
+        'This process already has a native limiter'
+      );
+      await first.dispose();
+      const replacement = ManagedRuntime.make(processNativeWorkLayer(limits));
+      try {
+        await replacement.runPromise(NativeWork.use(() => Effect.void));
+      } finally {
+        await replacement.dispose();
+      }
+    } finally {
+      await first.dispose();
+      await second.dispose();
+    }
+  }
+);

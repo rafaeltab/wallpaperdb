@@ -7,11 +7,8 @@ import {
   ImageTransformer,
   PictureAuthority,
 } from '../src/capabilities/delivery/index.js';
-import {
-  pictureAuthorityLayer,
-  sharpTransformerLayer,
-  s3AssetsLayer,
-} from '../src/adapters/assets/index.js';
+import { pictureAuthorityLayer, s3AssetsLayer } from '../src/adapters/assets/index.js';
+import { limitedTransformer } from './fixtures/native.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 async function bytes(body: AsyncIterable<Uint8Array>) {
@@ -82,7 +79,7 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
         return span;
       },
     });
-    const runtime = ManagedRuntime.make(sharpTransformerLayer({ maxInputPixels: 100000 }));
+    const runtime = ManagedRuntime.make(limitedTransformer({ maxInputPixels: 100000 }));
     let release = () => {};
     const ready = new Promise<void>((resolve) => {
       release = resolve;
@@ -124,7 +121,7 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
     const logger = Logger.make<unknown, void>((options) => {
       entries.push(options.message);
     });
-    const layer = sharpTransformerLayer({ maxInputPixels: 100000 }).pipe(
+    const layer = limitedTransformer({ maxInputPixels: 100000 }).pipe(
       Layer.provideMerge(Logger.layer([logger]))
     );
     const runtime = ManagedRuntime.make(layer);
@@ -227,7 +224,7 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
         })
       ).pipe(
         Effect.flatMap((body) => Effect.promise(() => bytes(body))),
-        Effect.provide(sharpTransformerLayer({ maxInputPixels: 100000 }))
+        Effect.provide(limitedTransformer({ maxInputPixels: 100000 }))
       )
     );
     expect(await sharp(output).metadata()).toMatchObject({
@@ -247,14 +244,14 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
           })
         ).pipe(
           Effect.flatMap((body) => Effect.promise(() => bytes(body))),
-          Effect.provide(sharpTransformerLayer({ maxInputPixels: 100000 }))
+          Effect.provide(limitedTransformer({ maxInputPixels: 100000 }))
         )
       )
     ).rejects.toThrow('Image encoding failed');
   });
-  it('releases resize capacity and input on client cancellation', async () => {
+  it('releases its only shared native slot and input on client cancellation', async () => {
     const runtime = ManagedRuntime.make(
-      sharpTransformerLayer({ maxInputPixels: 100000, maxConcurrent: 1 })
+      limitedTransformer({ maxInputPixels: 100000 }, { maxFiles: 1, maxBackgroundFiles: 1 })
     );
     let closed = false;
     let release = () => {};
@@ -277,17 +274,6 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
           t.resize(input, { width: 20, fit: 'contain', mimeType: 'image/png' })
         )
       );
-      await expect(
-        runtime.runPromise(
-          Effect.flatMap(ImageTransformer, (t) =>
-            t.resize(Object.assign(stream(new Uint8Array()), { close() {} }), {
-              width: 20,
-              fit: 'contain',
-              mimeType: 'image/png',
-            })
-          )
-        )
-      ).rejects.toMatchObject({ operation: 'resize_capacity' });
       first.close();
       await vi.waitFor(() => expect(closed).toBe(true));
       const image = await sharp({
@@ -295,18 +281,17 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
       })
         .png()
         .toBuffer();
-      await vi.waitFor(async () => {
-        const output = await runtime.runPromise(
-          Effect.flatMap(ImageTransformer, (t) =>
-            t.resize(Object.assign(stream(image), { close() {} }), {
-              width: 10,
-              fit: 'contain',
-              mimeType: 'image/png',
-            })
-          )
-        );
-        expect(await sharp(await bytes(output)).metadata()).toMatchObject({ width: 10, height: 5 });
-      });
+      // The queued resize starts once the cancelled child has exited and freed the slot.
+      const output = await runtime.runPromise(
+        Effect.flatMap(ImageTransformer, (t) =>
+          t.resize(Object.assign(stream(image), { close() {} }), {
+            width: 10,
+            fit: 'contain',
+            mimeType: 'image/png',
+          })
+        )
+      );
+      expect(await sharp(await bytes(output)).metadata()).toMatchObject({ width: 10, height: 5 });
     } finally {
       await runtime.dispose();
     }
@@ -358,7 +343,7 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
         })
       ).pipe(
         Effect.flatMap((body) => Effect.promise(() => bytes(body))),
-        Effect.provide(sharpTransformerLayer({ maxInputPixels: 100000 }))
+        Effect.provide(limitedTransformer({ maxInputPixels: 100000 }))
       )
     );
     expect(await sharp(output).metadata()).toMatchObject({ width: 80, height: 40, format: 'png' });

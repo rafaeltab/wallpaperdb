@@ -2,7 +2,7 @@ import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { Readable, PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Context, Data, Effect, Layer } from 'effect';
+import { Context, Data, Deferred, Effect, Exit, Fiber, Layer } from 'effect';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -14,21 +14,24 @@ import {
   PictureAuthority,
   type ResizeOptions,
 } from '../../capabilities/delivery/index.js';
+import { NativeWork } from '../native/index.js';
 
 class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterError')<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
 
-export const sharpTransformerLayer = (limits: {
-  maxInputPixels: number;
-  maxConcurrent?: number;
-  timeoutMs?: number;
-}) =>
+/** Resizes and inspects legacy delivery images in killable child processes. Each child holds a
+ * foreground slot of the shared native limiter from before it spawns until it has exited, so
+ * these routes count against the same file budget as every other Asset-owned native path. One
+ * deadline spans waiting for the slot and the native work. */
+export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutMs?: number }) =>
   Layer.effect(
     ImageTransformer,
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
+      const native = yield* NativeWork;
+      const timeoutMs = limits.timeoutMs ?? 30000;
       const workers = new Set<{ stop(): void; closed: Promise<unknown> }>();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -44,20 +47,13 @@ export const sharpTransformerLayer = (limits: {
         const operation = options.inspect ? 'inspect_image' : 'resize';
         const metricPrefix = options.inspect ? 'asset.image_inspection' : 'asset.resize';
         return Effect.gen(function* () {
-          if (workers.size >= (limits.maxConcurrent ?? 4)) {
-            body.close();
-            return yield* Effect.fail(
-              new DeliveryUnavailable({
-                operation: `${operation}_capacity`,
-                cause: new AssetDeliveryAdapterError({
-                  message: options.inspect
-                    ? 'Image inspection capacity exhausted'
-                    : 'Resize capacity exhausted',
-                }),
-              })
-            );
-          }
-          const result = yield* Effect.sync(() => {
+          const deadlineAt = Date.now() + timeoutMs;
+          const admitted = yield* Deferred.make<{
+            body: AssetBody;
+            closed: Promise<{ code: number | null; signal: string | null; reason: string }>;
+            stop: () => void;
+          }>();
+          const spawnWorker = Effect.sync(() => {
             const start = Date.now();
             const workerPath = new URL(
               import.meta.url.endsWith('.ts') ? './resize-worker.mts' : './resize-worker.mjs',
@@ -119,13 +115,16 @@ export const sharpTransformerLayer = (limits: {
             });
             const worker = { stop, closed };
             workers.add(worker);
-            const deadline = setTimeout(() => {
-              reason = 'deadline_exceeded';
-              output.destroy(
-                new AssetDeliveryAdapterError({ message: 'Image encoding deadline exceeded' })
-              );
-              stop();
-            }, limits.timeoutMs ?? 30000);
+            const deadline = setTimeout(
+              () => {
+                reason = 'deadline_exceeded';
+                output.destroy(
+                  new AssetDeliveryAdapterError({ message: 'Image encoding deadline exceeded' })
+                );
+                stop();
+              },
+              Math.max(0, deadlineAt - Date.now())
+            );
             deadline.unref();
             child.once('error', (error) => {
               reason = 'worker_start_failed';
@@ -150,39 +149,70 @@ export const sharpTransformerLayer = (limits: {
             );
             return { body: byteStream(output), closed, stop };
           });
-          yield* Effect.promise(() => result.closed).pipe(
-            Effect.onInterrupt(() =>
-              Effect.promise(async () => {
-                result.stop();
-                await result.closed;
-              })
-            ),
-            Effect.flatMap((exit) =>
-              exit.code === 0
-                ? Effect.void
-                : Effect.fail(new DeliveryUnavailable({ operation, cause: exit }))
-            ),
-            Effect.withSpan(metricPrefix, {
-              attributes: options.inspect
-                ? {}
-                : {
-                    'resize.width': options.width,
-                    'resize.height': options.height,
-                    'resize.fit_mode': options.fit,
-                    'file.mime_type': options.mimeType,
-                  },
-            }),
-            Effect.catchTag('DeliveryUnavailable', (error) =>
-              options.inspect
-                ? Effect.void
-                : Effect.logError('Asset resize failed', {
-                    operation: error.operation,
-                    diagnostic: error.cause,
+          const awaitExit = (result: Effect.Success<typeof spawnWorker>) =>
+            Effect.promise(() => result.closed).pipe(
+              Effect.onInterrupt(() =>
+                Effect.promise(async () => {
+                  result.stop();
+                  await result.closed;
+                })
+              ),
+              Effect.flatMap((exit) =>
+                exit.code === 0
+                  ? Effect.void
+                  : Effect.fail(new DeliveryUnavailable({ operation, cause: exit }))
+              ),
+              Effect.withSpan(metricPrefix, {
+                attributes: options.inspect
+                  ? {}
+                  : {
+                      'resize.width': options.width,
+                      'resize.height': options.height,
+                      'resize.fit_mode': options.fit,
+                      'file.mime_type': options.mimeType,
+                    },
+              }),
+              Effect.catchTag('DeliveryUnavailable', (error) =>
+                options.inspect
+                  ? Effect.void
+                  : Effect.logError('Asset resize failed', {
+                      operation: error.operation,
+                      diagnostic: error.cause,
+                    })
+              )
+            );
+          // The slot is held by a fiber that outlives this call: the caller streams the output
+          // while the child still runs, and the slot returns only once the child has exited.
+          const worker = yield* native
+            .run(
+              'foreground',
+              spawnWorker.pipe(
+                Effect.tap((result) => Deferred.succeed(admitted, result)),
+                Effect.flatMap(awaitExit)
+              )
+            )
+            .pipe(Effect.forkIn(scope));
+          return yield* Deferred.await(admitted).pipe(
+            Effect.timeoutOrElse({
+              duration: Math.max(0, deadlineAt - Date.now()),
+              orElse: () =>
+                Effect.fail(
+                  new DeliveryUnavailable({
+                    operation: `${operation}_capacity`,
+                    cause: new AssetDeliveryAdapterError({
+                      message: options.inspect
+                        ? 'Image inspection capacity exhausted'
+                        : 'Resize capacity exhausted',
+                    }),
                   })
-            ),
-            Effect.forkIn(scope)
+                ),
+            }),
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit)
+                ? Effect.void
+                : Fiber.interrupt(worker).pipe(Effect.andThen(Effect.sync(() => body.close())))
+            )
           );
-          return result;
         }).pipe(
           Effect.tapError((error) =>
             options.inspect

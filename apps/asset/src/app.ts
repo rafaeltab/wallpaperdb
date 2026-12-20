@@ -46,7 +46,7 @@ import {
   materializationWorkerLayer,
   MaterializationHealth,
 } from './adapters/materialization/index.js';
-import { nativeWorkLayer } from './adapters/native/index.js';
+import { processNativeWorkLayer } from './adapters/native/index.js';
 import { makeBulkGenerationLayer } from './capabilities/bulk-generation/index.js';
 import {
   bulkGenerationPostgresLayer,
@@ -84,6 +84,7 @@ function authorityComposition(config: Config) {
       sourceAuthors: undefined,
       inspection: undefined,
       bulkGeneration: undefined,
+      native: processNativeWorkLayer(),
     };
   const persistence = lifecyclePostgresLayer({
     databaseUrl: config.databaseUrl,
@@ -118,9 +119,9 @@ function authorityComposition(config: Config) {
     ...authority.delivery,
     leaseMs: 30000,
   });
-  // One limiter instance spans intake, rendition processing, supplementary inspection and
-  // materialization.
-  const native = nativeWorkLayer(authority.nativeProcessing);
+  // The process's one limiter spans intake, on-request transforms, supplementary inspection,
+  // materialization and legacy delivery.
+  const native = processNativeWorkLayer(authority.nativeProcessing);
   const sourceStorage = sourceStorageLayer({
     endpoint: config.s3Endpoint,
     region: config.s3Region,
@@ -252,7 +253,7 @@ function authorityComposition(config: Config) {
   );
   const authors = Layer.merge(inspectedLifecycle, authentication);
   const sourceAuthors = Layer.merge(sources, authentication);
-  return { operations, authors, sourceAuthors, inspection, bulkGeneration };
+  return { operations, authors, sourceAuthors, inspection, bulkGeneration, native };
 }
 
 interface AppOptions {
@@ -286,7 +287,7 @@ export function assetLayer(
       Layer.mergeAll(
         catalog,
         assets,
-        sharpTransformerLayer({ maxInputPixels: 268402689 }),
+        sharpTransformerLayer({ maxInputPixels: 268402689 }).pipe(Layer.provide(authority.native)),
         pictureAuthorityLayer({
           origin: config.userServiceUrl,
           token: config.userAssetServiceToken,

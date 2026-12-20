@@ -36,9 +36,10 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
           await Promise.all(pending.map((worker) => worker.closed));
         })
       );
-      const run = (
+      const admit = (
         body: AssetBody,
-        options: ResizeOptions & { mimeType: string; inspect?: boolean }
+        options: ResizeOptions & { mimeType: string; inspect?: boolean },
+        restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
       ) => {
         const operation = options.inspect ? 'inspect_image' : 'resize';
         const metricPrefix = options.inspect ? 'asset.image_inspection' : 'asset.resize';
@@ -181,12 +182,11 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
               'foreground',
               Effect.acquireUseRelease(
                 spawnWorker,
-                (result) =>
-                  Deferred.succeed(admitted, result).pipe(Effect.andThen(awaitExit(result))),
-                (result) =>
+                (r) => Deferred.succeed(admitted, r).pipe(Effect.andThen(awaitExit(r))),
+                (r) =>
                   Effect.promise(async () => {
-                    result.stop();
-                    await result.closed;
+                    r.stop();
+                    await r.closed;
                   })
               )
             )
@@ -196,44 +196,50 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
               ),
               Effect.forkIn(scope)
             );
-          return yield* Deferred.await(admitted).pipe(
-            Effect.timeoutOrElse({
-              duration: Math.max(0, deadlineAt - Date.now()),
-              orElse: () =>
-                Effect.fail(
-                  capacityError(
-                    new AssetDeliveryAdapterError({
-                      message: options.inspect
-                        ? 'Image inspection capacity exhausted'
-                        : 'Resize capacity exhausted',
-                    })
-                  )
-                ),
-            }),
+          return yield* restore(
+            Deferred.await(admitted).pipe(
+              Effect.timeoutOrElse({
+                duration: Math.max(0, deadlineAt - Date.now()),
+                orElse: () =>
+                  Effect.fail(
+                    capacityError(
+                      new AssetDeliveryAdapterError({
+                        message: options.inspect
+                          ? 'Image inspection capacity exhausted'
+                          : 'Resize capacity exhausted',
+                      })
+                    )
+                  ),
+              })
+            )
+          ).pipe(
             Effect.onExit((exit) =>
               Exit.isSuccess(exit)
                 ? Effect.void
                 : Fiber.interrupt(worker).pipe(Effect.andThen(Effect.sync(() => body.close())))
             )
           );
-        }).pipe(
-          Effect.tapError((error) =>
-            options.inspect
-              ? Effect.void
-              : Effect.logError('Asset resize admission failed', {
-                  operation: error.operation,
-                  cause: error.cause,
-                })
-          )
-        );
+        });
       };
       return ImageTransformer.of({
-        resize: (body, options) => run(body, options).pipe(Effect.map((result) => result.body)),
+        resize: (body, options) =>
+          Effect.uninterruptibleMask((restore) =>
+            admit(body, options, restore).pipe(Effect.map((result) => result.body))
+          ).pipe(
+            Effect.tapError((error) =>
+              Effect.logError('Asset resize admission failed', {
+                operation: error.operation,
+                cause: error.cause,
+              })
+            )
+          ),
         inspect: (body) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const result = yield* restore(
-                run(body, { fit: 'contain', mimeType: 'application/json', inspect: true })
+              const result = yield* admit(
+                body,
+                { fit: 'contain', mimeType: 'application/json', inspect: true },
+                restore
               );
               return yield* restore(
                 Effect.tryPromise({
@@ -294,7 +300,6 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
     })
   );
 
-/** Closing before the first read must release the already acquired socket/pipeline, too. */
 function byteStream(stream: Readable): AssetBody {
   return {
     close: () => {

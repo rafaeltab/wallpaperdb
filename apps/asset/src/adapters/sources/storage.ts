@@ -9,11 +9,16 @@ import {
   HeadObjectCommand,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { Context, Data, Effect, Layer } from 'effect';
+import { Context, Effect, Exit, Layer } from 'effect';
 import { stagedFile } from './staged-file.js';
 import {
+  Bounded,
+  candidateKey,
   createStagedByteBudget,
+  materializedKey,
   parseMandatoryInspection,
+  sourceKey,
+  SourceStorageError,
   stageVerified,
   type StagedByteBudget,
 } from './storage-helpers.js';
@@ -37,9 +42,6 @@ import {
   resolveSourceOperations,
 } from '../../capabilities/sources/index.js';
 
-class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
-  readonly message: string;
-}> {}
 interface Options {
   readonly endpoint: string;
   readonly region: string;
@@ -53,24 +55,6 @@ interface Options {
   readonly stagedBudget?: StagedByteBudget;
   readonly inspectionTimeoutMs?: number;
   readonly stagingDir?: string;
-}
-const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
-const sourceKey = (asset: string, source: string) =>
-  `asset-layout-1/assets/${asset}/sources/${source}/original`;
-function materializedKey(asset: string, materializedId: string) {
-  if (!isMaterializedId(materializedId))
-    throw new SourceStorageError({ message: 'Invalid Materialized identity' });
-  return `asset-layout-1/assets/${asset}/materialized/${materializedId}/output`;
-}
-
-/** A failure caused by a deadline, capacity budget or shutdown, not by the stored bytes. */
-class Bounded extends Error {
-  constructor(
-    readonly bound: 'deadline' | 'shutdown' | 'capacity',
-    override readonly cause: unknown
-  ) {
-    super(bound);
-  }
 }
 export function sourceStorageLayer(options: Options) {
   const operations = resolveSourceOperations(options);
@@ -116,6 +100,12 @@ export function sourceStorageLayer(options: Options) {
           release();
         }
       };
+      const wrapBounded = (deadline: AbortSignal, cause: unknown): never => {
+        if (cause instanceof Bounded) throw cause;
+        if (closing) throw new Bounded('shutdown', cause);
+        if (deadline.aborted) throw new Bounded('deadline', cause);
+        throw cause;
+      };
       const withTransferDeadline = async <A>(
         signal: AbortSignal,
         work: (boundedSignal: AbortSignal) => Promise<A>
@@ -125,9 +115,7 @@ export function sourceStorageLayer(options: Options) {
           try {
             return await work(AbortSignal.any([signal, deadline]));
           } catch (cause) {
-            if (closing) throw new Bounded('shutdown', cause);
-            if (deadline.aborted) throw new Bounded('deadline', cause);
-            throw cause;
+            return wrapBounded(deadline, cause);
           }
         });
       // Inspection children are scoped to their interrupted requests during shutdown.
@@ -296,41 +284,50 @@ export function sourceStorageLayer(options: Options) {
             )
           ),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
-          run('read-materialized', async (signal) => {
-            const key = materializedKey(assetId, rendition.materializedId);
-            // Reserve synchronously before awaiting mkdtemp so concurrent reads cannot exceed maxStagedBytes.
-            const releaseBytes = stagedBudget.reserve(rendition.facts.byteLength);
-            if (!releaseBytes) throw new Bounded('capacity', 'staged-bytes-limit');
-            let dir: string;
-            try {
-              dir = await mkdtemp(
-                join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
-              );
-            } catch (cause) {
-              releaseBytes();
-              throw cause;
-            }
-            stagedDirs.set(dir, releaseBytes);
-            const deadline = AbortSignal.timeout(
-              Math.min(lifetimeMs, operations.transferTimeoutMs)
-            );
-            try {
-              await withTransfer(async () => {
-                const body = await get(key, AbortSignal.any([signal, deadline]));
-                if (!(await stageVerified(body, join(dir, 'output'), rendition)))
-                  throw new SourceStorageError({
-                    message: 'Stored rendition bytes differ from their facts',
-                  });
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              let stagedDir: string | undefined;
+              let releaseBytes: (() => void) | undefined;
+              const cleanupOnFailure = Effect.promise(async () => {
+                if (stagedDir) await removeStaged(stagedDir);
+                else releaseBytes?.();
               });
-            } catch (cause) {
-              await removeStaged(dir);
-              if (cause instanceof Bounded) throw cause;
-              if (closing) throw new Bounded('shutdown', cause);
-              if (deadline.aborted) throw new Bounded('deadline', cause);
-              throw cause;
-            }
-            return stagedBody(dir);
-          }),
+              const dir = yield* restore(
+                run('read-materialized', async (signal) => {
+                  const key = materializedKey(assetId, rendition.materializedId);
+                  // Reserve synchronously before awaiting mkdtemp so concurrent reads cannot exceed maxStagedBytes.
+                  const reserved = stagedBudget.reserve(rendition.facts.byteLength);
+                  if (!reserved) throw new Bounded('capacity', 'staged-bytes-limit');
+                  releaseBytes = reserved;
+                  const created = await mkdtemp(
+                    join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
+                  );
+                  stagedDirs.set(created, reserved);
+                  stagedDir = created;
+                  const deadline = AbortSignal.timeout(
+                    Math.min(lifetimeMs, operations.transferTimeoutMs)
+                  );
+                  const bounded = AbortSignal.any([signal, deadline]);
+                  try {
+                    await withTransfer(async () => {
+                      const body = await get(key, bounded);
+                      if (!(await stageVerified(body, join(created, 'output'), rendition, bounded)))
+                        throw new SourceStorageError({
+                          message: 'Stored rendition bytes differ from their facts',
+                        });
+                    });
+                  } catch (cause) {
+                    return wrapBounded(deadline, cause);
+                  }
+                  if (signal.aborted) throw new Bounded('shutdown', signal.reason);
+                  return created;
+                })
+              ).pipe(
+                Effect.onExit((exit) => (Exit.isFailure(exit) ? cleanupOnFailure : Effect.void))
+              );
+              return stagedBody(dir);
+            })
+          ),
       };
       const inspectionWorker = nativeWorkerPath('inspect-worker', import.meta.url);
       const inspection: MandatoryInspectionPort = {
@@ -350,44 +347,43 @@ export function sourceStorageLayer(options: Options) {
                         ? 0
                         : Math.floor(admission.maxBytes / 24) * 9;
                     const maxFactsBytes = 1024 + timingBytes;
-                    const remainingMs = Math.max(1, deadlineAt - Date.now());
-                    const opened = yield* restore(
-                      run('open-candidate', async (signal) => {
-                        const release = claimTransfer();
-                        const deadline = AbortSignal.timeout(remainingMs);
-                        try {
-                          const body = await get(
-                            candidateKey(id),
-                            AbortSignal.any([signal, deadline])
-                          );
-                          body.once('close', release);
-                          return { body, release };
-                        } catch (cause) {
-                          release();
-                          if (closing) throw new Bounded('shutdown', cause);
-                          if (deadline.aborted) throw new Bounded('deadline', cause);
-                          throw cause;
-                        }
-                      })
-                    );
-                    return yield* restore(
-                      runNativeChild({
-                        path: inspectionWorker,
-                        argument: JSON.stringify(admission),
-                        input: opened.body,
-                        maxStdoutBytes: maxFactsBytes,
-                        parse: parseMandatoryInspection,
-                        onError: (cause) =>
-                          new SourceFailure({ operation: 'inspect-mandatory', cause }),
-                      })
-                    ).pipe(
-                      Effect.ensuring(
-                        Effect.sync(() => {
-                          opened.body.destroy();
-                          opened.release();
+                    let opened: { body: Readable; release: () => void } | undefined;
+                    const closeOpened = Effect.sync(() => {
+                      opened?.body.destroy();
+                      opened?.release();
+                    });
+                    return yield* Effect.gen(function* () {
+                      const remainingMs = Math.max(1, deadlineAt - Date.now());
+                      const candidate = yield* restore(
+                        run('open-candidate', async (signal) => {
+                          const release = claimTransfer();
+                          const deadline = AbortSignal.timeout(remainingMs);
+                          try {
+                            const body = await get(
+                              candidateKey(id),
+                              AbortSignal.any([signal, deadline])
+                            );
+                            body.once('close', release);
+                            opened = { body, release };
+                            return opened;
+                          } catch (cause) {
+                            release();
+                            return wrapBounded(deadline, cause);
+                          }
                         })
-                      )
-                    );
+                      );
+                      return yield* restore(
+                        runNativeChild({
+                          path: inspectionWorker,
+                          argument: JSON.stringify(admission),
+                          input: candidate.body,
+                          maxStdoutBytes: maxFactsBytes,
+                          parse: parseMandatoryInspection,
+                          onError: (cause) =>
+                            new SourceFailure({ operation: 'inspect-mandatory', cause }),
+                        })
+                      );
+                    }).pipe(Effect.ensuring(closeOpened));
                   })
                 )
               )

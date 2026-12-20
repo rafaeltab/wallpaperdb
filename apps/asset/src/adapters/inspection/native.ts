@@ -123,10 +123,11 @@ export function supplementaryInspectorLayer(options: Options) {
                       { sourceId: work.sourceId, operation: error.operation },
                       Cause.fail(error)
                     )
-              ),
+              )
+            );
+            return yield* (reserved ? inspection : reserve(inspection)).pipe(
               Effect.withSpan('asset.inspection.inspect-supplementary')
             );
-            return yield* reserved ? inspection : reserve(inspection);
           }),
       });
     })

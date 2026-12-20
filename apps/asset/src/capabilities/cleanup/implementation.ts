@@ -1,7 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { Cleanup, CleanupBytes, CleanupStore, type CleanupWork } from './contract.js';
 
-/** Bounds each Materialized fencing and forgetting step of one Source. */
 const materializedPage = 32;
 
 export const cleanupLayer = Layer.effect(

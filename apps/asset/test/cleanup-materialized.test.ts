@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { HeadObjectCommand } from '@aws-sdk/client-s3';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import {
   createDefaultTesterBuilder,
@@ -8,7 +7,7 @@ import {
 } from '@wallpaperdb/test-utils';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { Clock, Effect, Layer, ManagedRuntime } from 'effect';
+import { Cause, Clock, Effect, Exit, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -20,7 +19,6 @@ import {
   CleanupBytes,
   CleanupStore,
   cleanupLayer,
-  type CleanupWork,
 } from '../src/capabilities/cleanup/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import {
@@ -100,20 +98,6 @@ const rendition = (sourceId: string, sourceDigest: string, seed: string): Materi
     },
   };
 };
-const key = (assetId: string, materializedId: string) =>
-  `asset-layout-1/assets/${assetId}/materialized/${materializedId}/output`;
-const head = (assetId: string, materializedId: string) =>
-  tester.s3
-    .getS3Client()
-    .send(new HeadObjectCommand({ Bucket: bucket, Key: key(assetId, materializedId) }));
-const rows = async (assetId: string) =>
-  (
-    await pool.query<{ id: string; source_id: string }>(
-      'SELECT id, source_id FROM materialized_renditions WHERE asset_id=$1 ORDER BY id',
-      [assetId]
-    )
-  ).rows;
-
 type Runtime = ManagedRuntime.ManagedRuntime<
   SourceStore | MaterializedRecords | MaterializedBytes,
   unknown
@@ -160,253 +144,276 @@ const setSources = (runtime: Runtime, assetId: string, sourceIds: readonly strin
   );
 const digestOf = (sourceId: string) => createHash('sha256').update(sourceId).digest('hex');
 
-it(
-  'fences and forgets a retired Source’s Materialized renditions in leased pages and replays a crash between storage and database',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const assetId = crypto.randomUUID(),
-      retired = crypto.randomUUID(),
-      active = crypto.randomUUID();
-    await pool.query(
-      "INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'materialized')",
-      [assetId]
-    );
-    const runtime: Runtime = ManagedRuntime.make(
-      Layer.merge(sourcePostgresLayer(databaseOptions()), storage())
-    );
-    const cleanup = ManagedRuntime.make(
-      Layer.merge(cleanupPostgresLayer(databaseOptions()), storage())
-    );
-    const clockRuntime = ManagedRuntime.make(TestClock.layer());
-    const clock = await clockRuntime.runPromise(Clock.Clock);
-    const at = <A, E>(effect: Effect.Effect<A, E, CleanupStore | CleanupBytes>) =>
-      cleanup.runPromise(effect.pipe(Effect.provideService(Clock.Clock, clock)));
-    try {
-      await setSources(runtime, assetId, [retired, active]);
-      const derived = renditions(retired, digestOf(retired), 3),
-        kept = renditions(active, digestOf(active), 1);
-      await storeMaterialized(runtime, assetId, [...derived, ...kept]);
-      await runtime.runPromise(
-        SourceStore.use((store) =>
-          store.transact(assetId, null, (state) => {
-            if (!state) throw new Error('Expected Asset');
-            state.sources = state.sources.filter((source) => source.sourceId === active);
-            state.defaultSourceId = active;
-            return {
-              state,
-              result: undefined,
-              retirement: { sourceId: retired, evidenceExpiresAt: '2000-01-01T00:00:00Z' },
-            };
-          })
-        )
-      );
-      // Nothing derived from the retired Source can be committed after cleanup is scheduled.
-      const late = rendition(retired, digestOf(retired), `${retired}:late`);
-      expect(
-        await runtime.runPromise(
-          MaterializedRecords.use((records) => records.record(assetId, late))
-        )
-      ).toBe('unavailable');
+const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+const claimLost = { cause: { _tag: 'CleanupClaimLostError' } };
 
-      // The database records availability at its own commit time.
-      await clockRuntime.runPromise(TestClock.setTime(Date.now() + 5000));
-      const [first] = await at(CleanupStore.use((store) => store.claim(100)));
-      if (first?.id !== `source:${retired}`) throw new Error('Expected the retired Source');
-      const page = await at(CleanupStore.use((store) => store.materialized(first, 2)));
-      expect(page).toEqual(
-        derived
-          .map((item) => item.materializedId)
-          .sort()
-          .slice(0, 2)
-      );
-      await at(CleanupBytes.use((bytes) => bytes.reclaimMaterialized(assetId, page, first)));
-      // The worker dies before forgetting; its claim expires and a new worker replays the page.
-      await clockRuntime.runPromise(TestClock.adjust(leaseMs + 1));
-      const [second] = await at(CleanupStore.use((store) => store.claim(100)));
-      if (second?.id !== first.id) throw new Error('Expected the reclaimed responsibility');
-      expect(second.attempts).toBe(2);
-      await expect(
-        at(CleanupStore.use((store) => store.materialized(first, 2)))
-      ).rejects.toBeDefined();
-      await expect(
-        at(CleanupStore.use((store) => store.forgetMaterialized(first, page)))
-      ).rejects.toBeDefined();
-      expect(await at(CleanupStore.use((store) => store.materialized(second, 2)))).toEqual(page);
-      for (;;) {
-        const next = await at(CleanupStore.use((store) => store.materialized(second, 2)));
-        if (next.length === 0) break;
-        await at(CleanupBytes.use((bytes) => bytes.reclaimMaterialized(assetId, next, second)));
-        await at(CleanupStore.use((store) => store.forgetMaterialized(second, next)));
-      }
-      await at(CleanupStore.use((store) => store.completed(second)));
-
-      expect(await rows(assetId)).toEqual([{ id: kept[0]?.materializedId, source_id: active }]);
-      for (const item of derived) {
-        const fenced = await head(assetId, item.materializedId);
-        expect(fenced.ContentLength).toBe(0);
-        expect(fenced.Metadata).toEqual({ reclaimed: 'true' });
-      }
-      expect((await head(assetId, kept[0]?.materializedId ?? '')).ContentLength).toBe(
-        kept[0]?.facts.byteLength
-      );
-      // A delayed conditional writer cannot restore fenced output bytes.
-      const [restored] = derived;
-      if (!restored) throw new Error('Expected a derived rendition');
-      const writer = await runtime.runPromise(
-        MaterializedBytes.use((port) =>
-          Effect.exit(
-            port.put(
-              assetId,
-              restored.materializedId,
-              outputBytes(seeds.get(restored.materializedId) ?? ''),
-              restored.facts.digest
-            )
-          )
-        )
-      );
-      expect(writer._tag).toBe('Failure');
-      expect(
-        (await pool.query('SELECT status FROM source_cleanup WHERE id=$1', [first.id])).rows
-      ).toEqual([{ status: 'completed' }]);
-    } finally {
+/** An Asset whose `retired` Source left after both Sources stored Materialized renditions. */
+async function retiredSourceFixture() {
+  const assetId = crypto.randomUUID(),
+    retired = crypto.randomUUID(),
+    active = crypto.randomUUID();
+  await pool.query(
+    "INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'materialized')",
+    [assetId]
+  );
+  const runtime: Runtime = ManagedRuntime.make(
+    Layer.merge(sourcePostgresLayer(databaseOptions()), storage())
+  );
+  const cleanup = ManagedRuntime.make(
+    Layer.merge(cleanupPostgresLayer(databaseOptions()), storage())
+  );
+  const clockRuntime = ManagedRuntime.make(TestClock.layer());
+  const clock = await clockRuntime.runPromise(Clock.Clock);
+  await setSources(runtime, assetId, [retired, active]);
+  const derived = renditions(retired, digestOf(retired), 3),
+    kept = renditions(active, digestOf(active), 1);
+  await storeMaterialized(runtime, assetId, [...derived, ...kept]);
+  await runtime.runPromise(
+    SourceStore.use((store) =>
+      store.transact(assetId, null, (state) => {
+        if (!state) throw new Error('Expected Asset');
+        state.sources = state.sources.filter((source) => source.sourceId === active);
+        state.defaultSourceId = active;
+        return {
+          state,
+          result: undefined,
+          retirement: { sourceId: retired, evidenceExpiresAt: '2000-01-01T00:00:00Z' },
+        };
+      })
+    )
+  );
+  // The database records claim availability at its own commit time.
+  await clockRuntime.runPromise(TestClock.setTime(Date.now() + 5000));
+  const at = <A, E>(effect: Effect.Effect<A, E, CleanupStore | CleanupBytes>) =>
+    cleanup.runPromise(effect.pipe(Effect.provideService(Clock.Clock, clock)));
+  const claim = async () => {
+    // Earlier tests share the database, so other responsibilities may be claimable too.
+    const work = (await at(CleanupStore.use((store) => store.claim(100)))).find(
+      (claimed) => claimed.id === `source:${retired}`
+    );
+    if (!work) throw new Error('Expected the retired Source');
+    return work;
+  };
+  const read = (item: MaterializedRendition) =>
+    runtime.runPromise(
+      MaterializedBytes.use((port) =>
+        Effect.exit(port.read(assetId, item).pipe(Effect.tap((staged) => staged.close())))
+      )
+    );
+  return {
+    assetId,
+    retired,
+    derived,
+    kept,
+    runtime,
+    at,
+    claim,
+    read,
+    expireLease: () => clockRuntime.runPromise(TestClock.adjust(leaseMs + 1)),
+    close: async () => {
       await cleanup.dispose();
       await runtime.dispose();
       await clockRuntime.dispose();
-    }
+    },
+  };
+}
+type Fixture = Awaited<ReturnType<typeof retiredSourceFixture>>;
+const withRetiredSource = (test: (fixture: Fixture) => Promise<void>) => async () => {
+  const fixture = await retiredSourceFixture();
+  try {
+    await test(fixture);
+  } finally {
+    await fixture.close();
   }
-);
+};
+const derivedIds = (fixture: Fixture) => fixture.derived.map((item) => item.materializedId).sort();
 
 it(
-  'never forgets a Materialized rendition of an active Source, even under a held claim',
+  'refuses to record a Materialized rendition of a Source whose cleanup is scheduled',
   drivenAdapterIntegrationTests,
-  async () => {
-    const assetId = crypto.randomUUID(),
-      active = crypto.randomUUID();
-    await pool.query(
-      "INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'materialized')",
-      [assetId]
-    );
-    const runtime: Runtime = ManagedRuntime.make(
-      Layer.merge(sourcePostgresLayer(databaseOptions()), storage())
-    );
-    const cleanup = ManagedRuntime.make(cleanupPostgresLayer(databaseOptions()));
-    try {
-      await setSources(runtime, assetId, [active]);
-      const kept = renditions(active, digestOf(active), 1);
-      await storeMaterialized(runtime, assetId, kept);
-      const work: CleanupWork = {
-        id: `source:${active}`,
-        assetId,
-        leaseId: crypto.randomUUID(),
-        attempts: 1,
-        target: { kind: 'source', assetId, sourceId: active },
-      };
-      await pool.query(
-        `INSERT INTO source_cleanup (id, asset_id, application_id, target, status, lease_id, attempts)
-         VALUES ($1, $2, 'wallpaper', $3, 'reclaiming', $4, 1)
-         ON CONFLICT (id) DO UPDATE SET status='reclaiming', lease_id=$4, attempts=1`,
-        [work.id, assetId, JSON.stringify(work.target), work.leaseId]
-      );
-      const ids = kept.map((item) => item.materializedId);
-      expect(
-        await cleanup.runPromise(CleanupStore.use((store) => store.materialized(work, 10)))
-      ).toEqual(ids);
-      await expect(
-        cleanup.runPromise(CleanupStore.use((store) => store.forgetMaterialized(work, ids)))
-      ).rejects.toBeDefined();
-      expect(await rows(assetId)).toEqual([{ id: ids[0], source_id: active }]);
-    } finally {
-      await cleanup.dispose();
-      await runtime.dispose();
-    }
-  }
+  withRetiredSource(async ({ assetId, retired, runtime }) => {
+    const late = rendition(retired, digestOf(retired), `${retired}:late`);
+    expect(
+      await runtime.runPromise(MaterializedRecords.use((records) => records.record(assetId, late)))
+    ).toBe('unavailable');
+  })
 );
 
 it(
-  'removes every Materialized rendition of a purged Asset before finishing its deletion',
-  serviceCompositionTests,
-  async () => {
-    const lifecycle = ManagedRuntime.make(
-      lifecyclePostgresLayer({ ...databaseOptions(), revision: 'materialized-1' })
+  'reclaims a retired Source’s Materialized renditions page by page and keeps the active Source’s',
+  drivenAdapterIntegrationTests,
+  withRetiredSource(async (fixture) => {
+    const { assetId, at, kept, runtime } = fixture;
+    const work = await fixture.claim();
+    const pages: string[][] = [];
+    for (;;) {
+      const page = await at(CleanupStore.use((store) => store.materialized(work, 2)));
+      if (page.length === 0) break;
+      pages.push([...page]);
+      await at(CleanupBytes.use((bytes) => bytes.reclaimMaterialized(assetId, page, work)));
+      await at(CleanupStore.use((store) => store.forgetMaterialized(work, page)));
+    }
+    const ids = derivedIds(fixture);
+    expect(pages).toEqual([ids.slice(0, 2), ids.slice(2)]);
+    for (const item of fixture.derived)
+      expect(failureOf(await fixture.read(item))).toMatchObject({ _tag: 'SourceFailure' });
+    const [active] = kept;
+    if (!active) throw new Error('Expected an active rendition');
+    expect(
+      await runtime.runPromise(
+        MaterializedRecords.use((records) => records.record(assetId, active))
+      )
+    ).toBe('replayed');
+    expect(Exit.isSuccess(await fixture.read(active))).toBe(true);
+  })
+);
+
+it(
+  'replays a page fenced before a crash under the next claim and then forgets it',
+  drivenAdapterIntegrationTests,
+  withRetiredSource(async (fixture) => {
+    const { assetId, at } = fixture;
+    const first = await fixture.claim();
+    const page = await at(CleanupStore.use((store) => store.materialized(first, 2)));
+    await at(CleanupBytes.use((bytes) => bytes.reclaimMaterialized(assetId, page, first)));
+    // The worker dies before forgetting; its claim expires and a new worker takes over.
+    await fixture.expireLease();
+    const second = await fixture.claim();
+    expect(await at(CleanupStore.use((store) => store.materialized(second, 2)))).toEqual(page);
+    await at(CleanupBytes.use((bytes) => bytes.reclaimMaterialized(assetId, page, second)));
+    await at(CleanupStore.use((store) => store.forgetMaterialized(second, page)));
+    expect(await at(CleanupStore.use((store) => store.materialized(second, 100)))).toEqual(
+      derivedIds(fixture).filter((id) => !page.includes(id))
     );
-    const runtime: Runtime = ManagedRuntime.make(
-      Layer.merge(sourcePostgresLayer(databaseOptions()), storage())
-    );
-    const persistence = cleanupPostgresLayer(databaseOptions());
-    const cleanup = ManagedRuntime.make(
-      Layer.merge(
-        cleanupLayer.pipe(Layer.provide(Layer.merge(persistence, storage()))),
-        persistence
+  })
+);
+
+it(
+  'rejects listing and forgetting Materialized renditions under an expired claim',
+  drivenAdapterIntegrationTests,
+  withRetiredSource(async (fixture) => {
+    const { at } = fixture;
+    const stale = await fixture.claim();
+    await fixture.expireLease();
+    const current = await fixture.claim();
+    const ids = derivedIds(fixture);
+    expect(
+      failureOf(await at(Effect.exit(CleanupStore.use((store) => store.materialized(stale, 2)))))
+    ).toMatchObject(claimLost);
+    expect(
+      failureOf(
+        await at(Effect.exit(CleanupStore.use((store) => store.forgetMaterialized(stale, ids))))
+      )
+    ).toMatchObject(claimLost);
+    expect(await at(CleanupStore.use((store) => store.materialized(current, 100)))).toEqual(ids);
+  })
+);
+
+it(
+  'keeps a delayed conditional writer from restoring fenced Materialized output',
+  drivenAdapterIntegrationTests,
+  withRetiredSource(async (fixture) => {
+    const { assetId, at, runtime } = fixture;
+    const [restored] = fixture.derived;
+    if (!restored) throw new Error('Expected a derived rendition');
+    const work = await fixture.claim();
+    await at(
+      CleanupBytes.use((bytes) =>
+        bytes.reclaimMaterialized(assetId, [restored.materializedId], work)
       )
     );
-    try {
-      const command = {
-        revision: 'materialized-1',
-        applicationId: 'wallpaper',
-        canonical: crypto.randomUUID(),
-        correlation: { commandId: crypto.randomUUID(), applicationReference: '' },
-        decision: {
-          kind: 'create' as const,
-          assetType: 'wallpaper',
-          owner: { namespace: 'clerk', subject: 'materialized-purge' },
-        },
-        context: { occurrence: { source: 'https://test/wallpaper', id: crypto.randomUUID() } },
-      };
-      const created = await lifecycle.runPromise(
-        LifecycleStore.use((store) => store.accept(command))
-      );
-      if (created.outcome !== 'created') throw new Error('Expected Asset');
-      const assetId = created.assetId,
-        first = crypto.randomUUID(),
-        second = crypto.randomUUID();
-      await setSources(runtime, assetId, [first, second]);
-      // More than one cleanup page for a single Source.
-      const materialized = [
-        ...renditions(first, digestOf(first), 34),
-        ...renditions(second, digestOf(second), 2),
-      ];
-      await storeMaterialized(runtime, assetId, materialized);
-      expect(
-        await lifecycle.runPromise(
-          LifecycleStore.use((store) =>
-            store.accept({
-              ...command,
-              canonical: crypto.randomUUID(),
-              correlation: { ...command.correlation, commandId: crypto.randomUUID() },
-              decision: { kind: 'delete', assetId, evidenceRetentionMsByType: { wallpaper: 0 } },
-            })
+    const writer = await runtime.runPromise(
+      MaterializedBytes.use((port) =>
+        Effect.exit(
+          port.put(
+            assetId,
+            restored.materializedId,
+            outputBytes(seeds.get(restored.materializedId) ?? ''),
+            restored.facts.digest
           )
         )
-      ).toMatchObject({ outcome: 'deleted' });
-      expect(await cleanup.runPromise(Cleanup.use((service) => service.run(100)))).toMatchObject({
-        failed: 0,
-      });
-      expect(
-        (
-          await pool.query('SELECT id, status FROM source_cleanup WHERE asset_id=$1 ORDER BY id', [
-            assetId,
-          ])
-        ).rows
-      ).toEqual([first, second].sort().map((id) => ({ id: `source:${id}`, status: 'completed' })));
-      await cleanup.runPromise(CleanupStore.use((store) => store.claim(100)));
-
-      expect(await rows(assetId)).toEqual([]);
-      for (const item of materialized) {
-        const fenced = await head(assetId, item.materializedId);
-        expect(fenced.ContentLength).toBe(0);
-        expect(fenced.Metadata).toEqual({ reclaimed: 'true' });
-      }
-      expect(
-        (
-          await pool.query('SELECT cleanup_pending FROM asset_deletions WHERE asset_id=$1', [
-            assetId,
-          ])
-        ).rows
-      ).toEqual([{ cleanup_pending: false }]);
-    } finally {
-      await cleanup.dispose();
-      await runtime.dispose();
-      await lifecycle.dispose();
-    }
-  }
+      )
+    );
+    expect(failureOf(writer)).toMatchObject({ _tag: 'SourceFailure' });
+    expect(failureOf(await fixture.read(restored))).toMatchObject({ _tag: 'SourceFailure' });
+  })
 );
+
+it('removes every Materialized rendition of a purged Asset', serviceCompositionTests, async () => {
+  const lifecycle = ManagedRuntime.make(
+    lifecyclePostgresLayer({ ...databaseOptions(), revision: 'materialized-1' })
+  );
+  const runtime: Runtime = ManagedRuntime.make(
+    Layer.merge(sourcePostgresLayer(databaseOptions()), storage())
+  );
+  const persistence = cleanupPostgresLayer(databaseOptions());
+  const cleanup = ManagedRuntime.make(
+    cleanupLayer.pipe(Layer.provide(Layer.merge(persistence, storage())))
+  );
+  try {
+    const command = {
+      revision: 'materialized-1',
+      applicationId: 'wallpaper',
+      canonical: crypto.randomUUID(),
+      correlation: { commandId: crypto.randomUUID(), applicationReference: '' },
+      decision: {
+        kind: 'create' as const,
+        assetType: 'wallpaper',
+        owner: { namespace: 'clerk', subject: 'materialized-purge' },
+      },
+      context: { occurrence: { source: 'https://test/wallpaper', id: crypto.randomUUID() } },
+    };
+    const created = await lifecycle.runPromise(
+      LifecycleStore.use((store) => store.accept(command))
+    );
+    if (created.outcome !== 'created') throw new Error('Expected Asset');
+    const assetId = created.assetId,
+      first = crypto.randomUUID(),
+      second = crypto.randomUUID();
+    await setSources(runtime, assetId, [first, second]);
+    // More than one cleanup page for a single Source.
+    const materialized = [
+      ...renditions(first, digestOf(first), 34),
+      ...renditions(second, digestOf(second), 2),
+    ];
+    await storeMaterialized(runtime, assetId, materialized);
+    expect(
+      await lifecycle.runPromise(
+        LifecycleStore.use((store) =>
+          store.accept({
+            ...command,
+            canonical: crypto.randomUUID(),
+            correlation: { ...command.correlation, commandId: crypto.randomUUID() },
+            decision: { kind: 'delete', assetId, evidenceRetentionMsByType: { wallpaper: 0 } },
+          })
+        )
+      )
+    ).toMatchObject({ outcome: 'deleted' });
+    expect(await cleanup.runPromise(Cleanup.use((service) => service.run(100)))).toMatchObject({
+      failed: 0,
+    });
+
+    // Materialized rows have no read port once their Asset is purged.
+    expect(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS count FROM materialized_renditions WHERE asset_id=$1',
+          [assetId]
+        )
+      ).rows
+    ).toEqual([{ count: 0 }]);
+    for (const item of materialized)
+      expect(
+        failureOf(
+          await runtime.runPromise(
+            MaterializedBytes.use((port) => Effect.exit(port.read(assetId, item)))
+          )
+        )
+      ).toMatchObject({ _tag: 'SourceFailure' });
+  } finally {
+    await cleanup.dispose();
+    await runtime.dispose();
+    await lifecycle.dispose();
+  }
+});

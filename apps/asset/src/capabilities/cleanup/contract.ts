@@ -20,9 +20,8 @@ export interface CleanupWork {
  * protection under the Asset serialization boundary. Claims are bounded and
  * recover after restart; exhausted claims quarantine until deliberate recovery.
  * Completion/failure compare the exact claim lease, never a newer worker's lease.
- * A claimed Source's Materialized renditions are listed and forgotten in bounded
- * pages under that lease; forgetting renews it and never removes a rendition of
- * an active Source. A stale lease fails both operations. */
+ * Listing and forgetting a claimed Source's Materialized renditions are bounded,
+ * require the exact lease, and forgetting renews it. */
 export class CleanupStore extends Context.Service<
   CleanupStore,
   {

@@ -383,12 +383,11 @@ export function sourceStorageLayer(options: Options) {
         extra?: Readonly<Record<string, number>>
       ) => {
         const fenced = run(operation, async (signal) => {
-          // One deadline bounds the whole batch of fences.
-          const deadline = AbortSignal.any([
-            signal,
-            AbortSignal.timeout(operations.reclamationTimeoutMs),
-          ]);
-          for (const key of keys) await fence(key, deadline);
+          for (const key of keys)
+            await fence(
+              key,
+              AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
+            );
         }).pipe(
           Effect.mapError(
             (error) => new CleanupFailure({ operation: error.operation, cause: error.cause })

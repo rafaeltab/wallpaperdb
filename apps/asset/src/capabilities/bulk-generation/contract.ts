@@ -73,6 +73,11 @@ export type CreateOutcome =
 type ReplayOutcome =
   | { readonly kind: 'replayed'; readonly plan: Plan }
   | { readonly kind: 'idempotency-conflict' };
+/** The activated materialization revision and its target identities per Asset type. */
+interface ActivatedTargets {
+  readonly revision: string;
+  readonly targets: Readonly<Record<string, readonly string[]>>;
+}
 
 /** Plans are created with their idempotency record and initial summaries atomically. The store
  * assigns the population high-water mark. Population pages are read after the leased cursor in
@@ -95,6 +100,8 @@ export interface BulkGenerationStorePort {
     idempotencyKey: string,
     request: string
   ) => Effect.Effect<ReplayOutcome | undefined, BulkGenerationFailure>;
+  /** The activated configuration, shared by every replica; nothing before the first activation. */
+  readonly active: () => Effect.Effect<ActivatedTargets | undefined, BulkGenerationFailure>;
   /** The plan, and the currently active materialization revision. */
   readonly read: (
     planId: string
@@ -153,7 +160,7 @@ export type InspectOutcome =
       readonly next?: SummaryKey;
     }
   | { readonly kind: 'unavailable' };
-/** The active materialization revision and how many targets each Asset type configures. */
+/** The activated materialization revision and how many targets each Asset type configures. */
 export interface ActiveConfiguration {
   readonly revision: string;
   readonly assetTypes: readonly { readonly assetType: string; readonly targets: number }[];
@@ -172,7 +179,11 @@ export const bulkGenerationLimits = {
 } as const;
 
 export interface BulkGenerationPort {
-  readonly configuration: () => ActiveConfiguration;
+  /** Read from the activated configuration, not this replica's, which may be about to retire. */
+  readonly configuration: () => Effect.Effect<
+    ActiveConfiguration | undefined,
+    BulkGenerationFailure
+  >;
   readonly plan: (request: {
     readonly idempotencyKey: string;
     readonly scope: PlanScope;

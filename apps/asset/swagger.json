@@ -991,6 +991,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "No configuration is activated yet, or persistence is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }

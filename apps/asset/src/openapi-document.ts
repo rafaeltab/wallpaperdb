@@ -44,7 +44,7 @@ const inspectionServices = Layer.succeed(Inspection, {
   run: () => Effect.die('Documentation only'),
 });
 const bulkGenerationServices = Layer.succeed(BulkGeneration, {
-  configuration: () => ({ revision: '', assetTypes: [] }),
+  configuration: () => Effect.die('Documentation only'),
   plan: () => Effect.die('Documentation only'),
   inspect: () => Effect.die('Documentation only'),
   advance: () => Effect.die('Documentation only'),

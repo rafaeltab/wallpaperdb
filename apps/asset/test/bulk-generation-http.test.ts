@@ -39,6 +39,9 @@ const target = (name: string): TargetSummary => ({
   retired: 0,
 });
 const calls: unknown[] = [];
+let activated:
+  | { revision: string; assetTypes: { assetType: string; targets: number }[] }
+  | undefined;
 let app: FastifyInstance;
 
 beforeAll(async () => {
@@ -56,10 +59,7 @@ beforeAll(async () => {
     ),
     {
       bulkGenerationServices: Layer.succeed(BulkGeneration, {
-        configuration: () => ({
-          revision: 'revision-a',
-          assetTypes: [{ assetType: 'wallpaper', targets: 25 }],
-        }),
+        configuration: () => Effect.sync(() => activated),
         advance: () => Effect.die('HTTP never plans'),
         plan: (request) =>
           Effect.suspend((): Effect.Effect<PlanOutcome, BulkGenerationFailure> => {
@@ -130,6 +130,7 @@ const reference = {
 
 describe('bulk generation plan controls', drivingAdapterUnitTests, () => {
   it('shows the active revision read-only', async () => {
+    activated = { revision: 'revision-a', assetTypes: [{ assetType: 'wallpaper', targets: 25 }] };
     const response = await app.inject({ url: '/bulk-generation/configuration' });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
@@ -139,6 +140,14 @@ describe('bulk generation plan controls', drivingAdapterUnitTests, () => {
     expect(
       (await app.inject({ method: 'PUT', url: '/bulk-generation/configuration' })).statusCode
     ).toBe(404);
+  });
+
+  it('reports the configuration unavailable before one is activated', async () => {
+    activated = undefined;
+    const response = await app.inject({ url: '/bulk-generation/configuration' });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ type: problemType('processing-unavailable') });
+    expect(response.headers['retry-after']).toBe('5');
   });
 
   it('creates a plan for Asset types and locates it', async () => {

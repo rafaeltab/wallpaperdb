@@ -119,11 +119,18 @@ export function makeBulkGenerationLayer(
       });
 
       return BulkGeneration.of({
-        configuration: () => ({
-          revision,
-          assetTypes: Object.keys(configuration.targets)
-            .sort(order)
-            .map((assetType) => ({ assetType, targets: configured(assetType).length })),
+        configuration: Effect.fn('asset.bulk-generation.configuration')(function* () {
+          const activated = yield* store.active();
+          if (!activated) return undefined;
+          return {
+            revision: activated.revision,
+            assetTypes: Object.keys(activated.targets)
+              .sort(order)
+              .map((assetType) => ({
+                assetType,
+                targets: activated.targets[assetType]?.length ?? 0,
+              })),
+          };
         }),
         plan: Effect.fn('asset.bulk-generation.plan')(function* (request) {
           const scope = normalizeScope(request.scope);

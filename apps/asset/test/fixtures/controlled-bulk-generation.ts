@@ -35,6 +35,7 @@ export function controlledBulkGenerationStore(
   const leaseMs = options.leaseMs ?? 30000;
   const now = options.now ?? Date.now;
   let active: string | null = null;
+  let activeTargets: Readonly<Record<string, readonly string[]>> = {};
   let position = 0;
   const assets: OwnedAsset[] = [];
   const plans = new Map<string, StoredPlan>();
@@ -78,6 +79,10 @@ export function controlledBulkGenerationStore(
   };
   const port: BulkGenerationStorePort = {
     replay: (idempotencyKey, request) => Effect.sync(() => replayed(idempotencyKey, request)),
+    active: () =>
+      Effect.sync(() =>
+        active === null ? undefined : { revision: active, targets: activeTargets }
+      ),
     create: (draft) =>
       Effect.sync(() => {
         const recorded = replayed(draft.idempotencyKey, draft.request);
@@ -176,8 +181,9 @@ export function controlledBulkGenerationStore(
   };
   return {
     port,
-    activate: (revision: string) => {
+    activate: (revision: string, targets: Readonly<Record<string, readonly string[]>> = {}) => {
       active = revision;
+      activeTargets = targets;
     },
     addAsset: (assetType: string, outcomes: PopulationAsset['outcomes'] = []) => {
       const assetId = `asset_${randomUUID()}`;

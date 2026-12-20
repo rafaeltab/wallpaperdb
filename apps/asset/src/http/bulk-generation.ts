@@ -190,15 +190,18 @@ export function registerBulkGenerationRoutes(
         summary: 'Read the active materialization revision',
         tags,
         security: [],
-        response: { 200: jsonSchema(configuration) },
+        response: {
+          200: jsonSchema(configuration),
+          503: problemSchema('No configuration is activated yet, or persistence is unavailable'),
+        },
       },
     },
     (request, reply) =>
       run(
         request,
         reply,
-        (bulk) => Effect.sync(() => bulk.configuration()),
-        (value) => reply.send(value)
+        (bulk) => bulk.configuration(),
+        (value) => (value ? reply.send(value) : problem(reply, 'processing-unavailable'))
       )
   );
   app.post(

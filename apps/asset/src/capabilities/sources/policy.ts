@@ -4,6 +4,7 @@ import type {
   SourceOperations,
   SourcePolicy,
 } from './contract.js';
+import { initialMaterialization } from './initial-materialization.js';
 export const initialReuseQualityGate: ReuseQualityGate = {
   lossyMaxPsnrLossDb: 0.5,
   lossyMaxP999IncreaseLevels: 4,
@@ -59,6 +60,7 @@ export const initialSourcePolicies = {
     },
     retention: { evidenceMs: 604800000, candidateMs: 86400000 },
     temporaryInput: { maxBytes: 52428800, abandonedMs: 86400000 },
+    materialization: initialMaterialization.wallpaper,
   },
   picture: {
     maxActiveSources: 1,
@@ -74,5 +76,9 @@ export const initialSourcePolicies = {
     },
     retention: { evidenceMs: 2592000000, candidateMs: 86400000 },
     temporaryInput: { maxBytes: 52428800, abandonedMs: 86400000 },
+    materialization: initialMaterialization.picture,
   },
-} satisfies Record<string, SourcePolicy>;
+} satisfies Record<
+  string,
+  SourcePolicy & { readonly materialization: { readonly renditions: readonly object[] } }
+>;

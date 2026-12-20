@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, type TestContext, test } from "vitest";
@@ -31,7 +39,9 @@ function fixture(t: TestContext) {
 				encoding: "utf8",
 			});
 			expect(result.status, result.stderr).toBe(0);
-			return existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [];
+			return existsSync(calls)
+				? readFileSync(calls, "utf8").trim().split("\n")
+				: [];
 		},
 	};
 }

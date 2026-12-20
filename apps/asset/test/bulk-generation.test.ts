@@ -13,7 +13,11 @@ import {
   initialReuseQualityGate,
   resolveMaterialization,
 } from '../src/capabilities/sources/index.js';
-import { bulkGenerationStoreContract } from './contracts/bulk-generation-store.js';
+import { bulkGenerationRunContract } from './contracts/bulk-generation-runs.js';
+import {
+  type BulkGenerationStoreHarness,
+  bulkGenerationStoreContract,
+} from './contracts/bulk-generation-store.js';
 import { controlledBulkGenerationStore } from './fixtures/controlled-bulk-generation.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -98,7 +102,7 @@ function harness(
   return { store, use, plan, created, finish, inspect, close: () => runtime.dispose() };
 }
 
-bulkGenerationStoreContract(capabilityTests, async () => {
+const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
   let skew = 0;
   const store = controlledBulkGenerationStore({ now: () => Date.now() + skew });
   store.activate('revision-a');
@@ -106,14 +110,22 @@ bulkGenerationStoreContract(capabilityTests, async () => {
     port: store.port,
     revision: 'revision-a',
     activate: async (revision, targets) => store.activate(revision, targets),
-    addAsset: async (type, outcomes) => store.addAsset(type, outcomes),
+    addAsset: async (type, outcomes, applicationId) =>
+      store.addAsset(type, outcomes, applicationId),
     deleteAsset: async (assetId) => store.deleteAsset(assetId),
     expireLease: async () => {
       skew += 30001;
     },
+    expireRunLease: async () => {
+      skew += 30001;
+    },
+    reschedule: async (assetId) => store.reschedule(assetId),
+    finishGeneration: async (assetId, failure) => store.finishGeneration(assetId, failure),
     close: async () => undefined,
   };
-});
+};
+bulkGenerationStoreContract(capabilityTests, storeHarness);
+bulkGenerationRunContract(capabilityTests, storeHarness);
 
 describe('bulk generation planning', capabilityTests, () => {
   it('shows the active revision and how many targets each Asset type configures', async () => {

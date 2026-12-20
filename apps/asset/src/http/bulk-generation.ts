@@ -8,8 +8,12 @@ import {
   type BulkGenerationPort,
   bulkGenerationLimits,
   bulkGenerationPatterns,
+  type FileFailure,
   type Plan,
   type PlanRejection,
+  type Run,
+  type RunOutcome,
+  type StartRejection,
   type SummaryKey,
 } from '../capabilities/bulk-generation/index.js';
 
@@ -24,6 +28,15 @@ const problemBase = 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/pro
 const problems = {
   'invalid-request': { status: 400, title: 'Invalid request' },
   'plan-not-found': { status: 404, title: 'Plan not found' },
+  'run-not-found': { status: 404, title: 'Run not found' },
+  'plan-not-ready': {
+    status: 409,
+    title: 'The plan is still planning; start it once it is ready',
+  },
+  'overlapping-run': {
+    status: 409,
+    title: 'An unfinished run already covers some of these Assets',
+  },
   'idempotency-conflict': {
     status: 409,
     title: 'The idempotency key was used for a different request',
@@ -88,8 +101,59 @@ const planView = planReference.extend({
   activeRevision: z.string().nullable(),
   assets: z.number().int().describe('Population Assets summarized so far.'),
   plannedAt: z.string().datetime().optional(),
+  runId: z.string().optional().describe('The run of the plan, once started.'),
   targets: z.array(targetSummary).max(bulkGenerationLimits.maxSummaryPage),
   nextCursor: z.string().optional().describe('Pass as `after` to read the next page.'),
+});
+const runFiles = (item: z.ZodType) => z.array(item).max(bulkGenerationLimits.maxRunFiles);
+const failure = z.union([
+  z.object({
+    kind: z.literal('targets'),
+    targets: z.array(
+      z.object({
+        target: z.string(),
+        reason: z.enum([
+          'output-limit-exceeded',
+          'output-mismatch',
+          'identity-conflict',
+          'processing',
+        ]),
+      })
+    ),
+  }),
+  z.object({ kind: z.literal('exhausted') }).describe('Retries were exhausted.'),
+]);
+const runReference = z.object({
+  runId: z.string(),
+  planId: z.string(),
+  revision: z.string().describe('Materialization revision the run is bound to.'),
+  highWaterMark: z.number().int(),
+  scope,
+  state: z.enum(['planned', 'running', 'completed', 'completed-with-failures']),
+  createdAt: z.string().datetime(),
+  finishedAt: z.string().datetime().optional(),
+});
+const runView = runReference.extend({
+  activeRevision: z.string().nullable(),
+  cursor: z.number().int().describe('The last population position the run dispatched or skipped.'),
+  progress: z.object({
+    assets: z.number().int().describe('Population Assets the plan summarized.'),
+    dispatched: z.number().int(),
+    skipped: z.number().int().describe('Assets with nothing to generate under the revision.'),
+    running: z.number().int(),
+    completed: z.number().int(),
+    failed: z.number().int(),
+  }),
+  running: runFiles(
+    z.object({ assetId: z.string(), dispatchedAt: z.string().datetime() })
+  ).describe('The oldest running files.'),
+  failures: runFiles(
+    z.object({ assetId: z.string(), failedAt: z.string().datetime(), failure })
+  ).describe('The oldest failed files. They stay failed until a new plan covers them.'),
+  recovery: z
+    .literal('new-scoped-plan')
+    .optional()
+    .describe('Present with failures: plan and start the failed Assets again.'),
 });
 const configuration = z.object({
   revision: z.string().describe('Active materialization revision. It is read-only.'),
@@ -114,14 +178,18 @@ const unavailable = {
   content: { 'application/problem+json': { schema: { $ref: 'ProblemDetails#' } } },
 };
 
-function problem(reply: FastifyReply, name: ProblemName) {
+function problem(
+  reply: FastifyReply,
+  name: ProblemName,
+  extensions: Readonly<Record<string, string>> = {}
+) {
   const { status, title } = problems[name];
   if (name === 'processing-unavailable')
     reply.header('Retry-After', String(dependencyRetryAfterSeconds));
   return reply
     .code(status)
     .type('application/problem+json')
-    .send({ type: `${problemBase}${name}.md`, title, status });
+    .send({ type: `${problemBase}${name}.md`, title, status, ...extensions });
 }
 const encodeCursor = (key: SummaryKey) =>
   Buffer.from(JSON.stringify([key.assetType, key.target])).toString('base64url');
@@ -147,6 +215,61 @@ const reference = (plan: Plan) => ({
   scope: publicScope(plan),
   createdAt: plan.createdAt.toISOString(),
 });
+const publicRunScope = (run: Run) =>
+  run.scope.kind === 'asset-types'
+    ? { assetTypes: run.scope.assetTypes }
+    : { assetIds: run.scope.assetIds };
+const runReferenceOf = (run: Run) => ({
+  runId: run.runId,
+  planId: run.planId,
+  revision: run.revision,
+  highWaterMark: run.highWaterMark,
+  scope: publicRunScope(run),
+  state: run.state,
+  createdAt: run.createdAt.toISOString(),
+  ...(run.finishedAt ? { finishedAt: run.finishedAt.toISOString() } : {}),
+});
+const publicFailure = (value: FileFailure) =>
+  value.kind === 'targets'
+    ? {
+        kind: value.kind,
+        targets: value.targets.map(({ target, reason }) => ({ target, reason })),
+      }
+    : { kind: value.kind };
+function runViewOf(outcome: Extract<RunOutcome, { kind: 'run' }>) {
+  const { run } = outcome;
+  const { progress } = run;
+  return {
+    ...runReferenceOf(run),
+    activeRevision: outcome.activeRevision,
+    cursor: run.cursor,
+    progress: {
+      assets: progress.assets,
+      dispatched: progress.dispatched,
+      skipped: progress.skipped,
+      running: progress.dispatched - progress.completed - progress.failed,
+      completed: progress.completed,
+      failed: progress.failed,
+    },
+    running: outcome.running.map((file) => ({
+      assetId: file.assetId,
+      dispatchedAt: file.dispatchedAt.toISOString(),
+    })),
+    failures: outcome.failures.map((file) => ({
+      assetId: file.assetId,
+      failedAt: file.failedAt.toISOString(),
+      failure: publicFailure(file.failure),
+    })),
+    ...(progress.failed > 0 ? { recovery: 'new-scoped-plan' as const } : {}),
+  };
+}
+const startRejection: Record<StartRejection, ProblemName> = {
+  'invalid-request': 'invalid-request',
+  'plan-not-found': 'plan-not-found',
+  'plan-not-ready': 'plan-not-ready',
+  'configuration-changed': 'configuration-changed',
+  'idempotency-conflict': 'idempotency-conflict',
+};
 const rejection: Record<PlanRejection, ProblemName> = {
   'invalid-request': 'invalid-request',
   'unknown-asset-type': 'unknown-asset-type',
@@ -299,11 +422,95 @@ export function registerBulkGenerationRoutes(
             activeRevision: outcome.activeRevision,
             assets: plan.assets,
             ...(plan.plannedAt ? { plannedAt: plan.plannedAt.toISOString() } : {}),
+            ...(outcome.runId ? { runId: outcome.runId } : {}),
             targets: outcome.summaries,
             ...(outcome.next ? { nextCursor: encodeCursor(outcome.next) } : {}),
           });
         }
       );
     }
+  );
+  app.post<{ Params: { planId: string } }>(
+    '/bulk-generation/plans/:planId/start',
+    {
+      schema: {
+        summary: 'Start a ready plan',
+        description:
+          'Starts that exact plan once. Starting a started plan returns its run. An unfinished run whose scope shares an Asset refuses the start, naming that run. An equal request with the same Idempotency-Key returns the original run; a different request with that key is a conflict.',
+        tags,
+        security: [],
+        params: { type: 'object', properties: { planId: { type: 'string' } } },
+        headers: {
+          type: 'object',
+          required: ['idempotency-key'],
+          properties: { 'idempotency-key': { type: 'string', minLength: 1, maxLength: 128 } },
+        },
+        response: {
+          200: {
+            description: 'The plan was already started; its run',
+            headers: { Location: { schema: { type: 'string' } } },
+            content: { 'application/json': { schema: jsonSchema(runReference) } },
+          },
+          201: {
+            description: 'The started run',
+            headers: { Location: { schema: { type: 'string' } } },
+            content: { 'application/json': { schema: jsonSchema(runReference) } },
+          },
+          400: problemSchema('Invalid request'),
+          404: problemSchema('Plan not found'),
+          409: problemSchema(
+            'Idempotency conflict, the plan is not ready, the active configuration changed, or an overlapping run is unfinished (its `runId` is given)'
+          ),
+          503: unavailable,
+        },
+      },
+      validatorCompiler: () => (value: unknown) => ({ value }),
+    },
+    (request, reply) => {
+      const key = idempotencyKey.safeParse(request.headers['idempotency-key']);
+      const planId = identifier.safeParse(request.params.planId);
+      if (!key.success || !planId.success) return problem(reply, 'invalid-request');
+      return run(
+        request,
+        reply,
+        (bulk) => bulk.start({ idempotencyKey: key.data, planId: planId.data }),
+        (outcome) => {
+          if (outcome.kind === 'rejected') return problem(reply, startRejection[outcome.reason]);
+          if (outcome.kind === 'overlapping-run')
+            return problem(reply, 'overlapping-run', { runId: outcome.runId });
+          return reply
+            .code(outcome.kind === 'already-started' ? 200 : 201)
+            .header('Location', `/bulk-generation/runs/${encodeURIComponent(outcome.run.runId)}`)
+            .send(runReferenceOf(outcome.run));
+        }
+      );
+    }
+  );
+  app.get<{ Params: { runId: string } }>(
+    '/bulk-generation/runs/:runId',
+    {
+      schema: {
+        summary: 'Read a run: state, progress, running work and failure summaries',
+        description: 'Reading a run never restarts failed work; a new scoped plan recovers it.',
+        tags,
+        security: [],
+        params: { type: 'object', properties: { runId: { type: 'string' } } },
+        response: {
+          200: jsonSchema(runView),
+          404: problemSchema('Run not found'),
+          503: unavailable,
+        },
+      },
+    },
+    (request, reply) =>
+      run(
+        request,
+        reply,
+        (bulk) => bulk.run(request.params.runId),
+        (outcome) =>
+          outcome.kind === 'unavailable'
+            ? problem(reply, 'run-not-found')
+            : reply.send(runViewOf(outcome))
+      )
   );
 }

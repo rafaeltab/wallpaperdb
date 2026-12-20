@@ -48,6 +48,9 @@ const bulkGenerationServices = Layer.succeed(BulkGeneration, {
   plan: () => Effect.die('Documentation only'),
   inspect: () => Effect.die('Documentation only'),
   advance: () => Effect.die('Documentation only'),
+  start: () => Effect.die('Documentation only'),
+  run: () => Effect.die('Documentation only'),
+  execute: () => Effect.die('Documentation only'),
 });
 /** The published OpenAPI document, built from the routes with documentation-only services. */
 export async function openApiDocument() {

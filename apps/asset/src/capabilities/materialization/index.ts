@@ -3,6 +3,7 @@ export {
   type MaterializationAlert,
   type MaterializationConfiguration,
   MaterializationFailure,
+  type MaterializationFailureReason,
   MaterializationStore,
   type MaterializationStorePort,
   type MaterializationWork,

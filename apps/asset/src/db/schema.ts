@@ -468,4 +468,6 @@ export {
   bulkGenerationPlans,
   bulkGenerationPlanTargets,
   bulkGenerationRequests,
+  bulkGenerationRunFiles,
+  bulkGenerationRuns,
 } from './bulk-generation.js';

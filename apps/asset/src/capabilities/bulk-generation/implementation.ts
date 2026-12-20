@@ -8,6 +8,7 @@ import {
   type PlanningWork,
   type PlanScope,
   type PopulationAsset,
+  type RunWork,
   type SummaryKey,
   type TargetSummary,
 } from './contract.js';
@@ -41,15 +42,48 @@ const summary = (assetType: string, target: string, configured: boolean): Target
   retired: 0,
 });
 
+const clampedLimit = (limit: number | undefined, fallback: number, max: number) =>
+  Math.max(1, Math.min(max, Math.floor(limit ?? fallback)));
+
 export function makeBulkGenerationLayer(
   configuration: MaterializationConfiguration,
-  options: { readonly populationPage?: number; readonly pagesPerAdvance?: number } = {}
+  options: {
+    readonly populationPage?: number;
+    readonly pagesPerAdvance?: number;
+    /** Files of one run whose per-Asset generation may be scheduled at once. */
+    readonly runWindow?: number;
+  } = {}
 ) {
   const populationPage = options.populationPage ?? 100;
   const pagesPerAdvance = options.pagesPerAdvance ?? 10;
+  const runWindow = options.runWindow ?? 4;
   const { revision } = configuration;
   const configured = (assetType: string) =>
     (configuration.targets[assetType] ?? []).map((target) => target.identity);
+
+  const classify = (
+    outcome: PopulationAsset['outcomes'][number] | undefined,
+    planRevision: string
+  ) => {
+    if (outcome?.revision !== planRevision || outcome.kind === 'failed') return 'new';
+    return outcome.kind === 'inapplicable' || outcome.kind === 'unqualified'
+      ? undefined
+      : 'unchanged';
+  };
+  /** An Asset needs generation when a configured target is new work under the revision, or it
+   * has an outcome for a target its type no longer configures. */
+  const needsWork = (asset: PopulationAsset, runRevision: string) => {
+    const targets = configured(asset.assetType);
+    return (
+      targets.some(
+        (target) =>
+          classify(
+            asset.outcomes.find((item) => item.target === target),
+            runRevision
+          ) === 'new'
+      ) || asset.outcomes.some((outcome) => !targets.includes(outcome.target))
+    );
+  };
 
   /** A configured target applies to an Asset unless the Asset settled it as inapplicable or
    * unqualified under the plan's revision. It is unchanged when settled there without failing, and
@@ -75,12 +109,6 @@ export function makeBulkGenerationLayer(
           : current
       );
     };
-    const classify = (outcome: PopulationAsset['outcomes'][number] | undefined) => {
-      if (outcome?.revision !== planRevision || outcome.kind === 'failed') return 'new';
-      return outcome.kind === 'inapplicable' || outcome.kind === 'unqualified'
-        ? undefined
-        : 'unchanged';
-    };
     for (const asset of page) {
       const targets = new Set(configured(asset.assetType));
       for (const target of targets)
@@ -88,7 +116,10 @@ export function makeBulkGenerationLayer(
           asset.assetType,
           target,
           true,
-          classify(asset.outcomes.find((item) => item.target === target))
+          classify(
+            asset.outcomes.find((item) => item.target === target),
+            planRevision
+          )
         );
       for (const outcome of asset.outcomes)
         if (!targets.has(outcome.target)) add(asset.assetType, outcome.target, false, 'retired');
@@ -116,6 +147,36 @@ export function makeBulkGenerationLayer(
         }
         // Other plans get a turn between bounded passes.
         yield* store.release(work);
+      });
+
+      /** Dispatches population pages until the window is full or the population is exhausted.
+       * The cursor only passes Assets that were dispatched or skipped. */
+      const dispatchPages = Effect.fnUntraced(function* (claimed: RunWork) {
+        let work = claimed;
+        let dispatched = false;
+        for (let index = 0; index < pagesPerAdvance; index++) {
+          const room = runWindow - work.running;
+          if (work.exhausted || room <= 0) break;
+          const page = yield* store.population(work, populationPage);
+          const assetIds: string[] = [];
+          let cursor = work.cursor,
+            skipped = 0,
+            consumed = 0;
+          for (const asset of page) {
+            const wanted = needsWork(asset, work.revision);
+            if (wanted && assetIds.length === room) break;
+            if (wanted) assetIds.push(asset.assetId);
+            else skipped++;
+            cursor = asset.position;
+            consumed++;
+          }
+          const done = page.length < populationPage && consumed === page.length;
+          const result = yield* store.dispatch(work, { cursor, assetIds, skipped, done });
+          work = result.work;
+          dispatched ||= assetIds.length > 0 || skipped > 0 || done;
+          if (result.finished) return { work, dispatched, finished: true };
+        }
+        return { work, dispatched, finished: false };
       });
 
       return BulkGeneration.of({
@@ -169,20 +230,20 @@ export function makeBulkGenerationLayer(
         inspect: Effect.fn('asset.bulk-generation.inspect')(function* (planId, page) {
           const found = yield* store.read(planId);
           if (!found) return { kind: 'unavailable' } as const;
-          const limit = Math.max(
-            1,
-            Math.min(
-              bulkGenerationLimits.maxSummaryPage,
-              Math.floor(page.limit ?? bulkGenerationLimits.defaultSummaryPage)
-            )
+          const limit = clampedLimit(
+            page.limit,
+            bulkGenerationLimits.defaultSummaryPage,
+            bulkGenerationLimits.maxSummaryPage
           );
           const items = yield* store.summaries(planId, page.after, limit + 1);
+          const runId = yield* store.runOf(planId);
           const summaries = items.slice(0, limit);
           const last = summaries.at(-1);
           const { plan, activeRevision } = found;
           return {
             kind: 'plan',
             plan,
+            ...(runId ? { runId } : {}),
             activeRevision,
             readiness:
               plan.revision !== activeRevision
@@ -201,6 +262,38 @@ export function makeBulkGenerationLayer(
           if (!work) return { progressed: false };
           yield* summarizePages(work);
           return { progressed: true };
+        }),
+        start: Effect.fn('asset.bulk-generation.start')(function* (request) {
+          if (!idempotencyKey.test(request.idempotencyKey) || !identifier.test(request.planId))
+            return { kind: 'rejected', reason: 'invalid-request' } as const;
+          const outcome = yield* store.start({
+            runId: `run_${crypto.randomUUID()}`,
+            planId: request.planId,
+            idempotencyKey: request.idempotencyKey,
+            request: JSON.stringify({ operation: 'start', planId: request.planId }),
+          });
+          switch (outcome.kind) {
+            case 'started':
+            case 'replayed':
+            case 'already-started':
+            case 'overlapping-run':
+              return outcome;
+            default:
+              return { kind: 'rejected', reason: outcome.kind } as const;
+          }
+        }),
+        run: Effect.fn('asset.bulk-generation.read-run')(function* (runId) {
+          const found = yield* store.readRun(runId, bulkGenerationLimits.maxRunFiles);
+          return found ? ({ kind: 'run', ...found } as const) : ({ kind: 'unavailable' } as const);
+        }),
+        execute: Effect.fn('asset.bulk-generation.execute')(function* () {
+          const claimed = yield* store.claimRun(revision);
+          if (!claimed) return { progressed: false };
+          const settled = yield* store.settle(claimed);
+          if (settled.finished) return { progressed: true };
+          const { work, dispatched, finished } = yield* dispatchPages(settled.work);
+          if (!finished) yield* store.releaseRun(work);
+          return { progressed: settled.settled > 0 || dispatched };
         }),
       });
     })

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, gt, inArray, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Cause, Data, Effect, Layer } from 'effect';
+import { Cause, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import {
@@ -22,23 +22,20 @@ import {
   materializationOutcomes,
   ownedAssets,
 } from '../../db/schema.js';
+import {
+  activeRevision,
+  BulkGenerationPersistenceError,
+  type Database,
+  scopeSchema,
+  type Transaction,
+} from './persistence.js';
+import { runOperations } from './runs.js';
 
 interface Options {
   readonly databaseUrl: string;
-  /** Covers one bounded planning page; every recorded page renews it. */
+  /** Covers one bounded planning page or run pass; every recorded step renews it. */
   readonly leaseMs: number;
 }
-type Database = ReturnType<typeof drizzle>;
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
-
-class BulkGenerationPersistenceError extends Data.TaggedError('BulkGenerationPersistenceError')<{
-  readonly message: string;
-}> {}
-
-const scopeSchema: z.ZodType<PlanScope> = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('asset-types'), assetTypes: z.array(z.string()) }),
-  z.object({ kind: z.literal('asset-ids'), assetIds: z.array(z.string()) }),
-]);
 const outcomeKind = z.enum(['materialized', 'source', 'inapplicable', 'unqualified', 'failed']);
 
 const planOfRow = (row: typeof bulkGenerationPlans.$inferSelect): Plan => ({
@@ -70,15 +67,6 @@ const inScope = (scope: PlanScope) =>
   scope.kind === 'asset-types'
     ? inArray(ownedAssets.assetType, [...scope.assetTypes])
     : inArray(ownedAssets.id, [...scope.assetIds]);
-
-async function activeRevision(tx: Transaction) {
-  const [active] = await tx
-    .select({ revision: assetConfiguration.materializationRevision })
-    .from(assetConfiguration)
-    .where(eq(assetConfiguration.id, 1))
-    .for('share');
-  return active?.revision ?? null;
-}
 
 async function findReplay(db: Database | Transaction, idempotencyKey: string, request: string) {
   const [recorded] = await db
@@ -354,6 +342,7 @@ export function bulkGenerationPostgresLayer(options: Options) {
               .set({ leaseId: null, availableAt: new Date() })
               .where(leased(work));
           }),
+        ...runOperations(run, options.leaseMs),
       };
       return BulkGenerationStore.of(store);
     })

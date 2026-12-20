@@ -44,9 +44,12 @@ export const noticeSchema = z
       'cleanup-quarantine',
       'inspection-quarantine',
       'materialization-quarantine',
+      'bulk-generation-quarantine',
     ]),
     subject: z.string().min(1).max(256),
     reason: z.enum(['invalid', 'exhausted']),
+    /** The deliberate operator action that recovers the work. */
+    recovery: z.enum(['new-scoped-plan']).optional(),
     context: noticeContext.optional(),
   })
   .strict();

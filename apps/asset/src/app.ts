@@ -193,10 +193,16 @@ function authorityComposition(config: Config) {
   const materializationWorker = materializationWorkerLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(materialization, materializationPersistence))
   );
+  const bulkGenerationPersistence = bulkGenerationPostgresLayer({
+    databaseUrl: config.databaseUrl,
+    leaseMs: 30000,
+  });
   const bulkGeneration = makeBulkGenerationLayer(authority.materialization).pipe(
-    Layer.provide(bulkGenerationPostgresLayer({ databaseUrl: config.databaseUrl, leaseMs: 30000 }))
+    Layer.provide(bulkGenerationPersistence)
   );
-  const planner = bulkGenerationWorkerLayer(authority.delivery).pipe(Layer.provide(bulkGeneration));
+  const planner = bulkGenerationWorkerLayer(commandOptions).pipe(
+    Layer.provide(Layer.merge(bulkGeneration, bulkGenerationPersistence))
+  );
   const notifications = operatorWebhookLayer({
     ...commandOptions,
     target: authority.operatorNotification,

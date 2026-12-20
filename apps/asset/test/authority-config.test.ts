@@ -61,7 +61,7 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
         renditionProcessing: {
           maxOutputBytes: 1024 * 1024,
           timeoutMs: 15000,
-          maxWidth: 4096,
+          maxWidth: 5120,
           maxHeight: 4096,
           maxPixels: 16777216,
           maxAnimationFrames: 500,
@@ -71,7 +71,7 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     ).toEqual({
       maxOutputBytes: 1024 * 1024,
       timeoutMs: 15000,
-      maxWidth: 4096,
+      maxWidth: 5120,
       maxHeight: 4096,
       maxPixels: 16777216,
       maxAnimationFrames: 500,

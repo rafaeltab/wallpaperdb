@@ -121,3 +121,54 @@ it(
     }
   }
 );
+
+it(
+  'keeps an Asset whose creation commits during plan creation inside the high-water mark',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const assetType = `type_${randomUUID().slice(0, 8)}`;
+    const creating = await pool.connect();
+    const runtime = ManagedRuntime.make(store());
+    try {
+      await creating.query('BEGIN');
+      const [inserted] = (
+        await creating.query<{ id: string; position: string }>(
+          `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ($1, 'wallpaper', $2, 'clerk', 'owner') RETURNING id, position`,
+          [`asset_${randomUUID()}`, assetType]
+        )
+      ).rows;
+      if (!inserted) throw new Error('Expected the Asset row');
+      const port = await runtime.runPromise(BulkGenerationStore);
+      const created = runtime.runPromise(
+        port.create({
+          planId: `plan_${randomUUID()}`,
+          idempotencyKey: randomUUID(),
+          request: 'in-flight',
+          revision,
+          scope: { kind: 'asset-types', assetTypes: [assetType] },
+          summaries: [],
+        })
+      );
+      // The plan must wait for the in-flight creation instead of drawing its mark around it.
+      const deadline = Date.now() + 10000;
+      while (
+        (
+          await pool.query(
+            "SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'owned_assets'::regclass"
+          )
+        ).rowCount === 0
+      ) {
+        if (Date.now() > deadline) throw new Error('Plan creation did not wait for the Asset');
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await creating.query('COMMIT');
+      const outcome = await created;
+      if (outcome.kind !== 'created') throw new Error('Expected a plan');
+      expect(outcome.plan.highWaterMark).toBeGreaterThanOrEqual(Number(inserted.position));
+    } finally {
+      await creating.query('ROLLBACK').catch(() => undefined);
+      creating.release();
+      await runtime.dispose();
+    }
+  }
+);

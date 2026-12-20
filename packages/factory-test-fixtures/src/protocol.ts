@@ -1720,7 +1720,7 @@ export async function runProtocol(
     ) {
       const prompt = args[3] === '-' ? readFileSync(0, 'utf8') : args[3];
       if (prompt.length > 120000 || config.planner.rejectStart) {
-        console.error(JSON.stringify({ code: -32602, message: 'message: maximum length 120000' }));
+        console.error('The server refused the arguments: message: maximum length 120000');
         process.exit(1);
       }
       const request = JSON.parse(prompt.split('Request: ')[1].split('\n')[0]);

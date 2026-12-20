@@ -6,6 +6,7 @@ import {
   T3RuntimeUnavailable,
 } from '../src/index.js';
 import { drivenAdapterUnitTests } from '@wallpaperdb/factory-test-fixtures';
+import { argumentsRefusedStderr, requestRefusedStderr } from './fixtures/t3-cli-stderr.js';
 
 // Failure shapes recorded from the T3 0.1.14 `acp-mcp-call` bridge against a scripted endpoint.
 const bridge = (message: string, cause = '') =>
@@ -40,6 +41,10 @@ it.each([
     'T3 rejected the request with -32601',
   ],
   [
+    Object.assign(new Error('Command failed'), { code: 1, stderr: argumentsRefusedStderr }),
+    'T3 refused the arguments',
+  ],
+  [
     bridge(
       'fetch failed',
       "[cause]: Error: connect ECONNREFUSED 127.0.0.1:1\n    errno: -111,\n    code: 'ECONNREFUSED',\n    syscall: 'connect',"
@@ -69,6 +74,10 @@ it.each([
   [
     'an internal JSON-RPC error',
     bridge('T3 Code MCP tools/call failed: {"code":-32603,"message":"Internal error"}'),
+  ],
+  [
+    'a refused request whose code the CLI does not print',
+    Object.assign(new Error('Command failed'), { code: 1, stderr: requestRefusedStderr }),
   ],
   [
     'an invalid request with no stated outcome',

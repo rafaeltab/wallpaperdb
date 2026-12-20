@@ -13,6 +13,7 @@ import {
   T3RuntimeUnavailable,
   type T3Observations,
 } from '../src/index.js';
+import { argumentsRefusedStderr } from './fixtures/t3-cli-stderr.js';
 
 interface FakeThread {
   threadId: string;
@@ -422,7 +423,7 @@ it(
 );
 
 it(
-  'records launch-not-started when T3 explicitly rejects a CI repair launch with JSON-RPC -32602',
+  'records launch-not-started when the T3 CLI reports that T3 refused the launch arguments',
   drivenAdapterIntegrationTests,
   async () => {
     const f = await setupCiRepairFixture({
@@ -431,7 +432,7 @@ it(
       ignoredChecks: [],
       binaryScript: (launchesPath) => `#!/usr/bin/env node
 require('node:fs').appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ args: process.argv.slice(2) }) + '\\n');
-console.error(JSON.stringify({ code: -32602, message: 'Invalid params' }));
+process.stderr.write(${JSON.stringify(argumentsRefusedStderr)});
 process.exit(1);
 `,
     });
@@ -447,7 +448,7 @@ process.exit(1);
       expect(first).toEqual({ kind: 'stopped', attemptedChecks: ['ci/lint'] });
       expect(await f.readLaunches()).toHaveLength(1);
       expect(await readRecord(f.ownerDir, 'launch-not-started.json')).toEqual({
-        reason: 'T3 rejected the request with -32602',
+        reason: 'T3 refused the arguments',
       });
 
       expect(

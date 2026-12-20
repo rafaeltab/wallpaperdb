@@ -47,6 +47,9 @@ function cliRejection(stderr: string) {
   if (status === '401' || status === '403') return `T3 rejected the request with HTTP ${status}`;
   const code = rpcRejection(stderr);
   if (code !== undefined) return `T3 rejected the request with ${code}`;
+  // The `t3 thread` CLI prints -32602 this way, without the code. It prints every other
+  // JSON-RPC error as "refused the request", which can follow a tool that already ran.
+  if (/^The server refused the arguments: /m.test(stderr)) return 'T3 refused the arguments';
   // A refused connection carried no request.
   return /code: 'ECONNREFUSED'/.test(stderr) && /syscall: 'connect'/.test(stderr)
     ? 'T3 refused the connection'

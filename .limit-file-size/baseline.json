@@ -122,7 +122,7 @@
     "packages/factory-frontend/test/canvas.dom.test.tsx": [107631],
     "packages/factory-http-contract/src/contract.ts": [25065],
     "packages/factory-http-contract/test/v2-http.test.ts": [23325],
-    "packages/factory-test-fixtures/src/protocol.ts": [86012],
+    "packages/factory-test-fixtures/src/protocol.ts": [86003],
     "packages/vitest-config/test/coverage-slots.test.ts": [33894],
     "scripts/ci-performance.test.ts": [36852],
     "scripts/docker-validation.test.ts": [23318],

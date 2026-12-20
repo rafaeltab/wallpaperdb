@@ -88,7 +88,7 @@ A job shows `provider-limited` when T3 reports a usage limit. Factory sends it n
 
 ## Operator-attested recovery
 
-A planner launch that T3 rejected with error `-32602` can stay uncertain. To retire it:
+Factory retires a planner launch that T3 rejected with error `-32602`. A launch recorded as uncertain before Factory recognised that rejection stays uncertain. To retire it:
 
 1. Stop the service.
 2. Back up the state.

@@ -60,6 +60,8 @@ const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true;
 };
 
 const requestTimeoutMs = 30_000;
+// One timeout covers every page of a call, and a Project sync reads up to 51 pages.
+const pagedCallTimeoutMs = 300_000;
 
 const noFacts: Pick<Refused, 'quota' | 'scopes'> = {
   quota: {
@@ -94,11 +96,12 @@ export function withLogin<Value>(
   github: GitHubAccess,
   call: (github: GitHub, options: CallOptions) => Promise<GitHubResult<Value>>,
   signal: AbortSignal,
-  onAnswer?: CallOptions['onAnswer']
+  onAnswer?: CallOptions['onAnswer'],
+  timeoutMs = requestTimeoutMs
 ): Promise<GitHubResult<Value>> {
   return typeof github === 'string'
     ? Promise.resolve(withoutClient[github])
-    : call(github, { signal, timeoutMs: requestTimeoutMs, onAnswer });
+    : call(github, { signal, timeoutMs, onAnswer });
 }
 
 const rateLimits: ReadonlySet<GitHubFailure['kind']> = new Set([
@@ -239,7 +242,8 @@ export function sdkRequest<Name extends SdkOperation, Value>(
           github,
           (login, options) => call(login[name], options),
           signal,
-          (facts) => answers.push(facts)
+          (facts) => answers.push(facts),
+          paged && !singlePage ? pagedCallTimeoutMs : requestTimeoutMs
         );
         return {
           responses: [...earlierResponses(result, answers), ...budgetResponses(result, probe)],

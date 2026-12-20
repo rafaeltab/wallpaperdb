@@ -85,6 +85,7 @@ test.for([
 	"Use $boat for make ci.",
 	"Read .claude/skills/boat/SKILL.md first.",
 	"See https://example.com/boat and https://example.com/do-work?x=1.",
+	"See https://example.com/?next=/boat&then=/do-work#/boat.",
 	"Open /home/me/boat or ./boat or ../do-work or ~/boat.",
 	"Run /boatyard, /boat-start and /boat.md.",
 	"Run /unknown-skill.",

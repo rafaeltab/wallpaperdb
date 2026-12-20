@@ -15,7 +15,9 @@ function slashSkillReferences(text: string, skills: Set<string>) {
 	// A slash that follows a path or URL character, or a name that continues
 	// into a path, file extension or longer word, isn't a skill reference.
 	return [
-		...text.matchAll(/(?<![\w.$/:~@-])\/([\w-]+)(?![\w-]|\/|\.\w)/g),
+		...text
+			.replace(/\S+:\/\/\S*/g, " ")
+			.matchAll(/(?<![\w.$/:~@-])\/([\w-]+)(?![\w-]|\/|\.\w)/g),
 	].flatMap(([, name]) =>
 		name !== undefined && skills.has(name) ? [name] : [],
 	);

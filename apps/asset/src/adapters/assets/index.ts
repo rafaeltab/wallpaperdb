@@ -327,7 +327,7 @@ export const pictureAuthorityLayer = (config: {
 export interface AssetHealth {
   check(): Effect.Effect<void, DeliveryUnavailable>;
 }
-export const AssetHealth = Context.Service<AssetHealth>('wallpaperdb.asset.adapters.AssetHealth');
+export const AssetHealth = Context.Service<AssetHealth>('wallpaperdb.asset.assets.AssetHealth');
 export interface S3AssetsConfig {
   endpoint?: string;
   region: string;

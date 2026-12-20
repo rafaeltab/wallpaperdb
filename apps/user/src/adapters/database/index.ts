@@ -10,7 +10,7 @@ export interface Database {
   run<A>(operation: (db: Client) => Promise<A>, signal: AbortSignal): Promise<A>;
   readonly check: Effect.Effect<boolean>;
 }
-export const Database = Context.Service<Database>('wallpaperdb.user.adapters.Database');
+export const Database = Context.Service<Database>('wallpaperdb.user.database.Database');
 class DatabaseUnavailable extends Schema.TaggedError<DatabaseUnavailable>()('DatabaseUnavailable', {
   cause: Schema.Defect(),
 }) {}

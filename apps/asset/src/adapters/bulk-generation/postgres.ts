@@ -175,6 +175,9 @@ export function bulkGenerationPostgresLayer(options: Options) {
                 if (!concurrent) throw new BulkGenerationPersistenceError({ message: 'Replay' });
                 return concurrent;
               }
+              // Positions are drawn before their Asset commits. Waiting out in-flight creations
+              // settles every position up to the mark, so planning never passes a gap that fills.
+              await tx.execute(sql`LOCK TABLE ${ownedAssets} IN SHARE MODE`);
               const [{ mark } = { mark: 0 }] = await tx
                 .select({ mark: sql<string>`coalesce(max(${ownedAssets.position}), 0)` })
                 .from(ownedAssets);

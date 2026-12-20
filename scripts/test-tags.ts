@@ -20,12 +20,3 @@ export const packageInterfaceTests = {
 		examples,
 	],
 };
-
-export const packageInterfaceIntegrationTests = {
-	tags: [
-		"scope/package-interface",
-		"boundary/integration",
-		"type/functional",
-		examples,
-	],
-};

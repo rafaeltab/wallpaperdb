@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test, type TestContext } from "vitest";
-import { packageInterfaceIntegrationTests } from "../test-tags.ts";
+import { packageInterfaceTests } from "../test-tags.ts";
 import {
 	productionCoverage,
 	uncovered,
@@ -51,7 +51,7 @@ function recordedSources(directory: string) {
 	);
 }
 
-describe("node coverage isolation", packageInterfaceIntegrationTests, () => {
+describe("node coverage isolation", packageInterfaceTests, () => {
 	test("killed test-only Node commands leave no report in the production collector", (t) => {
 		const c = collector(t);
 		const [command, ...args] = uncovered([

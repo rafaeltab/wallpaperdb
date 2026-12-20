@@ -205,6 +205,8 @@ export function makeMaterializationLayer(
         );
         const discarded = [...retired, ...abandoned].slice(0, retirementBatch);
         for (const { materializedId } of discarded) {
+          // A lapsed lease must not delete bytes a newer run may have recorded again.
+          yield* store.renew(work);
           yield* bytes
             .discard(work.assetId, materializedId)
             .pipe(Effect.mapError(fromSources('discard-obsolete')));
@@ -268,12 +270,12 @@ export function makeMaterializationLayer(
           yield* store.failed(work, revision, { reports, settled: [...new Set(settled)] });
           return 'failed' as const;
         }
-        const unfinished = yield* retireObsolete(work, state, wanted, settled);
+        // A failed replacement keeps every earlier output until a later run succeeds.
+        const failed = reports.some((report) => report.outcome.kind === 'failed');
+        const unfinished = failed ? false : yield* retireObsolete(work, state, wanted, settled);
         const settlement = { reports, settled: [...new Set(settled)], unfinished };
         yield* store.finished(work, revision, settlement);
-        return reports.some((report) => report.outcome.kind === 'failed')
-          ? ('failed' as const)
-          : ('completed' as const);
+        return failed ? ('failed' as const) : ('completed' as const);
       });
 
       return Materialization.of({

@@ -18,7 +18,6 @@ import {
   type TransportRequest,
 } from './transport.js';
 
-/** Decodes untrusted response data into the value an operation returns. */
 export type Decoder<Value> = z.ZodType<Value, z.ZodTypeDef, unknown>;
 
 type Answer = Extract<Exchange, { answered: true }>;

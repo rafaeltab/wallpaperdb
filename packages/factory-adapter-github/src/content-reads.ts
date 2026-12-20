@@ -22,7 +22,6 @@ export class UnreadItem extends Error {
   }
 }
 
-/** What a read found of each item, by number. An item that could not be read holds its error. */
 export type Contents<Value> = ReadonlyMap<number, Value | Error>;
 
 export type Answered<Value> = Extract<GitHubResult<Value>, { ok: true }>;

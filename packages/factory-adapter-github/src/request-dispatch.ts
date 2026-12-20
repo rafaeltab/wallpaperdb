@@ -1,6 +1,5 @@
 import type { GitHubResult } from '@wallpaperdb/github-sdk';
 
-/** The quota facts one GitHub response carried, as the request budget records them. */
 export interface RateResponse {
   status: number;
   resource?: string;

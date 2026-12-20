@@ -163,7 +163,6 @@ const nestedSelections = (projectFields: readonly string[]): Readonly<Record<str
   }`,
 });
 
-/** Declares the variables `issueFragments` uses, to follow an operation's own declarations. */
 export function projectFieldDeclarations(projectFields: readonly string[]): string {
   return projectFields.map((_, index) => `, $${fieldValueAlias(index)}: String!`).join('');
 }
@@ -310,7 +309,6 @@ const scalarFields = {
     .nullable(),
 };
 
-/** Decodes what `...IssueFields` selects, for a read that named these Project fields. */
 export function issueSchema(projectFields: readonly string[]) {
   return z.object({
     ...scalarFields,
@@ -329,7 +327,6 @@ export function issueSchema(projectFields: readonly string[]) {
 // biome-ignore lint/plugin/noTypeAssertion: Object.keys returns string[] rather than the schema's field names
 const issueFields = Object.keys(issueSchema([]).shape) as (keyof Issue)[];
 
-/** The fragments an operation that selects `...IssueFields` needs after its query. */
 export function issueFragments(
   projectFields: readonly string[],
   fields: readonly (keyof Issue)[] = issueFields

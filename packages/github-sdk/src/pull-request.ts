@@ -393,7 +393,6 @@ export const pullRequestSchema = z.object({
   viewerSubscription: subscriptionState.nullable(),
 });
 
-/** The fragments a selection of a pull request can use. */
 export const sharedPullRequestFragments = [
   actorFragment,
   issueReferenceFragment,
@@ -401,7 +400,6 @@ export const sharedPullRequestFragments = [
   refFragment,
 ];
 
-/** The fragments an operation that selects `...PullRequestFields` needs after its query. */
 export const pullRequestFragments = selectFields(
   { name: 'PullRequestFields', type: 'PullRequest' },
   Object.keys(pullRequestSchema.shape),

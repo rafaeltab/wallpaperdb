@@ -25,12 +25,7 @@ export function pageBounds(pageSize = largestPage, limit = Number.POSITIVE_INFIN
   return { pageSize, limit };
 }
 
-/**
- * Reads a list page after page, each with a request of its own, until GitHub has no further page
- * or `limit` entries are read. A page that cannot be read fails the whole read, so the result is
- * never a shorter list. It reports the facts of the last answer and the query cost of them all.
- * The timeout of `options` covers every page.
- */
+/** A page that cannot be read fails the whole read, so the result is never a shorter list. */
 export async function readPages<Cursor, Read extends Page<unknown, Cursor>>(
   first: Cursor,
   { pageSize, limit }: PageBounds,

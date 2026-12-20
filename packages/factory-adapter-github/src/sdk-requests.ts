@@ -28,7 +28,6 @@ export type SdkSend = <Name extends SdkOperation, Value>(
   options?: SendOptions
 ) => Promise<GitHubResult<Value>>;
 
-/** `paged` marks an operation that sends a request for each page of a list. */
 const pacing: Record<SdkOperation, { resource: 'core' | 'graphql'; write?: true; paged?: true }> = {
   readRepository: { resource: 'graphql' },
   checkIssueAccess: { resource: 'graphql' },

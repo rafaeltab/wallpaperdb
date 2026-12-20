@@ -176,14 +176,14 @@ describe('bulk generation planning', capabilityTests, () => {
   });
 
   it('summarizes a population larger than one page exactly once per Asset', async () => {
-    const bulk = harness({ populationPage: 2, pagesPerAdvance: 1 });
+    const bulk = harness({ populationPage: 3, pagesPerAdvance: 1 });
     try {
       for (let index = 0; index < 5; index++) bulk.store.addAsset('picture');
       const plan = await bulk.created({ kind: 'asset-types', assetTypes: ['picture'] });
       expect(await bulk.use((port) => port.advance())).toEqual({ progressed: true });
       expect(await bulk.inspect(plan.planId)).toMatchObject({
         readiness: 'planning',
-        plan: { assets: 2 },
+        plan: { assets: 3 },
       });
       await bulk.finish();
       expect(await bulk.inspect(plan.planId)).toMatchObject({
@@ -238,6 +238,11 @@ describe('bulk generation planning', capabilityTests, () => {
       });
       expect(rest.kind === 'plan' && rest.summaries.length).toBe(1);
       expect(rest.kind === 'plan' && rest.next).toBeUndefined();
+      const single = await bulk.inspect(plan.planId, { limit: 1 });
+      expect(single.kind === 'plan' && single.next).toEqual({
+        assetType: 'picture',
+        target: first.summaries[0]?.target,
+      });
       const clamped = await bulk.inspect(plan.planId, { limit: 1000 });
       expect(clamped.kind === 'plan' && clamped.summaries.length).toBe(3);
     } finally {
@@ -301,6 +306,21 @@ describe('bulk generation planning', capabilityTests, () => {
       'invalid-request',
     ],
     [
+      'a malformed Asset ID among valid ones',
+      { kind: 'asset-ids', assetIds: ['asset_1', 'asset 2'] },
+      'key',
+      'invalid-request',
+    ],
+    [
+      'more Asset types than one plan accepts',
+      {
+        kind: 'asset-types',
+        assetTypes: Array.from({ length: 33 }, (_, index) => `type_${index}`),
+      },
+      'key',
+      'invalid-request',
+    ],
+    [
       'a malformed idempotency key',
       { kind: 'asset-types', assetTypes: ['wallpaper'] },
       'a key',
@@ -309,6 +329,12 @@ describe('bulk generation planning', capabilityTests, () => {
     [
       'an unknown Asset type',
       { kind: 'asset-types', assetTypes: ['poster'] },
+      'key',
+      'unknown-asset-type',
+    ],
+    [
+      'an unknown Asset type among known ones',
+      { kind: 'asset-types', assetTypes: ['wallpaper', 'poster'] },
       'key',
       'unknown-asset-type',
     ],
@@ -326,6 +352,15 @@ describe('bulk generation planning', capabilityTests, () => {
     try {
       const assetIds = Array.from({ length: 500 }, (_, index) => `asset_${index}`);
       expect((await bulk.plan({ kind: 'asset-ids', assetIds })).kind).toBe('created');
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('reports no progress when no plan awaits planning', async () => {
+    const bulk = harness();
+    try {
+      expect(await bulk.use((port) => port.advance())).toEqual({ progressed: false });
     } finally {
       await bulk.close();
     }

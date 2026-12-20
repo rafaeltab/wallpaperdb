@@ -259,6 +259,39 @@ it(
 );
 
 it(
+  'fences and forgets output a quarantined materialization wrote but never recorded',
+  drivenAdapterIntegrationTests,
+  withRetiredSource(async (fixture) => {
+    const { assetId, at, retired, runtime } = fixture;
+    const orphan = rendition(retired, digestOf(retired), `${retired}:orphan`);
+    await runtime.runPromise(
+      MaterializedBytes.use((port) =>
+        port.put(
+          assetId,
+          orphan.materializedId,
+          outputBytes(`${retired}:orphan`),
+          orphan.facts.digest
+        )
+      )
+    );
+    await pool.query(
+      'INSERT INTO materialization_writes (asset_id, materialized_id, source_id) VALUES ($1, $2, $3)',
+      [assetId, orphan.materializedId, retired]
+    );
+    const work = await fixture.claim();
+    const page = await at(CleanupStore.use((store) => store.materialized(work, 100)));
+    expect(page).toEqual([...derivedIds(fixture), orphan.materializedId].sort());
+    await at(CleanupBytes.use((bytes) => bytes.reclaimMaterialized(assetId, page, work)));
+    await at(CleanupStore.use((store) => store.forgetMaterialized(work, page)));
+    expect(failureOf(await fixture.read(orphan))).toMatchObject({ _tag: 'SourceFailure' });
+    const writes = await pool.query('SELECT 1 FROM materialization_writes WHERE asset_id = $1', [
+      assetId,
+    ]);
+    expect(writes.rowCount).toBe(0);
+  })
+);
+
+it(
   'replays a page fenced before a crash under the next claim and then forgets it',
   drivenAdapterIntegrationTests,
   withRetiredSource(async (fixture) => {

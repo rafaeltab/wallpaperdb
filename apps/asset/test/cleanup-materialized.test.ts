@@ -12,7 +12,7 @@ import { TestClock } from 'effect/testing';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
-import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
+import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import {
   Cleanup,
@@ -27,6 +27,7 @@ import {
   SourceStore,
   type MaterializedRendition,
 } from '../src/capabilities/sources/index.js';
+import { activateAs } from './fixtures/authority.js';
 import { limitedSourceStorage } from './fixtures/native.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from './helpers/tags.js';
 
@@ -40,7 +41,7 @@ beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: container.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-  await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'materialized-1'));
+  await activateAs(container, 'materialized-1');
 }, 120000);
 afterAll(async () => {
   await pool?.end();

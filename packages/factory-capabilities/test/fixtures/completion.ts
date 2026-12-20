@@ -13,6 +13,7 @@ import {
   type StageEvidence,
 } from '../../src/capabilities/job/index.js';
 import { controlledStore } from './store.js';
+import { admitted } from './issues.js';
 
 export async function completionFixture(
   limit = 3,
@@ -65,6 +66,7 @@ export async function completionFixture(
           Layer.succeed(Time, { now: () => Effect.succeed(100) }),
           Layer.succeed(AgentReconciliationPolicy, { limit }),
           Layer.succeed(Issues, {
+            ...admitted,
             validateDependencies: () => Effect.succeed(dependencyResult),
             verifyHandback: () =>
               Effect.gen(function* () {

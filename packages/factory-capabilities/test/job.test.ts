@@ -13,6 +13,7 @@ import {
 } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
 import { capabilityTests } from './helpers/tags.js';
+import { admitted, admittedWithoutPullRequest } from './fixtures/issues.js';
 
 it(
   'holds a new implementation when its PR base fails CI during provider preparation',
@@ -33,6 +34,7 @@ it(
       Layer.succeed(Time, { now: () => Clock.currentTimeMillis }),
       Layer.succeed(JobStore, store),
       Layer.succeed(Issues, {
+        ...admittedWithoutPullRequest,
         inspect: () =>
           Effect.sync(() => ({
             open: true,
@@ -44,7 +46,6 @@ it(
             url: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
             ...(passing && { prerequisite: { base, prBase, pullRequest: 591, evidence: '[]' } }),
           })),
-        pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
       }),
       Layer.succeed(Execution, {
         prepareLaunch: () =>
@@ -135,7 +136,7 @@ async function freshRetryWithPreparedLaunch() {
     Layer.succeed(AgentReconciliationPolicy, { limit: 0 }),
     Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
     Layer.succeed(Issues, {
-      pullRequest: () => Effect.succeed({ kind: 'absent' }),
+      ...admittedWithoutPullRequest,
       inspect: (_issue, candidate) =>
         Effect.sync(() => {
           inspections.push(candidate);
@@ -328,7 +329,7 @@ it(
       Layer.succeed(Time, { now: () => Clock.currentTimeMillis }),
       Layer.succeed(JobStore, store),
       Layer.succeed(Issues, {
-        pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+        ...admittedWithoutPullRequest,
         inspect: () =>
           Effect.succeed({
             open: true,
@@ -444,6 +445,7 @@ it.each([
       Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
       Layer.succeed(JobStore, store),
       Layer.succeed(Issues, {
+        ...admittedWithoutPullRequest,
         inspect: () =>
           Effect.succeed({
             open: true,
@@ -454,7 +456,6 @@ it.each([
             blockersReady: true,
             url: 'https://github.com/rafaeltab/wallpaperdb/issues/729',
           }),
-        pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
       }),
       Layer.succeed(Execution, {
         launch: () => Effect.succeed({ kind: 'submitted' as const }),
@@ -637,6 +638,7 @@ it.each([
       }),
       Layer.succeed(Time, { now: () => Effect.succeed(3000) }),
       Layer.succeed(Issues, {
+        ...admitted,
         inspect: () => Effect.die('No new admission'),
         pullRequest: () =>
           replacement && !unavailable && !closed
@@ -849,8 +851,8 @@ async function investigationFixture(
               }),
           }),
           Layer.succeed(Issues, {
+            ...admittedWithoutPullRequest,
             inspect: () => Effect.die('No new admission during reconciliation'),
-            pullRequest: () => Effect.succeed({ kind: 'absent' }),
           }),
           Layer.succeed(Execution, {
             launch: () => Effect.die('Uncertain effects must not be repeated'),
@@ -1077,7 +1079,7 @@ it.each([
                 }),
             }),
             Layer.succeed(Issues, {
-              pullRequest: () => Effect.succeed({ kind: 'absent' }),
+              ...admittedWithoutPullRequest,
               inspect: () =>
                 Effect.succeed({
                   open: true,
@@ -1204,7 +1206,7 @@ it.each(['eligible', 'unauthorized', 'superseded', 'claimed', 'unplanned'] as co
             : store.claimLaunch(disposition),
       }),
       Layer.succeed(Issues, {
-        pullRequest: () => Effect.succeed({ kind: 'absent' }),
+        ...admittedWithoutPullRequest,
         observeImplementationBase: (pr) =>
           Effect.sync(() => {
             expect(pr).toBe(command.basePullRequest);

@@ -30,6 +30,7 @@ import { planningSafetyContract } from './fixtures/planning-safety-contract.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import { controlledStore } from './fixtures/store.js';
 import { capabilityTests } from './helpers/tags.js';
+import { admittedWithoutPullRequest } from './fixtures/issues.js';
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
@@ -341,7 +342,7 @@ async function createRetrySchedulerHarness(
     ),
     Layer.provide(
       Layer.succeed(Issues, {
-        pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+        ...admittedWithoutPullRequest,
         inspect: () => Effect.fail(new Unavailable({ operation: 'inspect', cause: 'unused' })),
         registerStack: (stack) =>
           Effect.sync(() => {
@@ -577,7 +578,7 @@ it(
     };
 
     const issues: Issues = {
-      pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+      ...admittedWithoutPullRequest,
       inspect: () => Effect.fail(new Unavailable({ operation: 'inspect', cause: 'unused' })),
       validateDependencies: () => Effect.succeed('valid' as const),
       verifyHandback: () =>
@@ -754,7 +755,7 @@ it(
       ),
       Layer.provide(
         Layer.succeed(Issues, {
-          pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+          ...admittedWithoutPullRequest,
           inspect: () => Effect.fail(new Unavailable({ operation: 'inspect', cause: 'unused' })),
         })
       ),

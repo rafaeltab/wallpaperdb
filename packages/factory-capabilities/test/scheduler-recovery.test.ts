@@ -24,6 +24,7 @@ import {
 import { controlledStore } from './fixtures/store.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import { capabilityTests } from './helpers/tags.js';
+import { admittedWithoutPullRequest } from './fixtures/issues.js';
 const base = 'a'.repeat(40);
 function setup(lostSend = true, immediate = false) {
   const schedule = controlledScheduleStore();
@@ -33,6 +34,7 @@ function setup(lostSend = true, immediate = false) {
   const launches: number[] = [];
   let sends = 0;
   const issues: Issues = {
+    ...admittedWithoutPullRequest,
     inspect: (n) =>
       Effect.succeed({
         selectionBase: base,
@@ -45,7 +47,6 @@ function setup(lostSend = true, immediate = false) {
         blockersReady: true,
         url: `https://github.com/rafaeltab/wallpaperdb/issues/${n}`,
       }),
-    pullRequest: () => Effect.succeed({ kind: 'absent' }),
   };
   const pool: JobPool = {
     job: (number) =>

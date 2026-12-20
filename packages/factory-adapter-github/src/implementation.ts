@@ -335,7 +335,7 @@ export function githubIssues(config: {
       return { ...issue, ...readiness };
     });
   }
-  const checkAdmission: NonNullable<Issues['checkAdmission']> = (number) =>
+  const checkAdmission: Issues['checkAdmission'] = (number) =>
     Effect.gen(function* () {
       // Without a sync to compare against, inspection itself reads current GitHub state.
       if (!config.synced) return { kind: 'admitted' as const };

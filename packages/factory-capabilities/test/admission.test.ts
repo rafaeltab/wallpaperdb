@@ -12,6 +12,7 @@ import {
   type Issues as IssuePort,
 } from '../src/capabilities/job/index.js';
 import { capabilityTests } from './helpers/tags.js';
+import { admittedWithoutPullRequest } from './fixtures/issues.js';
 const facts = {
   open: true,
   author: 'rafaeltab',
@@ -35,7 +36,7 @@ function setup(
           Layer.succeed(Time, { now: () => Clock.currentTimeMillis }),
           Layer.succeed(JobStore, store),
           Layer.succeed(Issues, {
-            pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+            ...admittedWithoutPullRequest,
             inspect,
           }),
           Layer.succeed(Execution, {

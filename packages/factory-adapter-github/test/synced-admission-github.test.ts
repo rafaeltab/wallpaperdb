@@ -201,7 +201,7 @@ async function freshCheck(host: Host, interception: Interception) {
     base: host.base,
     synced: () => Effect.succeed(evidence),
   });
-  return Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'));
+  return Effect.runPromise(issues.checkAdmission(1));
 }
 
 const stackReads = (host: Host) =>
@@ -354,9 +354,7 @@ it(
       });
       const check = async () => {
         const before = host.github.requests().length;
-        const decision = await Effect.runPromise(
-          issues.checkAdmission?.(1) ?? Effect.die('Missing fresh admission check')
-        );
+        const decision = await Effect.runPromise(issues.checkAdmission(1));
         return { decision, requests: host.github.requests().slice(before) };
       };
 
@@ -439,11 +437,7 @@ it(
       await host.save(project(host, 'd'.repeat(40)));
       evidence = await evidenceOf(host, published)();
 
-      expect(
-        await Effect.runPromise(
-          issues.checkAdmission?.(1) ?? Effect.die('Missing fresh admission check')
-        )
-      ).toEqual({
+      expect(await Effect.runPromise(issues.checkAdmission(1))).toEqual({
         kind: 'rejected',
         reason: 'Pull request #20 of blocker #2 changed its head or state since the sync.',
       });
@@ -536,9 +530,9 @@ it(
 
       host.github.failNextRequest({ kind: 'unavailable' });
 
-      await expect(
-        Effect.runPromise(issues.checkAdmission?.(1) ?? Effect.die('Missing check'))
-      ).rejects.toMatchObject({ operation: 'fresh-admission-check' });
+      await expect(Effect.runPromise(issues.checkAdmission(1))).rejects.toMatchObject({
+        operation: 'fresh-admission-check',
+      });
     })
 );
 

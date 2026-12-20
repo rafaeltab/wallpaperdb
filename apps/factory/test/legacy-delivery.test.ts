@@ -72,6 +72,7 @@ it(
               Layer.succeed(Execution, adapter),
               Layer.succeed(Time, { now: () => Effect.succeed(2) }),
               Layer.succeed(Issues, {
+                checkAdmission: () => Effect.succeed({ kind: 'admitted' as const }),
                 pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
                 inspect: () =>
                   Effect.succeed({

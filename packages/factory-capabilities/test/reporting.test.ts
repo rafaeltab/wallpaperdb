@@ -9,6 +9,7 @@ import {
 } from '../src/capabilities/observe/index.js';
 import { controlledObservations } from './fixtures/observations.js';
 import { capabilityTests } from './helpers/tags.js';
+import { admittedWithoutPullRequest } from './fixtures/issues.js';
 
 const issue: IssueObservation = {
   number: 1,
@@ -260,6 +261,7 @@ it.each(['submitted', 'uncertain'] as const)(
             time,
             Layer.succeed(JobStore, controlledStore()),
             Layer.succeed(Issues, {
+              ...admittedWithoutPullRequest,
               inspect: () =>
                 Effect.succeed({
                   open: true,
@@ -270,7 +272,6 @@ it.each(['submitted', 'uncertain'] as const)(
                   blockersReady: true,
                   url: issue.url,
                 }),
-              pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
             }),
             Layer.succeed(Execution, {
               launch: () =>
@@ -371,6 +372,7 @@ it.each(['submitted', 'uncertain'] as const)(
             time,
             Layer.succeed(JobStore, jobs),
             Layer.succeed(Issues, {
+              ...admittedWithoutPullRequest,
               inspect: () =>
                 Effect.succeed({
                   open: true,
@@ -381,7 +383,6 @@ it.each(['submitted', 'uncertain'] as const)(
                   blockersReady: true,
                   url: issue.url,
                 }),
-              pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
             }),
             Layer.succeed(Execution, {
               launch: (active) =>
@@ -677,6 +678,7 @@ it.each([false, true])(
                 }),
             }),
             Layer.succeed(Issues, {
+              ...admittedWithoutPullRequest,
               inspect: () =>
                 Effect.succeed({
                   open: true,
@@ -687,7 +689,6 @@ it.each([false, true])(
                   blockersReady: true,
                   url: issue.url,
                 }),
-              pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
             }),
             Layer.succeed(Execution, {
               launch: () => Effect.succeed({ kind: 'submitted' as const }),
@@ -791,8 +792,8 @@ it(
             time,
             Layer.succeed(JobStore, jobs),
             Layer.succeed(Issues, {
+              ...admittedWithoutPullRequest,
               inspect: () => Effect.die('No issue inspection expected'),
-              pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
             }),
             Layer.succeed(Execution, {
               launch: () => Effect.die('No launch expected'),

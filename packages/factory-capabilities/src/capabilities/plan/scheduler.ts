@@ -713,7 +713,7 @@ function inadmissibleReason(
 }
 /** One fresh read guards a manual admission. A rejection reserves nothing. */
 function freshAdmissionRefusal(issues: Issues, issue: number) {
-  return (issues.checkAdmission?.(issue) ?? Effect.succeed({ kind: 'admitted' as const })).pipe(
+  return issues.checkAdmission(issue).pipe(
     Effect.tap((check) =>
       check.kind === 'rejected'
         ? Effect.logWarning('Fresh admission check rejected manual start', {

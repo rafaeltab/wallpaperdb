@@ -13,6 +13,9 @@ import {
 } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
 import { capabilityTests } from './helpers/tags.js';
+import { admitted } from './fixtures/issues.js';
+
+const repository = 'https://github.com/rafaeltab/wallpaperdb';
 
 it.each([undefined, 'first'])(
   'requires fresh accepted stages and matching current CI before reporting readiness (action %s)',
@@ -33,7 +36,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
   let anotherPullOnBranch = false;
   let releasedOwner = false;
   let publishedCommit = 'b'.repeat(40);
-  const owningUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+  const owningUrl = `${repository}/pull/999`;
   const baseBranch = actionId ? 'parent' : 'main';
   const basePullRequest = actionId ? 998 : undefined;
   const registrations: unknown[] = [];
@@ -43,6 +46,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
     Layer.succeed(JobStore, store),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
+      ...admitted,
       registerStack: (publication) =>
         Effect.gen(function* () {
           expect((yield* store.readControl()).publication).toMatchObject({
@@ -63,7 +67,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
         return Effect.succeed({
           kind: 'found' as const,
           number,
-          url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
+          url: `${repository}/pull/${number}`,
           commit: publishedCommit,
           base: baseBranch,
           ready: ci,
@@ -78,7 +82,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
           projectStatus: 'Planned',
           blockers: [],
           blockersReady: true,
-          url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+          url: `${repository}/issues/577`,
           prerequisite: {
             base: 'a'.repeat(40),
             prBase: baseBranch,
@@ -112,7 +116,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
           stageIndex: request.index,
           commit: 'b'.repeat(40),
           accepted: accepted && request.index === stage && !releasedOwner,
-          linked: ['https://github.com/rafaeltab/wallpaperdb/pull/999'],
+          linked: [`${repository}/pull/999`],
         }),
       sendStage: (_intent, request) =>
         Effect.sync(() => {
@@ -246,7 +250,7 @@ async function stagesFixture() {
   let runId = 'run-1';
   let commit = 'b'.repeat(40);
   let accepted = true;
-  let links = ['https://github.com/rafaeltab/wallpaperdb/pull/999'];
+  let links = [`${repository}/pull/999`];
   let prCommit = commit;
   let reviewedCommit: string | undefined;
   let prKind: 'found' | 'absent' | 'ambiguous' = 'found';
@@ -284,7 +288,8 @@ async function stagesFixture() {
     }),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
-      ciRepairApplicable: (names: readonly string[]) =>
+      ...admitted,
+      ciRepairApplicable: (names) =>
         Effect.sync(() => names.some((name) => !ignoredCiChecks.includes(name))),
       inspect: () =>
         Effect.succeed({
@@ -294,14 +299,14 @@ async function stagesFixture() {
           projectStatus: 'Planned',
           blockers: [],
           blockersReady: true,
-          url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+          url: `${repository}/issues/577`,
         }),
       pullRequest: () =>
         Effect.succeed(
           prKind === 'found'
             ? {
                 kind: 'found' as const,
-                url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+                url: `${repository}/pull/999`,
                 commit: prCommit,
                 reviewedCommit,
                 parent: 'e'.repeat(40),
@@ -478,7 +483,7 @@ it('does not accept publication that changed the reviewed commit', capabilityTes
 it.each([
   { links: [] },
   { links: ['https://github.com/other/repo/pull/999'] },
-  { links: ['https://github.com/rafaeltab/wallpaperdb/pull/998'] },
+  { links: [`${repository}/pull/998`] },
   { prCommit: 'c'.repeat(40) },
   { prKind: 'absent' as const },
   { prKind: 'ambiguous' as const },

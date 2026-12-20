@@ -61,6 +61,7 @@ import {
   InspectionHealth,
 } from './adapters/inspection/index.js';
 import {
+  createStagedByteBudget,
   sourcePostgresLayer,
   sourceStorageLayer,
   renditionProcessorLayer,
@@ -122,6 +123,7 @@ function authorityComposition(config: Config) {
   // The process's one limiter spans intake, on-request transforms, supplementary inspection,
   // materialization and legacy delivery.
   const native = processNativeWorkLayer(authority.nativeProcessing);
+  const stagedBudget = createStagedByteBudget(authority.sourceOperations.maxStagedBytes);
   const sourceStorage = sourceStorageLayer({
     endpoint: config.s3Endpoint,
     region: config.s3Region,
@@ -131,12 +133,12 @@ function authorityComposition(config: Config) {
     reclamationTimeoutMs: authority.sourceOperations.reclamationTimeoutMs,
     transferTimeoutMs: authority.sourceOperations.transferTimeoutMs,
     maxConcurrentTransfers: authority.sourceOperations.maxConcurrentTransfers,
-    maxStagedBytes: authority.sourceOperations.maxStagedBytes,
+    stagedBudget,
     inspectionTimeoutMs: authority.inspection.timeoutMs,
   }).pipe(Layer.provide(native));
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
-    maxStagedBytes: authority.sourceOperations.maxStagedBytes,
+    stagedBudget,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
   const sources = sourcesLayer({
     revision: authority.identity,

@@ -14,13 +14,18 @@ export const initialReuseQualityGate: ReuseQualityGate = {
 export function resolveReuseQualityGate(input: Partial<ReuseQualityGate> = {}): ReuseQualityGate {
   return { ...initialReuseQualityGate, ...input };
 }
+/** Measured worst admitted wallpaper inspection path: 0.75 s and 340 MiB child RSS
+ * (scripts/measure-inspection.ts). Shared by authority config and mandatory intake probing. */
+export const initialInspectionTimeoutMs = 30000;
+
 /** Confirmed 64 MiB generated wallpaper cap and measured proportional SDR resize and
  * materialization limits (scripts/measure-renditions.ts and scripts/measure-materialization.ts:
- * 100 MP resizes stayed under 4.1 s and 450 MiB child RSS; boundary sdr-hq-2 AVIF peaked at
+ * 100 MP resizes stayed under 4.2 s and 450 MiB child RSS; boundary sdr-hq-2 AVIF peaked at
  * 29.2 s for 100 MP -> 4K and 24.8 s / 1,385 MiB child RSS / 60.95 MiB output for 8K -> 8K
- * alone, growing 12-21% beside foreground work, so the 60 s deadline keeps >=2x headroom without
- * lowering dimensions or quality). Animation limits keep the measured worst frame work, noisy
- * 190-frame WebP at 16.3 s / 219 MiB scratch and noisy GIF near 12 s, well within 60 s. */
+ * alone, growing 12-21% beside foreground work, so the 60 s deadline keeps ~2x headroom alone
+ * and ~1.7x beside foreground without lowering dimensions or quality). Animation limits keep the
+ * measured worst frame work, noisy 190-frame WebP at 16.3 s / 219 MiB scratch and noisy GIF near
+ * 12 s, well within 60 s. */
 export const initialRenditionLimits: RenditionLimits = {
   maxWidth: 7680,
   maxHeight: 7680,

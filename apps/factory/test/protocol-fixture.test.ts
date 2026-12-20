@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { githubClient } from '@wallpaperdb/factory-adapter-github';
@@ -222,19 +222,27 @@ it(
     try {
       await host.save({ holds: ['boundary'] });
       const errors: string[] = [];
+      let settled = false;
       const holding = runProtocol(
         { FACTORY_FIXTURE: host.configFile },
         [process.execPath, 'gh', 'hold', 'boundary'],
         { log: () => undefined, error: (text) => errors.push(text) }
+      ).then(
+        (code) => ({ code, errors }),
+        (error: unknown) => ({ error })
       );
+      void holding.finally(() => {
+        settled = true;
+      });
       await vi.waitFor(async () =>
         expect(await readFile(join(host.directory, 'held-boundary'), 'utf8')).toBe('boundary')
       );
       vi.setSystemTime(Date.now() + 60 * 60_000);
       // biome-ignore lint/plugin/noTestSetTimeout: lets the hold poll its deadline several times after the test clock moved
       await delay(200);
+      expect(settled).toBe(false);
       await writeFile(join(host.directory, 'release-boundary'), 'continue');
-      expect({ code: await holding, errors }).toEqual({ code: 0, errors: [] });
+      expect(await holding).toEqual({ code: 0, errors: [] });
     } finally {
       vi.useRealTimers();
       await host.cleanup();

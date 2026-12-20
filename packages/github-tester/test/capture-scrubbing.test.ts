@@ -47,7 +47,7 @@ it(
           headers: {
             accept: 'application/vnd.github+json',
             'x-github-api-version': '2022-11-28',
-            'user-agent': 'wallpaperdb-github-sdk',
+            'user-agent': 'github-sdk',
             'content-type': 'application/json',
             host: '127.0.0.1:4000',
             connection: 'keep-alive',
@@ -65,7 +65,7 @@ it(
     expect(scrubbed.request.headers).toEqual({
       accept: 'application/vnd.github+json',
       'content-type': 'application/json',
-      'user-agent': 'wallpaperdb-github-sdk',
+      'user-agent': 'github-sdk',
       'x-github-api-version': '2022-11-28',
     });
   }

@@ -11,73 +11,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type TestContext, test } from "vitest";
+import {
+	env,
+	make,
+	output,
+	plannedTask,
+	plannedTasks,
+} from "./lib/make-dry-run.ts";
 import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
 import { functionalDetailTests, serviceCompositionTests } from "./test-tags.ts";
-
-// Do not inherit selectors or dry-run flags from the parent make invocation.
-const env: NodeJS.ProcessEnv = {
-	...process.env,
-	MAKEFLAGS: "",
-	MFLAGS: "",
-	MAKELEVEL: "0",
-};
-for (const selector of [
-	"PACKAGE",
-	"SERVICE",
-	"DB",
-	"SCRIPT",
-	"ARGS",
-	"FORCE",
-	"AFFECTED",
-	"CI_CONCURRENCY",
-	"COVERAGE_CONCURRENCY",
-	"COVERAGE_DOCKER_CONCURRENCY",
-	"COVERAGE_TURBO_CONCURRENCY",
-	"CRAP_THRESHOLD",
-	"COMPACT_OUTPUT",
-	"CI_OUTPUT_LOGS",
-	"TURBO_NO_UPDATE_NOTIFIER",
-]) {
-	delete env[selector];
-}
-
-function make(...args: string[]) {
-	return spawnSync("make", ["--no-print-directory", "-n", ...args], {
-		encoding: "utf8",
-		env,
-	});
-}
-function output(...args: string[]) {
-	const result = make(...args);
-	expect(result.status, result.stderr).toBe(0);
-	return result.stdout;
-}
-function plannedTasks(target: string, workspace: string) {
-	const packageName = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-	const result = spawnSync(
-		"make",
-		[
-			"--no-print-directory",
-			target,
-			`PACKAGE=${workspace}`,
-			`TURBO_FLAGS=--filter=${packageName} --dry=json`,
-		],
-		// Turbo dry-run plans include whole-checkout inputs and exceed the 1 MiB default.
-		{ encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 },
-	);
-	expect(result.status, result.stderr).toBe(0);
-	return JSON.parse(result.stdout).tasks;
-}
-
-function plannedTask(target: string, workspace: string, taskName: string) {
-	const packageName = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-	const task = plannedTasks(target, workspace).find(
-		(entry: { taskId: string }) =>
-			entry.taskId === `${packageName}#${taskName}`,
-	);
-	expect(task, `${workspace} must plan ${taskName}`).toBeTruthy();
-	return task;
-}
 
 function workspaceFixture(t: TestContext & object) {
 	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-make-selector-"));
@@ -1287,6 +1229,7 @@ test.each([
 	["check"],
 	["coverage"],
 	["coverage-tasks"],
+	["check-package", "PACKAGE=web"],
 ])(
 	"%s shows only failed task logs unless COMPACT_OUTPUT=0",
 	serviceCompositionTests,

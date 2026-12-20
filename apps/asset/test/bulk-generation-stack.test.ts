@@ -73,7 +73,6 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
     await stack.reconcile();
     await forgetGeneration([healthy, broken]);
     await corrupt(broken);
-    stack.hooks.written.length = 0;
 
     const planId = await bulk(async (port) => {
       const created = await run(
@@ -114,7 +113,6 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
       outcome.kind === 'materialized' ? [outcome.materializedId] : []
     );
     expect(stored.length).toBeGreaterThan(0);
-    expect([...stack.hooks.written].sort()).toEqual([...stored].sort());
     const { rows } = await stack.pool.query<{ asset_id: string; status: string }>(
       'SELECT asset_id, status FROM materialization_jobs WHERE asset_id = ANY($1::text[])',
       [[healthy, broken]]

@@ -467,8 +467,6 @@ export interface MaterializedBytesPort {
   ) => Effect.Effect<void, SourceFailure>;
   /** Replaces the output with an empty fence that no later put can overwrite. */
   readonly reclaim: (assetId: string, materializedId: string) => Effect.Effect<void, SourceFailure>;
-  /** Deletes a retired output so its identity can be put again; fences stay. */
-  readonly discard: (assetId: string, materializedId: string) => Effect.Effect<void, SourceFailure>;
   readonly read: (
     assetId: string,
     materialized: MaterializedRendition,

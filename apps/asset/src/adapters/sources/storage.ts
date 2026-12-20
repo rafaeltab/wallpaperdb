@@ -7,7 +7,6 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   S3Client,
-  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -69,8 +68,6 @@ interface Options {
 const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
 const sourceKey = (asset: string, source: string) =>
   `asset-layout-1/assets/${asset}/sources/${source}/original`;
-/** The object changed since it was inspected. */
-const preconditionFailed = (cause: unknown) => Object(cause).$metadata?.httpStatusCode === 412;
 function materializedKey(asset: string, materializedId: string) {
   if (!isMaterializedId(materializedId))
     throw new SourceStorageError({ message: 'Invalid Materialized identity' });
@@ -271,32 +268,6 @@ export function sourceStorageLayer(options: Options) {
               AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
             )
           ),
-        discard: (assetId, materializedId) =>
-          run('discard-materialized', async (signal) => {
-            const key = materializedKey(assetId, materializedId);
-            const bounded = AbortSignal.any([
-              signal,
-              AbortSignal.timeout(operations.reclamationTimeoutMs),
-            ]);
-            const head = await client
-              .send(new HeadObjectCommand({ Bucket: options.bucket, Key: key }), {
-                abortSignal: bounded,
-              })
-              .catch((cause: { name?: string }) => {
-                if (cause?.name === 'NotFound') return null;
-                throw cause;
-              });
-            if (!head?.ETag || head.Metadata?.reclaimed === 'true') return;
-            // Only the inspected output goes: a fence written since then stays.
-            await client
-              .send(
-                new DeleteObjectCommand({ Bucket: options.bucket, Key: key, IfMatch: head.ETag }),
-                { abortSignal: bounded }
-              )
-              .catch((cause: unknown) => {
-                if (!preconditionFailed(cause)) throw cause;
-              });
-          }),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
           run('read-materialized', async (signal) => {
             const key = materializedKey(assetId, rendition.materializedId);

@@ -34,7 +34,6 @@ const runtime = ManagedRuntime.make(
         Layer.succeed(MaterializedBytes, {
           put: () => Effect.die('unused'),
           reclaim: () => Effect.die('unused'),
-          discard: () => Effect.die('unused'),
           read: () => Effect.die('unused'),
         }),
         Layer.succeed(SourceBytes, {

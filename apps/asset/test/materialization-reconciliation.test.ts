@@ -89,12 +89,13 @@ describe('materialization settlement', capabilityTests, () => {
       );
       expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
       expect(asset.jobs.map((job) => job.sourceId)).toEqual(['source_a', 'source_c']);
-      // The target now comes from source_c, so source_a's output is retired.
+      expect(asset.bytes.objects.size).toBe(2);
+      // The target now comes from source_c, so source_a's output leaves eligibility.
       const [current] = (await asset.report()).flatMap(({ outcome }) =>
         outcome.kind === 'materialized' ? [outcome.materializedId] : []
       );
-      expect([...asset.bytes.objects.keys()]).toEqual([`asset_1/${current}`]);
-      expect(await asset.pendingWrites()).toEqual([]);
+      expect(asset.sources.recorded).toEqual([current]);
+      expect((await asset.pendingWrites()).map(({ sourceId }) => sourceId)).toEqual(['source_a']);
     } finally {
       await asset.dispose();
     }

@@ -40,6 +40,12 @@ import {
   CleanupHealth,
 } from './adapters/cleanup/index.js';
 import { sourcesLayer } from './capabilities/sources/index.js';
+import { makeMaterializationLayer } from './capabilities/materialization/index.js';
+import {
+  materializationPostgresLayer,
+  materializationWorkerLayer,
+  MaterializationHealth,
+} from './adapters/materialization/index.js';
 import { nativeWorkLayer } from './adapters/native/index.js';
 import { makeInspectionLayer } from './capabilities/inspection/index.js';
 import {
@@ -105,7 +111,8 @@ function authorityComposition(config: Config) {
     ...authority.delivery,
     leaseMs: 30000,
   });
-  // One limiter instance spans intake, rendition processing and supplementary inspection.
+  // One limiter instance spans intake, rendition processing, supplementary inspection and
+  // materialization.
   const native = nativeWorkLayer(authority.nativeProcessing);
   const sourceStorage = sourceStorageLayer({
     endpoint: config.s3Endpoint,
@@ -157,6 +164,28 @@ function authorityComposition(config: Config) {
   const inspectionWorker = inspectionWorkerLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(inspection, inspectionPersistence))
   );
+  const materializationPersistence = materializationPostgresLayer({
+    databaseUrl: config.databaseUrl,
+    ...authority.delivery,
+    // A claim outlives one complete per-file processing deadline; each file renews it.
+    leaseMs: authority.renditionProcessing.timeoutMs + 30000,
+  });
+  const materialization = makeMaterializationLayer(
+    authority.materialization,
+    authority.renditionProcessing
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        materializationPersistence,
+        sourcePersistence,
+        sourceStorage,
+        renditionProcessor
+      )
+    )
+  );
+  const materializationWorker = materializationWorkerLayer(commandOptions).pipe(
+    Layer.provide(Layer.merge(materialization, materializationPersistence))
+  );
   const notifications = operatorWebhookLayer({
     ...commandOptions,
     target: authority.operatorNotification,
@@ -171,6 +200,7 @@ function authorityComposition(config: Config) {
       const sourceConfirmation = yield* SourceConfirmationHealth;
       const cleanupHealth = yield* CleanupHealth;
       const inspectionHealth = yield* InspectionHealth;
+      const materializationHealth = yield* MaterializationHealth;
       return {
         identity: identity.check,
         check: () =>
@@ -180,6 +210,7 @@ function authorityComposition(config: Config) {
             sourceConfirmation.check(),
             cleanupHealth.check(),
             inspectionHealth.check(),
+            materializationHealth.check(),
           ]).pipe(Effect.map((values) => values.every(Boolean))),
       };
     })
@@ -191,7 +222,8 @@ function authorityComposition(config: Config) {
         authentication,
         sourcePublisher,
         reclamation,
-        inspectionWorker
+        inspectionWorker,
+        materializationWorker
       )
     )
   );

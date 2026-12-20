@@ -52,6 +52,7 @@ export const storedRendition = (
   sourceId: 'src_stored',
   sourceDigest: '1'.repeat(64),
   profileRevision: 'sdr-hq-1',
+  provenance: { path: 'sdr-resize', sdrPrecedence: 'authored-sdr', privacy: 'generated-output-1' },
   facts: {
     width: 960,
     height: 540,

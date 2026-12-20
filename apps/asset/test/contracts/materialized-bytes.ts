@@ -5,32 +5,22 @@ import type {
   MaterializedBytesPort,
   MaterializedRendition,
 } from '../../src/capabilities/sources/index.js';
+import { storedOutput } from '../fixtures/materialized.js';
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const bytes = new Uint8Array([5, 6, 7, 8, 9]);
 const changed = new Uint8Array([9, 8, 7, 6, 5]);
 
 function rendition(materializedId: string): MaterializedRendition {
-  return {
+  return storedOutput({
     materializedId,
     sourceId: 'source',
     sourceDigest: '1'.repeat(64),
-    profileRevision: 'sdr-hq-1',
-    facts: {
-      width: 1,
-      height: 1,
-      format: 'png',
-      mimeType: 'image/png',
-      byteLength: bytes.byteLength,
-      digest: sha256(bytes),
-      motion: 'static',
-      range: 'sdr',
-      gamut: 'srgb',
-      depth: { kind: 'single', bits: 8 },
-      alpha: 'opaque',
-      orientation: 1,
-    },
-  };
+    bytes,
+    width: 1,
+    height: 1,
+    format: 'png',
+  });
 }
 
 export function materializedBytesContract(

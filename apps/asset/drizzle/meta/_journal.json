@@ -169,6 +169,13 @@
       "when": 1797733465335,
       "tag": "0023_activate-materialization",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797737813148,
+      "tag": "0024_materialization-jobs",
+      "breakpoints": true
     }
   ]
 }

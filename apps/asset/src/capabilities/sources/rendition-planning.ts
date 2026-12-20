@@ -1,7 +1,6 @@
 import type {
   AcceptedSource,
   MaterializedRendition,
-  QualifiedPathKind,
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
   Rendition,
@@ -46,6 +45,7 @@ import {
 } from './proportional-geometry.js';
 import { animationWithinLimits, motionOf, requestedMotion } from './rendition-motion.js';
 import { materializationProfiles, reusablePlan, storedInputPlan } from './rendition-reuse.js';
+import { sdrPrecedenceRank, storedPrecedenceRank } from './sdr-precedence.js';
 
 export type { ProcessingPlan } from './processing-plan.js';
 
@@ -444,17 +444,6 @@ function countTransformSteps(
   return Math.max(1, changed.filter(Boolean).length);
 }
 
-function sdrPrecedenceRank(
-  sdrRequired: boolean,
-  src: CompleteSourceFacts,
-  path: QualifiedPathKind | 'exact'
-): 0 | 1 | 2 {
-  if (!sdrRequired) return 0;
-  if (src.range === 'sdr' && src.depth.kind !== 'gain-map') return 0;
-  if (src.depth.kind === 'gain-map' && path === 'embedded-sdr-base') return 1;
-  return 2;
-}
-
 interface RankedBase {
   readonly source: AcceptedSource;
   readonly sdrRank: 0 | 1 | 2;
@@ -575,6 +564,7 @@ function storedCandidates(
     if (!usableStored(stored, direct.source, ctx)) return [];
     const base = {
       ...direct,
+      sdrRank: storedPrecedenceRank(ctx.sdrRequired, direct.sdrRank, stored.provenance),
       area: storedArea(stored),
       materializedId: stored.materializedId,
     };

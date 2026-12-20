@@ -1,5 +1,11 @@
 import { Context, Data, type Effect } from 'effect';
 import type { OwnedAsset, Owner, CommandContext } from '../lifecycle/index.js';
+import type {
+  MaterializedRecordOutcome,
+  MaterializedRendition,
+  StoredProfile,
+} from './materialized-rendition.js';
+export * from './materialized-rendition.js';
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
   readonly maxActiveSources: number;
@@ -275,6 +281,9 @@ export interface RenditionProcessingJob {
   readonly alphaOperation: RenditionAlphaOperation;
   readonly maxOutputBytes: number;
   readonly readExpiresAt: number;
+  /** Set for stored output: encodes with this stored profile as background native work,
+   * rather than serving a waiting request with the on-request encoding. */
+  readonly storedProfile?: StoredProfile;
 }
 export type RenditionProcessingResult =
   | {
@@ -323,24 +332,6 @@ export interface Candidate extends CandidateIntent {
   reason?: string;
   sourceSetRevision?: string;
 }
-/** A stored Generated rendition of one Source. It is recorded only after its bytes are durable,
- * with the actual facts of those bytes and the encoding profile that produced them. */
-export interface MaterializedRendition {
-  /** Immutable identity: 64 lowercase hexadecimal characters. */
-  readonly materializedId: string;
-  readonly sourceId: string;
-  /** Digest of the Source bytes it was generated from. */
-  readonly sourceDigest: string;
-  readonly profileRevision: string;
-  readonly facts: RenditionProcessingFacts;
-}
-export const isMaterializedId = (value: string) => /^[a-f0-9]{64}$/.test(value);
-export type MaterializedRecordOutcome =
-  | 'recorded'
-  | 'replayed'
-  | 'conflict'
-  | 'unavailable'
-  | 'invalid';
 export interface AcceptedSource {
   readonly sourceId: string;
   readonly facts: SourceFacts;
@@ -484,6 +475,8 @@ export interface MaterializedBytesPort {
     bytes: Uint8Array,
     digest: string
   ) => Effect.Effect<void, SourceFailure>;
+  /** Replaces the output with an empty reclaimed fence that no later put can overwrite. */
+  readonly reclaim: (assetId: string, materializedId: string) => Effect.Effect<void, SourceFailure>;
   readonly read: (
     assetId: string,
     materialized: MaterializedRendition,

@@ -30,3 +30,4 @@ export {
 export { createWebpAnimationWriter } from './webp-animation.js';
 export { encodeSdrHq1 } from './materialization-profile.js';
 export { inspectSharpFacts } from './sharp-facts.js';
+export { encodeRendition } from './output-encoding.js';

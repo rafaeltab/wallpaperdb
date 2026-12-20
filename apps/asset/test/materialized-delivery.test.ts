@@ -276,6 +276,11 @@ async function storeRendition(
     sourceId,
     sourceDigest,
     profileRevision: 'sdr-hq-1',
+    provenance: {
+      path: 'sdr-resize',
+      sdrPrecedence: 'authored-sdr',
+      privacy: 'generated-output-1',
+    },
     facts: {
       width: facts.width,
       height: facts.height,

@@ -23,11 +23,15 @@ export {
   type RenditionQualification,
   type QualifiedOutput,
   type RenditionProcessingJob,
+  type StoredProfile,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
   type Candidate,
   type AcceptedSource,
   type MaterializedRendition,
+  type MaterializedProvenance,
+  type SdrPrecedence,
+  generatedOutputPrivacy,
   isMaterializedId,
   type MaterializedBytesPort,
   type MaterializedRecordsPort,
@@ -49,6 +53,12 @@ export {
 export { sourcesLayer } from './implementation.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
 export { canonicalJson, resolveMaterialization } from './materialization.js';
+export {
+  decideMaterialization,
+  type MaterializationDecision,
+} from './materialization-planning.js';
+export { processingFactsMatch } from './processing-facts.js';
+export type { ProcessingPlan } from './processing-plan.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
   defaultRenditionQualification,

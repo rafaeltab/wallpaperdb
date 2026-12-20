@@ -29,6 +29,7 @@ export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
 
 export const unusedMaterializedBytesLayer = Layer.succeed(MaterializedBytes, {
   put: () => Effect.die('unused'),
+  reclaim: () => Effect.die('unused'),
   read: () => Effect.die('unused'),
 });
 
@@ -40,6 +41,7 @@ export function controlledMaterializedBytes(
   onRead: (materializedId: string) => void = () => undefined
 ): MaterializedBytesPort & { readonly objects: Map<string, Uint8Array> } {
   const key = (assetId: string, materializedId: string) => `${assetId}/${materializedId}`;
+  const fenced = new Set<string>();
   const fail = (operation: string, cause: string) =>
     Effect.fail(new SourceFailure({ operation, cause }));
   return {
@@ -48,10 +50,16 @@ export function controlledMaterializedBytes(
       Effect.suspend(() => {
         if (!isMaterializedId(materializedId) || sha256(bytes) !== digest)
           return fail('put-materialized', 'invalid');
+        if (fenced.has(key(assetId, materializedId))) return fail('put-materialized', 'reclaimed');
         const prior = objects.get(key(assetId, materializedId));
         if (prior && sha256(prior) !== digest) return fail('put-materialized', 'conflict');
         objects.set(key(assetId, materializedId), bytes);
         return Effect.void;
+      }),
+    reclaim: (assetId, materializedId) =>
+      Effect.sync(() => {
+        fenced.add(key(assetId, materializedId));
+        objects.delete(key(assetId, materializedId));
       }),
     read: (assetId, materialized) =>
       Effect.suspend(() => {

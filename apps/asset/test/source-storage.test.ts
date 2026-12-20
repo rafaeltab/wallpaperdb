@@ -18,6 +18,7 @@ import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { sourceStorageLayer } from '../src/adapters/sources/index.js';
 import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
+import { storedOutput } from './fixtures/materialized.js';
 import {
   MaterializedBytes,
   SourceBytes,
@@ -948,26 +949,15 @@ it(
         MaterializedBytes.use((port) =>
           port.read(
             'asset-deadline',
-            {
+            storedOutput({
               materializedId: id,
               sourceId: 'source',
               sourceDigest: '1'.repeat(64),
-              profileRevision: 'sdr-hq-1',
-              facts: {
-                width: 1,
-                height: 1,
-                format: 'png',
-                mimeType: 'image/png',
-                byteLength: bytes.byteLength,
-                digest,
-                motion: 'static',
-                range: 'sdr',
-                gamut: 'srgb',
-                depth: { kind: 'single', bits: 8 },
-                alpha: 'opaque',
-                orientation: 1,
-              },
-            },
+              bytes,
+              width: 1,
+              height: 1,
+              format: 'png',
+            }),
             1
           )
         ).pipe(

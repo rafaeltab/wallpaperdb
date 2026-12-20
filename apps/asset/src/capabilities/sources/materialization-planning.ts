@@ -1,0 +1,179 @@
+import { createHash } from 'node:crypto';
+import type {
+  MaterializedProvenance,
+  RenditionLimits,
+  RenditionQualification,
+  RenditionRequest,
+  SourceState,
+  StoredProfile,
+} from './contract.js';
+import { generatedOutputPrivacy } from './contract.js';
+import { canonicalJson } from './materialization.js';
+import { resolveReuseQualityGate } from './policy.js';
+import type { ProcessingPlan } from './processing-plan.js';
+import { resolveMaterializationGeometry } from './proportional-geometry.js';
+import { decideRendition } from './rendition-planning.js';
+import { sdrHq1Profile } from './rendition-reuse.js';
+import { sdrPrecedenceOf } from './sdr-precedence.js';
+
+/** How one configured request resolves for an Asset's current Sources. */
+export type MaterializationDecision =
+  /** Some Source still awaits the facts selection depends on. */
+  | { readonly kind: 'pending'; readonly retryAt: number }
+  | {
+      readonly kind: 'inapplicable';
+      readonly reason:
+        | 'no-full-frame-source'
+        | 'no-qualified-path'
+        | 'source-uninspectable'
+        | 'inspection-failed';
+    }
+  | { readonly kind: 'unqualified'; readonly reason: 'hdr' | 'encoding' | 'motion' | 'depth' }
+  /** The selected Source's bytes are the target; nothing is generated or identified. */
+  | { readonly kind: 'source'; readonly sourceId: string }
+  | {
+      readonly kind: 'generate';
+      readonly generatedId: string;
+      readonly plan: ProcessingPlan;
+      readonly profile: StoredProfile;
+      readonly provenance: MaterializedProvenance;
+    };
+
+const storedFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
+
+/** The canonical resolved plan whose SHA-256 is the generated identity: the Source and its
+ * oriented facts, exact geometry, color operation, frame and alpha policy, the actual encoding
+ * and depth, and the encoding profile. Proportional plans carry no padding. */
+function resolvedPlan(plan: ProcessingPlan, state: SourceState, profile: StoredProfile) {
+  const { sourceFacts } = plan;
+  const inspected = state.inspections?.[plan.sourceId]?.facts ?? null;
+  return {
+    source: { id: plan.sourceId, digest: sourceFacts.digest },
+    input: {
+      width: sourceFacts.width,
+      height: sourceFacts.height,
+      mimeType: sourceFacts.mimeType,
+      orientation: sourceFacts.orientation ?? 1,
+      frames: sourceFacts.animation?.frames ?? 1,
+      range: inspected?.range ?? null,
+      gamut: inspected?.gamut ?? null,
+      depth: inspected?.depth ?? null,
+      alpha: inspected?.alpha ?? null,
+    },
+    geometry: {
+      width: plan.width,
+      height: plan.height,
+      framing: plan.framing,
+      contentWidth: plan.contentWidth,
+      contentHeight: plan.contentHeight,
+    },
+    color: {
+      path: plan.path,
+      range: plan.range,
+      gamut: plan.gamut,
+      gamutOperation: plan.gamutOperation,
+    },
+    frames: { motion: plan.motion },
+    alpha: { alpha: plan.alpha, operation: plan.alphaOperation },
+    encoding: { format: plan.format, mimeType: plan.mimeType, depth: plan.depth },
+    profile,
+  };
+}
+
+const generatedIdentity = (plan: ProcessingPlan, state: SourceState, profile: StoredProfile) =>
+  createHash('sha256')
+    .update(canonicalJson(resolvedPlan(plan, state, profile)))
+    .digest('hex');
+
+const fullFrame = (request: RenditionRequest, state: SourceState, plan: ProcessingPlan) => {
+  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
+  const geometry =
+    reference && resolveMaterializationGeometry(request, plan.sourceFacts, reference.facts);
+  return (
+    plan.framing === 'proportional' &&
+    geometry?.width === plan.width &&
+    geometry.height === plan.height
+  );
+};
+
+function unqualified(plan: ProcessingPlan) {
+  if (plan.range !== 'sdr') return 'hdr' as const;
+  if (!storedFormats.has(plan.format)) return 'encoding' as const;
+  if (plan.motion !== 'static') return 'motion' as const;
+  if (plan.depth.kind !== 'single' || plan.depth.bits !== 8) return 'depth' as const;
+  return undefined;
+}
+
+function generation(
+  request: RenditionRequest,
+  state: SourceState,
+  plan: ProcessingPlan
+): MaterializationDecision {
+  if (!fullFrame(request, state, plan))
+    return { kind: 'inapplicable', reason: 'no-full-frame-source' };
+  const reason = unqualified(plan);
+  if (reason) return { kind: 'unqualified', reason };
+  const inspected = state.inspections?.[plan.sourceId]?.facts;
+  if (!inspected?.range || !inspected.depth)
+    return { kind: 'inapplicable', reason: 'no-qualified-path' };
+  const sdrPrecedence = sdrPrecedenceOf(
+    { range: inspected.range, depth: inspected.depth },
+    plan.path
+  );
+  return {
+    kind: 'generate',
+    generatedId: generatedIdentity(plan, state, sdrHq1Profile),
+    plan,
+    profile: sdrHq1Profile,
+    provenance: { path: plan.path, sdrPrecedence, privacy: generatedOutputPrivacy },
+  };
+}
+
+/** Selects the supplying Source with delivery's own rules, from the Sources alone, and admits
+ * only full-frame matching-aspect SDR output in a stored encoding. HDR requests are not
+ * qualified for storage yet, and nothing is cropped, padded, stretched or enlarged. */
+export function decideMaterialization(
+  state: SourceState,
+  request: RenditionRequest,
+  limits: RenditionLimits,
+  qualification: RenditionQualification,
+  now: number
+): MaterializationDecision {
+  if (request.range === 'hdr') return { kind: 'unqualified', reason: 'hdr' };
+  // Selection compares every Source, so it waits for every pending inspection.
+  const waiting = state.sources.flatMap((source) => {
+    const inspection = state.inspections?.[source.sourceId];
+    return inspection?.status === 'pending' ? [inspection.retryAt ?? now] : [];
+  });
+  if (waiting.length > 0) return { kind: 'pending', retryAt: Math.max(now, Math.min(...waiting)) };
+  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
+  const covered =
+    reference !== undefined &&
+    state.sources.some((source) =>
+      resolveMaterializationGeometry(request, source.facts, reference.facts)
+    );
+  if (!covered) return { kind: 'inapplicable', reason: 'no-full-frame-source' };
+  const decision = decideRendition(
+    { ...state, materialized: [] },
+    request,
+    undefined,
+    limits,
+    now,
+    qualification,
+    { gate: resolveReuseQualityGate(), excluded: new Set() }
+  );
+  switch (decision.kind) {
+    case 'exact':
+    case 'not-modified':
+      return { kind: 'source', sourceId: decision.rendition.sourceId };
+    case 'process':
+      return generation(request, state, decision.plan);
+    case 'metadata-pending':
+      return { kind: 'pending', retryAt: now + decision.retryAfterSeconds * 1000 };
+    case 'source-uninspectable':
+    case 'inspection-failed':
+      return { kind: 'inapplicable', reason: decision.kind };
+    default:
+      return { kind: 'inapplicable', reason: 'no-qualified-path' };
+  }
+}

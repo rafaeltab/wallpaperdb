@@ -112,6 +112,7 @@ function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: str
     alphaOperation: job.alphaOperation,
     depthBits,
     motion: job.motion,
+    ...(job.storedProfile ? { profile: job.storedProfile } : {}),
     maxOutputBytes: job.maxOutputBytes,
     inputPath: join(dir, 'input'),
     stagePath: join(dir, 'stage'),
@@ -138,7 +139,8 @@ function openStagedRendition(
   return { kind: 'processed', facts, bytes: file.bytes, close: file.close, closed: file.closed };
 }
 
-/** Runs one SDR resize or conversion per isolated native child in the shared foreground lane.
+/** Runs one SDR resize or conversion per isolated native child in the shared limiter: the
+ * foreground lane serves requests, the background lane encodes stored output.
  * Bounded transient files live inside a per-request directory removed on close, limit rejection,
  * cancellation, deadline expiry, or service shutdown. */
 export function renditionProcessorLayer(options: Options) {
@@ -211,19 +213,21 @@ export function renditionProcessorLayer(options: Options) {
         );
 
       const executeBounded = (job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) =>
-        native.run('foreground', runInSlot(job, depthBits, dir)).pipe(
-          Effect.timeoutOrElse({
-            duration: options.timeoutMs,
-            orElse: () =>
-              Effect.fail(
-                new SourceFailure({
-                  operation: 'resize-rendition',
-                  cause: 'timeout',
-                  bound: 'deadline',
-                })
-              ),
-          })
-        );
+        native
+          .run(job.storedProfile ? 'background' : 'foreground', runInSlot(job, depthBits, dir))
+          .pipe(
+            Effect.timeoutOrElse({
+              duration: options.timeoutMs,
+              orElse: () =>
+                Effect.fail(
+                  new SourceFailure({
+                    operation: 'resize-rendition',
+                    cause: 'timeout',
+                    bound: 'deadline',
+                  })
+                ),
+            })
+          );
 
       return RenditionProcessor.of({
         qualification: defaultRenditionQualification,

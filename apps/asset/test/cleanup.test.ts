@@ -77,7 +77,7 @@ it(
 );
 
 it(
-  'fences and forgets a retired Source’s Materialized renditions in bounded pages before completing it',
+  'fences and forgets each of a retired Source’s Materialized renditions in turn before completing it',
   capabilityTests,
   async () => {
     const source: CleanupWork = {
@@ -143,10 +143,10 @@ it(
       expect(steps).toEqual([
         'reclaim:candidate',
         'complete:candidate:old',
+        // Forgetting renews the claim, so each fence is forgotten before the next starts.
         ...Array.from({ length: 7 }, () => [
           'list:source:retired',
-          'fence:asset:10',
-          'forget:10',
+          ...Array.from({ length: 10 }, () => ['fence:asset:1', 'forget:1']).flat(),
         ]).flat(),
         'list:source:retired',
         'reclaim:source',

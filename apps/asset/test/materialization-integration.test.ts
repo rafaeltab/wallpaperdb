@@ -196,6 +196,12 @@ materializationStoreContract(drivenAdapterIntegrationTests, async () => {
         [materializedId, assetId, sourceId, '1'.repeat(64)]
       );
     },
+    activate: async (revision) => {
+      await stack.pool.query(
+        'UPDATE asset_configuration SET materialization_revision = $1 WHERE id = 1',
+        [revision]
+      );
+    },
     expireLease: async (assetId) => {
       await stack.pool.query(
         "UPDATE materialization_jobs SET available_at = now() - interval '1 second' WHERE asset_id = $1 AND status = 'running'",

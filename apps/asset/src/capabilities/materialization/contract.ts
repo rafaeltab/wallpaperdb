@@ -63,7 +63,7 @@ export interface PendingWrite {
   readonly materializedId: string;
 }
 /** What one run established: every target's outcome, and the pending writes it settled by
- * recording them, discarding their bytes or fencing them. `unfinished` asks for another run
+ * recording them or fencing their bytes. `unfinished` asks for another run
  * because bounded retirement left obsolete outputs behind. */
 export interface Settlement {
   readonly reports: readonly TargetReport[];
@@ -101,10 +101,12 @@ export interface MaterializationStorePort {
     write: PendingWrite
   ) => Effect.Effect<void, MaterializationFailure>;
   /** Withdraws the Asset's recorded outputs with these identities from eligibility, unless the
-   * Asset was scheduled again during this run. Each retired output stays a pending write until
-   * the run discards its bytes and settles it. Returns the retired writes. */
+   * Asset was scheduled again during this run or another revision is active. Each retired
+   * output stays a pending write, so a later record settles it and Source cleanup fences its
+   * bytes. Returns the retired writes. */
   readonly retire: (
     work: MaterializationWork,
+    revision: string,
     materializedIds: readonly string[]
   ) => Effect.Effect<readonly PendingWrite[], MaterializationFailure>;
   /** Settles the run. Any failed target quarantines the work; an unfinished run is pending

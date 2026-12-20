@@ -9,7 +9,7 @@ Shared setup for capability-scoped mutation testing. Every service that joins ru
 - Leaves each capability's `messages.ts` unmutated, so user-facing wording is never a surviving mutant. A [lint rule](../biome-test-rules/src/capability-messages.ts) keeps user-facing text in those files.
 - Runs compiled tests natively from `dist/mutation`, as ordinary Node tests run from their compiled output. [ADR 0016](../../docs/adr/0016-run-mutation-tests-on-compiled-output.md) records why.
 - Writes each service's JSON and HTML report to `reports/mutation/` in that service.
-- On a pull request, the [mutation testing job](../../.github/workflows/ci.yml) evaluates the services the change affects and restores the others from the Turbo cache. One comment, updated on each push, [summarizes](../../scripts/mutation-summary.ts) the affected services' surviving and uncovered mutants.
+- Each night, the [mutation testing workflow](../../.github/workflows/mutation.yml) evaluates the services whose inputs changed and restores the others from the Turbo cache. The run [summarizes](../../scripts/mutation-summary.ts) every service's surviving and uncovered mutants.
 
 A service joins with a [Stryker config](../../apps/user/stryker.config.mjs) that re-exports the [shared options](src/stryker.ts), a [mutation Vitest config](../../apps/user/vitest.mutation.config.ts) that narrows its ordinary one, and a `test:mutation` [package script](../../apps/user/package.json). $mutation-testing covers running it, listing surviving and uncovered mutants, and deciding which deserve a test.
 

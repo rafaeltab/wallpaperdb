@@ -1,6 +1,6 @@
 ---
 name: mutation-testing
-description: Capability-scoped mutation testing. Use when running it, reading a mutation report or the pull request's mutation comment, or deciding what to do with surviving or uncovered mutants.
+description: Capability-scoped mutation testing. Use when running it, reading a mutation report or summary, or deciding what to do with surviving or uncovered mutants.
 ---
 
 # Mutation testing
@@ -12,7 +12,7 @@ Mutation testing changes a service's capability code and checks that a capabilit
 1. `make test-mutation PACKAGE=<service>` evaluates one service and writes `reports/mutation/mutation.json` in that workspace.
 2. `make mutation-summary PACKAGE=<service>` lists the surviving and uncovered mutants, each with its line, original code and replacement. Treat an uncovered mutant as a surviving one: no capability test detects either.
 
-The JSON report follows the [mutation testing report schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema) and names the tests that cover each mutant. On a pull request, the mutation comment carries the same summary for the services the change affects.
+The JSON report follows the [mutation testing report schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema) and names the tests that cover each mutant. Each night, the [mutation testing workflow](../../../../.github/workflows/mutation.yml) writes the same summary for every service on `main` to its run.
 
 ## Which mutants deserve a test
 

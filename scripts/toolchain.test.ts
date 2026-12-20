@@ -161,7 +161,7 @@ test(
 	"CI installs the locked project tools instead of selecting separate Node and pnpm versions",
 	functionalDetailTests,
 	() => {
-		for (const workflow of ["ci.yml", "e2e.yml"]) {
+		for (const workflow of ["ci.yml", "e2e.yml", "mutation.yml"]) {
 			const source = readFileSync(`.github/workflows/${workflow}`, "utf8");
 			expect(source).not.toMatch(
 				/uses: (?:actions\/setup-node|pnpm\/action-setup)@/,

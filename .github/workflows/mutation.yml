@@ -1,0 +1,66 @@
+name: Mutation testing
+
+# The whole suite takes too long to gate pull requests, so it runs on main each
+# night. Issue #1031 tracks mutation-testing only what a change touches.
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  mutation:
+    name: Mutation testing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install locked project tools
+        uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+
+      - name: Verify effective tools
+        run: make toolchain
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Set up Vercel Remote Cache
+        if: env.USE_VERCEL_CACHE == 'true'
+        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
+        with:
+          team: ${{ vars.TURBO_TEAM }}
+
+      - name: Report unavailable Turbo cache
+        if: env.USE_VERCEL_CACHE != 'true'
+        run: echo '::warning::Vercel Remote Cache is unavailable for this run; every service is mutation-tested again.'
+
+      # Services unchanged since an earlier run are restored from the cache.
+      # Surviving mutants do not fail the job.
+      - name: Mutation-test capability code
+        run: make test-mutation
+
+      - name: Preserve mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-reports-${{ github.run_attempt }}
+          path: |
+            apps/*/reports/mutation/
+          if-no-files-found: ignore
+
+      - name: Summarize surviving and uncovered mutants
+        env:
+          MUTATION_SUMMARY_TREE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+        run: |
+          # GitHub drops a step summary over 1 MiB; the omitted mutants stay in
+          # the uploaded mutation reports.
+          MUTATION_SUMMARY_LIMIT=900000 make mutation-summary >> "$GITHUB_STEP_SUMMARY"

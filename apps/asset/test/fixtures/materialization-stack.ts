@@ -9,7 +9,7 @@ import {
 } from '@wallpaperdb/test-utils';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Context, Effect, Layer, ManagedRuntime } from 'effect';
 import { Pool } from 'pg';
 import sharp from 'sharp';
 import { expect } from 'vitest';
@@ -20,7 +20,7 @@ import {
 } from '../../src/adapters/inspection/index.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../../src/adapters/lifecycle/index.js';
 import { materializationPostgresLayer } from '../../src/adapters/materialization/index.js';
-import { nativeWorkLayer } from '../../src/adapters/native/index.js';
+import { NativeWork, nativeWorkLayer } from '../../src/adapters/native/index.js';
 import {
   renditionProcessorLayer,
   sourcePostgresLayer,
@@ -41,6 +41,7 @@ import {
   MaterializedBytes,
   MaterializedRecords,
   RenditionProcessor,
+  SourceBytes,
   SourceFailure,
   sourcesLayer,
   type RenditionProcessingJob,
@@ -55,7 +56,36 @@ export const ownerHeaders = { authorization: 'Bearer owner' };
 /** One Asset service over real Postgres, S3 and native processing, with seams to observe
  * materialization: a hook before each native job, the identities written, and records that
  * commit and then report a lost connection. */
-export async function startMaterializationStack(bucket: string) {
+/** Native files that hold a slot of the stack's one limiter, and the most seen at once. */
+function nativeOccupancy() {
+  const occupancy = {
+    foreground: 0,
+    background: 0,
+    maxFiles: 0,
+    maxBackgroundFiles: 0,
+    /** Foreground files admitted while a background file held its slot. */
+    foregroundBesideBackground: 0,
+    enter(lane: 'foreground' | 'background') {
+      occupancy[lane]++;
+      if (lane === 'foreground' && occupancy.background > 0) occupancy.foregroundBesideBackground++;
+      occupancy.maxFiles = Math.max(
+        occupancy.maxFiles,
+        occupancy.foreground + occupancy.background
+      );
+      occupancy.maxBackgroundFiles = Math.max(occupancy.maxBackgroundFiles, occupancy.background);
+    },
+    leave(lane: 'foreground' | 'background') {
+      occupancy[lane]--;
+    },
+  };
+  return occupancy;
+}
+
+export async function startMaterializationStack(
+  bucket: string,
+  options: { readonly timeoutMs?: number } = {}
+) {
+  const occupancy = nativeOccupancy();
   const Tester = createDefaultTesterBuilder()
     .with(DockerTesterBuilder)
     .with(S3TesterBuilder)
@@ -70,11 +100,15 @@ export async function startMaterializationStack(bucket: string) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'materialization-staging-'));
   const hooks: {
     beforeProcess: (job: RenditionProcessingJob) => Promise<unknown>;
+    beforeSourceRead: (assetId: string) => Promise<unknown>;
     written: string[];
     ambiguousRecords: number;
   } = {
     /** Runs before each native job the materialization runtime starts. */
     beforeProcess: async () => undefined,
+    /** Runs inside the native slot before rendition processing reads Source bytes, as slow
+     * storage does. */
+    beforeSourceRead: async () => undefined,
     /** Identities the materialization runtime wrote bytes for. */
     written: [],
     /** Records that commit and then report a lost connection. */
@@ -86,7 +120,23 @@ export async function startMaterializationStack(bucket: string) {
       ...authority.delivery,
       leaseMs: 1000,
     });
-  const native = nativeWorkLayer(authority.nativeProcessing);
+  // Every runtime of this one service shares one limiter, as the production process does.
+  const limiter = ManagedRuntime.make(nativeWorkLayer(authority.nativeProcessing));
+  const shared = await limiter.runPromise(NativeWork.use((port) => Effect.succeed(port)));
+  const native = Layer.succeed(
+    NativeWork,
+    NativeWork.of({
+      run: (lane, work) =>
+        shared.run(
+          lane,
+          Effect.acquireUseRelease(
+            Effect.sync(() => occupancy.enter(lane)),
+            () => work,
+            () => Effect.sync(() => occupancy.leave(lane))
+          )
+        ),
+    })
+  );
   const storage = sourceStorageLayer({
     endpoint: s3.endpoints.fromHost,
     region: 'us-east-1',
@@ -94,10 +144,23 @@ export async function startMaterializationStack(bucket: string) {
     secretAccessKey: s3.options.secretKey,
     bucket,
   }).pipe(Layer.provide(native));
+  const slowSourceReads = Layer.effectContext(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<SourceBytes | MaterializedBytes>();
+      const real = Context.get(context, SourceBytes);
+      return Context.add(context, SourceBytes, {
+        ...real,
+        read: (sourceId, assetId, lifetimeMs) =>
+          Effect.promise(() => hooks.beforeSourceRead(assetId)).pipe(
+            Effect.andThen(real.read(sourceId, assetId, lifetimeMs))
+          ),
+      });
+    })
+  ).pipe(Layer.provide(storage));
   const processor = renditionProcessorLayer({
-    timeoutMs: authority.renditionProcessing.timeoutMs,
+    timeoutMs: options.timeoutMs ?? authority.renditionProcessing.timeoutMs,
     stagingDir,
-  }).pipe(Layer.provide(Layer.merge(native, storage)));
+  }).pipe(Layer.provide(Layer.merge(native, slowSourceReads)));
   const persistence = sourceRuntime();
   const services = sourcesLayer({
     revision: authority.identity,
@@ -290,6 +353,7 @@ export async function startMaterializationStack(bucket: string) {
     pool,
     app,
     hooks,
+    occupancy,
     materialization,
     sourceRuntime,
     createWallpaper,
@@ -308,6 +372,7 @@ export async function startMaterializationStack(bucket: string) {
       await inspection.dispose();
       await materialization.dispose();
       await lifecycle.dispose();
+      await limiter.dispose();
       await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
       await pool.end();
       await postgres.stop();

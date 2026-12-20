@@ -26,8 +26,8 @@ Exhausted Source confirmations, cleanup and inspection wait for an operator to r
 
 ## Processing and storage limits
 
-Sharp runs inspection and rendition work in child processes, so cancellation and deadlines can stop native work. One deployment-wide limiter keeps capacity for foreground intake and delivery.
+Sharp runs inspection, rendition, materialization and legacy delivery work in child processes, so cancellation and deadlines can stop native work. Each Asset service process has one limiter that keeps capacity for foreground intake and delivery. Its limits apply per process, so every replica adds its own. The Color Extractor runs outside this limiter.
 
-Default limits come from measurements on maximum admitted inputs: [inspection](scripts/measure-inspection.ts), [renditions](scripts/measure-renditions.ts) and [stored-rendition reuse](scripts/measure-reuse.ts). Rerun them before changing limits, encoder settings or the native build, or before sizing a deployment. They do not qualify HDR or the [materialization work](https://github.com/rafaeltab/wallpaperdb/issues/457).
+Default limits come from measurements on maximum admitted inputs: [inspection](scripts/measure-inspection.ts), [renditions](scripts/measure-renditions.ts), [stored-rendition reuse](scripts/measure-reuse.ts) and [materialization](scripts/measure-materialization.ts). Rerun them before changing limits, encoder settings or the native build, or before sizing a deployment. They do not qualify HDR.
 
 Cleanup replaces deleted private objects with empty markers. Keep these markers for the installation's replay lifetime and exclude them from bucket lifecycle removal; deleting them would let a late write recreate the bytes. The [storage contracts](src/adapters/sources/storage.ts) qualify SeaweedFS. Another storage backend needs the same qualification.

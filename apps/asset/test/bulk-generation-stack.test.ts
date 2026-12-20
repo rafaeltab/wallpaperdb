@@ -193,4 +193,60 @@ describe('bulk generation over real generation', serviceCompositionTests, () => 
     });
     expect(await generations([first, second])).toEqual([1, 1]);
   });
+  it('keeps on-request delivery progressing while a bulk file holds the background native slot', {
+    timeout: 240000,
+  }, async () => {
+    const delivered = await stack.createWallpaper();
+    await stack.add(delivered, '0', await photo(3840, 2160));
+    const bulkAssets = [await stack.createWallpaper(), await stack.createWallpaper()];
+    for (const assetId of bulkAssets) await stack.add(assetId, '0', await photo(3840, 2160));
+    await stack.inspect();
+    await forgetGeneration(bulkAssets);
+    // The delivered Asset's own generation finishes before the bulk run starts.
+    await stack.materialize();
+    const runId = await startRun(bulkAssets);
+    await bulk((port) => run(port.execute()));
+
+    // Slow storage keeps the bulk file inside its native slot.
+    const storage = signal();
+    const holding = signal();
+    stack.hooks.beforeSourceRead = async (assetId) => {
+      if (!bulkAssets.includes(assetId)) return;
+      holding.resolve();
+      await storage.promise;
+    };
+    const before = { ...stack.occupancy };
+    try {
+      const generating = stack.materialize();
+      await holding.promise;
+      expect(stack.occupancy.background).toBe(1);
+      // Sizes no configured target stores, so each request runs native work in the foreground.
+      const responses = await Promise.all(
+        [1000, 1100, 1200].map((width) =>
+          stack.app.inject({ url: `/assets/${delivered}?w=${width}&format=webp` })
+        )
+      );
+      expect(responses.map((response) => response.statusCode)).toEqual([200, 200, 200]);
+      expect(stack.occupancy.background).toBe(1);
+      expect(stack.occupancy.foregroundBesideBackground - before.foregroundBesideBackground).toBe(
+        3
+      );
+      storage.resolve();
+      await generating;
+    } finally {
+      storage.resolve();
+      stack.hooks.beforeSourceRead = async () => undefined;
+    }
+    for (let pass = 0; pass < 20; pass++) {
+      await bulk((port) => run(port.execute()));
+      await stack.materialize();
+      if ((await readRun(runId)).run.state !== 'running') break;
+    }
+    expect((await readRun(runId)).run).toMatchObject({
+      state: 'completed',
+      progress: { assets: 2, completed: 2, failed: 0 },
+    });
+    // The process never exceeded its two native files, nor one background file.
+    expect(stack.occupancy).toMatchObject({ maxFiles: 2, maxBackgroundFiles: 1 });
+  });
 });

@@ -19,7 +19,12 @@ import { capabilityTests } from './helpers/tags.js';
 const revision = 'revision-a';
 function configuration(): MaterializationConfiguration {
   const resolved = resolveMaterialization({
-    types: { wallpaper: [{ w: 1920, h: 1080, format: 'inherit', range: 'sdr', gamut: 'srgb' }] },
+    types: {
+      wallpaper: [
+        { w: 1920, h: 1080, format: 'inherit', range: 'sdr', gamut: 'srgb' },
+        { w: 1280, h: 720, format: 'inherit', range: 'sdr', gamut: 'srgb' },
+      ],
+    },
     limits: initialRenditionLimits,
     reuse: initialReuseQualityGate,
   });
@@ -27,10 +32,11 @@ function configuration(): MaterializationConfiguration {
   return { revision, targets: resolved.targets };
 }
 const active = configuration();
-const [configured] = active.targets.wallpaper ?? [];
-if (!configured) throw new Error('Expected a configured wallpaper target');
-/** An outcome that leaves an Asset with nothing to generate under the revision. */
-const settled = [{ target: configured.identity, revision, kind: 'materialized' as const }];
+const [configured, other] = active.targets.wallpaper ?? [];
+if (!configured || !other) throw new Error('Expected two configured wallpaper targets');
+const outcome = (target: string) => ({ target, revision, kind: 'materialized' as const });
+/** Outcomes that leave an Asset with nothing to generate under the revision. */
+const settled = [outcome(configured.identity), outcome(other.identity)];
 
 function harness(options: { runWindow?: number; populationPage?: number } = {}) {
   let skew = 0;
@@ -218,6 +224,65 @@ describe('bulk generation runs', capabilityTests, () => {
     }
   });
 
+  it('generates Assets with one new target or an output of a target no longer configured', async () => {
+    const bulk = harness();
+    try {
+      const partial = bulk.store.addAsset('wallpaper', [outcome(configured.identity)]);
+      const retired = bulk.store.addAsset('wallpaper', [...settled, outcome('retired-target')]);
+      bulk.store.addAsset('wallpaper', settled);
+      const run = await bulk.started(wallpapers);
+      await bulk.drain();
+      expect(bulk.store.pendingGenerations().sort()).toEqual([partial, retired].sort());
+      expect((await bulk.read(run.runId)).run.progress).toMatchObject({
+        dispatched: 2,
+        skipped: 1,
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('refuses a start key already used to start another plan', async () => {
+    const bulk = harness();
+    try {
+      bulk.store.addAsset('wallpaper');
+      const first = await bulk.ready({
+        kind: 'asset-ids',
+        assetIds: [bulk.store.addAsset('wallpaper')],
+      });
+      const second = await bulk.ready({
+        kind: 'asset-ids',
+        assetIds: [bulk.store.addAsset('wallpaper')],
+      });
+      const key = crypto.randomUUID();
+      expect((await bulk.start(first.planId, key)).kind).toBe('started');
+      expect(await bulk.start(second.planId, key)).toEqual({
+        kind: 'rejected',
+        reason: 'idempotency-conflict',
+      });
+    } finally {
+      await bulk.close();
+    }
+  });
+
+  it('reports progress for a pass that only settles finished files', async () => {
+    const bulk = harness();
+    try {
+      const [done, running] = [bulk.store.addAsset('wallpaper'), bulk.store.addAsset('wallpaper')];
+      const run = await bulk.started(wallpapers);
+      await bulk.drain();
+      expect(bulk.store.pendingGenerations()).toEqual([done, running]);
+      bulk.store.finishGeneration(done ?? '');
+      expect(await bulk.execute()).toEqual({ progressed: true });
+      expect(await bulk.execute()).toEqual({ progressed: false });
+      bulk.store.finishGeneration(running ?? '');
+      expect(await bulk.execute()).toEqual({ progressed: true });
+      expect((await bulk.read(run.runId)).run.state).toBe('completed');
+    } finally {
+      await bulk.close();
+    }
+  });
+
   it('keeps at most the window of files running', async () => {
     const bulk = harness({ runWindow: 2 });
     try {
@@ -265,7 +330,15 @@ describe('bulk generation runs', capabilityTests, () => {
       bulk.store.quarantine(exhausted);
       const plan = await bulk.ready(wallpapers);
       expect(await bulk.use((port) => port.inspect(plan.planId, {}))).toMatchObject({
-        summaries: [{ target: configured.identity, applicable: 2, new: 1, unchanged: 1 }],
+        summaries: expect.arrayContaining([
+          expect.objectContaining({
+            target: configured.identity,
+            applicable: 2,
+            new: 1,
+            unchanged: 1,
+          }),
+          expect.objectContaining({ target: other.identity, applicable: 2, new: 1, unchanged: 1 }),
+        ]),
       });
       const outcome = await bulk.start(plan.planId);
       if (outcome.kind !== 'started') throw new Error('Expected a run');

@@ -1,17 +1,34 @@
 import { Effect, Layer } from 'effect';
-import { Cleanup, CleanupBytes, CleanupStore } from './contract.js';
+import { Cleanup, CleanupBytes, CleanupStore, type CleanupWork } from './contract.js';
+
+/** Bounds each Materialized fencing and forgetting step of one Source. */
+const materializedPage = 32;
 
 export const cleanupLayer = Layer.effect(
   Cleanup,
   Effect.gen(function* () {
     const store = yield* CleanupStore;
     const bytes = yield* CleanupBytes;
+    // Objects are fenced before their rows are forgotten, so a crash between the
+    // steps leaves rows that a replay lists and fences again.
+    const reclaimMaterialized = Effect.fn('asset.cleanup.reclaim-materialized')(function* (
+      work: CleanupWork
+    ) {
+      if (work.target.kind !== 'source') return;
+      for (;;) {
+        const page = yield* store.materialized(work, materializedPage);
+        if (page.length === 0) return;
+        yield* bytes.reclaimMaterialized(work.assetId, page, work);
+        yield* store.forgetMaterialized(work, page);
+      }
+    });
     return {
       run: Effect.fn('asset.cleanup.run')(function* (limit) {
         let completed = 0,
           failed = 0;
         for (const work of yield* store.claim(Math.max(1, Math.min(100, Math.floor(limit))))) {
-          const reclaimed = yield* bytes.reclaim(work.target, work).pipe(
+          const reclaimed = yield* reclaimMaterialized(work).pipe(
+            Effect.andThen(bytes.reclaim(work.target, work)),
             Effect.as(true),
             Effect.catch(() => Effect.succeed(false))
           );

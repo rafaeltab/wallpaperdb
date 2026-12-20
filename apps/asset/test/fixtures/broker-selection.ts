@@ -89,6 +89,8 @@ try {
             Layer.succeed(Cleanup, { run: () => Effect.succeed({ completed: 0, failed: 0 }) }),
             Layer.succeed(CleanupStore, {
               claim: () => Effect.succeed([]),
+              materialized: () => Effect.succeed([]),
+              forgetMaterialized: () => Effect.void,
               completed: () => Effect.void,
               failed: () => Effect.void,
               pendingAlerts: () => Effect.succeed([]),

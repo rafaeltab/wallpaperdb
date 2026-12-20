@@ -80,6 +80,24 @@ export function makeBulkGenerationLayer(
     );
   };
 
+  /** The page's Assets the run dispatches, in order, until `room` files are chosen. Assets with
+   * nothing to generate are skipped; `cursor` is the position of the last Asset passed. */
+  const selectPage = (page: readonly PopulationAsset[], work: RunWork, room: number) => {
+    const assetIds: string[] = [];
+    let cursor = work.cursor,
+      skipped = 0,
+      consumed = 0;
+    for (const asset of page) {
+      const wanted = needsWork(asset, work.revision);
+      if (wanted && assetIds.length === room) break;
+      if (wanted) assetIds.push(asset.assetId);
+      else skipped++;
+      cursor = asset.position;
+      consumed++;
+    }
+    return { assetIds, skipped, cursor, consumed };
+  };
+
   /** A configured target applies to an Asset unless the Asset settled it as inapplicable or
    * unqualified under the plan's revision. It is unchanged when settled there without failing, and
    * new otherwise. Settled targets its type no longer configures are retired. */
@@ -145,18 +163,7 @@ export function makeBulkGenerationLayer(
           const room = runWindow - work.running;
           if (work.exhausted || room <= 0) break;
           const page = yield* store.population(work, populationPage);
-          const assetIds: string[] = [];
-          let cursor = work.cursor,
-            skipped = 0,
-            consumed = 0;
-          for (const asset of page) {
-            const wanted = needsWork(asset, work.revision);
-            if (wanted && assetIds.length === room) break;
-            if (wanted) assetIds.push(asset.assetId);
-            else skipped++;
-            cursor = asset.position;
-            consumed++;
-          }
+          const { assetIds, skipped, cursor, consumed } = selectPage(page, work, room);
           const done = page.length < populationPage && consumed === page.length;
           const result = yield* store.dispatch(work, { cursor, assetIds, skipped, done });
           work = result.work;

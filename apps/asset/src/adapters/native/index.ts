@@ -28,6 +28,6 @@ export {
   type Padding16,
 } from './padding.js';
 export { createWebpAnimationWriter } from './webp-animation.js';
-export { encodeStored, type StoredEncodingProfile } from './materialization-profile.js';
+export { encodeStored } from './materialization-profile.js';
 export { inspectSharpFacts } from './sharp-facts.js';
 export { encodeRendition } from './output-encoding.js';

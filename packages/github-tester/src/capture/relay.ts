@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { RecordedHttpRequest } from '../contract.js';
-import { receiveRequest } from '../http-request.js';
+import { receiveRequest } from '../http-driver/http-request.js';
 import type { RecordedExchange } from './contract.js';
 
 export interface RecordingRelay {

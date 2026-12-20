@@ -31,8 +31,8 @@ export type {
   SimulatedFailure,
   UserSettings,
 } from './contract.js';
-export { type HttpDriverOptions, httpDriver } from './http-driver.js';
-export { type DriverParityOptions, DriverParityError, runThroughEveryDriver } from './parity.js';
-export { sdkDriver } from './sdk-driver.js';
+export { type HttpDriverOptions, httpDriver } from './http-driver/http-driver.js';
+export { DriverParityError, type DriverParityOptions, runThroughEveryDriver } from './parity.js';
+export { sdkDriver } from './sdk-driver/sdk-driver.js';
 export { startGitHubTester } from './tester.js';
 export { UnsupportedByGitHubTester } from './unsupported.js';

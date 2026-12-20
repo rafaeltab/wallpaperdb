@@ -1,8 +1,8 @@
 import { AssertionError } from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import type { GitHubTester, GitHubTesterOptions, ProtocolDriver } from './contract.js';
-import { httpDriver } from './http-driver.js';
-import { sdkDriver } from './sdk-driver.js';
+import { httpDriver } from './http-driver/http-driver.js';
+import { sdkDriver } from './sdk-driver/sdk-driver.js';
 import { startGitHubTester } from './tester.js';
 
 export interface DriverParityOptions extends Omit<GitHubTesterOptions, 'driver'> {

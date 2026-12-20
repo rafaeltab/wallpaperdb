@@ -28,7 +28,7 @@ A simulated GitHub for tests. It holds one in-memory model of a repository and l
 
 ## Fidelity to the real GitHub
 
-[`captures/`](captures) holds, for every SDK operation, the requests the SDK sent to the real GitHub and the answers GitHub gave. The [recorded-response tests](test/recorded-responses.test.ts) fail when the SDK builds a captured request differently, misreads a captured answer, or when the fake server answers with another status, header format or shape than GitHub did. No test calls GitHub.
+[`captures/`](captures) holds, for every SDK operation, the requests the SDK sent to the real GitHub and the answers GitHub gave. The [recorded-response tests](test/capture/recorded-responses.test.ts) fail when the SDK builds a captured request differently, misreads a captured answer, or when the fake server answers with another status, header format or shape than GitHub did. No test calls GitHub.
 
 The captures are taken from the private repository `zero-two-rafaeltab/wallpaperdb-github-sdk-captures` and its private Project number 2. Whatever a captured operation reads must be created there and left in place. One account owns everything in it, so no capture holds a review request, an approving review, a check run, a required check or a workflow run; the SDK's own tests cover those with responses written by hand.
 
@@ -52,5 +52,5 @@ GITHUB_CAPTURE_TOKEN="$(gh auth token)" \
 1. Add the call to [the capture's table](src/capture/operations.ts).
 2. Create whatever the call reads in the capture repository. For a call that writes, make [the preparation](src/capture/preparation.ts) undo the write. When the repository cannot hold it, name the failure GitHub answers with in `capturedFailures`.
 3. Run the capture and commit the new file.
-4. In the [recorded-response tests](test/recorded-responses.test.ts), add the value the SDK must report for the captured answer, and make the simulated repository hold what the capture repository holds.
+4. In the [recorded-response tests](test/capture/recorded-responses.test.ts), add the value the SDK must report for the captured answer, and make the simulated repository hold what the capture repository holds.
 5. When the operation depends on a response header that is not stored yet, add it to [the scrubbing](src/capture/scrub.ts) and run the capture again.

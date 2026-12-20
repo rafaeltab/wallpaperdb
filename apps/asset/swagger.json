@@ -952,6 +952,451 @@
         }
       }
     },
+    "/bulk-generation/configuration": {
+      "get": {
+        "summary": "Read the active materialization revision",
+        "tags": ["Bulk generation"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string",
+                      "description": "Active materialization revision. It is read-only."
+                    },
+                    "assetTypes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "assetType": {
+                            "type": "string"
+                          },
+                          "targets": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["assetType", "targets"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["revision", "assetTypes"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bulk-generation/plans": {
+      "post": {
+        "summary": "Plan bulk generation for Asset types or explicit Assets",
+        "tags": ["Bulk generation"],
+        "description": "Records a durable plan bound to the active materialization revision and the current population high-water mark. Planning summarizes the population in the background. An equal request with the same Idempotency-Key returns the original response; a different request with that key is a conflict.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "assetTypes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 32
+                      }
+                    },
+                    "required": ["assetTypes"],
+                    "additionalProperties": false,
+                    "description": "Every current Asset of these types."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "assetIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 500
+                      }
+                    },
+                    "required": ["assetIds"],
+                    "additionalProperties": false,
+                    "description": "These Assets."
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "201": {
+            "description": "The plan",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "planId": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Materialization revision the plan is bound to."
+                    },
+                    "highWaterMark": {
+                      "type": "integer",
+                      "description": "Assets created after this population position are not in the plan."
+                    },
+                    "scope": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "assetTypes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": ["assetTypes"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "assetIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": ["assetIds"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": ["planId", "revision", "highWaterMark", "scope", "createdAt"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency conflict, or the active configuration changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown Asset type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing unavailable (with Retry-After)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "schema": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bulk-generation/plans/{planId}": {
+      "get": {
+        "summary": "Inspect a plan: readiness and one page of target summaries",
+        "tags": ["Bulk generation"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "in": "query",
+            "name": "after",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "planId",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "planId": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Materialization revision the plan is bound to."
+                    },
+                    "highWaterMark": {
+                      "type": "integer",
+                      "description": "Assets created after this population position are not in the plan."
+                    },
+                    "scope": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "assetTypes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": ["assetTypes"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "assetIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": ["assetIds"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": ["planning", "planned"]
+                    },
+                    "readiness": {
+                      "type": "string",
+                      "enum": ["planning", "ready", "stale"],
+                      "description": "Stale when the active materialization revision is no longer the plan revision."
+                    },
+                    "activeRevision": {
+                      "type": ["null", "string"]
+                    },
+                    "assets": {
+                      "type": "integer",
+                      "description": "Population Assets summarized so far."
+                    },
+                    "plannedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "targets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "assetType": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string",
+                            "description": "Canonical Rendition request identity of the target."
+                          },
+                          "configured": {
+                            "type": "boolean",
+                            "description": "False for a target the Asset type no longer configures; it only counts retired."
+                          },
+                          "applicable": {
+                            "type": "integer",
+                            "description": "Assets of the type the target applies to."
+                          },
+                          "new": {
+                            "type": "integer",
+                            "description": "Applicable Assets not yet settled under the plan revision."
+                          },
+                          "unchanged": {
+                            "type": "integer",
+                            "description": "Applicable Assets already settled under the revision."
+                          },
+                          "retired": {
+                            "type": "integer",
+                            "description": "Assets with an outcome for a target no longer configured."
+                          }
+                        },
+                        "required": [
+                          "assetType",
+                          "target",
+                          "configured",
+                          "applicable",
+                          "new",
+                          "unchanged",
+                          "retired"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 100
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "description": "Pass as `after` to read the next page."
+                    }
+                  },
+                  "required": [
+                    "planId",
+                    "revision",
+                    "highWaterMark",
+                    "scope",
+                    "createdAt",
+                    "state",
+                    "readiness",
+                    "activeRevision",
+                    "assets",
+                    "targets"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plan not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing unavailable (with Retry-After)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "schema": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/asset-types/{type}/policy": {
       "get": {
         "tags": ["Sources"],

@@ -98,6 +98,8 @@ const pageQuery = z
   })
   .strict();
 
+/** Inline every schema; shared references would point inside one document fragment. */
+const jsonSchema = (schema: z.ZodType) => zodToJsonSchema(schema, { $refStrategy: 'none' });
 const problemSchema = (description: string) => ({
   description,
   content: { 'application/problem+json': { schema: { $ref: 'ProblemDetails#' } } },
@@ -184,7 +186,7 @@ export function registerBulkGenerationRoutes(
         summary: 'Read the active materialization revision',
         tags,
         security: [],
-        response: { 200: zodToJsonSchema(configuration) },
+        response: { 200: jsonSchema(configuration) },
       },
     },
     (request, reply) =>
@@ -209,12 +211,12 @@ export function registerBulkGenerationRoutes(
           required: ['idempotency-key'],
           properties: { 'idempotency-key': { type: 'string', minLength: 1, maxLength: 128 } },
         },
-        body: zodToJsonSchema(planRequest),
+        body: jsonSchema(planRequest),
         response: {
           201: {
             description: 'The plan',
             headers: { Location: { schema: { type: 'string' } } },
-            content: { 'application/json': { schema: zodToJsonSchema(planReference) } },
+            content: { 'application/json': { schema: jsonSchema(planReference) } },
           },
           400: problemSchema('Invalid request'),
           409: problemSchema('Idempotency conflict, or the active configuration changed'),
@@ -258,9 +260,9 @@ export function registerBulkGenerationRoutes(
         tags,
         security: [],
         params: { type: 'object', properties: { planId: { type: 'string' } } },
-        querystring: zodToJsonSchema(pageQuery),
+        querystring: jsonSchema(pageQuery),
         response: {
-          200: zodToJsonSchema(planView),
+          200: jsonSchema(planView),
           400: problemSchema('Invalid request'),
           404: problemSchema('Plan not found'),
           503: unavailable,

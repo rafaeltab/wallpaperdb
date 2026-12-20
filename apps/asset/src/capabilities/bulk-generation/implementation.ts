@@ -167,7 +167,7 @@ export function makeBulkGenerationLayer(
           const done = page.length < populationPage && consumed === page.length;
           const result = yield* store.dispatch(work, { cursor, assetIds, skipped, done });
           work = result.work;
-          dispatched ||= assetIds.length > 0 || skipped > 0 || done;
+          dispatched = true;
           if (result.finished) return { work, dispatched, finished: true };
         }
         return { work, dispatched, finished: false };

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type {
   MaterializedProvenance,
   RenditionLimits,
@@ -33,7 +32,8 @@ export type MaterializationDecision =
   | { readonly kind: 'source'; readonly sourceId: string }
   | {
       readonly kind: 'generate';
-      readonly generatedId: string;
+      /** Canonical JSON of the resolved plan; its SHA-256 is the generated identity. */
+      readonly resolvedPlan: string;
       readonly plan: ProcessingPlan;
       readonly profile: StoredProfile;
       readonly provenance: MaterializedProvenance;
@@ -41,7 +41,7 @@ export type MaterializationDecision =
 
 const storedFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
 
-/** The canonical resolved plan whose SHA-256 is the generated identity: the Source and its
+/** The resolved plan whose canonical SHA-256 is the generated identity: the Source and its
  * oriented facts, exact geometry, color operation, frame and alpha policy, the actual encoding
  * and depth, and the encoding profile. Proportional plans carry no padding. */
 function resolvedPlan(plan: ProcessingPlan, state: SourceState, profile: StoredProfile) {
@@ -80,11 +80,6 @@ function resolvedPlan(plan: ProcessingPlan, state: SourceState, profile: StoredP
   };
 }
 
-const generatedIdentity = (plan: ProcessingPlan, state: SourceState, profile: StoredProfile) =>
-  createHash('sha256')
-    .update(canonicalJson(resolvedPlan(plan, state, profile)))
-    .digest('hex');
-
 const fullFrame = (request: RenditionRequest, state: SourceState, plan: ProcessingPlan) => {
   const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
   const geometry =
@@ -122,7 +117,7 @@ function generation(
   );
   return {
     kind: 'generate',
-    generatedId: generatedIdentity(plan, state, sdrHq1Profile),
+    resolvedPlan: canonicalJson(resolvedPlan(plan, state, sdrHq1Profile)),
     plan,
     profile: sdrHq1Profile,
     provenance: { path: plan.path, sdrPrecedence, privacy: generatedOutputPrivacy },

@@ -1,7 +1,6 @@
 import { Clock, Effect, Layer } from 'effect';
 import {
   decideMaterialization,
-  type MaterializationDecision,
   MaterializedBytes,
   MaterializedRecords,
   processingFactsMatch,
@@ -22,11 +21,23 @@ import {
   type TargetReport,
 } from './contract.js';
 
-type Generate = Extract<MaterializationDecision, { readonly kind: 'generate' }>;
-type Planned = Exclude<MaterializationDecision, { readonly kind: 'pending' }>;
+type MaterializationDecision = ReturnType<typeof decideMaterialization>;
+type Generate = Extract<MaterializationDecision, { readonly kind: 'generate' }> & {
+  readonly generatedId: string;
+};
+type Planned =
+  | Exclude<MaterializationDecision, { readonly kind: 'pending' | 'generate' }>
+  | Generate;
 /** A technical failure that another attempt may not repeat. */
 const transient = { kind: 'transient' } as const;
 type Transient = typeof transient;
+/** SHA-256 of the canonical resolved plan, as lowercase hexadecimal. */
+const identify = (resolvedPlan: string) =>
+  Effect.promise(async () =>
+    Buffer.from(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(resolvedPlan))
+    ).toString('hex')
+  );
 const fromSources = (operation: string) => (cause: SourceFailure) =>
   new MaterializationFailure({ operation, cause });
 const shuttingDown = (error: MaterializationFailure) =>
@@ -186,8 +197,12 @@ export function makeMaterializationLayer(
         }
         const reports: TargetReport[] = [];
         let retry = false;
-        for (const { target, decision } of decisions) {
-          if (decision.kind === 'pending') continue;
+        for (const { target, decision: planned } of decisions) {
+          if (planned.kind === 'pending') continue;
+          const decision: Planned =
+            planned.kind === 'generate'
+              ? { ...planned, generatedId: yield* identify(planned.resolvedPlan) }
+              : planned;
           const outcome = yield* reconcileTarget(work, state, decision);
           if (outcome.kind === 'transient') {
             retry = true;

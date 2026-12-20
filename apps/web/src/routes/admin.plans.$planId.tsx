@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -152,11 +152,16 @@ function PlanFacts({ plan }: { plan: PlanView }) {
 /** Starts the ready plan once. A repeated click replays the same start. */
 function StartRun({ plan }: { plan: PlanView }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   // One key per plan page: a retried start replays instead of being refused as a new request.
   const [idempotencyKey] = useState(browserUuid);
   const start = useMutation({
     mutationFn: () => api.startPlan(plan.planId, idempotencyKey),
-    onSuccess: (run) => void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } }),
+    onSuccess: (run) => {
+      // The plan now has its run; cached pages of it would still offer a start.
+      void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'plan', plan.planId] });
+      void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } });
+    },
   });
   return (
     <Card>

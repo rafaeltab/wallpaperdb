@@ -103,6 +103,14 @@ describe('starting a bulk generation plan', componentTests, () => {
     expect(second).toEqual(first);
   });
 
+  it('refreshes the plan after a start, so it links its run', async () => {
+    api.plan.mockResolvedValueOnce(plan()).mockResolvedValue(plan({ runId: 'run_1' }));
+    api.startPlan.mockResolvedValue(run());
+    renderPage(<PlanPage />);
+    fireEvent.click(await screen.findByTestId('plan-start'));
+    expect(await screen.findByTestId('plan-run-link')).toHaveAttribute('href', '/admin/runs/run_1');
+  });
+
   it('offers no start while the plan is planning or stale', async () => {
     api.plan.mockResolvedValue(plan({ readiness: 'stale', activeRevision: 'b'.repeat(64) }));
     renderPage(<PlanPage />);

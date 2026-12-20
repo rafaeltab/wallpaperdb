@@ -38,7 +38,10 @@ describe('materialization target activation', capabilityTests, () => {
       { w: 800, fit: 'contain', padding: 'rgb(255,170,0)' },
       { w: 800, fit: 'contain', padding: '#FFAA00' },
     ]);
-    expect(colors).toMatchObject({ kind: 'invalid' });
+    expect(colors).toEqual({
+      kind: 'invalid',
+      reason: 'wallpaper materialization rendition 2 repeats rendition 1',
+    });
     const contained = valid(resolve([{ w: 800, fit: 'contain', padding: '#FFAA00' }]));
     expect(contained.targets.wallpaper?.[0]?.identity).toContain('"padding":"#ffaa00"');
   });

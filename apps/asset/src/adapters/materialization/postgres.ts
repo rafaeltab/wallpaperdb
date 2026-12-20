@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'd
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Cause, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
+import { z } from 'zod';
 import {
   type MaterializationAlert,
   MaterializationFailure,
@@ -11,6 +12,7 @@ import {
   type MaterializationStorePort,
   type MaterializationWork,
   type Settlement,
+  type TargetReport,
 } from '../../capabilities/materialization/index.js';
 import {
   assetConfiguration,
@@ -73,6 +75,39 @@ async function settle(
         )
       );
 }
+
+const outcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('materialized'), sourceId: z.string(), materializedId: z.string() }),
+  z.object({ kind: z.literal('source'), sourceId: z.string() }),
+  z.object({
+    kind: z.literal('inapplicable'),
+    reason: z.enum([
+      'no-full-frame-source',
+      'no-qualified-path',
+      'source-uninspectable',
+      'inspection-failed',
+      'source-withdrawn',
+    ]),
+  }),
+  z.object({
+    kind: z.literal('unqualified'),
+    reason: z.enum(['hdr', 'encoding', 'motion', 'depth']),
+  }),
+  z.object({
+    kind: z.literal('failed'),
+    reason: z.enum(['output-limit-exceeded', 'output-mismatch', 'identity-conflict', 'processing']),
+  }),
+]);
+
+const reportOfRow = (row: typeof materializationOutcomes.$inferSelect): TargetReport => ({
+  target: row.target,
+  outcome: outcomeSchema.parse({
+    kind: row.kind,
+    ...(row.reason === null ? {} : { reason: row.reason }),
+    ...(row.sourceId === null ? {} : { sourceId: row.sourceId }),
+    ...(row.materializedId === null ? {} : { materializedId: row.materializedId }),
+  }),
+});
 
 /** A schedule made during the run starts a fresh responsibility. */
 const rescheduled = (row: typeof materializationJobs.$inferSelect, work: MaterializationWork) =>
@@ -324,6 +359,16 @@ export function materializationPostgresLayer(options: Options) {
             }));
             return { alerts, unroutable };
           }),
+        outcomes: (assetId) =>
+          run('outcomes', async (db) =>
+            (
+              await db
+                .select()
+                .from(materializationOutcomes)
+                .where(eq(materializationOutcomes.assetId, assetId))
+                .orderBy(asc(materializationOutcomes.target))
+            ).map(reportOfRow)
+          ),
         alerted: (alert) =>
           run('confirm-alert', async (db) => {
             await db

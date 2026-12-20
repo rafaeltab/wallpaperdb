@@ -123,6 +123,10 @@ export interface MaterializationStorePort {
     MaterializationFailure
   >;
   readonly alerted: (alert: MaterializationAlert) => Effect.Effect<void, MaterializationFailure>;
+  /** The latest settled outcome of each target of the Asset, ordered by target. */
+  readonly outcomes: (
+    assetId: string
+  ) => Effect.Effect<readonly TargetReport[], MaterializationFailure>;
 }
 export class MaterializationStore extends Context.Service<
   MaterializationStore,
@@ -130,6 +134,10 @@ export class MaterializationStore extends Context.Service<
 >()('wallpaperdb.asset.materialization.MaterializationStore') {}
 
 export interface MaterializationPort {
+  /** The latest reported outcome of each configured target of the Asset. */
+  readonly report: (
+    assetId: string
+  ) => Effect.Effect<readonly TargetReport[], MaterializationFailure>;
   /** Reconciles at most `limit` claimed Assets. Technical failures stay durably retryable. */
   readonly run: (
     limit: number

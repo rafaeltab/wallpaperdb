@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Authentication abstractions and Clerk JWT verification for WallpaperDB services",
+  "description": "Authentication abstractions for WallpaperDB services",
   "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {

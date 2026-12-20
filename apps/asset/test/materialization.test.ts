@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
@@ -27,6 +26,7 @@ import {
 import { materializationStoreContract } from './contracts/materialization-store.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { controlledMaterializationStore } from './fixtures/controlled-materialization.js';
+import { processed } from './fixtures/materialized.js';
 import {
   controlledMaterializedBytes,
   controlledRenditionProcessor,
@@ -78,33 +78,6 @@ function wallpaper(
     inspections: Object.fromEntries(sources.map((source) => [source.sourceId, inspection])),
     materialized: [],
   };
-}
-
-/** Processed output with facts that deliver the job exactly. */
-function processed(job: RenditionProcessingJob): Effect.Effect<RenditionProcessingResult> {
-  const payload = new TextEncoder().encode(`${job.sourceId}:${job.width}x${job.height}`);
-  return Effect.succeed({
-    kind: 'processed',
-    facts: {
-      width: job.width,
-      height: job.height,
-      format: job.format,
-      mimeType: job.mimeType,
-      byteLength: payload.byteLength,
-      digest: createHash('sha256').update(payload).digest('hex'),
-      motion: job.motion,
-      range: job.range,
-      gamut: job.gamut,
-      depth: job.depth,
-      alpha: job.alpha,
-      orientation: 1,
-    },
-    bytes: (async function* () {
-      yield payload;
-    })(),
-    close: () => Effect.void,
-    closed: Effect.void,
-  });
 }
 
 function harness(
@@ -439,6 +412,22 @@ describe('materialization of configured targets', capabilityTests, () => {
         expect.stringMatching(/^asset_1\/[a-f0-9]{64}$/),
       ]);
       expect(asset.jobs.map((job) => job.sourceId)).toEqual(['source_b', 'source_a']);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it.each([
+    ['uninspectable', 'source-uninspectable'],
+    ['failed', 'inspection-failed'],
+  ] as const)('reports a target inapplicable when its Source is %s', async (status, reason) => {
+    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)], { status, facts: null }), {
+      configuration: customTargets({ w: 1280, h: 720, range: 'sdr', gamut: 'srgb' }),
+    });
+    try {
+      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
+      expect((await asset.report())[0]?.outcome).toEqual({ kind: 'inapplicable', reason });
+      expect(asset.jobs).toEqual([]);
     } finally {
       await asset.dispose();
     }

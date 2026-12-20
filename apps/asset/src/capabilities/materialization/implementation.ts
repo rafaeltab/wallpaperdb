@@ -180,23 +180,13 @@ export function makeMaterializationLayer(
           ),
         }));
 
-      const reconcile = Effect.fnUntraced(function* (work: MaterializationWork) {
-        const state = yield* currentState(work.assetId);
-        const settled = yield* reclaimOrphans(work, state);
-        if (!state || state.sources.length === 0) {
-          yield* store.finished(work, revision, { reports: [], settled });
-          return 'completed' as const;
-        }
-        const now = yield* Clock.currentTimeMillis;
-        const decisions = plan(state, now);
-        const waiting = decisions.flatMap(({ decision }) =>
-          decision.kind === 'pending' ? [decision.retryAt] : []
-        );
-        if (waiting.length > 0) {
-          // Never sooner than a second, so a claim never spins on the same Asset.
-          yield* store.deferred(work, Math.max(now + 1000, Math.min(...waiting)));
-          return 'deferred' as const;
-        }
+      /** Reconciles every planned target, naming the writes each settles in `settled`. */
+      const reconcileTargets = Effect.fnUntraced(function* (
+        work: MaterializationWork,
+        state: SourceState,
+        decisions: ReturnType<typeof plan>,
+        settled: string[]
+      ) {
         const reports: TargetReport[] = [];
         let retry = false;
         for (const { target, decision: planned } of decisions) {
@@ -216,6 +206,27 @@ export function makeMaterializationLayer(
           if (outcome.kind === 'inapplicable' && decision.kind === 'generate')
             settled.push(decision.generatedId);
         }
+        return { reports, retry };
+      });
+
+      const reconcile = Effect.fnUntraced(function* (work: MaterializationWork) {
+        const state = yield* currentState(work.assetId);
+        const settled = yield* reclaimOrphans(work, state);
+        if (!state || state.sources.length === 0) {
+          yield* store.finished(work, revision, { reports: [], settled });
+          return 'completed' as const;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        const decisions = plan(state, now);
+        const waiting = decisions.flatMap(({ decision }) =>
+          decision.kind === 'pending' ? [decision.retryAt] : []
+        );
+        if (waiting.length > 0) {
+          // Never sooner than a second, so a claim never spins on the same Asset.
+          yield* store.deferred(work, Math.max(now + 1000, Math.min(...waiting)));
+          return 'deferred' as const;
+        }
+        const { reports, retry } = yield* reconcileTargets(work, state, decisions, settled);
         const settlement = { reports, settled: [...new Set(settled)] };
         if (retry) {
           yield* store.failed(work, revision, settlement);

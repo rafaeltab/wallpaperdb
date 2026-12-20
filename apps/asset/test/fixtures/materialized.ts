@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
+import { Effect } from 'effect';
 import type {
   MaterializedRendition,
   RenditionFormat,
+  RenditionProcessingJob,
+  RenditionProcessingResult,
 } from '../../src/capabilities/sources/index.js';
 
 const mimeTypes = {
@@ -48,4 +51,31 @@ export function storedOutput(input: {
       orientation: 1,
     },
   };
+}
+
+/** Processed output with facts that deliver the job exactly. */
+export function processed(job: RenditionProcessingJob): Effect.Effect<RenditionProcessingResult> {
+  const payload = new TextEncoder().encode(`${job.sourceId}:${job.width}x${job.height}`);
+  return Effect.succeed({
+    kind: 'processed',
+    facts: {
+      width: job.width,
+      height: job.height,
+      format: job.format,
+      mimeType: job.mimeType,
+      byteLength: payload.byteLength,
+      digest: createHash('sha256').update(payload).digest('hex'),
+      motion: job.motion,
+      range: job.range,
+      gamut: job.gamut,
+      depth: job.depth,
+      alpha: job.alpha,
+      orientation: 1,
+    },
+    bytes: (async function* () {
+      yield payload;
+    })(),
+    close: () => Effect.void,
+    closed: Effect.void,
+  });
 }

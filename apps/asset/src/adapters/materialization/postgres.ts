@@ -113,6 +113,16 @@ const reportOfRow = (row: typeof materializationOutcomes.$inferSelect): TargetRe
   }),
 });
 
+/** Another activated configuration may want what this run's targets no longer produce. */
+const superseded = async (tx: Transaction, revision: string) => {
+  const [active] = await tx
+    .select({ revision: assetConfiguration.materializationRevision })
+    .from(assetConfiguration)
+    .where(eq(assetConfiguration.id, 1))
+    .for('share');
+  return active?.revision !== revision;
+};
+
 /** A schedule made during the run starts a fresh responsibility. */
 const rescheduled = (row: typeof materializationJobs.$inferSelect, work: MaterializationWork) =>
   row.generation !== work.generation;
@@ -285,13 +295,14 @@ export function materializationPostgresLayer(options: Options) {
                 .onConflictDoNothing();
             })
           ),
-        retire: (work, materializedIds) =>
+        retire: (work, revision, materializedIds) =>
           run('retire', (db) =>
             db.transaction(async (tx) => {
               const row = await lockLeased(tx, work);
               if (!row) throw claimLost();
-              // A newer schedule decides retirement against newer facts.
-              if (rescheduled(row, work) || materializedIds.length === 0) return [];
+              // A newer schedule or configuration decides retirement against newer facts.
+              if (rescheduled(row, work) || (await superseded(tx, revision))) return [];
+              if (materializedIds.length === 0) return [];
               const retired = await tx
                 .delete(materializedRenditions)
                 .where(

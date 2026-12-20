@@ -111,11 +111,13 @@ export function controlledMaterializationStore(
         if (!writing.has(write.materializedId)) writing.set(write.materializedId, write);
         return Effect.void;
       }),
-    retire: (work, ids) =>
+    retire: (work, revision, ids) =>
       Effect.suspend(() => {
         const job = held(work);
         if (!job) return claimLost();
-        if (job.generation !== work.generation || ids.length === 0) return Effect.succeed([]);
+        const superseded = revision !== (options.revision?.() ?? revision);
+        if (job.generation !== work.generation || superseded || ids.length === 0)
+          return Effect.succeed([]);
         const retired = [...(options.retireRecorded?.(work.assetId, ids) ?? [])].sort((a, b) =>
           a.materializedId < b.materializedId ? -1 : 1
         );

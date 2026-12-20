@@ -193,7 +193,7 @@ export function makeMaterializationLayer(
       ) {
         const recorded = new Set(state.materialized?.map((item) => item.materializedId));
         const obsolete = [...recorded].filter((id) => !wanted.has(id));
-        const retired = yield* store.retire(work, obsolete.slice(0, retirementBatch));
+        const retired = yield* store.retire(work, revision, obsolete.slice(0, retirementBatch));
         const active = (sourceId: string) =>
           state.sources.some((source) => source.sourceId === sourceId);
         const abandoned = (yield* store.pendingWrites(work)).filter(

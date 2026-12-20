@@ -17,9 +17,10 @@ import { capabilityTests } from './helpers/tags.js';
 
 materializationStoreContract(capabilityTests, async () => {
   let skew = 0;
+  let active = 'revision-a';
   const recorded = new Map<string, Map<string, PendingWrite>>();
   const store = controlledMaterializationStore({
-    revision: () => 'revision-a',
+    revision: () => active,
     now: () => Date.now() + skew,
     retireRecorded: (assetId, ids) =>
       ids.flatMap((id) => {
@@ -38,6 +39,9 @@ materializationStoreContract(capabilityTests, async () => {
     },
     expireLease: async () => {
       skew += 30001;
+    },
+    activate: async (revision) => {
+      active = revision;
     },
     revision: 'revision-a',
     close: async () => undefined,

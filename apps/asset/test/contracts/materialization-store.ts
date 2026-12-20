@@ -15,6 +15,8 @@ export interface MaterializationStoreHarness {
   readonly recordOutput: (assetId: string, write: PendingWrite) => Promise<void>;
   /** Lets the Asset's running lease lapse, as when its worker crashes. */
   readonly expireLease: (assetId: string) => Promise<void>;
+  /** Activates another materialization revision, as a replica restarting with it does. */
+  readonly activate: (revision: string) => Promise<void>;
   /** The activated materialization revision; the store allows at most three attempts. */
   readonly revision: string;
   readonly close: () => Promise<void>;
@@ -253,9 +255,13 @@ export function materializationStoreContract(
       const work = await claim(harness, 'asset_retire');
       if (!work) throw new Error('Expected work');
       expect(
-        await run(harness.port.retire(work, [retired.materializedId, 'e'.repeat(64)]))
+        await run(
+          harness.port.retire(work, harness.revision, [retired.materializedId, 'e'.repeat(64)])
+        )
       ).toEqual([retired]);
-      expect(await run(harness.port.retire(work, [retired.materializedId]))).toEqual([]);
+      expect(
+        await run(harness.port.retire(work, harness.revision, [retired.materializedId]))
+      ).toEqual([]);
       expect(await run(harness.port.pendingWrites(work))).toEqual([retired]);
       await run(
         harness.port.finished(work, harness.revision, {
@@ -268,11 +274,15 @@ export function materializationStoreContract(
       expect(next).toMatchObject({ attempts: 1 });
       if (!next) throw new Error('Expected unfinished work');
       expect(await run(harness.port.pendingWrites(next))).toEqual([]);
-      expect(await run(harness.port.retire(next, [other.materializedId]))).toEqual([other]);
+      expect(
+        await run(harness.port.retire(next, harness.revision, [other.materializedId]))
+      ).toEqual([other]);
       expect(
         Exit.isFailure(
           await Effect.runPromiseExit(
-            harness.port.retire({ ...next, leaseId: 'stale' }, [other.materializedId])
+            harness.port.retire({ ...next, leaseId: 'stale' }, harness.revision, [
+              other.materializedId,
+            ])
           )
         )
       ).toBe(true);
@@ -289,12 +299,40 @@ export function materializationStoreContract(
       const work = await claim(harness, 'asset_retire_again');
       if (!work) throw new Error('Expected work');
       await harness.schedule('asset_retire_again');
-      expect(await run(harness.port.retire(work, [output.materializedId]))).toEqual([]);
+      expect(
+        await run(harness.port.retire(work, harness.revision, [output.materializedId]))
+      ).toEqual([]);
       expect(await run(harness.port.pendingWrites(work))).toEqual([]);
       await run(harness.port.finished(work, harness.revision, { reports: [], settled: [] }));
       const newer = await claim(harness, 'asset_retire_again');
       if (!newer) throw new Error('Expected newer work');
-      expect(await run(harness.port.retire(newer, [output.materializedId]))).toEqual([output]);
+      expect(
+        await run(harness.port.retire(newer, harness.revision, [output.materializedId]))
+      ).toEqual([output]);
+    })
+  );
+
+  it(
+    'leaves retirement to the active configuration once another revision is activated',
+    options,
+    withHarness(async (harness) => {
+      await harness.schedule('asset_retire_superseded');
+      const output = { sourceId: 'source_old', materializedId: 'a'.repeat(64) };
+      await harness.recordOutput('asset_retire_superseded', output);
+      const work = await claim(harness, 'asset_retire_superseded');
+      if (!work) throw new Error('Expected work');
+      await harness.activate('another-revision');
+      try {
+        expect(
+          await run(harness.port.retire(work, harness.revision, [output.materializedId]))
+        ).toEqual([]);
+        expect(await run(harness.port.pendingWrites(work))).toEqual([]);
+      } finally {
+        await harness.activate(harness.revision);
+      }
+      expect(
+        await run(harness.port.retire(work, harness.revision, [output.materializedId]))
+      ).toEqual([output]);
     })
   );
 }

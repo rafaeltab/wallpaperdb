@@ -279,21 +279,19 @@ describe("boat sandbox", commandTests, () => {
 		expect(f.boat("forward").status).toBe(0);
 		expect(f.calls()).toContain("forward bx_fake1 --remote 8070 --local 8070");
 	});
-	test("start lets the sandbox read the Turbo remote cache when the user has a token", (t) => {
+	test("start gives the sandbox the Turbo remote cache only when the user has a token", (t) => {
 		const f = fixture(t);
 		const turbo = join(f.sandbox, ".config", "wallpaperdb", "turbo.env");
+		const secrets = join(f.root, "config", "wallpaperdb", "secrets.env");
+		const key = "TURBO_REMOTE_CACHE_SIGNATURE_KEY=key\n";
 
+		writeFileSync(secrets, `TURBO_TEAM=team\n${key}`);
 		expect(f.boat("start").status).toBe(0);
 		expect(readFileSync(turbo, "utf8")).toBe("");
 
-		writeFileSync(
-			join(f.root, "config", "wallpaperdb", "secrets.env"),
-			"CLERK_SECRET_KEY=sk_test_x\nTURBO_TEAM=team\nTURBO_TOKEN=token\n",
-		);
+		writeFileSync(secrets, `X=1\nTURBO_TEAM=team\nTURBO_TOKEN=token\n${key}`);
 		expect(f.boat("start").status).toBe(0);
-		expect(readFileSync(turbo, "utf8")).toBe(
-			"TURBO_TEAM=team\nTURBO_TOKEN=token\nTURBO_CACHE=local:rw,remote:r\n",
-		);
+		expect(readFileSync(turbo, "utf8")).toBe(`TURBO_TOKEN=token\n${key}`);
 		expect(statSync(turbo).mode & 0o777).toBe(0o600);
 	});
 });

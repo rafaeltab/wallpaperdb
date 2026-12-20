@@ -8,11 +8,11 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sharpTransformerLayer } from '../src/adapters/assets/index.js';
-import { nativeWorkLayer } from '../src/adapters/native/index.js';
+import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import { ImageTransformer } from '../src/capabilities/delivery/index.js';
 import {
@@ -24,7 +24,6 @@ import {
 import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
-/** A promise resolved from outside. */
 function gate() {
   let open: () => void = () => undefined;
   const opened = new Promise<void>((resolve) => {
@@ -84,7 +83,8 @@ async function stack(
         stagingDir,
         ...(options.maxStagedBytes !== undefined ? { maxStagedBytes: options.maxStagedBytes } : {}),
       }),
-      sharpTransformerLayer({ maxInputPixels: 268402689, timeoutMs: options.timeoutMs ?? 60000 })
+      sharpTransformerLayer({ maxInputPixels: 268402689, timeoutMs: options.timeoutMs ?? 60000 }),
+      native
     ).pipe(Layer.provide(Layer.merge(native, storage)))
   );
   let disposed = false;
@@ -151,7 +151,6 @@ async function job(
   };
 }
 
-/** Processes a job to its exit: processed output geometry, or the failure. */
 const process1 =
   (runtime: ManagedRuntime.ManagedRuntime<RenditionProcessor, never>) =>
   (input: RenditionProcessingJob) =>
@@ -164,7 +163,6 @@ const process1 =
       })
     );
 
-/** Legacy delivery resize of a gated body, drained to its output width. */
 const legacyResize =
   (runtime: ManagedRuntime.ManagedRuntime<ImageTransformer, never>) =>
   async (body: Buffer, opened: Promise<void>) => {
@@ -187,7 +185,6 @@ const legacyResize =
     return (await sharp(Buffer.concat(chunks)).metadata()).width;
   };
 
-/** Live native children of this process and whether each encodes stored (background) output. */
 function nativeChildren() {
   let listing = '';
   try {
@@ -376,35 +373,38 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
     expect(await run(await job('after-corrupt'))).toEqual(Exit.succeed('320x320'));
   });
 
-  it('fails over-limit output, pending queue and staging budgets without degrading output', {
+  it('fails an output over maxOutputBytes without degrading it or leaving staging files', {
     timeout: 60000,
   }, async () => {
-    const { runtime, stagingDir } = await stack({
-      maxFiles: 1,
-      maxPendingFiles: 1,
-      maxStagedBytes: 8192,
-    });
-    const run = process1(runtime);
-    // Exceeding the output cap fails cleanly without lowering quality or dimensions.
-    expect(await run(await job('too-large', { maxOutputBytes: 128 }))).toEqual(
+    const { runtime, stagingDir } = await stack({ maxFiles: 1 });
+    expect(await process1(runtime)(await job('too-large', { maxOutputBytes: 128 }))).toEqual(
       Exit.succeed('output-limit-exceeded')
     );
     expect(await readdir(stagingDir)).toEqual([]);
+  });
 
-    // Exceeding maxPendingFiles fails excess queued work fast without disturbing running work.
+  it('fails excess queued native work fast when maxPendingFiles is reached', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime } = await stack({ maxFiles: 1, maxPendingFiles: 1 });
+    const run = process1(runtime);
     const storage = gate();
     const running = run(await job('running', { gate: storage.opened }));
     await childrenAtLeast(1);
     const queued = run(await job('queued'));
-    // Let the queued fiber enter the limiter before dispatching the excess one.
     await runtime.runPromise(Effect.yieldNow.pipe(Effect.repeat({ times: 20 })));
     const excess = await run(await job('excess'));
     expect(JSON.stringify(excess)).toContain('"bound":"capacity"');
     storage.open();
     expect(await running).toEqual(Exit.succeed('320x320'));
     expect(await queued).toEqual(Exit.succeed('320x320'));
+  });
 
-    // Holding open staged output beyond maxStagedBytes rejects further staging until closed.
+  it('rejects additional staged outputs past maxStagedBytes until open responses close', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime, stagingDir } = await stack({ maxFiles: 1, maxStagedBytes: 8192 });
+    const run = process1(runtime);
     const firstJob = await job('staged-first');
     const held = await runtime.runPromise(
       RenditionProcessor.use((processor) => processor.process(firstJob))
@@ -421,6 +421,95 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
     await runtime.runPromise(held.close());
     expect(await readdir(stagingDir)).toEqual([]);
     expect(await run(await job('after-close'))).toEqual(Exit.succeed('320x320'));
+  });
+
+  it('cancels a queued legacy inspection without waiting for the admission deadline', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime } = await stack({ maxFiles: 1, timeoutMs: 30000 });
+    const input = await photo(64, 64);
+    let closed = false;
+    let bodyRead = false;
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const work = yield* NativeWork;
+        const transformer = yield* ImageTransformer;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* work
+          .run(
+            'foreground',
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        const queued = yield* transformer
+          .inspect({
+            close() {
+              closed = true;
+            },
+            async *[Symbol.asyncIterator]() {
+              bodyRead = true;
+              yield input;
+            },
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+        const started = Date.now();
+        yield* Fiber.interrupt(queued);
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(closed).toBe(true);
+        expect(bodyRead).toBe(false);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(holder);
+      })
+    );
+  });
+
+  it('fails legacy resize fast when the shared native pending queue is full', {
+    timeout: 60000,
+  }, async () => {
+    const { runtime } = await stack({ maxFiles: 1, maxPendingFiles: 1, timeoutMs: 30000 });
+    const input = await photo(64, 64);
+    let closed = false;
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const work = yield* NativeWork;
+        const transformer = yield* ImageTransformer;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* work
+          .run(
+            'foreground',
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        const queued = yield* work.run('foreground', Effect.void).pipe(Effect.forkChild);
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+        const started = Date.now();
+        const exit = yield* Effect.exit(
+          transformer.resize(
+            {
+              close() {
+                closed = true;
+              },
+              async *[Symbol.asyncIterator]() {
+                yield input;
+              },
+            },
+            { width: 32, fit: 'contain', mimeType: 'image/jpeg' }
+          )
+        );
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(JSON.stringify(exit)).toContain('resize_capacity');
+        expect(closed).toBe(true);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(holder);
+        yield* Fiber.join(queued);
+      })
+    );
   });
 
   it('kills and reaps every running child of every lane at shutdown', {

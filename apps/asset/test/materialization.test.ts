@@ -347,6 +347,43 @@ describe('materialization of configured targets', capabilityTests, () => {
     }
   });
 
+  it('rejects a staged output stream that yields more bytes than maxOutputBytes without writing', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
+      onProcess: (job) =>
+        job.width === 1600
+          ? Effect.succeed({
+              kind: 'processed',
+              facts: {
+                width: job.width,
+                height: job.height,
+                format: job.format,
+                mimeType: job.mimeType,
+                byteLength: 1024,
+                digest: '0'.repeat(64),
+                motion: job.motion,
+                range: job.range,
+                gamut: job.gamut,
+                depth: job.depth,
+                alpha: job.alpha,
+                orientation: 1,
+              },
+              bytes: (async function* () {
+                for (let count = 0; count < 65; count++) yield chunk;
+              })(),
+              close: () => Effect.void,
+              closed: Effect.void,
+            })
+          : processed(job),
+    });
+    try {
+      expect(await asset.run()).toEqual({ completed: 0, failed: 1 });
+      expect(asset.bytes.objects.size).toBe(2);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
   it('retries a failing target a finite number of times while the others stay stored', async () => {
     const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
       onProcess: (job) =>

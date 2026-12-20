@@ -20,14 +20,23 @@ async function reapedChildCpuMs() {
   return ((Number(fields[13]) + Number(fields[14])) * 1000) / ticksPerSecond;
 }
 
-async function childPids() {
+const nativeWorkerPattern = /rendition-worker|resize-worker|inspect-worker|supplementary-worker/;
+
+async function nativeChildPids() {
   const threads = await readdir(`/proc/${process.pid}/task`);
   const groups = await Promise.all(
     threads.map((thread) =>
       readFile(`/proc/${process.pid}/task/${thread}/children`, 'utf8').catch(() => '')
     )
   );
-  return groups.flatMap((group) => group.trim().split(/\s+/).filter(Boolean).map(Number));
+  const pids = groups.flatMap((group) => group.trim().split(/\s+/).filter(Boolean).map(Number));
+  const matched = await Promise.all(
+    pids.map(async (pid) => {
+      const cmdline = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
+      return nativeWorkerPattern.test(cmdline) ? pid : null;
+    })
+  );
+  return matched.filter((pid): pid is number => pid !== null);
 }
 
 async function childStatus(pid: number) {
@@ -65,51 +74,58 @@ export interface Sample {
   readonly childrenSeen: number;
 }
 
-/** Runs `work` while sampling its native children and the scratch directory every few ms. */
 export async function observe<A>(scratchDir: string, work: () => Promise<A>) {
   let childPeak = 0;
   let wholePeak = 0;
   let threads = 0;
   let scratch = 0;
   const seen = new Set<number>();
+  const sampleOnce = async () => {
+    let live = 0;
+    for (const pid of await nativeChildPids()) {
+      seen.add(pid);
+      const status = await childStatus(pid);
+      childPeak = Math.max(childPeak, status.peakKiB);
+      threads = Math.max(threads, status.threads);
+      live += status.rssKiB;
+    }
+    wholePeak = Math.max(wholePeak, process.memoryUsage.rss() / 1024 + live);
+    scratch = Math.max(scratch, await directoryBytes(scratchDir));
+  };
   let sampling = true;
   const sampler = (async () => {
     while (sampling) {
-      let live = 0;
-      for (const pid of await childPids()) {
-        seen.add(pid);
-        const status = await childStatus(pid);
-        childPeak = Math.max(childPeak, status.peakKiB);
-        threads = Math.max(threads, status.threads);
-        live += status.rssKiB;
-      }
-      wholePeak = Math.max(wholePeak, process.memoryUsage.rss() / 1024 + live);
-      scratch = Math.max(scratch, await directoryBytes(scratchDir));
+      await sampleOnce();
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   })();
+  await sampleOnce();
   const cpuBefore = await reapedChildCpuMs();
   const processBefore = process.cpuUsage();
   const started = performance.now();
+  let value: A;
+  let wallMs: number;
+  let processCpu: NodeJS.CpuUsage;
   try {
-    const value = await work();
-    const wallMs = performance.now() - started;
-    const processCpu = process.cpuUsage(processBefore);
-    const sample: Sample = {
-      wallMs: Math.round(wallMs),
-      childCpuMs: Math.round((await reapedChildCpuMs()) - cpuBefore),
-      processCpuMs: Math.round((processCpu.user + processCpu.system) / 1000),
-      childPeakRssMiB: Math.round(childPeak / 1024),
-      wholePeakRssMiB: Math.round(wholePeak / 1024),
-      childThreadsMax: threads,
-      scratchPeakBytes: scratch,
-      childrenSeen: seen.size,
-    };
-    return { value, sample };
+    value = await work();
+    wallMs = performance.now() - started;
+    processCpu = process.cpuUsage(processBefore);
   } finally {
     sampling = false;
     await sampler;
   }
+  await sampleOnce();
+  const sample: Sample = {
+    wallMs: Math.round(wallMs),
+    childCpuMs: Math.round((await reapedChildCpuMs()) - cpuBefore),
+    processCpuMs: Math.round((processCpu.user + processCpu.system) / 1000),
+    childPeakRssMiB: Math.round(childPeak / 1024),
+    wholePeakRssMiB: Math.round(wholePeak / 1024),
+    childThreadsMax: threads,
+    scratchPeakBytes: scratch,
+    childrenSeen: seen.size,
+  };
+  return { value, sample };
 }
 
 function quantile(sorted: readonly number[], q: number) {
@@ -149,10 +165,11 @@ const readOptional = (path: string) =>
     () => null
   );
 function commit() {
+  if (process.env.MEASURED_COMMIT) return process.env.MEASURED_COMMIT;
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   } catch {
-    return process.env.MEASURED_COMMIT ?? null;
+    return null;
   }
 }
 /** The host, container limits, runtime and native build the numbers come from. */

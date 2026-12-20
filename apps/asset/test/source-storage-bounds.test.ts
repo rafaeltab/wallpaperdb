@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,11 +12,16 @@ import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
-import { sourceStorageLayer } from '../src/adapters/sources/index.js';
+import {
+  createStagedByteBudget,
+  renditionProcessorLayer,
+  sourceStorageLayer,
+} from '../src/adapters/sources/index.js';
 import {
   initialSourcePolicies,
   MandatoryInspection,
   MaterializedBytes,
+  RenditionProcessor,
   SourceBytes,
 } from '../src/capabilities/sources/index.js';
 import { storedOutput } from './fixtures/materialized.js';
@@ -117,9 +123,26 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
             yield* first.closed;
           }
           expect(yield* Effect.promise(() => readdir(stagingDir))).toEqual([]);
-          const second = yield* materialized.read('asset_staged', rendition);
-          yield* second.close();
-          yield* second.closed;
+          // Concurrent reads reserve synchronously so both cannot slip past maxStagedBytes.
+          const concurrent = yield* Effect.all(
+            [
+              Effect.exit(materialized.read('asset_staged', rendition)),
+              Effect.exit(materialized.read('asset_staged', rendition)),
+            ],
+            { concurrency: 'unbounded' }
+          );
+          const succeeded = concurrent.filter(Exit.isSuccess);
+          const failed = concurrent.filter(Exit.isFailure);
+          try {
+            expect(succeeded).toHaveLength(1);
+            expect(failed).toHaveLength(1);
+            expect(JSON.stringify(failed[0])).toContain('"bound":"capacity"');
+          } finally {
+            for (const item of succeeded) {
+              yield* item.value.close();
+              yield* item.value.closed;
+            }
+          }
           expect(yield* Effect.promise(() => readdir(stagingDir))).toEqual([]);
         })
       );
@@ -179,6 +202,156 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
       );
     } finally {
       await runtime.dispose();
+    }
+  });
+
+  it('enforces transferTimeoutMs on stalled object puts and materialized downloads', async () => {
+    const server = createServer((_request, _response) => {
+      // Intentionally stall without replying so transferTimeoutMs ends the request.
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    const runtime = ManagedRuntime.make(
+      sourceStorageLayer({
+        endpoint: `http://127.0.0.1:${address.port}`,
+        region: 'us-east-1',
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+        bucket: 'source-bounds',
+        transferTimeoutMs: 300,
+      }).pipe(Layer.provide(nativeWorkLayer()))
+    );
+    const bytes = Buffer.from('stalled-payload');
+    const rendition = storedOutput({
+      materializedId: 'c'.repeat(64),
+      sourceId: 'src_stalled',
+      sourceDigest: 'd'.repeat(64),
+      bytes,
+      width: 4,
+      height: 4,
+      format: 'png',
+    });
+    try {
+      const putExit = await runtime.runPromiseExit(
+        SourceBytes.use((storage) =>
+          storage.put('cand_stalled', bytes, createHash('sha256').update(bytes).digest('hex'))
+        )
+      );
+      expect(Exit.isFailure(putExit)).toBe(true);
+      expect(JSON.stringify(putExit)).toContain('"bound":"deadline"');
+      // Even with a 5-minute readLifetimeMs, materialized.read caps its download by transferTimeoutMs.
+      const readExit = await runtime.runPromiseExit(
+        MaterializedBytes.use((materialized) =>
+          materialized.read('asset_stalled', rendition, 300000)
+        )
+      );
+      expect(Exit.isFailure(readExit)).toBe(true);
+      expect(JSON.stringify(readExit)).toContain('"bound":"deadline"');
+    } finally {
+      await runtime.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('shares one staged-bytes budget across source storage and rendition processing', async () => {
+    const s3 = tester.getS3();
+    const stagingDir = await mkdtemp(join(tmpdir(), 'shared-staging-budget-'));
+    const raw = Buffer.alloc(256 * 256 * 3);
+    for (let i = 0; i < raw.length; i++) raw[i] = (i * 2654435761) >>> 24;
+    const photo = await sharp(raw, { raw: { width: 256, height: 256, channels: 3 } })
+      .jpeg({ quality: 92 })
+      .toBuffer();
+    const digest = createHash('sha256').update(photo).digest('hex');
+    const rendition = storedOutput({
+      materializedId: 'e'.repeat(64),
+      sourceId: 'src_shared_budget',
+      sourceDigest: digest,
+      bytes: photo,
+      width: 256,
+      height: 256,
+      format: 'jpg',
+    });
+    const budget = createStagedByteBudget(photo.length + 128);
+    const native = nativeWorkLayer();
+    const storage = sourceStorageLayer({
+      endpoint: s3.endpoints.fromHost,
+      region: 'us-east-1',
+      accessKeyId: s3.options.accessKey,
+      secretAccessKey: s3.options.secretKey,
+      bucket: 'source-bounds',
+      stagedBudget: budget,
+      stagingDir,
+    }).pipe(Layer.provide(native));
+    const runtime = ManagedRuntime.make(
+      Layer.merge(
+        storage,
+        renditionProcessorLayer({ timeoutMs: 30000, stagedBudget: budget, stagingDir }).pipe(
+          Layer.provide(Layer.merge(native, storage))
+        )
+      )
+    );
+    try {
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const sourceBytes = yield* SourceBytes;
+          const materialized = yield* MaterializedBytes;
+          const processor = yield* RenditionProcessor;
+          yield* sourceBytes.put('cand_shared_budget', photo, digest);
+          const verified = yield* (yield* MandatoryInspection).inspect(
+            'cand_shared_budget',
+            initialSourcePolicies.wallpaper
+          );
+          if (verified.kind !== 'verified') throw new Error('Expected verified candidate');
+          yield* sourceBytes.prepare(
+            'cand_shared_budget',
+            'src_shared_budget',
+            'asset_shared_budget',
+            verified.facts
+          );
+          yield* materialized.put('asset_shared_budget', rendition.materializedId, photo, digest);
+          const held = yield* materialized.read('asset_shared_budget', rendition);
+          const job = {
+            assetId: 'asset_shared_budget',
+            sourceId: 'src_shared_budget',
+            sourceFacts: verified.facts,
+            path: 'sdr-resize' as const,
+            format: 'jpg' as const,
+            mimeType: 'image/jpeg',
+            width: 32,
+            height: 32,
+            motion: 'static' as const,
+            range: 'sdr' as const,
+            gamut: 'srgb' as const,
+            depth: { kind: 'single' as const, bits: 8 },
+            alpha: 'opaque' as const,
+            gamutOperation: 'keep' as const,
+            alphaOperation: { kind: 'keep' as const },
+            framing: 'proportional' as const,
+            contentWidth: 32,
+            contentHeight: 32,
+            maxOutputBytes: 64 * 1024 * 1024,
+            readExpiresAt: Date.now() + 30000,
+          };
+          try {
+            const blocked = yield* Effect.exit(processor.process(job));
+            expect(Exit.isFailure(blocked)).toBe(true);
+            expect(JSON.stringify(blocked)).toContain('"bound":"capacity"');
+          } finally {
+            yield* held.close();
+            yield* held.closed;
+          }
+          const processed = yield* processor.process(job);
+          if (processed.kind !== 'processed') throw new Error('Expected processed output');
+          yield* processed.close();
+          yield* processed.closed;
+          expect(yield* Effect.promise(() => readdir(stagingDir))).toEqual([]);
+        })
+      );
+    } finally {
+      await runtime.dispose();
+      await rm(stagingDir, { recursive: true, force: true });
     }
   });
 });

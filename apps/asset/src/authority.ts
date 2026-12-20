@@ -4,6 +4,7 @@ import { AssetIdentifierSchema, OwnerValueSchema } from '@wallpaperdb/events/sch
 import { z } from 'zod';
 import {
   canonicalJson,
+  initialInspectionTimeoutMs,
   initialRenditionLimits,
   initialReuseQualityGate,
   resolveRenditionLimits,
@@ -128,7 +129,7 @@ const schema = z
         timeoutMs: z.number().int().min(1000).max(600000),
       })
       .strict()
-      .default({ timeoutMs: 30000 }),
+      .default({ timeoutMs: initialInspectionTimeoutMs }),
     renditionProcessing: z
       .object({
         // Confirmed 64 MiB cap and measured 8K/33.18 MP SDR resize and materialization limits

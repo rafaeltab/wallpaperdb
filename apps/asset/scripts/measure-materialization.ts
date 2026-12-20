@@ -23,6 +23,7 @@ import {
   initialReuseQualityGate,
   initialSourcePolicies,
   MaterializedBytes,
+  materializationProfiles,
   type MaterializedRendition,
   type RenditionProcessingFacts,
   type RenditionProcessingJob,
@@ -30,13 +31,10 @@ import {
   resolveMaterialization,
   resolveSourceOperations,
   SourceBytes,
+  storedInputPlan,
   type SourceFacts,
   type SourceState,
 } from '../src/capabilities/sources/index.js';
-import {
-  materializationProfiles,
-  storedInputPlan,
-} from '../src/capabilities/sources/rendition-reuse.js';
 import {
   assertAdmitted,
   fixtureSourceFacts,

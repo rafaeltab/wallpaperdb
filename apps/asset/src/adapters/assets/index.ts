@@ -21,8 +21,6 @@ class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterEr
   readonly cause?: unknown;
 }> {}
 
-/** Resizes and inspects legacy delivery images in killable child processes admitted through the
- * shared foreground native lane. One deadline spans slot wait and native work. */
 export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutMs?: number }) =>
   Layer.effect(
     ImageTransformer,
@@ -154,12 +152,6 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
           });
           const awaitExit = (result: Effect.Success<typeof spawnWorker>) =>
             Effect.promise(() => result.closed).pipe(
-              Effect.onInterrupt(() =>
-                Effect.promise(async () => {
-                  result.stop();
-                  await result.closed;
-                })
-              ),
               Effect.flatMap((exit) =>
                 exit.code === 0
                   ? Effect.void
@@ -184,13 +176,18 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
                     })
               )
             );
-          // Held by a scoped fiber until the child exits while the caller streams output.
           const worker = yield* native
             .run(
               'foreground',
-              spawnWorker.pipe(
-                Effect.tap((result) => Deferred.succeed(admitted, result)),
-                Effect.flatMap(awaitExit)
+              Effect.acquireUseRelease(
+                spawnWorker,
+                (result) =>
+                  Deferred.succeed(admitted, result).pipe(Effect.andThen(awaitExit(result))),
+                (result) =>
+                  Effect.promise(async () => {
+                    result.stop();
+                    await result.closed;
+                  })
               )
             )
             .pipe(
@@ -233,53 +230,58 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
       return ImageTransformer.of({
         resize: (body, options) => run(body, options).pipe(Effect.map((result) => result.body)),
         inspect: (body) =>
-          Effect.acquireUseRelease(
-            run(body, { fit: 'contain', mimeType: 'application/json', inspect: true }),
-            (result) =>
-              Effect.tryPromise({
-                try: async (signal) => {
-                  const abort = () => result.stop();
-                  signal.addEventListener('abort', abort, { once: true });
-                  try {
-                    signal.throwIfAborted();
-                    const chunks: Uint8Array[] = [];
-                    let size = 0;
-                    for await (const chunk of result.body) {
-                      size += chunk.byteLength;
-                      if (size > 1024)
-                        throw new AssetDeliveryAdapterError({
-                          message: 'Image geometry exceeds its frame limit',
-                        });
-                      chunks.push(chunk);
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const result = yield* restore(
+                run(body, { fit: 'contain', mimeType: 'application/json', inspect: true })
+              );
+              return yield* restore(
+                Effect.tryPromise({
+                  try: async (signal) => {
+                    const abort = () => result.stop();
+                    signal.addEventListener('abort', abort, { once: true });
+                    try {
+                      signal.throwIfAborted();
+                      const chunks: Uint8Array[] = [];
+                      let size = 0;
+                      for await (const chunk of result.body) {
+                        size += chunk.byteLength;
+                        if (size > 1024)
+                          throw new AssetDeliveryAdapterError({
+                            message: 'Image geometry exceeds its frame limit',
+                          });
+                        chunks.push(chunk);
+                      }
+                      return z
+                        .object({
+                          width: z.number().int().positive(),
+                          height: z.number().int().positive(),
+                          requiresOrientation: z.boolean(),
+                        })
+                        .parse(JSON.parse(Buffer.concat(chunks).toString()));
+                    } catch (cause) {
+                      result.stop();
+                      const worker = await result.closed;
+                      throw new AssetDeliveryAdapterError({
+                        message: 'Image inspection failed',
+                        cause: { cause, worker },
+                      });
+                    } finally {
+                      signal.removeEventListener('abort', abort);
                     }
-                    return z
-                      .object({
-                        width: z.number().int().positive(),
-                        height: z.number().int().positive(),
-                        requiresOrientation: z.boolean(),
-                      })
-                      .parse(JSON.parse(Buffer.concat(chunks).toString()));
-                  } catch (cause) {
-                    // Inspection owns failure reporting. Retain the worker's bounded
-                    // diagnostic without also reporting it as a resize failure.
+                  },
+                  catch: (cause) => new DeliveryUnavailable({ operation: 'inspect_image', cause }),
+                })
+              ).pipe(
+                Effect.ensuring(
+                  Effect.promise(async () => {
                     result.stop();
-                    const worker = await result.closed;
-                    throw new AssetDeliveryAdapterError({
-                      message: 'Image inspection failed',
-                      cause: { cause, worker },
-                    });
-                  } finally {
-                    signal.removeEventListener('abort', abort);
-                  }
-                },
-                catch: (cause) => new DeliveryUnavailable({ operation: 'inspect_image', cause }),
-              }),
-            (result) =>
-              Effect.promise(async () => {
-                result.stop();
-                result.body.close();
-                await result.closed;
-              })
+                    result.body.close();
+                    await result.closed;
+                  })
+                )
+              );
+            })
           ).pipe(
             Effect.tapError((error) =>
               Effect.logError('Asset image inspection failed', {

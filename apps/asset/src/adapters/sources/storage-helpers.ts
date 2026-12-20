@@ -33,7 +33,31 @@ const rejectedSchema = z.object({
   ]),
 });
 
-/** Parses mandatory inspection worker stdout into a rejection or verified Source facts. */
+/** Synchronous process-scoped byte budget shared across disk-staged rendition files. */
+export interface StagedByteBudget {
+  readonly maxBytes: number;
+  readonly usedBytes: () => number;
+  readonly reserve: (bytes: number) => (() => void) | null;
+}
+
+export function createStagedByteBudget(maxBytes: number): StagedByteBudget {
+  let used = 0;
+  return {
+    maxBytes,
+    usedBytes: () => used,
+    reserve(bytes: number) {
+      if (used + bytes > maxBytes) return null;
+      used += bytes;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        used -= bytes;
+      };
+    },
+  };
+}
+
 export function parseMandatoryInspection(stdout: Buffer) {
   const parsed: unknown = JSON.parse(stdout.toString('utf8'));
   const rejected = rejectedSchema.safeParse(parsed);

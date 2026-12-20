@@ -67,13 +67,16 @@ export function supplementaryInspectorLayer(options: Options) {
           onError: failure('inspect-supplementary'),
         });
       const reserve = <A, E, R>(work: Effect.Effect<A, E, R>) =>
-        native
-          .run('background', Effect.provideService(work, Reserved, true))
-          .pipe(
-            Effect.catchTag('NativeCapacityExceeded', (cause) =>
-              Effect.fail(failure('inspect-supplementary')(cause))
-            )
-          );
+        native.run('background', Effect.provideService(work, Reserved, true)).pipe(
+          Effect.catchTag('NativeCapacityExceeded', (cause) => {
+            const error = failure('inspect-supplementary')(cause);
+            return Effect.logWarning(
+              'Supplementary inspection admission failed',
+              { operation: error.operation },
+              Cause.fail(error)
+            ).pipe(Effect.andThen(Effect.fail(error)));
+          })
+        );
       return SupplementaryInspector.of({
         reserve,
         inspect: (work) =>

@@ -43,8 +43,8 @@ export function workflowOperations(requests: Requests, config: GitHubConfig): Wo
   ) {
     const bounds = pageBounds(pageSize, limit);
     const size = Math.min(bounds.pageSize, bounds.limit);
-    const read = await readPages(1, bounds, (page) =>
-      requests.restPage(path, { number: page, size }, schema, options)
+    const read = await readPages(1, bounds, options, (page, _size, call) =>
+      requests.restPage(path, { number: page, size }, schema, call)
     );
     return counted(read, limit);
   }

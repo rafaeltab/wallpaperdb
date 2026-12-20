@@ -17,6 +17,8 @@ export interface StubbedResponse {
   readonly stalled?: boolean;
   /** Sends the headers and body so far, then closes the connection. */
   readonly dropped?: boolean;
+  /** How long to wait before answering. */
+  readonly delayMs?: number;
 }
 
 /**
@@ -73,10 +75,12 @@ export async function withGitHubStub(
       const scripted = reply(received);
       if (scripted === 'hang') return;
       if (scripted === 'drop') return void request.socket.destroy();
-      response.writeHead(scripted.status ?? 200, scripted.headers);
-      if (scripted.dropped) response.write(scripted.body, () => request.socket.destroy());
-      else if (scripted.stalled) response.write(scripted.body);
-      else response.end(scripted.body);
+      setTimeout(() => {
+        response.writeHead(scripted.status ?? 200, scripted.headers);
+        if (scripted.dropped) response.write(scripted.body, () => request.socket.destroy());
+        else if (scripted.stalled) response.write(scripted.body);
+        else response.end(scripted.body);
+      }, scripted.delayMs ?? 0);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

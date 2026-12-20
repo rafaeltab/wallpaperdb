@@ -15,7 +15,7 @@ import type {
   QuotaSnapshot,
   Refusal,
 } from './contract.js';
-import type { Answer, Reading } from './sdk-answers.js';
+import { type Answer, type Reading, startCall } from './sdk-answers.js';
 import { batchedReads } from './sdk-batched-reads.js';
 import { checkOperations } from './sdk-checks.js';
 import { commitOperations } from './sdk-commits.js';
@@ -150,19 +150,18 @@ export function sdkDriver(): ProtocolDriver {
       }
 
       const answer: Answer = async (operation, options, read, cost) => {
+        const { signal, deadline, onAnswer } = startCall(options);
         const report = <Value>(result: GitHubResult<Value>) => {
-          options.onAnswer?.({ quota: result.quota, scopes: result.scopes });
+          onAnswer?.({ quota: result.quota, scopes: result.scopes });
           return result;
         };
-        const deadline =
-          options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
-        if (options.signal?.aborted) return failed({ kind: 'cancelled' });
+        if (signal?.aborted) return failed({ kind: 'cancelled' });
         const outcome = simulation.receive(operation, cost);
         switch (outcome.kind) {
           case 'unavailable':
             return failed(connectionClosed);
           case 'timing-out':
-            return failed(await abandoned(options.signal, deadline));
+            return failed(await abandoned(signal, deadline));
           case 'refused': {
             const { facts, retryAfterSeconds } = outcome.refusal;
             return report(

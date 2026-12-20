@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GitHub, QuotaFacts } from '../src/index.js';
+import { blockedByAnswer, blockingIssue, coreHeaders } from './fixtures/blocked-by-response.js';
 import { graphqlHeaders, repositoryResponse } from './fixtures/repository-response.js';
 import { json, withGitHubStub } from './helpers/github-stub.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -119,6 +120,33 @@ it(
           },
           scopes: ['gist', 'project', 'read:org', 'repo', 'workflow'],
         });
+      }
+    );
+  }
+);
+
+it(
+  'gives up on a read of four pages that each answer within the timeout but together outlast it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const nextPage = (page: number) =>
+      `<https://api.github.com/repositories/1/issues/42/dependencies/blocked_by?page=${page + 1}>; rel="next"`;
+    await withGitHubStub(
+      ({ path }) => {
+        const page = Number(new URL(path, 'http://stub').searchParams.get('page'));
+        return {
+          ...json([blockedByAnswer(blockingIssue(page))], {
+            ...coreHeaders,
+            link: page < 4 ? nextPage(page) : '',
+          }),
+          delayMs: 300,
+        };
+      },
+      async ({ github, requests }) => {
+        const result = await github.readIssueBlockedBy(42, { timeoutMs: 750 });
+
+        expect(result).toMatchObject({ ok: false, failure: { kind: 'timeout' } });
+        expect(requests).toHaveLength(3);
       }
     );
   }

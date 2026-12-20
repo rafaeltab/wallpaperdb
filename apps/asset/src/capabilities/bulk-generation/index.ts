@@ -27,3 +27,12 @@ export {
   type TargetSummary,
 } from './contract.js';
 export { makeBulkGenerationLayer } from './implementation.js';
+export {
+  blockingRunStates,
+  controlTransition,
+  dispatches,
+  dispatchingRunStates,
+  finished,
+  finishedRunStates,
+  runStates,
+} from './run-states.js';

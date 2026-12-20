@@ -1,10 +1,14 @@
 import { and, asc, eq, inArray, isNull, notInArray, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type {
-  FileFailure,
-  PlanScope,
-  Run,
-  RunWork,
+import {
+  blockingRunStates,
+  dispatchingRunStates,
+  type FileFailure,
+  finishedRunStates,
+  type PlanScope,
+  type Run,
+  type RunWork,
+  runStates,
 } from '../../capabilities/bulk-generation/index.js';
 import {
   bulkGenerationRunFiles,
@@ -28,19 +32,6 @@ export const failureSchema: z.ZodType<FileFailure> = z.discriminatedUnion('kind'
   }),
   z.object({ kind: z.literal('exhausted') }),
 ]);
-const runStates = [
-  'planned',
-  'running',
-  'pausing',
-  'paused',
-  'needs-replan',
-  'completed',
-  'completed-with-failures',
-] as const;
-const finishedStates = ['completed', 'completed-with-failures'];
-/** Run states that may still dispatch, so overlapping starts wait for them. */
-const blockingStates = ['planned', 'running', 'pausing', 'paused'];
-export const dispatchingStates = ['planned', 'running'];
 export const runOfRow = (row: typeof bulkGenerationRuns.$inferSelect): Run => ({
   runId: row.id,
   planId: row.planId,
@@ -62,8 +53,8 @@ export const runOfRow = (row: typeof bulkGenerationRuns.$inferSelect): Run => ({
 /** Serializes run starts and controls, so overlap and idempotency are decided against every
  * committed run. */
 export const controlLock = 0x6275_6c6b;
-const unfinishedRun = notInArray(bulkGenerationRuns.state, finishedStates);
-export const blockingRun = inArray(bulkGenerationRuns.state, blockingStates);
+const unfinishedRun = notInArray(bulkGenerationRuns.state, [...finishedRunStates]);
+export const blockingRun = inArray(bulkGenerationRuns.state, [...blockingRunStates]);
 export const leasedRun = (work: RunWork): SQL =>
   sql`${eq(bulkGenerationRuns.id, work.runId)} AND ${eq(
     bulkGenerationRuns.leaseId,
@@ -166,7 +157,7 @@ export async function dispatchFiles(tx: Transaction, runId: string, assetIds: re
  * a replan; otherwise renews the lease. */
 export async function finishOrRenew(tx: Transaction, work: RunWork, leaseMs: number) {
   // A pausing run pauses even with nothing left: resuming it then completes it.
-  const exhausted = sql`${bulkGenerationRuns.exhausted} AND ${bulkGenerationRuns.state} IN ('planned', 'running')`;
+  const exhausted = sql`${bulkGenerationRuns.exhausted} AND ${inArray(bulkGenerationRuns.state, [...dispatchingRunStates])}`;
   const [finished] = await tx
     .update(bulkGenerationRuns)
     .set({

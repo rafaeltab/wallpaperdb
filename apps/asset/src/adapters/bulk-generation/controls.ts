@@ -1,7 +1,9 @@
 import { and, eq, sql } from 'drizzle-orm';
-import type {
-  BulkGenerationStorePort,
-  ControlOutcome,
+import {
+  type BulkGenerationStorePort,
+  type ControlOutcome,
+  controlTransition,
+  finished,
 } from '../../capabilities/bulk-generation/index.js';
 import {
   bulkGenerationRequests,
@@ -9,19 +11,16 @@ import {
   bulkGenerationRuns,
 } from '../../db/schema.js';
 import type { Persist, Transaction } from './persistence.js';
-import { controlLock, dispatchingStates, runOfRow } from './run-rows.js';
+import { controlLock, runOfRow } from './run-rows.js';
 
-type Row = typeof bulkGenerationRuns.$inferSelect;
 type Draft = Parameters<BulkGenerationStorePort['pause']>[0];
-const finishedStates = ['completed', 'completed-with-failures'];
 
-/** Moves the run under an idempotency record. `move` returns the run's next state, or the
- * outcome when it does not move. Leases stay with their holder: a holder that finds the run
- * paused or replaced dispatches nothing and releases it. */
+/** Pauses or resumes the run under an idempotency record. Leases stay with their holder: a
+ * holder that finds the run paused or replaced dispatches nothing and releases it. */
 async function control(
   tx: Transaction,
-  draft: Draft,
-  move: (row: Row) => Promise<Row['state'] | ControlOutcome>
+  operation: 'pause' | 'resume',
+  draft: Draft
 ): Promise<ControlOutcome> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${controlLock})`);
   const [recorded] = await tx
@@ -44,11 +43,15 @@ async function control(
     .where(eq(bulkGenerationRuns.id, draft.runId))
     .for('update');
   if (!row) return { kind: 'run-not-found' };
-  if (finishedStates.includes(row.state)) return { kind: 'run-finished' };
-  const next = await move(row);
-  if (typeof next !== 'string' && next.kind !== 'unchanged') return next;
   let run = runOfRow(row);
-  if (typeof next === 'string') {
+  if (finished(run.state)) return { kind: 'run-finished' };
+  const next = controlTransition(
+    operation,
+    { state: run.state, cursor: run.cursor, dispatched: run.progress.dispatched },
+    await running(tx, row.id)
+  );
+  if (next === 'needs-replan') return { kind: 'needs-replan' };
+  if (next !== 'unchanged') {
     const [updated] = await tx
       .update(bulkGenerationRuns)
       .set({ state: next })
@@ -61,7 +64,7 @@ async function control(
     request: draft.request,
     resourceId: row.id,
   });
-  return { kind: typeof next === 'string' ? 'changed' : 'unchanged', run };
+  return { kind: next === 'unchanged' ? 'unchanged' : 'changed', run };
 }
 
 async function running(tx: Transaction, runId: string) {
@@ -75,31 +78,9 @@ async function running(tx: Transaction, runId: string) {
   return file !== undefined;
 }
 
-/** Pausing and resuming runs. */
 export function controlOperations(run: Persist): Pick<BulkGenerationStorePort, 'pause' | 'resume'> {
   return {
-    pause: (draft) =>
-      run('pause', (db) =>
-        db.transaction((tx) =>
-          control(tx, draft, async (row) => {
-            if (row.state === 'needs-replan') return { kind: 'needs-replan' };
-            if (!dispatchingStates.includes(row.state))
-              return { kind: 'unchanged', run: runOfRow(row) };
-            return (await running(tx, row.id)) ? 'pausing' : 'paused';
-          })
-        )
-      ),
-    resume: (draft) =>
-      run('resume', (db) =>
-        db.transaction((tx) =>
-          control(tx, draft, async (row) => {
-            if (dispatchingStates.includes(row.state))
-              return { kind: 'unchanged', run: runOfRow(row) };
-            // Activating another revision replaced the run; resuming never rebinds it.
-            if (row.state === 'needs-replan') return { kind: 'needs-replan' };
-            return row.cursor > 0 || row.dispatched > 0 ? 'running' : 'planned';
-          })
-        )
-      ),
+    pause: (draft) => run('pause', (db) => db.transaction((tx) => control(tx, 'pause', draft))),
+    resume: (draft) => run('resume', (db) => db.transaction((tx) => control(tx, 'resume', draft))),
   };
 }

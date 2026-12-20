@@ -1,15 +1,22 @@
-import type { Sharp } from 'sharp';
-import { encodeSdrHq1 } from './materialization-profile.js';
+import sharp, { type Sharp } from 'sharp';
+import {
+  encodeStored,
+  type StoredEncodingProfile,
+  storedProfileFormats,
+} from './materialization-profile.js';
 
 /** Encodes rendition output: with its stored profile when it will be stored, otherwise with the
  * on-request delivery settings. */
 export function encodeRendition(
   image: Sharp,
   format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif',
-  storedProfile?: 'sdr-hq-1'
+  storedProfile?: StoredEncodingProfile
 ): Sharp {
-  if (storedProfile === 'sdr-hq-1' && (format === 'jpg' || format === 'png' || format === 'webp'))
-    return encodeSdrHq1(image, format);
+  if (storedProfile && storedProfileFormats[storedProfile].has(format)) {
+    // A stored profile pins one libvips thread; this runs in a single-job worker process.
+    sharp.concurrency(1);
+    return encodeStored(image, format, storedProfile);
+  }
   switch (format) {
     case 'jpg':
       return image.jpeg({ quality: 90, progressive: true });

@@ -1,19 +1,21 @@
 /**
  * Repeatable fidelity measurement of stored-input reuse against direct Source processing.
  *
- * Generates admitted wallpaper Sources with grainy and smooth content, stores full-frame
- * `sdr-hq-1` Materialized inputs from them, then runs the production rendition processor
- * (isolated child, foreground native lane) for the same request from the Source and from each
- * stored input. Both outputs are compared with the unencoded direct resize of the Source.
- * The worst result per stored format, output format and geometry is the evidence that
+ * Generates admitted wallpaper Sources with grainy and smooth content and stores full-frame
+ * `sdr-hq-2` Materialized inputs from each of them, in the Source format and as AVIF and GIF,
+ * with the production rendition processor (isolated child, background native lane). It then
+ * processes the same request from the Source and from each stored input (foreground lane) and
+ * compares both outputs with the unencoded direct resize of the Source. The worst result per
+ * stored format, output format and geometry is the evidence that
  * `src/capabilities/sources/rendition-reuse.ts` records for the configured quality gate.
- * Run with `make run PACKAGE=asset SCRIPT=measure:reuse`.
+ * Run with `make run PACKAGE=asset SCRIPT=measure:reuse`; `ARGS=efforts` instead times the
+ * stored AVIF and GIF encoder efforts at the largest 7680x4320 output.
  */
 import { createHash } from 'node:crypto';
 import { availableParallelism, cpus, totalmem } from 'node:os';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
-import { encodeSdrHq1, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { encodeStored, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   initialRenditionLimits,
@@ -24,9 +26,11 @@ import {
   RenditionProcessor,
   SourceBytes,
   type SourceFacts,
+  type StoredProfile,
 } from '../src/capabilities/sources/index.js';
 
-type Stored = 'jpg' | 'png' | 'webp';
+type SourceFormat = 'jpg' | 'png' | 'webp';
+const profile: StoredProfile = 'sdr-hq-2';
 const objects = new Map<string, Buffer>();
 const body = (key: string) =>
   Effect.sync(() => {
@@ -86,7 +90,7 @@ function content(width: number, height: number, blur: number) {
   return blur > 0 ? image.blur(blur) : image;
 }
 
-function sourceEncoding(image: sharp.Sharp, format: Stored) {
+function sourceEncoding(image: sharp.Sharp, format: SourceFormat) {
   if (format === 'jpg') return image.jpeg({ quality: 92 });
   if (format === 'png') return image.png();
   return image.webp({ quality: 90 });
@@ -98,7 +102,8 @@ async function process(
   output: RenditionFormat,
   width: number,
   height: number,
-  input?: MaterializedRendition
+  input?: MaterializedRendition,
+  storedProfile?: StoredProfile
 ) {
   const job: RenditionProcessingJob = {
     assetId: 'measurement',
@@ -122,6 +127,7 @@ async function process(
     alphaOperation: { kind: 'keep' },
     maxOutputBytes: initialRenditionLimits.maxOutputBytes,
     readExpiresAt: Date.now() + 600000,
+    ...(storedProfile ? { storedProfile } : {}),
   };
   const started = performance.now();
   const bytes = await runtime.runPromise(
@@ -176,87 +182,188 @@ const targetSizes = [
   [1280, 720],
 ] as const;
 
+function storedRecord(
+  name: string,
+  sourceFacts: SourceFacts,
+  format: RenditionFormat,
+  width: number,
+  height: number,
+  bytes: Buffer
+): MaterializedRendition {
+  const materializedId = sha256(Buffer.from(`${name}-${format}-${width}`));
+  objects.set(materializedId, bytes);
+  return {
+    materializedId,
+    sourceId: name,
+    sourceDigest: sourceFacts.digest,
+    profileRevision: profile,
+    provenance: {
+      path: 'sdr-resize',
+      sdrPrecedence: 'authored-sdr',
+      privacy: 'generated-output-1',
+    },
+    facts: {
+      width,
+      height,
+      format,
+      mimeType: mimeByFormat[format],
+      byteLength: bytes.length,
+      digest: sha256(bytes),
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+      orientation: 1,
+    },
+  };
+}
+
+interface Row {
+  readonly content: string;
+  readonly stored: string;
+  readonly target: string;
+  readonly input: RenditionFormat;
+  readonly output: RenditionFormat;
+  readonly geometry: 'same-size' | 'downscale';
+  readonly directPsnrDb: number;
+  readonly reusedPsnrDb: number;
+  readonly directP999: number;
+  readonly reusedP999: number;
+  readonly storeMs: number;
+  readonly directMs: number;
+  readonly reusedMs: number;
+}
+
+async function measureSource(contentName: string, master: Buffer, format: SourceFormat) {
+  const rows: Row[] = [];
+  const source = await sourceEncoding(sharp(master), format).toBuffer();
+  const name = `${contentName}-${format}`;
+  objects.set(name, source);
+  const sourceFacts: SourceFacts = {
+    model: `sdr-${format === 'jpg' ? 'jpeg' : format}`,
+    mimeType: mimeByFormat[format],
+    width: 5120,
+    height: 2880,
+    byteLength: source.length,
+    digest: sha256(source),
+    hasAlpha: false,
+  };
+  const direct = new Map<string, { error: ReturnType<typeof compare>; elapsedMs: number }>();
+  for (const [width, height] of targetSizes) {
+    const reference = await sharp(source).resize(width, height, { fit: 'fill' }).raw().toBuffer();
+    for (const output of outputs) {
+      const result = await process(name, sourceFacts, output, width, height);
+      direct.set(`${width}/${output}`, {
+        error: compare(await rgb(result.bytes), reference),
+        elapsedMs: result.elapsedMs,
+      });
+    }
+  }
+  for (const storedFormat of [format, 'avif', 'gif'] as const)
+    for (const [storedWidth, storedHeight] of storedSizes) {
+      const store = await process(
+        name,
+        sourceFacts,
+        storedFormat,
+        storedWidth,
+        storedHeight,
+        undefined,
+        profile
+      );
+      const stored = storedRecord(
+        name,
+        sourceFacts,
+        storedFormat,
+        storedWidth,
+        storedHeight,
+        store.bytes
+      );
+      for (const [width, height] of targetSizes) {
+        if (width > storedWidth) continue;
+        const reference = await sharp(source)
+          .resize(width, height, { fit: 'fill' })
+          .raw()
+          .toBuffer();
+        for (const output of outputs) {
+          const fromSource = direct.get(`${width}/${output}`);
+          if (!fromSource) throw new Error('Missing direct measurement');
+          const reused = await process(name, sourceFacts, output, width, height, stored);
+          const reusedError = compare(await rgb(reused.bytes), reference);
+          rows.push({
+            content: contentName,
+            stored: `${storedWidth}x${storedHeight} ${storedFormat}`,
+            target: `${width}x${height} ${output}`,
+            input: storedFormat,
+            output,
+            geometry: width === storedWidth ? 'same-size' : 'downscale',
+            directPsnrDb: round(fromSource.error.psnrDb),
+            reusedPsnrDb: round(reusedError.psnrDb),
+            directP999: fromSource.error.p999,
+            reusedP999: reusedError.p999,
+            storeMs: store.elapsedMs,
+            directMs: fromSource.elapsedMs,
+            reusedMs: reused.elapsedMs,
+          });
+        }
+      }
+    }
+  return rows;
+}
+
+/** Wall time of each candidate stored AVIF and GIF effort at the largest output, 7680x4320,
+ * in one libvips thread as the stored profile pins it. */
+async function measureEfforts() {
+  sharp.concurrency(1);
+  const results = [];
+  for (const [contentName, blur] of [
+    ['grainy', 0],
+    ['smooth', 4],
+  ] as const) {
+    const master = await content(7680, 4320, blur).png({ compressionLevel: 1 }).toBuffer();
+    const candidates = [
+      ...[0, 1, 2, 4, 6].map((effort) => ({
+        format: 'avif' as const,
+        effort,
+        encode: (image: sharp.Sharp) =>
+          image.avif({ quality: 100, chromaSubsampling: '4:4:4', bitdepth: 8, effort }),
+      })),
+      ...[1, 7, 10].map((effort) => ({
+        format: 'gif' as const,
+        effort,
+        encode: (image: sharp.Sharp) => image.gif({ colours: 256, effort, dither: 1 }),
+      })),
+      ...(['avif', 'gif'] as const).map((format) => ({
+        format,
+        effort: 'profile',
+        encode: (image: sharp.Sharp) => encodeStored(image, format, profile),
+      })),
+    ];
+    for (const candidate of candidates) {
+      const started = performance.now();
+      const bytes = await candidate.encode(sharp(master)).toBuffer();
+      results.push({
+        content: contentName,
+        format: candidate.format,
+        effort: candidate.effort,
+        ms: Math.round(performance.now() - started),
+        outputMiB: round(bytes.length / 1048576),
+      });
+    }
+  }
+  return results;
+}
+
 async function main() {
-  const rows = [];
+  if (globalThis.process.argv[2] === 'efforts') return { efforts: await measureEfforts() };
+  const rows: Row[] = [];
   for (const [contentName, blur] of [
     ['grainy', 0],
     ['smooth', 4],
   ] as const) {
     const master = await content(5120, 2880, blur).png().toBuffer();
-    for (const format of ['jpg', 'png', 'webp'] as const) {
-      const source = await sourceEncoding(sharp(master), format).toBuffer();
-      const name = `${contentName}-${format}`;
-      objects.set(name, source);
-      const sourceFacts: SourceFacts = {
-        model: `sdr-${format === 'jpg' ? 'jpeg' : format}`,
-        mimeType: mimeByFormat[format],
-        width: 5120,
-        height: 2880,
-        byteLength: source.length,
-        digest: sha256(source),
-        hasAlpha: false,
-      };
-      for (const [storedWidth, storedHeight] of storedSizes) {
-        const storedBytes = await encodeSdrHq1(
-          sharp(source).resize(storedWidth, storedHeight, { fit: 'fill' }),
-          format
-        ).toBuffer();
-        const materializedId = sha256(Buffer.from(`${name}-${storedWidth}`));
-        objects.set(materializedId, storedBytes);
-        const stored: MaterializedRendition = {
-          materializedId,
-          sourceId: name,
-          sourceDigest: sourceFacts.digest,
-          profileRevision: 'sdr-hq-1',
-          provenance: {
-            path: 'sdr-resize',
-            sdrPrecedence: 'authored-sdr',
-            privacy: 'generated-output-1',
-          },
-          facts: {
-            width: storedWidth,
-            height: storedHeight,
-            format,
-            mimeType: mimeByFormat[format],
-            byteLength: storedBytes.length,
-            digest: sha256(storedBytes),
-            motion: 'static',
-            range: 'sdr',
-            gamut: 'srgb',
-            depth: { kind: 'single', bits: 8 },
-            alpha: 'opaque',
-            orientation: 1,
-          },
-        };
-        for (const [width, height] of targetSizes) {
-          if (width > storedWidth) continue;
-          const reference = await sharp(source)
-            .resize(width, height, { fit: 'fill' })
-            .raw()
-            .toBuffer();
-          for (const output of outputs) {
-            const direct = await process(name, sourceFacts, output, width, height);
-            const reused = await process(name, sourceFacts, output, width, height, stored);
-            const directError = compare(await rgb(direct.bytes), reference);
-            const reusedError = compare(await rgb(reused.bytes), reference);
-            rows.push({
-              content: contentName,
-              stored: `${storedWidth}x${storedHeight} ${format}`,
-              target: `${width}x${height} ${output}`,
-              input: format,
-              output,
-              geometry: width === storedWidth ? 'same-size' : 'downscale',
-              directPsnrDb: round(directError.psnrDb),
-              reusedPsnrDb: round(reusedError.psnrDb),
-              directP999: directError.p999,
-              reusedP999: reusedError.p999,
-              directMs: direct.elapsedMs,
-              reusedMs: reused.elapsedMs,
-            });
-          }
-        }
-      }
-    }
+    for (const format of ['jpg', 'png', 'webp'] as const)
+      rows.push(...(await measureSource(contentName, master, format)));
   }
   const evidence = new Map<string, Record<string, number | string>>();
   for (const row of rows) {
@@ -280,6 +387,11 @@ async function main() {
       maxP999Levels: Math.max(Number(prior?.maxP999Levels ?? 0), row.reusedP999),
     });
   }
+  return { profile, evidence: [...evidence.values()], rows };
+}
+
+try {
+  const result = await main();
   console.log(
     JSON.stringify(
       {
@@ -290,17 +402,12 @@ async function main() {
           node: globalThis.process.version,
           sharp: sharp.versions,
         },
-        evidence: [...evidence.values()],
-        rows,
+        ...result,
       },
       (_key, value) => (value === Infinity ? 'Infinity' : value),
       2
     )
   );
-}
-
-try {
-  await main();
 } finally {
   await runtime.dispose();
 }

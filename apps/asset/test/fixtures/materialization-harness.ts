@@ -54,6 +54,19 @@ export function jpeg(sourceId: string, width: number, height: number): AcceptedS
   };
 }
 
+export function png(
+  sourceId: string,
+  width: number,
+  height: number,
+  hasAlpha: boolean
+): AcceptedSource {
+  const source = jpeg(sourceId, width, height);
+  return {
+    ...source,
+    facts: { ...source.facts, model: 'sdr-png', mimeType: 'image/png', hasAlpha },
+  };
+}
+
 export function wallpaper(
   sources: AcceptedSource[],
   inspection: SourceInspection = inspected

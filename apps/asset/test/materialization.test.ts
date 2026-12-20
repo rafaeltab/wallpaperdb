@@ -5,7 +5,6 @@ import {
   customTargets,
   harness,
   jpeg,
-  request,
   summary,
   wallpaper,
 } from './fixtures/materialization-harness.js';
@@ -108,7 +107,7 @@ describe('materialization of configured targets', capabilityTests, () => {
           height,
           format: 'jpg',
           framing: 'proportional',
-          storedProfile: 'sdr-hq-1',
+          storedProfile: 'sdr-hq-2',
           sourceId: 'source_a',
         }))
       );
@@ -169,27 +168,6 @@ describe('materialization of configured targets', capabilityTests, () => {
         { width: 1920, height: 1080, contentWidth: 1920, contentHeight: 1080 },
       ]);
       expect((await asset.report())[0]?.outcome.kind).toBe('materialized');
-    } finally {
-      await asset.dispose();
-    }
-  });
-
-  it('never stores an encoding outside the stored profile', async () => {
-    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
-      configuration: customTargets(
-        { w: 1280, h: 720, format: 'avif', range: 'sdr', gamut: 'srgb' },
-        { w: 1280, h: 720, format: 'webp', range: 'sdr', gamut: 'srgb' }
-      ),
-    });
-    try {
-      await asset.run();
-      expect(
-        (await asset.report()).map(({ target, outcome }) => [request(target).format, outcome])
-      ).toEqual([
-        ['avif', { kind: 'unqualified', reason: 'encoding' }],
-        ['webp', expect.objectContaining({ kind: 'materialized', sourceId: 'source_a' })],
-      ]);
-      expect(asset.jobs.map((job) => job.format)).toEqual(['webp']);
     } finally {
       await asset.dispose();
     }

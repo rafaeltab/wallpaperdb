@@ -79,17 +79,23 @@ interface Options {
   readonly stagingDir?: string;
 }
 
-const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp'>> = {
+const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp' | 'avif' | 'gif'>> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
+};
+/** Stored inputs may also hold the AVIF and GIF encodings of a Materialized profile. */
+const storedInputFormats: typeof sourceFormats = {
+  ...sourceFormats,
+  'image/avif': 'avif',
+  'image/gif': 'gif',
 };
 
 /** The bytes the worker decodes: a stored input in place of its Source when the job names one. */
 function decodedInput(job: RenditionProcessingJob) {
   const facts = job.input?.facts ?? job.sourceFacts;
   return {
-    sourceFormat: sourceFormats[facts.mimeType],
+    sourceFormat: (job.input ? storedInputFormats : sourceFormats)[facts.mimeType],
     sourceFrames: facts.animation?.frames ?? 1,
     sourceByteLength: facts.byteLength,
     sourceDigest: facts.digest,

@@ -1,5 +1,6 @@
 import type {
   MaterializedRendition,
+  StoredProfile,
   RenditionFormat,
   ReuseQualityGate,
   SourceFacts,
@@ -8,15 +9,28 @@ import type {
 import type { ProcessingPlan } from './processing-plan.js';
 import { resolveMaterializationGeometry, sameDepth } from './proportional-geometry.js';
 
-/** The stored encoding profile; see `encodeSdrHq1` in the native adapter. */
+/** The first stored encoding profile, for JPEG, PNG and WebP; see `encodeStored` in the native
+ * adapter. Its outputs stay eligible. */
 export const sdrHq1Profile = 'sdr-hq-1';
+/** The stored encoding profile new output uses: `sdr-hq-1` plus AVIF and GIF. */
+export const sdrHq2Profile = 'sdr-hq-2';
 /** Encoding profiles whose stored outputs this service can reuse. */
-export const materializationProfiles: ReadonlySet<string> = new Set([sdrHq1Profile]);
+export const materializationProfiles: ReadonlySet<string> = new Set<StoredProfile>([
+  sdrHq1Profile,
+  sdrHq2Profile,
+]);
 
 export type ReuseGeometry = 'same-size' | 'downscale';
-type ReusableFormat = 'jpg' | 'png' | 'webp';
+type ReusableFormat = 'jpg' | 'png' | 'webp' | 'avif' | 'gif';
+const reusableFormats: Readonly<Record<string, ReusableFormat>> = {
+  jpg: 'jpg',
+  png: 'png',
+  webp: 'webp',
+  avif: 'avif',
+  gif: 'gif',
+};
 const reusableFormat = (format: string): ReusableFormat | undefined =>
-  format === 'jpg' || format === 'png' || format === 'webp' ? format : undefined;
+  Object.hasOwn(reusableFormats, format) ? reusableFormats[format] : undefined;
 
 /** Worst fidelity measured by scripts/measure-reuse.ts across its fixtures for one stored-input
  * processing combination, against direct Source processing of the same request. */
@@ -339,7 +353,6 @@ function reuseQualified(
   return measured !== undefined && passes(measured, gate);
 }
 
-const reusableFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
 const eightBit = { kind: 'single', bits: 8 } as const;
 
 /** Opaque, 8-bit sRGB SDR pixels, as measured. */
@@ -434,7 +447,7 @@ function reusableInput(
     plan.framing === 'proportional' &&
     sourceSup !== null &&
     withinMeasuredPixels(sourceSup) &&
-    reusableFormats.has(facts.format) &&
+    reusableFormat(facts.format) !== undefined &&
     facts.orientation === 1 &&
     withinEvidenceScope(facts) &&
     withinEvidenceScope(plan) &&

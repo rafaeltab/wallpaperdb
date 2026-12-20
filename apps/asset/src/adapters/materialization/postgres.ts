@@ -91,6 +91,8 @@ const outcomeSchema = z.discriminatedUnion('kind', [
       'source-uninspectable',
       'inspection-failed',
       'source-withdrawn',
+      'gif-fractional-alpha',
+      'gif-precision',
     ]),
   }),
   z.object({

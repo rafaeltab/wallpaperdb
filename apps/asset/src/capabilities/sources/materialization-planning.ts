@@ -13,7 +13,7 @@ import { resolveReuseQualityGate } from './policy.js';
 import type { ProcessingPlan } from './processing-plan.js';
 import { resolveMaterializationGeometry } from './proportional-geometry.js';
 import { decideRendition } from './rendition-planning.js';
-import { sdrHq1Profile } from './rendition-reuse.js';
+import { sdrHq2Profile } from './rendition-reuse.js';
 import { sdrPrecedenceOf } from './sdr-precedence.js';
 
 /** How one configured request resolves for an Asset's current Sources. */
@@ -26,7 +26,8 @@ export type MaterializationDecision =
         | 'no-full-frame-source'
         | 'no-qualified-path'
         | 'source-uninspectable'
-        | 'inspection-failed';
+        | 'inspection-failed'
+        | GifIneligibility;
     }
   | { readonly kind: 'unqualified'; readonly reason: 'hdr' | 'encoding' | 'motion' | 'depth' }
   /** The selected Source's bytes are the target; nothing is generated or identified. */
@@ -40,7 +41,22 @@ export type MaterializationDecision =
       readonly provenance: MaterializedProvenance;
     };
 
-const storedFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp']);
+/** GIF keeps neither fractional alpha nor more than 8 bits per sample. */
+type GifIneligibility = 'gif-fractional-alpha' | 'gif-precision';
+
+const storedFormats: ReadonlySet<string> = new Set(['jpg', 'png', 'webp', 'avif', 'gif']);
+
+/** Why a GIF of these Source pixels would lose fidelity the Source has: alpha that only a
+ * threshold could keep, or samples wider than 8 bits. */
+function gifIneligibility(
+  inspected: SupplementaryFacts | null | undefined,
+  thresholdsAlpha: boolean
+): GifIneligibility | undefined {
+  if (thresholdsAlpha && inspected?.alpha === 'fractional') return 'gif-fractional-alpha';
+  const depth = inspected?.depth;
+  if (depth && (depth.kind !== 'single' || depth.bits > 8)) return 'gif-precision';
+  return undefined;
+}
 
 /** The resolved plan whose canonical SHA-256 is the generated identity: the Source and its
  * oriented facts, exact geometry, color operation, frame and alpha policy, the actual encoding
@@ -111,15 +127,20 @@ function generation(
   const inspected = state.inspections?.[plan.sourceId]?.facts;
   if (!inspected?.range || !inspected.depth)
     return { kind: 'inapplicable', reason: 'no-qualified-path' };
+  const gif =
+    plan.format === 'gif'
+      ? gifIneligibility(inspected, plan.alphaOperation.kind === 'threshold')
+      : undefined;
+  if (gif) return { kind: 'inapplicable', reason: gif };
   const sdrPrecedence = sdrPrecedenceOf(
     { range: inspected.range, depth: inspected.depth },
     plan.path
   );
   return {
     kind: 'generate',
-    resolvedPlan: canonicalJson(resolvedPlan(plan, inspected, sdrHq1Profile)),
+    resolvedPlan: canonicalJson(resolvedPlan(plan, inspected, sdrHq2Profile)),
     plan,
-    profile: sdrHq1Profile,
+    profile: sdrHq2Profile,
     provenance: { path: plan.path, sdrPrecedence, privacy: generatedOutputPrivacy },
   };
 }
@@ -141,6 +162,17 @@ function covered(state: SourceState, request: RenditionRequest) {
     state.sources.some((source) =>
       resolveMaterializationGeometry(request, source.facts, reference.facts)
     )
+  );
+}
+
+/** A GIF that keeps Source alpha has no path from fractional alpha; say so for the Default. */
+function unservedReason(request: RenditionRequest, state: SourceState) {
+  const inspected = state.defaultSourceId
+    ? state.inspections?.[state.defaultSourceId]?.facts
+    : undefined;
+  return (
+    (request.format === 'gif' ? gifIneligibility(inspected, true) : undefined) ??
+    'no-qualified-path'
   );
 }
 
@@ -188,6 +220,6 @@ function fromRendition(
     case 'inspection-failed':
       return { kind: 'inapplicable', reason: decision.kind };
     default:
-      return { kind: 'inapplicable', reason: 'no-qualified-path' };
+      return { kind: 'inapplicable', reason: unservedReason(request, state) };
   }
 }

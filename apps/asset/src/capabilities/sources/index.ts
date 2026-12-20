@@ -29,6 +29,7 @@ export {
   type AcceptedSource,
   type MaterializedRendition,
   type MaterializedProvenance,
+  type StoredProfile,
   isMaterializedId,
   type MaterializedBytesPort,
   type MaterializedRecordsPort,

@@ -95,15 +95,6 @@ export interface CreationPort {
 export class Creation extends Context.Service<Creation, CreationPort>()(
   'wallpaper/creation/Creation'
 ) {}
-/** begin atomically reserves an owner/key, assigns non-reused Wallpaper/command/event
- * identities and records its immutable Asset creation command. Equal replay returns
- * that same intent. change serializes the selected Wallpaper across replicas; the
- * pure callback receives detached values. State and optional publication commit
- * together, including through an ambiguous commit. Registration writes and exact
- * pair lookups share that transaction and perform bounded indexed work without
- * loading or rewriting registration history. Asset identity is globally unique. */
-/** Lists at most 100 records, newest first by immutable createdAt then id.
- * before is exclusive. Both owner components constrain every page. */
 export interface WorkflowStorePort {
   readonly list: (
     owner: Creator,
@@ -114,6 +105,7 @@ export interface WorkflowStorePort {
     key: string,
     trace?: WorkflowTrace
   ) => Effect.Effect<Wallpaper, WorkflowFailure>;
+  /** transition must be pure; it receives detached values. */
   readonly change: <A>(
     selector:
       | { readonly kind: 'wallpaper'; readonly id: string }

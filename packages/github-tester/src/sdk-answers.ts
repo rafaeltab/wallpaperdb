@@ -42,7 +42,6 @@ export type Answer = <Value>(
 
 export interface Listed<Entry> {
   readonly entries: readonly Entry[];
-  /** How many entries the whole list holds. */
   readonly total: number;
 }
 

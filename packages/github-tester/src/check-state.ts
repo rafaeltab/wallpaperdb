@@ -12,7 +12,6 @@ export interface CheckState {
   requiredOn(branch: string): ReadonlySet<string>;
   rollup(oid: string): StatusCheckRollup | null;
   checkRun(oid: string, name: string): SimulatedCheckRun;
-  /** `null` when no commit has a check run or a status with this id. */
   find(id: string): SimulatedCheck | null;
 }
 

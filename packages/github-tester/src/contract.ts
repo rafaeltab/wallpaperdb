@@ -121,7 +121,6 @@ export interface Admission {
   readonly graphqlCost: number | null;
 }
 
-/** An answer in which GitHub refuses the request. */
 export interface Refusal {
   readonly failure: GitHubRefusal['kind'];
   readonly status: number;
@@ -198,14 +197,12 @@ export interface GitHubSimulation {
   pullRequest(number: number): PullRequest | null;
   /** Every pull request as `pullRequest` describes it, in the order they were created. */
   pullRequests(): readonly PullRequest[];
-  /** `null` when the repository has no such branch. */
   branchRef(name: string): BranchRef | null;
   /**
    * Compares two branch names or commit ids with every commit and changed file, however many.
    * `null` when the repository lacks either of them or a history they share.
    */
   comparison(base: string, head: string): CommitComparison | null;
-  /** `null` when the repository has no check run or status context with this id. */
   check(id: string): SimulatedCheck | null;
   /**
    * Names of the check runs and status contexts the base branch of a pull request requires.
@@ -294,7 +291,6 @@ type RelatedIssueField =
 export type IssueChanges = Partial<Omit<Issue, DerivedIssueField | RelatedIssueField>> & {
   /** Label names. A label the repository does not have yet is created. */
   readonly labels?: readonly string[];
-  /** Logins of the assigned users. */
   readonly assignees?: readonly string[];
   readonly commentCount?: number;
 };
@@ -302,7 +298,7 @@ export type IssueChanges = Partial<Omit<Issue, DerivedIssueField | RelatedIssueF
 export interface NewIssue extends IssueChanges {
   /** Defaults to the next number GitHub gives. */
   readonly number?: number;
-  /** Login of the author. Defaults to the repository owner. */
+  /** Defaults to the repository owner. */
   readonly author?: string;
 }
 
@@ -374,7 +370,7 @@ export interface NewPullRequest extends PullRequestChanges {
    * is created. The base defaults to the default branch.
    */
   readonly headRefName: string;
-  /** Login of the author. Defaults to the repository owner. */
+  /** Defaults to the repository owner. */
   readonly author?: string;
 }
 
@@ -385,21 +381,21 @@ export interface NewStack {
 export interface NewCommit {
   /** Defaults to a message naming the commit. */
   readonly message?: string;
-  /** Login of the author. Defaults to the repository owner. */
+  /** Defaults to the repository owner. */
   readonly author?: string;
   /** Paths of the files the commit adds, each with one line. Defaults to one file. */
   readonly files?: readonly string[];
 }
 
 export interface NewMerge {
-  /** Login of the user who merges it. Defaults to the repository owner. */
+  /** Defaults to the repository owner. */
   readonly by?: string;
   /** Id of the merge commit, which no commit of the repository has. */
   readonly commit?: string;
 }
 
 export interface NewReview {
-  /** Login of the reviewer. Defaults to the repository owner. */
+  /** Defaults to the repository owner. */
   readonly author?: string;
   /** Defaults to a review that only comments. */
   readonly state?: PullRequestReview['state'];
@@ -447,9 +443,9 @@ export interface NewWorkflowJob {
 export interface NewWorkflowRun {
   /** The commit the workflow runs for, named by its id or by a branch that points at it. */
   readonly commit: string;
-  /** Name of the workflow. Defaults to `CI`. */
+  /** Defaults to `CI`. */
   readonly name?: string;
-  /** What started the run. Defaults to a push. */
+  /** Defaults to a push. */
   readonly event?: string;
   readonly jobs?: readonly NewWorkflowJob[];
 }
@@ -488,11 +484,9 @@ export interface QuotaSetting {
 export interface GitHubDsl {
   updateRepository(changes: RepositoryChanges): void;
   setDefaultBranch(branch: { readonly name: string; readonly tip: string }): void;
-  /** Returns the number GitHub gives the new issue. */
   createIssue(issue?: NewIssue): number;
   updateIssue(number: number, changes: IssueChanges): void;
   setIssueParent(number: number, parent: number | null): void;
-  /** Makes `blocker` block the issue. */
   addBlockedBy(number: number, blocker: number): void;
   removeBlockedBy(number: number, blocker: number): void;
   /** Returns the number GitHub gives the new pull request, which no issue has. */

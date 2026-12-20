@@ -14,10 +14,7 @@ const jobsNotFound = notFoundAt(
   'https://docs.github.com/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run'
 );
 
-/**
- * Serves the workflow runs of the repository and the latest jobs of a run. `repository` is the
- * repository object GitHub repeats in every run.
- */
+/** `repository` is the repository object GitHub repeats in every run. */
 export function createActionsApi(
   simulation: GitHubSimulation,
   repository: () => unknown

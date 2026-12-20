@@ -212,7 +212,6 @@ export function incompleteSelection(
   );
 }
 
-/** An issue or a pull request of an answer, with the path that leads to it there. */
 export type Answered =
   | { readonly issue: Issue | null; readonly path: string }
   | { readonly pullRequest: PullRequest | null; readonly path: string };

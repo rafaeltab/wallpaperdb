@@ -102,7 +102,6 @@ function restIssue(repository: string, issue: Issue): RestIssue {
   };
 }
 
-/** Where the REST API serves the simulated repository. */
 export function restRepositoryUrl({ target }: GitHubSimulation): string {
   return `${restRoot}/repos/${target.owner}/${target.repository}`;
 }

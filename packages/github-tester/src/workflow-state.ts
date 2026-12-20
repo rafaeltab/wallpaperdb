@@ -9,7 +9,6 @@ export interface WorkflowState {
   create(run: NewWorkflowRun): number;
   updateStep(run: number, job: string, step: NewWorkflowStep): void;
   list(): readonly WorkflowRun[];
-  /** `null` when the repository has no such run. */
   jobs(run: number): readonly WorkflowJob[] | null;
 }
 

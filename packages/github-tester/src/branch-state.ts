@@ -6,14 +6,12 @@ export interface StoredCommit {
   readonly oid: string;
   readonly parents: readonly string[];
   readonly message: string;
-  /** Login of the author. */
   readonly author: string;
   readonly at: string;
   /** GitHub made and signed the commit, as it does a repository's first commit and a merge. */
   readonly byGitHub: boolean;
   /** Paths of the files the commit adds, each with one line. */
   readonly files: readonly string[];
-  /** Position in the order the commits were made. */
   readonly sequence: number;
 }
 
@@ -37,7 +35,6 @@ export interface BranchState {
   defaultBranch(): string;
   /** Points the default branch at `tip`, read as `advance` reads it, and makes it the default. */
   setDefault(name: string, tip: string): void;
-  /** `null` when the repository has no such branch. */
   tip(name: string): string | null;
   /** Creates a branch the repository does not have with a commit on the default branch. */
   ensure(name: string): string;
@@ -56,11 +53,9 @@ export interface BranchState {
     name: string,
     oid: string
   ): { readonly before: string | null; readonly forced: boolean };
-  /** Merges `head` into the branch with a commit GitHub makes. */
   merge(name: string, head: string, commit: MergeCommit): void;
   /** Runs `beforehand` once the branch is known to be deletable, then deletes it. */
   delete(name: string, beforehand?: () => void): void;
-  /** `null` when the repository has no such branch. */
   ref(name: string): Ref | null;
   commit(oid: string): Commit;
   /** A branch name or the id of a commit the repository has; `null` for anything else. */
@@ -126,7 +121,6 @@ export function createBranchState(
     return tip;
   }
 
-  /** The tip a new commit on the branch builds on. */
   const startOf = (name: string) => tips.get(name) ?? existingTip(defaultBranch);
 
   function ancestors(oid: string): Set<string> {

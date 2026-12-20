@@ -1,4 +1,3 @@
-/** The Projects (ProjectV2) part of the GraphQL schema the model can answer. */
 export const projectSchema = `
   enum ProjectV2FieldType {
     ASSIGNEES LINKED_PULL_REQUESTS REVIEWERS LABELS MILESTONE REPOSITORY TITLE TEXT SINGLE_SELECT

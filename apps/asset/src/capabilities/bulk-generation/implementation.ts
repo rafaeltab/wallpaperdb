@@ -129,15 +129,23 @@ export function makeBulkGenerationLayer(
           const scope = normalizeScope(request.scope);
           if (!scope || !idempotencyKey.test(request.idempotencyKey))
             return { kind: 'rejected', reason: 'invalid-request' } as const;
+          const canonical = JSON.stringify({ operation: 'plan', scope });
           if (
             scope.kind === 'asset-types' &&
             !scope.assetTypes.every((type) => Object.hasOwn(configuration.targets, type))
-          )
-            return { kind: 'rejected', reason: 'unknown-asset-type' } as const;
+          ) {
+            // A type the configuration has since dropped still replays the plan made for it.
+            const replayed = yield* store.replay(request.idempotencyKey, canonical);
+            if (replayed?.kind === 'replayed') return replayed;
+            return {
+              kind: 'rejected',
+              reason: replayed ? 'idempotency-conflict' : 'unknown-asset-type',
+            } as const;
+          }
           const created = yield* store.create({
             planId: `plan_${crypto.randomUUID()}`,
             idempotencyKey: request.idempotencyKey,
-            request: JSON.stringify({ operation: 'plan', scope }),
+            request: canonical,
             revision,
             scope,
             summaries:

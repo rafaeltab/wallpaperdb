@@ -5,6 +5,7 @@ import {
   BulkGenerationStore,
   bulkGenerationLimits,
   bulkGenerationPatterns,
+  dispatches,
   type PlanningWork,
   type PlanScope,
   type PopulationAsset,
@@ -12,7 +13,6 @@ import {
   type SummaryKey,
   type TargetSummary,
 } from './contract.js';
-import { dispatches } from './run-states.js';
 
 const { identifier, idempotencyKey } = bulkGenerationPatterns;
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

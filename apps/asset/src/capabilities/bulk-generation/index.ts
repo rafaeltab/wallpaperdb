@@ -7,10 +7,16 @@ export {
   type ControlOutcome,
   type ControlRejection,
   type ControlResult,
+  controlTransition,
+  dispatches,
+  dispatchingRunStates,
+  blockingRunStates,
   bulkGenerationLimits,
   bulkGenerationPatterns,
   type FailedFile,
   type FileFailure,
+  finished,
+  finishedRunStates,
   type InspectOutcome,
   type Plan,
   type PlanningWork,
@@ -20,6 +26,7 @@ export {
   type PopulationAsset,
   type Run,
   type RunOutcome,
+  runStates,
   type RunWork,
   type StartRejection,
   type StartResult,
@@ -27,12 +34,3 @@ export {
   type TargetSummary,
 } from './contract.js';
 export { makeBulkGenerationLayer } from './implementation.js';
-export {
-  blockingRunStates,
-  controlTransition,
-  dispatches,
-  dispatchingRunStates,
-  finished,
-  finishedRunStates,
-  runStates,
-} from './run-states.js';

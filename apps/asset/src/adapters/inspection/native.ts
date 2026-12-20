@@ -41,7 +41,7 @@ interface Options {
   readonly timeoutMs: number;
 }
 /** Whether the current fiber already holds this inspector's background slot. */
-const Reserved = Context.Reference<boolean>('asset/inspection/NativeSlotReserved', {
+const Reserved = Context.Reference<boolean>('wallpaperdb.asset.inspection.NativeSlotReserved', {
   defaultValue: () => false,
 });
 const failure = (operation: string) => (cause: unknown) =>

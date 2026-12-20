@@ -16,13 +16,13 @@ export class BrokerFailure extends Data.TaggedError('BrokerFailure')<{
 export interface EventsHealth {
   check(): Effect.Effect<boolean>;
 }
-export const EventsHealth = Context.Service<EventsHealth>('wallpaperdb/asset/EventsHealth');
+export const EventsHealth = Context.Service<EventsHealth>('wallpaperdb.asset.events.EventsHealth');
 export interface NatsBroker {
   readonly connection: NatsConnection;
   readonly client: JetStreamClient;
   readonly manager: JetStreamManager;
 }
-export const NatsBroker = Context.Service<NatsBroker>('wallpaperdb/asset/NatsBroker');
+export const NatsBroker = Context.Service<NatsBroker>('wallpaperdb.asset.events.NatsBroker');
 export function broker<A>(operation: string, run: () => Promise<A>) {
   return Effect.tryPromise({
     try: run,

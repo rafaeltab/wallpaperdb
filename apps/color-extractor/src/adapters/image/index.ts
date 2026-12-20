@@ -26,7 +26,9 @@ export interface ImageConfig {
 export interface ImageHealth {
   check(): Effect.Effect<boolean>;
 }
-export const ImageHealth = Context.Service<ImageHealth>('wallpaperdb.color-extractor.image.health');
+export const ImageHealth = Context.Service<ImageHealth>(
+  'wallpaperdb.color-extractor.image.ImageHealth'
+);
 
 // Match the largest image accepted by Ingestor; enforce this independently of S3 metadata.
 const maxImageBytes = 50 * 1024 * 1024;

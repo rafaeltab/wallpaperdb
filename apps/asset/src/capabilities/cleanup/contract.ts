@@ -41,7 +41,7 @@ export class CleanupStore extends Context.Service<
     readonly alerted: (id: string, notificationId: string) => Effect.Effect<void, CleanupFailure>;
     readonly recover: (id: string) => Effect.Effect<boolean, CleanupFailure>;
   }
->()('asset/cleanup/Store') {}
+>()('wallpaperdb.asset.cleanup.CleanupStore') {}
 export class Cleanup extends Context.Service<
   Cleanup,
   {
@@ -49,7 +49,7 @@ export class Cleanup extends Context.Service<
       limit: number
     ) => Effect.Effect<{ readonly completed: number; readonly failed: number }, CleanupFailure>;
   }
->()('asset/cleanup/Cleanup') {}
+>()('wallpaperdb.asset.cleanup.Cleanup') {}
 /** Replaces only the exact reserved identity with a compact, empty reclamation
  * fence. Replay and a lost success are safe. Conditional immutable writers cannot
  * restore bytes after reclamation, including a write arriving after this step. */
@@ -61,4 +61,4 @@ export class CleanupBytes extends Context.Service<
       work?: CleanupWork
     ) => Effect.Effect<void, CleanupFailure>;
   }
->()('asset/cleanup/Bytes') {}
+>()('wallpaperdb.asset.cleanup.CleanupBytes') {}

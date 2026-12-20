@@ -191,7 +191,9 @@ export interface CatalogueRead {
   profiles(ids: string[]): Effect.Effect<Array<Profile | null>, CatalogueUnavailable>;
 }
 
-export const CatalogueRead = Context.Service<CatalogueRead>('wallpaperdb.gateway.catalogue.read');
+export const CatalogueRead = Context.Service<CatalogueRead>(
+  'wallpaperdb.gateway.catalogue.CatalogueRead'
+);
 
 /** Opaque cursor encoding preserves values; decoding rejects tampering and expiration. */
 export interface CatalogueCursors {
@@ -202,7 +204,7 @@ export interface CatalogueCursors {
 }
 
 export const CatalogueCursors = Context.Service<CatalogueCursors>(
-  'wallpaperdb.gateway.catalogue.cursors'
+  'wallpaperdb.gateway.catalogue.CatalogueCursors'
 );
 
 /** All catalogue reads are public. This capability exposes no protected writes. */
@@ -215,4 +217,4 @@ export interface Catalogue {
   profiles(ids: string[]): Effect.Effect<Array<Profile | null>, CatalogueUnavailable>;
 }
 
-export const Catalogue = Context.Service<Catalogue>('wallpaperdb.gateway.catalogue');
+export const Catalogue = Context.Service<Catalogue>('wallpaperdb.gateway.catalogue.Catalogue');

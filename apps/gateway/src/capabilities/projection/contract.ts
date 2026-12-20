@@ -62,7 +62,7 @@ export interface ProjectionStore {
 }
 
 export const ProjectionStore = Context.Service<ProjectionStore>(
-  'wallpaperdb.gateway.projection.store'
+  'wallpaperdb.gateway.projection.ProjectionStore'
 );
 
 export type ProjectionOutcome =
@@ -78,5 +78,5 @@ export interface ProjectCatalogue {
 }
 
 export const ProjectCatalogue = Context.Service<ProjectCatalogue>(
-  'wallpaperdb.gateway.projection.project'
+  'wallpaperdb.gateway.projection.ProjectCatalogue'
 );

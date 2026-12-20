@@ -10,7 +10,7 @@ export class CleanupHealth extends Context.Service<
   {
     readonly check: () => Effect.Effect<boolean>;
   }
->()('asset/cleanup/Health') {}
+>()('wallpaperdb.asset.cleanup.CleanupHealth') {}
 interface Options {
   readonly url: string;
   readonly credential: { readonly password: string };

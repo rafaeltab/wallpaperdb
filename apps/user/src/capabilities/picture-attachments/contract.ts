@@ -94,7 +94,7 @@ export interface PictureAttachments {
   ) => Effect.Effect<'applied' | 'ignored', AttachmentFailure>;
 }
 export const PictureAttachments = Context.Service<PictureAttachments>(
-  'user/picture-attachments/Capability'
+  'wallpaperdb.user.picture-attachments.PictureAttachments'
 );
 export type AttachmentSelector =
   | {
@@ -145,7 +145,9 @@ export interface AttachmentStore {
     decide: (snapshot: AttachmentSnapshot) => AttachmentTransition<A>
   ) => Effect.Effect<A, AttachmentFailure>;
 }
-export const AttachmentStore = Context.Service<AttachmentStore>('user/picture-attachments/Store');
+export const AttachmentStore = Context.Service<AttachmentStore>(
+  'wallpaperdb.user.picture-attachments.AttachmentStore'
+);
 export interface AttachmentPublication {
   readonly id: string;
   readonly attachmentId: string;
@@ -191,11 +193,11 @@ export interface AttachmentDelivery {
   readonly confirmationRecovered: (id: string) => Effect.Effect<void, AttachmentFailure>;
 }
 export const AttachmentDelivery = Context.Service<AttachmentDelivery>(
-  'user/picture-attachments/Delivery'
+  'wallpaperdb.user.picture-attachments.AttachmentDelivery'
 );
 export interface AttachmentHealth {
   readonly check: () => Effect.Effect<boolean>;
 }
 export const AttachmentHealth = Context.Service<AttachmentHealth>(
-  'user/picture-attachments/Health'
+  'wallpaperdb.user.picture-attachments.AttachmentHealth'
 );

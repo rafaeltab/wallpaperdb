@@ -95,7 +95,7 @@ class CatalogResources extends Context.Service<
     readonly pool: Pool;
     readonly assetBuckets: CatalogPostgresConfig['assetBuckets'];
   }
->()('asset/catalog/Resources') {}
+>()('wallpaperdb.asset.catalog.CatalogResources') {}
 /** Destroying an active PostgreSQL connection rolls back its open transaction.
  * A lost COMMIT response remains ambiguous; the occurrence/target ledgers resolve replay. */
 async function withConnection<A>(

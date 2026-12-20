@@ -11,7 +11,7 @@ import { assetBrokerTransport } from '../nats/index.js';
 export class InspectionHealth extends Context.Service<
   InspectionHealth,
   { readonly check: () => Effect.Effect<boolean> }
->()('asset/inspection/Health') {}
+>()('wallpaperdb.asset.inspection.InspectionHealth') {}
 interface Options {
   readonly url: string;
   readonly credential: { readonly password: string };

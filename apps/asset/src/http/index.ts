@@ -79,7 +79,9 @@ const executionLayer = Layer.effect(
     };
   })
 );
-const AuthorExecution = Context.Service<AuthorExecutionPort>('asset/http/AuthorExecution');
+const AuthorExecution = Context.Service<AuthorExecutionPort>(
+  'wallpaperdb.asset.http.AuthorExecution'
+);
 const authorExecutionLayer = Layer.effect(
   AuthorExecution,
   Effect.gen(function* () {
@@ -99,7 +101,9 @@ const authorExecutionLayer = Layer.effect(
     };
   })
 );
-const SourceExecution = Context.Service<SourceExecutionPort>('asset/http/SourceExecution');
+const SourceExecution = Context.Service<SourceExecutionPort>(
+  'wallpaperdb.asset.http.SourceExecution'
+);
 const sourceExecutionLayer = Layer.effect(
   SourceExecution,
   Effect.gen(function* () {
@@ -120,7 +124,7 @@ const sourceExecutionLayer = Layer.effect(
   })
 );
 const InspectionExecution = Context.Service<InspectionExecutionPort>(
-  'asset/http/InspectionExecution'
+  'wallpaperdb.asset.http.InspectionExecution'
 );
 const inspectionExecutionLayer = Layer.effect(
   InspectionExecution,

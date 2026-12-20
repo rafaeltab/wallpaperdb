@@ -65,7 +65,7 @@ export interface OpenSearchGateway {
   check(): Effect.Effect<boolean>;
 }
 export const OpenSearchGateway = Context.Service<OpenSearchGateway>(
-  'wallpaperdb/gateway/adapters/OpenSearchGateway'
+  'wallpaperdb.gateway.opensearch.OpenSearchGateway'
 );
 export class OpenSearchStartupError extends Schema.TaggedError<OpenSearchStartupError>()(
   'OpenSearchStartupError',
@@ -519,7 +519,7 @@ const indexedMappingField = (type: 'keyword' | 'float' | 'integer' | 'long') =>
     index: Schema.optionalKey(Schema.Boolean),
     doc_values: Schema.optionalKey(Schema.Boolean),
   }).check(Schema.makeFilter((field) => field.index !== false && field.doc_values !== false));
-// Projection writes ISO timestamps, including timestamps supplied by upstream events.
+// Projection writes ISO timestamps, including those supplied by upstream events.
 const isoDateMappingField = Schema.Struct({
   type: Schema.Literal('date'),
   index: Schema.optionalKey(Schema.Boolean),

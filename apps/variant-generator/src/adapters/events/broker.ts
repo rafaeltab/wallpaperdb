@@ -26,14 +26,16 @@ export interface EventsHealth {
   check(): Effect.Effect<boolean>;
 }
 export const EventsHealth = Context.Service<EventsHealth>(
-  'wallpaperdb/variant-generator/EventsHealth'
+  'wallpaperdb.variant-generator.events.EventsHealth'
 );
 export interface NatsBroker {
   readonly connection: NatsConnection;
   readonly client: JetStreamClient;
   readonly manager: JetStreamManager;
 }
-export const NatsBroker = Context.Service<NatsBroker>('wallpaperdb/variant-generator/NatsBroker');
+export const NatsBroker = Context.Service<NatsBroker>(
+  'wallpaperdb.variant-generator.events.NatsBroker'
+);
 export function broker<A>(operation: string, run: () => Promise<A>) {
   return Effect.tryPromise({
     try: run,

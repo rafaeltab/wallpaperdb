@@ -32,7 +32,7 @@ export interface ImageHealth {
   check(): Effect.Effect<boolean>;
 }
 export const ImageHealth = Context.Service<ImageHealth>(
-  'wallpaperdb.variant-generator.image.health'
+  'wallpaperdb.variant-generator.image.ImageHealth'
 );
 
 // Match the largest image accepted by Ingestor; enforce this independently of S3 metadata.

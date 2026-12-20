@@ -17,7 +17,7 @@ export interface NativeWorkPort {
   readonly run: <A, E, R>(lane: NativeLane, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 export class NativeWork extends Context.Service<NativeWork, NativeWorkPort>()(
-  'asset/native/Work'
+  'wallpaperdb.asset.native.NativeWork'
 ) {}
 /** Initial deployment limits selected by #259; measured per-file budgets live with each path. */
 export const initialNativeLimits: NativeLimits = { maxFiles: 2, maxBackgroundFiles: 1 };

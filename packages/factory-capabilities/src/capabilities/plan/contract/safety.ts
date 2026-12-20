@@ -66,7 +66,7 @@ export interface PlanningSafetyStore {
   }): Effect.Effect<'saved' | 'conflict' | 'duplicate', Unavailable>;
 }
 export const PlanningSafetyStore = Context.Service<PlanningSafetyStore>(
-  'wallpaperdb.factory.PlanningSafetyStore'
+  'wallpaperdb.factory.plan.PlanningSafetyStore'
 );
 export interface PlanningSafety {
   accepted(attemptId: string): Effect.Effect<void, Unavailable>;
@@ -81,4 +81,6 @@ export interface PlanningSafety {
   mayLaunch(): Effect.Effect<boolean, Unavailable>;
   failed(failure: AutomaticDeadlineFailure): Effect.Effect<void, Unavailable>;
 }
-export const PlanningSafety = Context.Service<PlanningSafety>('wallpaperdb.factory.PlanningSafety');
+export const PlanningSafety = Context.Service<PlanningSafety>(
+  'wallpaperdb.factory.plan.PlanningSafety'
+);

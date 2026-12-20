@@ -25,7 +25,7 @@ export class HttpExecution extends Context.Service<
     awaitIdle(signal: AbortSignal): Promise<void>;
     drain(timeoutMs: number): Effect.Effect<void>;
   }
->()('wallpaperdb.gateway/http/Execution') {}
+>()('wallpaperdb.gateway.http.Execution') {}
 
 /** Requests share services and remain owned by the application's resource scope. */
 export const httpExecutionLayer = Layer.effect(

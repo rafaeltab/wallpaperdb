@@ -25,7 +25,9 @@ class LegacyConsumerRecoveryError extends Data.TaggedError('LegacyConsumerRecove
 export interface ConsumerHealth {
   check(): Effect.Effect<boolean>;
 }
-export const ConsumerHealth = Context.Service<ConsumerHealth>('wallpaperdb/asset/ConsumerHealth');
+export const ConsumerHealth = Context.Service<ConsumerHealth>(
+  'wallpaperdb.asset.events.ConsumerHealth'
+);
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 function retryDelay(message: JsMsg, options: NatsEventsOptions) {
   return Math.min(

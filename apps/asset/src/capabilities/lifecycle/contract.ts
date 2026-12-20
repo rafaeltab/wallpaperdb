@@ -67,7 +67,7 @@ export interface LifecycleStorePort {
   readonly find: (assetId: string) => Effect.Effect<OwnedAsset | null, LifecycleFailure>;
 }
 export class LifecycleStore extends Context.Service<LifecycleStore, LifecycleStorePort>()(
-  'asset/lifecycle/Store'
+  'wallpaperdb.asset.lifecycle.LifecycleStore'
 ) {}
 export interface ResultPublication {
   readonly context: CommandContext;
@@ -102,7 +102,7 @@ export interface ResultOutboxPort {
   readonly failed: (publication: ResultPublication) => Effect.Effect<void, LifecycleFailure>;
 }
 export class ResultOutbox extends Context.Service<ResultOutbox, ResultOutboxPort>()(
-  'asset/lifecycle/ResultOutbox'
+  'wallpaperdb.asset.lifecycle.ResultOutbox'
 ) {}
 export interface LifecyclePolicy {
   readonly assetTypes: Readonly<
@@ -149,5 +149,5 @@ export interface CommandContext {
   readonly tracestate?: string;
 }
 export class Lifecycle extends Context.Service<Lifecycle, LifecyclePort>()(
-  'asset/lifecycle/Lifecycle'
+  'wallpaperdb.asset.lifecycle.Lifecycle'
 ) {}

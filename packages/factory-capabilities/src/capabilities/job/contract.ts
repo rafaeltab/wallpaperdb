@@ -2,13 +2,13 @@ import { Context, type Effect, Schema } from 'effect';
 export class Unavailable extends Schema.TaggedError<Unavailable>()('Unavailable', {
   operation: Schema.String,
   cause: Schema.Defect(),
-  /** Positive proof that a launch preparation failed before any external send. */
+  /** Proof that launch preparation failed before any external send. */
   launchNotSent: Schema.optional(Schema.Literal(true)),
 }) {}
 export interface Time {
   now(): Effect.Effect<number, Unavailable>;
 }
-export const Time = Context.Service<Time>('wallpaperdb.factory.Time');
+export const Time = Context.Service<Time>('wallpaperdb.factory.job.Time');
 export interface RunOrder {
   readonly id: string;
   readonly ordinal: number;
@@ -60,13 +60,13 @@ export interface ExecutionCatalog {
   readonly providers: readonly ExecutionProviderCatalog[];
 }
 export interface ExecutionConfiguration {
-  /** Include the requested model when supported, even if omitted from the default listing. */
+  /** Include the requested model when supported, even if the default listing omits it. */
   catalog(
     requested?: Pick<ExecutionSettings, 'provider' | 'model'>
   ): Effect.Effect<ExecutionCatalog, Unavailable>;
 }
 export const ExecutionConfiguration = Context.Service<ExecutionConfiguration>(
-  'wallpaperdb.factory.ExecutionConfiguration'
+  'wallpaperdb.factory.job.ExecutionConfiguration'
 );
 export const legacyExecutionSettings: ExecutionSettings = {
   model: 'gpt-6.1-sol',
@@ -133,7 +133,7 @@ export type Observation =
       readonly model: string;
     };
 /** Atomic single-admission reservation; successful writes survive process/power loss.
- * Launch claims are durable and never automatically released, even after a crash.
+ * Launch claims are durable and never automatically released.
  * This slice admits one job total. No implicit reset or retry of a launch. */
 export interface JobStore {
   read(): Effect.Effect<Intent | null, Unavailable>;
@@ -224,7 +224,7 @@ export interface Control {
     /** Durable continuation intent; recover the immutable stage before accepting a result. */
     readonly adoption?: StageRequest;
   };
-  /** Current fresh implementation attempt. Prior immutable stages and worktrees remain retained. */
+  /** Current fresh implementation attempt. Prior immutable stages and worktrees are retained. */
   readonly restart?: { readonly index: number };
   /** Last verified ready or landed association survives external retargeting and restart.
    * Revalidation still gates all prerequisite use and external maintenance. */
@@ -240,7 +240,7 @@ export interface Control {
     readonly question: { readonly id: string; readonly text: string; readonly startedAt?: number };
   };
 }
-export const JobStore = Context.Service<JobStore>('wallpaperdb.factory.JobStore');
+export const JobStore = Context.Service<JobStore>('wallpaperdb.factory.job.JobStore');
 export type ObserveAdmission = (
   admission: Start,
   read: Effect.Effect<Status, Unavailable>
@@ -326,7 +326,7 @@ export interface Issues {
    * changed its head or state. An unreadable check fails; it never admits. */
   checkAdmission(issue: number): Effect.Effect<AdmissionCheck, Unavailable>;
 }
-export const Issues = Context.Service<Issues>('wallpaperdb.factory.Issues');
+export const Issues = Context.Service<Issues>('wallpaperdb.factory.job.Issues');
 export type AdmissionCheck =
   | { readonly kind: 'admitted' }
   | { readonly kind: 'rejected'; readonly reason: string };
@@ -357,7 +357,7 @@ export interface Execution {
   /** A bound repair stage observes from its accepted comparison base. */
   observe(intent: Intent, repair?: StageRequest): Effect.Effect<Observation, Unavailable>;
 }
-export const Execution = Context.Service<Execution>('wallpaperdb.factory.Execution');
+export const Execution = Context.Service<Execution>('wallpaperdb.factory.job.Execution');
 export interface Start {
   readonly actionId?: string;
   readonly basePullRequest?: number;
@@ -428,7 +428,7 @@ export interface Job {
   resume(command: Resume): Effect.Effect<StartResult, Unavailable>;
   cancel(jobId: string): Effect.Effect<StartResult, Unavailable>;
 }
-export const Job = Context.Service<Job>('wallpaperdb.factory.Job');
+export const Job = Context.Service<Job>('wallpaperdb.factory.job.Job');
 
 export type Stage = 'implementation' | 'review' | 'publication' | 'babysitting' | 'ci';
 /** Immutable stage association, written before any delivery. Delivery identity survives continuation turns; observed ordinals can reject older results, never predict one exact completion run. */
@@ -604,7 +604,7 @@ export interface JobReporting {
     publicationStartedAt?: number
   ): Effect.Effect<void, Unavailable>;
 }
-export const JobReporting = Context.Service<JobReporting>('wallpaperdb.factory.JobReporting');
+export const JobReporting = Context.Service<JobReporting>('wallpaperdb.factory.job.JobReporting');
 
 /** Versioned agent state shared by stage completion and dependency handback. */
 export type AgentResponse =
@@ -636,7 +636,7 @@ export interface AgentReconciliationPolicy {
   readonly limit: number;
 }
 export const AgentReconciliationPolicy = Context.Service<AgentReconciliationPolicy>(
-  'wallpaperdb.factory.AgentReconciliationPolicy'
+  'wallpaperdb.factory.job.AgentReconciliationPolicy'
 );
 
 export const defaultAgentReconciliationLimit = 3;

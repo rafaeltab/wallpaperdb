@@ -63,7 +63,9 @@ type Database = ReturnType<typeof drizzle<typeof schema>>;
 export interface PostgresUploads {
   check(): Effect.Effect<boolean>;
 }
-export const PostgresUploads = Context.Service<PostgresUploads>('wallpaperdb.ingestor.postgres');
+export const PostgresUploads = Context.Service<PostgresUploads>(
+  'wallpaperdb.ingestor.postgres.PostgresUploads'
+);
 
 function operation<A>(name: string, run: () => Promise<A>): Effect.Effect<A, IngestionUnavailable> {
   return Effect.tryPromise({

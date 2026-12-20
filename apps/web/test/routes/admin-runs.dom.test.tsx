@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   plan: vi.fn(),
   startPlan: vi.fn(),
   run: vi.fn(),
+  pauseRun: vi.fn(),
+  resumeRun: vi.fn(),
 }));
 const navigate = vi.hoisted(() => vi.fn());
 const params = vi.hoisted(() => ({ planId: 'plan_1', runId: 'run_1' }));
@@ -188,6 +190,57 @@ describe('bulk generation run', componentTests, () => {
       'href',
       '/admin'
     );
+  });
+
+  it('pauses a running run, replaying a retried pause, and shows it pausing', async () => {
+    api.run.mockResolvedValueOnce(run()).mockResolvedValue(run({ state: 'pausing' }));
+    api.pauseRun.mockRejectedValueOnce(new Error('offline'));
+    api.pauseRun.mockResolvedValue(run({ state: 'pausing' }));
+    renderPage(<RunPage />);
+    fireEvent.click(await screen.findByTestId('run-pause'));
+    await screen.findByText('offline');
+    fireEvent.click(screen.getByTestId('run-pause'));
+    await waitFor(() => expect(screen.getByTestId('run-state')).toHaveTextContent('Pausing'));
+    const [first, second] = api.pauseRun.mock.calls;
+    expect(first?.[0]).toBe('run_1');
+    expect(second).toEqual(first);
+    expect(screen.getByTestId('run-resume')).toBeInTheDocument();
+  });
+
+  it('resumes a paused run with a new key after an earlier resume succeeded', async () => {
+    api.run.mockResolvedValue(run({ state: 'paused', running: [] }));
+    api.resumeRun.mockResolvedValue(run());
+    renderPage(<RunPage />);
+    expect(await screen.findByTestId('run-state')).toHaveTextContent('Paused');
+    expect(screen.queryByTestId('run-pause')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('run-resume'));
+    await waitFor(() => expect(api.resumeRun).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('run-resume')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('run-resume'));
+    await waitFor(() => expect(api.resumeRun).toHaveBeenCalledTimes(2));
+    const [first, second] = api.resumeRun.mock.calls;
+    expect(second?.[1]).not.toBe(first?.[1]);
+  });
+
+  it('explains a run that needs a replan and offers no control', async () => {
+    api.run.mockResolvedValue(run({ state: 'needs-replan' }));
+    renderPage(<RunPage />);
+    expect(await screen.findByTestId('run-state')).toHaveTextContent('Needs replan');
+    expect(screen.getByTestId('run-replan')).toHaveTextContent(/never resumes/);
+    expect(screen.getByRole('link', { name: 'Plan these Assets again' })).toHaveAttribute(
+      'href',
+      '/admin'
+    );
+    expect(screen.queryByTestId('run-pause')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-resume')).not.toBeInTheDocument();
+  });
+
+  it('offers no control for a finished run', async () => {
+    api.run.mockResolvedValue(run({ state: 'completed', running: [] }));
+    renderPage(<RunPage />);
+    expect(await screen.findByTestId('run-state')).toHaveTextContent('Completed');
+    expect(screen.queryByTestId('run-pause')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-resume')).not.toBeInTheDocument();
   });
 
   it('reports an unknown run', async () => {

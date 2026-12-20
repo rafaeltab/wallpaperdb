@@ -1,6 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useParams } from '@tanstack/react-router';
+import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   describeTarget,
@@ -9,6 +11,7 @@ import {
   type RunView,
 } from '@/features/bulk-generation';
 import { browserBulkGenerationApi } from '@/features/bulk-generation/adapters/http';
+import { browserUuid } from '@/lib/browser-uuid';
 
 export const Route = createFileRoute('/admin/runs/$runId')({
   component: RunPage,
@@ -18,6 +21,9 @@ const api = browserBulkGenerationApi();
 const stateLabels: Record<RunState, string> = {
   planned: 'Planned',
   running: 'Running',
+  pausing: 'Pausing',
+  paused: 'Paused',
+  'needs-replan': 'Needs replan',
   completed: 'Completed',
   'completed-with-failures': 'Completed with failures',
 };
@@ -27,15 +33,19 @@ const reasonLabels: Record<string, string> = {
   'identity-conflict': 'conflicting output identity',
   processing: 'processing failed',
 };
-const unfinished = (state: RunState) => state === 'planned' || state === 'running';
+/** Whether the run may still change without an operator. */
+const changing = (run: RunView) =>
+  run.state === 'planned' ||
+  run.state === 'running' ||
+  run.state === 'pausing' ||
+  (run.state === 'needs-replan' && run.progress.running > 0);
 
 export function RunPage() {
   const { runId = '' } = useParams({ strict: false });
   const run = useQuery({
     queryKey: ['bulk-generation', 'run', runId],
     queryFn: ({ signal }) => api.run(runId, signal),
-    refetchInterval: (query) =>
-      query.state.data && !unfinished(query.state.data.state) ? false : 2000,
+    refetchInterval: (query) => (query.state.data && !changing(query.state.data) ? false : 2000),
   });
 
   return (
@@ -49,6 +59,8 @@ export function RunPage() {
       {run.data && (
         <>
           <Progress run={run.data} />
+          <Controls run={run.data} />
+          <Replan run={run.data} />
           <RunningFiles run={run.data} />
           <Failures run={run.data} />
         </>
@@ -100,6 +112,75 @@ function Progress({ run }: { run: RunView }) {
             {run.cursor} of {run.highWaterMark}
           </dd>
         </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Pauses or resumes the run. Each control keeps its key until it succeeds, so a retried
+ * request replays instead of being refused as a new one. */
+function Controls({ run }: { run: RunView }) {
+  const queryClient = useQueryClient();
+  const [keys, setKeys] = useState(() => ({ pause: browserUuid(), resume: browserUuid() }));
+  const operation =
+    run.state === 'planned' || run.state === 'running'
+      ? ('pause' as const)
+      : run.state === 'pausing' || run.state === 'paused'
+        ? ('resume' as const)
+        : undefined;
+  const control = useMutation({
+    mutationFn: (next: 'pause' | 'resume') =>
+      next === 'pause'
+        ? api.pauseRun(run.runId, keys.pause)
+        : api.resumeRun(run.runId, keys.resume),
+    onSuccess: (_run, next) => {
+      setKeys((current) => ({ ...current, [next]: browserUuid() }));
+      void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'run', run.runId] });
+    },
+  });
+  if (!operation) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Control</CardTitle>
+        <CardDescription>
+          {operation === 'pause'
+            ? 'Pausing starts no new file. The run is paused once its running files finish.'
+            : 'Resuming continues from where the run stopped, without generating a file again.'}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <Button
+          data-testid={`run-${operation}`}
+          disabled={control.isPending}
+          onClick={() => {
+            if (!control.isPending) control.mutate(operation);
+          }}
+        >
+          {operation === 'pause' ? 'Pause run' : 'Resume run'}
+        </Button>
+        {control.error && <p className="text-sm text-destructive">{control.error.message}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Replan({ run }: { run: RunView }) {
+  if (run.state !== 'needs-replan') return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Needs a new plan</CardTitle>
+        <CardDescription data-testid="run-replan">
+          The active configuration changed after this run was planned, so it starts no new file and
+          never resumes, even if the configuration changes back. Files it was generating still
+          finish.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Link to="/admin" className="text-sm underline">
+          Plan these Assets again
+        </Link>
       </CardContent>
     </Card>
   );

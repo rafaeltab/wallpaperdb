@@ -28,9 +28,9 @@ import {
   type Wanted,
   withProjectFields,
 } from '../answers/reads.js';
-import { pickFields, selectedPullRequest } from '../answers/selected-pull-requests.js';
 import type { GitHubSimulation, OperationName } from '../contract.js';
 import type { Answer, Reading } from './sdk-answers.js';
+import { pickFields, selectedPullRequest } from './selected-pull-requests.js';
 
 type BatchedReads = Pick<
   GitHub,

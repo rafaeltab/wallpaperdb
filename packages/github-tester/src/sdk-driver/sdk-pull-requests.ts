@@ -19,10 +19,10 @@ import {
   reportsMissing,
   selectionCost,
 } from '../answers/reads.js';
-import { pickFields, selectedPullRequest } from '../answers/selected-pull-requests.js';
 import type { GitHubSimulation } from '../contract.js';
 import { restPullRequest } from '../http-driver/rest/rest-pull-requests.js';
 import { type Answer, answerPages, type Reading, written } from './sdk-answers.js';
+import { pickFields, selectedPullRequest } from './selected-pull-requests.js';
 
 type PullRequestOperations = Pick<
   GitHub,

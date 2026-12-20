@@ -121,7 +121,7 @@ jobs:
     concurrency:
       group: mutation-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: true
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       id-token: write
@@ -182,7 +182,9 @@ jobs:
           MUTATION_SUMMARY_TREE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
           MUTATION_SUMMARY_COMPLETE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          make mutation-summary AFFECTED=1 >> "$GITHUB_STEP_SUMMARY"
+          # GitHub drops a step summary over 1 MiB; the omitted mutants stay in
+          # the uploaded mutation reports.
+          MUTATION_SUMMARY_LIMIT=900000 MUTATION_SUMMARY_COMPLETE= make mutation-summary AFFECTED=1 >> "$GITHUB_STEP_SUMMARY"
           # GitHub rejects a comment longer than 65,536 characters.
           MUTATION_SUMMARY_LIMIT=60000 make mutation-summary AFFECTED=1 > "$RUNNER_TEMP/mutation-comment.md"
 

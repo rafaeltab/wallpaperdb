@@ -3,6 +3,7 @@ packages:
   - packages/*
   - experiments/*
   - infra
+  - infra/turbo-cache
   - scripts
 
 onlyBuiltDependencies:

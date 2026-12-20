@@ -1,0 +1,18 @@
+{
+	"name": "@wallpaperdb/infra-turbo-cache",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"description": "Railway infrastructure for the Turbo remote cache",
+	"scripts": {
+		"format": "biome format --write .",
+		"format:check": "biome format .",
+		"lint": "biome lint --error-on-warnings .",
+		"check-types": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.2",
+		"railway": "3.26.0",
+		"typescript": "^5.7.2"
+	}
+}

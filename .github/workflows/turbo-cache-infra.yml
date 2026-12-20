@@ -1,0 +1,95 @@
+name: Turbo cache infrastructure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/turbo-cache/**'
+      - '.github/workflows/turbo-cache-infra.yml'
+  pull_request:
+    paths:
+      - 'infra/turbo-cache/**'
+      - '.github/workflows/turbo-cache-infra.yml'
+
+env:
+  RAILWAY_CLI_VERSION: '5.91.2'
+  RAILWAY_CONFIG_FILE: infra/turbo-cache/.railway/railway.ts
+
+jobs:
+  plan:
+    name: Plan Railway changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: turbo-cache-infra-plan-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked node pnpm
+
+      - name: Install the Railway SDK
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @wallpaperdb/infra-turbo-cache
+
+      - name: Install the Railway CLI
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/railway-cli" "@railway/cli@$RAILWAY_CLI_VERSION"
+          echo "$RUNNER_TEMP/railway-cli/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Plan
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TURBO_CACHE_PLAN_TOKEN }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo '::error::RAILWAY_TURBO_CACHE_PLAN_TOKEN is not available, so the Railway plan cannot run.'
+            exit 1
+          fi
+          set +e
+          railway config plan --file "$RAILWAY_CONFIG_FILE" --detailed-exit-code | tee "$RUNNER_TEMP/plan.txt"
+          status=${PIPESTATUS[0]}
+          set -e
+          {
+            echo '## Railway plan'
+            echo '```'
+            cat "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # --detailed-exit-code exits 2 when changes are pending.
+          [ "$status" -eq 0 ] || [ "$status" -eq 2 ]
+
+  apply:
+    name: Apply Railway changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: turbo-cache
+    permissions:
+      contents: read
+    concurrency:
+      group: turbo-cache-infra-apply
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked node pnpm
+
+      - name: Install the Railway SDK
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @wallpaperdb/infra-turbo-cache
+
+      - name: Install the Railway CLI
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/railway-cli" "@railway/cli@$RAILWAY_CLI_VERSION"
+          echo "$RUNNER_TEMP/railway-cli/node_modules/.bin" >> "$GITHUB_PATH"
+
+      # Without --confirm-destructive, a plan that deletes or replaces resources fails.
+      - name: Apply
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TURBO_CACHE_TOKEN }}
+        run: railway config apply --file "$RAILWAY_CONFIG_FILE" --yes

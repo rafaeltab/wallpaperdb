@@ -3,8 +3,17 @@
 	"tasks": {
 		"test:unit": {
 			"dependsOn": ["^build"],
-			"inputs": ["$TURBO_DEFAULT$"],
+			"inputs": ["$TURBO_DEFAULT$", "!turbo-cache/**"],
 			"outputs": []
+		},
+		"lint": {
+			"inputs": ["$TURBO_EXTENDS$", "!turbo-cache/**"]
+		},
+		"check-types": {
+			"inputs": ["$TURBO_EXTENDS$", "!turbo-cache/**"]
+		},
+		"format:check": {
+			"inputs": ["$TURBO_EXTENDS$", "!turbo-cache/**"]
 		}
 	}
 }

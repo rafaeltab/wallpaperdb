@@ -63,7 +63,7 @@ BOAT_SCRIPT = BOAT_NAME="$(BOAT)" BOAT_TYPE="$(BOAT_TYPE)" BOAT_HOURS="$(BOAT_HO
 ARGS ?=
 FORCE ?=
 AFFECTED ?=
-WORKSPACES := root scripts infra-local $(notdir $(patsubst %/,%,$(dir $(wildcard apps/*/package.json packages/*/package.json))))
+WORKSPACES := root scripts infra-local infra-turbo-cache $(notdir $(patsubst %/,%,$(dir $(wildcard apps/*/package.json packages/*/package.json))))
 ifneq ($(strip $(PACKAGE)),)
 ifneq ($(words $(PACKAGE)),1)
 $(error PACKAGE must select exactly one workspace)

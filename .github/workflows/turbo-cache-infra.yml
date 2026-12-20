@@ -20,6 +20,7 @@ jobs:
     name: Plan Railway changes
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    environment: turbo-cache-plan
     permissions:
       contents: read
     concurrency:
@@ -43,12 +44,8 @@ jobs:
 
       - name: Plan
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TURBO_CACHE_PLAN_TOKEN }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TURBO_CACHE_TOKEN }}
         run: |
-          if [ -z "$RAILWAY_TOKEN" ]; then
-            echo '::error::RAILWAY_TURBO_CACHE_PLAN_TOKEN is not available, so the Railway plan cannot run.'
-            exit 1
-          fi
           set +e
           railway config plan --file "$RAILWAY_CONFIG_FILE" --detailed-exit-code | tee "$RUNNER_TEMP/plan.txt"
           status=${PIPESTATUS[0]}

@@ -30,11 +30,13 @@
 		"ast-v8-to-istanbul": "1.0.6"
 	},
 	"devDependencies": {
-		"@wallpaperdb/vitest-config": "workspace:*",
 		"@biomejs/biome": "2.6.2",
 		"@types/node": "^26.0.1",
+		"@types/picomatch": "4.0.3",
 		"@vitest/coverage-v8": "5.0.2",
+		"@wallpaperdb/vitest-config": "workspace:*",
 		"mdast-util-from-markdown": "2.0.2",
+		"picomatch": "4.0.7",
 		"tsx": "^4.22.4",
 		"typescript": "^5.7.2",
 		"unist-util-visit": "5.0.0",

@@ -25,7 +25,6 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      # A manual run checks everything.
       code: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.code == 'true' }}
     steps:
       # Pull requests list their files through the API; pushes compare commits.

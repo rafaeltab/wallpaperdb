@@ -1,7 +1,7 @@
 // Coverage-v8 parses every report in NODE_V8_COVERAGE after each test file, and
 // Node writes its report non-atomically while exiting. A signal that lands on an
 // exiting test-only Node program would leave a truncated report there, so those
-// programs run without the collector. Production entry points keep it.
+// programs run without the collector.
 const collectorVariable = "NODE_V8_COVERAGE";
 
 export const uncoveredNodeShebang = `#!/usr/bin/env -S -u ${collectorVariable} node`;
@@ -10,7 +10,6 @@ export function uncovered(command: readonly string[]): string[] {
 	return ["env", "-u", collectorVariable, ...command];
 }
 
-/** Restores the collector for a production child started by an uncovered program. */
 export function productionCoverage(
 	env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {

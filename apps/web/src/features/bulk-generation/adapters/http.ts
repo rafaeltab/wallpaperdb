@@ -5,6 +5,9 @@ import {
   type PlanReference,
   type PlanScope,
   type PlanView,
+  type RunReference,
+  type RunState,
+  type RunView,
   type TargetSummary,
 } from '../index';
 
@@ -15,7 +18,17 @@ const problems: Record<string, string> = {
   'configuration-changed': 'The active configuration changed. Reload the dashboard and plan again.',
   'unknown-asset-type': 'One of the Asset types is not configured.',
   'plan-not-found': 'This plan does not exist.',
+  'plan-not-ready': 'This plan is still planning. Start it once it is ready.',
+  'overlapping-run':
+    'An unfinished run already covers some of these Assets. Start this plan after it finishes.',
+  'run-not-found': 'This run does not exist.',
 };
+const runStates: readonly RunState[] = [
+  'planned',
+  'running',
+  'completed',
+  'completed-with-failures',
+];
 
 function record(input: unknown): Record<string, unknown> {
   if (typeof input !== 'object' || input === null || Array.isArray(input))
@@ -80,8 +93,69 @@ function view(input: unknown): PlanView {
     activeRevision: value.activeRevision === null ? null : text(value.activeRevision),
     assets: count(value.assets),
     ...(value.plannedAt === undefined ? {} : { plannedAt: text(value.plannedAt) }),
+    ...(value.runId === undefined ? {} : { runId: text(value.runId) }),
     targets: value.targets.map(summary),
     ...(value.nextCursor === undefined ? {} : { nextCursor: text(value.nextCursor) }),
+  };
+}
+function runReference(input: unknown): RunReference {
+  const value = record(input);
+  const state = runStates.find((item) => item === value.state);
+  if (!state) throw new Error('Invalid bulk generation response');
+  return {
+    runId: text(value.runId),
+    planId: text(value.planId),
+    revision: text(value.revision),
+    highWaterMark: count(value.highWaterMark),
+    scope: scope(value.scope),
+    state,
+    createdAt: text(value.createdAt),
+    ...(value.finishedAt === undefined ? {} : { finishedAt: text(value.finishedAt) }),
+  };
+}
+const list = (value: unknown) => {
+  if (!Array.isArray(value)) throw new Error('Invalid bulk generation response');
+  return value.map(record);
+};
+function failure(input: unknown): RunView['failures'][number]['failure'] {
+  const value = record(input);
+  if (value.kind === 'exhausted') return { kind: 'exhausted' };
+  if (value.kind !== 'targets') throw new Error('Invalid bulk generation response');
+  return {
+    kind: 'targets',
+    targets: list(value.targets).map((item) => ({
+      target: text(item.target),
+      reason: text(item.reason),
+    })),
+  };
+}
+function runView(input: unknown): RunView {
+  const value = record(input);
+  const progress = record(value.progress);
+  if (value.recovery !== undefined && value.recovery !== 'new-scoped-plan')
+    throw new Error('Invalid bulk generation response');
+  return {
+    ...runReference(value),
+    activeRevision: value.activeRevision === null ? null : text(value.activeRevision),
+    cursor: count(value.cursor),
+    progress: {
+      assets: count(progress.assets),
+      dispatched: count(progress.dispatched),
+      skipped: count(progress.skipped),
+      running: count(progress.running),
+      completed: count(progress.completed),
+      failed: count(progress.failed),
+    },
+    running: list(value.running).map((item) => ({
+      assetId: text(item.assetId),
+      dispatchedAt: text(item.dispatchedAt),
+    })),
+    failures: list(value.failures).map((item) => ({
+      assetId: text(item.assetId),
+      failedAt: text(item.failedAt),
+      failure: failure(item.failure),
+    })),
+    ...(value.recovery ? { recovery: value.recovery } : {}),
   };
 }
 function configuration(input: unknown): ActiveConfiguration {
@@ -129,6 +203,19 @@ export function browserBulkGenerationApi(): BulkGenerationApi {
       const query = after ? `?${new URLSearchParams({ after })}` : '';
       return view(
         await request(`/bulk-generation/plans/${encodeURIComponent(planId)}${query}`, { signal })
+      );
+    },
+    async startPlan(planId, idempotencyKey) {
+      return runReference(
+        await request(`/bulk-generation/plans/${encodeURIComponent(planId)}/start`, {
+          method: 'POST',
+          headers: new Headers({ 'Idempotency-Key': idempotencyKey }),
+        })
+      );
+    },
+    async run(runId, signal) {
+      return runView(
+        await request(`/bulk-generation/runs/${encodeURIComponent(runId)}`, { signal })
       );
     },
   };

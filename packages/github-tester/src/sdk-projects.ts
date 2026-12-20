@@ -5,13 +5,15 @@ import type {
   ListedProjectItem,
 } from '@wallpaperdb/github-sdk';
 import type { GitHubSimulation, OperationName, ProjectItemFilter } from './contract.js';
-import { type PageBounds, pageBounds } from './reads.js';
+import { type PageBounds, pageBounds, reportsMissing } from './reads.js';
 import { type Answer, answerPages } from './sdk-answers.js';
 
 type ProjectOperations = Pick<GitHub, 'readProject' | 'listProjectItems' | 'readProjectIndex'>;
 type Contents = readonly ('Issue' | 'PullRequest')[];
 
 const everyContent: Contents = ['Issue', 'PullRequest'];
+
+export const reportsMissingProject = reportsMissing('repositoryOwner', 'projectV2');
 
 /** What the SDK's document selects of an item's content when it reads only these kinds. */
 function indexedContent(
@@ -46,6 +48,7 @@ export function projectOperations(simulation: GitHubSimulation, answer: Answer):
         const matching = simulation.projectItems(filter);
         return {
           value: { entries: matching.slice(start, start + size), total: matching.length },
+          expects: reportsMissingProject,
         };
       },
       () => undefined
@@ -53,7 +56,10 @@ export function projectOperations(simulation: GitHubSimulation, answer: Answer):
 
   return {
     readProject: (options = {}) =>
-      answer('readProject', options, () => ({ value: simulation.project() })),
+      answer('readProject', options, () => ({
+        value: simulation.project(),
+        expects: reportsMissingProject,
+      })),
 
     async listProjectItems({ query = '', archivedStates, limit, pageSize, ...options } = {}) {
       const filter = { query, archivedStates: archivedStates ?? null };

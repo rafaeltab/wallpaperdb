@@ -20,7 +20,7 @@ import { batchedReads } from './sdk-batched-reads.js';
 import { checkOperations } from './sdk-checks.js';
 import { commitOperations } from './sdk-commits.js';
 import { issueOperations } from './sdk-issues.js';
-import { projectOperations } from './sdk-projects.js';
+import { projectOperations, reportsMissingProject } from './sdk-projects.js';
 import { pullRequestOperations } from './sdk-pull-requests.js';
 import { stackOperations } from './sdk-stacks.js';
 import { workflowOperations } from './sdk-workflows.js';
@@ -192,6 +192,7 @@ export function sdkDriver(): ProtocolDriver {
         checkProjectAccess: (options = {}) =>
           answer('checkProjectAccess', options, () => ({
             value: { readable: true, viewerCanUpdate: simulation.project().viewerCanUpdate },
+            expects: reportsMissingProject,
           })),
         ...issueOperations(simulation, answer),
         ...pullRequestOperations(simulation, answer),

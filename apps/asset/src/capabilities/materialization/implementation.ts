@@ -39,9 +39,11 @@ const identify = (resolvedPlan: string) =>
     ).toString('hex')
   );
 const fromSources = (operation: string) => (cause: SourceFailure) =>
-  new MaterializationFailure({ operation, cause });
-const shuttingDown = (error: MaterializationFailure) =>
-  error.cause instanceof SourceFailure && error.cause.bound === 'shutdown';
+  new MaterializationFailure({
+    operation,
+    cause,
+    ...(cause.bound === 'shutdown' ? { bound: 'shutdown' as const } : {}),
+  });
 
 export function makeMaterializationLayer(
   configuration: MaterializationConfiguration,
@@ -156,7 +158,7 @@ export function makeMaterializationLayer(
         return generate(work, decision).pipe(
           Effect.catchTag('SourceFailure', (failure) =>
             failure.bound === 'shutdown'
-              ? Effect.fail(new MaterializationFailure({ operation: 'generate', cause: failure }))
+              ? Effect.fail(fromSources('generate')(failure))
               : Effect.succeed(
                   failure.persistent
                     ? ({ kind: 'failed', reason: 'processing' } as const)
@@ -235,7 +237,7 @@ export function makeMaterializationLayer(
             if (!work) break;
             const result = yield* reconcile(work).pipe(
               Effect.catchTag('MaterializationFailure', (error) =>
-                shuttingDown(error)
+                error.bound === 'shutdown'
                   ? Effect.fail(error)
                   : store.failed(work, revision).pipe(Effect.as('failed' as const))
               ),

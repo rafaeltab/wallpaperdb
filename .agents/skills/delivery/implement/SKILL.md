@@ -11,7 +11,7 @@ description: Implement and validate a change, stopping before independent review
 ## Implement
 
 1. Work in small increments. Use $tdd where possible, and only documented test seams. Commit each increment before the next. Follow any acceptance checks from the issue or the user.
-2. Run quick checks and single test files as you go, and the full `make ci` once at the end.
+2. Run quick checks and single test files as you go. Before the final full `make ci`, run `make check-package PACKAGE=<workspace>` for each workspace you changed.
 3. Confirm the change works, and show it working, for example with a recording of visible UI changes.
 
 ## Deliver

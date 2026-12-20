@@ -17,21 +17,12 @@ import {
 } from '@wallpaperdb/factory-capabilities/plan';
 import { Unavailable, executionProvider } from '@wallpaperdb/factory-capabilities/job';
 import { plannerState } from './planner-state.js';
-import { command, proposedActionSchema, type Executable } from '@wallpaperdb/factory-platform';
+import { command, type Executable } from '@wallpaperdb/factory-platform';
+import { translateProposal } from './planner-proposal.js';
 import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
 type PlannerInput = Parameters<IPlanner['propose']>[0];
 type PlannerAttempt = Parameters<IPlanner['propose']>[1];
-const reason = z.string().min(1).max(16000);
-const proposalSchema = z
-  .object({
-    requestId: z.string(),
-    additions: z.array(proposedActionSchema).max(1000).optional(),
-    deferred: z
-      .array(z.object({ issue: z.number().int().positive().safe(), reason }).strict())
-      .max(1000),
-  })
-  .strict();
 export function t3Planner(config: {
   binary: Executable;
   project: string;
@@ -631,21 +622,5 @@ export function t3Planner(config: {
         Effect.withSpan('factory.t3.plan')
       );
     },
-  };
-}
-
-function translateProposal(
-  messages: readonly { role: string; runId?: string; text: string }[],
-  requestId: string
-) {
-  const final = messages.filter((m) => m.role !== 'system').at(-1);
-  if (final?.role !== 'assistant')
-    throw new T3AdapterError({ message: 'Missing planner response' });
-  const proposal = proposalSchema.parse(JSON.parse(final?.text ?? 'null'));
-  if (proposal.requestId !== requestId)
-    throw new T3AdapterError({ message: 'Planner request mismatch' });
-  return {
-    deferred: proposal.deferred,
-    additions: proposal.additions,
   };
 }

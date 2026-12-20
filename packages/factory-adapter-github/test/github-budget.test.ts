@@ -50,8 +50,8 @@ it(
       });
       const second = requests.send('readRepository', (read, options) => read(options));
       await vi.waitFor(() => expect(discovering).toBe(true));
-      caller.abort();
-      await expect(first).rejects.toBeDefined();
+      caller.abort(new Error('The caller left'));
+      await expect(first).rejects.toThrow('The caller left');
       answerDiscovery();
 
       expect((await second).ok).toBe(true);
@@ -194,6 +194,7 @@ it.each([
       });
       expect(retried.ok).toBe(true);
       expect(elapsed()).toBeGreaterThanOrEqual(120_000);
+      expect(elapsed()).toBeLessThanOrEqual(121_000);
     })
 );
 
@@ -219,10 +220,10 @@ it(
 
       const pending = requests.send('readRepository', (read, options) => read(options));
       await vi.waitFor(() => expect(waits).toEqual([2000]));
-      stop.abort();
+      stop.abort(new Error('The owner stopped'));
 
       expect(limited).toMatchObject({ ok: false, failure: { kind: 'secondary-rate-limit' } });
-      await expect(pending).rejects.toBeDefined();
+      await expect(pending).rejects.toThrow('The owner stopped');
       expect(sent(github)).toEqual(['readRateLimit', 'readRepository']);
     })
 );

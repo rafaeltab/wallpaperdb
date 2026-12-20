@@ -184,7 +184,8 @@
 				"local-e2e.ts",
 				"skill-reference-hook.ts",
 				"teardown-worktree.ts",
-				"toolchain.ts"
+				"toolchain.ts",
+				"verify.ts"
 			]
 		}
 	}

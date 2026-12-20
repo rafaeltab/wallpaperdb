@@ -26,6 +26,8 @@ export interface GitHubConfig {
   readonly owner: string;
   readonly repository: string;
   readonly project: ProjectReference;
+  /** Names the caller to GitHub. Defaults to `github-sdk`. */
+  readonly userAgent?: string;
 }
 
 export interface CallOptions {

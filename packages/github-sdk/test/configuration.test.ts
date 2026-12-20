@@ -35,3 +35,27 @@ it.each(['/api/v3', '/api/v3/'])(
     );
   }
 );
+
+it(
+  'names the caller to GitHub with the configured user agent',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await withGitHubStub(
+      () => json({}),
+      async ({ baseUrl, requests }) => {
+        const github = createGitHub({
+          baseUrl,
+          token: 'token',
+          owner: 'octo-org',
+          repository: 'demo',
+          project: { owner: 'octo-org', number: 7 },
+          userAgent: 'octo-app/1.0',
+        });
+
+        await github.readRateLimit();
+
+        expect(requests[0]?.headers['user-agent']).toBe('octo-app/1.0');
+      }
+    );
+  }
+);

@@ -1,6 +1,7 @@
 export {
   NativeWork,
   nativeWorkLayer,
+  processNativeWorkLayer,
   initialNativeLimits,
   nativeLimitsSchema,
 } from './limiter.js';

@@ -1,7 +1,9 @@
-import { ManagedRuntime } from 'effect';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { sharpTransformerLayer } from '../src/adapters/assets/index.js';
+import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { limitedTransformer } from './fixtures/native.js';
 import { ImageTransformer, type ResizeOptions } from '../src/capabilities/delivery/index.js';
 import {
   orientationCases,
@@ -11,13 +13,22 @@ import {
 } from '@wallpaperdb/test-utils/fixtures';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
+/** A promise resolved from outside. */
+function resolvable() {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve: () => resolve() };
+}
+
 async function transform(
   input: Buffer,
   options: ResizeOptions,
   format: 'jpeg' | 'png' | 'webp',
   maxInputPixels = 268435456
 ) {
-  const runtime = ManagedRuntime.make(sharpTransformerLayer({ maxInputPixels }));
+  const runtime = ManagedRuntime.make(limitedTransformer({ maxInputPixels }));
   try {
     const body = await runtime.runPromise(
       ImageTransformer.use((t) =>
@@ -67,7 +78,7 @@ describe('native image resize contract', drivenAdapterIntegrationTests, () => {
       'inspects displayed orientation $orientation and releases its input',
       async ({ orientation, grid }) => {
         const input = await orientationFixture(format, orientation);
-        const runtime = ManagedRuntime.make(sharpTransformerLayer({ maxInputPixels: 268435456 }));
+        const runtime = ManagedRuntime.make(limitedTransformer({ maxInputPixels: 268435456 }));
         let closed = false;
         try {
           expect(
@@ -100,7 +111,7 @@ describe('native image resize contract', drivenAdapterIntegrationTests, () => {
     { name: 'input pixel limit', limit: 9599, input: undefined },
   ])('rejects $name during inspection and closes the source', async ({ input, limit }) => {
     const bytes = input ?? (await orientationFixture('png', 6));
-    const runtime = ManagedRuntime.make(sharpTransformerLayer({ maxInputPixels: limit }));
+    const runtime = ManagedRuntime.make(limitedTransformer({ maxInputPixels: limit }));
     let closed = false;
     try {
       await expect(
@@ -123,14 +134,13 @@ describe('native image resize contract', drivenAdapterIntegrationTests, () => {
     }
   });
   it.each(['interruption', 'deadline'] as const)(
-    'shares native capacity and releases it after inspection %s',
+    'releases its only shared native slot after inspection %s',
     async (mode) => {
       const runtime = ManagedRuntime.make(
-        sharpTransformerLayer({
-          maxInputPixels: 268435456,
-          maxConcurrent: 1,
-          timeoutMs: mode === 'deadline' ? 2000 : 30000,
-        })
+        limitedTransformer(
+          { maxInputPixels: 268435456, timeoutMs: mode === 'deadline' ? 2000 : 30000 },
+          { maxFiles: 1, maxBackgroundFiles: 1 }
+        )
       );
       const controller = new AbortController();
       let entered = () => {};
@@ -164,43 +174,6 @@ describe('native image resize contract', drivenAdapterIntegrationTests, () => {
       );
       try {
         await ready;
-        let refusedClosed = false;
-        await expect(
-          runtime.runPromise(
-            ImageTransformer.use((t) =>
-              t.resize(
-                {
-                  close() {
-                    refusedClosed = true;
-                  },
-                  async *[Symbol.asyncIterator]() {},
-                },
-                { width: 20, fit: 'contain', mimeType: 'image/png' }
-              )
-            )
-          )
-        ).rejects.toMatchObject({
-          operation: 'resize_capacity',
-          cause: { message: 'Resize capacity exhausted' },
-        });
-        expect(refusedClosed).toBe(true);
-        let inspectionClosed = false;
-        await expect(
-          runtime.runPromise(
-            ImageTransformer.use((t) =>
-              t.inspect({
-                close() {
-                  inspectionClosed = true;
-                },
-                async *[Symbol.asyncIterator]() {},
-              })
-            )
-          )
-        ).rejects.toMatchObject({
-          operation: 'inspect_image_capacity',
-          cause: { message: 'Image inspection capacity exhausted' },
-        });
-        expect(inspectionClosed).toBe(true);
         if (mode === 'interruption') controller.abort();
         expect(await settled).toBe('failed');
         expect(closed).toBe(true);
@@ -225,6 +198,79 @@ describe('native image resize contract', drivenAdapterIntegrationTests, () => {
       }
     }
   );
+  it('waits for a shared native slot held by other work and fails at its deadline without reading input', async () => {
+    const runtime = ManagedRuntime.make(
+      sharpTransformerLayer({ maxInputPixels: 268435456, timeoutMs: 1000 }).pipe(
+        Layer.provideMerge(nativeWorkLayer({ maxFiles: 1, maxBackgroundFiles: 1 }))
+      )
+    );
+    const held = resolvable();
+    const holding = resolvable();
+    // Other Asset-owned native work, such as intake, holds the only slot.
+    const holder = runtime.runPromise(
+      NativeWork.use((native) =>
+        native.run(
+          'foreground',
+          Effect.sync(holding.resolve).pipe(Effect.andThen(Effect.promise(() => held.promise)))
+        )
+      )
+    );
+    try {
+      await holding.promise;
+      const waiting = (inspect: boolean) => {
+        const body = { read: false, closed: false };
+        const input = {
+          close() {
+            body.closed = true;
+          },
+          async *[Symbol.asyncIterator]() {
+            body.read = true;
+            yield new Uint8Array();
+          },
+        };
+        const outcome = runtime.runPromise(
+          ImageTransformer.use((t) =>
+            inspect
+              ? Effect.asVoid(t.inspect(input))
+              : Effect.asVoid(t.resize(input, { width: 20, fit: 'contain', mimeType: 'image/png' }))
+          )
+        );
+        return { body, outcome };
+      };
+      const resize = waiting(false);
+      await expect(resize.outcome).rejects.toMatchObject({
+        operation: 'resize_capacity',
+        cause: { message: 'Resize capacity exhausted' },
+      });
+      expect(resize.body).toEqual({ read: false, closed: true });
+      const inspection = waiting(true);
+      await expect(inspection.outcome).rejects.toMatchObject({
+        operation: 'inspect_image_capacity',
+        cause: { message: 'Image inspection capacity exhausted' },
+      });
+      expect(inspection.body).toEqual({ read: false, closed: true });
+
+      held.resolve();
+      await holder;
+      const input = await orientationFixture('png', 6);
+      expect(
+        await runtime.runPromise(
+          ImageTransformer.use((t) =>
+            t.inspect({
+              close() {},
+              async *[Symbol.asyncIterator]() {
+                yield input;
+              },
+            })
+          )
+        )
+      ).toMatchObject({ width: 80, height: 120 });
+    } finally {
+      held.resolve();
+      await holder;
+      await runtime.dispose();
+    }
+  });
   describe.each(['jpeg', 'png', 'webp'] as const)('%s orientation and privacy', (format) => {
     it.each(orientationCases)(
       'resizes using displayed orientation $orientation and removes private metadata',

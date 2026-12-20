@@ -2,7 +2,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { orientationFixture, samplePixelGrid } from '@wallpaperdb/test-utils/fixtures';
-import { sharpTransformerLayer } from '../src/adapters/assets/index.js';
+import { limitedTransformer } from './fixtures/native.js';
 import {
   AssetReader,
   Catalog,
@@ -31,7 +31,7 @@ async function request(
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          sharpTransformerLayer({ maxInputPixels: 268402689 }),
+          limitedTransformer({ maxInputPixels: 268402689 }),
           Layer.succeed(Catalog, {
             // Existing rows contain the raw dimensions. No ingestion or catalog rewrite.
             findWallpaper: () =>

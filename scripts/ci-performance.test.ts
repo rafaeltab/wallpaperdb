@@ -33,11 +33,7 @@ function readArchive(path: string) {
 	try {
 		const args = ["-q", path, "-d", directory];
 		let result = spawnSync("unzip", args, { encoding: "utf8", timeout: 5000 });
-		if (
-			result.error &&
-			"code" in result.error &&
-			result.error.code === "ENOENT"
-		) {
+		if ((result.error as NodeJS.ErrnoException)?.code === "ENOENT") {
 			result = spawnSync("busybox", ["unzip", ...args], {
 				encoding: "utf8",
 				timeout: 5000,
@@ -96,6 +92,7 @@ ${tests}`,
 			timeout: 30_000,
 			env: {
 				...process.env,
+				NODE_V8_COVERAGE: "",
 				CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
 				GITHUB_STEP_SUMMARY: join(directory, "github-step-summary.md"),
 			},

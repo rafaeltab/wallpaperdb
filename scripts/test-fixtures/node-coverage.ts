@@ -10,11 +10,6 @@ export function uncovered(command: readonly string[]): string[] {
 	return ["env", "-u", collectorVariable, ...command];
 }
 
-/** Node copies its own collector into a child env that omits it, so clear it instead. */
-export function withoutCoverage(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	return { ...env, [collectorVariable]: "" };
-}
-
 /** Restores the collector for a production child started by an uncovered program. */
 export function productionCoverage(
 	env: NodeJS.ProcessEnv = process.env,

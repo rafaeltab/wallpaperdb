@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
-import type { BulkGenerationStorePort, RunWork } from '../../capabilities/bulk-generation/index.js';
+import {
+  type BulkGenerationStorePort,
+  dispatches,
+  type RunWork,
+} from '../../capabilities/bulk-generation/index.js';
 import {
   bulkGenerationPlans,
   bulkGenerationRequests,
@@ -19,7 +23,6 @@ import {
 import {
   blockingRun,
   dispatchFiles,
-  dispatchingStates,
   failureReason,
   failureSchema,
   finishOrRenew,
@@ -306,7 +309,7 @@ export function runOperations(run: Persist, leaseMs: number): RunOperations {
       run('dispatch', (db) =>
         db.transaction(async (tx) => {
           const row = await lockRun(tx, work);
-          if (!dispatchingStates.includes(row.state)) {
+          if (!dispatches(row.state)) {
             // Paused or replaced since the claim: the run's next pass only settles.
             const [released] = await tx
               .update(bulkGenerationRuns)

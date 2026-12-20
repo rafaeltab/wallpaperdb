@@ -4,6 +4,7 @@ import {
   bulkGenerationLimits,
   type ControlRejection,
   type FileFailure,
+  runStates,
   type Run,
   type RunOutcome,
 } from '../capabilities/bulk-generation/index.js';
@@ -20,15 +21,6 @@ import {
   unavailable,
 } from './bulk-generation-common.js';
 
-const runStates = [
-  'planned',
-  'running',
-  'pausing',
-  'paused',
-  'needs-replan',
-  'completed',
-  'completed-with-failures',
-] as const;
 const runFiles = (item: z.ZodType) => z.array(item).max(bulkGenerationLimits.maxRunFiles);
 const failure = z.union([
   z.object({

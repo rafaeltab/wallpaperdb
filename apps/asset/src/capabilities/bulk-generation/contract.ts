@@ -1,5 +1,6 @@
 import { Context, Data, type Effect } from 'effect';
 import type { MaterializationFailureReason, TargetOutcome } from '../materialization/index.js';
+import type { RunState } from './run-states.js';
 
 export class BulkGenerationFailure extends Data.TaggedError('BulkGenerationFailure')<{
   readonly operation: string;
@@ -72,19 +73,6 @@ export interface PlanningWork {
 /** Where a pass over a plan's population stands: Assets after `cursor`, up to the mark. */
 export type PopulationCursor = Pick<PlanningWork, 'scope' | 'highWaterMark' | 'cursor'>;
 
-/** A run executes one ready plan. It is `planned` until it dispatches its first page, and
- * finishes `completed-with-failures` when any file failed terminally. A paused run dispatches
- * nothing: it is `pausing` until its running files finish, then `paused`. Activating another
- * materialization revision moves an unfinished run to `needs-replan` for good; it dispatches
- * nothing more, and a new plan and start replace it. */
-export type RunState =
-  | 'planned'
-  | 'running'
-  | 'pausing'
-  | 'paused'
-  | 'needs-replan'
-  | 'completed'
-  | 'completed-with-failures';
 /** Bounded progress totals. `skipped` Assets needed no generation under the run's revision;
  * every dispatched file is running until it completes or fails. */
 export interface RunProgress {

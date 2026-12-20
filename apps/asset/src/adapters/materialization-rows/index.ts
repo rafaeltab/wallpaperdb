@@ -1,5 +1,6 @@
 import { and, inArray, ne, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
+import { blockingRunStates } from '../../capabilities/bulk-generation/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import type { SourceState } from '../../capabilities/sources/index.js';
 import { bulkGenerationRuns, deliveryAnnouncements, materializationJobs } from '../../db/schema.js';
@@ -67,7 +68,7 @@ export async function replanRuns(tx: Transaction, revision: string) {
     .set({ state: 'needs-replan' })
     .where(
       and(
-        inArray(bulkGenerationRuns.state, ['planned', 'running', 'pausing', 'paused']),
+        inArray(bulkGenerationRuns.state, [...blockingRunStates]),
         ne(bulkGenerationRuns.revision, revision)
       )
     );

@@ -3,7 +3,11 @@ import { Effect } from 'effect';
 import {
   BulkGenerationFailure,
   type BulkGenerationStorePort,
+  blockingRunStates,
   type ControlOutcome,
+  controlTransition,
+  dispatches,
+  finished,
   type FailedFile,
   type FileFailure,
   type Plan,
@@ -72,11 +76,9 @@ type RunOperations = Pick<
   | 'alerted'
 >;
 
-const unfinished = (run: Run) =>
-  run.state !== 'completed' && run.state !== 'completed-with-failures';
-/** Runs that may still dispatch, so overlapping starts wait for them. */
-const blocking = (run: Run) => unfinished(run) && run.state !== 'needs-replan';
-const dispatching = (run: Run) => run.state === 'planned' || run.state === 'running';
+const unfinished = (run: Run) => !finished(run.state);
+const blocking = (run: Run) => blockingRunStates.some((state) => state === run.state);
+const dispatching = (run: Run) => dispatches(run.state);
 const finishedStates = (failed: number) =>
   failed > 0 ? ('completed-with-failures' as const) : ('completed' as const);
 const claimLost = (operation: string) =>
@@ -127,8 +129,7 @@ export function controlledRuns(world: ControlledWorld) {
   };
   /** Pausing or resuming under an idempotency key, as the production adapter does. */
   const control =
-    (move: (stored: StoredRun) => ControlOutcome) =>
-    (draft: Parameters<RunOperations['pause']>[0]) =>
+    (operation: 'pause' | 'resume') => (draft: Parameters<RunOperations['pause']>[0]) =>
       Effect.sync((): ControlOutcome => {
         const recorded = requests.get(draft.idempotencyKey);
         if (recorded) {
@@ -140,13 +141,19 @@ export function controlledRuns(world: ControlledWorld) {
         const stored = runs.get(draft.runId);
         if (!stored) return { kind: 'run-not-found' };
         if (!unfinished(stored.run)) return { kind: 'run-finished' };
-        const outcome = move(stored);
-        if (outcome.kind === 'changed' || outcome.kind === 'unchanged')
-          requests.set(draft.idempotencyKey, {
-            request: draft.request,
-            resourceId: stored.run.runId,
-          });
-        return outcome;
+        const { state, cursor, progress } = stored.run;
+        const next = controlTransition(
+          operation,
+          { state, cursor, dispatched: progress.dispatched },
+          runningOf(stored.run.runId) > 0
+        );
+        if (next === 'needs-replan') return { kind: 'needs-replan' };
+        if (next !== 'unchanged') setState(stored, next);
+        requests.set(draft.idempotencyKey, {
+          request: draft.request,
+          resourceId: stored.run.runId,
+        });
+        return { kind: next === 'unchanged' ? 'unchanged' : 'changed', run: stored.run };
       });
 
   const port: RunOperations = {
@@ -190,19 +197,8 @@ export function controlledRuns(world: ControlledWorld) {
         requests.set(draft.idempotencyKey, { request: draft.request, resourceId: run.runId });
         return { kind: 'started', run } as const;
       }),
-    pause: control((stored) => {
-      if (stored.run.state === 'needs-replan') return { kind: 'needs-replan' };
-      if (!dispatching(stored.run)) return { kind: 'unchanged', run: stored.run };
-      setState(stored, runningOf(stored.run.runId) > 0 ? 'pausing' : 'paused');
-      return { kind: 'changed', run: stored.run };
-    }),
-    resume: control((stored) => {
-      if (dispatching(stored.run)) return { kind: 'unchanged', run: stored.run };
-      if (stored.run.state === 'needs-replan') return { kind: 'needs-replan' };
-      const progressed = stored.run.cursor > 0 || stored.run.progress.dispatched > 0;
-      setState(stored, progressed ? 'running' : 'planned');
-      return { kind: 'changed', run: stored.run };
-    }),
+    pause: control('pause'),
+    resume: control('resume'),
     readRun: (runId, limit) =>
       Effect.sync(() => {
         const stored = runs.get(runId);

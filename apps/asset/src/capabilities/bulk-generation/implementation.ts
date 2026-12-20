@@ -12,6 +12,7 @@ import {
   type SummaryKey,
   type TargetSummary,
 } from './contract.js';
+import { dispatches } from './run-states.js';
 
 const { identifier, idempotencyKey } = bulkGenerationPatterns;
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -312,7 +313,7 @@ export function makeBulkGenerationLayer(
           if (!claimed) return { progressed: false };
           const settled = yield* store.settle(claimed);
           if (settled.finished) return { progressed: true };
-          if (settled.work.state !== 'planned' && settled.work.state !== 'running') {
+          if (!dispatches(settled.work.state)) {
             // A pausing run, or one needing a replan, only waits for its running files.
             yield* store.releaseRun(settled.work);
             return { progressed: settled.settled > 0 };

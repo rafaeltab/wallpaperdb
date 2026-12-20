@@ -108,6 +108,12 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
     },
     reschedule,
     finishGeneration,
+    quarantine: async (assetId) => {
+      await pool.query(
+        "INSERT INTO materialization_jobs (asset_id, application_id, status) VALUES ($1, 'wallpaper', 'quarantined')",
+        [assetId]
+      );
+    },
     close: () => runtime.dispose(),
   };
 };

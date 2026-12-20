@@ -238,6 +238,7 @@ export function controlledBulkGenerationStore(
             assetType,
             position,
             outcomes,
+            quarantined: jobs.get(assetId)?.status === 'quarantined',
           }))
       ),
     record: (work, page) => {
@@ -466,6 +467,10 @@ export function controlledBulkGenerationStore(
     },
     /** How often per-Asset generation was scheduled for the Asset. */
     schedules: (assetId: string) => jobs.get(assetId)?.generation ?? 0,
+    /** Per-Asset generation exhausted its attempts before any run. */
+    quarantine: (assetId: string) => {
+      jobs.set(assetId, { generation: 1, status: 'quarantined', failure: { kind: 'exhausted' } });
+    },
     /** Per-Asset generation scheduled again, as a Source change does. */
     reschedule: (assetId: string) => {
       const job = jobs.get(assetId) ?? { generation: 0, status: 'pending' };

@@ -257,6 +257,26 @@ describe('bulk generation runs', capabilityTests, () => {
     }
   });
 
+  it('plans and regenerates an Asset whose per-Asset generation is quarantined', async () => {
+    const bulk = harness();
+    try {
+      const exhausted = bulk.store.addAsset('wallpaper', settled);
+      bulk.store.addAsset('wallpaper', settled);
+      bulk.store.quarantine(exhausted);
+      const plan = await bulk.ready(wallpapers);
+      expect(await bulk.use((port) => port.inspect(plan.planId, {}))).toMatchObject({
+        summaries: [{ target: configured.identity, applicable: 2, new: 1, unchanged: 1 }],
+      });
+      const outcome = await bulk.start(plan.planId);
+      if (outcome.kind !== 'started') throw new Error('Expected a run');
+      await bulk.drain();
+      expect(bulk.store.pendingGenerations()).toEqual([exhausted]);
+      expect(bulk.store.schedules(exhausted)).toBe(2);
+    } finally {
+      await bulk.close();
+    }
+  });
+
   it('leaves Assets created after the high-water mark to per-Asset generation', async () => {
     const bulk = harness();
     try {

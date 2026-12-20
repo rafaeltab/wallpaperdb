@@ -19,6 +19,7 @@ import {
   bulkGenerationPlans,
   bulkGenerationPlanTargets,
   bulkGenerationRequests,
+  materializationJobs,
   materializationOutcomes,
   ownedAssets,
 } from '../../db/schema.js';
@@ -272,8 +273,10 @@ export function bulkGenerationPostgresLayer(options: Options) {
                 assetId: ownedAssets.id,
                 assetType: ownedAssets.assetType,
                 position: ownedAssets.position,
+                quarantined: sql<boolean>`coalesce(${materializationJobs.status} = 'quarantined', false)`,
               })
               .from(ownedAssets)
+              .leftJoin(materializationJobs, eq(materializationJobs.assetId, ownedAssets.id))
               .where(
                 and(
                   inScope(work.scope),

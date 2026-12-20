@@ -46,11 +46,13 @@ export interface SummaryKey {
   readonly target: string;
 }
 
-/** One Asset of a plan's population and its settled target outcomes. */
+/** One Asset of a plan's population and its settled target outcomes. `quarantined` means its
+ * per-Asset generation is exhausted and waits for deliberate recovery, whatever it settled. */
 export interface PopulationAsset {
   readonly assetId: string;
   readonly assetType: string;
   readonly position: number;
+  readonly quarantined: boolean;
   readonly outcomes: readonly {
     readonly target: string;
     readonly revision: string;

@@ -121,6 +121,7 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
     },
     reschedule: async (assetId) => store.reschedule(assetId),
     finishGeneration: async (assetId, failure) => store.finishGeneration(assetId, failure),
+    quarantine: async (assetId) => store.quarantine(assetId),
     close: async () => undefined,
   };
 };

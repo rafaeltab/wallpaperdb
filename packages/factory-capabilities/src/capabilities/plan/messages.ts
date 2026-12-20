@@ -1,7 +1,5 @@
 // User-facing text of the Plan capability.
 export const unchangedRebaseBase = 'Implementation base requires a changed rebase comparison';
-export const explicitActionsRequireEmptySelected =
-  'Propose explicit actions with an empty selected list';
 export const tooManyActionAdditions = 'Too many action additions';
 export const invalidRebaseInput = 'Unknown or invalid rebase input';
 export const unauthorizedActionType = 'Factory does not authorize that action type';
@@ -70,7 +68,6 @@ export const invalidIncludedIssue = 'Invalid included issue';
 export const unknownIncludedIssue = 'Unknown included issue';
 export const includedImplementationUnresolved = 'Included implementation is unresolved';
 export const missingSemanticRationale = 'Missing semantic rationale';
-export const legacyProposalNoAuthority = 'Legacy proposal has no execution authority';
 export const alreadyActiveOrParked = 'Already active or parked';
 export const alreadyAdmitted = 'Already admitted';
 export const issueAlreadyHasAcceptedAction = 'Issue already has an accepted action';

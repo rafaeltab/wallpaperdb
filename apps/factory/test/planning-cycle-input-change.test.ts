@@ -34,7 +34,6 @@ it(
       comments: [],
     };
     const proposal = {
-      selected: [],
       additions: [
         {
           id: 'implement-581',

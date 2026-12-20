@@ -49,7 +49,6 @@ it(
       ],
     };
     const deferred = {
-      selected: [],
       deferred: [{ issue: 581, reason: 'First model defers this input' }],
     };
     try {
@@ -102,7 +101,6 @@ it(
         planner: {
           status: 'completed',
           proposal: {
-            selected: [],
             additions: [
               {
                 id: 'implement-581',

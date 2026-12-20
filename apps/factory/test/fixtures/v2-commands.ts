@@ -46,7 +46,7 @@ export async function composed(
         },
       ],
     },
-    planner: { proposal: { selected: [], deferred: [] } },
+    planner: { proposal: { deferred: [] } },
     ...options,
   };
   const save = (patch: object) => host.save({ ...configuration, ...patch });

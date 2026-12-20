@@ -188,7 +188,7 @@ it(
             },
           ],
         },
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
       });
       running = await startFactory({
         ...host.mcpEnvironment,
@@ -354,7 +354,7 @@ it.each([
             },
           ],
         },
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
       });
       running = await startFactory({
         FACTORY_PROJECT: host.repository,

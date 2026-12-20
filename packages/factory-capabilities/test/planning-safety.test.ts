@@ -747,7 +747,6 @@ it(
             Effect.succeed({
               kind: 'preview' as const,
               input: emptyPlanningInput(),
-              selected: [],
               rejected: [],
               additions: [],
             }),

@@ -69,11 +69,6 @@ export function planDetails(
     applicability: planApplicability(attempt.result, basis, currentInputVersion),
     result: attempt.result
       ? {
-          selected: attempt.result.selected.map((s) => ({
-            issueId: issueId(s.issue),
-            reason: s.reason,
-            includeCodeFromIssues: s.includeCodeFromIssues.map(issueId),
-          })),
           rejected: attempt.result.rejected
             .filter((r) => r.issue > 0)
             .map((r) => ({ issueId: issueId(r.issue), reason: r.reason })),
@@ -92,10 +87,6 @@ function planContextIssues(result: BoardPlan['result'], existing: Tables['issues
   const issues: Tables['issues'] = { ...existing };
   if (!result) return issues;
   const referenced = new Set<number>();
-  for (const selected of result.selected) {
-    referenced.add(selected.issue);
-    for (const n of selected.includeCodeFromIssues) referenced.add(n);
-  }
   for (const rejected of result.rejected) if (rejected.issue > 0) referenced.add(rejected.issue);
   for (const number of referenced) {
     const id = issueId(number);

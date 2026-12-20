@@ -145,7 +145,6 @@ it(
       await Effect.runPromise(store.create(attempt));
       const result = {
         kind: 'preview' as const,
-        selected: [{ issue: 42, reason: 'Thin experiment', includeCodeFromIssues: [] }],
         rejected: [{ issue: 43, reason: 'Unsettled API' }],
         input: {
           issues: [
@@ -187,7 +186,7 @@ it(
         .prepare('UPDATE planning_attempts SET result = ? WHERE id = ?')
         .run(legacy, attempt.id);
       const historical = await Effect.runPromise(sqliteAttemptStore(directory).get(attempt.id));
-      expect(historical?.result?.selected).toEqual([]);
+      expect(historical?.result).not.toHaveProperty('selected');
       expect(historical?.result?.input?.issues).toEqual(result.input.issues);
       expect(historical?.result?.rejected).toContainEqual({
         issue: 42,
@@ -197,6 +196,23 @@ it(
       expect(
         client.prepare('SELECT result FROM planning_attempts WHERE id = ?').get(attempt.id)
       ).toEqual({ result: legacy });
+      client.prepare('UPDATE planning_attempts SET result = ? WHERE id = ?').run(
+        JSON.stringify({
+          ...result,
+          selected: [{ issue: 42, reason: 'Retired proposal choice', includeCodeFromIssues: [40] }],
+        }),
+        attempt.id
+      );
+      const retired = await Effect.runPromise(sqliteAttemptStore(directory).get(attempt.id));
+      expect(retired?.result).not.toHaveProperty('selected');
+      expect(retired?.result?.rejected).toEqual([
+        ...result.rejected,
+        {
+          issue: 42,
+          reason:
+            'Historical advisory selection: Retired proposal choice. Included code: 40. No execution authority.',
+        },
+      ]);
       const corrupt = JSON.stringify({
         ...result,
         selected: [{ issue: -1, reason: 'Invalid stored selection', includeCodeFromIssues: [] }],

@@ -406,7 +406,7 @@ function fixture(
           duringPlan?.();
           yield* planGate;
           observePlan?.(_input);
-          if (explicit) return { selected: [], deferred: [], additions: explicit };
+          if (explicit) return { deferred: [], additions: explicit };
           const additions = issues
             .filter(
               (i) =>
@@ -426,7 +426,7 @@ function fixture(
             .map((i) =>
               implementationAction(`work-${i.number}-${attempt?.requestId ?? 'preview'}`, i.number)
             );
-          const proposal = { selected: [], additions, deferred: [] };
+          const proposal = { additions, deferred: [] };
           if (attempt?.requestId) proposals.set(attempt.requestId, proposal);
           return proposal;
         }),
@@ -5716,7 +5716,6 @@ it.each([
         Effect.flatMap(Plan, (plan) => plan.preview())
       );
       expect(preview.input.maximumSelections).toBe(0);
-      expect(preview.selected).toEqual([]);
       expect(preview.additions).toEqual(matches ? [move] : []);
       expect(preview.rejected).toEqual(
         matches ? [] : [{ issue: 0, reason: 'Unknown or invalid rebase input' }]

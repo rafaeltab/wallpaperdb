@@ -11,6 +11,7 @@ import {
   PlanningSource,
   IPlanner,
   ScheduleStore,
+  type ImplementationAction,
   type PlanningInput,
   type PlanningIssue,
   type Proposal,
@@ -30,11 +31,31 @@ const issue: PlanningIssue = {
   blockersReady: true,
   prerequisiteEvidence: '',
 };
-const selection = { issue: 580, reason: 'User-facing bug', includeCodeFromIssues: [] };
-const proposal: Proposal = {
-  selected: [{ issue: 580, reason: 'User-facing bug', includeCodeFromIssues: [] }],
-  deferred: [],
-};
+const head = 'b'.repeat(40);
+// Every fixture issue has published code, so a PR base can include it.
+const availableCode = Array.from({ length: 60 }, (_, index) => ({
+  issue: 570 + index,
+  pr: 9570 + index,
+  commit: head,
+}));
+function implement(issue = 580, includes: readonly number[] = []): ImplementationAction {
+  const [base, ...rest] = includes;
+  return {
+    id: `implement-${issue}`,
+    kind: 'implement',
+    issue,
+    reason: 'User-facing bug',
+    dependsOn: [],
+    base:
+      base === undefined
+        ? { kind: 'main' }
+        : { kind: 'pr', issue: base, pr: 9000 + base, head, includes: rest },
+  };
+}
+const propose = (...additions: ImplementationAction[]): Proposal => ({ additions, deferred: [] });
+const proposal = propose(implement());
+const accepted = (preview: { readonly additions?: Proposal['additions'] }) =>
+  preview.additions ?? [];
 
 it.each(
   [false, true].flatMap((automatic) =>
@@ -59,6 +80,7 @@ it.each(
     const input: PlanningInput = {
       issues: [issue],
       job: { kind: 'empty' },
+      actionPlan: [],
       capacity: { concurrency: 1, admission: 1 },
     };
     const runtime = ManagedRuntime.make(
@@ -116,7 +138,7 @@ it.each(
       if (outcome === 'accepted' || outcome === 'rejected') {
         expect(result._tag).toBe('Success');
         if (result._tag === 'Success') {
-          expect(result.value.selected).toEqual(outcome === 'accepted' ? proposal.selected : []);
+          expect(accepted(result.value)).toEqual(outcome === 'accepted' ? proposal.additions : []);
           if (outcome === 'rejected')
             expect(result.value.rejected).toContainEqual({
               issue: 580,
@@ -147,6 +169,7 @@ it.each(['empty', 'invalid', 'stale', 'paused'] as const)(
                 Effect.succeed({
                   issues: [issue],
                   job: { kind: 'empty' as const },
+                  actionPlan: [],
                   capacity: { concurrency: 1, admission: 1 },
                 }),
               verify: () => Effect.die('No selected prerequisites to verify'),
@@ -157,10 +180,9 @@ it.each(['empty', 'invalid', 'stale', 'paused'] as const)(
                 Effect.succeed(
                   outcome === 'stale' || outcome === 'paused'
                     ? { kind: outcome }
-                    : {
-                        selected: outcome === 'invalid' ? [{ ...selection, issue: 999 }] : [],
-                        deferred: [],
-                      }
+                    : outcome === 'invalid'
+                      ? propose(implement(999))
+                      : propose()
                 ),
             })
           )
@@ -177,7 +199,7 @@ it.each(['empty', 'invalid', 'stale', 'paused'] as const)(
             }),
         })
       );
-      expect(result.selected).toEqual([]);
+      expect(accepted(result)).toEqual([]);
       expect(result.kind).toBe(outcome === 'stale' || outcome === 'paused' ? outcome : 'preview');
       expect(phases).toEqual(['discovery', 'handoff']);
       expect(await runtime.runPromise(plan.verification())).toBeNull();
@@ -199,6 +221,13 @@ async function preview(
     issues,
     job,
     ...(jobs && { jobs }),
+    // Proposals without actions exercise the input-wide rejection listing.
+    ...(proposed.additions && { actionPlan: [] }),
+    ...(proposed.additions?.some(
+      (action) => action.kind === 'implement' && action.base.kind === 'pr'
+    ) && {
+      availableCode,
+    }),
     capacity: { concurrency: issues.length, admission: issues.length },
   };
   const runtime = ManagedRuntime.make(
@@ -224,7 +253,7 @@ async function preview(
   }
 }
 it('shows a semantic proposal without dispatch', capabilityTests, async () => {
-  expect((await preview()).selected).toEqual(proposal.selected);
+  expect(accepted(await preview())).toEqual(proposal.additions);
 });
 
 it.each([false, true])(
@@ -234,6 +263,7 @@ it.each([false, true])(
     const input: PlanningInput = {
       issues: [issue],
       job: { kind: 'empty' },
+      actionPlan: [],
       capacity: { concurrency: 1, admission: 1 },
     };
     let reads = 0;
@@ -265,7 +295,7 @@ it.each([false, true])(
       );
       expect(reads).toBe(0);
       expect(result.kind).toBe('preview');
-      expect(result.selected).toEqual(proposal.selected);
+      expect(accepted(result)).toEqual(proposal.additions);
     } finally {
       await runtime.dispose();
     }
@@ -288,20 +318,7 @@ it.each([false, true])(
           cycle: { requestId: 'retained', startedAt: 0, concurrency: 1, allowance: 1 },
         })
       );
-    const explicit: Proposal = {
-      selected: [],
-      additions: [
-        {
-          id: 'implement-580',
-          kind: 'implement',
-          issue: 580,
-          reason: selection.reason,
-          dependsOn: [],
-          base: { kind: 'main' },
-        },
-      ],
-      deferred: [],
-    };
+    const explicit = proposal;
     let busy = true;
     let models = 0;
     const runtime = ManagedRuntime.make(
@@ -361,7 +378,7 @@ it.each([
   { ...issue, blockers: [580] },
 ])('rejects unsafe selection %#', capabilityTests, async (candidate) => {
   const result = await preview([candidate]);
-  expect(result.selected).toEqual([]);
+  expect(accepted(result)).toEqual([]);
   expect(result.rejected[0]?.reason).toBeTruthy();
 });
 const withProjectStatus = (projectStatus: string | null): PlanningIssue => ({
@@ -388,7 +405,7 @@ it.each(['In Progress', 'In Review', 'Planning', 'Todo', null])(
   capabilityTests,
   async (status) => {
     const result = await preview([withProjectStatus(status)]);
-    expect(result.selected).toEqual([]);
+    expect(accepted(result)).toEqual([]);
     expect(result.rejected).toContainEqual({
       issue: 580,
       reason: 'Project status is not Planned',
@@ -396,34 +413,30 @@ it.each(['In Progress', 'In Review', 'Planning', 'Todo', null])(
   }
 );
 it('selects an issue whose project status is Planned', capabilityTests, async () => {
-  expect((await preview([withProjectStatus('Planned')])).selected).toMatchObject([{ issue: 580 }]);
+  expect(accepted(await preview([withProjectStatus('Planned')]))).toMatchObject([{ issue: 580 }]);
 });
 it('rejects cycles even with claimed prerequisite readiness', capabilityTests, async () => {
   expect(
-    (
+    accepted(
       await preview([
         { ...issue, blockers: [579] },
         { ...issue, number: 579, blockers: [580] },
       ])
-    ).selected
+    )
   ).toEqual([]);
 });
-it.each([
-  { ...selection, dependsOn: [579] },
-  { ...selection, conflicts: [579] },
-  { ...selection, issue: 999 },
-  { ...selection, reason: '' },
-])('retains semantic uncertainty %#', capabilityTests, async (item) => {
-  expect((await preview([issue], { selected: [item], deferred: [] })).selected).toEqual([]);
-});
+it.each([implement(999), { ...implement(), reason: '' }])(
+  'retains semantic uncertainty %#',
+  capabilityTests,
+  async (item) => {
+    expect(accepted(await preview([issue], propose(item)))).toEqual([]);
+  }
+);
 it('rejects duplicate proposals', capabilityTests, async () => {
   expect(
-    (
-      await preview([issue], {
-        selected: [...proposal.selected, ...proposal.selected],
-        deferred: [],
-      })
-    ).selected
+    accepted(
+      await preview([issue], propose(implement(), { ...implement(), id: 'implement-again' }))
+    )
   ).toEqual([]);
 });
 
@@ -433,17 +446,16 @@ it(
   async () => {
     expect(await preview([issue], proposal, true)).toMatchObject({
       kind: 'preview',
-      selected: proposal.selected,
+      additions: proposal.additions,
     });
   }
 );
 
 it('keeps inferred API blockers and unselected work visible', capabilityTests, async () => {
   const result = await preview([issue, { ...issue, number: 579 }], {
-    selected: [],
     deferred: [{ issue: 580, reason: 'API contract unsettled with active work' }],
   });
-  expect(result.selected).toEqual([]);
+  expect(accepted(result)).toEqual([]);
   expect(result.rejected).toEqual([
     { issue: 580, reason: 'API contract unsettled with active work' },
     { issue: 579, reason: 'Not selected by semantic planner' },
@@ -467,16 +479,16 @@ it('does not propose an already parked job as fresh work', capabilityTests, asyn
     resume: { index: 0, questionId: 'q' },
   };
   const result = await preview([issue], proposal, false, job);
-  expect(result.selected).toEqual([]);
+  expect(accepted(result)).toEqual([]);
   expect(result.rejected).toContainEqual({ issue: 580, reason: 'Already active or parked' });
 });
 
 it('rejects a proposal that both selects and defers the same issue', capabilityTests, async () => {
   const result = await preview([issue], {
-    selected: proposal.selected,
+    ...proposal,
     deferred: [{ issue: 580, reason: 'API contract unsettled' }],
   });
-  expect(result.selected).toEqual([]);
+  expect(accepted(result)).toEqual([]);
 });
 
 function includedJob(state: 'ready' | 'landed' | 'unresolved'): PlanningInput['job'] {
@@ -521,40 +533,39 @@ it.each([
   capabilityTests,
   async (test) => {
     const job = includedJob(test.state);
-    const selected = [{ ...selection, includeCodeFromIssues: [581] }];
+    const included = propose(implement(580, [581]));
     const result = await preview(
       [issue],
-      { selected, deferred: [] },
+      included,
       false,
       test.source === 'scalar' ? job : { kind: 'empty' },
       undefined,
       test.source === 'list' ? [job] : undefined
     );
-    expect(result.selected).toEqual(test.accepted ? selected : []);
+    expect(accepted(result)).toEqual(test.accepted ? included.additions : []);
     expect(result.rejected).toEqual(
       test.accepted ? [] : [{ issue: 580, reason: 'Unknown included issue' }]
     );
   }
 );
 
-it.each([
-  { source: 'scalar', reason: 'Included implementation is unresolved' },
-  { source: 'list', reason: 'Prerequisite job is active or parked' },
-] as const)(
-  'preserves explicit blocker rejection priority for a $source job',
+it.each([{ source: 'scalar' }, { source: 'list' }] as const)(
+  'rejects an explicit blocker held by an unresolved $source job',
   capabilityTests,
   async (test) => {
     const job = includedJob('unresolved');
     const result = await preview(
       [{ ...issue, blockers: [581] }],
-      { selected: [{ ...selection, includeCodeFromIssues: [581] }], deferred: [] },
+      propose(implement(580, [581])),
       false,
       test.source === 'scalar' ? job : { kind: 'empty' },
       undefined,
       test.source === 'list' ? [job] : undefined
     );
-    expect(result.selected).toEqual([]);
-    expect(result.rejected).toEqual([{ issue: 580, reason: test.reason }]);
+    expect(accepted(result)).toEqual([]);
+    expect(result.rejected).toEqual([
+      { issue: 580, reason: 'Prerequisite job is active or parked' },
+    ]);
   }
 );
 
@@ -570,13 +581,13 @@ it(
     }));
     const started = performance.now();
     const result = await preview(issues);
-    expect(result.selected).toEqual(proposal.selected);
+    expect(accepted(result)).toEqual(proposal.additions);
     expect(performance.now() - started).toBeLessThan(1000);
   }
 );
 
 it(
-  'rejects a cycle behind shared prerequisites without rejecting an independent issue',
+  'rejects a cycle behind shared prerequisites without blaming an independent issue',
   capabilityTests,
   async () => {
     const result = await preview(
@@ -587,16 +598,12 @@ it(
         { ...issue, number: 583, blockers: [581] },
         { ...issue, number: 584 },
       ],
-      {
-        selected: [
-          { ...selection, includeCodeFromIssues: [581, 582] },
-          { ...selection, issue: 584 },
-        ],
-        deferred: [],
-      }
+      propose(implement(580, [581, 582]), implement(584))
     );
-    expect(result.selected).toEqual([{ ...selection, issue: 584 }]);
+    // An explicit action batch is accepted or rejected as a whole.
+    expect(accepted(result)).toEqual([]);
     expect(result.rejected).toContainEqual({ issue: 580, reason: 'Cyclic explicit dependencies' });
+    expect(result.rejected.filter((item) => item.issue === 584)).toEqual([]);
   }
 );
 
@@ -624,10 +631,10 @@ it(
       },
     };
     const result = await preview([context]);
-    expect(result.selected).toEqual([]);
+    expect(accepted(result)).toEqual([]);
     expect(result.rejected).toContainEqual({ issue: 580, reason: 'Context-only issue' });
     const candidate = { ...context, metadata: { ...context.metadata, candidate: true } };
-    expect((await preview([candidate])).selected).toEqual(proposal.selected);
+    expect(accepted(await preview([candidate]))).toEqual(proposal.additions);
   }
 );
 
@@ -661,7 +668,7 @@ it.each([
               propose: (value) =>
                 Effect.sync(() => {
                   inputs.push(value);
-                  return { selected: [], deferred: [] };
+                  return { deferred: [] };
                 }),
             })
           )
@@ -679,26 +686,19 @@ it.each([
 );
 
 it('rejects inclusion of its own unfinished code', capabilityTests, async () => {
-  expect(
-    (
-      await preview([issue], {
-        selected: [{ ...selection, includeCodeFromIssues: [580] }],
-        deferred: [],
-      })
-    ).selected
-  ).toEqual([]);
+  expect(accepted(await preview([issue], propose(implement(580, [580]))))).toEqual([]);
 });
 it(
   'rejects inclusion of another new implementation in the same batch',
   capabilityTests,
   async () => {
     expect(
-      (
-        await preview([issue, { ...issue, number: 579 }], {
-          selected: [selection, { ...selection, issue: 579, includeCodeFromIssues: [580] }],
-          deferred: [],
-        })
-      ).selected
+      accepted(
+        await preview(
+          [issue, { ...issue, number: 579 }],
+          propose(implement(), implement(579, [580]))
+        )
+      )
     ).toEqual([]);
   }
 );
@@ -708,7 +708,7 @@ it('invalidates a response omitting a mandatory open prerequisite', capabilityTe
     { ...issue, blockers: [579] },
     { ...issue, number: 579, open: true, labels: [] },
   ]);
-  expect(result.selected).toEqual([]);
+  expect(accepted(result)).toEqual([]);
   expect(result.rejected).toContainEqual({
     issue: 580,
     reason: 'Mandatory prerequisite omitted from inclusion list',
@@ -722,7 +722,7 @@ it(
       issue,
       { ...issue, number: 579, title: 'Another browse repair' },
     ]);
-    expect(result.selected).toEqual(proposal.selected);
+    expect(accepted(result)).toEqual(proposal.additions);
   }
 );
 
@@ -732,10 +732,7 @@ it(
   async () => {
     const result = await preview(
       [issue, { ...issue, number: 579 }],
-      {
-        selected: [selection, { ...selection, issue: 579 }],
-        deferred: [],
-      },
+      propose(implement(), implement(579)),
       false,
       { kind: 'empty' },
       (selected) =>
@@ -743,7 +740,7 @@ it(
           selected.issue === 579 ? 'Included PR is not independently reviewed' : undefined
         )
     );
-    expect(result.selected).toEqual([]);
+    expect(accepted(result)).toEqual([]);
     expect(result.rejected).toContainEqual({
       issue: 579,
       reason: 'Included PR is not independently reviewed',
@@ -952,7 +949,6 @@ it.each([
   'stale',
   'paused',
   'rejected',
-  'mixed-empty-additions',
   'unverifiable',
   'eligible',
   'no-eligible',
@@ -989,13 +985,11 @@ it.each([
                     );
                   if (outcome === 'stale' || outcome === 'paused')
                     return Effect.succeed({ kind: outcome });
-                  if (outcome === 'mixed-empty-additions')
-                    return Effect.succeed({ ...proposal, additions: [] });
                   return Effect.succeed(
                     outcome === 'no-eligible'
-                      ? { selected: [], deferred: [] }
+                      ? { deferred: [] }
                       : outcome === 'rejected'
-                        ? { selected: [{ ...selection, issue: 999 }], deferred: [] }
+                        ? propose(implement(999))
                         : proposal
                   );
                 }),
@@ -1008,11 +1002,7 @@ it.each([
       const plan = await runtime.runPromise(Plan);
       if (!plan.activity) throw new Error('Missing planning activity read port');
       const preview = await runtime.runPromise(plan.preview().pipe(Effect.exit));
-      if (outcome === 'mixed-empty-additions')
-        expect(preview).toMatchObject({
-          _tag: 'Success',
-          value: { kind: 'preview', selected: [], additions: [] },
-        });
+      expect(preview._tag).toBe(outcome === 'failed' ? 'Failure' : 'Success');
       const facts = await runtime.runPromise(plan.activity());
       expect(facts.current).toBeUndefined();
       if (outcome === 'eligible' || outcome === 'no-eligible')

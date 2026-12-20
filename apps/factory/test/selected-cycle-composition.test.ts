@@ -46,7 +46,6 @@ const planning = (pr: number, head: string) => ({
   },
   planner: {
     proposal: {
-      selected: [],
       additions: [
         {
           id: 'implement-on-verified-code',

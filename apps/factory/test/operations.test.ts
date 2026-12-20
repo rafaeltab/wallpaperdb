@@ -36,7 +36,7 @@ it('starts selected work from the packaged Project canvas through the live facto
           },
         ],
       },
-      planner: { proposal: { selected: [], deferred: [] } },
+      planner: { proposal: { deferred: [] } },
     });
     const running = await startFactory({
       FACTORY_PROJECT: host.repository,

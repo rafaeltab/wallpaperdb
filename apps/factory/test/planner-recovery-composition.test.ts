@@ -46,7 +46,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
       running = await startFactory(configuration);
       await running.close();
       running = undefined;
-      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { status: 'running', proposal: { deferred: [] } } });
       const planner = t3Planner({
         ...host.mcp,
         binary: host.binary,
@@ -74,7 +74,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
       } else {
         await host.save({
           holds: ['planner-settle'],
-          planner: { proposal: { selected: [], deferred: [] } },
+          planner: { proposal: { deferred: [] } },
         });
       }
       if (scenario === 'blocked-discovery') {
@@ -90,7 +90,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
         await host.save({
           holds: ['planning-read'],
           planning: { issues: [] },
-          planner: { status: 'running', proposal: { selected: [], deferred: [] } },
+          planner: { status: 'running', proposal: { deferred: [] } },
         });
       }
       running = await startFactory(configuration);
@@ -122,7 +122,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
           coordinating: true,
         });
         await host.save({
-          planner: { status: 'interrupted', proposal: { selected: [], deferred: [] } },
+          planner: { status: 'interrupted', proposal: { deferred: [] } },
         });
       } else {
         await vi.waitFor(
@@ -210,7 +210,7 @@ it(
       running = await startFactory(configuration);
       await running.close();
       running = undefined;
-      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      await host.save({ planner: { status: 'running', proposal: { deferred: [] } } });
       const planner = t3Planner({
         ...host.mcp,
         binary: host.binary,
@@ -242,7 +242,7 @@ it(
       };
       await host.save({
         holds: ['planner-settle'],
-        planner: { proposal: { selected: [], deferred: [] } },
+        planner: { proposal: { deferred: [] } },
       });
       // Let the foreground request reach settlement before the next background reconciliation.
       vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
@@ -361,10 +361,7 @@ it.each(['foreground-first', 'cleanup-first', 'changed-input'])(
       capacity: { concurrency: 1, admission: 2 },
     };
     const originalProposal = {
-      selected: [
-        { issue: 581, reason: 'Original ready issue proposal', includeCodeFromIssues: [] },
-      ],
-      deferred: [],
+      deferred: [{ issue: 581, reason: 'Original ready issue proposal' }],
     };
     const plannerConfiguration = {
       ...host.mcp,
@@ -413,16 +410,7 @@ it.each(['foreground-first', 'cleanup-first', 'changed-input'])(
       }
       const changed = ordering === 'changed-input';
       const proposal = changed
-        ? {
-            selected: [
-              {
-                issue: 581,
-                reason: 'Fresh proposal for changed capacity',
-                includeCodeFromIssues: [],
-              },
-            ],
-            deferred: [],
-          }
+        ? { deferred: [{ issue: 581, reason: 'Fresh proposal for changed capacity' }] }
         : originalProposal;
       if (changed) await host.save({ planner: { proposal } });
       const reopened = t3Planner(plannerConfiguration);

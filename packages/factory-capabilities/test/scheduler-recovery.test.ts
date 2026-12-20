@@ -160,7 +160,6 @@ function setup(lostSend = true, immediate = false) {
       ownership: () => Effect.succeed(undefined),
       propose: () =>
         Effect.succeed({
-          selected: [],
           additions: [
             {
               id: 'implement-2',

@@ -110,7 +110,6 @@ export const AttemptsLive = Layer.effect(
               finishedAt: yield* time.now(),
               result: {
                 kind: result.kind,
-                selected: result.selected,
                 rejected: result.rejected,
                 input: {
                   issues: result.input.issues.map(({ number, title, blockers, parents }) => ({

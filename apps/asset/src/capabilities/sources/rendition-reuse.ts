@@ -51,10 +51,13 @@ export interface ReuseEvidence {
 
 const losslessOutputs: ReadonlySet<RenditionFormat> = new Set(['png']);
 
-/** `sdr-hq-1` evidence from scripts/measure-reuse.ts (sharp 0.33.5 / libvips 8.15.3): 5120x2880
- * grainy and smooth Sources stored at 3840x2160, 2560x1440 and 1920x1080, targets down to
- * 1280x720. Repeat the measurement when the profile, encoder settings or native build change. */
-const measured: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
+/** Evidence from scripts/measure-reuse.ts (sharp 0.33.5 / libvips 8.15.3): 5120x2880 grainy and
+ * smooth Sources stored at 3840x2160, 2560x1440 and 1920x1080, targets down to 1280x720. Repeat
+ * the measurement when a profile, its encoder settings or the native build change.
+ *
+ * Stored JPEG, PNG and WebP inputs, which `sdr-hq-1` and `sdr-hq-2` encode identically; the
+ * `sdr-hq-2` measurement reproduced every value. */
+const measuredSdr: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
   {
     input: 'jpg',
     output: 'jpg',
@@ -327,10 +330,198 @@ const measured: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
   },
 ];
 
-const reuseEvidence: readonly ReuseEvidence[] = measured.map((item) => ({
-  profileRevision: sdrHq1Profile,
-  ...item,
-}));
+/** `sdr-hq-2` stored AVIF and GIF inputs. GIF dithering costs every other output, and every
+ * downscale from either, more than the default gate allows. */
+const measuredAvifGif: readonly Omit<ReuseEvidence, 'profileRevision'>[] = [
+  {
+    input: 'avif',
+    output: 'jpg',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 22.67,
+    maxP999Levels: 112,
+  },
+  {
+    input: 'avif',
+    output: 'png',
+    geometry: 'same-size',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 1,
+    minPsnrDb: 52.94,
+    maxP999Levels: 1,
+  },
+  {
+    input: 'avif',
+    output: 'webp',
+    geometry: 'same-size',
+    psnrLossDb: 0.16,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 22.8,
+    maxP999Levels: 113,
+  },
+  {
+    input: 'avif',
+    output: 'avif',
+    geometry: 'same-size',
+    psnrLossDb: 0,
+    p999IncreaseLevels: 0,
+    minPsnrDb: 32.19,
+    maxP999Levels: 26,
+  },
+  {
+    input: 'avif',
+    output: 'gif',
+    geometry: 'same-size',
+    psnrLossDb: 0.09,
+    p999IncreaseLevels: 3,
+    minPsnrDb: 26.47,
+    maxP999Levels: 44,
+  },
+  {
+    input: 'avif',
+    output: 'jpg',
+    geometry: 'downscale',
+    psnrLossDb: 0.96,
+    p999IncreaseLevels: 7,
+    minPsnrDb: 23.71,
+    maxP999Levels: 107,
+  },
+  {
+    input: 'avif',
+    output: 'png',
+    geometry: 'downscale',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 67,
+    minPsnrDb: 27.97,
+    maxP999Levels: 67,
+  },
+  {
+    input: 'avif',
+    output: 'webp',
+    geometry: 'downscale',
+    psnrLossDb: 1.09,
+    p999IncreaseLevels: 6,
+    minPsnrDb: 23.9,
+    maxP999Levels: 106,
+  },
+  {
+    input: 'avif',
+    output: 'avif',
+    geometry: 'downscale',
+    psnrLossDb: 6.06,
+    p999IncreaseLevels: 53,
+    minPsnrDb: 26.16,
+    maxP999Levels: 78,
+  },
+  {
+    input: 'avif',
+    output: 'gif',
+    geometry: 'downscale',
+    psnrLossDb: 2.5,
+    p999IncreaseLevels: 37,
+    minPsnrDb: 24.64,
+    maxP999Levels: 72,
+  },
+  {
+    input: 'gif',
+    output: 'jpg',
+    geometry: 'same-size',
+    psnrLossDb: 16.86,
+    p999IncreaseLevels: 33,
+    minPsnrDb: 21.85,
+    maxP999Levels: 114,
+  },
+  {
+    input: 'gif',
+    output: 'png',
+    geometry: 'same-size',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 48,
+    minPsnrDb: 26.33,
+    maxP999Levels: 48,
+  },
+  {
+    input: 'gif',
+    output: 'webp',
+    geometry: 'same-size',
+    psnrLossDb: 14.75,
+    p999IncreaseLevels: 32,
+    minPsnrDb: 21.98,
+    maxP999Levels: 114,
+  },
+  {
+    input: 'gif',
+    output: 'avif',
+    geometry: 'same-size',
+    psnrLossDb: 17.42,
+    p999IncreaseLevels: 38,
+    minPsnrDb: 25.87,
+    maxP999Levels: 46,
+  },
+  {
+    input: 'gif',
+    output: 'gif',
+    geometry: 'same-size',
+    psnrLossDb: 0.06,
+    p999IncreaseLevels: 1,
+    minPsnrDb: 26.3,
+    maxP999Levels: 48,
+  },
+  {
+    input: 'gif',
+    output: 'jpg',
+    geometry: 'downscale',
+    psnrLossDb: 8.37,
+    p999IncreaseLevels: 16,
+    minPsnrDb: 23.21,
+    maxP999Levels: 107,
+  },
+  {
+    input: 'gif',
+    output: 'png',
+    geometry: 'downscale',
+    psnrLossDb: Infinity,
+    p999IncreaseLevels: 69,
+    minPsnrDb: 26.08,
+    maxP999Levels: 69,
+  },
+  {
+    input: 'gif',
+    output: 'webp',
+    geometry: 'downscale',
+    psnrLossDb: 7.85,
+    p999IncreaseLevels: 16,
+    minPsnrDb: 23.36,
+    maxP999Levels: 106,
+  },
+  {
+    input: 'gif',
+    output: 'avif',
+    geometry: 'downscale',
+    psnrLossDb: 7.68,
+    p999IncreaseLevels: 53,
+    minPsnrDb: 25.19,
+    maxP999Levels: 78,
+  },
+  {
+    input: 'gif',
+    output: 'gif',
+    geometry: 'downscale',
+    psnrLossDb: 2.75,
+    p999IncreaseLevels: 39,
+    minPsnrDb: 24.39,
+    maxP999Levels: 74,
+  },
+];
+
+const reuseEvidence: readonly ReuseEvidence[] = [
+  ...measuredSdr.map((item) => ({ profileRevision: sdrHq1Profile, ...item })),
+  ...[...measuredSdr, ...measuredAvifGif].map((item) => ({
+    profileRevision: sdrHq2Profile,
+    ...item,
+  })),
+];
 
 const passes = (evidence: ReuseEvidence, gate: ReuseQualityGate) =>
   losslessOutputs.has(evidence.output)

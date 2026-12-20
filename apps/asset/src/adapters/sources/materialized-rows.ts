@@ -1,8 +1,7 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
 import type { MaterializedRendition, SourceState } from '../../capabilities/sources/index.js';
-import type { CommandContext } from '../../capabilities/lifecycle/index.js';
-import { materializationJobs, materializedRenditions } from '../../db/schema.js';
+import { materializedRenditions } from '../../db/schema.js';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
@@ -48,31 +47,4 @@ export async function loadMaterialized(tx: Transaction, initial: SourceState) {
       (item): item is MaterializedRendition =>
         item !== undefined && activeSource(initial, item.sourceId, item.sourceDigest)
     );
-}
-
-/** Schedules the Asset's target reconciliation. A run already in progress keeps its lease and
- * finds the newer generation when it finishes; other work starts again with fresh attempts. */
-export async function scheduleMaterialization(
-  tx: Transaction,
-  assetId: string,
-  applicationId: string,
-  context: CommandContext | undefined
-) {
-  const running = sql`${materializationJobs.status} = 'running'`;
-  await tx
-    .insert(materializationJobs)
-    .values({ assetId, applicationId, context })
-    .onConflictDoUpdate({
-      target: materializationJobs.assetId,
-      set: {
-        generation: sql`${materializationJobs.generation} + 1`,
-        context: sql`excluded.context`,
-        status: sql`CASE WHEN ${running} THEN 'running' ELSE 'pending' END`,
-        // A running holder settles a changed generation as fresh; a crashed one gets a full budget.
-        attempts: 0,
-        availableAt: sql`CASE WHEN ${running} THEN ${materializationJobs.availableAt} ELSE now() END`,
-        notifiedAt: null,
-        notificationId: sql`gen_random_uuid()::text`,
-      },
-    });
 }

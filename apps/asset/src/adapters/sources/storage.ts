@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   S3Client,
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -268,6 +269,23 @@ export function sourceStorageLayer(options: Options) {
               AbortSignal.any([signal, AbortSignal.timeout(operations.reclamationTimeoutMs)])
             )
           ),
+        discard: (assetId, materializedId) =>
+          run('discard-materialized', async (signal) => {
+            const key = materializedKey(assetId, materializedId);
+            const head = await client
+              .send(new HeadObjectCommand({ Bucket: options.bucket, Key: key }), {
+                abortSignal: signal,
+              })
+              .catch((cause: { name?: string }) => {
+                if (cause?.name === 'NotFound') return null;
+                throw cause;
+              });
+            // A reclaimed fence outlives every retirement of its identity.
+            if (!head || head.Metadata?.reclaimed === 'true') return;
+            await client.send(new DeleteObjectCommand({ Bucket: options.bucket, Key: key }), {
+              abortSignal: signal,
+            });
+          }),
         read: (assetId, rendition, lifetimeMs = operations.readLifetimeMs) =>
           run('read-materialized', async (signal) => {
             const key = materializedKey(assetId, rendition.materializedId);

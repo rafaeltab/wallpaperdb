@@ -89,7 +89,7 @@ export interface SupplementaryFacts {
   readonly depth: SourceDepth | null;
   readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
 }
-/** `facts` are the latest usable facts. Reinspection retains them until explicitly invalidated. */
+/** `facts` are the latest usable facts. Reinspection keeps them until invalidated. */
 export interface SourceInspection {
   readonly status: 'pending' | 'inspected' | 'uninspectable' | 'failed';
   /** Earliest time, in epoch milliseconds, a pending inspection can finish or retry. */
@@ -438,18 +438,16 @@ export interface SourceBytesPort {
     sourceId: string,
     assetId: string,
     lifetimeMs?: number
-  ) => Effect.Effect<
-    {
-      readonly bytes: AsyncIterable<Uint8Array>;
-      readonly close: () => Effect.Effect<void>;
-      readonly closed: Effect.Effect<void>;
-    },
-    SourceFailure
-  >;
+  ) => Effect.Effect<Read, SourceFailure>;
 }
 export class SourceBytes extends Context.Service<SourceBytes, SourceBytesPort>()(
   'wallpaperdb.asset.sources.SourceBytes'
 ) {}
+interface Read {
+  readonly bytes: AsyncIterable<Uint8Array>;
+  readonly close: () => Effect.Effect<void>;
+  readonly closed: Effect.Effect<void>;
+}
 export interface MaterializedRecordsPort {
   readonly record: (
     assetId: string,
@@ -467,20 +465,15 @@ export interface MaterializedBytesPort {
     bytes: Uint8Array,
     digest: string
   ) => Effect.Effect<void, SourceFailure>;
-  /** Replaces the output with an empty reclaimed fence that no later put can overwrite. */
+  /** Replaces the output with an empty fence that no later put can overwrite. */
   readonly reclaim: (assetId: string, materializedId: string) => Effect.Effect<void, SourceFailure>;
+  /** Deletes a retired output so its identity can be put again; fences stay. */
+  readonly discard: (assetId: string, materializedId: string) => Effect.Effect<void, SourceFailure>;
   readonly read: (
     assetId: string,
     materialized: MaterializedRendition,
     lifetimeMs?: number
-  ) => Effect.Effect<
-    {
-      readonly bytes: AsyncIterable<Uint8Array>;
-      readonly close: () => Effect.Effect<void>;
-      readonly closed: Effect.Effect<void>;
-    },
-    SourceFailure
-  >;
+  ) => Effect.Effect<Read, SourceFailure>;
 }
 export class MaterializedBytes extends Context.Service<MaterializedBytes, MaterializedBytesPort>()(
   'wallpaperdb.asset.sources.MaterializedBytes'

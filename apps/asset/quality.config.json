@@ -10,12 +10,14 @@
     "adapters/nats",
     "adapters/telemetry",
     "adapters/native",
-    "adapters/inspection-rows"
+    "adapters/inspection-rows",
+    "adapters/materialization-rows"
   ],
   "sharedAdapterModules": [
     "adapters/nats",
     "adapters/telemetry",
     "adapters/native",
-    "adapters/inspection-rows"
+    "adapters/inspection-rows",
+    "adapters/materialization-rows"
   ]
 }

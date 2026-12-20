@@ -16,9 +16,13 @@ import {
 } from '../../capabilities/materialization/index.js';
 import {
   assetConfiguration,
+  assetSourceState,
+  deliveryAnnouncements,
   materializationJobs,
   materializationOutcomes,
   materializationWrites,
+  materializedRenditions,
+  ownedAssets,
 } from '../../db/schema.js';
 
 interface Options {
@@ -113,6 +117,17 @@ const reportOfRow = (row: typeof materializationOutcomes.$inferSelect): TargetRe
 const rescheduled = (row: typeof materializationJobs.$inferSelect, work: MaterializationWork) =>
   row.generation !== work.generation;
 const fresh = { status: 'pending', attempts: 0, availableAt: new Date(0) } as const;
+/** Releases a finished run: rescheduled or unfinished work starts again with fresh attempts. */
+const afterRun = (
+  row: typeof materializationJobs.$inferSelect,
+  work: MaterializationWork,
+  { reports, unfinished }: Settlement
+) => {
+  if (rescheduled(row, work)) return fresh;
+  if (reports.some((report) => report.outcome.kind === 'failed'))
+    return { status: 'quarantined' } as const;
+  return unfinished ? fresh : ({ status: 'completed' } as const);
+};
 
 export function materializationPostgresLayer(options: Options) {
   return Layer.effect(
@@ -270,19 +285,49 @@ export function materializationPostgresLayer(options: Options) {
                 .onConflictDoNothing();
             })
           ),
+        retire: (work, materializedIds) =>
+          run('retire', (db) =>
+            db.transaction(async (tx) => {
+              const row = await lockLeased(tx, work);
+              if (!row) throw claimLost();
+              // A newer schedule decides retirement against newer facts.
+              if (rescheduled(row, work) || materializedIds.length === 0) return [];
+              const retired = await tx
+                .delete(materializedRenditions)
+                .where(
+                  and(
+                    eq(materializedRenditions.assetId, work.assetId),
+                    inArray(materializedRenditions.id, [...materializedIds])
+                  )
+                )
+                .returning({
+                  sourceId: materializedRenditions.sourceId,
+                  materializedId: materializedRenditions.id,
+                });
+              if (retired.length > 0)
+                await tx
+                  .insert(materializationWrites)
+                  .values(retired.map((write) => ({ assetId: work.assetId, ...write })))
+                  .onConflictDoNothing();
+              return retired.sort((a, b) =>
+                a.materializedId < b.materializedId
+                  ? -1
+                  : a.materializedId > b.materializedId
+                    ? 1
+                    : 0
+              );
+            })
+          ),
         finished: (work, revision, settlement) =>
           run('finish', (db) =>
             db.transaction(async (tx) => {
               const row = await lockLeased(tx, work);
               if (!row) return;
               await settle(tx, work, revision, settlement);
-              const failed = settlement.reports.some((report) => report.outcome.kind === 'failed');
               await tx
                 .update(materializationJobs)
                 .set({
-                  ...(rescheduled(row, work)
-                    ? fresh
-                    : { status: failed ? 'quarantined' : 'completed' }),
+                  ...afterRun(row, work, settlement),
                   leaseId: null,
                   revision,
                 })
@@ -363,6 +408,50 @@ export function materializationPostgresLayer(options: Options) {
             }));
             return { alerts, unroutable };
           }),
+        announce: (limit) =>
+          run('announce', (db) =>
+            db.transaction(async (tx) => {
+              const [sweep] = await tx
+                .select()
+                .from(deliveryAnnouncements)
+                .where(
+                  and(eq(deliveryAnnouncements.id, 1), eq(deliveryAnnouncements.status, 'pending'))
+                )
+                .for('update', { skipLocked: true });
+              if (!sweep) return 0;
+              // Asset locks come first and in Asset order, as every Source change takes them.
+              const page = await tx
+                .select({ assetId: ownedAssets.id })
+                .from(ownedAssets)
+                .innerJoin(assetSourceState, eq(assetSourceState.assetId, ownedAssets.id))
+                .where(and(isNull(ownedAssets.deletedAt), sql`${ownedAssets.id} > ${sweep.after}`))
+                .orderBy(asc(ownedAssets.id))
+                .limit(limit)
+                .for('update', { of: ownedAssets });
+              const ids = page.map((row) => row.assetId);
+              if (ids.length > 0)
+                await tx
+                  .update(assetSourceState)
+                  .set({
+                    state: sql`jsonb_set(${assetSourceState.state}, '{deliveryRevision}', to_jsonb(((${assetSourceState.state}->>'deliveryRevision')::numeric + 1)::text))`,
+                  })
+                  .where(
+                    and(
+                      inArray(assetSourceState.assetId, ids),
+                      // Zero stays reserved for an Asset that never accepted a Source.
+                      sql`${assetSourceState.state}->>'deliveryRevision' <> '0'`
+                    )
+                  );
+              await tx
+                .update(deliveryAnnouncements)
+                .set({
+                  after: ids.at(-1) ?? sweep.after,
+                  status: ids.length < limit ? 'announced' : 'pending',
+                })
+                .where(eq(deliveryAnnouncements.id, 1));
+              return ids.length;
+            })
+          ),
         outcomes: (assetId) =>
           run('outcomes', async (db) =>
             (

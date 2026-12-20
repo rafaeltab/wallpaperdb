@@ -142,8 +142,25 @@ export const assetConfiguration = pgTable(
     materializationRevision: text('materialization_revision'),
     materializationTargets:
       jsonb('materialization_targets').$type<Readonly<Record<string, readonly string[]>>>(),
+    /** Activated delivery-support revision: limits, reuse gate and stored profiles. */
+    supportRevision: text('support_revision'),
   },
   (table) => [check('asset_configuration_singleton', sql`${table.id} = 1`)]
+);
+/** Announcement of changed delivery support: activation restarts it, and each bounded page
+ * advances the delivery revision of the next live Assets after `after`. */
+export const deliveryAnnouncements = pgTable(
+  'delivery_announcements',
+  {
+    id: integer('id').primaryKey(),
+    supportRevision: text('support_revision').notNull(),
+    after: text('after').notNull().default(''),
+    status: text('status').notNull().default('pending'),
+  },
+  (table) => [
+    check('delivery_announcements_singleton', sql`${table.id} = 1`),
+    check('delivery_announcements_status', sql`${table.status} IN ('pending', 'announced')`),
+  ]
 );
 
 export const ownedAssets = pgTable(

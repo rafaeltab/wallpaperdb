@@ -30,6 +30,7 @@ export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
 export const unusedMaterializedBytesLayer = Layer.succeed(MaterializedBytes, {
   put: () => Effect.die('unused'),
   reclaim: () => Effect.die('unused'),
+  discard: () => Effect.die('unused'),
   read: () => Effect.die('unused'),
 });
 
@@ -59,6 +60,10 @@ export function controlledMaterializedBytes(
     reclaim: (assetId, materializedId) =>
       Effect.sync(() => {
         fenced.add(key(assetId, materializedId));
+        objects.delete(key(assetId, materializedId));
+      }),
+    discard: (assetId, materializedId) =>
+      Effect.sync(() => {
         objects.delete(key(assetId, materializedId));
       }),
     read: (assetId, materialized) =>
@@ -207,6 +212,16 @@ export function controlledSources(
   return {
     port,
     records,
+    /** Removes recorded outputs, as the materialization store's retirement does. */
+    retire: (assetId: string, ids: readonly string[]) =>
+      assetId !== state.asset.id
+        ? []
+        : ids.flatMap((id) => {
+            const item = materialized.get(id);
+            if (!item) return [];
+            materialized.delete(id);
+            return [{ sourceId: item.sourceId, materializedId: id }];
+          }),
     get state() {
       return structuredClone(state);
     },

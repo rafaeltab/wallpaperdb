@@ -95,9 +95,9 @@ help: ## Show commands and selectors
 
 install: ## Install dependencies and initialize this worktree
 	@command -v mise >/dev/null 2>&1 || { echo 'Install mise: https://mise.jdx.dev/getting-started.html, then run make install.' >&2; exit 127; }
-	scripts/install-tools.sh
-	mise exec -- node scripts/toolchain.ts
-	mise exec -- pnpm install --frozen-lockfile
+	scripts/project-mise.sh install --locked
+	scripts/project-mise.sh exec -- node scripts/toolchain.ts
+	scripts/project-mise.sh exec -- pnpm install --frozen-lockfile
 	@$(MAKE) run PACKAGE=asset SCRIPT=dev:configure
 
 toolchain: ## Verify effective project executables and version pins

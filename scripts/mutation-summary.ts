@@ -31,15 +31,9 @@ export interface ServiceReport {
 export interface SummaryOptions {
 	/** URL of the repository tree at the evaluated commit; file links start here. */
 	tree?: string;
-	/** Most characters the summary may take, for a GitHub comment. */
+	/** Most characters the summary may take. */
 	limit?: number;
-	/** URL of the summary without a limit, for the mutants a limit leaves out. */
-	complete?: string;
 }
-
-// The workflow finds its earlier comment by this first line
-// (.github/workflows/ci.yml).
-const marker = "<!-- mutation-testing -->";
 
 // Stryker's statuses by their TESTING_GLOSSARY.md terms, in column order.
 // Invalid evaluations and ignored mutants are left out.
@@ -130,22 +124,19 @@ function fileSections(
 		.filter(({ mutants }) => mutants.length > 0);
 }
 
-function omission(omitted: number, complete: string | undefined) {
-	const where = complete
-		? `the [complete summary](${complete})`
-		: "this service's mutation report";
-	return `Not shown: ${omitted} more, in ${where}.`;
+function omission(omitted: number) {
+	return `Not shown: ${omitted} more, in this service's mutation report.`;
 }
 
 /** One service's surviving and uncovered mutants, cut off at the budget. */
 function serviceSection(
 	service: ServiceReport,
-	{ tree, complete }: SummaryOptions,
+	{ tree }: SummaryOptions,
 	budget: number,
 ) {
 	const parts = [`### ${service.name}`, ""];
 	// Leaves room for the line that counts what was cut off.
-	let length = parts[0].length + 2 + omission(99_999, complete).length + 2;
+	let length = parts[0].length + 2 + omission(99_999).length + 2;
 	let omitted = 0;
 	for (const { summary, mutants } of fileSections(service, tree)) {
 		const head = ["<details>", `<summary>${summary}</summary>`, ""];
@@ -163,12 +154,12 @@ function serviceSection(
 		parts.push(...head, ...kept, ...tail);
 		length += frame;
 	}
-	if (omitted > 0) parts.push(omission(omitted, complete), "");
+	if (omitted > 0) parts.push(omission(omitted), "");
 	return parts.length > 2 ? `${parts.join("\n")}\n` : "";
 }
 
 /**
- * The summary for the services a change affects: totals for each service, then
+ * The summary for the selected services: totals for each service, then
  * every mutant its capability tests leave surviving or uncovered.
  */
 export function mutationSummary(
@@ -178,7 +169,7 @@ export function mutationSummary(
 	const { tree, limit = Number.POSITIVE_INFINITY } = options;
 	if (Number.isNaN(limit))
 		throw new Error("The summary's limit is not a number");
-	const heading = [marker, "## Mutation testing", ""];
+	const heading = ["## Mutation testing", ""];
 	if (services.length === 0)
 		return [
 			...heading,
@@ -264,7 +255,6 @@ if (import.meta.main) {
 		mutationSummary(selectedReports(plan, resolve(import.meta.dirname, "..")), {
 			tree: process.env.MUTATION_SUMMARY_TREE,
 			limit: limit ? Number(limit) : undefined,
-			complete: process.env.MUTATION_SUMMARY_COMPLETE,
 		}),
 	);
 }

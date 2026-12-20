@@ -93,7 +93,6 @@ test(
 
 		expect(mutationSummary([user], { tree })).toBe(
 			[
-				"<!-- mutation-testing -->",
 				"## Mutation testing",
 				"",
 				`Changes to capability code that no capability test detects. The mutation testing skill says [which of them deserve a test](${tree}/.agents/skills/wallpaperdb/mutation-testing/SKILL.md#which-mutants-deserve-a-test).`,
@@ -171,7 +170,6 @@ test(
 test("says so when no service is affected", functionalDetailTests, () => {
 	expect(mutationSummary([], { tree })).toBe(
 		[
-			"<!-- mutation-testing -->",
 			"## Mutation testing",
 			"",
 			"No service with mutation testing is affected by this change.",
@@ -297,7 +295,6 @@ test(
 			"project.ts": survivors(50),
 		};
 		const limit = 4_000;
-		const complete = "https://github.com/example/wallpaperdb/actions/runs/7";
 
 		const summary = mutationSummary(
 			[
@@ -305,14 +302,14 @@ test(
 				service("tags", { "decide.ts": survivors(3) }),
 				service("user", large),
 			],
-			{ limit, complete },
+			{ limit },
 		);
 
 		expect(summary.length).toBeLessThanOrEqual(limit);
 		// The cut falls inside decide.ts; project.ts is left out whole.
 		expect(listed(summary, "gateway")).toEqual({
 			"src/capabilities/admit.ts": 10,
-			"src/capabilities/decide.ts": 20,
+			"src/capabilities/decide.ts": 21,
 		});
 		expect(listed(summary, "tags")).toEqual({
 			"src/capabilities/decide.ts": 3,
@@ -320,29 +317,12 @@ test(
 		// tags needs less than a third; both larger services share what it leaves.
 		expect(listed(summary, "user")).toEqual({
 			"src/capabilities/admit.ts": 10,
-			"src/capabilities/decide.ts": 20,
+			"src/capabilities/decide.ts": 21,
 		});
 		const more = (omitted: number) =>
-			`Not shown: ${omitted} more, in the [complete summary](${complete}).`;
-		expect(summary).toContain(`${more(130)}\n\n### tags`);
-		expect(summary.endsWith(`${more(130)}\n`)).toBe(true);
-	},
-);
-
-test(
-	"points to the service's report for the rest when there is no complete summary",
-	functionalDetailTests,
-	() => {
-		const summary = mutationSummary(
-			[service("user", { "decide.ts": survivors(100) })],
-			{ limit: 2_000 },
-		);
-
-		const shown = listed(summary, "user")["src/capabilities/decide.ts"] ?? 0;
-		expect(shown).toBeGreaterThan(0);
-		expect(summary).toContain(
-			`Not shown: ${100 - shown} more, in this service's mutation report.`,
-		);
+			`Not shown: ${omitted} more, in this service's mutation report.`;
+		expect(summary).toContain(`${more(129)}\n\n### tags`);
+		expect(summary.endsWith(`${more(129)}\n`)).toBe(true);
 	},
 );
 

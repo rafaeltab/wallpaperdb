@@ -1,0 +1,190 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({
+  configuration: vi.fn(),
+  createPlan: vi.fn(),
+  plan: vi.fn(),
+  startPlan: vi.fn(),
+  run: vi.fn(),
+}));
+const navigate = vi.hoisted(() => vi.fn());
+const params = vi.hoisted(() => ({ planId: 'plan_1', runId: 'run_1' }));
+vi.mock('@/features/bulk-generation/adapters/http', () => ({
+  browserBulkGenerationApi: () => api,
+}));
+vi.mock('@tanstack/react-router', () => ({
+  createFileRoute: () => (config: Record<string, unknown>) => config,
+  useNavigate: () => navigate,
+  useParams: () => params,
+  Link: ({
+    children,
+    to,
+    params: linkParams,
+    ...rest
+  }: {
+    children: ReactNode;
+    to: string;
+    params?: Record<string, string>;
+  }) => (
+    <a
+      href={Object.entries(linkParams ?? {}).reduce(
+        (path, [name, value]) => path.replace(`$${name}`, value),
+        to
+      )}
+      {...rest}
+    >
+      {children}
+    </a>
+  ),
+}));
+
+import { BulkGenerationError } from '@/features/bulk-generation';
+import { PlanPage } from '@/routes/admin.plans.$planId';
+import { RunPage } from '@/routes/admin.runs.$runId';
+import { componentTests } from '../helpers/tags';
+
+const plan = (overrides: Record<string, unknown> = {}) => ({
+  planId: 'plan_1',
+  revision: 'a'.repeat(64),
+  highWaterMark: 42,
+  scope: { assetTypes: ['wallpaper'] },
+  createdAt: '2026-12-01T10:00:00.000Z',
+  state: 'planned',
+  readiness: 'ready',
+  activeRevision: 'a'.repeat(64),
+  assets: 3,
+  targets: [],
+  ...overrides,
+});
+const run = (overrides: Record<string, unknown> = {}) => ({
+  runId: 'run_1',
+  planId: 'plan_1',
+  revision: 'a'.repeat(64),
+  highWaterMark: 42,
+  scope: { assetTypes: ['wallpaper'] },
+  state: 'running',
+  createdAt: '2026-12-01T11:00:00.000Z',
+  activeRevision: 'a'.repeat(64),
+  cursor: 7,
+  progress: { assets: 3, dispatched: 2, skipped: 1, running: 2, completed: 0, failed: 0 },
+  running: [{ assetId: 'asset_a', dispatchedAt: '2026-12-01T11:00:01.000Z' }],
+  failures: [],
+  ...overrides,
+});
+
+function renderPage(page: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
+}
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('starting a bulk generation plan', componentTests, () => {
+  it('starts a ready plan once per page and opens its run', async () => {
+    api.plan.mockResolvedValue(plan());
+    api.startPlan.mockRejectedValueOnce(new Error('offline'));
+    api.startPlan.mockResolvedValue(run());
+    renderPage(<PlanPage />);
+    fireEvent.click(await screen.findByTestId('plan-start'));
+    await screen.findByText('offline');
+    fireEvent.click(screen.getByTestId('plan-start'));
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: '/admin/runs/$runId',
+        params: { runId: 'run_1' },
+      })
+    );
+    const [first, second] = api.startPlan.mock.calls;
+    expect(first?.[0]).toBe('plan_1');
+    expect(second).toEqual(first);
+  });
+
+  it('offers no start while the plan is planning or stale', async () => {
+    api.plan.mockResolvedValue(plan({ readiness: 'stale', activeRevision: 'b'.repeat(64) }));
+    renderPage(<PlanPage />);
+    expect(await screen.findByTestId('plan-start')).toBeDisabled();
+  });
+
+  it('links a started plan to its run instead of starting it again', async () => {
+    api.plan.mockResolvedValue(plan({ runId: 'run_1' }));
+    renderPage(<PlanPage />);
+    expect(await screen.findByTestId('plan-run-link')).toHaveAttribute('href', '/admin/runs/run_1');
+    expect(screen.queryByTestId('plan-start')).not.toBeInTheDocument();
+  });
+
+  it('explains an overlapping run', async () => {
+    api.plan.mockResolvedValue(plan());
+    api.startPlan.mockRejectedValue(
+      new BulkGenerationError('An unfinished run already covers some of these Assets.')
+    );
+    renderPage(<PlanPage />);
+    fireEvent.click(await screen.findByTestId('plan-start'));
+    expect(await screen.findByText(/already covers/)).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('bulk generation run', componentTests, () => {
+  it('shows state, progress totals and running files', async () => {
+    api.run.mockResolvedValue(run());
+    renderPage(<RunPage />);
+    expect(await screen.findByTestId('run-state')).toHaveTextContent('Running');
+    expect(screen.getByTestId('run-total-assets')).toHaveTextContent('3');
+    expect(screen.getByTestId('run-total-skipped')).toHaveTextContent('1');
+    expect(screen.getByTestId('run-running')).toHaveTextContent('asset_a');
+    expect(screen.queryByTestId('run-failures')).not.toBeInTheDocument();
+  });
+
+  it('shows failed files with their reasons and the recovery path', async () => {
+    api.run.mockResolvedValue(
+      run({
+        state: 'completed-with-failures',
+        running: [],
+        progress: { assets: 3, dispatched: 2, skipped: 1, running: 0, completed: 1, failed: 1 },
+        failures: [
+          {
+            assetId: 'asset_b',
+            failedAt: '2026-12-01T11:04:00.000Z',
+            failure: {
+              kind: 'targets',
+              targets: [
+                {
+                  target:
+                    '{"format":"inherit","gamut":"srgb","height":1080,"range":"sdr","width":1920}',
+                  reason: 'output-limit-exceeded',
+                },
+              ],
+            },
+          },
+          {
+            assetId: 'asset_c',
+            failedAt: '2026-12-01T11:04:30.000Z',
+            failure: { kind: 'exhausted' },
+          },
+        ],
+        recovery: 'new-scoped-plan',
+      })
+    );
+    renderPage(<RunPage />);
+    expect(await screen.findByTestId('run-state')).toHaveTextContent('Completed with failures');
+    const failures = within(screen.getByTestId('run-failures')).getAllByRole('listitem');
+    expect(failures[0]).toHaveTextContent(
+      'asset_b: 1920×1080 · sdr · srgb · inherit: output exceeds the size limit'
+    );
+    expect(failures[1]).toHaveTextContent('asset_c: retries exhausted');
+    expect(screen.getByRole('link', { name: 'Plan the failed Assets again' })).toHaveAttribute(
+      'href',
+      '/admin'
+    );
+  });
+
+  it('reports an unknown run', async () => {
+    api.run.mockRejectedValue(new BulkGenerationError('This run does not exist.'));
+    renderPage(<RunPage />);
+    expect(await screen.findByText('This run does not exist.')).toBeInTheDocument();
+  });
+});

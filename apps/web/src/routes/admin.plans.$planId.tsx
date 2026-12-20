@@ -1,11 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
-import { createFileRoute, Link, useParams } from '@tanstack/react-router';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { createFileRoute, Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { describeTarget, type PlanReadiness, type PlanView } from '@/features/bulk-generation';
 import { browserBulkGenerationApi } from '@/features/bulk-generation/adapters/http';
+import { browserUuid } from '@/lib/browser-uuid';
 
 export const Route = createFileRoute('/admin/plans/$planId')({
   component: PlanPage,
@@ -44,6 +45,7 @@ function PlanContent({ planId }: { planId: string }) {
       {plan.data && (
         <>
           <PlanFacts plan={plan.data} />
+          <StartRun plan={plan.data} />
           <Card>
             <CardHeader>
               <CardTitle>Targets</CardTitle>
@@ -142,6 +144,51 @@ function PlanFacts({ plan }: { plan: PlanView }) {
           <dt className="text-muted-foreground">Created</dt>
           <dd>{new Date(plan.createdAt).toLocaleString()}</dd>
         </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Starts the ready plan once. A repeated click replays the same start. */
+function StartRun({ plan }: { plan: PlanView }) {
+  const navigate = useNavigate();
+  // One key per plan page: a retried start replays instead of being refused as a new request.
+  const [idempotencyKey] = useState(browserUuid);
+  const start = useMutation({
+    mutationFn: () => api.startPlan(plan.planId, idempotencyKey),
+    onSuccess: (run) => void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } }),
+  });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Run</CardTitle>
+        <CardDescription>
+          Starting generates the new work of this exact plan. Assets created after the plan are left
+          to ordinary per-Asset generation.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {plan.runId ? (
+          <Link
+            to="/admin/runs/$runId"
+            params={{ runId: plan.runId }}
+            className="text-sm underline"
+            data-testid="plan-run-link"
+          >
+            View run {plan.runId}
+          </Link>
+        ) : (
+          <Button
+            data-testid="plan-start"
+            disabled={plan.readiness !== 'ready' || start.isPending}
+            onClick={() => {
+              if (!start.isPending) start.mutate();
+            }}
+          >
+            Start run
+          </Button>
+        )}
+        {start.error && <p className="text-sm text-destructive">{start.error.message}</p>}
       </CardContent>
     </Card>
   );

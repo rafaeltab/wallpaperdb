@@ -5,6 +5,7 @@ const approvedSharedModules = new Set(['@wallpaperdb/profile-markdown', '@/lib/g
 // These are deliberately public effectful entries. New adapter helpers remain private.
 const publicAdapters = new Set([
   'authentication/adapters/navigation.ts',
+  'bulk-generation/adapters/http.ts',
   'grid-layout/adapters/muuri.ts',
   'profile-editor/adapters/react.ts',
   'picture-editor/adapters/browser.ts',

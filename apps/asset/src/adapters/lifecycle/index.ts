@@ -26,7 +26,7 @@ import {
   assetDeletions,
   sourceCleanup,
 } from '../../db/schema.js';
-import { announceSupport } from '../materialization-rows/index.js';
+import { announceSupport, replanRuns } from '../materialization-rows/index.js';
 
 class LifecyclePersistenceError extends Data.TaggedError('LifecyclePersistenceError')<{
   readonly message: string;
@@ -336,6 +336,7 @@ export function activateLifecycle(databaseUrl: string, configuration: ActivatedC
               .onConflictDoUpdate({ target: assetConfiguration.id, set: row });
             if (prior && prior.supportRevision !== row.supportRevision)
               await announceSupport(tx, row.supportRevision);
+            await replanRuns(tx, row.materializationRevision);
           })
         )
       );

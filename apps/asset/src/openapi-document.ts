@@ -49,6 +49,8 @@ const bulkGenerationServices = Layer.succeed(BulkGeneration, {
   inspect: () => Effect.die('Documentation only'),
   advance: () => Effect.die('Documentation only'),
   start: () => Effect.die('Documentation only'),
+  pause: () => Effect.die('Documentation only'),
+  resume: () => Effect.die('Documentation only'),
   run: () => Effect.die('Documentation only'),
   execute: () => Effect.die('Documentation only'),
 });

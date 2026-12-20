@@ -15,7 +15,7 @@ import {
 } from './bulk-generation-store.js';
 
 /** A planned plan over the scope. */
-async function planned(harness: BulkGenerationStoreHarness, scope: PlanScope) {
+export async function planned(harness: BulkGenerationStoreHarness, scope: PlanScope) {
   const plan = await create(harness, scope);
   const work = await claim(harness, plan.planId);
   if (!work) throw new Error('Expected the plan to be claimed');
@@ -30,7 +30,11 @@ async function planned(harness: BulkGenerationStoreHarness, scope: PlanScope) {
   );
   return plan;
 }
-async function start(harness: BulkGenerationStoreHarness, planId: string, key = randomUUID()) {
+export async function start(
+  harness: BulkGenerationStoreHarness,
+  planId: string,
+  key = randomUUID()
+) {
   return run(
     harness.port.start({
       runId: `run_${randomUUID()}`,
@@ -40,14 +44,14 @@ async function start(harness: BulkGenerationStoreHarness, planId: string, key = 
     })
   );
 }
-async function started(harness: BulkGenerationStoreHarness, scope: PlanScope) {
+export async function started(harness: BulkGenerationStoreHarness, scope: PlanScope) {
   const plan = await planned(harness, scope);
   const outcome = await start(harness, plan.planId);
   if (outcome.kind !== 'started') throw new Error(`Expected a run, got ${outcome.kind}`);
   return outcome.run;
 }
 /** Claims until the given run is claimed. Other runs stay leased, so they are skipped. */
-async function claimRun(harness: BulkGenerationStoreHarness, runId: string) {
+export async function claimRun(harness: BulkGenerationStoreHarness, runId: string) {
   for (let index = 0; index < 50; index++) {
     const work = await run(harness.port.claimRun(harness.revision));
     if (!work) return undefined;
@@ -55,13 +59,13 @@ async function claimRun(harness: BulkGenerationStoreHarness, runId: string) {
   }
   return undefined;
 }
-async function claimedRun(harness: BulkGenerationStoreHarness, runId: string) {
+export async function claimedRun(harness: BulkGenerationStoreHarness, runId: string) {
   const work = await claimRun(harness, runId);
   if (!work) throw new Error('Expected the run to be claimed');
   return work;
 }
 /** Dispatches the whole remaining population at once. */
-async function dispatchAll(harness: BulkGenerationStoreHarness, work: RunWork) {
+export async function dispatchAll(harness: BulkGenerationStoreHarness, work: RunWork) {
   const page = await run(harness.port.population(work, 100));
   return run(
     harness.port.dispatch(work, {
@@ -306,14 +310,71 @@ export function bulkGenerationRunContract(
     options,
     withHarness(async (harness) => {
       const runInfo = await started(harness, { kind: 'asset-types', assetTypes: [uniqueType()] });
-      await harness.activate('another-revision');
-      try {
-        expect(await run(harness.port.claimRun('another-revision'))).toBeUndefined();
-      } finally {
-        await harness.activate(harness.revision);
-      }
+      expect(await run(harness.port.claimRun('another-revision'))).toBeUndefined();
       await claimedRun(harness, runInfo.runId);
       expect(await claimRun(harness, runInfo.runId)).toBeUndefined();
+    })
+  );
+
+  it(
+    'needs a replan once another revision activates, even after it changes back, and stops blocking overlapping starts',
+    options,
+    withHarness(async (harness) => {
+      const type = uniqueType();
+      await harness.addAsset(type);
+      const scope = { kind: 'asset-types', assetTypes: [type] } as const;
+      const stopped = await started(harness, scope);
+      const finished = await started(harness, { kind: 'asset-types', assetTypes: [uniqueType()] });
+      expect((await dispatchAll(harness, await claimedRun(harness, finished.runId))).finished).toBe(
+        true
+      );
+      await harness.activate('another-revision');
+      await harness.activate(harness.revision);
+      expect((await run(harness.port.readRun(stopped.runId, 10)))?.run.state).toBe('needs-replan');
+      expect((await run(harness.port.readRun(finished.runId, 10)))?.run.state).toBe('completed');
+      expect(await claimRun(harness, stopped.runId)).toBeUndefined();
+      const replanned = await planned(harness, scope);
+      expect((await start(harness, replanned.planId)).kind).toBe('started');
+    })
+  );
+
+  it(
+    'settles the files a run was generating when it needed a replan, without dispatching more',
+    options,
+    withHarness(async (harness) => {
+      const type = uniqueType();
+      const first = await harness.addAsset(type);
+      await harness.addAsset(type);
+      const runInfo = await started(harness, { kind: 'asset-types', assetTypes: [type] });
+      const work = await claimedRun(harness, runInfo.runId);
+      const [head] = await run(harness.port.population(work, 1));
+      const dispatched = await run(
+        harness.port.dispatch(work, {
+          cursor: head?.position ?? 0,
+          assetIds: [first],
+          skipped: 0,
+          done: false,
+        })
+      );
+      await run(harness.port.releaseRun(dispatched.work));
+      await harness.activate('another-revision');
+      await harness.activate(harness.revision);
+      await harness.finishGeneration(first);
+      const settling = await claimedRun(harness, runInfo.runId);
+      expect(settling).toMatchObject({ state: 'needs-replan', running: 1 });
+      expect(await run(harness.port.settle(settling))).toMatchObject({
+        settled: 1,
+        finished: true,
+      });
+      expect(await claimRun(harness, runInfo.runId)).toBeUndefined();
+      expect(await run(harness.port.readRun(runInfo.runId, 10))).toMatchObject({
+        run: {
+          state: 'needs-replan',
+          cursor: head?.position,
+          progress: { dispatched: 1, completed: 1 },
+        },
+        running: [],
+      });
     })
   );
 

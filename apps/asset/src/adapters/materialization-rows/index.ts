@@ -1,8 +1,8 @@
-import { sql } from 'drizzle-orm';
+import { and, inArray, ne, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import type { SourceState } from '../../capabilities/sources/index.js';
-import { deliveryAnnouncements, materializationJobs } from '../../db/schema.js';
+import { bulkGenerationRuns, deliveryAnnouncements, materializationJobs } from '../../db/schema.js';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
@@ -57,4 +57,18 @@ export async function announceSupport(tx: Transaction, supportRevision: string) 
     .insert(deliveryAnnouncements)
     .values({ id: 1, ...restart })
     .onConflictDoUpdate({ target: deliveryAnnouncements.id, set: restart });
+}
+
+/** A run bound to another materialization revision never dispatches again, even if that
+ * revision is activated again later: its targets need an explicit new plan and start. */
+export async function replanRuns(tx: Transaction, revision: string) {
+  await tx
+    .update(bulkGenerationRuns)
+    .set({ state: 'needs-replan' })
+    .where(
+      and(
+        inArray(bulkGenerationRuns.state, ['planned', 'running', 'pausing', 'paused']),
+        ne(bulkGenerationRuns.revision, revision)
+      )
+    );
 }

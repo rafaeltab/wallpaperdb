@@ -3,16 +3,19 @@ import { Effect } from 'effect';
 import {
   BulkGenerationFailure,
   type BulkGenerationStorePort,
-  type FailedFile,
   type FileFailure,
   type Plan,
   type PlanningWork,
   type PlanScope,
   type PopulationAsset,
-  type Run,
-  type RunWork,
   type TargetSummary,
 } from '../../src/capabilities/bulk-generation/index.js';
+import {
+  controlledRuns,
+  type Job,
+  type OwnedAsset,
+  type Requests,
+} from './controlled-bulk-generation-runs.js';
 
 interface StoredPlan {
   plan: Plan;
@@ -20,43 +23,8 @@ interface StoredPlan {
   leaseId: string | null;
   availableAt: number;
 }
-interface StoredRun {
-  run: Run;
-  leaseId: string | null;
-  availableAt: number;
-  exhausted: boolean;
-}
-interface RunFile {
-  readonly runId: string;
-  readonly assetId: string;
-  readonly generation: number;
-  readonly dispatchedAt: Date;
-  status: 'running' | 'completed' | 'failed';
-  failedAt?: Date;
-  failure?: FileFailure;
-  notified: boolean;
-  readonly notificationId: string;
-}
-/** The per-Asset generation responsibility a run schedules. */
-interface Job {
-  generation: number;
-  status: 'pending' | 'completed' | 'quarantined';
-  failure?: FileFailure;
-}
-interface OwnedAsset {
-  readonly assetId: string;
-  readonly applicationId: string;
-  readonly assetType: string;
-  readonly position: number;
-  deleted: boolean;
-  outcomes: PopulationAsset['outcomes'];
-}
 const keyOf = (summary: { assetType: string; target: string }) =>
   `${summary.assetType}\u0000${summary.target}`;
-const unfinished = (run: Run) =>
-  run.state !== 'completed' && run.state !== 'completed-with-failures';
-const finishedStates = (failed: number) =>
-  failed > 0 ? ('completed-with-failures' as const) : ('completed' as const);
 const compare = (a: TargetSummary, b: TargetSummary) =>
   a.assetType === b.assetType ? (a.target < b.target ? -1 : 1) : a.assetType < b.assetType ? -1 : 1;
 
@@ -72,13 +40,11 @@ export function controlledBulkGenerationStore(
   let position = 0;
   const assets: OwnedAsset[] = [];
   const plans = new Map<string, StoredPlan>();
-  const requests = new Map<string, { request: string; planId: string }>();
+  const requests: Requests = new Map();
   const summaries = new Map<string, Map<string, TargetSummary>>();
-  const runs = new Map<string, StoredRun>();
-  const files: RunFile[] = [];
   const jobs = new Map<string, Job>();
-  const claimLost = (operation = 'record') =>
-    Effect.fail(new BulkGenerationFailure({ operation, cause: 'claim-lost' }));
+  const claimLost = () =>
+    Effect.fail(new BulkGenerationFailure({ operation: 'record', cause: 'claim-lost' }));
   const covers = (scope: PlanScope, asset: OwnedAsset) =>
     scope.kind === 'asset-types'
       ? scope.assetTypes.includes(asset.assetType)
@@ -97,35 +63,6 @@ export function controlledBulkGenerationStore(
     if (a.kind === 'asset-ids' && b.kind === 'asset-ids')
       return a.assetIds.some((id) => b.assetIds.includes(id));
     return listed(a).some((asset) => covers(b, asset));
-  };
-  const runWorkOf = (stored: StoredRun, leaseId: string): RunWork => ({
-    runId: stored.run.runId,
-    leaseId,
-    revision: stored.run.revision,
-    scope: stored.run.scope,
-    highWaterMark: stored.run.highWaterMark,
-    cursor: stored.run.cursor,
-    running: files.filter((file) => file.runId === stored.run.runId && file.status === 'running')
-      .length,
-    exhausted: stored.exhausted,
-  });
-  const leasedRun = (work: RunWork) => {
-    const stored = runs.get(work.runId);
-    return stored?.leaseId === work.leaseId && unfinished(stored.run) ? stored : undefined;
-  };
-  /** Finishes an exhausted run once no file runs. */
-  const finishIfSettled = (stored: StoredRun) => {
-    const running = files.some(
-      (file) => file.runId === stored.run.runId && file.status === 'running'
-    );
-    if (!stored.exhausted || running) return false;
-    stored.run = {
-      ...stored.run,
-      state: finishedStates(stored.run.progress.failed),
-      finishedAt: new Date(now()),
-    };
-    stored.leaseId = null;
-    return true;
   };
   const workOf = (stored: StoredPlan, leaseId: string): PlanningWork => ({
     planId: stored.plan.planId,
@@ -157,10 +94,20 @@ export function controlledBulkGenerationStore(
   const replayed = (idempotencyKey: string, request: string) => {
     const recorded = requests.get(idempotencyKey);
     if (!recorded) return undefined;
-    const stored = plans.get(recorded.planId);
+    const stored = plans.get(recorded.resourceId);
     if (recorded.request !== request || !stored) return { kind: 'idempotency-conflict' } as const;
     return { kind: 'replayed', plan: stored.plan } as const;
   };
+  const runs = controlledRuns({
+    now,
+    leaseMs,
+    active: () => active,
+    assets,
+    jobs,
+    requests,
+    plan: (planId) => plans.get(planId)?.plan,
+    overlaps,
+  });
   const port: BulkGenerationStorePort = {
     replay: (idempotencyKey, request) => Effect.sync(() => replayed(idempotencyKey, request)),
     active: () =>
@@ -182,7 +129,7 @@ export function controlledBulkGenerationStore(
           createdAt: new Date(now()),
         };
         plans.set(plan.planId, { plan, cursor: 0, leaseId: null, availableAt: 0 });
-        requests.set(draft.idempotencyKey, { request: draft.request, planId: plan.planId });
+        requests.set(draft.idempotencyKey, { request: draft.request, resourceId: plan.planId });
         add(plan.planId, draft.summaries);
         return { kind: 'created', plan } as const;
       }),
@@ -263,197 +210,16 @@ export function controlledBulkGenerationStore(
         stored.leaseId = null;
         stored.availableAt = now();
       }),
-    start: (draft) =>
-      Effect.sync(() => {
-        const recorded = requests.get(draft.idempotencyKey);
-        if (recorded) {
-          const stored = runs.get(recorded.planId);
-          if (recorded.request !== draft.request || !stored)
-            return { kind: 'idempotency-conflict' } as const;
-          return { kind: 'replayed', run: stored.run } as const;
-        }
-        const plan = plans.get(draft.planId)?.plan;
-        if (!plan) return { kind: 'plan-not-found' } as const;
-        const existing = [...runs.values()].find((item) => item.run.planId === draft.planId);
-        if (existing) {
-          requests.set(draft.idempotencyKey, {
-            request: draft.request,
-            planId: existing.run.runId,
-          });
-          return { kind: 'already-started', run: existing.run } as const;
-        }
-        if (plan.state !== 'planned') return { kind: 'plan-not-ready' } as const;
-        if (plan.revision !== active) return { kind: 'configuration-changed' } as const;
-        const overlapping = [...runs.values()]
-          .filter((item) => unfinished(item.run) && overlaps(item.run.scope, plan.scope))
-          .sort((a, b) => a.run.createdAt.getTime() - b.run.createdAt.getTime())[0];
-        if (overlapping) return { kind: 'overlapping-run', runId: overlapping.run.runId } as const;
-        const run: Run = {
-          runId: draft.runId,
-          planId: plan.planId,
-          revision: plan.revision,
-          scope: plan.scope,
-          highWaterMark: plan.highWaterMark,
-          state: 'planned',
-          cursor: 0,
-          progress: { assets: plan.assets, dispatched: 0, skipped: 0, completed: 0, failed: 0 },
-          createdAt: new Date(now()),
-        };
-        runs.set(run.runId, { run, leaseId: null, availableAt: 0, exhausted: false });
-        requests.set(draft.idempotencyKey, { request: draft.request, planId: run.runId });
-        return { kind: 'started', run } as const;
-      }),
-    readRun: (runId, limit) =>
-      Effect.sync(() => {
-        const stored = runs.get(runId);
-        if (!stored) return undefined;
-        const own = files.filter((file) => file.runId === runId);
-        return {
-          run: stored.run,
-          activeRevision: active,
-          running: own
-            .filter((file) => file.status === 'running')
-            .slice(0, limit)
-            .map(({ assetId, dispatchedAt }) => ({ assetId, dispatchedAt })),
-          failures: own
-            .filter((file) => file.status === 'failed')
-            .slice(0, limit)
-            .map(
-              (file): FailedFile => ({
-                assetId: file.assetId,
-                failedAt: file.failedAt ?? new Date(0),
-                failure: file.failure ?? { kind: 'exhausted' },
-              })
-            ),
-        };
-      }),
-    runOf: (planId) =>
-      Effect.sync(() => [...runs.values()].find((item) => item.run.planId === planId)?.run.runId),
-    claimRun: (revision) =>
-      Effect.sync(() => {
-        if (active !== revision) return undefined;
-        const at = now();
-        const stored = [...runs.values()]
-          .filter(
-            (item) =>
-              unfinished(item.run) && item.run.revision === revision && item.availableAt <= at
-          )
-          .sort((a, b) => a.availableAt - b.availableAt)[0];
-        if (!stored) return undefined;
-        stored.leaseId = randomUUID();
-        stored.availableAt = at + leaseMs;
-        return runWorkOf(stored, stored.leaseId);
-      }),
-    settle: (work) => {
-      const stored = leasedRun(work);
-      if (!stored) return claimLost('settle');
-      let settled = 0;
-      for (const file of files) {
-        if (file.runId !== work.runId || file.status !== 'running') continue;
-        const job = jobs.get(file.assetId);
-        if (job && (job.generation < file.generation || job.status === 'pending')) continue;
-        settled++;
-        const failed = job?.status === 'quarantined';
-        file.status = failed ? 'failed' : 'completed';
-        if (failed) {
-          file.failedAt = new Date(now());
-          file.failure = job.failure ?? { kind: 'exhausted' };
-        }
-        const { progress } = stored.run;
-        stored.run = {
-          ...stored.run,
-          progress: failed
-            ? { ...progress, failed: progress.failed + 1 }
-            : { ...progress, completed: progress.completed + 1 },
-        };
-      }
-      const finished = finishIfSettled(stored);
-      if (!finished) stored.availableAt = now() + leaseMs;
-      return Effect.succeed({ work: runWorkOf(stored, work.leaseId), settled, finished });
-    },
-    dispatch: (work, page) => {
-      const stored = leasedRun(work);
-      if (!stored || stored.run.cursor !== work.cursor || stored.exhausted)
-        return claimLost('dispatch');
-      let dispatched = 0;
-      for (const assetId of page.assetIds) {
-        const asset = assets.find((item) => item.assetId === assetId && !item.deleted);
-        const known = files.some((file) => file.runId === work.runId && file.assetId === assetId);
-        if (!asset || known) continue;
-        const job = jobs.get(assetId) ?? { generation: 0, status: 'pending' };
-        job.generation += 1;
-        job.status = 'pending';
-        delete job.failure;
-        jobs.set(assetId, job);
-        files.push({
-          runId: work.runId,
-          assetId,
-          generation: job.generation,
-          dispatchedAt: new Date(now()),
-          status: 'running',
-          notified: false,
-          notificationId: randomUUID(),
-        });
-        dispatched++;
-      }
-      const { progress } = stored.run;
-      stored.run = {
-        ...stored.run,
-        state: 'running',
-        cursor: page.cursor,
-        progress: {
-          ...progress,
-          dispatched: progress.dispatched + dispatched,
-          skipped: progress.skipped + page.skipped + (page.assetIds.length - dispatched),
-        },
-      };
-      stored.exhausted = page.done;
-      const finished = finishIfSettled(stored);
-      if (!finished) stored.availableAt = now() + leaseMs;
-      return Effect.succeed({ work: runWorkOf(stored, work.leaseId), finished });
-    },
-    releaseRun: (work) =>
-      Effect.sync(() => {
-        const stored = leasedRun(work);
-        if (!stored) return;
-        stored.leaseId = null;
-        stored.availableAt = now();
-      }),
-    pendingAlerts: (applicationIds) =>
-      Effect.sync(() => {
-        const unnotified = files
-          .filter((file) => file.status === 'failed' && !file.notified)
-          .map((file) => ({
-            file,
-            applicationId:
-              assets.find((asset) => asset.assetId === file.assetId)?.applicationId ?? '',
-          }));
-        return {
-          alerts: unnotified
-            .filter((item) => applicationIds.includes(item.applicationId))
-            .map(({ file, applicationId }) => ({
-              runId: file.runId,
-              assetId: file.assetId,
-              applicationId,
-              notificationId: file.notificationId,
-            })),
-          unroutable: unnotified.filter((item) => !applicationIds.includes(item.applicationId))
-            .length,
-        };
-      }),
-    alerted: (alert) =>
-      Effect.sync(() => {
-        const file = files.find(
-          (item) => item.runId === alert.runId && item.notificationId === alert.notificationId
-        );
-        if (file) file.notified = true;
-      }),
+    ...runs.port,
   };
   return {
     port,
+    /** Activation moves every run bound to another revision that may still dispatch to
+     * `needs-replan`, as the lifecycle's activation does. */
     activate: (revision: string, targets: Readonly<Record<string, readonly string[]>> = {}) => {
       active = revision;
       activeTargets = targets;
+      runs.activated(revision);
     },
     addAsset: (
       assetType: string,

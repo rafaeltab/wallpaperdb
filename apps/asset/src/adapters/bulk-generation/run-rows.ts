@@ -28,8 +28,19 @@ export const failureSchema: z.ZodType<FileFailure> = z.discriminatedUnion('kind'
   }),
   z.object({ kind: z.literal('exhausted') }),
 ]);
-const runStates = ['planned', 'running', 'completed', 'completed-with-failures'] as const;
+const runStates = [
+  'planned',
+  'running',
+  'pausing',
+  'paused',
+  'needs-replan',
+  'completed',
+  'completed-with-failures',
+] as const;
 const finishedStates = ['completed', 'completed-with-failures'];
+/** Run states that may still dispatch, so overlapping starts wait for them. */
+const blockingStates = ['planned', 'running', 'pausing', 'paused'];
+export const dispatchingStates = ['planned', 'running'];
 export const runOfRow = (row: typeof bulkGenerationRuns.$inferSelect): Run => ({
   runId: row.id,
   planId: row.planId,
@@ -48,9 +59,11 @@ export const runOfRow = (row: typeof bulkGenerationRuns.$inferSelect): Run => ({
   createdAt: row.createdAt,
   ...(row.finishedAt ? { finishedAt: row.finishedAt } : {}),
 });
-/** Serializes run starts, so overlap is decided against every committed unfinished run. */
-export const startLock = 0x6275_6c6b;
+/** Serializes run starts and controls, so overlap and idempotency are decided against every
+ * committed run. */
+export const controlLock = 0x6275_6c6b;
 export const unfinishedRun = notInArray(bulkGenerationRuns.state, finishedStates);
+export const blockingRun = inArray(bulkGenerationRuns.state, blockingStates);
 export const leasedRun = (work: RunWork): SQL =>
   sql`${eq(bulkGenerationRuns.id, work.runId)} AND ${eq(
     bulkGenerationRuns.leaseId,
@@ -99,6 +112,7 @@ export async function runWorkOf(
     runId: row.id,
     leaseId,
     revision: row.revision,
+    state: z.enum(runStates).parse(row.state),
     scope: scopeSchema.parse(row.scope),
     highWaterMark: row.highWaterMark,
     cursor: row.cursor,
@@ -148,19 +162,26 @@ export async function dispatchFiles(tx: Transaction, runId: string, assetIds: re
   );
   return assets.length;
 }
-/** Finishes an exhausted run once nothing runs; otherwise renews its lease. */
+/** Once nothing runs, finishes an exhausted run, pauses a pausing one and releases one needing
+ * a replan; otherwise renews the lease. */
 export async function finishOrRenew(tx: Transaction, work: RunWork, leaseMs: number) {
+  const exhausted = sql`${bulkGenerationRuns.exhausted} AND ${bulkGenerationRuns.state} <> 'needs-replan'`;
   const [finished] = await tx
     .update(bulkGenerationRuns)
     .set({
-      state: sql`CASE WHEN ${bulkGenerationRuns.failed} > 0 THEN 'completed-with-failures' ELSE 'completed' END`,
-      finishedAt: new Date(),
+      state: sql`CASE
+        WHEN ${exhausted} AND ${bulkGenerationRuns.failed} > 0 THEN 'completed-with-failures'
+        WHEN ${exhausted} THEN 'completed'
+        WHEN ${bulkGenerationRuns.state} = 'pausing' THEN 'paused'
+        ELSE ${bulkGenerationRuns.state} END`,
+      finishedAt: sql`CASE WHEN ${exhausted} THEN now() ELSE ${bulkGenerationRuns.finishedAt} END`,
       leaseId: null,
+      availableAt: new Date(),
     })
     .where(
       and(
         leasedRun(work),
-        eq(bulkGenerationRuns.exhausted, true),
+        sql`(${exhausted} OR ${bulkGenerationRuns.state} IN ('pausing', 'needs-replan'))`,
         sql`NOT EXISTS (SELECT 1 FROM ${bulkGenerationRunFiles} WHERE ${bulkGenerationRunFiles.runId} = ${work.runId} AND ${bulkGenerationRunFiles.status} = 'running')`
       )
     )

@@ -81,6 +81,8 @@ beforeAll(async () => {
         configuration: () => Effect.sync(() => activated),
         advance: () => Effect.die('HTTP never plans'),
         execute: () => Effect.die('HTTP never executes'),
+        pause: () => Effect.die('Controls are covered separately'),
+        resume: () => Effect.die('Controls are covered separately'),
         start: (request) =>
           Effect.suspend((): Effect.Effect<StartResult, BulkGenerationFailure> => {
             calls.push(request);

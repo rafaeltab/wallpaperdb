@@ -73,9 +73,18 @@ export interface PlanningWork {
 export type PopulationCursor = Pick<PlanningWork, 'scope' | 'highWaterMark' | 'cursor'>;
 
 /** A run executes one ready plan. It is `planned` until it dispatches its first page, and
- * finishes `completed-with-failures` when any file failed terminally. A run that is neither
- * completed state is unfinished. */
-export type RunState = 'planned' | 'running' | 'completed' | 'completed-with-failures';
+ * finishes `completed-with-failures` when any file failed terminally. A paused run dispatches
+ * nothing: it is `pausing` until its running files finish, then `paused`. Activating another
+ * materialization revision moves an unfinished run to `needs-replan` for good; it dispatches
+ * nothing more, and a new plan and start replace it. */
+export type RunState =
+  | 'planned'
+  | 'running'
+  | 'pausing'
+  | 'paused'
+  | 'needs-replan'
+  | 'completed'
+  | 'completed-with-failures';
 /** Bounded progress totals. `skipped` Assets needed no generation under the run's revision;
  * every dispatched file is running until it completes or fails. */
 export interface RunProgress {
@@ -121,11 +130,13 @@ export interface FailedFile {
   readonly failure: FileFailure;
 }
 /** A leased pass over one unfinished run. `running` counts its dispatched, unfinished files;
- * `exhausted` means every population page was dispatched. */
+ * `exhausted` means every population page was dispatched. Only a `planned` or `running` run
+ * dispatches; the others only settle their running files. */
 export interface RunWork extends PopulationCursor {
   readonly runId: string;
   readonly leaseId: string;
   readonly revision: string;
+  readonly state: RunState;
   readonly running: number;
   readonly exhausted: boolean;
 }
@@ -147,6 +158,21 @@ export type StartOutcome =
         | 'configuration-changed'
         | 'idempotency-conflict';
     };
+
+/** What pausing or resuming did: `changed` moved the run, `unchanged` found it already paused
+ * (pausing or paused) or already resumed (planned or running), `replayed` repeats an equal
+ * request and shows the run as it is now. */
+export type ControlOutcome =
+  | { readonly kind: 'changed' | 'unchanged' | 'replayed'; readonly run: Run }
+  | {
+      readonly kind: 'run-not-found' | 'run-finished' | 'needs-replan' | 'idempotency-conflict';
+    };
+/** A pause or resume request with its idempotency record. */
+interface ControlDraft {
+  readonly runId: string;
+  readonly idempotencyKey: string;
+  readonly request: string;
+}
 
 export type CreateOutcome =
   | { readonly kind: 'created' | 'replayed'; readonly plan: Plan }
@@ -228,6 +254,13 @@ export interface BulkGenerationStorePort {
     readonly idempotencyKey: string;
     readonly request: string;
   }) => Effect.Effect<StartOutcome, BulkGenerationFailure>;
+  /** Pauses a planned or running run with its idempotency record, atomically. It dispatches
+   * nothing more and is `pausing` while files run, otherwise `paused`. An equal request under
+   * the same key replays; a different one conflicts. */
+  readonly pause: (draft: ControlDraft) => Effect.Effect<ControlOutcome, BulkGenerationFailure>;
+  /** Resumes a pausing or paused run from its durable cursor, like `pause`. A run that needs
+   * a replan never resumes. */
+  readonly resume: (draft: ControlDraft) => Effect.Effect<ControlOutcome, BulkGenerationFailure>;
   /** The run with at most `limit` running and `limit` failed files, oldest first. */
   readonly readRun: (
     runId: string,
@@ -244,14 +277,16 @@ export interface BulkGenerationStorePort {
   >;
   /** The run of the plan, when it was started. */
   readonly runOf: (planId: string) => Effect.Effect<string | undefined, BulkGenerationFailure>;
-  /** Leases one unfinished run of `revision`, only while that revision is active. */
+  /** Leases one run of `revision` that is planned, running or pausing, or one needing a replan
+   * whose files still run, only while that revision is active. */
   readonly claimRun: (
     revision: string
   ) => Effect.Effect<RunWork | undefined, BulkGenerationFailure>;
   /** Settles each running file whose per-Asset generation finished every schedule since the run
-   * dispatched it: completed, or failed with its failed targets when it quarantined. Finishes
-   * the run once it is exhausted and nothing runs. Returns the renewed work and how many files
-   * settled. Fails when the lease was lost. */
+   * dispatched it: completed, or failed with its failed targets when it quarantined. Once
+   * nothing runs, finishes an exhausted run, pauses a pausing one, and releases one needing a
+   * replan; `finished` then means the run needs no further pass. Returns the renewed work and
+   * how many files settled. Fails when the lease was lost. */
   readonly settle: (
     work: RunWork
   ) => Effect.Effect<
@@ -261,7 +296,9 @@ export interface BulkGenerationStorePort {
   /** Schedules per-Asset generation of the page's Assets that still exist, records them as
    * running files, counts the rest of the page as skipped and advances the cursor, together and
    * only from the leased cursor. A file is dispatched at most once per run. `done` marks the run
-   * exhausted, and finishes it when nothing runs. Fails when the lease or cursor moved. */
+   * exhausted, and finishes it when nothing runs. A run paused or needing a replan since it was
+   * claimed dispatches nothing: it is released as `finished`. Fails when the lease or cursor
+   * moved. */
   readonly dispatch: (
     work: RunWork,
     page: {
@@ -338,6 +375,15 @@ export type StartResult =
   | { readonly kind: 'started' | 'replayed' | 'already-started'; readonly run: Run }
   | { readonly kind: 'rejected'; readonly reason: StartRejection }
   | { readonly kind: 'overlapping-run'; readonly runId: string };
+export type ControlRejection =
+  | 'invalid-request'
+  | 'run-not-found'
+  | 'run-finished'
+  | 'needs-replan'
+  | 'idempotency-conflict';
+export type ControlResult =
+  | { readonly kind: 'changed' | 'unchanged' | 'replayed'; readonly run: Run }
+  | { readonly kind: 'rejected'; readonly reason: ControlRejection };
 export type RunOutcome =
   | {
       readonly kind: 'run';
@@ -370,6 +416,17 @@ export interface BulkGenerationPort {
     readonly idempotencyKey: string;
     readonly planId: string;
   }) => Effect.Effect<StartResult, BulkGenerationFailure>;
+  /** Stops the run dispatching; it is paused once its running files finished. Pausing again
+   * changes nothing. */
+  readonly pause: (request: {
+    readonly idempotencyKey: string;
+    readonly runId: string;
+  }) => Effect.Effect<ControlResult, BulkGenerationFailure>;
+  /** Continues a paused run from its durable progress, only under its own revision. */
+  readonly resume: (request: {
+    readonly idempotencyKey: string;
+    readonly runId: string;
+  }) => Effect.Effect<ControlResult, BulkGenerationFailure>;
   /** The run, its bounded totals, running work and failure summaries. Reading never retries. */
   readonly run: (runId: string) => Effect.Effect<RunOutcome, BulkGenerationFailure>;
   /** Settles finished files of at most one claimed run and dispatches bounded population pages

@@ -1,0 +1,484 @@
+import { spawn } from "node:child_process";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, extname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { parseEnv } from "node:util";
+import { errorCode, errorMessage } from "./lib/errors.ts";
+
+// Starts, checks, drives, and removes a disposable stack owned by verification
+// runs. The stack reuses this worktree's ports under its own Compose project,
+// so it never touches the development stack's containers or volumes.
+
+const root = resolve(import.meta.dirname, "..");
+const portKeys = [
+	"INGRESS_PORT",
+	"POSTGRES_HOST_PORT",
+	"S3_API_HOST_PORT",
+	"NATS_HOST_PORT",
+	"REDIS_HOST_PORT",
+	"OPENSEARCH_HOST_PORT",
+	"OTEL_HTTP_HOST_PORT",
+	"OTEL_GRPC_HOST_PORT",
+] as const;
+const infraServices = [
+	"postgres",
+	"redis",
+	"seaweedfs",
+	"opensearch",
+	"nats",
+	"lgtm",
+	"asset-operator-inbox",
+];
+
+type Worktree = Record<string, string | undefined>;
+type State = {
+	project: string;
+	head: string;
+	dirty: boolean;
+	startedAt: string;
+};
+
+function readEnvFile(path: string): Worktree {
+	if (!existsSync(path))
+		throw new Error(`Missing ${path}. Run make install first.`);
+	return parseEnv(readFileSync(path, "utf8"));
+}
+
+const worktree = readEnvFile(join(root, ".worktree"));
+if (!worktree.COMPOSE_PROJECT_NAME || !worktree.INGRESS_PORT)
+	throw new Error("Incomplete .worktree. Run make install first.");
+const project = `${worktree.COMPOSE_PROJECT_NAME.slice(0, 55)}-verify`;
+const home = join(
+	process.env.VERIFY_HOME || join(tmpdir(), "wallpaperdb-verify"),
+	project,
+);
+const stateFile = join(home, "state.json");
+const evidenceRoot = join(home, "evidence");
+const ingress = `http://localhost:${worktree.INGRESS_PORT}`;
+const environment: NodeJS.ProcessEnv = {
+	...process.env,
+	...worktree,
+	COMPOSE_PROJECT_NAME: project,
+	COMPOSE_PROFILES: "",
+	NODE_APP_BUILD_TARGET: "testing",
+};
+delete environment.PLAYWRIGHT_BASE_URL;
+
+function run(
+	command: string,
+	args: readonly string[],
+	{ capture = false, timeout = 1_200_000 } = {},
+): Promise<string> {
+	return new Promise((done, fail) => {
+		const child = spawn(command, args, {
+			cwd: root,
+			env: environment,
+			stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
+			timeout,
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.on("data", (chunk) => {
+			stdout += chunk;
+		});
+		child.stderr?.on("data", (chunk) => {
+			stderr += chunk;
+		});
+		child.once("error", fail);
+		child.once("close", (status) =>
+			status === 0
+				? done(stdout)
+				: fail(
+						new Error(
+							`${command} ${args.join(" ")} exited ${status}.${stderr ? `\n${stderr.trim()}` : ""}`,
+						),
+					),
+		);
+	});
+}
+
+function compose(file: "infra" | "apps", ...args: string[]) {
+	const path = `infra/docker-compose${file === "apps" ? ".apps" : ""}.yml`;
+	return ["compose", "-p", project, "-f", path, ...args];
+}
+
+function isState(value: unknown): value is State {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"project" in value &&
+		value.project === project &&
+		"head" in value &&
+		typeof value.head === "string" &&
+		"dirty" in value &&
+		typeof value.dirty === "boolean" &&
+		"startedAt" in value &&
+		typeof value.startedAt === "string"
+	);
+}
+
+function readState(): State | undefined {
+	if (!existsSync(stateFile)) return undefined;
+	const value: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
+	if (!isState(value))
+		throw new Error(`Unrecognized verification state at ${stateFile}.`);
+	return value;
+}
+
+async function checkout() {
+	const head = (
+		await run("git", ["rev-parse", "HEAD"], { capture: true })
+	).trim();
+	const status = await run("git", ["status", "--porcelain"], { capture: true });
+	return { head, dirty: status.trim() !== "" };
+}
+
+async function projectResources() {
+	const label = `label=com.docker.compose.project=${project}`;
+	const found = await Promise.all(
+		[
+			["ps", "-aq", "--filter", label],
+			["volume", "ls", "-q", "--filter", label],
+			["network", "ls", "-q", "--filter", label],
+		].map((args) => run("docker", args, { capture: true })),
+	);
+	return found.join("").trim() !== "";
+}
+
+async function portFree(key: string) {
+	const port = Number(worktree[key]);
+	await new Promise((done, fail) => {
+		const server = createServer();
+		server.once("error", (cause) =>
+			fail(
+				new Error(
+					`${key}=${port} is in use (${errorCode(cause)}). This worktree's development stack (make stop) or an E2E run probably holds it. Stop it deliberately; never stop a stack you did not start.`,
+				),
+			),
+		);
+		server.listen({ port, host: "0.0.0.0", exclusive: true }, () =>
+			server.close(done),
+		);
+	});
+}
+
+async function readiness() {
+	const { verifyWebE2EEnvironment } = await import(
+		"../apps/web-e2e/src/environment-contract.ts"
+	);
+	try {
+		await verifyWebE2EEnvironment(environment, (url, options) =>
+			fetch(url, { ...options, signal: AbortSignal.timeout(5000) }),
+		);
+	} catch (caught) {
+		// The shared contract ends with E2E rerun advice that does not apply here.
+		throw new Error(errorMessage(caught).split("\nExplicit local E2E")[0]);
+	}
+}
+
+async function waitUntilReady(timeoutMs: number) {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			return await readiness();
+		} catch (caught) {
+			if (Date.now() > deadline)
+				throw new Error(`Stack not ready in time.\n${errorMessage(caught)}`);
+			await delay(2000);
+		}
+	}
+}
+
+async function start() {
+	if (readState())
+		throw new Error(
+			`A verification stack is already recorded at ${stateFile}. Run make verify-doctor, or make verify-stop first.`,
+		);
+	if (await projectResources())
+		throw new Error(
+			`Docker resources for ${project} exist without a state file. They were not started by this skill; inspect them before removing anything.`,
+		);
+	for (const key of portKeys) await portFree(key);
+	mkdirSync(home, { recursive: true });
+	const state: State = {
+		project,
+		...(await checkout()),
+		startedAt: new Date().toISOString(),
+	};
+	// Record ownership before creating anything so a failed start can be stopped.
+	writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+	console.log(
+		`Building images for ${project} at ${state.head.slice(0, 12)}${state.dirty ? " (dirty)" : ""}.`,
+	);
+	// Regenerates the broker and Asset authority files that the stack mounts.
+	await run("make", ["run", "PACKAGE=asset", "SCRIPT=dev:configure"]);
+	await run("docker", compose("apps", "build"));
+	await run(
+		"docker",
+		compose(
+			"infra",
+			"up",
+			"-d",
+			"--wait",
+			"--wait-timeout",
+			"240",
+			...infraServices,
+		),
+	);
+	await run(
+		"docker",
+		compose("infra", "run", "--rm", "--no-deps", "nats-setup"),
+	);
+	await run("docker", compose("apps", "up", "-d", "--no-build"));
+	await waitUntilReady(240_000);
+	console.log(`READY ${ingress}/web/ (project ${project})`);
+}
+
+async function doctor() {
+	const state = readState();
+	if (!state)
+		throw new Error(
+			`No verification stack recorded at ${stateFile}. Run make verify-start.`,
+		);
+	const problems: string[] = [];
+	const current = await checkout();
+	console.log(`project   ${state.project}`);
+	console.log(
+		`built     ${state.head.slice(0, 12)}${state.dirty ? " +uncommitted" : ""} at ${state.startedAt}`,
+	);
+	console.log(
+		`checkout  ${current.head.slice(0, 12)}${current.dirty ? " +uncommitted" : ""}`,
+	);
+	if (current.head !== state.head)
+		problems.push(
+			"HEAD moved since start; images run older code. Restart with make verify-stop verify-start.",
+		);
+	const owner = await run(
+		"docker",
+		[
+			"ps",
+			"--filter",
+			`label=com.docker.compose.project=${project}`,
+			"--filter",
+			`publish=${worktree.INGRESS_PORT}`,
+			"--format",
+			"{{.Names}}",
+		],
+		{ capture: true },
+	);
+	console.log(
+		`ingress   ${ingress} served by ${owner.trim() || "nothing from this project"}`,
+	);
+	if (!owner.trim())
+		problems.push(
+			`Port ${worktree.INGRESS_PORT} is not published by ${project}.`,
+		);
+	try {
+		await readiness();
+		console.log("ready     web and all service /ready probes pass");
+	} catch (caught) {
+		problems.push(errorMessage(caught));
+	}
+	console.log(`evidence  ${evidenceRoot}`);
+	if (problems.length) throw new Error(problems.join("\n"));
+	console.log("HEALTHY");
+}
+
+type Journey = (tools: {
+	page: unknown;
+	context: unknown;
+	expect: unknown;
+	ingress: string;
+	step: (label: string, action: () => Promise<unknown>) => Promise<void>;
+	capture: (name: string) => Promise<void>;
+}) => Promise<void>;
+
+// Playwright resolves from apps/web-e2e at run time, so its types are not
+// visible here. These describe only what sign-in uses.
+type SignInPage = {
+	goto: (url: string) => Promise<unknown>;
+	getByTestId: (id: string) => {
+		fill: (value: string) => Promise<void>;
+		click: () => Promise<void>;
+	};
+	waitForURL: (
+		match: (url: URL) => boolean,
+		options: { timeout: number },
+	) => Promise<void>;
+};
+type SignInBrowser = {
+	newContext: (options: object) => Promise<{
+		newPage: () => Promise<SignInPage>;
+		storageState: (options: { path: string }) => Promise<unknown>;
+		close: () => Promise<void>;
+	}>;
+};
+
+async function signIn(browser: SignInBrowser, storage: string) {
+	const env = {
+		...readEnvFile(join(root, "apps/web-e2e/.env")),
+		...process.env,
+	};
+	const auth = await import("../apps/web-e2e/src/auth-state.ts");
+	const { email, password } = auth.resolveAuthCredentials(env);
+	await auth.ensureAuthPersonaBypassesClientTrust(env);
+	const context = await browser.newContext({ baseURL: `${ingress}/web` });
+	const page = await context.newPage();
+	await page.goto(`${ingress}/web/sign-in`);
+	await page.getByTestId("sign-in-email-input").fill(email);
+	await page.getByTestId("sign-in-password-input").fill(password);
+	await page.getByTestId("sign-in-submit-button").click();
+	await page.waitForURL((url: URL) => !url.pathname.endsWith("/sign-in"), {
+		timeout: 20_000,
+	});
+	await context.storageState({ path: storage });
+	await context.close();
+}
+
+async function drive(args: string[]) {
+	const anonymous = args.includes("--anonymous");
+	const file = args.find((arg) => !arg.startsWith("--"));
+	if (!file)
+		throw new Error(
+			"Usage: make verify-drive ARGS='<journey.ts> [--anonymous]'",
+		);
+	if (!readState())
+		throw new Error("No verification stack recorded. Run make verify-start.");
+	await readiness();
+	const name = basename(file, extname(file));
+	const evidence = join(
+		evidenceRoot,
+		`${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`,
+	);
+	mkdirSync(evidence, { recursive: true });
+	const log = (line: string) => {
+		appendFileSync(
+			join(evidence, "steps.log"),
+			`${new Date().toISOString()} ${line}\n`,
+		);
+		console.log(line);
+	};
+	const require = createRequire(join(root, "apps/web-e2e/package.json"));
+	const { chromium, expect } = require("@playwright/test");
+	const browser = await chromium.launch();
+	const storage = join(home, "auth.json");
+	if (!anonymous) await signIn(browser, storage);
+	const context = await browser.newContext({
+		baseURL: `${ingress}/web`,
+		viewport: { width: 1280, height: 720 },
+		recordVideo: { dir: evidence, size: { width: 1280, height: 720 } },
+		...(anonymous ? {} : { storageState: storage }),
+	});
+	rmSync(storage, { force: true });
+	await context.tracing.start({ screenshots: true, snapshots: true });
+	const page = await context.newPage();
+	page.on("console", (message: { type: () => string; text: () => string }) => {
+		if (message.type() === "error") log(`console.error ${message.text()}`);
+	});
+	page.on("pageerror", (error: Error) => log(`pageerror ${error.message}`));
+	const capture = async (shot: string) => {
+		await page.screenshot({
+			path: join(evidence, `${shot}.png`),
+			fullPage: true,
+		});
+		writeFileSync(
+			join(evidence, `${shot}.aria.yml`),
+			await page.locator("body").ariaSnapshot(),
+		);
+		log(`captured ${shot}.png and ${shot}.aria.yml at ${page.url()}`);
+	};
+	const step = async (label: string, action: () => Promise<unknown>) => {
+		log(`step ${label}`);
+		await action();
+		log(`pass ${label}`);
+	};
+	let failure: unknown;
+	try {
+		const journey: Journey = (await import(pathToFileURL(resolve(file)).href))
+			.default;
+		await journey({ page, context, expect, ingress, step, capture });
+	} catch (caught) {
+		failure = caught;
+		log(`FAIL ${errorMessage(caught).split("\n")[0]}`);
+	}
+	await capture(failure ? "failure" : "final").catch((caught) =>
+		log(`capture failed ${errorMessage(caught)}`),
+	);
+	await context.tracing.stop({ path: join(evidence, "trace.zip") });
+	await context.close();
+	await browser.close();
+	const video = readdirSync(evidence).find((entry) => entry.endsWith(".webm"));
+	if (video) renameSync(join(evidence, video), join(evidence, "journey.webm"));
+	writeFileSync(
+		join(evidence, "result.json"),
+		`${JSON.stringify({ journey: resolve(file), anonymous, status: failure ? "failed" : "passed", error: failure ? errorMessage(failure) : undefined, state: readState() }, null, 2)}\n`,
+	);
+	console.log(`${failure ? "FAILED" : "PASSED"} evidence: ${evidence}`);
+	if (failure) process.exitCode = 1;
+}
+
+async function stop() {
+	if (!readState())
+		throw new Error(
+			`No verification stack recorded at ${stateFile}. Nothing this skill started is running; inspect any other stack before removing it.`,
+		);
+	let failure: unknown;
+	for (const file of ["apps", "infra"] as const) {
+		try {
+			await run(
+				"docker",
+				compose(
+					file,
+					"down",
+					"--volumes",
+					"--remove-orphans",
+					...(file === "apps" ? ["--rmi", "local"] : []),
+				),
+				{ timeout: 180_000 },
+			);
+		} catch (caught) {
+			failure ??= caught;
+			console.error(errorMessage(caught));
+		}
+	}
+	if (failure)
+		throw new Error(
+			`Cleanup of ${project} incomplete; state kept at ${stateFile} so make verify-stop can retry.`,
+		);
+	rmSync(stateFile, { force: true });
+	console.log(`STOPPED ${project}. Evidence kept in ${evidenceRoot}`);
+}
+
+const [command, ...rest] = process.argv.slice(2);
+const commands: Record<string, () => Promise<void>> = {
+	start,
+	doctor,
+	drive: () => drive(rest),
+	stop,
+};
+const selected = command ? commands[command] : undefined;
+if (!selected) {
+	console.error(
+		"Usage: node scripts/verify.ts start|doctor|drive <journey.ts> [--anonymous]|stop",
+	);
+	process.exit(2);
+}
+try {
+	await selected();
+} catch (caught) {
+	console.error(errorMessage(caught));
+	process.exit(1);
+}

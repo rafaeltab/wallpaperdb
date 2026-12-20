@@ -79,7 +79,7 @@ FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
-        format lint lint-fix check-types check check-package run docker-status docker-run boat-start boat-sync boat-run boat-forward boat-stop \
+        format lint lint-fix check-types check check-package run docker-status docker-run verify-start verify-doctor verify-drive verify-stop boat-start boat-sync boat-run boat-forward boat-stop \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
@@ -179,6 +179,19 @@ docker-status: ## Show the shared Docker validation owner and queue
 docker-run: ## Queue another Docker experiment (requires ARGS='command arguments')
 	$(if $(strip $(ARGS)),,$(error docker-run requires ARGS='command arguments'))
 	@node scripts/docker-validation.ts --label experiment -- $(ARGS)
+
+verify-start: ## Build and start a disposable verification stack on this worktree's ports
+	@node scripts/verify.ts start
+
+verify-doctor: ## Check that the verification stack is ours, current, and ready
+	@node scripts/verify.ts doctor
+
+verify-drive: ## Drive a browser journey against the verification stack (requires ARGS='journey.ts [--anonymous]')
+	$(if $(strip $(ARGS)),,$(error verify-drive requires ARGS='journey.ts [--anonymous]'))
+	@node scripts/verify.ts drive $(ARGS)
+
+verify-stop: ## Remove the verification stack; keep its evidence
+	@node scripts/verify.ts stop
 
 boat-start: ## Start or reuse this worktree's boat.dev sandbox, sync it and install (optional BOAT, BOAT_TYPE, BOAT_HOURS)
 	@$(BOAT_SCRIPT) start

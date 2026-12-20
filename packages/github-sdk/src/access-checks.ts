@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { GitHub, GitHubConfig } from './contract.js';
-import { ownedProject } from './project.js';
-import { ofKnownProject, reportsMissingProject } from './project-operations.js';
-import type { Requests } from './requests.js';
-import { count } from './scalars.js';
+import { count } from './objects/scalars.js';
+import { ownedProject } from './projects/project.js';
+import { ofKnownProject, reportsMissingProject } from './projects/project-operations.js';
+import type { Requests } from './transport/requests.js';
 
 type AccessChecks = Pick<
   GitHub,

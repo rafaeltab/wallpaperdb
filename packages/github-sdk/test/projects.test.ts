@@ -190,7 +190,7 @@ it(
 );
 
 it(
-  'reports a Project number the owner does not have with the error GitHub answered',
+  'reports a Project number the owner does not have as not found',
   drivenAdapterIntegrationTests,
   async () => {
     const error = {
@@ -199,18 +199,29 @@ it(
       locations: [{ line: 4, column: 7 }],
       message: 'Could not resolve to a ProjectV2 with the number 7.',
     };
-    const answered = { ...projectResponse(null), errors: [error] };
+    const answered = {
+      data: {
+        repository: { defaultBranchRef: null },
+        repositoryOwner: { projectV2: null },
+        rateLimit: { cost: 1 },
+      },
+      errors: [error],
+    };
 
     await withGitHubStub(
       () => json(answered, graphqlHeaders),
       async ({ github }) => {
-        const result = await github.readProject();
+        const failure = { kind: 'not-found', status: 200, message: 'octo-org has no Project 7.' };
 
-        expect(result).toEqual({
-          ok: false,
-          failure: { kind: 'graphql-errors', errors: [{ ...error, extensions: null }] },
-          ...graphqlFacts,
-        });
+        const read = await github.readProject();
+        const listed = await github.listProjectItems();
+        const indexed = await github.readProjectIndex();
+        const access = await github.checkProjectAccess();
+
+        expect(read).toEqual({ ok: false, failure, ...graphqlFacts });
+        expect(listed).toEqual({ ok: false, failure, ...graphqlFacts });
+        expect(indexed).toEqual({ ok: false, failure, ...graphqlFacts });
+        expect(access).toEqual({ ok: false, failure, ...graphqlFacts });
       }
     );
   }

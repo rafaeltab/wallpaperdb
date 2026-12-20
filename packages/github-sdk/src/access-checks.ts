@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { GitHub, GitHubConfig } from './contract.js';
-import { ofKnownOwner } from './project-operations.js';
+import { ownedProject } from './project.js';
+import { ofKnownProject, reportsMissingProject } from './project-operations.js';
 import type { Requests } from './requests.js';
 import { count } from './scalars.js';
 
@@ -63,20 +64,20 @@ const projectAccess = z
   .object({
     repositoryOwner: z
       .object({
-        projectV2: z.object({
-          items: z.object({ totalCount: count }),
-          viewerCanUpdate: z.boolean(),
-        }),
+        projectV2: z
+          .object({
+            items: z.object({ totalCount: count }),
+            viewerCanUpdate: z.boolean(),
+          })
+          .nullable(),
       })
       .nullable(),
   })
-  .transform(
-    ({ repositoryOwner }) =>
-      repositoryOwner && {
-        ...readable(),
-        viewerCanUpdate: repositoryOwner.projectV2.viewerCanUpdate,
-      }
-  );
+  .transform(({ repositoryOwner }) => {
+    const owned = ownedProject(repositoryOwner);
+    if (typeof owned === 'string') return owned;
+    return { ...readable(), viewerCanUpdate: owned.viewerCanUpdate };
+  });
 
 export function accessChecks(requests: Requests, config: GitHubConfig): AccessChecks {
   const repository = { owner: config.owner, name: config.repository };
@@ -87,9 +88,15 @@ export function accessChecks(requests: Requests, config: GitHubConfig): AccessCh
     checkPullRequestAccess: (options = {}) =>
       requests.graphql(checkPullRequestAccessDocument, repository, pullRequestAccess, options),
     checkProjectAccess: async (options = {}) =>
-      ofKnownOwner(
-        await requests.graphql(checkProjectAccessDocument, project, projectAccess, options),
-        project.owner
+      ofKnownProject(
+        await requests.graphql(
+          checkProjectAccessDocument,
+          project,
+          projectAccess,
+          options,
+          reportsMissingProject
+        ),
+        project
       ),
   };
 }

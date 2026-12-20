@@ -94,6 +94,14 @@ export function checkReferences(checks: readonly CheckReference[]): readonly Che
   });
 }
 
+/** The SDK reads an object GitHub names in a `NOT_FOUND` error at this path from the data. */
+export function reportsMissing(...path: readonly string[]) {
+  return ({ type, path: named }: GraphqlErrorDetail): boolean =>
+    type === 'NOT_FOUND' &&
+    named?.length === path.length &&
+    path.every((field, index) => named[index] === field);
+}
+
 /** The SDK reads a check it finds no requirement for from the data, not from its error. */
 export function reportsMissingCheck({ type, path }: GraphqlErrorDetail): boolean {
   if (type !== 'NOT_FOUND' || !path || !/^check\d+$/.test(String(path[0]))) return false;

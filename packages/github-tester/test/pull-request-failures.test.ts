@@ -8,7 +8,7 @@ const describeRejection = (error: unknown) =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
 it(
-  'reports a pull request the repository does not have as a not-found GraphQL error',
+  'reports a pull request the repository does not have as not found',
   drivenAdapterIntegrationTests,
   async () => {
     const result = await runThroughEveryDriver(async (tester) => {
@@ -18,18 +18,7 @@ it(
 
     expect(result).toEqual({
       ok: false,
-      failure: {
-        kind: 'graphql-errors',
-        errors: [
-          {
-            type: 'NOT_FOUND',
-            message: 'Could not resolve to a PullRequest with the number of 1.',
-            path: ['repository', 'pullRequest'],
-            locations: [{ line: 3, column: 5 }],
-            extensions: null,
-          },
-        ],
-      },
+      failure: { kind: 'not-found', status: 200, message: 'The repository has no pull request 1.' },
       ...graphqlFacts(1),
     });
   }

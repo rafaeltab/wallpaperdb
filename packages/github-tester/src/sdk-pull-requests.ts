@@ -1,5 +1,6 @@
 import type {
   GitHub,
+  GitHubFailure,
   GraphqlErrorDetail,
   PullRequest,
   PullRequestMerge,
@@ -16,11 +17,12 @@ import {
   pageBounds,
   pullRequestNumber,
   queryCost,
+  reportsMissing,
   selectionCost,
 } from './reads.js';
 import { restPullRequest } from './rest-pull-requests.js';
-import { pickFields, selectedPullRequest } from './selected-pull-requests.js';
 import { type Answer, answerPages, type Reading, written } from './sdk-answers.js';
+import { pickFields, selectedPullRequest } from './selected-pull-requests.js';
 
 type PullRequestOperations = Pick<
   GitHub,
@@ -82,12 +84,15 @@ export function pullRequestOperations(
     async readPullRequest(number, options = {}) {
       const wanted = pullRequestNumber(number);
       return answer('readPullRequest', options, (): Reading<PullRequest> => {
+        const expects = reportsMissing('repository', 'pullRequest');
         const pullRequest = simulation.pullRequest(wanted);
         if (!pullRequest) {
-          return { failure: { kind: 'graphql-errors', errors: [missingPullRequest(wanted)] } };
+          const message = `The repository has no pull request ${wanted}.`;
+          const failure: GitHubFailure = { kind: 'not-found', status: 200, message };
+          return { failure, errors: [missingPullRequest(wanted)], expects };
         }
         const failure = incompleteReads([{ pullRequest, path: 'repository.pullRequest' }]);
-        return failure ? { failure } : { value: pullRequest };
+        return failure ? { failure, expects } : { value: pullRequest, expects };
       });
     },
 

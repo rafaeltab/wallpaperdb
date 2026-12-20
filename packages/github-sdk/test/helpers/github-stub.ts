@@ -75,6 +75,7 @@ export async function withGitHubStub(
       const scripted = reply(received);
       if (scripted === 'hang') return;
       if (scripted === 'drop') return void request.socket.destroy();
+      // biome-ignore lint/plugin/noTestSetTimeout: a late answer is what timeout tests exercise.
       setTimeout(() => {
         response.writeHead(scripted.status ?? 200, scripted.headers);
         if (scripted.dropped) response.write(scripted.body, () => request.socket.destroy());

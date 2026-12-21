@@ -3,7 +3,7 @@ import { playwright } from '@vitest/browser-playwright';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
-import { delayedImagePlugin } from './test/helpers/delayed-image-server';
+import { delayedImagePlugin } from './test/helpers/delayed-image-server.ts';
 
 export default defineBrowserConfig({
   plugins: [delayedImagePlugin(), react(), tailwindcss()],

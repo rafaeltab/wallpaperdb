@@ -5,13 +5,37 @@ import { functionalDetailTests } from './tags';
 
 function startTestServer() {
   const middleware = createDelayedImageMiddleware();
+  const arrived = new Set<string>();
+  const waiters = new Map<string, Array<() => void>>();
+
   const server = http.createServer((req, res) => {
+    const pathname = (req.url ?? '').split('?')[0];
     middleware(req, res, () => {
       res.statusCode = 404;
       res.end('fell-through');
     });
+    arrived.add(pathname);
+    const pendingWaiters = waiters.get(pathname);
+    if (pendingWaiters) {
+      waiters.delete(pathname);
+      for (const resolve of pendingWaiters) resolve();
+    }
   });
-  return new Promise<{ baseUrl: string; close: () => Promise<void> }>((resolve, reject) => {
+
+  function waitForRequest(pathname: string): Promise<void> {
+    if (arrived.has(pathname)) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const list = waiters.get(pathname) ?? [];
+      list.push(resolve);
+      waiters.set(pathname, list);
+    });
+  }
+
+  return new Promise<{
+    baseUrl: string;
+    waitForRequest: (pathname: string) => Promise<void>;
+    close: () => Promise<void>;
+  }>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
@@ -21,6 +45,7 @@ function startTestServer() {
       }
       resolve({
         baseUrl: `http://127.0.0.1:${address.port}`,
+        waitForRequest,
         close: () =>
           new Promise<void>((done) => {
             server.closeAllConnections();
@@ -40,33 +65,36 @@ describe('delayed-image middleware', functionalDetailTests, () => {
     }
   });
 
-  it('holds an image GET open until released with the provided bytes and passes unrelated paths through', async () => {
+  it('passes unrelated paths through to next', async () => {
     const server = await startTestServer();
     closers.push(server.close);
 
     const unrelated = await fetch(`${server.baseUrl}/other-path`);
     expect(unrelated.status).toBe(404);
     expect(await unrelated.text()).toBe('fell-through');
+  });
 
+  it('holds an image GET open until released with the provided bytes', async () => {
+    const server = await startTestServer();
+    closers.push(server.close);
+
+    const imagePath = '/__test__/delayed-image/token-1';
     let settled = false;
-    const imagePromise = fetch(`${server.baseUrl}/__test__/delayed-image/token-1`).then(
-      async (response) => {
-        settled = true;
-        return {
-          status: response.status,
-          contentType: response.headers.get('content-type'),
-          cacheControl: response.headers.get('cache-control'),
-          body: new Uint8Array(await response.arrayBuffer()),
-        };
-      }
-    );
+    const imagePromise = fetch(`${server.baseUrl}${imagePath}`).then(async (response) => {
+      settled = true;
+      return {
+        status: response.status,
+        contentType: response.headers.get('content-type'),
+        cacheControl: response.headers.get('cache-control'),
+        body: new Uint8Array(await response.arrayBuffer()),
+      };
+    });
 
-    // Give the GET request a tick to reach the server; it must stay pending.
-    await new Promise((resolve) => setImmediate(resolve));
+    await server.waitForRequest(imagePath);
     expect(settled).toBe(false);
 
     const payload = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
-    const release = await fetch(`${server.baseUrl}/__test__/delayed-image/token-1/release`, {
+    const release = await fetch(`${server.baseUrl}${imagePath}/release`, {
       method: 'POST',
       headers: { 'Content-Type': 'image/png' },
       body: payload,
@@ -99,27 +127,48 @@ describe('delayed-image middleware', functionalDetailTests, () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(payload);
   });
 
-  it('aborts a held image request and handles repeated abort calls idempotently', async () => {
+  it('aborts a held image request', async () => {
     const server = await startTestServer();
     closers.push(server.close);
 
-    const imagePromise = fetch(`${server.baseUrl}/__test__/delayed-image/token-abort`).catch(
-      () => 'aborted'
-    );
+    const imagePath = '/__test__/delayed-image/token-abort';
+    const imagePromise = fetch(`${server.baseUrl}${imagePath}`).catch(() => 'aborted');
 
-    // Wait until the abort endpoint tears down the pending request or clears queued state.
-    const abort = await fetch(`${server.baseUrl}/__test__/delayed-image/token-abort/abort`, {
-      method: 'POST',
-    });
+    await server.waitForRequest(imagePath);
+    const abort = await fetch(`${server.baseUrl}${imagePath}/abort`, { method: 'POST' });
+    expect(abort.status).toBe(204);
+    expect(await imagePromise).toBe('aborted');
+  });
+
+  it('aborts an image GET when abort arrives first', async () => {
+    const server = await startTestServer();
+    closers.push(server.close);
+
+    const imagePath = '/__test__/delayed-image/token-pre-abort';
+    const abort = await fetch(`${server.baseUrl}${imagePath}/abort`, { method: 'POST' });
     expect(abort.status).toBe(204);
 
-    const secondAbort = await fetch(
-      `${server.baseUrl}/__test__/delayed-image/token-unknown/abort`,
-      {
-        method: 'POST',
-      }
-    );
-    expect(secondAbort.status).toBe(204);
+    const result = await fetch(`${server.baseUrl}${imagePath}`).catch(() => 'aborted');
+    expect(result).toBe('aborted');
+  });
+
+  it('handles repeated and unknown abort calls idempotently', async () => {
+    const server = await startTestServer();
+    closers.push(server.close);
+
+    const imagePath = '/__test__/delayed-image/token-repeat-abort';
+    const imagePromise = fetch(`${server.baseUrl}${imagePath}`).catch(() => 'aborted');
+    await server.waitForRequest(imagePath);
+
+    const first = await fetch(`${server.baseUrl}${imagePath}/abort`, { method: 'POST' });
+    const second = await fetch(`${server.baseUrl}${imagePath}/abort`, { method: 'POST' });
+    const unknown = await fetch(`${server.baseUrl}/__test__/delayed-image/token-unknown/abort`, {
+      method: 'POST',
+    });
+
+    expect(first.status).toBe(204);
+    expect(second.status).toBe(204);
+    expect(unknown.status).toBe(204);
     expect(await imagePromise).toBe('aborted');
   });
 });

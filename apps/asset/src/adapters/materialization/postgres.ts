@@ -4,7 +4,6 @@ import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'd
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Cause, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
-import { z } from 'zod';
 import {
   type MaterializationAlert,
   MaterializationFailure,
@@ -12,7 +11,6 @@ import {
   type MaterializationStorePort,
   type MaterializationWork,
   type Settlement,
-  type TargetReport,
 } from '../../capabilities/materialization/index.js';
 import {
   assetConfiguration,
@@ -24,6 +22,8 @@ import {
   materializedRenditions,
   ownedAssets,
 } from '../../db/schema.js';
+import { observeMaterialization } from '../telemetry/index.js';
+import { afterRun, fresh, quarantinedWork, reportOfRow, rescheduled } from './rows.js';
 
 interface Options {
   readonly databaseUrl: string;
@@ -80,41 +80,6 @@ async function settle(
       );
 }
 
-const outcomeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('materialized'), sourceId: z.string(), materializedId: z.string() }),
-  z.object({ kind: z.literal('source'), sourceId: z.string() }),
-  z.object({
-    kind: z.literal('inapplicable'),
-    reason: z.enum([
-      'no-full-frame-source',
-      'no-qualified-path',
-      'source-uninspectable',
-      'inspection-failed',
-      'source-withdrawn',
-      'gif-fractional-alpha',
-      'gif-precision',
-    ]),
-  }),
-  z.object({
-    kind: z.literal('unqualified'),
-    reason: z.enum(['hdr', 'encoding', 'motion', 'depth']),
-  }),
-  z.object({
-    kind: z.literal('failed'),
-    reason: z.enum(['output-limit-exceeded', 'output-mismatch', 'identity-conflict', 'processing']),
-  }),
-]);
-
-const reportOfRow = (row: typeof materializationOutcomes.$inferSelect): TargetReport => ({
-  target: row.target,
-  outcome: outcomeSchema.parse({
-    kind: row.kind,
-    ...(row.reason === null ? {} : { reason: row.reason }),
-    ...(row.sourceId === null ? {} : { sourceId: row.sourceId }),
-    ...(row.materializedId === null ? {} : { materializedId: row.materializedId }),
-  }),
-});
-
 /** Another activated configuration may want what this run's targets no longer produce. */
 const superseded = async (tx: Transaction, revision: string) => {
   const [active] = await tx
@@ -123,22 +88,6 @@ const superseded = async (tx: Transaction, revision: string) => {
     .where(eq(assetConfiguration.id, 1))
     .for('share');
   return active?.revision !== revision;
-};
-
-/** A schedule made during the run starts a fresh responsibility. */
-const rescheduled = (row: typeof materializationJobs.$inferSelect, work: MaterializationWork) =>
-  row.generation !== work.generation;
-const fresh = { status: 'pending', attempts: 0, availableAt: new Date(0) } as const;
-/** Releases a finished run: rescheduled or unfinished work starts again with fresh attempts. */
-const afterRun = (
-  row: typeof materializationJobs.$inferSelect,
-  work: MaterializationWork,
-  { reports, unfinished }: Settlement
-) => {
-  if (rescheduled(row, work)) return fresh;
-  if (reports.some((report) => report.outcome.kind === 'failed'))
-    return { status: 'quarantined' } as const;
-  return unfinished ? fresh : ({ status: 'completed' } as const);
 };
 
 export function materializationPostgresLayer(options: Options) {
@@ -208,6 +157,25 @@ export function materializationPostgresLayer(options: Options) {
       const retryDelay = (attempts: number) =>
         new Date(Date.now() + Math.min(30000, options.retryDelayMs * 2 ** (attempts - 1)));
 
+      const observeClaims = Effect.fnUntraced(function* (
+        claimed: readonly MaterializationWork[],
+        quarantined: readonly (typeof materializationJobs.$inferSelect)[]
+      ) {
+        for (const row of quarantined)
+          yield* observeMaterialization(
+            'asset.materialization.quarantine',
+            quarantinedWork(row),
+            Effect.succeed('quarantined')
+          );
+        for (const work of claimed)
+          yield* observeMaterialization(
+            'asset.materialization.claim',
+            work,
+            Effect.succeed('claimed')
+          );
+        return claimed;
+      });
+
       const store: MaterializationStorePort = {
         claim: (revision, limit) =>
           run('claim', (db) =>
@@ -218,10 +186,10 @@ export function materializationPostgresLayer(options: Options) {
                 .where(eq(assetConfiguration.id, 1))
                 .for('share');
               // A replica with another configuration never evaluates targets.
-              if (active?.revision !== revision) return [];
+              if (active?.revision !== revision) return { claimed: [], quarantined: [] };
               const now = new Date();
               // An expired final lease is exhausted, not silently retried forever.
-              await tx
+              const quarantined = await tx
                 .update(materializationJobs)
                 .set({ status: 'quarantined', leaseId: null })
                 .where(
@@ -230,7 +198,8 @@ export function materializationPostgresLayer(options: Options) {
                     lte(materializationJobs.availableAt, now),
                     sql`${materializationJobs.attempts} >= ${options.maxAttempts}`
                   )
-                );
+                )
+                .returning();
               const rows = await tx
                 .select()
                 .from(materializationJobs)
@@ -265,9 +234,9 @@ export function materializationPostgresLayer(options: Options) {
                   ...(row.context ? { context: row.context } : {}),
                 });
               }
-              return claimed;
+              return { claimed, quarantined };
             })
-          ),
+          ).pipe(Effect.flatMap(({ claimed, quarantined }) => observeClaims(claimed, quarantined))),
         renew: (work) =>
           run('renew', async (db) => {
             const renewed = await db
@@ -332,61 +301,74 @@ export function materializationPostgresLayer(options: Options) {
             })
           ),
         finished: (work, revision, settlement) =>
-          run('finish', (db) =>
-            db.transaction(async (tx) => {
-              const row = await lockLeased(tx, work);
-              if (!row) return;
-              await settle(tx, work, revision, settlement);
-              await tx
-                .update(materializationJobs)
-                .set({
-                  ...afterRun(row, work, settlement),
-                  leaseId: null,
-                  revision,
-                })
-                .where(leased(work));
-            })
-          ),
+          observeMaterialization(
+            'asset.materialization.finish',
+            work,
+            run('finish', (db) =>
+              db.transaction(async (tx) => {
+                const row = await lockLeased(tx, work);
+                if (!row) return 'stale-claim';
+                await settle(tx, work, revision, settlement);
+                const next = afterRun(row, work, settlement);
+                await tx
+                  .update(materializationJobs)
+                  .set({ ...next.set, leaseId: null, revision })
+                  .where(leased(work));
+                return next.outcome;
+              })
+            )
+          ).pipe(Effect.asVoid),
         failed: (work, revision, settlement) =>
-          run('fail', (db) =>
-            db.transaction(async (tx) => {
-              const row = await lockLeased(tx, work);
-              if (!row) return;
-              if (settlement) await settle(tx, work, revision, settlement);
-              await tx
-                .update(materializationJobs)
-                .set({
-                  ...(rescheduled(row, work)
-                    ? fresh
-                    : work.attempts >= options.maxAttempts
-                      ? { status: 'quarantined' }
-                      : { status: 'pending', availableAt: retryDelay(work.attempts) }),
-                  leaseId: null,
-                  ...(settlement ? { revision } : {}),
-                })
-                .where(leased(work));
-            })
-          ),
-        deferred: (work, retryAt) =>
-          run('defer', (db) =>
-            db.transaction(async (tx) => {
-              const row = await lockLeased(tx, work);
-              if (!row) return;
-              await tx
-                .update(materializationJobs)
-                .set({
-                  ...(rescheduled(row, work)
-                    ? fresh
+          observeMaterialization(
+            'asset.materialization.fail',
+            work,
+            run('fail', (db) =>
+              db.transaction(async (tx) => {
+                const row = await lockLeased(tx, work);
+                if (!row) return 'stale-claim';
+                if (settlement) await settle(tx, work, revision, settlement);
+                const next = rescheduled(row, work)
+                  ? { outcome: 'rescheduled' as const, set: fresh }
+                  : work.attempts >= options.maxAttempts
+                    ? { outcome: 'quarantined' as const, set: { status: 'quarantined' } as const }
                     : {
+                        outcome: 'retry-recorded' as const,
+                        set: { status: 'pending', availableAt: retryDelay(work.attempts) } as const,
+                      };
+                await tx
+                  .update(materializationJobs)
+                  .set({ ...next.set, leaseId: null, ...(settlement ? { revision } : {}) })
+                  .where(leased(work));
+                return next.outcome;
+              })
+            )
+          ).pipe(Effect.asVoid),
+        deferred: (work, retryAt) =>
+          observeMaterialization(
+            'asset.materialization.defer',
+            work,
+            run('defer', (db) =>
+              db.transaction(async (tx) => {
+                const row = await lockLeased(tx, work);
+                if (!row) return 'stale-claim';
+                const next = rescheduled(row, work)
+                  ? { outcome: 'rescheduled' as const, set: fresh }
+                  : {
+                      outcome: 'deferred' as const,
+                      set: {
                         status: 'pending',
                         attempts: Math.max(0, row.attempts - 1),
                         availableAt: new Date(retryAt),
-                      }),
-                  leaseId: null,
-                })
-                .where(leased(work));
-            })
-          ),
+                      },
+                    };
+                await tx
+                  .update(materializationJobs)
+                  .set({ ...next.set, leaseId: null })
+                  .where(leased(work));
+                return next.outcome;
+              })
+            )
+          ).pipe(Effect.asVoid),
         pendingAlerts: (applicationIds) =>
           run('pending-alerts', async (db) => {
             const unnotified = and(
@@ -476,18 +458,25 @@ export function materializationPostgresLayer(options: Options) {
             ).map(reportOfRow)
           ),
         alerted: (alert) =>
-          run('confirm-alert', async (db) => {
-            await db
-              .update(materializationJobs)
-              .set({ notifiedAt: new Date() })
-              .where(
-                and(
-                  eq(materializationJobs.assetId, alert.assetId),
-                  eq(materializationJobs.notificationId, alert.notificationId),
-                  eq(materializationJobs.status, 'quarantined')
+          observeMaterialization(
+            'asset.materialization.confirm-notification',
+            alert,
+            run('confirm-alert', async (db) => {
+              const rows = await db
+                .update(materializationJobs)
+                .set({ notifiedAt: new Date() })
+                .where(
+                  and(
+                    eq(materializationJobs.assetId, alert.assetId),
+                    eq(materializationJobs.notificationId, alert.notificationId),
+                    eq(materializationJobs.status, 'quarantined')
+                  )
                 )
-              );
-          }),
+                .returning({ assetId: materializationJobs.assetId });
+              return rows.length ? 'notified' : 'stale-notification';
+            }),
+            { 'materialization.notification_id': alert.notificationId }
+          ).pipe(Effect.asVoid),
       };
       return MaterializationStore.of(store);
     })

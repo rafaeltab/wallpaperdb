@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate, useParams } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -155,13 +155,33 @@ function StartRun({ plan }: { plan: PlanView }) {
   const queryClient = useQueryClient();
   // One key per plan page: a retried start replays instead of being refused as a new request.
   const [idempotencyKey] = useState(browserUuid);
+  const active = useRef(true);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const start = useMutation({
-    mutationFn: () => api.startPlan(plan.planId, idempotencyKey),
-    onSuccess: () => {
+    mutationFn: async (command: { readonly planId: string; readonly key: string }) => {
+      try {
+        return await api.startPlan(command.planId, command.key);
+      } finally {
+        inFlight.current = false;
+      }
+    },
+    onSuccess: (run, command) => {
       // The plan now has its run; cached pages of it would still offer a start.
-      void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'plan', plan.planId] });
+      void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'plan', command.planId] });
+      if (active.current) void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } });
     },
   });
+  const dispatch = () => {
+    if (plan.readiness !== 'ready' || inFlight.current || start.isPending) return;
+    inFlight.current = true;
+    start.mutate({ planId: plan.planId, key: idempotencyKey });
+  };
   return (
     <Card>
       <CardHeader>
@@ -185,13 +205,7 @@ function StartRun({ plan }: { plan: PlanView }) {
           <Button
             data-testid="plan-start"
             disabled={plan.readiness !== 'ready' || start.isPending}
-            onClick={() => {
-              if (start.isPending) return;
-              start.mutate(undefined, {
-                onSuccess: (run) =>
-                  void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } }),
-              });
-            }}
+            onClick={dispatch}
           >
             Start run
           </Button>

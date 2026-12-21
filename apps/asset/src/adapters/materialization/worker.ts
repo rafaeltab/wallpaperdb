@@ -7,6 +7,7 @@ import {
   MaterializationStore,
 } from '../../capabilities/materialization/index.js';
 import { assetBrokerTransport } from '../nats/index.js';
+import { observeMaterialization } from '../telemetry/index.js';
 
 export class MaterializationHealth extends Context.Service<
   MaterializationHealth,
@@ -82,25 +83,24 @@ export function materializationWorkerLayer(options: Options) {
           const id = createHash('sha256')
             .update(`materialization:${alert.notificationId}`)
             .digest('hex');
-          yield* broker('notify-quarantine', () =>
-            connection.jetstream().publish(
-              'asset.operator.notifications',
-              JSON.stringify({
-                id,
-                kind: 'materialization-quarantine',
-                subject: `asset.materialization.${alert.assetId}`,
-                reason: 'exhausted',
-                ...(alert.context ? { context: alert.context } : {}),
-              }),
-              { msgID: `materialization-notification:${id}`, timeout: 5000 }
-            )
-          ).pipe(
-            Effect.withSpan('asset.materialization.notify-quarantine', {
-              attributes: {
-                'event.id': id,
-                'asset.id': alert.assetId,
-              },
-            })
+          yield* observeMaterialization(
+            'asset.materialization.notify-quarantine',
+            alert,
+            broker('notify-quarantine', () =>
+              connection.jetstream().publish(
+                'asset.operator.notifications',
+                JSON.stringify({
+                  id,
+                  kind: 'materialization-quarantine',
+                  subject: `asset.materialization.${alert.assetId}`,
+                  reason: 'exhausted',
+                  recovery: 'new-scoped-plan',
+                  ...(alert.context ? { context: alert.context } : {}),
+                }),
+                { msgID: `materialization-notification:${id}`, timeout: 5000 }
+              )
+            ).pipe(Effect.as('notified')),
+            { 'event.id': id, 'materialization.notification_id': alert.notificationId }
           );
           yield* store.alerted(alert);
         }

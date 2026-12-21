@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -79,9 +79,26 @@ const run = (overrides: Record<string, unknown> = {}) => ({
 
 function renderPage(page: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
+  const result = render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
+  return {
+    ...result,
+    client,
+    rerenderPage: (next: ReactNode) =>
+      result.rerender(<QueryClientProvider client={client}>{next}</QueryClientProvider>),
+  };
+}
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<T>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 afterEach(() => {
+  params.planId = 'plan_1';
+  params.runId = 'run_1';
   vi.clearAllMocks();
 });
 
@@ -135,6 +152,25 @@ describe('starting a bulk generation plan', componentTests, () => {
     fireEvent.click(await screen.findByTestId('plan-start'));
     expect(await screen.findByText(/already covers/)).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('dispatches only one start on synchronous double invocation', async () => {
+    const first = deferred<ReturnType<typeof run>>();
+    api.plan.mockResolvedValue(plan());
+    api.startPlan.mockReturnValueOnce(first.promise).mockResolvedValue(run());
+    renderPage(<PlanPage />);
+    const button = await screen.findByTestId('plan-start');
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(api.startPlan).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      first.reject(new Error('offline'));
+    });
+    expect(await screen.findByText('offline')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('plan-start'));
+    await waitFor(() => expect(api.startPlan).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -247,5 +283,74 @@ describe('bulk generation run', componentTests, () => {
     api.run.mockRejectedValue(new BulkGenerationError('This run does not exist.'));
     renderPage(<RunPage />);
     expect(await screen.findByText('This run does not exist.')).toBeInTheDocument();
+  });
+
+  it('dispatches only one control command on synchronous double invocation', async () => {
+    const first = deferred<ReturnType<typeof run>>();
+    api.run.mockResolvedValue(run());
+    api.pauseRun.mockReturnValueOnce(first.promise).mockResolvedValue(run({ state: 'pausing' }));
+    renderPage(<RunPage />);
+    const button = await screen.findByTestId('run-pause');
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(api.pauseRun).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      first.reject(new Error('offline'));
+    });
+    expect(await screen.findByText('offline')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('run-pause'));
+    await waitFor(() => expect(api.pauseRun).toHaveBeenCalledTimes(2));
+  });
+
+  it('isolates keys, errors and cache invalidation when navigating mid-flight between runs', async () => {
+    const firstPause = deferred<ReturnType<typeof run>>();
+    const secondReject = deferred<ReturnType<typeof run>>();
+    api.run.mockImplementation(async (id: string) => run({ runId: id, state: 'running' }));
+    api.pauseRun
+      .mockReturnValueOnce(firstPause.promise)
+      .mockRejectedValueOnce(new Error('run 2 offline'))
+      .mockResolvedValueOnce(run({ runId: 'run_2', state: 'pausing' }))
+      .mockReturnValueOnce(secondReject.promise);
+
+    const view = renderPage(<RunPage />);
+    // Pre-populate replacement runs in cache so navigating switches run.data without unmounting an unkeyed child.
+    view.client.setQueryData(['bulk-generation', 'run', 'run_2'], run({ runId: 'run_2' }));
+    view.client.setQueryData(['bulk-generation', 'run', 'run_3'], run({ runId: 'run_3' }));
+    fireEvent.click(await screen.findByTestId('run-pause'));
+    await waitFor(() => expect(api.pauseRun).toHaveBeenCalledWith('run_1', expect.any(String)));
+
+    params.runId = 'run_2';
+    view.rerenderPage(<RunPage />);
+    expect(await screen.findByRole('heading', { name: 'Run run_2' })).toBeInTheDocument();
+    expect(screen.getByTestId('run-pause')).toBeEnabled();
+    const run2FetchesBefore = api.run.mock.calls.filter(([id]) => id === 'run_2').length;
+
+    await act(async () => {
+      firstPause.resolve(run({ runId: 'run_1', state: 'pausing' }));
+    });
+    expect(api.run.mock.calls.filter(([id]) => id === 'run_2').length).toBe(run2FetchesBefore);
+
+    // run_2 keeps its own pause key across a failed retry, untouched by run_1's completion.
+    fireEvent.click(screen.getByTestId('run-pause'));
+    await screen.findByText('run 2 offline');
+    fireEvent.click(screen.getByTestId('run-pause'));
+    await waitFor(() => expect(api.pauseRun).toHaveBeenCalledTimes(3));
+    expect(api.pauseRun.mock.calls[1]?.[0]).toBe('run_2');
+    expect(api.pauseRun.mock.calls[2]).toEqual(api.pauseRun.mock.calls[1]);
+    expect(api.pauseRun.mock.calls[1]?.[1]).not.toBe(api.pauseRun.mock.calls[0]?.[1]);
+
+    // An in-flight failure from run_2 must not appear after navigating to run_3.
+    await waitFor(() => expect(screen.getByTestId('run-pause')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('run-pause'));
+    await waitFor(() => expect(api.pauseRun).toHaveBeenCalledTimes(4));
+    params.runId = 'run_3';
+    view.rerenderPage(<RunPage />);
+    expect(await screen.findByRole('heading', { name: 'Run run_3' })).toBeInTheDocument();
+    await act(async () => {
+      secondReject.reject(new Error('stale run 2 error'));
+    });
+    expect(screen.queryByText('stale run 2 error')).not.toBeInTheDocument();
   });
 });

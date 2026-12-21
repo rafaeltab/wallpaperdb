@@ -115,6 +115,10 @@ it(
           subject: `asset.bulk-generation.${runId}.${assetId}`,
           reason: 'exhausted',
           recovery: 'new-scoped-plan',
+          context: {
+            occurrence: { source: 'https://wallpaperdb/asset/bulk-generation', id: runId },
+            correlationId: runId,
+          },
         });
         const read = await runtime.runPromise(bulk.run(runId));
         expect(read).toMatchObject({

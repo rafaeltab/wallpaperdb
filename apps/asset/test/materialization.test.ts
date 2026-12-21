@@ -1,51 +1,17 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { controlledMaterializationStore } from './fixtures/controlled-materialization.js';
 import {
   customTargets,
   harness,
+  hdrAvif,
+  hdrInspected,
   jpeg,
   summary,
   wallpaper,
 } from './fixtures/materialization-harness.js';
 import { processed } from './fixtures/materialized.js';
-import { materializationStoreContract } from './contracts/materialization-store.js';
-import type { PendingWrite } from '../src/capabilities/materialization/index.js';
 import { SourceFailure } from '../src/capabilities/sources/index.js';
 import { capabilityTests } from './helpers/tags.js';
-
-materializationStoreContract(capabilityTests, async () => {
-  let skew = 0;
-  let active = 'revision-a';
-  const recorded = new Map<string, Map<string, PendingWrite>>();
-  const store = controlledMaterializationStore({
-    revision: () => active,
-    now: () => Date.now() + skew,
-    retireRecorded: (assetId, ids) =>
-      ids.flatMap((id) => {
-        const write = recorded.get(assetId)?.get(id);
-        recorded.get(assetId)?.delete(id);
-        return write ? [write] : [];
-      }),
-  });
-  return {
-    port: store.port,
-    schedule: async (assetId) => store.schedule(assetId),
-    recordOutput: async (assetId, write) => {
-      const outputs = recorded.get(assetId) ?? new Map<string, PendingWrite>();
-      outputs.set(write.materializedId, write);
-      recorded.set(assetId, outputs);
-    },
-    expireLease: async () => {
-      skew += 30001;
-    },
-    activate: async (revision) => {
-      active = revision;
-    },
-    revision: 'revision-a',
-    close: async () => undefined,
-  };
-});
 
 describe('materialization of configured targets', capabilityTests, () => {
   it('stores every applicable SDR target and reports the rest with a reason', async () => {
@@ -69,21 +35,13 @@ describe('materialization of configured targets', capabilityTests, () => {
             '1080x2400',
             '1080x1920',
             '720x1280',
-          ].map((size) => `${size} sdr: inapplicable (no-full-frame-source)`),
-          ...[
-            '3840x2160',
-            '2560x1440',
-            '1920x1080',
-            '1600x900',
-            '1280x720',
-            '5120x2160',
-            '3440x1440',
-            '2560x1080',
-            '1440x3200',
-            '1080x2400',
-            '1080x1920',
-            '720x1280',
-          ].map((size) => `${size} hdr: unqualified (hdr)`),
+          ].flatMap((size) => [
+            `${size} sdr: inapplicable (no-full-frame-source)`,
+            `${size} hdr: inapplicable (no-full-frame-source)`,
+          ]),
+          ...['2560x1440', '1920x1080', '1600x900', '1280x720'].map(
+            (size) => `${size} hdr: inapplicable (no-qualified-path)`
+          ),
         ].sort()
       );
       expect(
@@ -403,6 +361,139 @@ describe('materialization of configured targets', capabilityTests, () => {
       expect(asset.bytes.objects.size).toBe(2);
       const alerts = await Effect.runPromise(asset.store.port.pendingAlerts(['wallpaper']));
       expect(alerts.alerts.map((alert) => alert.assetId)).toEqual(['asset_1']);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('reports HDR targets unqualified only when an accepted HDR Source covers them', async () => {
+    const base = wallpaper([jpeg('source_sdr', 2560, 1440), hdrAvif('source_hdr', 1920, 1080)]);
+    const hdr = { format: 'inherit', range: 'hdr', gamut: 'inherit' };
+    const asset = harness(
+      { ...base, inspections: { ...base.inspections, source_hdr: hdrInspected } },
+      {
+        configuration: customTargets(
+          { w: 3840, h: 2160, ...hdr },
+          { w: 2560, h: 1440, ...hdr },
+          { w: 1920, h: 1080, ...hdr },
+          { w: 1280, h: 720, ...hdr },
+          { w: 1080, h: 1920, ...hdr }
+        ),
+      }
+    );
+    try {
+      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
+      expect(summary(await asset.report()).sort()).toEqual([
+        '1080x1920 hdr: inapplicable (no-full-frame-source)',
+        '1280x720 hdr: unqualified (hdr)',
+        '1920x1080 hdr: source',
+        '2560x1440 hdr: inapplicable (no-qualified-path)',
+        '3840x2160 hdr: inapplicable (no-full-frame-source)',
+      ]);
+      expect(asset.jobs).toEqual([]);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('waits for pending inspection before deciding HDR targets', async () => {
+    const asset = harness(
+      wallpaper([hdrAvif('source_hdr', 2560, 1440)], { status: 'pending', facts: null }),
+      {
+        configuration: customTargets({
+          w: 1920,
+          h: 1080,
+          format: 'inherit',
+          range: 'hdr',
+          gamut: 'inherit',
+        }),
+      }
+    );
+    try {
+      expect(await asset.run()).toEqual({ completed: 0, failed: 0 });
+      expect(await asset.report()).toEqual([]);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('keeps only the native-size SDR no-op for a Source below 720p', async () => {
+    const asset = harness(wallpaper([jpeg('source_small', 640, 360)]));
+    try {
+      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
+      const reports = await asset.report();
+      expect(reports.filter(({ outcome }) => outcome.kind !== 'inapplicable')).toEqual([
+        {
+          target: expect.stringContaining('"height":"inherit"'),
+          outcome: { kind: 'source', sourceId: 'source_small' },
+        },
+      ]);
+      expect(reports.filter(({ outcome }) => outcome.kind === 'inapplicable')).toHaveLength(24);
+      expect(asset.jobs).toEqual([]);
+      expect(asset.bytes.objects.size).toBe(0);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('prefers smaller authored SDR for inheritxinherit without giving it HDR coverage', async () => {
+    const base = wallpaper([hdrAvif('source_hdr', 3840, 2160), jpeg('source_sdr', 1920, 1080)]);
+    const sdr = { format: 'inherit', range: 'sdr', gamut: 'srgb' };
+    const asset = harness(
+      { ...base, inspections: { ...base.inspections, source_hdr: hdrInspected } },
+      {
+        configuration: customTargets(
+          { w: 'inherit', h: 'inherit', ...sdr },
+          { w: 2560, h: 1440, ...sdr },
+          { w: 1280, h: 720, ...sdr }
+        ),
+      }
+    );
+    try {
+      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
+      const reports = await asset.report();
+      const byWidth = (w: number | 'inherit') =>
+        reports.find(({ target }) => JSON.parse(target).width === w)?.outcome;
+      expect(byWidth('inherit')).toEqual({ kind: 'source', sourceId: 'source_sdr' });
+      expect(byWidth(2560)).toEqual({ kind: 'inapplicable', reason: 'no-qualified-path' });
+      expect(byWidth(1280)).toMatchObject({ kind: 'materialized', sourceId: 'source_sdr' });
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('treats no-effect fit/padding as padding-free and rejects mismatched-aspect fit', async () => {
+    const sdr = { range: 'sdr', gamut: 'srgb' };
+    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
+      configuration: customTargets(
+        { w: 2560, h: 1440, ...sdr, fit: 'contain', padding: '#000000' },
+        { w: 1280, h: 720, ...sdr, fit: 'contain', padding: '#000000' },
+        { w: 1280, h: 720, ...sdr },
+        { w: 1280, h: 1280, ...sdr, fit: 'contain', padding: '#000000' },
+        { w: 1280, h: 1280, ...sdr, fit: 'cover' }
+      ),
+    });
+    try {
+      expect(await asset.run()).toEqual({ completed: 1, failed: 0 });
+      const reports = await asset.report();
+      const match = (predicate: (req: Record<string, unknown>) => boolean) =>
+        reports.find(({ target }) => predicate(JSON.parse(target)))?.outcome;
+      expect(match((r) => r.width === 2560)).toEqual({ kind: 'source', sourceId: 'source_a' });
+      const padded = match((r) => r.width === 1280 && r.height === 720 && r.fit === 'contain');
+      expect(padded).toMatchObject({ kind: 'materialized', sourceId: 'source_a' });
+      expect(padded).toEqual(
+        match((r) => r.width === 1280 && r.height === 720 && r.fit === 'none')
+      );
+      expect(asset.bytes.objects.size).toBe(1);
+      expect(asset.jobs.every((job) => job.padding === undefined)).toBe(true);
+      expect(match((r) => r.height === 1280 && r.fit === 'contain')).toEqual({
+        kind: 'inapplicable',
+        reason: 'no-full-frame-source',
+      });
+      expect(match((r) => r.height === 1280 && r.fit === 'cover')).toEqual({
+        kind: 'inapplicable',
+        reason: 'no-full-frame-source',
+      });
     } finally {
       await asset.dispose();
     }

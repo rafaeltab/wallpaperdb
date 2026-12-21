@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -69,19 +69,36 @@ export function AdminDashboard() {
   const [invalid, setInvalid] = useState<string>();
   // One key per draft: resubmitting an unchanged draft replays its plan instead of adding one.
   const [idempotencyKey, setIdempotencyKey] = useState(browserUuid);
+  const active = useRef(true);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const edit = (change: () => void) => {
     change();
     setInvalid(undefined);
     setIdempotencyKey(browserUuid());
   };
   const create = useMutation({
-    mutationFn: (request: { scope: PlanScope; key: string }) =>
-      api.createPlan(request.scope, request.key),
+    mutationFn: async (request: { scope: PlanScope; key: string }) => {
+      try {
+        return await api.createPlan(request.scope, request.key);
+      } finally {
+        inFlight.current = false;
+      }
+    },
+    onSuccess: (plan) => {
+      if (active.current)
+        void navigate({ to: '/admin/plans/$planId', params: { planId: plan.planId } });
+    },
   });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (create.isPending) return;
+    if (inFlight.current || create.isPending) return;
     let scope: PlanScope;
     if (mode === 'types') {
       if (types.length === 0) return setInvalid('Choose at least one Asset type.');
@@ -91,13 +108,8 @@ export function AdminDashboard() {
       if ('error' in parsed) return setInvalid(parsed.error);
       scope = parsed.scope;
     }
-    create.mutate(
-      { scope, key: idempotencyKey },
-      {
-        onSuccess: (plan) =>
-          void navigate({ to: '/admin/plans/$planId', params: { planId: plan.planId } }),
-      }
-    );
+    inFlight.current = true;
+    create.mutate({ scope, key: idempotencyKey });
   };
   const error = invalid ?? create.error?.message;
 

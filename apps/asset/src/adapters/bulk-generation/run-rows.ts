@@ -132,8 +132,12 @@ export async function dispatchFiles(tx: Transaction, runId: string, assetIds: re
     .where(and(inArray(ownedAssets.id, fresh), isNull(ownedAssets.deletedAt)))
     .orderBy(asc(ownedAssets.id));
   if (assets.length === 0) return 0;
+  const context = {
+    occurrence: { source: 'https://wallpaperdb/asset/bulk-generation', id: runId },
+    correlationId: runId,
+  };
   for (const asset of assets)
-    await scheduleMaterialization(tx, asset.id, asset.applicationId, undefined);
+    await scheduleMaterialization(tx, asset.id, asset.applicationId, context);
   const generations = await tx
     .select({ assetId: materializationJobs.assetId, generation: materializationJobs.generation })
     .from(materializationJobs)

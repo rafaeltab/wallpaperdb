@@ -150,7 +150,7 @@ const inspectionExecutionLayer = Layer.effect(
   })
 );
 const BulkGenerationExecution = Context.Service<BulkGenerationExecutionPort>(
-  'asset/http/BulkGenerationExecution'
+  'wallpaperdb.asset.http.BulkGenerationExecution'
 );
 const bulkGenerationExecutionLayer = Layer.effect(
   BulkGenerationExecution,

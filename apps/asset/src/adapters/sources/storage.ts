@@ -13,6 +13,7 @@ import { Context, Effect, Exit, Layer } from 'effect';
 import { stagedFile } from './staged-file.js';
 import {
   Bounded,
+  bounded,
   candidateKey,
   createStagedByteBudget,
   createTransferBudget,
@@ -85,8 +86,8 @@ export function sourceStorageLayer(options: Options) {
       let closing = false;
       const wrapBounded = (deadline: AbortSignal, cause: unknown): never => {
         if (cause instanceof Bounded) throw cause;
-        if (closing) throw new Bounded('shutdown', cause);
-        if (deadline.aborted) throw new Bounded('deadline', cause);
+        if (closing) throw bounded('shutdown', cause);
+        if (deadline.aborted) throw bounded('deadline', cause);
         throw cause;
       };
       const withTransferDeadline = async <A>(
@@ -101,7 +102,7 @@ export function sourceStorageLayer(options: Options) {
             return wrapBounded(deadline, cause);
           }
         });
-      // Inspection children are scoped to their interrupted requests during shutdown.
+      // Inspection children are scoped to interrupted requests during shutdown.
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           closing = true;
@@ -142,7 +143,7 @@ export function sourceStorageLayer(options: Options) {
             { abortSignal: signal }
           );
         } catch (cause) {
-          // Lost success and concurrent conditional writes reconcile against authoritative metadata.
+          // Reconcile lost success and concurrent conditional writes against metadata.
           const head = await client
             .send(new HeadObjectCommand({ Bucket: options.bucket, Key: key }), {
               abortSignal: signal,
@@ -282,27 +283,27 @@ export function sourceStorageLayer(options: Options) {
               const dir = yield* restore(
                 run('read-materialized', async (signal) => {
                   const key = materializedKey(assetId, rendition.materializedId);
-                  // Reserve synchronously before mkdtemp so concurrent reads stay under maxStagedBytes.
+                  // Reserve synchronously before mkdtemp so concurrent reads stay bounded.
                   const reserved = stagedBudget.reserve(rendition.facts.byteLength);
-                  if (!reserved) throw new Bounded('capacity', 'staged-bytes-limit');
+                  if (!reserved) throw bounded('capacity', 'staged-bytes-limit');
                   releaseBytes = reserved;
                   const created = await mkdtemp(
                     join(options.stagingDir ?? tmpdir(), 'wallpaperdb-materialized-')
                   );
                   if (signal.aborted) {
                     await rm(created, { recursive: true, force: true }).catch(() => undefined);
-                    throw new Bounded('shutdown', signal.reason);
+                    throw bounded('shutdown', signal.reason);
                   }
                   stagedDirs.set(created, reserved);
                   stagedDir = created;
                   const deadline = AbortSignal.timeout(
                     Math.min(lifetimeMs, operations.transferTimeoutMs)
                   );
-                  const bounded = AbortSignal.any([signal, deadline]);
+                  const sig = AbortSignal.any([signal, deadline]);
                   try {
                     await withTransfer(async () => {
-                      const body = await get(key, bounded);
-                      if (!(await stageVerified(body, join(created, 'output'), rendition, bounded)))
+                      const body = await get(key, sig);
+                      if (!(await stageVerified(body, join(created, 'output'), rendition, sig)))
                         throw new SourceStorageError({
                           message: 'Stored rendition bytes differ from their facts',
                         });
@@ -313,7 +314,7 @@ export function sourceStorageLayer(options: Options) {
                   }
                   if (signal.aborted) {
                     await removeStaged(created);
-                    throw new Bounded('shutdown', signal.reason);
+                    throw bounded('shutdown', signal.reason);
                   }
                   return created;
                 })

@@ -7,6 +7,7 @@ import {
   BulkGenerationStore,
 } from '../../capabilities/bulk-generation/index.js';
 import { assetBrokerTransport } from '../nats/index.js';
+import { observeWorkflow } from '../telemetry/index.js';
 
 export class BulkGenerationHealth extends Context.Service<
   BulkGenerationHealth,
@@ -83,22 +84,37 @@ export function bulkGenerationWorkerLayer(options: Options) {
           const id = createHash('sha256')
             .update(`bulk-generation:${alert.notificationId}`)
             .digest('hex');
-          yield* broker('notify-failure', () =>
-            connection.jetstream().publish(
-              'asset.operator.notifications',
-              JSON.stringify({
-                id,
-                kind: 'bulk-generation-quarantine',
-                subject: `asset.bulk-generation.${alert.runId}.${alert.assetId}`,
-                reason: 'exhausted',
-                recovery: 'new-scoped-plan',
-              }),
-              { msgID: `bulk-generation-notification:${id}`, timeout: 5000 }
-            )
-          ).pipe(
-            Effect.withSpan('asset.bulk-generation.notify-failure', {
-              attributes: { 'event.id': id, 'asset.id': alert.assetId },
-            })
+          const context = {
+            occurrence: { source: 'https://wallpaperdb/asset/bulk-generation', id: alert.runId },
+            correlationId: alert.runId,
+          };
+          yield* observeWorkflow(
+            'asset.bulk-generation.notify-failure',
+            context,
+            {
+              'event.id': id,
+              'event.causation_id': context.occurrence.id,
+              'event.causation_source': context.occurrence.source,
+              'event.correlation_id': context.correlationId,
+              'asset.id': alert.assetId,
+              'application.id': alert.applicationId,
+              'bulk_generation.run_id': alert.runId,
+              'bulk_generation.notification_id': alert.notificationId,
+            },
+            broker('notify-failure', () =>
+              connection.jetstream().publish(
+                'asset.operator.notifications',
+                JSON.stringify({
+                  id,
+                  kind: 'bulk-generation-quarantine',
+                  subject: `asset.bulk-generation.${alert.runId}.${alert.assetId}`,
+                  reason: 'exhausted',
+                  recovery: 'new-scoped-plan',
+                  context,
+                }),
+                { msgID: `bulk-generation-notification:${id}`, timeout: 5000 }
+              )
+            ).pipe(Effect.as('notified'))
           );
           yield* store.alerted(alert);
         }

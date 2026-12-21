@@ -3,6 +3,7 @@ import { context as otelContext, propagation, trace } from '@opentelemetry/api';
 import { Clock, Effect, Exit } from 'effect';
 import type { CleanupWork } from '../../capabilities/cleanup/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
+import type { MaterializationWork } from '../../capabilities/materialization/index.js';
 
 export function observeWorkflow<A extends string, E, R>(
   name: string,
@@ -58,6 +59,37 @@ export function observeCleanup<A extends string, E, R>(
         : { 'candidate.id': work.target.candidateId }),
       ...(work.attempts === undefined ? {} : { 'event.delivery_attempt': work.attempts }),
       ...(work.leaseId ? { 'cleanup.lease_id': work.leaseId } : {}),
+      ...(context
+        ? {
+            'event.causation_id': context.occurrence.id,
+            'event.causation_source': context.occurrence.source,
+          }
+        : {}),
+      ...(context?.correlationId ? { 'event.correlation_id': context.correlationId } : {}),
+      ...extra,
+    },
+    effect
+  );
+}
+
+/** Restore the initiating operation across a durable materialization transition. */
+export function observeMaterialization<A extends string, E, R>(
+  name: string,
+  work: Pick<MaterializationWork, 'assetId' | 'applicationId' | 'context'> &
+    Partial<Pick<MaterializationWork, 'attempts' | 'leaseId' | 'generation'>>,
+  effect: Effect.Effect<A, E, R>,
+  extra: Readonly<Record<string, string | number>> = {}
+) {
+  const context = work.context;
+  return observeWorkflow(
+    name,
+    context,
+    {
+      'asset.id': work.assetId,
+      'application.id': work.applicationId,
+      ...(work.generation === undefined ? {} : { 'materialization.generation': work.generation }),
+      ...(work.attempts === undefined ? {} : { 'event.delivery_attempt': work.attempts }),
+      ...(work.leaseId ? { 'materialization.lease_id': work.leaseId } : {}),
       ...(context
         ? {
             'event.causation_id': context.occurrence.id,

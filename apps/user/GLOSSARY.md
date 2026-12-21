@@ -42,3 +42,11 @@ _Avoid_: Description, bio
 An append-only record of an accepted change to a Profile or its Handle aliases. Profile events explain recent state changes but are not the source of current Profile state.
 Published event details expire after the configured rolling retention window (30 days by default). Unpublished events remain available for delivery; their age still limits Handle reactivation. Current state and active routing claims survive evidence cleanup.
 _Avoid_: Event-sourced Profile, permanent history
+
+**User erasure**:
+A User's permanent removal request that deletes their Profile, Handle aliases, Profile picture, contributed Wallpapers and Assets, and non-held rolling evidence, while scheduling Clerk identity deletion.
+_Avoid_: Soft delete, anonymization
+
+**Erasure receipt**:
+A short-lived, unauthenticated status token containing no personal data that lets a departed User observe coarse erasure progress and backup expiry dates after their session ends.
+_Avoid_: Deletion log, audit record

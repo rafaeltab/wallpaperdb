@@ -1,6 +1,8 @@
 import type {
   AcceptedSource,
   MaterializedProvenance,
+  QualifiedRenditionTarget,
+  RenditionAlpha,
   SupplementaryFacts,
   RenditionLimits,
   RenditionQualification,
@@ -13,12 +15,9 @@ import { canonicalJson } from './materialization.js';
 import { resolveReuseQualityGate } from './policy.js';
 import type { ProcessingPlan } from './processing-plan.js';
 import {
-  animated,
-  formatByMimeType,
-  intakeRange,
-  requestedFormat,
+  effectiveAlpha,
+  formatSupportsAlpha,
   resolveMaterializationGeometry,
-  withinLimits,
 } from './proportional-geometry.js';
 import { decideRendition } from './rendition-planning.js';
 import { storedProfileFor } from './rendition-reuse.js';
@@ -162,71 +161,65 @@ function pendingInspection(state: SourceState, now: number) {
   return waiting.length > 0 ? Math.max(now, Math.min(...waiting)) : undefined;
 }
 
-interface CoveringSource {
-  readonly source: AcceptedSource;
-  readonly geometry: { readonly width: number; readonly height: number; readonly exact: boolean };
-}
-
-function coveringSources(state: SourceState, request: RenditionRequest): CoveringSource[] {
-  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
-  if (!reference) return [];
-  return state.sources.flatMap((source) => {
-    const geometry = resolveMaterializationGeometry(request, source.facts, reference.facts);
-    return geometry ? [{ source, geometry }] : [];
-  });
-}
-
-function targetFormatFor(
-  request: RenditionRequest,
-  source: AcceptedSource,
-  reference: AcceptedSource
-) {
-  const sourceFormat = formatByMimeType[source.facts.mimeType];
-  return sourceFormat && requestedFormat(request, sourceFormat, reference.facts);
-}
-
-function sourceSuppliesHdr(
-  { source, geometry }: CoveringSource,
-  reference: AcceptedSource,
-  request: RenditionRequest,
-  state: SourceState,
-  limits: RenditionLimits
-) {
-  if (state.inspections?.[source.sourceId]?.facts?.range !== 'hdr') return false;
-  if (!withinLimits(geometry.width, geometry.height, limits)) return false;
-  const format = targetFormatFor(request, source, reference);
-  if (!format || format === 'gif') return false;
-  return request.motion !== 'animated' || animated(source.facts);
-}
-
-function hdrEligible(
-  request: RenditionRequest,
-  state: SourceState,
-  covering: readonly CoveringSource[],
-  limits: RenditionLimits
-) {
+function covered(state: SourceState, request: RenditionRequest) {
   const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
   return (
     reference !== undefined &&
-    covering.some((item) => sourceSuppliesHdr(item, reference, request, state, limits))
+    state.sources.some((source) =>
+      resolveMaterializationGeometry(request, source.facts, reference.facts)
+    )
   );
 }
 
-const hasHdrInspectionStatus = (
-  state: SourceState,
-  covering: readonly CoveringSource[],
-  status: 'failed' | 'uninspectable'
-) =>
-  covering.some(
-    ({ source }) =>
-      intakeRange(source.facts) !== 'sdr' && state.inspections?.[source.sourceId]?.status === status
-  );
+function probeHdrAlpha(
+  target: QualifiedRenditionTarget,
+  sourceAlpha: RenditionAlpha
+): RenditionAlpha {
+  if (target.transparency.kind === 'preserve-alpha') return target.transparency.alpha;
+  if (target.transparency.kind === 'background') return 'opaque';
+  return formatSupportsAlpha(target.format, sourceAlpha) ? sourceAlpha : 'opaque';
+}
 
-function hdrInspectionInapplicable(state: SourceState, covering: readonly CoveringSource[]) {
-  if (hasHdrInspectionStatus(state, covering, 'failed')) return 'inspection-failed' as const;
-  if (hasHdrInspectionStatus(state, covering, 'uninspectable'))
-    return 'source-uninspectable' as const;
-  return undefined;
+/** Lets delivery's own selector and inspection-blocker rules evaluate HDR applicability;
+ * `unqualified(plan)` still blocks storage until HDR materialization is qualified. */
+function hdrProbingQualification(
+  qualification: RenditionQualification,
+  request: RenditionRequest,
+  reference: AcceptedSource
+): RenditionQualification {
+  return {
+    qualify: (input) => {
+      const existing = qualification.qualify(input);
+      if (existing) return existing;
+      const { source, supplementary, target } = input;
+      const alpha = effectiveAlpha(source.facts, supplementary);
+      if (
+        target.range !== 'hdr' ||
+        !supplementary.depth ||
+        !alpha ||
+        !resolveMaterializationGeometry(request, source.facts, reference.facts)
+      )
+        return undefined;
+      return {
+        path: 'sdr-resize',
+        format: target.format,
+        mimeType: target.mimeType,
+        motion: target.motion,
+        range: 'hdr',
+        gamut: target.gamut,
+        depth: target.depth.kind === 'exact' ? target.depth.depth : supplementary.depth,
+        alpha: probeHdrAlpha(target, alpha),
+        gamutOperation: 'keep',
+        alphaOperation: { kind: 'keep' },
+      };
+    },
+    mayQualify: (input) =>
+      qualification.mayQualify(input) ||
+      (input.request.range === 'hdr' &&
+        resolveMaterializationGeometry(input.request, input.source.facts, input.reference.facts) !==
+          undefined),
+    outputs: qualification.outputs,
+  };
 }
 
 /** Selects the supplying Source with delivery's own rules, from the Sources alone, and admits
@@ -242,8 +235,12 @@ export function decideMaterialization(
 ): MaterializationDecision {
   const retryAt = pendingInspection(state, now);
   if (retryAt !== undefined) return { kind: 'pending', retryAt };
-  const covering = coveringSources(state, request);
-  if (covering.length === 0) return { kind: 'inapplicable', reason: 'no-full-frame-source' };
+  if (!covered(state, request)) return { kind: 'inapplicable', reason: 'no-full-frame-source' };
+  const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
+  const activeQualification =
+    request.range === 'hdr' && reference
+      ? hdrProbingQualification(qualification, request, reference)
+      : qualification;
   const decide = (candidate: RenditionRequest) =>
     decideRendition(
       { ...state, materialized: [] },
@@ -251,10 +248,10 @@ export function decideMaterialization(
       undefined,
       limits,
       now,
-      qualification,
+      activeQualification,
       { gate: resolveReuseQualityGate(), excluded: new Set() }
     );
-  return fromRendition(decide(request), request, state, covering, limits, now, decide);
+  return fromRendition(decide(request), request, state, now, decide);
 }
 
 /** A GIF that keeps Source alpha has no path when the selected Source has fractional alpha;
@@ -276,8 +273,6 @@ function fromRendition(
   decision: ReturnType<typeof decideRendition>,
   request: RenditionRequest,
   state: SourceState,
-  covering: readonly CoveringSource[],
-  limits: RenditionLimits,
   now: number,
   decide: (candidate: RenditionRequest) => ReturnType<typeof decideRendition>
 ): MaterializationDecision {
@@ -293,12 +288,6 @@ function fromRendition(
     case 'inspection-failed':
       return { kind: 'inapplicable', reason: decision.kind };
     default:
-      if (request.range === 'hdr') {
-        if (hdrEligible(request, state, covering, limits))
-          return { kind: 'unqualified', reason: 'hdr' };
-        const inspection = hdrInspectionInapplicable(state, covering);
-        if (inspection) return { kind: 'inapplicable', reason: inspection };
-      }
       return { kind: 'inapplicable', reason: unservedReason(request, state, decide) };
   }
 }

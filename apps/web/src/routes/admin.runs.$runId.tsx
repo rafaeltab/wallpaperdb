@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useParams } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import {
   describeTarget,
   type FileFailure,
+  reserveCommand,
   type RunState,
   type RunView,
 } from '@/features/bulk-generation';
@@ -121,6 +122,7 @@ type ControlCommand = {
   readonly runId: string;
   readonly operation: 'pause' | 'resume';
   readonly key: string;
+  readonly release: () => void;
 };
 
 /** Pauses or resumes the run. Each control keeps its key until it succeeds, so a retried
@@ -129,7 +131,6 @@ function Controls({ run }: { run: RunView }) {
   const queryClient = useQueryClient();
   const [keys, setKeys] = useState(() => ({ pause: browserUuid(), resume: browserUuid() }));
   const active = useRef(true);
-  const inFlight = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -142,14 +143,17 @@ function Controls({ run }: { run: RunView }) {
       : run.state === 'pausing' || run.state === 'paused'
         ? ('resume' as const)
         : undefined;
+  const mutationKey = ['bulk-generation', 'control-run', run.runId] as const;
+  const mutating = useIsMutating({ mutationKey }) > 0;
   const control = useMutation({
+    mutationKey,
     mutationFn: async (command: ControlCommand) => {
       try {
         return command.operation === 'pause'
           ? await api.pauseRun(command.runId, command.key)
           : await api.resumeRun(command.runId, command.key);
       } finally {
-        inFlight.current = false;
+        command.release();
       }
     },
     onSuccess: (_run, command) => {
@@ -159,10 +163,12 @@ function Controls({ run }: { run: RunView }) {
     },
   });
   if (!operation) return null;
+  const pending = control.isPending || mutating;
   const dispatch = (next: 'pause' | 'resume') => {
-    if (inFlight.current || control.isPending) return;
-    inFlight.current = true;
-    control.mutate({ runId: run.runId, operation: next, key: keys[next] });
+    if (pending) return;
+    const release = reserveCommand(queryClient, `run:${run.runId}`);
+    if (!release) return;
+    control.mutate({ runId: run.runId, operation: next, key: keys[next], release });
   };
   return (
     <Card>
@@ -177,7 +183,7 @@ function Controls({ run }: { run: RunView }) {
       <CardContent className="space-y-2">
         <Button
           data-testid={`run-${operation}`}
-          disabled={control.isPending}
+          disabled={pending}
           onClick={() => dispatch(operation)}
         >
           {operation === 'pause' ? 'Pause run' : 'Resume run'}

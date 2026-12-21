@@ -169,10 +169,11 @@ export function controlledMaterializationStore(
         return {
           alerts: unnotified
             .filter((job) => applicationIds.includes(job.applicationId))
-            .map(({ assetId, applicationId, notificationId }) => ({
+            .map(({ assetId, applicationId, notificationId, attempts }) => ({
               assetId,
               applicationId,
               notificationId,
+              attempts,
             })),
           unroutable: unnotified.filter((job) => !applicationIds.includes(job.applicationId))
             .length,

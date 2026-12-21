@@ -70,6 +70,7 @@ export interface MaterializationAlert {
   readonly assetId: string;
   readonly applicationId: string;
   readonly notificationId: string;
+  readonly attempts?: number;
   readonly context?: CommandContext;
 }
 

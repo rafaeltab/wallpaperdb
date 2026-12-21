@@ -5,7 +5,9 @@ import {
   customTargets,
   harness,
   hdrAvif,
+  hdrInspected,
   jpeg,
+  png,
   wallpaper,
 } from './fixtures/materialization-harness.js';
 import { processed } from './fixtures/materialized.js';
@@ -274,23 +276,142 @@ describe('materialization outcomes', capabilityTests, () => {
       const asset = harness(
         wallpaper([hdrAvif('source_hdr', 2560, 1440)], { status, facts: null }),
         {
-          configuration: customTargets({
-            w: 1920,
-            h: 1080,
-            format: 'inherit',
-            range: 'hdr',
-            gamut: 'inherit',
-          }),
+          configuration: customTargets(
+            { w: 1920, h: 1080, format: 'inherit', range: 'hdr', gamut: 'inherit' },
+            { w: 1920, h: 1080, format: 'gif', range: 'hdr', gamut: 'inherit' }
+          ),
         }
       );
       try {
         await asset.run();
-        expect((await asset.report())[0]?.outcome).toEqual({ kind: 'inapplicable', reason });
+        const reports = await asset.report();
+        const byFormat = (format: string) =>
+          reports.find(({ target }) => JSON.parse(target).format === format)?.outcome;
+        expect(byFormat('inherit')).toEqual({ kind: 'inapplicable', reason });
+        expect(byFormat('gif')).toEqual({ kind: 'inapplicable', reason: 'no-qualified-path' });
       } finally {
         await asset.dispose();
       }
     }
   );
+
+  it('reports an HDR target inapplicable when the covering HDR Source fails Default alpha preservation', async () => {
+    const base = wallpaper([
+      png('source_alpha', 2560, 1440, true),
+      hdrAvif('source_hdr', 2560, 1440),
+    ]);
+    const asset = harness(
+      {
+        ...base,
+        inspections: {
+          source_alpha: {
+            status: 'inspected',
+            facts: {
+              range: 'sdr',
+              gamut: 'srgb',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'binary',
+            },
+          },
+          source_hdr: hdrInspected,
+        },
+      },
+      {
+        configuration: customTargets({
+          w: 1920,
+          h: 1080,
+          format: 'inherit',
+          range: 'hdr',
+          gamut: 'inherit',
+        }),
+      }
+    );
+    try {
+      await asset.run();
+      expect((await asset.report())[0]?.outcome).toEqual({
+        kind: 'inapplicable',
+        reason: 'no-qualified-path',
+      });
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('uses retained SDR facts instead of inspection-failed when a non-sdr reinspection fails', async () => {
+    const asset = harness(
+      wallpaper([hdrAvif('source_avif', 2560, 1440)], {
+        status: 'failed',
+        facts: { range: 'sdr', gamut: 'srgb', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' },
+      }),
+      {
+        configuration: customTargets({
+          w: 1920,
+          h: 1080,
+          format: 'inherit',
+          range: 'hdr',
+          gamut: 'inherit',
+        }),
+      }
+    );
+    try {
+      await asset.run();
+      expect((await asset.report())[0]?.outcome).toEqual({
+        kind: 'inapplicable',
+        reason: 'no-qualified-path',
+      });
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('reports HDR targets with coerced or composited transparency as unqualified when covered by an HDR Source', async () => {
+    const base = hdrAvif('source_hdr', 2560, 1440);
+    const alphaHdr = { ...base, facts: { ...base.facts, hasAlpha: true } };
+    const asset = harness(
+      wallpaper([alphaHdr], {
+        status: 'inspected',
+        facts: { range: 'hdr', gamut: 'p3', depth: { kind: 'single', bits: 10 }, alpha: 'binary' },
+      }),
+      {
+        configuration: customTargets(
+          {
+            w: 1920,
+            h: 1080,
+            format: 'jpg',
+            range: 'hdr',
+            gamut: 'inherit',
+            transparency: 'coerce',
+          },
+          {
+            w: 1920,
+            h: 1080,
+            format: 'avif',
+            range: 'hdr',
+            gamut: 'inherit',
+            transparency: '#ffffff',
+          },
+          {
+            w: 1920,
+            h: 1080,
+            format: 'avif',
+            range: 'hdr',
+            gamut: 'inherit',
+            transparency: 'coerce',
+          }
+        ),
+      }
+    );
+    try {
+      await asset.run();
+      expect((await asset.report()).map(({ outcome }) => outcome)).toEqual([
+        { kind: 'unqualified', reason: 'hdr' },
+        { kind: 'unqualified', reason: 'hdr' },
+        { kind: 'unqualified', reason: 'hdr' },
+      ]);
+    } finally {
+      await asset.dispose();
+    }
+  });
 });
 
 describe('stored SDR precedence', capabilityTests, () => {

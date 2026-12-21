@@ -16,7 +16,11 @@ import {
 } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild, type NativeChild } from '../native/index.js';
 import { stagedFile } from './staged-file.js';
-import { createStagedByteBudget, type StagedByteBudget } from './storage-helpers.js';
+import {
+  createStagedByteBudget,
+  type StagedByteBudget,
+  type StagedByteReservation,
+} from './storage-helpers.js';
 import { persistentWorkerExits } from './worker-exits.js';
 
 const workerOutcomeSchema = z.union([
@@ -107,7 +111,12 @@ function decodedInput(job: RenditionProcessingJob) {
   };
 }
 
-function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: string) {
+function workerArgument(
+  job: RenditionProcessingJob,
+  depthBits: 8 | 16,
+  dir: string,
+  maxOutputBytes: number
+) {
   return JSON.stringify({
     ...decodedInput(job),
     format: job.format,
@@ -123,7 +132,7 @@ function workerArgument(job: RenditionProcessingJob, depthBits: 8 | 16, dir: str
     depthBits,
     motion: job.motion,
     ...(job.storedProfile ? { profile: job.storedProfile } : {}),
-    maxOutputBytes: job.maxOutputBytes,
+    maxOutputBytes,
     inputPath: join(dir, 'input'),
     stagePath: join(dir, 'stage'),
     // libvips chooses its uncompressed native format from the extension.
@@ -215,7 +224,8 @@ export function renditionProcessorLayer(options: Options) {
       const runInSlot = (
         job: RenditionProcessingJob,
         depthBits: 8 | 16,
-        recordDir: (dir: string) => void
+        recordDir: (dir: string) => void,
+        recordReservation: (reservation: StagedByteReservation) => void
       ) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -237,28 +247,37 @@ export function renditionProcessorLayer(options: Options) {
               (stream) => stream.close()
             );
             if (disposed) return yield* shuttingDown();
+            // Reserve upfront output capacity before launching the worker so concurrent transforms
+            // never exceed stagedBudget.maxBytes on disk.
+            const reservation = yield* Effect.sync(() => {
+              const reserved = stagedBudget.reserveUpTo(job.maxOutputBytes);
+              if (reserved) recordReservation(reserved);
+              return reserved;
+            });
+            if (!reservation) return yield* stagedLimitExceeded();
             const outcome = yield* runNativeChild({
               path: workerPath,
-              argument: workerArgument(job, depthBits, dir),
+              argument: workerArgument(job, depthBits, dir, reservation.bytes),
               input: opened.bytes,
               maxStdoutBytes: maxStdoutBytes(job),
               parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
               onError: workerFailure,
               active: activeChildren,
             });
-            return { dir, outcome };
+            return { dir, outcome, reservation };
           })
         );
 
       const executeBounded = (
         job: RenditionProcessingJob,
         depthBits: 8 | 16,
-        recordDir: (dir: string) => void
+        recordDir: (dir: string) => void,
+        recordReservation: (reservation: StagedByteReservation) => void
       ) =>
         native
           .run(
             job.storedProfile ? 'background' : 'foreground',
-            runInSlot(job, depthBits, recordDir)
+            runInSlot(job, depthBits, recordDir, recordReservation)
           )
           .pipe(
             Effect.catchTag('NativeCapacityExceeded', (cause) =>
@@ -299,38 +318,46 @@ export function renditionProcessorLayer(options: Options) {
               if (stagedBudget.usedBytes() >= stagedBudget.maxBytes)
                 return yield* stagedLimitExceeded();
               let createdDir: string | undefined;
+              let upfrontReservation: StagedByteReservation | undefined;
               const recordDir = (dir: string) => {
                 createdDir = dir;
                 stagedDirs.set(dir, () => undefined);
               };
-              const { dir, outcome } = yield* restore(
-                executeBounded(job, depthBits, recordDir)
+              const recordReservation = (reservation: StagedByteReservation) => {
+                upfrontReservation = reservation;
+              };
+              const { dir, outcome, reservation } = yield* restore(
+                executeBounded(job, depthBits, recordDir, recordReservation)
               ).pipe(
                 Effect.mapError(boundedByShutdown),
                 Effect.onExit((exit) => {
+                  if (!Exit.isFailure(exit)) return Effect.void;
+                  upfrontReservation?.release();
                   const dir = createdDir;
-                  return Exit.isFailure(exit) && dir
-                    ? Effect.promise(() => removeDir(dir))
-                    : Effect.void;
+                  return dir ? Effect.promise(() => removeDir(dir)) : Effect.void;
                 })
               );
               const cleanupDir = Effect.promise(() => removeDir(dir));
               if ('limitExceeded' in outcome) {
+                reservation.release();
                 yield* cleanupDir;
+                if (reservation.bytes < job.maxOutputBytes) return yield* stagedLimitExceeded();
                 return {
                   kind: 'output-limit-exceeded' as const,
                 } satisfies RenditionProcessingResult;
               }
               if (disposed) {
+                reservation.release();
                 yield* cleanupDir;
                 return yield* shuttingDown();
               }
-              const releaseBytes = stagedBudget.reserve(outcome.facts.byteLength);
-              if (!releaseBytes) {
+              if (outcome.facts.byteLength > reservation.bytes) {
+                reservation.release();
                 yield* cleanupDir;
                 return yield* stagedLimitExceeded();
               }
-              stagedDirs.set(dir, releaseBytes);
+              reservation.shrink(outcome.facts.byteLength);
+              stagedDirs.set(dir, reservation.release);
               return openStagedRendition(
                 join(dir, 'output'),
                 outcome.facts,

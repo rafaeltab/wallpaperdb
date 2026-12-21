@@ -60,11 +60,19 @@ const rejectedSchema = z.object({
   ]),
 });
 
+/** Resizable upfront reservation against a shared `StagedByteBudget`. */
+export interface StagedByteReservation {
+  readonly bytes: number;
+  readonly shrink: (actualBytes: number) => void;
+  readonly release: () => void;
+}
+
 /** Synchronous process-scoped byte budget shared across disk-staged rendition files. */
 export interface StagedByteBudget {
   readonly maxBytes: number;
   readonly usedBytes: () => number;
   readonly reserve: (bytes: number) => (() => void) | null;
+  readonly reserveUpTo: (limit: number) => StagedByteReservation | null;
 }
 
 export function createStagedByteBudget(maxBytes: number): StagedByteBudget {
@@ -80,6 +88,28 @@ export function createStagedByteBudget(maxBytes: number): StagedByteBudget {
         if (released) return;
         released = true;
         used -= bytes;
+      };
+    },
+    reserveUpTo(limit: number) {
+      const reserved = Math.min(limit, maxBytes - used);
+      if (reserved <= 0) return null;
+      used += reserved;
+      let current = reserved;
+      let released = false;
+      return {
+        bytes: reserved,
+        shrink(actualBytes: number) {
+          if (released || actualBytes >= current) return;
+          const next = Math.max(0, actualBytes);
+          used -= current - next;
+          current = next;
+        },
+        release() {
+          if (released) return;
+          released = true;
+          used -= current;
+          current = 0;
+        },
       };
     },
   };

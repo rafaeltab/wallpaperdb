@@ -24,7 +24,7 @@
     "apps/asset/test/picture-sources.test.ts": [21330],
     "apps/asset/test/rendition-delivery.test.ts": [53442],
     "apps/asset/test/rendition-processor.test.ts": [102878],
-    "apps/asset/test/source-composition.test.ts": [44610],
+    "apps/asset/test/source-composition.test.ts": [44570],
     "apps/asset/test/source-confirmation.test.ts": [23382],
     "apps/asset/test/source-postgres.test.ts": [57144],
     "apps/asset/test/source-renditions.test.ts": [171491],

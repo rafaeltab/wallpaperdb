@@ -128,7 +128,6 @@ const controlRejection: Record<ControlRejection, ProblemName> = {
   'idempotency-conflict': 'idempotency-conflict',
 };
 
-/** Reading, pausing and resuming runs. */
 export function registerBulkGenerationRunRoutes(
   app: FastifyInstance,
   run: ReturnType<typeof routeRunner>

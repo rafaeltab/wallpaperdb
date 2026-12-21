@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -132,6 +132,34 @@ describe('bulk generation dashboard', componentTests, () => {
     fireEvent.click(screen.getByTestId('admin-create-plan'));
     expect(await screen.findByText(/active configuration changed/)).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('dispatches only one plan creation on synchronous double submission', async () => {
+    let resolveCreate: (value: typeof reference) => void = () => {};
+    api.configuration.mockResolvedValue(configuration);
+    api.createPlan.mockImplementation(
+      () =>
+        new Promise<typeof reference>((resolve) => {
+          resolveCreate = resolve;
+        })
+    );
+    renderPage(<AdminDashboard />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'wallpaper' }));
+    const button = screen.getByTestId('admin-create-plan');
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(api.createPlan).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveCreate(reference);
+    });
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: '/admin/plans/$planId',
+        params: { planId: 'plan_1' },
+      })
+    );
   });
 });
 

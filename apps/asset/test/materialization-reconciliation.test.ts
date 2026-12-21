@@ -1,7 +1,13 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { SourceFailure } from '../src/capabilities/sources/index.js';
-import { customTargets, harness, jpeg, wallpaper } from './fixtures/materialization-harness.js';
+import {
+  customTargets,
+  harness,
+  hdrAvif,
+  jpeg,
+  wallpaper,
+} from './fixtures/materialization-harness.js';
 import { processed } from './fixtures/materialized.js';
 import { asset as reuseAsset, harness as delivery, stored } from './fixtures/materialized-reuse.js';
 import { capabilityTests } from './helpers/tags.js';
@@ -258,6 +264,33 @@ describe('materialization outcomes', capabilityTests, () => {
       await asset.dispose();
     }
   });
+
+  it.each([
+    ['uninspectable', 'source-uninspectable'],
+    ['failed', 'inspection-failed'],
+  ] as const)(
+    'reports an HDR target inapplicable when a potential HDR Source is %s',
+    async (status, reason) => {
+      const asset = harness(
+        wallpaper([hdrAvif('source_hdr', 2560, 1440)], { status, facts: null }),
+        {
+          configuration: customTargets({
+            w: 1920,
+            h: 1080,
+            format: 'inherit',
+            range: 'hdr',
+            gamut: 'inherit',
+          }),
+        }
+      );
+      try {
+        await asset.run();
+        expect((await asset.report())[0]?.outcome).toEqual({ kind: 'inapplicable', reason });
+      } finally {
+        await asset.dispose();
+      }
+    }
+  );
 });
 
 describe('stored SDR precedence', capabilityTests, () => {

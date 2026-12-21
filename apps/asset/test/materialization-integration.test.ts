@@ -41,7 +41,7 @@ describe('materialization after Source acceptance', serviceCompositionTests, () 
     const reports = await stack.report(assetId);
     const counts: Record<string, number> = {};
     for (const { outcome } of reports) counts[outcome.kind] = (counts[outcome.kind] ?? 0) + 1;
-    expect(counts).toEqual({ materialized: 3, source: 2, inapplicable: 8, unqualified: 12 });
+    expect(counts).toEqual({ materialized: 3, source: 2, inapplicable: 20 });
     expect(outcomeOf(reports, '3840x2160 sdr')).toEqual({
       kind: 'inapplicable',
       reason: 'no-full-frame-source',

@@ -37,6 +37,10 @@ export const inspected: SourceInspection = {
   status: 'inspected',
   facts: { range: 'sdr', gamut: 'srgb', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' },
 };
+export const hdrInspected: SourceInspection = {
+  status: 'inspected',
+  facts: { range: 'hdr', gamut: 'p3', depth: { kind: 'single', bits: 10 }, alpha: 'opaque' },
+};
 
 export function jpeg(sourceId: string, width: number, height: number): AcceptedSource {
   return {
@@ -51,6 +55,14 @@ export function jpeg(sourceId: string, width: number, height: number): AcceptedS
       digest: sourceId.padEnd(64, '0'),
       hasAlpha: false,
     },
+  };
+}
+
+export function hdrAvif(sourceId: string, width: number, height: number): AcceptedSource {
+  const source = jpeg(sourceId, width, height);
+  return {
+    ...source,
+    facts: { ...source.facts, model: 'hdr-avif', mimeType: 'image/avif' },
   };
 }
 

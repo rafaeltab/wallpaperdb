@@ -278,8 +278,13 @@ export function makeMaterializationLayer(
       });
 
       return Materialization.of({
-        report: (assetId) => store.outcomes(assetId),
-        announce: (limit) => store.announce(Math.max(1, Math.min(100, Math.floor(limit)))),
+        report: Effect.fn('asset.materialization.report')(function* (assetId) {
+          yield* Effect.annotateCurrentSpan({ 'asset.id': assetId });
+          return yield* store.outcomes(assetId);
+        }),
+        announce: Effect.fn('asset.materialization.announce')(function* (limit) {
+          return yield* store.announce(Math.max(1, Math.min(100, Math.floor(limit))));
+        }),
         run: Effect.fn('asset.materialization.run')(function* (limit) {
           let completed = 0,
             failed = 0;
@@ -293,7 +298,22 @@ export function makeMaterializationLayer(
                   : store.failed(work, revision).pipe(Effect.as('failed' as const))
               ),
               Effect.withSpan('asset.materialization.reconcile', {
-                attributes: { 'asset.id': work.assetId },
+                attributes: {
+                  'asset.id': work.assetId,
+                  'application.id': work.applicationId,
+                  'event.delivery_attempt': work.attempts,
+                  'materialization.generation': work.generation,
+                  'materialization.lease_id': work.leaseId,
+                  ...(work.context
+                    ? {
+                        'event.causation_id': work.context.occurrence.id,
+                        'event.causation_source': work.context.occurrence.source,
+                      }
+                    : {}),
+                  ...(work.context?.correlationId
+                    ? { 'event.correlation_id': work.context.correlationId }
+                    : {}),
+                },
               })
             );
             if (result === 'completed') completed++;

@@ -29,7 +29,13 @@ it(
   'routes exhausted materialization to the authenticated operator inbox and stops retrying',
   serviceCompositionTests,
   async () => {
-    const received: { kind: string; applicationId: string; subject: string; reason: string }[] = [];
+    const received: {
+      kind: string;
+      applicationId: string;
+      subject: string;
+      reason: string;
+      recovery?: string;
+    }[] = [];
     await withCleanupOperationsFixture(
       async (request, response) => {
         if (request.headers.authorization !== 'Bearer operator-inbox-token') {
@@ -132,6 +138,7 @@ it(
           applicationId: 'wallpaper',
           subject: `asset.materialization.${assetId}`,
           reason: 'exhausted',
+          recovery: 'new-scoped-plan',
         });
         expect(reads).toBe(authority.delivery.maxAttempts);
         const { rows } = await pool.query(

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useParams } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -59,7 +59,7 @@ export function RunPage() {
       {run.data && (
         <>
           <Progress run={run.data} />
-          <Controls run={run.data} />
+          <Controls key={run.data.runId} run={run.data} />
           <Replan run={run.data} />
           <RunningFiles run={run.data} />
           <Failures run={run.data} />
@@ -117,11 +117,25 @@ function Progress({ run }: { run: RunView }) {
   );
 }
 
+type ControlCommand = {
+  readonly runId: string;
+  readonly operation: 'pause' | 'resume';
+  readonly key: string;
+};
+
 /** Pauses or resumes the run. Each control keeps its key until it succeeds, so a retried
  * request replays instead of being refused as a new one. */
 function Controls({ run }: { run: RunView }) {
   const queryClient = useQueryClient();
   const [keys, setKeys] = useState(() => ({ pause: browserUuid(), resume: browserUuid() }));
+  const active = useRef(true);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const operation =
     run.state === 'planned' || run.state === 'running'
       ? ('pause' as const)
@@ -129,16 +143,27 @@ function Controls({ run }: { run: RunView }) {
         ? ('resume' as const)
         : undefined;
   const control = useMutation({
-    mutationFn: (next: 'pause' | 'resume') =>
-      next === 'pause'
-        ? api.pauseRun(run.runId, keys.pause)
-        : api.resumeRun(run.runId, keys.resume),
-    onSuccess: (_run, next) => {
-      setKeys((current) => ({ ...current, [next]: browserUuid() }));
-      void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'run', run.runId] });
+    mutationFn: async (command: ControlCommand) => {
+      try {
+        return command.operation === 'pause'
+          ? await api.pauseRun(command.runId, command.key)
+          : await api.resumeRun(command.runId, command.key);
+      } finally {
+        inFlight.current = false;
+      }
+    },
+    onSuccess: (_run, command) => {
+      if (active.current)
+        setKeys((current) => ({ ...current, [command.operation]: browserUuid() }));
+      void queryClient.invalidateQueries({ queryKey: ['bulk-generation', 'run', command.runId] });
     },
   });
   if (!operation) return null;
+  const dispatch = (next: 'pause' | 'resume') => {
+    if (inFlight.current || control.isPending) return;
+    inFlight.current = true;
+    control.mutate({ runId: run.runId, operation: next, key: keys[next] });
+  };
   return (
     <Card>
       <CardHeader>
@@ -153,9 +178,7 @@ function Controls({ run }: { run: RunView }) {
         <Button
           data-testid={`run-${operation}`}
           disabled={control.isPending}
-          onClick={() => {
-            if (!control.isPending) control.mutate(operation);
-          }}
+          onClick={() => dispatch(operation)}
         >
           {operation === 'pause' ? 'Pause run' : 'Resume run'}
         </Button>

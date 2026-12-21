@@ -14,14 +14,11 @@ export class SourceStorageError extends Data.TaggedError('SourceStorageError')<{
   readonly message: string;
 }> {}
 
-export class Bounded extends Error {
-  constructor(
-    readonly bound: 'deadline' | 'shutdown' | 'capacity',
-    override readonly cause: unknown
-  ) {
-    super(bound);
-  }
-}
+export class Bounded extends Data.TaggedError('SourceStorageBounded')<{
+  readonly bound: 'deadline' | 'shutdown' | 'capacity';
+  readonly cause: unknown;
+}> {}
+export const bounded = (bound: Bounded['bound'], cause: unknown) => new Bounded({ bound, cause });
 
 export const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
 export const sourceKey = (asset: string, source: string) =>
@@ -118,7 +115,8 @@ export function createStagedByteBudget(maxBytes: number): StagedByteBudget {
 export function createTransferBudget(maxConcurrent: number) {
   let active = 0;
   const claim = () => {
-    if (active >= maxConcurrent) throw new Bounded('capacity', 'storage-transfer-limit');
+    if (active >= maxConcurrent)
+      throw new Bounded({ bound: 'capacity', cause: 'storage-transfer-limit' });
     active++;
     let released = false;
     return () => {
@@ -148,7 +146,9 @@ export function parseMandatoryInspection(stdout: Buffer) {
   return { kind: 'verified' as const, facts };
 }
 
-class Oversized extends Error {}
+class Oversized extends Data.TaggedError('SourceStorageOversized')<{
+  readonly limit: number;
+}> {}
 
 export async function stageVerified(
   body: Readable,
@@ -161,7 +161,8 @@ export async function stageVerified(
   const verify = new Transform({
     transform(chunk: Buffer, _encoding, done) {
       length += chunk.length;
-      if (length > expected.facts.byteLength) return done(new Oversized());
+      if (length > expected.facts.byteLength)
+        return done(new Oversized({ limit: expected.facts.byteLength }));
       hash.update(chunk);
       done(null, chunk);
     },

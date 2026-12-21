@@ -7,7 +7,7 @@ import {
   BulkGenerationStore,
 } from '../../capabilities/bulk-generation/index.js';
 import { assetBrokerTransport } from '../nats/index.js';
-import { observeWorkflow } from '../telemetry/index.js';
+import { currentTraceContext, observeWorkflow } from '../telemetry/index.js';
 
 export class BulkGenerationHealth extends Context.Service<
   BulkGenerationHealth,
@@ -101,20 +101,24 @@ export function bulkGenerationWorkerLayer(options: Options) {
               'bulk_generation.run_id': alert.runId,
               'bulk_generation.notification_id': alert.notificationId,
             },
-            broker('notify-failure', () =>
-              connection.jetstream().publish(
-                'asset.operator.notifications',
-                JSON.stringify({
-                  id,
-                  kind: 'bulk-generation-quarantine',
-                  subject: `asset.bulk-generation.${alert.runId}.${alert.assetId}`,
-                  reason: 'exhausted',
-                  recovery: 'new-scoped-plan',
-                  context,
-                }),
-                { msgID: `bulk-generation-notification:${id}`, timeout: 5000 }
-              )
-            ).pipe(Effect.as('notified'))
+            Effect.gen(function* () {
+              const traceContext = yield* currentTraceContext;
+              yield* broker('notify-failure', () =>
+                connection.jetstream().publish(
+                  'asset.operator.notifications',
+                  JSON.stringify({
+                    id,
+                    kind: 'bulk-generation-quarantine',
+                    subject: `asset.bulk-generation.${alert.runId}.${alert.assetId}`,
+                    reason: 'exhausted',
+                    recovery: 'new-scoped-plan',
+                    context: { ...context, ...traceContext },
+                  }),
+                  { msgID: `bulk-generation-notification:${id}`, timeout: 5000 }
+                )
+              );
+              return 'notified' as const;
+            })
           );
           yield* store.alerted(alert);
         }

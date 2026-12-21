@@ -1,10 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { describeTarget, type PlanReadiness, type PlanView } from '@/features/bulk-generation';
+import {
+  describeTarget,
+  type PlanReadiness,
+  type PlanView,
+  reserveCommand,
+} from '@/features/bulk-generation';
 import { browserBulkGenerationApi } from '@/features/bulk-generation/adapters/http';
 import { browserUuid } from '@/lib/browser-uuid';
 
@@ -156,19 +161,25 @@ function StartRun({ plan }: { plan: PlanView }) {
   // One key per plan page: a retried start replays instead of being refused as a new request.
   const [idempotencyKey] = useState(browserUuid);
   const active = useRef(true);
-  const inFlight = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
     };
   }, []);
+  const mutationKey = ['bulk-generation', 'start-plan', plan.planId] as const;
+  const mutating = useIsMutating({ mutationKey }) > 0;
   const start = useMutation({
-    mutationFn: async (command: { readonly planId: string; readonly key: string }) => {
+    mutationKey,
+    mutationFn: async (command: {
+      readonly planId: string;
+      readonly key: string;
+      readonly release: () => void;
+    }) => {
       try {
         return await api.startPlan(command.planId, command.key);
       } finally {
-        inFlight.current = false;
+        command.release();
       }
     },
     onSuccess: (run, command) => {
@@ -177,10 +188,12 @@ function StartRun({ plan }: { plan: PlanView }) {
       if (active.current) void navigate({ to: '/admin/runs/$runId', params: { runId: run.runId } });
     },
   });
+  const pending = start.isPending || mutating;
   const dispatch = () => {
-    if (plan.readiness !== 'ready' || inFlight.current || start.isPending) return;
-    inFlight.current = true;
-    start.mutate({ planId: plan.planId, key: idempotencyKey });
+    if (plan.readiness !== 'ready' || pending) return;
+    const release = reserveCommand(queryClient, `plan:${plan.planId}`);
+    if (!release) return;
+    start.mutate({ planId: plan.planId, key: idempotencyKey, release });
   };
   return (
     <Card>
@@ -204,7 +217,7 @@ function StartRun({ plan }: { plan: PlanView }) {
         ) : (
           <Button
             data-testid="plan-start"
-            disabled={plan.readiness !== 'ready' || start.isPending}
+            disabled={plan.readiness !== 'ready' || pending}
             onClick={dispatch}
           >
             Start run

@@ -1,6 +1,6 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context as otelContext, propagation, trace } from '@opentelemetry/api';
-import { Clock, Effect, Exit } from 'effect';
+import { Clock, Effect, Exit, Option } from 'effect';
 import type { CleanupWork } from '../../capabilities/cleanup/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import type { MaterializationWork } from '../../capabilities/materialization/index.js';
@@ -72,7 +72,21 @@ export function observeCleanup<A extends string, E, R>(
   );
 }
 
-/** Restore the initiating operation across a durable materialization transition. */
+export const currentTraceContext: Effect.Effect<
+  Pick<CommandContext, 'traceparent' | 'tracestate'>
+> = Effect.gen(function* () {
+  const carrier: Record<string, string> = {};
+  const span = yield* OtelTracer.currentOtelSpan.pipe(Effect.option);
+  propagation.inject(
+    Option.isSome(span) ? trace.setSpan(otelContext.active(), span.value) : otelContext.active(),
+    carrier
+  );
+  return {
+    ...(carrier.traceparent ? { traceparent: carrier.traceparent } : {}),
+    ...(carrier.tracestate ? { tracestate: carrier.tracestate } : {}),
+  };
+});
+
 export function observeMaterialization<A extends string, E, R>(
   name: string,
   work: Pick<MaterializationWork, 'assetId' | 'applicationId' | 'context'> &

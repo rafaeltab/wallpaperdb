@@ -12,4 +12,5 @@ export type {
   TargetSummary,
 } from './contract';
 export { BulkGenerationError } from './contract';
+export { reserveCommand } from './coordination';
 export { assetIdScope, describeTarget, maxAssetIds } from './scope';

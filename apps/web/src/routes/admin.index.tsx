@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -6,7 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { assetIdScope, maxAssetIds, type PlanScope } from '@/features/bulk-generation';
+import {
+  assetIdScope,
+  maxAssetIds,
+  type PlanScope,
+  reserveCommand,
+} from '@/features/bulk-generation';
 import { browserBulkGenerationApi } from '@/features/bulk-generation/adapters/http';
 import { browserUuid } from '@/lib/browser-uuid';
 
@@ -59,6 +64,7 @@ function ActiveRevision() {
 
 export function AdminDashboard() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const configuration = useQuery({
     queryKey: bulkGenerationConfigurationKey,
     queryFn: ({ signal }) => api.configuration(signal),
@@ -70,7 +76,6 @@ export function AdminDashboard() {
   // One key per draft: resubmitting an unchanged draft replays its plan instead of adding one.
   const [idempotencyKey, setIdempotencyKey] = useState(browserUuid);
   const active = useRef(true);
-  const inFlight = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -82,12 +87,19 @@ export function AdminDashboard() {
     setInvalid(undefined);
     setIdempotencyKey(browserUuid());
   };
+  const mutationKey = ['bulk-generation', 'create-plan'] as const;
+  const mutating = useIsMutating({ mutationKey }) > 0;
   const create = useMutation({
-    mutationFn: async (request: { scope: PlanScope; key: string }) => {
+    mutationKey,
+    mutationFn: async (request: {
+      readonly scope: PlanScope;
+      readonly key: string;
+      readonly release: () => void;
+    }) => {
       try {
         return await api.createPlan(request.scope, request.key);
       } finally {
-        inFlight.current = false;
+        request.release();
       }
     },
     onSuccess: (plan) => {
@@ -95,10 +107,11 @@ export function AdminDashboard() {
         void navigate({ to: '/admin/plans/$planId', params: { planId: plan.planId } });
     },
   });
+  const pending = create.isPending || mutating;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (inFlight.current || create.isPending) return;
+    if (pending) return;
     let scope: PlanScope;
     if (mode === 'types') {
       if (types.length === 0) return setInvalid('Choose at least one Asset type.');
@@ -108,8 +121,9 @@ export function AdminDashboard() {
       if ('error' in parsed) return setInvalid(parsed.error);
       scope = parsed.scope;
     }
-    inFlight.current = true;
-    create.mutate({ scope, key: idempotencyKey });
+    const release = reserveCommand(queryClient, 'create-plan');
+    if (!release) return;
+    create.mutate({ scope, key: idempotencyKey, release });
   };
   const error = invalid ?? create.error?.message;
 
@@ -190,8 +204,8 @@ export function AdminDashboard() {
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
-            <Button type="submit" disabled={create.isPending} data-testid="admin-create-plan">
-              {create.isPending ? 'Planning…' : 'Create plan'}
+            <Button type="submit" disabled={pending} data-testid="admin-create-plan">
+              {pending ? 'Planning…' : 'Create plan'}
             </Button>
           </form>
         </CardContent>

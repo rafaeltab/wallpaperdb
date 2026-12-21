@@ -35,6 +35,12 @@ it(
       subject: string;
       reason: string;
       recovery?: string;
+      context?: {
+        occurrence: { source: string; id: string };
+        correlationId?: string;
+        traceparent?: string;
+        tracestate?: string;
+      };
     }[] = [];
     await withCleanupOperationsFixture(
       async (request, response) => {
@@ -66,6 +72,12 @@ it(
         );
         if (created.outcome !== 'created') throw new Error('Expected Asset');
         const assetId = created.assetId;
+        const traceContext = {
+          occurrence: { source: 'https://test/wallpaper', id: 'accept-source' },
+          correlationId: 'corr-materialization-notice',
+          traceparent: '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01',
+          tracestate: 'vendor=value',
+        };
         const accepted = await sources.runPromise(SourceStore);
         await Effect.runPromise(
           accepted.transact(assetId, null, (state) => {
@@ -83,7 +95,7 @@ it(
               },
             });
             state.defaultSourceId = 'source_notice';
-            return { state, result: undefined };
+            return { state, result: undefined, cleanupContext: traceContext };
           })
         );
         let reads = 0;
@@ -139,6 +151,7 @@ it(
           subject: `asset.materialization.${assetId}`,
           reason: 'exhausted',
           recovery: 'new-scoped-plan',
+          context: traceContext,
         });
         expect(reads).toBe(authority.delivery.maxAttempts);
         const { rows } = await pool.query(

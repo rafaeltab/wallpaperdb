@@ -353,4 +353,30 @@ describe('bulk generation run', componentTests, () => {
     });
     expect(screen.queryByText('stale run 2 error')).not.toBeInTheDocument();
   });
+
+  it('keeps an in-flight run control blocked after navigating away and back to the same run', async () => {
+    const firstPause = deferred<ReturnType<typeof run>>();
+    api.run.mockImplementation(async (id: string) => run({ runId: id, state: 'running' }));
+    api.pauseRun.mockReturnValueOnce(firstPause.promise);
+
+    const view = renderPage(<RunPage />);
+    view.client.setQueryData(['bulk-generation', 'run', 'run_2'], run({ runId: 'run_2' }));
+    fireEvent.click(await screen.findByTestId('run-pause'));
+    await waitFor(() => expect(api.pauseRun).toHaveBeenCalledTimes(1));
+
+    params.runId = 'run_2';
+    view.rerenderPage(<RunPage />);
+    expect(screen.getByTestId('run-pause')).toBeEnabled();
+
+    params.runId = 'run_1';
+    view.rerenderPage(<RunPage />);
+    expect(screen.getByTestId('run-pause')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('run-pause'));
+    expect(api.pauseRun).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      firstPause.resolve(run({ runId: 'run_1', state: 'pausing' }));
+    });
+    await waitFor(() => expect(screen.getByTestId('run-pause')).toBeEnabled());
+  });
 });

@@ -399,6 +399,7 @@ export function materializationPostgresLayer(options: Options) {
               assetId: row.assetId,
               applicationId: row.applicationId,
               notificationId: row.notificationId,
+              attempts: row.attempts,
               ...(row.context ? { context: row.context } : {}),
             }));
             return { alerts, unroutable };

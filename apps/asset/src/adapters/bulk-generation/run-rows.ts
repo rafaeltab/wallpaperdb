@@ -10,6 +10,7 @@ import {
   type RunWork,
   runStates,
 } from '../../capabilities/bulk-generation/index.js';
+import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import {
   bulkGenerationRunFiles,
   bulkGenerationRuns,
@@ -113,7 +114,12 @@ export async function runWorkOf(
 }
 /** Schedules per-Asset generation of the Assets that exist and are not yet files of the run,
  * in Asset order, and records each as running at its scheduled generation. */
-export async function dispatchFiles(tx: Transaction, runId: string, assetIds: readonly string[]) {
+export async function dispatchFiles(
+  tx: Transaction,
+  runId: string,
+  assetIds: readonly string[],
+  traceContext?: Pick<CommandContext, 'traceparent' | 'tracestate'>
+) {
   if (assetIds.length === 0) return 0;
   const known = await tx
     .select({ assetId: bulkGenerationRunFiles.assetId })
@@ -132,9 +138,10 @@ export async function dispatchFiles(tx: Transaction, runId: string, assetIds: re
     .where(and(inArray(ownedAssets.id, fresh), isNull(ownedAssets.deletedAt)))
     .orderBy(asc(ownedAssets.id));
   if (assets.length === 0) return 0;
-  const context = {
+  const context: CommandContext = {
     occurrence: { source: 'https://wallpaperdb/asset/bulk-generation', id: runId },
     correlationId: runId,
+    ...traceContext,
   };
   for (const asset of assets)
     await scheduleMaterialization(tx, asset.id, asset.applicationId, context);

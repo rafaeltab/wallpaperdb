@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import { Effect } from 'effect';
 import {
   type BulkGenerationStorePort,
   dispatches,
@@ -13,6 +14,7 @@ import {
   materializationJobs,
   materializationOutcomes,
 } from '../../db/schema.js';
+import { currentTraceContext } from '../telemetry/index.js';
 import {
   activeRevision,
   BulkGenerationPersistenceError,
@@ -306,41 +308,45 @@ export function runOperations(run: Persist, leaseMs: number): RunOperations {
         })
       ),
     dispatch: (work, page) =>
-      run('dispatch', (db) =>
-        db.transaction(async (tx) => {
-          const row = await lockRun(tx, work);
-          if (!dispatches(row.state)) {
-            // Paused or replaced since the claim: the run's next pass only settles.
-            const [released] = await tx
-              .update(bulkGenerationRuns)
-              .set({ leaseId: null, availableAt: new Date() })
-              .where(leasedRun(work))
-              .returning();
-            if (!released) throw runClaimLost();
-            return { work: await runWorkOf(tx, released, work.leaseId), finished: true };
-          }
-          // A replayed or concurrent dispatch from a stale cursor never runs twice.
-          if (row.cursor !== work.cursor || row.exhausted) throw runClaimLost();
-          const dispatched = await dispatchFiles(tx, work.runId, page.assetIds);
-          await tx
-            .update(bulkGenerationRuns)
-            .set({
-              state: 'running',
-              cursor: page.cursor,
-              exhausted: page.done,
-              dispatched: sql`${bulkGenerationRuns.dispatched} + ${dispatched}`,
-              skipped: sql`${bulkGenerationRuns.skipped} + ${
-                page.skipped + page.assetIds.length - dispatched
-              }`,
+      currentTraceContext.pipe(
+        Effect.flatMap((traceContext) =>
+          run('dispatch', (db) =>
+            db.transaction(async (tx) => {
+              const row = await lockRun(tx, work);
+              if (!dispatches(row.state)) {
+                // Paused or replaced since the claim: the run's next pass only settles.
+                const [released] = await tx
+                  .update(bulkGenerationRuns)
+                  .set({ leaseId: null, availableAt: new Date() })
+                  .where(leasedRun(work))
+                  .returning();
+                if (!released) throw runClaimLost();
+                return { work: await runWorkOf(tx, released, work.leaseId), finished: true };
+              }
+              // A replayed or concurrent dispatch from a stale cursor never runs twice.
+              if (row.cursor !== work.cursor || row.exhausted) throw runClaimLost();
+              const dispatched = await dispatchFiles(tx, work.runId, page.assetIds, traceContext);
+              await tx
+                .update(bulkGenerationRuns)
+                .set({
+                  state: 'running',
+                  cursor: page.cursor,
+                  exhausted: page.done,
+                  dispatched: sql`${bulkGenerationRuns.dispatched} + ${dispatched}`,
+                  skipped: sql`${bulkGenerationRuns.skipped} + ${
+                    page.skipped + page.assetIds.length - dispatched
+                  }`,
+                })
+                .where(leasedRun(work));
+              const result = await finishOrRenew(tx, work, leaseMs);
+              if (!result.row) throw runClaimLost();
+              return {
+                work: await runWorkOf(tx, result.row, work.leaseId),
+                finished: result.finished,
+              };
             })
-            .where(leasedRun(work));
-          const result = await finishOrRenew(tx, work, leaseMs);
-          if (!result.row) throw runClaimLost();
-          return {
-            work: await runWorkOf(tx, result.row, work.leaseId),
-            finished: result.finished,
-          };
-        })
+          )
+        )
       ),
     releaseRun: (work) =>
       run('release-run', async (db) => {

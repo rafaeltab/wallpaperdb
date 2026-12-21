@@ -74,19 +74,25 @@ export function createDelayedImageMiddleware(): (
     if (req.method === 'POST' && segments.length === 2 && segments[1] === 'release') {
       const contentType =
         typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : 'image/png';
-      void readBody(req).then((body) => {
-        aborted.delete(token);
-        const payload = { body, contentType };
-        const held = pending.get(token);
-        if (held) {
-          pending.delete(token);
-          sendImage(held, payload);
-        } else {
-          released.set(token, payload);
-        }
-        res.statusCode = 204;
-        res.end();
-      });
+      void readBody(req)
+        .then((body) => {
+          aborted.delete(token);
+          const payload = { body, contentType };
+          const held = pending.get(token);
+          if (held) {
+            pending.delete(token);
+            sendImage(held, payload);
+          } else {
+            released.set(token, payload);
+          }
+          res.statusCode = 204;
+          res.end();
+        })
+        .catch(() => {
+          if (!res.writableEnded) {
+            res.destroy();
+          }
+        });
       return;
     }
 

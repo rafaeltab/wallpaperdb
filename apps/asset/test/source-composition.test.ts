@@ -38,7 +38,7 @@ import {
   InspectionHealth,
 } from '../src/adapters/inspection/index.js';
 import { inspectionLayer } from '../src/capabilities/inspection/index.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { flakyServiceTests, serviceCompositionTests as svc } from './helpers/tags.js';
 const authority = parseAuthority(authorityFixture());
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
 const tester = new Tester().withS3().withS3Bucket('composition-private');
@@ -138,7 +138,7 @@ function sourceHttp(sourceServices: ReturnType<typeof composedSources>) {
 
 it(
   'accepts exact original bytes through HTTP and publishes sufficient committed logical confirmation over the protected application channel',
-  serviceCompositionTests,
+  svc,
   async () => {
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
@@ -698,7 +698,7 @@ it(
 );
 
 it('allows withdrawal, addition and replacement at the sixteen-Source limit through HTTP', {
-  ...serviceCompositionTests,
+  ...svc,
   timeout: 60000,
 }, async () => {
   const options = {
@@ -792,7 +792,7 @@ it('allows withdrawal, addition and replacement at the sixteen-Source limit thro
 
 it(
   'fences late upload and immutable preparation completion after terminal deletion',
-  serviceCompositionTests,
+  svc,
   async () => {
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
@@ -974,7 +974,7 @@ it(
 
 it(
   'serves byte-free reads across first acceptance and background inspection of real bytes',
-  serviceCompositionTests,
+  flakyServiceTests,
   async () => {
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({

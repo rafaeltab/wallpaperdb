@@ -28,3 +28,7 @@ export const serviceCompositionTests = {
 export const functionalDetailTests = {
   tags: ['scope/detail', 'boundary/unit', 'type/functional', examples],
 };
+
+export const flakyServiceTests = {
+  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+};

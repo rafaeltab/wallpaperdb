@@ -12,7 +12,8 @@ WallpaperDB treats NATS JetStream as a bounded event transport rather than a per
 
 ## User erasure, terminal fences, and holds
 
-- **Scope and orchestration**: `User` owns the durable User erasure workflow, coordinating Clerk deletion, `profile.deleted`, `DeleteAsset` for the Profile picture, and `Wallpaper` deletion. User erasure always deletes both the Profile and all contributed Wallpapers and Assets, sharing the Wallpaper deletion path used for takedowns.
+- **Scope and orchestration**: `User` owns the durable User erasure workflow, coordinating Clerk deletion, `profile.deleted`, `DeleteAsset` for the Profile picture, `EraseContributor` in `Wallpaper`, and `EraseOwner` directly in `Asset`. User erasure always deletes both the Profile and all contributed Wallpapers and Assets, sharing the Wallpaper deletion path used for takedowns.
+- **Owner-level erasure fences**: `Wallpaper` records a bounded erased-contributor fence (`EraseContributor`, TTL ≥ max JWT + 7-day stream `max_age`, default 14 days) rejecting late creation requests from still-valid stateless Clerk JWTs, deletes all existing Wallpapers for that `Profile ID`, and confirms completion. `Asset` records a bounded erased-owner fence (`EraseOwner`, default 14 days) rejecting late or in-flight `CreateAsset` commands without creating a live Asset or storing `ownerSubject`, terminally deletes and scrubs all existing `owned_assets` and `asset_commands` for that `(ownerNamespace, ownerSubject)`, and confirms completion. `User` marks the `Erasure receipt` complete only after `Wallpaper`, `Asset`, and `Clerk` all confirm.
 - **Rolling evidence**: Erasure actively purges non-held rolling evidence (`User` `Profile event` details and `Asset` retired `Private evidence retention` bytes).
 - **Terminal fences**: On terminal Asset deletion, `Asset` scrubs `owned_assets.owner_subject` to `NULL` and scrubs `ownerSubject` from `asset_commands.canonical`. The PII-free `(asset_id, deleted_at)` row remains permanent per [ADR 0011](./0011-unlink-profile-pictures-before-asynchronous-media-deletion.md) and [ADR 0012](./0012-own-stable-assets-and-immutable-sources-in-media.md); completed `asset_commands` rows may expire after 30 days once stream and quarantine windows have passed.
 - **Erasure progress**: `User` issues a high-entropy, PII-free Erasure receipt token storing only coarse stage statuses/counts and the 14-day backup/queue expiry date, auto-deleted after 14 days.
@@ -23,10 +24,11 @@ WallpaperDB treats NATS JetStream as a bounded event transport rather than a per
 - **Service-owned backfill**: `User`, `Wallpaper`, `Asset`, and `Color Extractor` each expose an internal chunked snapshot/backfill API with per-owner monotonic version fencing. Gateway never reads another service's PostgreSQL database directly.
 - **Durable color measurements**: `Color Extractor` gains its own durable PostgreSQL store to preserve first-Default-Source `Color measurements` ([ADR 0012](./0012-own-stable-assets-and-immutable-sources-in-media.md)), serve Gateway backfill, and delete measurements when a Wallpaper or Asset is deleted.
 - **Standardized Gateway OpenSearch migrations and rollbacks**:
-  1. Deploy `Gateway v2` alongside `Gateway v1`, each owning its versioned physical indices (`*_v1`, `*_v2`) and its own separate NATS durable consumer names so both receive every live create, update, and `*.deleted` erasure.
-  2. Keep `Gateway v2` out of load-balancer traffic until chunked authoritative backfill completes and live NATS consumers catch up.
-  3. Shift traffic gradually from `v1` to `v2` (canary cutover).
-  4. Keep `Gateway v1` alive and consuming live events (including `*.deleted`) for roughly 24 hours after reaching 100% on `v2`, allowing instant GDPR-safe rollback without resurrecting erased data, then shut down `v1`, remove its NATS durable consumers, and drop `*_v1` indices.
+  1. Deploy `Gateway v2` alongside `Gateway v1`, each owning its versioned physical indices (`*_v1`, `*_v2`) and its own separate version-scoped NATS durable consumers (including a single consolidated `profile.>` consumer per deployment) so both receive every live create, update, and `*.deleted` erasure.
+  2. Apply OpenSearch upserts and deletes using monotonic `version_type=external` (with `index.gc_deletes >= 14d`) so PII-free Lucene version tombstones reject any redelivered upsert or stale backfill chunk with `version <= v_del`.
+  3. Keep `Gateway v2` out of load-balancer traffic until chunked authoritative backfill completes and live NATS consumers catch up.
+  4. Shift traffic gradually from `v1` to `v2` (canary cutover).
+  5. Keep `Gateway v1` alive and consuming live events (including `*.deleted`) for roughly 24 hours after reaching 100% on `v2`, allowing instant GDPR-safe rollback without resurrecting erased data, then shut down `v1`, remove its NATS durable consumers, and drop `*_v1` indices.
 
 ## Backups, restore, and other GDPR rights
 

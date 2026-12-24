@@ -79,7 +79,7 @@ describe('startup configuration', functionalDetailTests, () => {
       assetServiceUrl: 'http://127.0.0.1:3003',
       assetPublicPath: '/asset',
       port: 3004,
-      opensearchProfileIndex: undefined,
+      opensearchProfileIndex: 'profiles',
       opensearchAssetColorsIndex: undefined,
       projectionVersion: 1,
       redisEnabled: false,
@@ -94,6 +94,11 @@ describe('startup configuration', functionalDetailTests, () => {
       quotaFallbackMaxVisitors: 10000,
       cursorExpirationMs: 604800000,
     });
+  });
+  it('gives a later projection version its own Profile index', () => {
+    expect(loadConfig({ ...environment, PROJECTION_VERSION: '2' }).opensearchProfileIndex).toBe(
+      'profiles_v2'
+    );
   });
   it('redacts successfully loaded credentials when configuration is inspected', () => {
     const config = loadConfig({

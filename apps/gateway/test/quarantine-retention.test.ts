@@ -23,7 +23,7 @@ afterAll(() => tester.destroy());
 
 async function start() {
   const runtime = ManagedRuntime.make(
-    natsProjectionLayer({ url: tester.nats.config.endpoints.fromHost }).pipe(
+    natsProjectionLayer({ url: tester.nats.config.endpoints.fromHost, projectionVersion: 1 }).pipe(
       Layer.provide(
         Layer.succeed(ProjectCatalogue, { record: () => Effect.die('Unexpected projection') })
       )

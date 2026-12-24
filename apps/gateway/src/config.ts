@@ -101,7 +101,6 @@ export const gatewayConfig = Effect.gen(function* () {
     opensearchUsername: optional(Configuration.String('OPENSEARCH_USERNAME')),
     opensearchPassword: optional(Configuration.Redacted('OPENSEARCH_PASSWORD')),
     natsUrl: Configuration.schema(urlString, 'NATS_URL'),
-    // Deployments that run side by side need different versions.
     projectionVersion: positive('PROJECTION_VERSION', 1),
     natsStream: Configuration.String('NATS_STREAM').pipe(Configuration.withDefault('WALLPAPER')),
     redisHost: Configuration.NonEmptyString('REDIS_HOST').pipe(
@@ -159,7 +158,13 @@ export const gatewayConfig = Effect.gen(function* () {
       ? Effect.fail(
           new GatewayConfigurationError({ message: 'Invalid gateway configuration', fields })
         )
-      : Effect.succeed(config);
+      : Effect.succeed({
+          ...config,
+          // A new version replays retained events, which must not reach the index of another version.
+          opensearchProfileIndex:
+            config.opensearchProfileIndex ??
+            (config.projectionVersion === 1 ? 'profiles' : `profiles_v${config.projectionVersion}`),
+        });
   })
 );
 

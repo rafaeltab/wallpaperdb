@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { componentTests, quarantinedUiTests } from './helpers/tags';
+import App from '../src/App';
+import { componentTests, uiCompositionTests } from './helpers/tags';
 
 const { getToken } = vi.hoisted(() => ({ getToken: vi.fn(async () => 'test-token') }));
 
@@ -44,10 +45,9 @@ describe('App upload notification navigation', () => {
     expect(onOpenChange).toHaveBeenCalledTimes(2);
   });
 
-  // Quarantined pending #1254.
   it(
     'returns from Browse to an in-progress upload through its notification in the production provider tree',
-    quarantinedUiTests,
+    uiCompositionTests,
     async () => {
       const basePath = (import.meta.env.VITE_BASE_PATH || '').replace(/\/$/, '');
       window.history.replaceState({}, '', `${basePath}/upload`);
@@ -107,7 +107,6 @@ describe('App upload notification navigation', () => {
           });
         })
       );
-      const { default: App } = await import('../src/App');
       const user = userEvent.setup();
       render(<App />);
 

@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { finished } from 'node:stream/promises';
+import { pipeline } from 'node:stream/promises';
 import { Effect } from 'effect';
 import { type RenditionProcessingJob, SourceFailure } from '../../capabilities/sources/index.js';
 import { type ActiveNative, type HdrToolchain, runNativeTool } from '../native/index.js';
@@ -44,6 +43,9 @@ interface AvifInfo {
   readonly alpha: 'absent' | 'straight' | 'premultiplied';
   readonly transformed: boolean;
   readonly gainMap: boolean;
+  readonly icc: boolean;
+  /** `maxCLL,maxPALL` when the container states a content light level. */
+  readonly clli: string | undefined;
   readonly frames: number;
 }
 
@@ -67,9 +69,11 @@ function flags(info: string) {
   const range = field(info, 'Range');
   const transformations = field(info, 'Transformations');
   const gainMap = field(info, 'Gain map');
+  const icc = field(info, 'ICC Profile');
   if (range !== 'Full' && range !== 'Limited') return undefined;
-  if (transformations === undefined || gainMap === undefined) return undefined;
+  if (transformations === undefined || gainMap === undefined || icc === undefined) return undefined;
   return {
+    icc: icc !== 'Absent',
     fullRange: range === 'Full',
     transformed: transformations !== 'None',
     gainMap: gainMap !== 'Absent',
@@ -100,6 +104,10 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
     matrix,
     alpha,
     ...stated,
+    clli: /^(\d+),\s*(\d+)$/
+      .exec(field(info, 'CLLI') ?? '')
+      ?.slice(1)
+      .join(','),
     frames: frames ? Number(frames) : 1,
   };
 }
@@ -125,45 +133,40 @@ interface HdrAvifRun {
 const persistent = (cause: unknown) =>
   new SourceFailure({ operation: 'resize-rendition', cause, persistent: true });
 
-/** A tool that rejects the bytes it was given does so again on every retry; a killed tool or a
- * host fault does not. */
-function toolFailure(cause: unknown) {
+const failed = (cause: unknown) => new SourceFailure({ operation: 'resize-rendition', cause });
+
+/** A tool that exits on its own while reading the Source rejects those bytes again on every
+ * retry. A killed tool does not, and neither does a tool working on generated intermediates,
+ * whose failures are host faults. */
+function sourceRejected(cause: unknown) {
   const exit =
     cause instanceof Error && typeof cause.cause === 'object' && cause.cause !== null
       ? { code: Reflect.get(cause.cause, 'code'), aborted: Reflect.get(cause.cause, 'aborted') }
       : undefined;
-  const rejected = typeof exit?.code === 'number' && exit.aborted === false;
-  return new SourceFailure({
-    operation: 'resize-rendition',
-    cause,
-    ...(rejected ? { persistent: true as const } : {}),
-  });
+  return typeof exit?.code === 'number' && exit.aborted === false
+    ? persistent(cause)
+    : failed(cause);
 }
 
-async function stageSource(run: HdrAvifRun, path: string) {
+async function stageSource(run: HdrAvifRun, path: string, signal: AbortSignal) {
   const { byteLength, digest } = run.job.sourceFacts;
   const hash = createHash('sha256');
-  const writer = createWriteStream(path, { flags: 'wx' });
   let length = 0;
-  try {
+  const bounded = async function* () {
     for await (const chunk of run.input) {
       length += chunk.length;
-      if (length > byteLength) break;
+      if (length > byteLength) return;
       hash.update(chunk);
-      if (!writer.write(chunk)) await once(writer, 'drain');
+      yield chunk;
     }
-    writer.end();
-    await finished(writer);
-  } catch (error) {
-    writer.destroy();
-    throw error;
-  }
+  };
+  await pipeline(bounded, createWriteStream(path, { flags: 'wx' }), { signal });
   return length === byteLength && hash.digest('hex') === digest;
 }
 
-async function digestFile(path: string) {
+async function digestFile(path: string, signal: AbortSignal) {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
   return hash.digest('hex');
 }
 
@@ -206,6 +209,7 @@ const singleLayer = (info: AvifInfo, job: RenditionProcessingJob) =>
   info.frames === 1 &&
   !info.gainMap &&
   !info.transformed &&
+  !info.icc &&
   info.width === job.sourceFacts.width &&
   info.height === job.sourceFacts.height;
 
@@ -258,44 +262,37 @@ export function processHdrAvif(run: HdrAvifRun) {
     output: join(run.dir, 'output'),
   };
   const threads = String(run.threads);
-  const tool = (
-    path: string,
-    args: readonly string[],
-    extra?: { onStdout?: (c: Buffer) => void }
-  ) =>
-    runNativeTool({
-      path,
-      args,
-      maxStdoutBytes: 16384,
-      onError: toolFailure,
-      active: run.active,
-      ...extra,
-    });
-  const inspect = (path: string) =>
-    tool(toolchain.avifdec, ['--info', path]).pipe(
+  const tool = (path: string, args: readonly string[], onError = failed) =>
+    runNativeTool({ path, args, maxStdoutBytes: 16384, onError, active: run.active });
+  const inspect = (path: string, onError = failed) =>
+    tool(toolchain.avifdec, ['--info', path], onError).pipe(
       Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))
     );
   return Effect.gen(function* () {
     const intact = yield* Effect.tryPromise({
-      try: () => stageSource(run, paths.source),
+      try: (signal) => stageSource(run, paths.source, signal),
       catch: (cause) => new SourceFailure({ operation: 'stage-rendition', cause }),
     });
     if (!intact) return yield* persistent(new HdrAvifError('Source bytes differ from their facts'));
-    const source = sourceEncoding(run, yield* inspect(paths.source));
+    const source = sourceEncoding(run, yield* inspect(paths.source, sourceRejected));
     if (!source) return yield* persistent(new HdrAvifError('Source is not the qualified model'));
     const alpha = source.info.alpha !== 'absent';
-    yield* tool(toolchain.avifdec, [
-      '-j',
-      threads,
-      '-c',
-      'dav1d',
-      '-d',
-      '16',
-      '--png-compress',
-      '0',
-      paths.source,
-      paths.decoded,
-    ]);
+    yield* tool(
+      toolchain.avifdec,
+      [
+        '-j',
+        threads,
+        '-c',
+        'dav1d',
+        '-d',
+        '16',
+        '--png-compress',
+        '0',
+        paths.source,
+        paths.decoded,
+      ],
+      sourceRejected
+    );
     const coverage = codedAlphaCoverage(run.bits);
     yield* runNativeTool({
       path: toolchain.ffmpeg,
@@ -335,7 +332,7 @@ export function processHdrAvif(run: HdrAvifRun) {
         paths.resized,
       ],
       failOnDiagnostics: true,
-      onError: toolFailure,
+      onError: failed,
       active: run.active,
     });
     // A separate pass: extracting alpha from a split of the resize graph crashes FFmpeg 8.1.2.
@@ -360,7 +357,7 @@ export function processHdrAvif(run: HdrAvifRun) {
         ],
         failOnDiagnostics: true,
         onStdout: coverage.add,
-        onError: toolFailure,
+        onError: failed,
         active: run.active,
       });
     yield* tool(toolchain.avifenc, [
@@ -382,6 +379,7 @@ export function processHdrAvif(run: HdrAvifRun) {
       `${source.info.primaries}/${source.info.transfer}/${source.info.matrix}`,
       '-r',
       source.info.fullRange ? 'full' : 'limited',
+      ...(source.info.clli ? ['--clli', source.info.clli] : []),
       '--ignore-exif',
       '--ignore-xmp',
       '--ignore-profile',
@@ -396,7 +394,7 @@ export function processHdrAvif(run: HdrAvifRun) {
     if (size.size > run.maxOutputBytes) return { limitExceeded: true as const };
     if (!encoded) return yield* persistent(new HdrAvifError('Output facts are unreadable'));
     const digest = yield* Effect.tryPromise({
-      try: () => digestFile(paths.output),
+      try: (signal) => digestFile(paths.output, signal),
       catch: (cause) => new SourceFailure({ operation: 'stage-rendition', cause }),
     });
     return { facts: outputFacts(encoded, size.size, digest, coverage.result()) };

@@ -7,7 +7,6 @@ import {
 import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
-  AccessExportErased,
   AccessExportUnavailable,
   type ExportedProfile,
   type ExportedProfileEvent,
@@ -59,12 +58,10 @@ function exportedEvent(row: typeof outboxEvents.$inferSelect): ExportedProfileEv
 
 const unavailable = (cause: unknown) =>
   new AccessExportUnavailable({ owner: 'user', cause: databaseDiagnostic(cause) });
-const reported = <A, E>(operation: Effect.Effect<A, E | AccessExportUnavailable>) =>
+const reported = <A>(operation: Effect.Effect<A, AccessExportUnavailable>) =>
   operation.pipe(
     Effect.tapError((error) =>
-      error instanceof AccessExportUnavailable
-        ? Effect.logError('Access export records could not be read', { cause: error.cause })
-        : Effect.void
+      Effect.logError('Access export records could not be read', { cause: error.cause })
     )
   );
 
@@ -122,13 +119,7 @@ export const profileRecordStoreLayer = Layer.effect(
               signal
             ),
           catch: unavailable,
-        }).pipe(
-          Effect.flatMap((records) =>
-            records ? Effect.succeed(records) : Effect.fail(new AccessExportErased())
-          ),
-          reported,
-          Effect.withSpan('access-export.records.read')
-        ),
+        }).pipe(reported, Effect.withSpan('access-export.records.read')),
       isErased: (profileId) =>
         Effect.tryPromise({
           try: (signal) => database.run((db) => isProfileErased(db, profileId), signal),

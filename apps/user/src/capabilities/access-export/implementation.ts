@@ -1,5 +1,6 @@
 import { Clock, Effect, Layer } from 'effect';
-import { AccessExportErased, AccessExports, OwnedRecords, ProfileRecordStore } from './contract.js';
+import { profileErased } from '../profile/index.js';
+import { AccessExports, OwnedRecords, ProfileRecordStore } from './contract.js';
 
 const dayMs = 86_400_000;
 export const accessExportsLayer = (policy: { readonly profileEvidenceRetentionDays: number }) =>
@@ -13,13 +14,17 @@ export const accessExportsLayer = (policy: { readonly profileEvidenceRetentionDa
           const now = yield* Clock.currentTimeMillis;
           const eventsAfter = new Date(now - policy.profileEvidenceRetentionDays * dayMs);
           const local = yield* records.read(profileId, eventsAfter);
+          if (!local) return profileErased();
           const [wallpapers, assets] = yield* Effect.all(
             [owned.wallpapers(profileId), owned.assets(profileId)],
             { concurrency: 'unbounded' }
           );
           // An erasure that began during these reads may already have emptied one owner.
-          if (yield* records.isErased(profileId)) return yield* new AccessExportErased();
-          return { exportedAt: new Date(now), profileId, ...local, wallpapers, assets };
+          if (yield* records.isErased(profileId)) return profileErased();
+          return {
+            _tag: 'Exported' as const,
+            data: { exportedAt: new Date(now), profileId, ...local, wallpapers, assets },
+          };
         }),
       });
     })

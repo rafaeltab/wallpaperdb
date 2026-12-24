@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   type AccessExport,
   type AccessExports,
-  AccessExportErased,
   AccessExportUnavailable,
 } from '../src/capabilities/access-export/index.js';
+import { profileErased } from '../src/capabilities/profile/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { auth, services } from './http-fixture.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
@@ -64,7 +64,7 @@ describe('access export HTTP adapter', drivingAdapterUnitTests, () => {
     const principals: unknown[] = [];
     const app = await application((principal) => {
       principals.push(principal);
-      return Effect.succeed(data);
+      return Effect.succeed({ _tag: 'Exported', data });
     });
     try {
       const response = await app.inject({
@@ -109,7 +109,10 @@ describe('access export HTTP adapter', drivingAdapterUnitTests, () => {
 
   it('represents a User without a Profile or picture as null', async () => {
     const app = await application(() =>
-      Effect.succeed({ ...data, profile: null, aliases: [], pictureAssetId: null, events: [] })
+      Effect.succeed({
+        _tag: 'Exported',
+        data: { ...data, profile: null, aliases: [], pictureAssetId: null, events: [] },
+      })
     );
     try {
       const response = await app.inject({ url: '/profile/me/export', headers: auth });
@@ -132,7 +135,7 @@ describe('access export HTTP adapter', drivingAdapterUnitTests, () => {
   });
 
   it('answers 410 without data for an erased User', async () => {
-    const app = await application(() => Effect.fail(new AccessExportErased()));
+    const app = await application(() => Effect.succeed(profileErased()));
     try {
       const response = await app.inject({ url: '/profile/me/export', headers: auth });
       expect(response.statusCode).toBe(410);

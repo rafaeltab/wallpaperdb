@@ -52,6 +52,7 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
             profilePictureBucket: 'profile-pictures',
             natsUrl: nats.endpoints.fromHost,
             natsStream: nats.streams[0] ?? 'WALLPAPER',
+            assetStream: 'ASSET',
             otelServiceName: 'asset-test',
             maxResizeWidth: 7680,
             maxResizeHeight: 4320,

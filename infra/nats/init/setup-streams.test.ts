@@ -59,10 +59,10 @@ if (args[0] === 'stream' && args[1] === 'info') {
 }
 
 // classification/uncertain: detail/unit — runs a real sh process over temp files; scripts/ tags this pattern service-composition/integration.
-describe("Profile projection stream setup", functionalDetailTests, () => {
+describe("Event stream setup", functionalDetailTests, () => {
 	it("updates existing streams in place without deleting or recreating retained events", () => {
-		const calls = setupStreams("WALLPAPER,PROFILE");
-		for (const name of ["WALLPAPER", "PROFILE"]) {
+		const calls = setupStreams("WALLPAPER,PROFILE,ASSET");
+		for (const name of ["WALLPAPER", "PROFILE", "ASSET"]) {
 			const edit = calls.find((args) => args[1] === "edit" && args[2] === name);
 			expect(edit).toContain("--max-age=0");
 			expect(edit).toContain("--force");
@@ -72,9 +72,9 @@ describe("Profile projection stream setup", functionalDetailTests, () => {
 		);
 	});
 
-	it("creates Wallpaper and Profile streams without age-based event expiry", () => {
+	it("creates Wallpaper, Profile and Asset streams without age-based event expiry", () => {
 		const calls = setupStreams();
-		for (const name of ["WALLPAPER", "PROFILE"]) {
+		for (const name of ["WALLPAPER", "PROFILE", "ASSET"]) {
 			const creation = calls.find(
 				(args) => args[1] === "add" && args[2] === name,
 			);
@@ -82,5 +82,9 @@ describe("Profile projection stream setup", functionalDetailTests, () => {
 			expect(creation).toContain("--max-msgs=-1");
 			expect(creation).toContain("--max-bytes=-1");
 		}
+		// Asset's protected command subjects belong to its own broker account.
+		expect(
+			calls.find((args) => args[1] === "add" && args[2] === "ASSET"),
+		).toContain("asset.analysis-input.>");
 	});
 });

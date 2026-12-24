@@ -8,6 +8,8 @@ import {
 } from './adapters/assets/index.js';
 import { CatalogPostgresLayer } from './adapters/catalog/index.js';
 import {
+  AnalysisInputPublisherHealth,
+  analysisInputPublisherLayer,
   ConsumerHealth,
   EventsHealth,
   OutboxHealth,
@@ -39,6 +41,8 @@ import {
   cleanupWorkerLayer,
   CleanupHealth,
 } from './adapters/cleanup/index.js';
+import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
+import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
 import { sourcesLayer } from './capabilities/sources/index.js';
 import { makeMaterializationLayer } from './capabilities/materialization/index.js';
 import {
@@ -85,6 +89,7 @@ function authorityComposition(config: Config) {
       sourceAuthors: undefined,
       inspection: undefined,
       bulkGeneration: undefined,
+      analysisInputs: undefined,
       native: processNativeWorkLayer(),
     };
   const persistence = lifecyclePostgresLayer({
@@ -151,6 +156,15 @@ function authorityComposition(config: Config) {
   const sourcePublisher = sourceConfirmationsLayer(commandOptions).pipe(
     Layer.provide(sourcePersistence)
   );
+  const analysisInputPersistence = analysisInputPostgresLayer({ databaseUrl: config.databaseUrl });
+  const analysisInputs = {
+    persistence: analysisInputPersistence,
+    services: analysisInputsLayer({
+      readLifetimeMs: authority.sourceOperations.readLifetimeMs,
+    }).pipe(
+      Layer.provide(Layer.mergeAll(analysisInputPersistence, sourcePersistence, sourceStorage))
+    ),
+  };
   const cleanupPersistence = cleanupPostgresLayer({
     databaseUrl: config.databaseUrl,
     ...authority.delivery,
@@ -261,7 +275,15 @@ function authorityComposition(config: Config) {
   );
   const authors = Layer.merge(inspectedLifecycle, authentication);
   const sourceAuthors = Layer.merge(sources, authentication);
-  return { operations, authors, sourceAuthors, inspection, bulkGeneration, native };
+  return {
+    operations,
+    authors,
+    sourceAuthors,
+    inspection,
+    bulkGeneration,
+    analysisInputs,
+    native,
+  };
 }
 
 interface AppOptions {
@@ -314,6 +336,11 @@ export function assetLayer(
     Layer.provide(Layer.merge(catalog, events))
   );
   const outbox = natsOutboxLayer(eventOptions).pipe(Layer.provide(Layer.merge(catalog, events)));
+  const analysisInputPublisher = authority.analysisInputs
+    ? analysisInputPublisherLayer({ ...eventOptions, stream: config.assetStream }).pipe(
+        Layer.provide(Layer.merge(authority.analysisInputs.persistence, events))
+      )
+    : Layer.succeed(AnalysisInputPublisherHealth, { check: () => Effect.succeed(true) });
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
@@ -322,6 +349,7 @@ export function assetLayer(
       const broker = yield* EventsHealth;
       const consumer = yield* ConsumerHealth;
       const publisher = yield* OutboxHealth;
+      const analysisInputs = yield* AnalysisInputPublisherHealth;
       const protectedAuthority = yield* AuthorityHealth;
       return AvailabilityProbe.of({
         inspect: () =>
@@ -339,6 +367,7 @@ export function assetLayer(
               consumer: Effect.all([
                 consumer.check(),
                 publisher.check(),
+                analysisInputs.check(),
                 protectedAuthority.check(),
               ]).pipe(Effect.map((checks) => checks.every(Boolean))),
               otel: Effect.succeed(!config.otelEndpoint || options.otelHealthy === true),
@@ -348,7 +377,17 @@ export function assetLayer(
       });
     })
   ).pipe(
-    Layer.provide(Layer.mergeAll(catalog, assets, events, consumers, outbox, authority.operations))
+    Layer.provide(
+      Layer.mergeAll(
+        catalog,
+        assets,
+        events,
+        consumers,
+        outbox,
+        analysisInputPublisher,
+        authority.operations
+      )
+    )
   );
   const services = Layer.merge(delivery, availabilityLayer.pipe(Layer.provide(probe))).pipe(
     Layer.provideMerge(tracingLayer)
@@ -368,6 +407,8 @@ export function createApp(config: Config, options: AppOptions = {}): Promise<Fas
       sourceServices: authority.sourceAuthors,
       inspectionServices: authority.inspection,
       bulkGenerationServices: authority.bulkGeneration,
+      analysisInputServices: authority.analysisInputs?.services,
+      analysisServiceToken: config.analysisServiceToken,
     }
   );
 }

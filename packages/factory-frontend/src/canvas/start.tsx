@@ -28,6 +28,18 @@ function refreshSearchSelection(
   return { ...selection, issue: hit.issue, revision };
 }
 
+/**
+ * Board refreshes must not take the dialog's controls away from under a click. The board
+ * itself proves its own actions current; only other selections wait for the repeated search.
+ */
+function isSelectionCurrent(
+  selection: StartSelection | undefined,
+  boardAction: Action | undefined,
+  searchCurrent: boolean
+) {
+  return boardAction ? boardAction.version === selection?.action.version : searchCurrent;
+}
+
 function StartSearchResults({
   result,
   loading,
@@ -125,11 +137,8 @@ export function Start({
     [context, setContext] = useState('');
   const currentAction = picked && actions[picked.action.id];
   const currentIssue = picked && issues[picked.issue.id];
-  // Board refreshes must not take the dialog's controls away from under a click. The board
-  // itself proves its own actions current; only other selections wait for the repeated search.
-  const selectionCurrent = currentAction
-    ? currentAction.version === picked.action.version
-    : !loading && !error && resultRevision === indexRevision;
+  const searchCurrent = !loading && !error && resultRevision === indexRevision;
+  const selectionCurrent = isSelectionCurrent(picked, currentAction, searchCurrent);
   useEffect(() => {
     if (!picked || picked.revision === indexRevision || !currentAction) return;
     setPicked((selection) =>

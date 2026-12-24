@@ -29,7 +29,7 @@ Exhausted Source confirmations, cleanup and inspection wait for an operator to r
 
 Asset forgets a completed command after 30 days, so an older message could create a second Asset. Keep the total age a command can reach under 30 days. It can wait in `ASSET_COMMANDS`, then in `ASSET_QUARANTINE`, and recovery puts it back in `ASSET_COMMANDS` with a fresh age. The default limits allow 7 + 14 + 7 = 28 days. Recovering the same command a second time can exceed 30.
 
-Don't change the limit of `MEDIA_QUARANTINE`, `USER_QUARANTINE`, `COLOR_EXTRACTOR_QUARANTINE` or `VARIANT_GENERATOR_QUARANTINE`. Their services lower exactly 30 days, the former limit, to 14 and refuse to start with any other limit.
+You can also raise the 14-day limit of `USER_QUARANTINE` and `COLOR_EXTRACTOR_QUARANTINE`, but not to exactly 30 days. That was the former limit, so their services lower it to 14 at the next start. They warn about any other longer limit and refuse to start with a shorter one.
 
 ## Processing and storage limits
 

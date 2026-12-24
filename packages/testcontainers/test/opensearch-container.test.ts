@@ -1,5 +1,6 @@
 import { Client } from '@opensearch-project/opensearch';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { GenericContainer } from 'testcontainers';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenSearchContainer, type StartedOpenSearchContainer } from '../src/index.js';
 import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
@@ -106,5 +107,21 @@ describe('OpenSearchContainer configuration', functionalDetailTests, () => {
     expect(() => new OpenSearchContainer(image).withPassword('weakpwd')).toThrowError(
       /Password "weakpwd" is too weak/
     );
+  });
+
+  it("should keep the caller's JVM options next to its own", async () => {
+    class InspectableContainer extends OpenSearchContainer {
+      get javaOptions() {
+        return this.environment.OPENSEARCH_JAVA_OPTS?.split(' ');
+      }
+    }
+    const notStarted = new Error('No container is started in this test');
+    using _start = vi.spyOn(GenericContainer.prototype, 'start').mockRejectedValue(notStarted);
+    const container = new InspectableContainer(image);
+    container.withEnvironment({ OPENSEARCH_JAVA_OPTS: '-XX:G1HeapRegionSize=4m' });
+
+    await expect(container.start()).rejects.toBe(notStarted);
+
+    expect(container.javaOptions).toEqual(['-XX:TieredStopAtLevel=1', '-XX:G1HeapRegionSize=4m']);
   });
 });

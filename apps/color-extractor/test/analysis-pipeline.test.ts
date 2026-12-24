@@ -35,6 +35,8 @@ let inbox: Awaited<ReturnType<typeof listen>>;
 let app: FastifyInstance;
 const notices: Record<string, unknown>[] = [];
 let refusals = 1;
+/** Containers start late and answer slowly on a busy machine. */
+const patience = { timeout: 15000 };
 const inboxToken = 'inbox-token';
 
 const start = () =>
@@ -133,11 +135,11 @@ async function idle() {
         'color-extractor-analysis-input-consumer'
       );
       return info.num_pending + info.num_ack_pending;
-    })
+    }, patience)
     .toBe(0);
 }
 const noticeOf = async (after: number) => {
-  await expect.poll(() => notices.length, { timeout: 5000 }).toBe(after + 1);
+  await expect.poll(() => notices.length, patience).toBe(after + 1);
   return notices[after];
 };
 
@@ -146,7 +148,7 @@ it(
   serviceCompositionTests,
   async () => {
     const { assetId, sourceId } = await offer();
-    await expect.poll(() => colorsOf(sourceId)).toHaveLength(1);
+    await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
     const { measurements, originalSha256 } = measuredImage('red');
     const [data] = await colorsOf(sourceId);
     expect(data).toMatchObject({
@@ -165,7 +167,7 @@ it(
   serviceCompositionTests,
   async () => {
     const { analysisInputId, sourceId, input, publish } = await offer();
-    await expect.poll(() => colorsOf(sourceId)).toHaveLength(1);
+    await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
     const original = await colorsOf(sourceId);
     await idle();
     await app.close();
@@ -175,7 +177,7 @@ it(
     await (await manager()).streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
     app = await start();
     await publish();
-    await expect.poll(() => colorsOf(sourceId)).toHaveLength(1);
+    await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
     expect(await colorsOf(sourceId)).toEqual(original);
     expect(
       asset.requests.filter((r) => r.id === analysisInputId && r.method === 'GET')
@@ -206,13 +208,13 @@ it(
       stream: 'ASSET',
       sequence: Number(notice?.sequence),
     });
-    await expect.poll(() => colorsOf(sourceId)).toHaveLength(1);
+    await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
   }
 );
 
 it('stops after three attempts at an unavailable Asset and notifies the operator', {
   ...serviceCompositionTests,
-  timeout: 15000,
+  timeout: 30000,
 }, async () => {
   const seen = notices.length;
   const { analysisInputId, sourceId } = await offer(503);

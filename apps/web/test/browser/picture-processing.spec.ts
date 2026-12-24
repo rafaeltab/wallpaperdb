@@ -187,6 +187,26 @@ it.each(['worker', 'fallback'])(
 );
 
 it(
+  'encodes only the retained frames of a source exceeding the output budget',
+  drivenAdapterIntegrationTests,
+  async () => {
+    vi.stubGlobal('Worker', undefined);
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob');
+    const controller = new AbortController();
+    const source = await openPictureSource(manyFrameGif(2), controller.signal, {
+      maxPixels: 16_000_000,
+      maxDecodedBytes: 64 * 1024 * 1024,
+    });
+    try {
+      await source.process(initialPictureCrop(source), policy, controller.signal);
+      expect(encode).toHaveBeenCalledTimes(40);
+    } finally {
+      source.dispose();
+    }
+  }
+);
+
+it(
   'keeps normal-rate source frames subject to the output budget',
   drivenAdapterIntegrationTests,
   async () => {

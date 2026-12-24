@@ -244,14 +244,30 @@ async function previewGif(
   offscreen: boolean
 ): Promise<Extract<PictureJobResult, { ok: true }>> {
   let dimensions: PictureDimensions | undefined;
+  let frameCount = 0;
   // Validate every frame before letting the browser animate the local source.
   for (const step of decodePictureGif(bytes, limits)) {
     await yieldPictureWork(signal, offscreen);
     if (step.kind === 'size') dimensions = { width: step.width, height: step.height };
+    else if (step.kind === 'frame') frameCount++;
   }
   signal.throwIfAborted();
   if (!dimensions) throw new Error('Unable to decode this GIF picture.');
-  return { ok: true, blob: job.file.slice(0, job.file.size, 'image/gif'), ...dimensions };
+  return {
+    ok: true,
+    blob: job.file.slice(0, job.file.size, 'image/gif'),
+    ...dimensions,
+    frameCount,
+  };
+}
+
+/** Full-rate encoding of these sources always fails after encoding every frame that fits. */
+function requireOutputFrameCapacity(
+  { frameCount = 0, policy }: Extract<PictureJob, { action: 'process' }>,
+  maximumOutputFrames: number
+) {
+  if (policy.animation.available && frameCount > Math.max(1, maximumOutputFrames))
+    throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
 }
 
 /** Both the worker and cooperative UI fallback own all fitting attempts for one source. */
@@ -271,19 +287,20 @@ export async function gifPictureJob(
   if (job.action === 'preview') return previewGif(job, bytes, limits, signal, offscreen);
   let quality = job.policy.encoding.animationQuality;
   const minimumQuality = Math.min(20, quality);
+  const maximumOutputFrames = Math.floor(
+    limits.maxDecodedBytes / (job.policy.output.width * job.policy.output.height * 4)
+  );
   let durations: number[] = [];
   let frameLimitError: OutputFrameLimitError | undefined;
   while (true) {
     await yieldPictureWork(signal, offscreen);
     let attempt: GifAttempt;
     try {
+      requireOutputFrameCapacity(job, maximumOutputFrames);
       attempt = await gifPictureAttempt(job, signal, offscreen, bytes, limits, quality);
     } catch (cause) {
       if (!(cause instanceof OutputFrameLimitError)) throw cause;
       frameLimitError = cause;
-      const maximumOutputFrames = Math.floor(
-        limits.maxDecodedBytes / (job.policy.output.width * job.policy.output.height * 4)
-      );
       // GIF intervals are at least 20 ms. The 50 ms plan groups at most three
       // source frames, plus at most two trailing frames merged into the last group.
       durations = await gifFrameDurations(

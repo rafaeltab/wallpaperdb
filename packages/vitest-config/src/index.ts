@@ -4,8 +4,10 @@ import {
 	mergeConfig,
 	type ViteUserConfig,
 } from "vitest/config";
+import type { BrowserProviderOption } from "vitest/node";
 import { acquirePreViteSlots, type DockerSlotMode } from "./coverage-slots.js";
 import { defaults } from "./defaults.js";
+import { serveScriptsFromNode } from "./node-served-browser.js";
 import { createTestingGlossaryTags, TestTagPolicy } from "./test-tags.js";
 import { VitestTestExecutions } from "./vitest-test-executions.js";
 
@@ -210,14 +212,34 @@ export function defineNativeConfig(
 }
 
 interface BrowserTestConfig {
-	test?: { browser?: { enabled?: boolean }; projects?: unknown };
+	test?: {
+		browser?: { enabled?: boolean; provider?: object };
+		projects?: unknown;
+	};
+}
+
+// Peer variants of Vitest give callers separate, incompatible provider types.
+function isProviderOption(provider: object): provider is BrowserProviderOption {
+	return "providerFactory" in provider;
 }
 
 export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 	if (!config.test?.browser?.enabled || config.test.projects)
 		throw new Error("defineBrowserConfig requires a single browser project");
+	const { provider } = config.test.browser;
 	return finalizeConfig(
-		mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+		mergeConfig(
+			mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+			provider && isProviderOption(provider)
+				? {
+						test: {
+							browser: {
+								provider: serveScriptsFromNode(provider),
+							},
+						},
+					}
+				: {},
+		),
 		"always",
 	);
 }

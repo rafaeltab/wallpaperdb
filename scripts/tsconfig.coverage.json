@@ -10,5 +10,5 @@
 		"sourceMap": true,
 		"inlineSources": true
 	},
-	"include": ["operator-inbox.ts"]
+	"include": ["operator-inbox.ts", "test-ports.ts"]
 }

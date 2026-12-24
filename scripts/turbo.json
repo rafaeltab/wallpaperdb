@@ -2,7 +2,12 @@
 	"extends": ["//"],
 	"tasks": {
 		"build": {
-			"inputs": ["operator-inbox.ts", "tsconfig.coverage.json", "package.json"]
+			"inputs": [
+				"operator-inbox.ts",
+				"test-ports.ts",
+				"tsconfig.coverage.json",
+				"package.json"
+			]
 		},
 		"coverage": {
 			"dependsOn": [

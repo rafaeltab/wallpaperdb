@@ -20,7 +20,7 @@ import {
   bulkGenerationStoreContract,
 } from './contracts/bulk-generation-store.js';
 import { authorityFixture } from './fixtures/authority.js';
-import { migrateAsset, openPool } from './helpers/postgres.js';
+import { markDeleted, migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const revision = 'a'.repeat(64);
@@ -103,7 +103,7 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
       ),
     addAsset,
     deleteAsset: async (assetId) => {
-      await pool.query('UPDATE owned_assets SET deleted_at = now() WHERE id = $1', [assetId]);
+      await markDeleted(pool, assetId);
     },
     expireLease: async (planId) => {
       await pool.query(

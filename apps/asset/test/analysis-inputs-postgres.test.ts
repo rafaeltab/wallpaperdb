@@ -25,7 +25,7 @@ import { activateAs } from './fixtures/authority.js';
 import { claimAt } from './fixtures/cleanup.js';
 import { controlledBytes } from './fixtures/controlled-bytes.js';
 import { sourcesHarness } from './fixtures/sources-harness.js';
-import { migrateAsset, openPool } from './helpers/postgres.js';
+import { markDeleted, migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
@@ -105,11 +105,7 @@ beforeAll(async () => {
       if (!work) throw new Error('Cleanup could not claim the Source');
       await runtime.runPromise(CleanupStore.use((store) => store.completed(work)));
     },
-    deleteAsset: (assetId) =>
-      db
-        .update(ownedAssets)
-        .set({ deletedAt: new Date() })
-        .where(sql`${ownedAssets.id} = ${assetId}`),
+    deleteAsset: (assetId) => markDeleted(pool, assetId),
   };
 }, 60000);
 afterAll(async () => {

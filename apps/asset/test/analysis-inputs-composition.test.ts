@@ -28,7 +28,7 @@ import { analysisHttp, analysisToken } from './fixtures/analysis-http.js';
 import { activateAs } from './fixtures/authority.js';
 import { limitedSourceStorage } from './fixtures/native.js';
 import { sourcesHarness } from './fixtures/sources-harness.js';
-import { migrateAsset, openPool } from './helpers/postgres.js';
+import { markDeleted, migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 /** Larger than Linux's biggest receive (32 MiB) and send (4 MiB) buffers together, so an unread
@@ -230,7 +230,7 @@ it(
   serviceCompositionTests,
   async () => {
     const first = await acceptFirst('deleted');
-    await pool.query('UPDATE owned_assets SET deleted_at = now() WHERE id = $1', [first.assetId]);
+    await markDeleted(pool, first.assetId);
     expect((await stack.read(first.analysisInputId)).status).toBe(403);
   }
 );

@@ -30,3 +30,9 @@ export function openPool(connectionString: string) {
 /** Applies Asset's migrations, by default all of them. */
 export const migrateAsset = (pool: Pool, migrationsFolder = './drizzle') =>
   migrate(drizzle(pool), { migrationsFolder });
+
+/** Leaves the Asset row as deletion does, for tests that need no other effect of deletion. */
+export const markDeleted = (pool: Pool, assetId: string) =>
+  pool.query('UPDATE owned_assets SET deleted_at = now(), owner_subject = NULL WHERE id = $1', [
+    assetId,
+  ]);

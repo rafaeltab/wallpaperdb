@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   getEnv,
   NatsConfigSchema,
@@ -11,14 +12,44 @@ import { z } from 'zod';
 
 loadEnv();
 
+/** Reading an Asset's analysis inputs, and telling an operator about the ones that fail. */
+const analysisSchema = z.object({
+  assetServiceUrl: z.string().url(),
+  serviceToken: z.string().min(1),
+  operatorNotification: z.object({ url: z.string().url(), token: z.string().min(1) }),
+});
+const operatorFileSchema = z.object({
+  operatorNotification: z.object({ token: z.string().min(1) }),
+});
+
 const configSchema = z.object({
   ...ServerConfigSchema.shape,
   ...S3ConfigSchema.shape,
   ...NatsConfigSchema.shape,
   ...OtelConfigSchema.shape,
+  assetStream: z.string().min(1).default('ASSET'),
+  // Without it, only uploads are measured.
+  analysis: analysisSchema.optional(),
 });
 
 export type Config = z.infer<typeof configSchema>;
+
+function analysisFromEnvironment() {
+  const assetServiceUrl = process.env.ASSET_SERVICE_URL;
+  if (!assetServiceUrl) return undefined;
+  return {
+    assetServiceUrl,
+    serviceToken: process.env.ASSET_ANALYSIS_SERVICE_TOKEN,
+    operatorNotification: {
+      url: process.env.OPERATOR_NOTIFICATION_URL,
+      token: operatorFileSchema.parse(
+        JSON.parse(
+          readFileSync(process.env.OPERATOR_NOTIFICATION_FILE ?? './.operator-inbox.json', 'utf8')
+        )
+      ).operatorNotification.token,
+    },
+  };
+}
 
 export function loadConfig(): Config {
   const nodeEnv = getEnv('NODE_ENV', 'development');
@@ -35,6 +66,8 @@ export function loadConfig(): Config {
 
     natsUrl: process.env.NATS_URL,
     natsStream: getEnv('NATS_STREAM', 'WALLPAPER'),
+    assetStream: getEnv('ASSET_STREAM', 'ASSET'),
+    analysis: analysisFromEnvironment(),
 
     otelEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
     otelServiceName: getEnv('OTEL_SERVICE_NAME', 'wallpaperdb-color-extractor'),

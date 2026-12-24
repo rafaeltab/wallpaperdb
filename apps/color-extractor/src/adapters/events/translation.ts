@@ -1,11 +1,13 @@
 import { reconcileEventMetadata } from '@wallpaperdb/events/envelope';
 import {
+  AssetAnalysisInputAcceptedCloudEventSchema,
   WallpaperUploadedCloudEventSchema,
   WallpaperUploadedEventSchema,
 } from '@wallpaperdb/events/schemas';
 import { Option, Predicate } from 'effect';
 import type { MsgHdrs } from 'nats';
 import { z } from 'zod';
+import type { AnalysisRequest } from '../../capabilities/analysis/index.js';
 import type { ExtractionInput } from '../../capabilities/extraction/index.js';
 const decode = Option.liftThrowable((payload: Uint8Array): unknown =>
   JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload))
@@ -56,5 +58,21 @@ export function translateUpload(
     timestamp: event.timestamp,
     ...(envelope?.correlationid ? { correlationId: envelope.correlationid } : {}),
     ...(envelope?.causationid ? { causationId: envelope.causationid } : {}),
+  };
+}
+
+export function translateAnalysisInput(payload: Uint8Array): AnalysisRequest | undefined {
+  const raw = decode(payload);
+  if (Option.isNone(raw)) return undefined;
+  const parsed = AssetAnalysisInputAcceptedCloudEventSchema.safeParse(raw.value);
+  if (!parsed.success) return undefined;
+  const { id, source, time, correlationid, data } = parsed.data;
+  return {
+    analysisInputId: data.analysisInputId,
+    assetId: data.assetId,
+    sourceId: data.sourceId,
+    occurrence: { source, id },
+    timestamp: time,
+    ...(correlationid ? { correlationId: correlationid } : {}),
   };
 }

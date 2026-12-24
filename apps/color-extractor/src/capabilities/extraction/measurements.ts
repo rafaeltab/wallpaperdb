@@ -4,7 +4,7 @@ import {
   COLOR_FEATURE_NAMES,
 } from '@wallpaperdb/events/color-vocabulary';
 import { Data } from 'effect';
-import type { ColorMeasurements } from './contract.js';
+import { colorAlgorithmRevision, type ColorMeasurements } from './contract.js';
 
 class InvalidPixelSampleError extends Data.TaggedError('InvalidPixelSampleError')<{
   readonly message: string;
@@ -231,7 +231,7 @@ export function measurePixels(rgba: Uint8Array): ColorMeasurements {
   sums.monochromatic = { area: monochromatic * total, qualityMass: monochromatic * total };
   sums.rainbow = { area: rainbow * total, qualityMass: rainbow * total };
   return {
-    version: 'shade-hue-256-v1',
+    version: colorAlgorithmRevision,
     sampleCount: 16384,
     layers: measureHueLayers(colors, total),
     named: Object.fromEntries(

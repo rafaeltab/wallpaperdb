@@ -38,6 +38,7 @@ for (const kind of [
 	"wallpaper-workflow-quarantine",
 	"user-workflow-quarantine",
 	"cleanup-quarantine",
+	"color-analysis-quarantine",
 ])
 	test(
 		`${kind} receipts require credentials, survive restart and deduplicate delivery`,
@@ -50,6 +51,14 @@ for (const kind of [
 					kind === "cleanup-quarantine"
 						? "asset.cleanup.candidate:candidate_test"
 						: notice.subject,
+				...(kind === "color-analysis-quarantine"
+					? {
+							applicationId: "color-extractor",
+							subject: "asset.analysis-input.accepted",
+							reason: "unavailable",
+							sequence: 7,
+						}
+					: {}),
 				...(kind === "cleanup-quarantine"
 					? {
 							context: {

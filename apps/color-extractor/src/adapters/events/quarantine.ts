@@ -10,13 +10,15 @@ import {
   type StreamConfig,
 } from 'nats';
 import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
-import { broker, type NatsBroker } from './broker.js';
+import { broker } from './broker-operation.js';
+import type { NatsBroker } from './broker.js';
 
 class QuarantineProtocolError extends Data.TaggedError('QuarantineProtocolError')<{
   readonly message: string;
 }> {}
 
-const stream = 'COLOR_EXTRACTOR_QUARANTINE';
+export const quarantineStream = 'COLOR_EXTRACTOR_QUARANTINE';
+const stream = quarantineStream;
 const subject = 'color-extractor.quarantine';
 const maxBytes = 1024 * 1024 * 1024;
 const maxAge = 30 * 24 * 60 * 60 * 1_000_000_000;
@@ -120,7 +122,8 @@ const publish = Effect.fn('colors.quarantine.store')(function* (
 export const quarantine = Effect.fn('colors.quarantine.publish')(function* (
   service: NatsBroker,
   message: JsMsg,
-  reason: string
+  reason: string,
+  eventTypePrefix: string
 ) {
   const info = yield* broker('inspect-quarantine-capacity', () =>
     service.manager.streams.info(stream)
@@ -134,7 +137,7 @@ export const quarantine = Effect.fn('colors.quarantine.publish')(function* (
         {
           stream,
           source: 'https://wallpaperdb/color-extractor',
-          eventTypePrefix: 'color-extractor.upload',
+          eventTypePrefix,
         },
         message,
         reason,

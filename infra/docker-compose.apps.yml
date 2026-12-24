@@ -138,6 +138,8 @@ services:
     env_file:
       - path: ../apps/color-extractor/.env
         required: false
+    volumes:
+      - ./.operator-inbox.json:/app/infra/.operator-inbox.json:ro
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3007/ready || exit 1"]
       interval: 10s

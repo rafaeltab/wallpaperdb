@@ -51,10 +51,13 @@ function isNotice(value: Notice | null): value is Notice {
 			"wallpaper-workflow-quarantine",
 			"user-workflow-quarantine",
 			"cleanup-quarantine",
+			"color-analysis-quarantine",
 		].some((kind) => kind === value.kind) &&
 		typeof value.subject === "string" &&
 		value.subject.length <= 256 &&
-		["invalid", "exhausted"].some((reason) => reason === value.reason)
+		["invalid", "exhausted", "unavailable"].some(
+			(reason) => reason === value.reason,
+		)
 	);
 }
 function problem(

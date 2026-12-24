@@ -1,0 +1,82 @@
+import { Context, type Effect } from 'effect';
+import type {
+  ColorMeasurements,
+  ExtractionUnavailable,
+  MeasuredImage,
+} from '../extraction/index.js';
+
+/** One immutable Source, bound to its Asset at first acceptance. Never another Source of it. */
+export interface AnalysisRequest {
+  readonly analysisInputId: string;
+  readonly assetId: string;
+  readonly sourceId: string;
+  readonly occurrence: { readonly source: string; readonly id: string };
+  readonly timestamp: string;
+  readonly correlationId?: string;
+}
+/** `Denied` ends the analysis of a deleted Asset. `InputUnavailable` is a terminal failure: the
+ * bytes are gone and nothing may replace them. */
+export type AnalysisOutcome = {
+  readonly _tag: 'Analyzed' | 'Denied' | 'InputUnavailable';
+};
+/** The algorithm revision is part of the identity of finished work. */
+export interface MeasuredSource {
+  readonly assetId: string;
+  readonly sourceId: string;
+  readonly algorithmRevision: ColorMeasurements['version'];
+}
+
+export type InputState = 'available' | 'unavailable' | 'deleted';
+export interface AnalysisInputs {
+  /** The complete bound bytes, verified against the Source identity and digest. */
+  read(
+    request: AnalysisRequest
+  ): Effect.Effect<
+    | { readonly state: 'available'; readonly bytes: Uint8Array }
+    | { readonly state: Exclude<InputState, 'available'> },
+    ExtractionUnavailable
+  >;
+  state(request: AnalysisRequest): Effect.Effect<InputState, ExtractionUnavailable>;
+}
+export const AnalysisInputs = Context.Service<AnalysisInputs>(
+  'wallpaperdb.color-extractor.analysis.AnalysisInputs'
+);
+
+export interface SourceMeasurements {
+  /** Same bounded decoding and algorithm as uploads, over bytes already in memory. */
+  measure(bytes: Uint8Array): Effect.Effect<MeasuredImage, ExtractionUnavailable>;
+}
+export const SourceMeasurements = Context.Service<SourceMeasurements>(
+  'wallpaperdb.color-extractor.analysis.SourceMeasurements'
+);
+
+/** Finished measurements outlive their input bytes, so a replay never has to read them again. */
+export interface MeasurementRecords {
+  find(source: MeasuredSource): Effect.Effect<MeasuredImage | undefined, ExtractionUnavailable>;
+  /** Keeps the first record of a Source and returns whichever one is kept. */
+  record(
+    source: MeasuredSource,
+    measured: MeasuredImage
+  ): Effect.Effect<MeasuredImage, ExtractionUnavailable>;
+}
+export const MeasurementRecords = Context.Service<MeasurementRecords>(
+  'wallpaperdb.color-extractor.analysis.MeasurementRecords'
+);
+
+/** Completes after durable publication. Every replay of one measured Source is one event. */
+export interface SourceColorEvents {
+  publish(
+    request: AnalysisRequest,
+    measured: MeasuredImage
+  ): Effect.Effect<void, ExtractionUnavailable>;
+}
+export const SourceColorEvents = Context.Service<SourceColorEvents>(
+  'wallpaperdb.color-extractor.analysis.SourceColorEvents'
+);
+
+export interface AnalyzeSource {
+  analyze(request: AnalysisRequest): Effect.Effect<AnalysisOutcome, ExtractionUnavailable>;
+}
+export const AnalyzeSource = Context.Service<AnalyzeSource>(
+  'wallpaperdb.color-extractor.analysis.AnalyzeSource'
+);

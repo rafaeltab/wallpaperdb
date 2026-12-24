@@ -2,5 +2,5 @@
   "allowedCapabilityDependencies": {
     "extraction": ["@wallpaperdb/events/color-vocabulary"]
   },
-  "publicModules": ["http", "adapters/image", "adapters/events"]
+  "publicModules": ["http", "adapters/image", "adapters/events", "adapters/analysis-inputs"]
 }

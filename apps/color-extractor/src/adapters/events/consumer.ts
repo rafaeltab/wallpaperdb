@@ -1,134 +1,28 @@
-import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import { context, propagation, trace } from '@opentelemetry/api';
-import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { Cause, Clock, Context, Effect, Fiber, Layer, Ref, Schema, Stream } from 'effect';
-import { AckPolicy, type JsMsg } from 'nats';
-import { ExtractColors, ExtractionUnavailable } from '../../capabilities/extraction/index.js';
-import { broker, NatsBroker, type NatsEventsOptions } from './broker.js';
-import { translateUpload } from './translation.js';
-import { ensureQuarantine, quarantine } from './quarantine.js';
+import { Context, Effect, Layer } from 'effect';
+import { AnalyzeSource } from '../../capabilities/analysis/index.js';
+import { ExtractColors, type ExtractionUnavailable } from '../../capabilities/extraction/index.js';
+import type { NatsBroker, NatsEventsOptions } from './broker.js';
+import { subscribe, type SubscriptionHealth } from './subscription.js';
+import { translateAnalysisInput, translateUpload } from './translation.js';
 
-export interface ConsumerHealth {
-  check(): Effect.Effect<boolean>;
-}
+export type ConsumerHealth = SubscriptionHealth;
 export const ConsumerHealth = Context.Service<ConsumerHealth>(
   'wallpaperdb.color-extractor.events.ConsumerHealth'
 );
-const durable = 'color-extractor-wallpaper-uploaded-consumer';
-const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
-
-function retryDelay(message: JsMsg, options: NatsEventsOptions) {
-  return Math.min(
-    30_000,
-    (options.retryDelayMs ?? 1000) * 2 ** Math.min(message.info.deliveryCount - 1, 5)
-  );
+export const AnalysisConsumerHealth = Context.Service<SubscriptionHealth>(
+  'wallpaperdb.color-extractor.events.AnalysisConsumerHealth'
+);
+interface Caused {
+  readonly occurrence: { readonly source: string; readonly id: string };
+  readonly correlationId?: string;
+  readonly causationId?: string;
 }
-
-const processMessage = Effect.fn('colors.events.consume')(function* (
-  message: JsMsg,
-  brokerService: NatsBroker,
-  extractor: ExtractColors,
-  options: NatsEventsOptions
-) {
-  const input = translateUpload(message.data, message.headers);
-  const started = yield* Clock.currentTimeMillis;
-  let status = 'error';
-  const attributes = {
-    'event.subject': message.subject,
-    'event.consumer': message.info.consumer,
-    'event.delivery_attempt': message.info.deliveryCount,
-    ...(input
-      ? {
-          'event.source': input.occurrence.source,
-          'event.id': input.occurrence.id,
-          'wallpaper.id': input.wallpaperId,
-          ...(input.correlationId ? { 'event.correlation_id': input.correlationId } : {}),
-          ...(input.causationId ? { 'event.causation_id': input.causationId } : {}),
-        }
-      : {}),
-  };
-  yield* Effect.annotateCurrentSpan(attributes);
-  yield* Effect.gen(function* () {
-    // A scoped heartbeat prevents the fixed 120-second ack deadline from racing legitimate work.
-    yield* Effect.sleep('30 seconds').pipe(
-      Effect.andThen(Effect.sync(() => message.working())),
-      Effect.forever,
-      Effect.forkScoped
-    );
-    if (!input) {
-      yield* quarantine(brokerService, message, 'Invalid');
-      message.ack();
-      status = 'validation_error';
-      return;
-    }
-    if (message.info.deliveryCount > 3) {
-      yield* quarantine(brokerService, message, 'Exhausted');
-      message.ack();
-      return;
-    }
-    const outcome = yield* extractor.extract(input).pipe(
-      Effect.match({
-        onSuccess: (value) => value,
-        onFailure: () => ({ _tag: 'Failed' as const }),
-      })
-    );
-    yield* Effect.annotateCurrentSpan('event.outcome', outcome._tag);
-    if (outcome._tag !== 'Failed') {
-      message.ack();
-      status = 'success';
-      if (outcome._tag === 'Extracted') {
-        const duration = (yield* Clock.currentTimeMillis) - started;
-        yield* Effect.sync(() =>
-          recordHistogram('color_extractor.consumer.process_duration_ms', duration, {
-            'event.type': 'wallpaper.uploaded',
-          })
-        ).pipe(Effect.catchCause(() => Effect.void));
-      }
-      return;
-    }
-    if (message.info.deliveryCount >= 3) {
-      yield* quarantine(brokerService, message, 'Exhausted');
-      message.ack();
-      return;
-    }
-    message.nak(retryDelay(message, options));
-  }).pipe(
-    Effect.scoped,
-    Effect.catchCause((cause) =>
-      Effect.gen(function* () {
-        if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause);
-        message.nak(retryDelay(message, options));
-        yield* Effect.logError('Color extraction delivery failed', cause);
-      })
-    ),
-    Effect.onInterrupt(() => Effect.sync(() => message.nak(retryDelay(message, options)))),
-    Effect.ensuring(
-      Effect.gen(function* () {
-        const duration = (yield* Clock.currentTimeMillis) - started;
-        yield* Effect.annotateCurrentSpan('event.duration_ms', duration);
-        yield* Effect.sync(() => {
-          recordCounter('events.consumed.total', 1, { 'event.type': message.subject, status });
-          recordHistogram('events.consume_duration_ms', duration, {
-            'event.type': message.subject,
-          });
-        }).pipe(Effect.catchCause(() => Effect.void));
-      })
-    ),
-    Effect.annotateLogs(attributes)
-  );
+const describeOccurrence = (input: Caused) => ({
+  'event.source': input.occurrence.source,
+  'event.id': input.occurrence.id,
+  ...(input.correlationId ? { 'event.correlation_id': input.correlationId } : {}),
+  ...(input.causationId ? { 'event.causation_id': input.causationId } : {}),
 });
-function consumeMessage(
-  message: JsMsg,
-  brokerService: NatsBroker,
-  extractor: ExtractColors,
-  options: NatsEventsOptions
-) {
-  const carrier: Record<string, string> = {};
-  for (const key of message.headers?.keys() ?? []) carrier[key] = message.headers?.get(key) ?? '';
-  const parent = trace.getSpanContext(propagation.extract(context.active(), carrier));
-  const effect = processMessage(message, brokerService, extractor, options);
-  return parent ? effect.pipe(OtelTracer.withSpanContext(parent)) : effect;
-}
 
 export function natsConsumerLayer(
   options: NatsEventsOptions
@@ -136,73 +30,58 @@ export function natsConsumerLayer(
   return Layer.effect(
     ConsumerHealth,
     Effect.gen(function* () {
-      const brokerService = yield* NatsBroker;
-      const { client, manager, connection } = brokerService;
       const extractor = yield* ExtractColors;
-      yield* ensureQuarantine(brokerService);
-      const config = {
-        durable_name: durable,
-        ack_policy: AckPolicy.Explicit,
-        ack_wait: 120_000_000_000,
-        max_deliver: -1,
-        filter_subject: 'wallpaper.uploaded',
-        max_ack_pending: 1000,
-      };
-      yield* broker('inspect-consumer', () => manager.consumers.info(options.stream, durable)).pipe(
-        Effect.andThen(() =>
-          broker('update-consumer', () => manager.consumers.update(options.stream, durable, config))
-        ),
-        Effect.catchIf(
-          (error) => notFound(error.cause),
-          () => broker('create-consumer', () => manager.consumers.add(options.stream, config))
-        )
+      return yield* subscribe(
+        {
+          stream: options.stream,
+          durable: 'color-extractor-wallpaper-uploaded-consumer',
+          subject: 'wallpaper.uploaded',
+          quarantineType: 'color-extractor.upload',
+          translate: (message) => translateUpload(message.data, message.headers),
+          describe: (input) => ({
+            ...describeOccurrence(input),
+            'wallpaper.id': input.wallpaperId,
+          }),
+          handle: (input) =>
+            extractor
+              .extract(input)
+              .pipe(Effect.map(({ _tag }) => ({ outcome: _tag, measured: _tag === 'Extracted' }))),
+        },
+        options
       );
-      const consumer = yield* broker('get-consumer', () =>
-        client.consumers.get(options.stream, durable)
+    })
+  );
+}
+
+/** Consumes the first Default of every wallpaper Asset from Asset's own event stream. */
+export function natsAnalysisConsumerLayer(options: NatsEventsOptions) {
+  return Layer.effect(
+    AnalysisConsumerHealth,
+    Effect.gen(function* () {
+      const analyzer = yield* AnalyzeSource;
+      return yield* subscribe(
+        {
+          stream: options.stream,
+          durable: 'color-extractor-analysis-input-consumer',
+          subject: 'asset.analysis-input.accepted',
+          quarantineType: 'color-extractor.analysis-input',
+          translate: (message) => translateAnalysisInput(message.data),
+          describe: (input) => ({
+            ...describeOccurrence(input),
+            'asset.id': input.assetId,
+            'source.id': input.sourceId,
+          }),
+          handle: (input) =>
+            analyzer.analyze(input).pipe(
+              Effect.map(({ _tag }) => ({
+                outcome: _tag,
+                measured: _tag === 'Analyzed',
+                unavailable: _tag === 'InputUnavailable',
+              }))
+            ),
+        },
+        options
       );
-      const messages = yield* Effect.acquireRelease(
-        broker('consume-uploads', () => consumer.consume({ max_messages: 1 })),
-        (messages) => Effect.sync(() => messages.stop())
-      );
-      const accepting = yield* Ref.make(true);
-      const healthy = yield* Ref.make(true);
-      const worker = yield* Stream.fromAsyncIterable(
-        messages,
-        (cause) => new ExtractionUnavailable({ operation: 'read-uploads', cause })
-      ).pipe(
-        Stream.runForEach((message) =>
-          Ref.get(accepting).pipe(
-            Effect.flatMap((accept) =>
-              accept ? consumeMessage(message, brokerService, extractor, options) : Effect.void
-            )
-          )
-        ),
-        Effect.catchCause((cause) =>
-          Effect.gen(function* () {
-            if (!Cause.hasInterrupts(cause))
-              yield* Effect.logError('Color extraction consumer stopped', cause);
-          })
-        ),
-        Effect.ensuring(Ref.set(healthy, false)),
-        Effect.forkScoped
-      );
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          yield* Ref.set(healthy, false);
-          yield* Ref.set(accepting, false);
-          messages.stop();
-          yield* Fiber.await(worker).pipe(
-            Effect.interruptible,
-            Effect.timeoutOrElse({
-              duration: options.shutdownTimeoutMs ?? 5000,
-              orElse: () => Fiber.interrupt(worker),
-            })
-          );
-        })
-      );
-      return {
-        check: () => Ref.get(healthy).pipe(Effect.map((value) => value && !connection.isClosed())),
-      };
     })
   );
 }

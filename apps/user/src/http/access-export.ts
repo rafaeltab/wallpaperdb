@@ -12,6 +12,11 @@ function representation(data: AccessExport) {
     handleAliases: data.aliases,
     profilePicture: data.pictureAssetId === null ? null : { assetId: data.pictureAssetId },
     wallpapers: data.wallpapers,
+    wallpaperOwnership: {
+      description:
+        'IDs of the Wallpapers your Profile is recorded as owning. An ID that is also listed under "wallpapers" is the same Wallpaper.',
+      wallpaperIds: data.ownedWallpaperIds,
+    },
     assets: data.assets,
     profileEvents: data.events,
   };

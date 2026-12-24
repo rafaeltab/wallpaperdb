@@ -12,7 +12,7 @@ import {
   type ExportedProfileEvent,
   ProfileRecordStore,
 } from '../../capabilities/access-export/index.js';
-import { outboxEvents, profiles } from '../../db/schema.js';
+import { outboxEvents, profiles, wallpaperOwnership } from '../../db/schema.js';
 import { activeProfileAliases, Database, databaseDiagnostic } from '../database/index.js';
 
 function exportedProfile({
@@ -82,6 +82,11 @@ export const profileRecordStoreLayer = Layer.effect(
                         )
                       )
                       .orderBy(asc(outboxEvents.createdAt), asc(outboxEvents.id));
+                    const owned = await tx
+                      .select({ wallpaperId: wallpaperOwnership.wallpaperId })
+                      .from(wallpaperOwnership)
+                      .where(eq(wallpaperOwnership.profileId, profileId))
+                      .orderBy(asc(wallpaperOwnership.wallpaperId));
                     return {
                       profile: row ? exportedProfile(row) : null,
                       pictureAssetId: row?.pictureAssetId ?? null,
@@ -91,6 +96,7 @@ export const profileRecordStoreLayer = Layer.effect(
                         expiresAt,
                       })),
                       events: events.map(exportedEvent),
+                      ownedWallpaperIds: owned.map(({ wallpaperId }) => wallpaperId),
                     };
                   },
                   { isolationLevel: 'repeatable read', accessMode: 'read only' }

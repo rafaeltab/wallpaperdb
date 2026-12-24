@@ -10,6 +10,7 @@ import {
   type ProfileRecords,
   ProfileRecordStore,
 } from '../src/capabilities/access-export/index.js';
+import { controlledProfileRecords } from './helpers/access-export-records.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const now = new Date('2040-02-01T12:00:00.000Z');
@@ -41,6 +42,7 @@ const ada = (): Account => ({
   aliases: [{ handle: 'ada-old', createdAt: '2040-01-10T00:00:00.000Z', expiresAt: null }],
   pictureAssetId: 'asset_picture',
   events: [event('evt_recent', new Date(now.getTime() - day))],
+  ownedWallpaperIds: ['wlp_1', 'wlp_legacy'],
   wallpapers: [
     {
       wallpaperId: 'wlp_1',
@@ -62,34 +64,27 @@ const ada = (): Account => ({
 
 /** Controlled owners: each holds records per Profile ID and can be made unavailable. */
 function owners(accounts: Record<string, Account>) {
-  const unavailable = new Set<'user' | 'wallpaper' | 'asset'>();
-  const read = <A>(owner: 'user' | 'wallpaper' | 'asset', value: () => A) =>
+  const records = controlledProfileRecords(accounts);
+  const unavailable = new Set<'wallpaper' | 'asset'>();
+  const read = <A>(owner: 'wallpaper' | 'asset', value: () => A) =>
     Effect.suspend(() =>
       unavailable.has(owner)
         ? Effect.fail(new AccessExportUnavailable({ owner, cause: 'controlled outage' }))
         : Effect.sync(value)
     );
   const layer = Layer.merge(
-    Layer.succeed(ProfileRecordStore, {
-      read: (profileId, eventsAfter) =>
-        read('user', () => {
-          const account = accounts[profileId];
-          return {
-            profile: account?.profile ?? null,
-            aliases: account?.aliases ?? [],
-            pictureAssetId: account?.pictureAssetId ?? null,
-            events: (account?.events ?? []).filter(
-              (entry) => new Date(entry.occurredAt) > eventsAfter
-            ),
-          };
-        }),
-    }),
+    Layer.succeed(ProfileRecordStore, records.store),
     Layer.succeed(OwnedRecords, {
       wallpapers: (profileId) => read('wallpaper', () => accounts[profileId]?.wallpapers ?? []),
       assets: (profileId) => read('asset', () => accounts[profileId]?.assets ?? []),
     })
   );
-  return { layer, unavailable };
+  const setAvailable = (owner: 'user' | 'wallpaper' | 'asset', available: boolean) => {
+    if (owner === 'user') records.control.unavailable = !available;
+    else if (available) unavailable.delete(owner);
+    else unavailable.add(owner);
+  };
+  return { layer, setAvailable };
 }
 async function exportFor(
   profileId: string,
@@ -156,18 +151,19 @@ describe('access export', capabilityTests, () => {
     );
     expect(result.profile).toBeNull();
     expect(result.wallpapers).toEqual(ada().wallpapers);
+    expect(result.ownedWallpaperIds).toEqual(ada().ownedWallpaperIds);
   });
 
   it.each(['user', 'wallpaper', 'asset'] as const)(
     'fails as a whole while %s is unavailable',
     async (owner) => {
       const controlled = owners({ user_ada: ada() });
-      controlled.unavailable.add(owner);
+      controlled.setAvailable(owner, false);
       await expect(exportFor('user_ada', controlled)).rejects.toMatchObject({
         _tag: 'AccessExportUnavailable',
         owner,
       });
-      controlled.unavailable.clear();
+      controlled.setAvailable(owner, true);
       expect((await exportFor('user_ada', controlled)).profileId).toBe('user_ada');
     }
   );

@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { createSocket } from "node:dgram";
+import { createSocket, type Socket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
@@ -32,15 +32,15 @@ function isFree(port: number) {
  * caller on this host gets the TCP port before the code under test binds it.
  */
 function claim(port: number) {
-	return new Promise<boolean>((resolve) => {
+	return new Promise<Socket | undefined>((resolve) => {
 		const socket = createSocket("udp4");
 		socket.once("error", () => {
 			socket.close();
-			resolve(false);
+			resolve(undefined);
 		});
 		socket.bind({ port, address: "127.0.0.1", exclusive: true }, () => {
 			socket.unref();
-			resolve(true);
+			resolve(socket);
 		});
 	});
 }
@@ -58,7 +58,10 @@ export async function freePorts(count: number) {
 		if (attempt > count * 100)
 			throw new Error(`Found only ${ports.size} of ${count} free ports`);
 		const port = randomInt(lowestPort, highest);
-		if ((await claim(port)) && (await isFree(port))) ports.add(port);
+		const claimed = await claim(port);
+		if (!claimed) continue;
+		if (await isFree(port)) ports.add(port);
+		else claimed.close();
 	}
 	return [...ports];
 }

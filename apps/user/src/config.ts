@@ -67,6 +67,13 @@ const configSchema = z
         message:
           'USER_ASSET_WORKFLOW_FILE also needs ASSET_SERVICE_URL and ASSET_FIRST_SOURCE_SERVICE_TOKEN',
       });
+    if (config.nodeEnv === 'production' && !config.clerkWebhookSigningSecret) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['clerkWebhookSigningSecret'],
+        message: 'CLERK_WEBHOOK_SIGNING_SECRET is required in production',
+      });
+    }
   });
 
 export type Config = z.infer<typeof configSchema>;

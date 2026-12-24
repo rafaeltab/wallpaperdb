@@ -157,4 +157,15 @@ describe('User service configuration', functionalDetailTests, () => {
 
     expect(() => loadConfig()).toThrow('CLERK_SECRET_KEY is required outside tests');
   });
+
+  it('requires the Clerk webhook secret only in production', () => {
+    process.env.PROFILE_HANDLE_MAX_LENGTH = '30';
+    process.env.CLERK_SECRET_KEY = 'sk_test';
+    delete process.env.CLERK_WEBHOOK_SIGNING_SECRET;
+    process.env.NODE_ENV = 'production';
+    expect(() => loadConfig()).toThrow('CLERK_WEBHOOK_SIGNING_SECRET is required in production');
+
+    process.env.NODE_ENV = 'development';
+    expect(loadConfig().clerkWebhookSigningSecret).toBeUndefined();
+  });
 });

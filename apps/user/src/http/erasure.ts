@@ -68,7 +68,6 @@ export async function registerErasureRoutes(
     );
     webhooks.post('/webhooks/clerk', { config: { skipAuth: true } }, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      // Clerk retries a 5xx, so events survive until the secret is configured.
       if (!config.clerkWebhookSigningSecret)
         return execution.run(
           Effect.logError('Clerk webhook refused: CLERK_WEBHOOK_SIGNING_SECRET is not set', {

@@ -1,9 +1,9 @@
 import { mkdir } from 'node:fs/promises';
 import { chromium, expect as browserExpect } from '@playwright/test';
-import { createServer } from 'vite';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
 import { issueRoutingBoard } from './fixtures/canvas/issue-routing.js';
+import { serveBuiltFrontend } from './helpers/built-frontend.js';
 import { uiCompositionTests } from './helpers/tags.js';
 
 it('keeps empty section controls readable within heading clearance across title modes and zoom', {
@@ -14,7 +14,6 @@ it('keeps empty section controls readable within heading clearance across title 
   const seed = (await fake.inject('/api/v2/board')).json<FactoryV2Snapshot>();
   await fake.close();
   const value = issueRoutingBoard(seed);
-  const vite = await createServer({ configFile: 'vite.config.ts', server: { port: 0 } });
   const browser = await chromium.launch({ headless: true });
   const directory = process.env.FACTORY_DEMO_DIRECTORY;
   if (directory) await mkdir(directory, { recursive: true });
@@ -24,6 +23,7 @@ it('keeps empty section controls readable within heading clearance across title 
     recordVideo: directory ? { dir: directory, size: { width: 1280, height: 800 } } : undefined,
   });
   const page = await context.newPage();
+  const origin = await serveBuiltFrontend(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   let empty = false;
@@ -36,9 +36,6 @@ it('keeps empty section controls readable within heading clearance across title 
     return route.abort();
   });
   try {
-    await vite.listen();
-    const origin = vite.resolvedUrls?.local[0];
-    if (!origin) throw new Error('No Vite origin');
     for (const titles of ['ellipsis', 'wrap', 'expand'])
       for (const width of [1280, 480, 320])
         for (const allEmpty of [false, true]) {
@@ -155,6 +152,5 @@ it('keeps empty section controls readable within heading clearance across title 
   } finally {
     await context.close();
     await browser.close();
-    await vite.close();
   }
 });

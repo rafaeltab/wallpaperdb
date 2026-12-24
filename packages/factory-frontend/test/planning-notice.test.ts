@@ -1,8 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { chromium, expect as browserExpect } from '@playwright/test';
-import { createServer } from 'vite';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
+import { serveBuiltFrontend } from './helpers/built-frontend.js';
 import { requireFixture } from './helpers/required.js';
 import { uiCompositionTests } from './helpers/tags.js';
 
@@ -64,7 +64,6 @@ it(
         },
       },
     };
-    const vite = await createServer({ configFile: 'vite.config.ts', server: { port: 0 } });
     const browser = await chromium.launch({ headless: true });
     const directory = process.env.FACTORY_DEMO_DIRECTORY;
     if (directory) await mkdir(directory, { recursive: true });
@@ -73,6 +72,7 @@ it(
       recordVideo: directory ? { dir: directory, size: { width: 1280, height: 900 } } : undefined,
     });
     const page = await context.newPage();
+    const origin = await serveBuiltFrontend(page);
     let rejected = false,
       acknowledged = false,
       resumed = false;
@@ -146,9 +146,6 @@ it(
       });
     });
     try {
-      await vite.listen();
-      const origin = vite.resolvedUrls?.local[0];
-      if (!origin) throw new Error('No Vite origin');
       await page.goto(origin);
       await browserExpect(
         page.getByRole('heading', { name: 'Planning needs attention' })
@@ -186,7 +183,6 @@ it(
     } finally {
       await context.close();
       await browser.close();
-      await vite.close();
     }
   }
 );

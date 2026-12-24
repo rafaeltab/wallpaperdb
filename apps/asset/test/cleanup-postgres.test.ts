@@ -1,10 +1,8 @@
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Clock, Effect, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import { createServer, connect, type Socket } from 'node:net';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
@@ -12,20 +10,22 @@ import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { CleanupStore } from '../src/capabilities/cleanup/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 import { activateAs } from './fixtures/authority.js';
 import { claimAt } from './fixtures/cleanup.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
   await activateAs(container, 'cleanup-1');
 });
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 const options = () => ({

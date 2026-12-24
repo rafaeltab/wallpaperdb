@@ -21,13 +21,29 @@ async function connection(user?: string, pass?: string, inboxPrefix?: string) {
   connections.push(connection);
   return connection;
 }
+async function configurationLoadedAt() {
+  const response = await fetch(
+    `http://${container.getHost()}:${container.getMappedPort(8222)}/varz`
+  );
+  return ((await response.json()) as { config_load_time: string }).config_load_time;
+}
+/** Resolves once the broker has finished the reload, because a client that connects
+ * while it is still being applied can be closed after its connection succeeded. */
+async function reloadBroker(configuration: string) {
+  const previous = await configurationLoadedAt();
+  await container.copyContentToContainer([
+    { content: configuration, target: '/etc/nats/asset.conf' },
+  ]);
+  await container.exec(['sh', '-c', 'kill -HUP 1']);
+  await expect.poll(configurationLoadedAt, { timeout: 3000 }).not.toBe(previous);
+}
 beforeAll(async () => {
   container = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([
       { content: renderBrokerConfiguration(authority), target: '/etc/nats/asset.conf' },
     ])
     .withCommand(['-c', '/etc/nats/asset.conf'])
-    .withExposedPorts(4222)
+    .withExposedPorts(4222, 8222)
     .withWaitStrategy(Wait.forLogMessage('Server is ready'))
     .start();
   url = `nats://${container.getHost()}:${container.getMappedPort(4222)}`;
@@ -204,33 +220,12 @@ it(
       password: 'rotated-secret',
       revision: '2',
     });
-    const overlap = parseAuthority(raw);
-    await container.copyContentToContainer([
-      { content: renderBrokerConfiguration(overlap), target: '/etc/nats/asset.conf' },
-    ]);
-    await container.exec(['sh', '-c', 'kill -HUP 1']);
-    let current: NatsConnection | undefined;
-    await expect
-      .poll(
-        async () => {
-          try {
-            current = await connection('user-2', 'rotated-secret', '_ASSET_INBOX.user');
-            return true;
-          } catch {
-            return false;
-          }
-        },
-        { timeout: 3000 }
-      )
-      .toBe(true);
+    await reloadBroker(renderBrokerConfiguration(parseAuthority(raw)));
+    const current = await connection('user-2', 'rotated-secret', '_ASSET_INBOX.user');
     await old.jetstream().publish('asset.commands.user.create', 'old-generation');
-    if (!current) throw new Error('Rotation did not establish a new connection');
     await current.jetstream().publish('asset.commands.user.create', 'new-generation');
     raw.applications.user.credentials.shift();
-    await container.copyContentToContainer([
-      { content: renderBrokerConfiguration(parseAuthority(raw)), target: '/etc/nats/asset.conf' },
-    ]);
-    await container.exec(['sh', '-c', 'kill -HUP 1']);
+    await reloadBroker(renderBrokerConfiguration(parseAuthority(raw)));
     await expect.poll(() => old.isClosed(), { timeout: 3000 }).toBe(true);
     await expect(connection('user-1', 'user-secret', '_ASSET_INBOX.user')).rejects.toMatchObject({
       code: 'AUTHORIZATION_VIOLATION',

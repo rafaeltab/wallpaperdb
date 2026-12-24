@@ -6,7 +6,10 @@ import postgres from 'postgres';
 import { expect, it } from 'vitest';
 import { serviceCompositionTests } from './helpers/tags.js';
 
-async function exportFromChild(mode: 'source' | 'database' | 'request', databaseUrl?: string) {
+async function exportFromChild(
+  mode: 'source' | 'database' | 'request' | 'export',
+  databaseUrl?: string
+) {
   const exported: string[] = [];
   const collector = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -76,6 +79,20 @@ it(
   async () => {
     const exported = await exportFromChild('request');
     for (const control of ['/profile/me/aliases/:handle', 'User request failed'])
+      expect(exported.includes(control), control).toBe(true);
+    expect(exported.match(/private-[\w-]+-marker/g) ?? []).toEqual([]);
+  }
+);
+
+it(
+  'keeps identities, request paths, credentials and responses of owner reads out of telemetry',
+  serviceCompositionTests,
+  async () => {
+    const exported = await exportFromChild('export');
+    for (const control of [
+      'access-export.owners.wallpaper',
+      'Access export owner could not be read',
+    ])
       expect(exported.includes(control), control).toBe(true);
     expect(exported.match(/private-[\w-]+-marker/g) ?? []).toEqual([]);
   }

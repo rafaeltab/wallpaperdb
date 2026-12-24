@@ -11,6 +11,7 @@ The export must show current authoritative state. A local model in User would co
 - **Coupling**: User depends on two internal routes, one per owner. Each returns only its owner's records for one Profile ID, in pages. No Profile command depends on them.
 - **Timeout**: One deadline of 10 seconds covers all pages from one owner. User reads both owners at the same time.
 - **Failure and unavailability**: User returns 503 if any owner fails, times out, or answers unexpectedly. It never returns a partial export. The User retries; nothing is stored or retried in the background.
+- **User erasure**: An erased User gets 410. User checks the erasure fence before and after it reads the owners, so an export that overlaps an erasure is discarded.
 - **Consistency**: Each owner answers from its own current state. The export is not one snapshot across services.
 
 ## Service authentication

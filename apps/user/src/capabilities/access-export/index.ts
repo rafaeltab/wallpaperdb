@@ -7,6 +7,7 @@ export type {
   ProfileRecords,
 } from './contract.js';
 export {
+  AccessExportErased,
   AccessExports,
   AccessExportUnavailable,
   OwnedRecords,

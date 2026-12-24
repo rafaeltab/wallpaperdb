@@ -59,13 +59,18 @@ export class AccessExportUnavailable extends Data.TaggedError('AccessExportUnava
   readonly cause: unknown;
 }> {}
 
+/** The User was erased, or their erasure began while the export was being read. */
+export class AccessExportErased extends Data.TaggedError('AccessExportErased') {}
+
 /** One consistent snapshot: the events never include a change the returned Profile lacks.
- * Events are in occurrence order and strictly newer than the cutoff. */
+ * Events are in occurrence order and strictly newer than the cutoff. An erased User has no
+ * records to read, unlike a User who never had a Profile. */
 export interface ProfileRecordStore {
   readonly read: (
     profileId: string,
     eventsAfter: Date
-  ) => Effect.Effect<ProfileRecords, AccessExportUnavailable>;
+  ) => Effect.Effect<ProfileRecords, AccessExportUnavailable | AccessExportErased>;
+  readonly isErased: (profileId: string) => Effect.Effect<boolean, AccessExportUnavailable>;
 }
 export const ProfileRecordStore = Context.Service<ProfileRecordStore>(
   'wallpaperdb.user.access-export.ProfileRecordStore'
@@ -84,10 +89,11 @@ export const OwnedRecords = Context.Service<OwnedRecords>(
 );
 
 export interface AccessExports {
-  /** Exports the authenticated User's own data. Fails as a whole when any owner is unavailable. */
+  /** Exports the authenticated User's own data. Fails as a whole when any owner is unavailable
+   * or the User is erased. */
   readonly export: (
     principal: ProfilePrincipal
-  ) => Effect.Effect<AccessExport, AccessExportUnavailable>;
+  ) => Effect.Effect<AccessExport, AccessExportUnavailable | AccessExportErased>;
 }
 export const AccessExports = Context.Service<AccessExports>(
   'wallpaperdb.user.access-export.AccessExports'

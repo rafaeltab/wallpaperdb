@@ -66,16 +66,23 @@ const ada = (): Account => ({
 function owners(accounts: Record<string, Account>) {
   const records = controlledProfileRecords(accounts);
   const unavailable = new Set<'wallpaper' | 'asset'>();
+  const contacted: string[] = [];
+  const during = { wallpapers: () => {} };
   const read = <A>(owner: 'wallpaper' | 'asset', value: () => A) =>
-    Effect.suspend(() =>
-      unavailable.has(owner)
+    Effect.suspend(() => {
+      contacted.push(owner);
+      return unavailable.has(owner)
         ? Effect.fail(new AccessExportUnavailable({ owner, cause: 'controlled outage' }))
-        : Effect.sync(value)
-    );
+        : Effect.sync(value);
+    });
   const layer = Layer.merge(
     Layer.succeed(ProfileRecordStore, records.store),
     Layer.succeed(OwnedRecords, {
-      wallpapers: (profileId) => read('wallpaper', () => accounts[profileId]?.wallpapers ?? []),
+      wallpapers: (profileId) =>
+        read('wallpaper', () => {
+          during.wallpapers();
+          return accounts[profileId]?.wallpapers ?? [];
+        }),
       assets: (profileId) => read('asset', () => accounts[profileId]?.assets ?? []),
     })
   );
@@ -84,7 +91,7 @@ function owners(accounts: Record<string, Account>) {
     else if (available) unavailable.delete(owner);
     else unavailable.add(owner);
   };
-  return { layer, setAvailable };
+  return { layer, setAvailable, erase: records.erase, contacted, during };
 }
 async function exportFor(
   profileId: string,
@@ -152,6 +159,23 @@ describe('access export', capabilityTests, () => {
     expect(result.profile).toBeNull();
     expect(result.wallpapers).toEqual(ada().wallpapers);
     expect(result.ownedWallpaperIds).toEqual(ada().ownedWallpaperIds);
+  });
+
+  it('refuses an erased User without contacting the other owners', async () => {
+    const controlled = owners({ user_ada: ada() });
+    controlled.erase('user_ada');
+    await expect(exportFor('user_ada', controlled)).rejects.toMatchObject({
+      _tag: 'AccessExportErased',
+    });
+    expect(controlled.contacted).toEqual([]);
+  });
+
+  it('discards an export whose User is erased while the owners are read', async () => {
+    const controlled = owners({ user_ada: ada() });
+    controlled.during.wallpapers = () => controlled.erase('user_ada');
+    await expect(exportFor('user_ada', controlled)).rejects.toMatchObject({
+      _tag: 'AccessExportErased',
+    });
   });
 
   it.each(['user', 'wallpaper', 'asset'] as const)(

@@ -6,7 +6,7 @@ import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 describe('controlled ProfileRecordStore contract', drivenAdapterUnitTests, () => {
   profileRecordStoreContract(() => {
-    const { store, accounts } = controlledProfileRecords();
+    const { store, accounts, erase } = controlledProfileRecords();
     const append = (
       records: ProfileRecords | undefined,
       type: string,
@@ -32,6 +32,7 @@ describe('controlled ProfileRecordStore contract', drivenAdapterUnitTests, () =>
     };
     return {
       store,
+      erase: async (id) => erase(id),
       create: async (id, handle, now) =>
         append(undefined, 'profile.created', {
           id,

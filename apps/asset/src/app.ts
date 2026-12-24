@@ -44,6 +44,8 @@ import {
   reannouncementPostgresLayer,
   reannouncementWorkerLayer,
 } from './adapters/announcements/index.js';
+import { RetentionHealth, retentionLayer } from './capabilities/retention/index.js';
+import { publishedOutboxLayer, retentionWorkerLayer } from './adapters/retention/index.js';
 import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
 import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
 import {
@@ -240,6 +242,10 @@ function authorityComposition(config: Config) {
   const reclamation = cleanupWorkerLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(cleanup, cleanupPersistence))
   );
+  const retention = retentionWorkerLayer({ pollMs: 60_000 }).pipe(
+    Layer.provide(retentionLayer),
+    Layer.provide(publishedOutboxLayer({ databaseUrl: config.databaseUrl }))
+  );
   const inspectionPersistence = inspectionPostgresLayer({
     databaseUrl: config.databaseUrl,
     ...support,
@@ -309,6 +315,7 @@ function authorityComposition(config: Config) {
       const identity = yield* AuthorAuthenticationHealth;
       const sourceConfirmation = yield* SourceConfirmationHealth;
       const cleanupHealth = yield* CleanupHealth;
+      const retentionHealth = yield* RetentionHealth;
       const inspectionHealth = yield* InspectionHealth;
       const materializationHealth = yield* MaterializationHealth;
       const planning = yield* BulkGenerationHealth;
@@ -322,6 +329,7 @@ function authorityComposition(config: Config) {
             notification.check(),
             sourceConfirmation.check(),
             cleanupHealth.check(),
+            retentionHealth.check(),
             inspectionHealth.check(),
             materializationHealth.check(),
             planning.check(),
@@ -338,6 +346,7 @@ function authorityComposition(config: Config) {
         authentication,
         sourcePublisher,
         reclamation,
+        retention,
         inspectionWorker,
         materializationWorker,
         planner,

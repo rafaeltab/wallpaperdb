@@ -1,10 +1,9 @@
-import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { WallpaperPublishedSchema } from '@wallpaperdb/events/schemas';
 import { randomUUID, createHash } from 'node:crypto';
 import { Context, Data, Effect, Layer } from 'effect';
 import { and, eq, lte, or, sql, isNull, ne } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
 import {
   WorkflowStore,
   WorkflowDelivery,
@@ -23,6 +22,7 @@ import {
   sourceIntents,
 } from '../../db/schema.js';
 import { decodeConfirmation } from '../confirmations/index.js';
+import { databasePool } from '../database/index.js';
 interface Options {
   readonly databaseUrl: string;
   readonly maxAttempts: number;
@@ -45,26 +45,12 @@ function decide<A>(transition: () => A): A {
 export function workflowPostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
-      const pool = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const p = new Pool({
-            connectionString: options.databaseUrl,
-            max: 10,
-            connectionTimeoutMillis: 2000,
-            statement_timeout: 5000,
-            idle_in_transaction_session_timeout: 5000,
-          });
-          p.on('error', (cause) =>
-            logs.getLogger('wallpaper.workflow').emit({
-              severityNumber: SeverityNumber.ERROR,
-              body: 'Wallpaper idle database connection failed',
-              attributes: { 'error.type': cause.name, 'error.message': cause.message },
-            })
-          );
-          return p;
-        }),
-        (p) => Effect.promise(() => p.end())
-      );
+      const pool = yield* databasePool(options.databaseUrl, 'wallpaper.workflow', {
+        max: 10,
+        connectionTimeoutMillis: 2000,
+        statement_timeout: 5000,
+        idle_in_transaction_session_timeout: 5000,
+      });
       type Database = ReturnType<typeof drizzle>;
       const query = <A>(operation: string, run: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
@@ -98,7 +84,7 @@ export function workflowPostgresLayer(options: Options) {
               client.off('error', connectionError);
             }
           },
-          catch: (cause) => new WorkflowFailure({ operation, cause }),
+          catch: (cause) => new WorkflowFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.catchTag('WorkflowFailure', (failure) =>
             failure.cause instanceof WorkflowDecisionDefect

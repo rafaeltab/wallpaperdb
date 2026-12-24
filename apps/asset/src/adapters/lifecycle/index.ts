@@ -1,10 +1,10 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { createHash, randomUUID } from 'node:crypto';
 import { AssetCommandResultSchema } from '@wallpaperdb/events/schemas';
-import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, lte, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import {
   LifecycleFailure,
   LifecycleStore,
@@ -23,6 +23,7 @@ import {
   ownedAssets,
 } from '../../db/schema.js';
 import { replanRuns } from '../materialization-rows/index.js';
+import { databasePool } from '../database/index.js';
 import { deleteAsset, LifecyclePersistenceError } from './deletion.js';
 
 interface PostgresOptions {
@@ -35,7 +36,7 @@ interface PostgresOptions {
 function operation<A>(name: string, run: (signal: AbortSignal) => Promise<A>) {
   return Effect.tryPromise({
     try: run,
-    catch: (cause) => new LifecycleFailure({ operation: name, cause }),
+    catch: (cause) => new LifecycleFailure({ operation: name, cause: databaseFailure(cause) }),
   }).pipe(
     Effect.tapError((error) =>
       Effect.logError('Asset lifecycle persistence failed', { operation: name, cause: error.cause })
@@ -77,26 +78,6 @@ async function connection<A>(
     if (!released) client.release(failed);
   }
 }
-const poolResource = (databaseUrl: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const pool = new Pool({
-        connectionString: databaseUrl,
-        max: 4,
-        connectionTimeoutMillis: 5000,
-        statement_timeout: 10000,
-      });
-      pool.on('error', (cause) =>
-        logs.getLogger('asset.lifecycle').emit({
-          severityNumber: SeverityNumber.ERROR,
-          body: 'Idle Asset database connection failed',
-          attributes: { 'error.type': cause.name, 'error.message': cause.message },
-        })
-      );
-      return pool;
-    }),
-    (pool) => Effect.promise(() => pool.end())
-  );
 function result(input: unknown): CommandResult {
   const parsed = AssetCommandResultSchema.parse(input);
   return parsed;
@@ -216,7 +197,7 @@ export function activateLifecycle(databaseUrl: string, configuration: ActivatedC
   const row = configurationRow(configuration);
   return Effect.scoped(
     Effect.gen(function* () {
-      const pool = yield* poolResource(databaseUrl);
+      const pool = yield* databasePool(databaseUrl, 'asset.lifecycle');
       yield* operation('activate', (signal) =>
         connection(pool, signal, (db) =>
           db.transaction(async (tx) => {
@@ -240,7 +221,7 @@ export function initializeLifecycle(databaseUrl: string, configuration: Activate
   const row = configurationRow(configuration);
   return Effect.scoped(
     Effect.gen(function* () {
-      const pool = yield* poolResource(databaseUrl);
+      const pool = yield* databasePool(databaseUrl, 'asset.lifecycle');
       yield* operation('initialize-configuration', (signal) =>
         connection(pool, signal, (db) =>
           db.transaction(async (tx) => {
@@ -266,7 +247,7 @@ export function initializeLifecycle(databaseUrl: string, configuration: Activate
 export function lifecyclePostgresLayer(options: PostgresOptions) {
   return Layer.effectContext(
     Effect.gen(function* () {
-      const pool = yield* poolResource(options.databaseUrl);
+      const pool = yield* databasePool(options.databaseUrl, 'asset.lifecycle');
       const run = <A>(name: string, fn: (db: ReturnType<typeof drizzle>) => Promise<A>) =>
         operation(name, (signal) => connection(pool, signal, fn));
       yield* run('verify-configuration', async (db) => {

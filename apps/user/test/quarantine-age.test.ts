@@ -44,6 +44,7 @@ async function restartWithQuarantineAge(maxAge: number) {
           Layer.succeed(Maintenance, {
             publishPending: () => Effect.die('no input'),
             cleanupEvents: () => Effect.die('no input'),
+            prunePublications: () => Effect.die('no input'),
             expireAliases: () => Effect.die('no input'),
             recordAssetCapabilities: () => Effect.die('no input'),
             recordWallpaperOwnership: () => Effect.die('no input'),

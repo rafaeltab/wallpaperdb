@@ -1,5 +1,7 @@
 {
   "publicModules": [
+    "adapters/database",
+    "adapters/retention",
     "http",
     "adapters/dependencies",
     "adapters/workflow",
@@ -7,5 +9,5 @@
     "adapters/confirmations",
     "adapters/creators"
   ],
-  "sharedAdapterModules": ["adapters/confirmations"]
+  "sharedAdapterModules": ["adapters/confirmations", "adapters/database"]
 }

@@ -113,14 +113,15 @@ afterAll(async () => {
   await nats?.stop();
   await database?.stop();
 });
-const unused = () => Effect.die('Unexpected maintenance task');
+const no = () => Effect.die('Unexpected');
 const maintenanceStub = (
-  recordWallpaperOwnership: Maintenance['recordWallpaperOwnership'] = unused
+  recordWallpaperOwnership: Maintenance['recordWallpaperOwnership'] = no
 ): Maintenance => ({
-  publishPending: unused,
-  cleanupEvents: unused,
-  expireAliases: unused,
-  recordAssetCapabilities: unused,
+  publishPending: no,
+  cleanupEvents: no,
+  prunePublications: no,
+  expireAliases: no,
+  recordAssetCapabilities: no,
   recordWallpaperOwnership,
 });
 

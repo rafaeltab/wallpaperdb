@@ -39,6 +39,7 @@ it(
               recordAssetCapabilities: () => Effect.void,
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
+              prunePublishedAttachments: () => Effect.succeed(0),
               pendingEvents: () =>
                 Effect.succeed([...pending].map((id) => ({ id, createdAt: new Date(0) }))),
               markPublished: (id) =>
@@ -106,6 +107,7 @@ it(
                     .slice(0, 100)
                     .map((id) => ({ id, createdAt: new Date(0) }));
                 }),
+              prunePublishedAttachments: () => Effect.succeed(0),
               deleteExpiredEvent: (id) =>
                 Effect.suspend(() =>
                   id === 'event-000' && failing
@@ -156,6 +158,7 @@ it(
               markPublished: () => Effect.void,
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
+              prunePublishedAttachments: () => Effect.succeed(0),
               recordWallpaperOwnership: () => Effect.void,
               recordAssetCapabilities: () => Effect.void,
               dueAliases: () =>
@@ -218,6 +221,7 @@ it(
               dueAliases: () => Effect.succeed([]),
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
+              prunePublishedAttachments: () => Effect.succeed(0),
               recordWallpaperOwnership: () => Effect.void,
               recordAssetCapabilities: () => Effect.void,
               pendingEvents: (after) =>

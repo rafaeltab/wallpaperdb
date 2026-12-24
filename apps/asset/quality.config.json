@@ -1,5 +1,7 @@
 {
   "publicModules": [
+    "adapters/database",
+    "adapters/retention",
     "http",
     "adapters/assets",
     "adapters/events",
@@ -15,6 +17,7 @@
     "adapters/capability-message"
   ],
   "sharedAdapterModules": [
+    "adapters/database",
     "adapters/nats",
     "adapters/telemetry",
     "adapters/native",

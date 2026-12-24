@@ -39,6 +39,7 @@ beforeAll(async () => {
         Layer.succeed(Maintenance, {
           publishPending: unused,
           cleanupEvents: unused,
+          prunePublications: unused,
           expireAliases: unused,
           recordWallpaperOwnership: (ownership) =>
             Effect.sync(() => {

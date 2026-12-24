@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, isNull, isNotNull, lte, or, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
+  attachmentOutbox,
   handleClaims,
   outboxEvents,
   pictureAssetCapabilities,
@@ -141,6 +142,27 @@ export const eventStoreLayer = () =>
               .where(and(eq(outboxEvents.id, id), expired(cutoff)))
               .returning({ id: outboxEvents.id });
             return rows.length === 1;
+          }),
+        // Publishing leaves available_at at the deadline of the lease that published the row, and
+        // nothing moves it afterwards, so it dates the publication to within one lease.
+        prunePublishedAttachments: (cutoff) =>
+          execute('prune-published-attachments', async (db) => {
+            const expired = db
+              .select({ id: attachmentOutbox.id })
+              .from(attachmentOutbox)
+              .where(
+                and(
+                  eq(attachmentOutbox.status, 'published'),
+                  lte(attachmentOutbox.availableAt, cutoff)
+                )
+              )
+              .orderBy(attachmentOutbox.availableAt)
+              .limit(100)
+              .for('update', { skipLocked: true });
+            const deleted = await db
+              .delete(attachmentOutbox)
+              .where(sql`${attachmentOutbox.id} = ANY(ARRAY(${expired}))`);
+            return deleted.rowCount ?? 0;
           }),
         pendingEvents: (after) =>
           execute('pending-events', (db) =>

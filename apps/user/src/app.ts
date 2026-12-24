@@ -173,6 +173,12 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                       .pipe(Effect.map((result) => result.failed === 0)),
                 },
                 {
+                  name: 'publication-retention',
+                  intervalMs: 60_000,
+                  run: (stopping) =>
+                    jobs.prunePublications(new Date(), stopping).pipe(Effect.as(true)),
+                },
+                {
                   name: 'identity-deletion',
                   intervalMs: 1000,
                   run: (stopping) =>

@@ -1,10 +1,9 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, gt, lt, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer } from 'effect';
-import { Pool } from 'pg';
-import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import {
   persistAcceptance,
   SourcePersistenceError,
@@ -16,6 +15,7 @@ import {
   announceCapabilities,
   describeSupport,
 } from '../announcement-rows/index.js';
+import { databasePool } from '../database/index.js';
 import { type CleanupIdentity, persistRetirements } from './retirement-rows.js';
 import { observeWorkflow } from '../telemetry/index.js';
 import { loadInspections } from '../inspection-rows/index.js';
@@ -359,25 +359,7 @@ export function sourcePostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
       const support = yield* describeSupport(options);
-      const pool = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const pool = new Pool({
-            connectionString: options.databaseUrl,
-            max: 4,
-            connectionTimeoutMillis: 5000,
-            statement_timeout: 10000,
-          });
-          pool.on('error', (cause) =>
-            logs.getLogger('asset.sources').emit({
-              severityNumber: SeverityNumber.ERROR,
-              body: 'Idle Source database connection failed',
-              attributes: { 'error.type': cause.name, 'error.message': cause.message },
-            })
-          );
-          return pool;
-        }),
-        (pool) => Effect.promise(() => pool.end())
-      );
+      const pool = yield* databasePool(options.databaseUrl, 'asset.sources');
       const run = <A>(operation: string, work: (db: ReturnType<typeof drizzle>) => Promise<A>) =>
         Effect.tryPromise({
           try: async (signal) => {
@@ -411,7 +393,7 @@ export function sourcePostgresLayer(options: Options) {
               client.off('error', connectionError);
             }
           },
-          catch: (cause) => new SourceFailure({ operation, cause }),
+          catch: (cause) => new SourceFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.catchTag('SourceFailure', (failure) =>
             failure.cause instanceof SourceDecisionDefect

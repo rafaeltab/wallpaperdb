@@ -49,6 +49,9 @@ export interface MaintenanceStore {
   ): Effect.Effect<readonly EventReference[], MaintenanceFailure>;
   /** Rechecks publication, subject and cutoff before deletion; unrelated records never change. */
   deleteExpiredEvent(id: string, cutoff: Date): Effect.Effect<boolean, MaintenanceFailure>;
+  /** Deletes at most one bounded batch of picture attachment publications published at or before
+   * the cutoff. Zero means none remain. Work that is not published is never eligible. */
+  prunePublishedAttachments(cutoff: Date): Effect.Effect<number, MaintenanceFailure>;
   /** The first accepted owner remains immutable under concurrent duplicates and later conflicting
    * facts. Facts about an erased Profile are dropped. */
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
@@ -81,6 +84,11 @@ export interface Maintenance {
     now: Date,
     isStopping?: () => boolean
   ): Effect.Effect<{ deleted: number; failed: number }, MaintenanceFailure>;
+  /** Prunes transactional outbox rows seven days after publication, one batch at a time. */
+  prunePublications(
+    now: Date,
+    isStopping?: () => boolean
+  ): Effect.Effect<number, MaintenanceFailure>;
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
   recordAssetCapabilities(
     capabilities: AssetPictureCapabilities

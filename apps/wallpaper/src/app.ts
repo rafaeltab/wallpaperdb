@@ -1,7 +1,9 @@
-import { Layer } from 'effect';
-import { creationLayer } from './capabilities/creation/index.js';
+import { Effect, Layer } from 'effect';
+import { creationLayer, WorkflowHealth } from './capabilities/creation/index.js';
 import { workflowPostgresLayer } from './adapters/workflow/index.js';
 import { assetWorkflowLayer } from './adapters/asset-workflow/index.js';
+import { publishedOutboxLayer, retentionWorkerLayer } from './adapters/retention/index.js';
+import { RetentionHealth, retentionLayer } from './capabilities/retention/index.js';
 import { creatorAuthenticationLayer } from './adapters/creators/index.js';
 import { dependencyProbeLayer } from './adapters/dependencies/index.js';
 import { availabilityLayer } from './capabilities/availability/index.js';
@@ -29,6 +31,20 @@ export function wallpaperLayer(config: Config, options: AppOptions = {}) {
     Layer.provideMerge(tracingLayer)
   );
 }
+/** Readiness covers the workflow's transport and its retention. */
+const retainedWorkflowHealthLayer = Layer.effect(
+  WorkflowHealth,
+  Effect.gen(function* () {
+    const workflow = yield* WorkflowHealth;
+    const retention = yield* RetentionHealth;
+    return {
+      check: () =>
+        Effect.all([workflow.check(), retention.check()]).pipe(
+          Effect.map((checks) => checks.every(Boolean))
+        ),
+    };
+  })
+);
 export function createApp(config: Config, options: AppOptions = {}) {
   return createHttpApp(
     { nodeEnv: config.nodeEnv, port: config.port },
@@ -48,11 +64,19 @@ export function createApp(config: Config, options: AppOptions = {}) {
               Layer.provide(persistence)
             );
             const workers = assetWorkflowLayer({ ...workflow, natsUrl: config.natsUrl }).pipe(
-              Layer.provideMerge(creation),
+              Layer.provide(creation),
               Layer.provide(persistence)
             );
-            const services = Layer.merge(
-              workers,
+            const retention = retentionWorkerLayer({ pollMs: 60_000 }).pipe(
+              Layer.provide(retentionLayer),
+              Layer.provide(publishedOutboxLayer({ databaseUrl: config.databaseUrl }))
+            );
+            const health = retainedWorkflowHealthLayer.pipe(
+              Layer.provide(Layer.merge(workers, retention))
+            );
+            const services = Layer.mergeAll(
+              creation,
+              health,
               creatorAuthenticationLayer(workflow.identityProviders)
             ).pipe(Layer.provideMerge(tracingLayer));
             await registerCreationHttp(app, services, { monitorWorkflow: true });

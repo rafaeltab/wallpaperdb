@@ -13,6 +13,8 @@ import {
   ProfileEvents,
 } from './contract.js';
 
+const publishedRetentionMs = 7 * 86_400_000;
+
 /** Each workflow owns a cursor, but shares the rule that failed rows must not
  * block later pages and shutdown must preserve the last attempted position. */
 function batchProcessor<Item, Input, Failure>(
@@ -87,6 +89,19 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
             isStopping
           ).pipe(Effect.map(({ completed, failed }) => ({ deleted: completed, failed })))
         ),
+        prunePublications: Effect.fn('profiles.prune-publications')(function* (
+          now,
+          isStopping = () => false
+        ) {
+          const cutoff = new Date(now.getTime() - publishedRetentionMs);
+          let deleted = 0;
+          while (!isStopping()) {
+            const batch = yield* store.prunePublishedAttachments(cutoff);
+            if (batch === 0) break;
+            deleted += batch;
+          }
+          return deleted;
+        }),
         publishPending: Effect.fn('profiles.publish-pending')((isStopping = () => false) =>
           publishPending(undefined, isStopping)
         ),

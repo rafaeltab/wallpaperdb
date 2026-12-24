@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { dependencyProxy } from './fixtures/dependency-proxy.js';
 import { dependencyProbeLayer } from '../src/adapters/dependencies/index.js';
 import { AvailabilityProbe } from '../src/capabilities/availability/index.js';
-import { drivenAdapterIntegrationTests, flakyAdapterTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTests, () => {
   let postgres: StartedTestContainer;
@@ -277,7 +277,7 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
     }
   });
 
-  it('cancels broker acquisition and recovers', flakyAdapterTests, async () => {
+  it('cancels broker acquisition and recovers', async () => {
     const address = new URL(nats.getConnectionUrl());
     const proxy = await dependencyProxy(address.hostname, Number(address.port));
     proxies.push(proxy);

@@ -1,7 +1,12 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { deliverProjection } from '../src/adapters/events/index.js';
-import { ProjectCatalogue, type ProjectionChange } from '../src/capabilities/projection/index.js';
+import {
+  ProjectCatalogue,
+  type ProjectionChange,
+  ProjectionUnavailable,
+} from '../src/capabilities/projection/index.js';
+import { nothing } from './helpers/capabilities.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -13,6 +18,16 @@ const deleted = {
   time: timestamp,
   data: { wallpaperId: 'wallpaper-1', assetId: 'asset-1', version: 2 },
 };
+
+const ended = {
+  specversion: '1.0',
+  source: 'https://wallpaperdb/asset',
+  id: 'ended-1',
+  type: 'asset.capabilities',
+  time: timestamp,
+  data: { assetId: 'asset-1', revision: '2', terminal: true, ...nothing },
+};
+const live = { ...ended, data: { ...ended.data, revision: '1', terminal: false } };
 
 async function deliver(event: { type: string }) {
   const changes: ProjectionChange[] = [];
@@ -61,4 +76,30 @@ describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
     expect(decision).toEqual({ _tag: 'Invalid' });
     expect(changes).toEqual([]);
   });
+
+  it.each([
+    { name: 'a Wallpaper deletion', event: deleted, attempt: 5, decision: 'Retry' },
+    { name: 'a Wallpaper deletion', event: deleted, attempt: 2879, decision: 'Retry' },
+    { name: 'a Wallpaper deletion', event: deleted, attempt: 2880, decision: 'Exhausted' },
+    { name: 'an ended Asset', event: ended, attempt: 2879, decision: 'Retry' },
+    { name: 'an ended Asset', event: ended, attempt: 2880, decision: 'Exhausted' },
+    { name: 'a live Asset', event: live, attempt: 4, decision: 'Exhausted' },
+  ])(
+    'results in $decision for $name at delivery $attempt while the catalogue is unavailable',
+    async ({ event, attempt, decision }) => {
+      expect(
+        await Effect.runPromise(
+          deliverProjection({
+            subject: event.type,
+            payload: new TextEncoder().encode(JSON.stringify(event)),
+            attempt,
+          }).pipe(
+            Effect.provideService(ProjectCatalogue, {
+              record: () => Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' })),
+            })
+          )
+        )
+      ).toEqual({ _tag: decision });
+    }
+  );
 });

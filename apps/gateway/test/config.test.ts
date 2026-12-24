@@ -79,8 +79,10 @@ describe('startup configuration', functionalDetailTests, () => {
       assetServiceUrl: 'http://127.0.0.1:3003',
       assetPublicPath: '/asset',
       port: 3004,
+      opensearchIndex: 'wallpapers',
       opensearchProfileIndex: 'profiles',
-      opensearchAssetColorsIndex: undefined,
+      opensearchAssetColorsIndex: 'asset-colors',
+      opensearchAssetCapabilitiesIndex: 'asset-capabilities',
       projectionVersion: 1,
       redisEnabled: false,
       graphqlIntrospectionEnabled: true,
@@ -95,10 +97,13 @@ describe('startup configuration', functionalDetailTests, () => {
       cursorExpirationMs: 604800000,
     });
   });
-  it('gives a later projection version its own Profile index', () => {
-    expect(loadConfig({ ...environment, PROJECTION_VERSION: '2' }).opensearchProfileIndex).toBe(
-      'profiles_v2'
-    );
+  it('gives a later projection version its own indices', () => {
+    expect(loadConfig({ ...environment, PROJECTION_VERSION: '2' })).toMatchObject({
+      opensearchIndex: 'wallpapers_v2',
+      opensearchProfileIndex: 'profiles_v2',
+      opensearchAssetColorsIndex: 'asset-colors_v2',
+      opensearchAssetCapabilitiesIndex: 'asset-capabilities_v2',
+    });
   });
   it('redacts successfully loaded credentials when configuration is inspected', () => {
     const config = loadConfig({
@@ -118,6 +123,7 @@ describe('startup configuration', functionalDetailTests, () => {
         NODE_ENV: 'production',
         TRUSTED_PROXIES: '10.0.0.1',
         PORT: '7000',
+        OPENSEARCH_INDEX: 'custom_wallpapers',
         OPENSEARCH_PROFILE_INDEX: 'custom_profiles',
         OPENSEARCH_ASSET_COLORS_INDEX: 'custom_colors',
         OPENSEARCH_ASSET_CAPABILITIES_INDEX: 'custom_capabilities',
@@ -132,6 +138,7 @@ describe('startup configuration', functionalDetailTests, () => {
       })
     ).toMatchObject({
       port: 7000,
+      opensearchIndex: 'custom_wallpapers',
       opensearchProfileIndex: 'custom_profiles',
       opensearchAssetColorsIndex: 'custom_colors',
       opensearchAssetCapabilitiesIndex: 'custom_capabilities',
@@ -162,6 +169,7 @@ describe('startup configuration', functionalDetailTests, () => {
     { GRAPHQL_DEADLINE_MS: '0' },
     { GRAPHQL_MAX_ACTIVE: '1.5' },
     { PORT: '10garbage' },
+    { OPENSEARCH_INDEX: '' },
     { OPENSEARCH_PROFILE_INDEX: '' },
     { OPENSEARCH_ASSET_COLORS_INDEX: '' },
     { OPENSEARCH_ASSET_CAPABILITIES_INDEX: '' },

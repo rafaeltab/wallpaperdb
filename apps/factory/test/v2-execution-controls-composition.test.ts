@@ -3,7 +3,20 @@ import { expect, it, vi } from 'vitest';
 import type { FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
-import { action, composed, quarantinedTests, receipt, start } from './fixtures/v2-commands.js';
+import { action, composed, receipt, start } from './fixtures/v2-commands.js';
+
+/**
+ * Shutdown can interrupt a planning cycle, which the next Factory then finishes. Until it does,
+ * the board offers Start but the scheduler refuses it as occupied.
+ */
+const planningCycleFinished = (directory: string) =>
+  vi.waitFor(
+    async () =>
+      expect(
+        (await Effect.runPromise(fileScheduleStore(`${directory}/state`).read())).cycle
+      ).toBeUndefined(),
+    { timeout: 30000, interval: 40 }
+  );
 
 it(
   'saves execution controls through HTTP, reloads them after restart and launches the selected worker',
@@ -128,8 +141,7 @@ it(
 
 it(
   'saves Claude execution controls through HTTP and launches the worker on Claude',
-  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1430
-  quarantinedTests,
+  serviceCompositionTests,
   () =>
     composed(
       async ({ running, host, reopen }) => {
@@ -165,6 +177,7 @@ it(
           },
           { timeout: 10000, interval: 40 }
         );
+        await planningCycleFinished(host.directory);
         await start(restarted);
         const worker = (await host.calls())
           .filter((c) => c.args[1] === 't3_thread_launch')
@@ -210,8 +223,7 @@ it(
 
 it(
   'saves Antigravity execution controls through HTTP and launches the worker on Antigravity',
-  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1430
-  quarantinedTests,
+  serviceCompositionTests,
   () =>
     composed(
       async ({ running, host, reopen }) => {
@@ -246,6 +258,7 @@ it(
           },
           { timeout: 10000, interval: 40 }
         );
+        await planningCycleFinished(host.directory);
         await start(restarted);
         const worker = (await host.calls())
           .filter((c) => c.args[1] === 't3_thread_launch')

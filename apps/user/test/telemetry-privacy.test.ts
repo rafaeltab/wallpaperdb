@@ -6,7 +6,7 @@ import postgres from 'postgres';
 import { expect, it } from 'vitest';
 import { serviceCompositionTests } from './helpers/tags.js';
 
-async function exportFromChild(mode: 'source' | 'database', databaseUrl?: string) {
+async function exportFromChild(mode: 'source' | 'database' | 'request', databaseUrl?: string) {
   const exported: string[] = [];
   const collector = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -32,7 +32,12 @@ async function exportFromChild(mode: 'source' | 'database', databaseUrl?: string
         {
           stdio: ['ignore', 'pipe', 'pipe'],
           timeout: 20_000,
-          env: { ...process.env, TEST_DATABASE_URL: databaseUrl },
+          // The fixture's own fetch client would record the addresses it requests.
+          env: {
+            ...process.env,
+            TEST_DATABASE_URL: databaseUrl,
+            OTEL_NODE_DISABLED_INSTRUMENTATIONS: 'undici',
+          },
         }
       );
       const diagnostics: Buffer[] = [];
@@ -42,6 +47,7 @@ async function exportFromChild(mode: 'source' | 'database', databaseUrl?: string
       child.once('close', (code) =>
         code === 0 ? resolve() : reject(new Error(Buffer.concat(diagnostics).toString()))
       );
+      child.once('close', () => exported.push(...diagnostics.map(String)));
     });
     const telemetry = exported.join('\n');
     expect(telemetry).toContain('privacy.export.control');
@@ -61,6 +67,17 @@ it(
     const exported = await exportFromChild('source');
     expect(exported).not.toContain('private-source-path-marker');
     expect(exported).not.toContain('private-source-query-marker');
+  }
+);
+
+it(
+  'names requested routes without the Handle, query string or Profile text they carry',
+  serviceCompositionTests,
+  async () => {
+    const exported = await exportFromChild('request');
+    for (const control of ['/profile/me/aliases/:handle', 'User request failed'])
+      expect(exported.includes(control), control).toBe(true);
+    expect(exported.match(/private-[\w-]+-marker/g) ?? []).toEqual([]);
   }
 );
 

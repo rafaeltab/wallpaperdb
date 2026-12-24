@@ -1,4 +1,6 @@
 import {
+  incomingRequestAttributes,
+  InstrumentationErrorPrivacy,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -102,6 +104,7 @@ export const initializeOtel = Effect.fn('wallpaper.telemetry.initialize')(functi
           new NodeSDK({
             serviceName: config.otelServiceName,
             spanProcessors: [
+              new InstrumentationErrorPrivacy(),
               new BatchSpanProcessor(
                 transports.monitor(
                   new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
@@ -130,6 +133,9 @@ export const initializeOtel = Effect.fn('wallpaper.telemetry.initialize')(functi
             instrumentations: [
               getNodeAutoInstrumentations({
                 '@opentelemetry/instrumentation-fs': { enabled: false },
+                '@opentelemetry/instrumentation-http': {
+                  startIncomingSpanHook: incomingRequestAttributes,
+                },
               }),
             ],
           }),

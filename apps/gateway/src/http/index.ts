@@ -1,3 +1,4 @@
+import { requestLogSerializers } from '@wallpaperdb/telemetry';
 import crypto from 'node:crypto';
 import type { Socket } from 'node:net';
 import cors from '@fastify/cors';
@@ -256,7 +257,7 @@ export async function createHttpApp<E>(
 ): Promise<FastifyInstance> {
   const runtime = ManagedRuntime.make(httpExecutionLayer.pipe(Layer.provide(services)));
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger === true && { serializers: requestLogSerializers },
     forceCloseConnections: 'idle',
     trustProxy: [...config.trustedProxies],
   });

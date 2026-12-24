@@ -70,6 +70,37 @@ await Effect.runPromise(
         )
       );
       if (result !== 'unavailable') throw new Error('Database trigger did not reject the write');
+    } else if (mode === 'request') {
+      const { createHttpApp } = yield* Effect.promise(() => import('../../src/http/index.js'));
+      const { auth, services } = yield* Effect.promise(() => import('../http-fixture.js'));
+      const app = yield* Effect.promise(() =>
+        createHttpApp(
+          { nodeEnv: 'test', port: 0 },
+          services(() =>
+            Effect.die(
+              Object.assign(new Error('Profile private-biography-marker is invalid'), {
+                displayName: 'private-display-name-marker',
+              })
+            )
+          ).pipe(Layer.provideMerge(tracingLayer)),
+          { logger: true }
+        )
+      );
+      // A real listener is needed: injected requests bypass the HTTP instrumentation.
+      const address = yield* Effect.promise(() => app.listen({ port: 0, host: '127.0.0.1' }));
+      for (const [method, path] of [
+        ['DELETE', '/profile/me/aliases/private-handle-marker?token=private-query-marker'],
+        ['GET', '/unknown/private-handle-marker?token=private-query-marker'],
+        ['POST', '/profile/me/ensure'],
+      ])
+        yield* Effect.promise(() =>
+          fetch(`${address}${path}`, { method, headers: auth }).then((response) => response.text())
+        );
+      yield* Effect.promise(() => app.close());
+      yield* Effect.void.pipe(
+        Effect.withSpan('privacy.export.control'),
+        Effect.provide(tracingLayer)
+      );
     } else throw new Error('Unknown privacy contract');
   }).pipe(Effect.scoped)
 );

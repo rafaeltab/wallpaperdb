@@ -6,34 +6,12 @@ import {
   SearchRequestError,
   type SearchStorage,
 } from './conditional-write.js';
+import { startupErrorCode, startupStatusCode } from './failures.js';
 
 export class OpenSearchStartupError extends Schema.TaggedError<OpenSearchStartupError>()(
   'OpenSearchStartupError',
   { diagnostic: StartupDiagnostic, cause: Schema.Defect() }
 ) {}
-const startupErrorCode = Schema.decodeUnknownOption(
-  Schema.Struct({
-    name: Schema.Literals([
-      'OpenSearchClientError',
-      'TimeoutError',
-      'ConnectionError',
-      'NoLivingConnectionsError',
-      'SerializationError',
-      'DeserializationError',
-      'ConfigurationError',
-      'ResponseError',
-      'RequestAbortedError',
-      'NotCompatibleError',
-    ]),
-  })
-);
-const startupStatusCode = Schema.decodeUnknownOption(
-  Schema.Struct({
-    meta: Schema.Struct({
-      statusCode: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
-    }),
-  })
-);
 
 export function startupFailure(
   operation:

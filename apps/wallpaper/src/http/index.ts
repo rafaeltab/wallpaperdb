@@ -1,3 +1,4 @@
+import { privateError, requestLogSerializers } from '@wallpaperdb/telemetry';
 import { type IncomingHttpHeaders, STATUS_CODES } from 'node:http';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
@@ -71,7 +72,7 @@ function sendError(error: unknown, request: FastifyRequest, reply: FastifyReply)
         )
       );
   }
-  request.log.error({ err: error }, 'Wallpaper request failed');
+  request.log.error({ err: privateError(error) }, 'Wallpaper request failed');
   return reply
     .code(500)
     .type('application/problem+json')
@@ -116,7 +117,7 @@ export async function createHttpApp<E>(
 ): Promise<FastifyInstance> {
   const runtime = ManagedRuntime.make(executionLayer.pipe(Layer.provide(services)));
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger === true && { serializers: requestLogSerializers },
     return503OnClosing: false,
     requestTimeout: 10000,
     connectionTimeout: 10000,

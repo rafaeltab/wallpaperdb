@@ -19,3 +19,10 @@ export {
   createCounter,
   createHistogram,
 } from "./metrics.js";
+export {
+  databaseFailure,
+  incomingRequestAttributes,
+  InstrumentationErrorPrivacy,
+  privateError,
+  requestLogSerializers,
+} from "./privacy.js";

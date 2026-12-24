@@ -65,3 +65,17 @@ describe("Profile picture service credentials", functionalDetailTests, () => {
 		expect(preserved).toEqual(regenerated);
 	});
 });
+
+it(
+	"generates a separate credential for reading analysis inputs",
+	functionalDetailTests,
+	() => {
+		const secrets = parseEnvValues(
+			syncKnownSecretsToContent("", knownUserSecrets),
+		);
+		expect(secrets.ASSET_ANALYSIS_SERVICE_TOKEN).toMatch(/^[a-f0-9]{64}$/);
+		expect(secrets.ASSET_ANALYSIS_SERVICE_TOKEN).not.toBe(
+			secrets.USER_MEDIA_SERVICE_TOKEN,
+		);
+	},
+);

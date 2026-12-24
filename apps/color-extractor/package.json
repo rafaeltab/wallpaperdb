@@ -12,6 +12,7 @@
     "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "build:docker": "docker build -t wallpaperdb-color-extractor:latest -f Dockerfile ../..",
     "start": "node dist/index.mjs",
+    "operator": "tsx scripts/operator.ts",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings .",

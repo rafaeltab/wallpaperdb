@@ -58,6 +58,7 @@ export class InProcessColorExtractorTesterBuilder extends BaseTesterBuilder<
             s3Region: 'us-east-1',
             natsUrl: nats.endpoints.fromHost,
             natsStream: nats.streams[0] ?? 'WALLPAPER',
+            assetStream: 'ASSET',
             otelServiceName: 'color-extractor-test',
             ...options.configOverrides,
           };

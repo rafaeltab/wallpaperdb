@@ -1,12 +1,19 @@
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
+import { assetAnalysisInputsLayer } from './adapters/analysis-inputs/index.js';
 import {
+  AnalysisConsumerHealth,
   ConsumerHealth,
   EventsHealth,
+  natsAnalysisConsumerLayer,
   natsConsumerLayer,
   natsEventsLayer,
+  natsMeasurementRecordsLayer,
+  OperatorNotificationHealth,
+  operatorNotificationLayer,
 } from './adapters/events/index.js';
 import { ImageHealth, imageLayer } from './adapters/image/index.js';
+import { analysisLayer } from './capabilities/analysis/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import type { Config } from './config.js';
 import { extractionLayer } from './capabilities/extraction/index.js';
@@ -18,7 +25,9 @@ interface AppOptions {
   readonly signal?: AbortSignal;
   readonly otelHealthy?: boolean;
   readonly shutdownTimeoutMs?: number;
+  readonly operatorRetryDelayMs?: number;
 }
+const unused = { check: () => Effect.succeed(true) };
 function colorExtractorLayer(config: Config, options: AppOptions = {}) {
   const image = imageLayer({
     endpoint: config.s3Endpoint,
@@ -38,26 +47,60 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
   const consumer = natsConsumerLayer(eventOptions).pipe(
     Layer.provide(Layer.mergeAll(extraction, events))
   );
+  const analysis = config.analysis
+    ? Layer.merge(
+        natsAnalysisConsumerLayer({ ...eventOptions, stream: config.assetStream }).pipe(
+          Layer.provide(
+            analysisLayer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  image,
+                  natsMeasurementRecordsLayer,
+                  assetAnalysisInputsLayer({
+                    origin: config.analysis.assetServiceUrl,
+                    token: config.analysis.serviceToken,
+                  })
+                )
+              )
+            )
+          )
+        ),
+        operatorNotificationLayer({
+          ...config.analysis.operatorNotification,
+          retryDelayMs: options.operatorRetryDelayMs,
+          shutdownTimeoutMs: options.shutdownTimeoutMs,
+        })
+      ).pipe(Layer.provide(events))
+    : Layer.merge(
+        Layer.succeed(AnalysisConsumerHealth, unused),
+        Layer.succeed(OperatorNotificationHealth, unused)
+      );
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
       const storage = yield* ImageHealth;
       const broker = yield* EventsHealth;
-      const worker = yield* ConsumerHealth;
+      const workers = [
+        yield* ConsumerHealth,
+        yield* AnalysisConsumerHealth,
+        yield* OperatorNotificationHealth,
+      ];
       return AvailabilityProbe.of({
         inspect: () =>
           Effect.all(
             {
               s3: storage.check(),
               nats: broker.check(),
-              consumer: worker.check(),
+              consumer: Effect.all(workers.map((worker) => worker.check())).pipe(
+                Effect.map((checks) => checks.every(Boolean))
+              ),
               otel: Effect.succeed(!config.otelEndpoint || options.otelHealthy === true),
             },
             { concurrency: 'unbounded' }
           ),
       });
     })
-  ).pipe(Layer.provide(Layer.mergeAll(image, events, consumer)));
+  ).pipe(Layer.provide(Layer.mergeAll(image, events, consumer, analysis)));
   return availabilityLayer.pipe(Layer.provide(probe), Layer.provideMerge(tracingLayer));
 }
 export async function createApp(

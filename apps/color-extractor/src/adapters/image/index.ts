@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { Context, Data, Effect, Layer, Semaphore } from 'effect';
 import { resolveOriginalAsset } from '@wallpaperdb/asset-core/assets';
+import { SourceMeasurements } from '../../capabilities/analysis/index.js';
 import { decodePixels } from './process.js';
 import {
   ExtractionUnavailable,
@@ -56,6 +57,28 @@ export const measurementsFromImage = Effect.fn('color-extraction.image.measure')
   };
 });
 
+/** Bounds native work to one image at a time and each image to 100 seconds. */
+const boundedWork = <A>(
+  nativeWork: Semaphore.Semaphore,
+  work: Effect.Effect<A, ExtractionUnavailable>
+) =>
+  nativeWork.withPermit(work).pipe(
+    Effect.timeoutOrElse({
+      duration: '100 seconds',
+      orElse: () =>
+        Effect.fail(
+          new ExtractionUnavailable({
+            operation: 'extract-image',
+            cause: new ImageReadError({ message: 'Image extraction exceeded 100 seconds' }),
+          })
+        ).pipe(
+          Effect.tapError((error) =>
+            Effect.logError('Image extraction timed out', { cause: error.cause })
+          )
+        ),
+    })
+  );
+
 class StoredImageMeasurements implements ImageMeasurements {
   constructor(
     private readonly client: S3Client,
@@ -67,75 +90,61 @@ class StoredImageMeasurements implements ImageMeasurements {
     this: StoredImageMeasurements,
     storage: OriginalImage
   ) {
-    return yield* this.nativeWork
-      .withPermit(
-        Effect.gen({ self: this }, function* () {
-          const bytes = yield* request('read-image', async (abortSignal) => {
-            const location =
-              'owner' in storage
-                ? resolveOriginalAsset(storage, storage.mimeType, this.bucket)
-                : storage;
-            const response = await this.client.send(
-              new GetObjectCommand({ Bucket: location.bucket, Key: location.key }),
-              { abortSignal }
-            );
-            if (!(response.Body instanceof Readable))
-              throw new ImageReadError({ message: 'Object storage returned no readable image' });
-            const body = response.Body;
-            const cancel = () => {
-              body.destroy(new ImageReadError({ message: 'Image read interrupted' }));
-            };
-            abortSignal.addEventListener('abort', cancel, { once: true });
-            try {
-              abortSignal.throwIfAborted();
-              if (response.ContentLength !== undefined && response.ContentLength > maxImageBytes) {
+    return yield* boundedWork(
+      this.nativeWork,
+      Effect.gen({ self: this }, function* () {
+        const bytes = yield* request('read-image', async (abortSignal) => {
+          const location =
+            'owner' in storage
+              ? resolveOriginalAsset(storage, storage.mimeType, this.bucket)
+              : storage;
+          const response = await this.client.send(
+            new GetObjectCommand({ Bucket: location.bucket, Key: location.key }),
+            { abortSignal }
+          );
+          if (!(response.Body instanceof Readable))
+            throw new ImageReadError({ message: 'Object storage returned no readable image' });
+          const body = response.Body;
+          const cancel = () => {
+            body.destroy(new ImageReadError({ message: 'Image read interrupted' }));
+          };
+          abortSignal.addEventListener('abort', cancel, { once: true });
+          try {
+            abortSignal.throwIfAborted();
+            if (response.ContentLength !== undefined && response.ContentLength > maxImageBytes) {
+              throw new ImageReadError({ message: 'Stored image exceeds 50 MiB' });
+            }
+            let totalBytes = 0;
+            const chunks: Buffer[] = [];
+            for await (const chunk of body) {
+              if (typeof chunk !== 'string' && !(chunk instanceof Uint8Array)) {
+                throw new ImageReadError({
+                  message: 'Object storage returned invalid image bytes',
+                });
+              }
+              const chunkBytes =
+                typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+              if (chunkBytes > maxImageBytes - totalBytes) {
                 throw new ImageReadError({ message: 'Stored image exceeds 50 MiB' });
               }
-              let totalBytes = 0;
-              const chunks: Buffer[] = [];
-              for await (const chunk of body) {
-                if (typeof chunk !== 'string' && !(chunk instanceof Uint8Array)) {
-                  throw new ImageReadError({
-                    message: 'Object storage returned invalid image bytes',
-                  });
-                }
-                const chunkBytes =
-                  typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
-                if (chunkBytes > maxImageBytes - totalBytes) {
-                  throw new ImageReadError({ message: 'Stored image exceeds 50 MiB' });
-                }
-                totalBytes += chunkBytes;
-                chunks.push(Buffer.from(chunk));
-              }
-              return Buffer.concat(chunks, totalBytes);
-            } finally {
-              abortSignal.removeEventListener('abort', cancel);
-              body.destroy();
+              totalBytes += chunkBytes;
+              chunks.push(Buffer.from(chunk));
             }
-          });
-          return yield* measurementsFromImage(bytes);
-        })
-      )
-      .pipe(
-        Effect.timeoutOrElse({
-          duration: '100 seconds',
-          orElse: () =>
-            Effect.fail(
-              new ExtractionUnavailable({
-                operation: 'extract-image',
-                cause: new ImageReadError({ message: 'Image extraction exceeded 100 seconds' }),
-              })
-            ).pipe(
-              Effect.tapError((error) =>
-                Effect.logError('Image extraction timed out', { cause: error.cause })
-              )
-            ),
-        })
-      );
+            return Buffer.concat(chunks, totalBytes);
+          } finally {
+            abortSignal.removeEventListener('abort', cancel);
+            body.destroy();
+          }
+        });
+        return yield* measurementsFromImage(bytes);
+      })
+    );
   });
 }
 
-export function imageLayer(config: ImageConfig): Layer.Layer<ImageMeasurements | ImageHealth> {
+export function imageLayer(
+  config: ImageConfig
+): Layer.Layer<ImageMeasurements | SourceMeasurements | ImageHealth> {
   return Layer.effectContext(
     Effect.gen(function* () {
       const client = yield* Effect.acquireRelease(
@@ -158,6 +167,9 @@ export function imageLayer(config: ImageConfig): Layer.Layer<ImageMeasurements |
         ImageMeasurements,
         new StoredImageMeasurements(client, nativeWork, config.bucket)
       ).pipe(
+        Context.add(SourceMeasurements, {
+          measure: (bytes) => boundedWork(nativeWork, measurementsFromImage(bytes)),
+        }),
         Context.add(ImageHealth, {
           check: () =>
             request('check-image-storage', (abortSignal) =>

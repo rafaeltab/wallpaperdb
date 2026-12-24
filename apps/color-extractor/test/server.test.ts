@@ -38,6 +38,7 @@ function config(port: number): Config {
     s3Region: 'us-east-1',
     natsUrl: tester.nats.config.endpoints.fromHost,
     natsStream: 'WALLPAPER',
+    assetStream: 'ASSET',
     otelServiceName: 'color-extractor-server-contract',
   };
 }

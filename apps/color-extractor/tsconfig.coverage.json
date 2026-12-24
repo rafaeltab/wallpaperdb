@@ -11,5 +11,5 @@
     "inlineSources": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/**/*", "test/**/*", "src/**/*.json", "test/**/*.json"]
+  "include": ["src/**/*", "test/**/*", "scripts/**/*", "src/**/*.json", "test/**/*.json"]
 }

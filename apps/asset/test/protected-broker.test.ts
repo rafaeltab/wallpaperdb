@@ -239,3 +239,39 @@ it(
     ]);
   }
 );
+
+it.each([
+  ['ASSET_COMMANDS', 7],
+  ['ASSET_RESULTS', 7],
+  ['ASSET_OPERATIONS', 7],
+  ['ASSET_QUARANTINE', 14],
+] as const)(
+  'limits an existing unlimited %s to %i days, keeps recent messages and respects a raised limit',
+  drivingAdapterIntegrationTests,
+  async (stream, limit) => {
+    const day = 24 * 60 * 60 * 1_000_000_000;
+    const { user } = authority.applications;
+    if (!user) throw new Error('Missing user application');
+    const operator = await connection(user.operatorUser, 'operator-secret');
+    const manager = await operator.jetstreamManager();
+    const provision = () => provisionAssetBroker(operator, authority, user.id);
+    const age = async () => (await manager.streams.info(stream)).config.max_age;
+    const { subjects } = (await manager.streams.update(stream, { max_age: 0 })).config;
+    const { seq } = await operator.jetstream().publish(subjects[0] ?? '', 'recent work');
+    try {
+      await provision();
+      expect(await age()).toBe(limit * day);
+      expect((await manager.streams.getMessage(stream, { seq })).string()).toBe('recent work');
+
+      await manager.streams.update(stream, { max_age: 60 * day });
+      await provision();
+      expect(await age()).toBe(60 * day);
+
+      await manager.streams.update(stream, { max_age: day });
+      await expect(provision()).rejects.toThrow(`Unsafe protected stream configuration: ${stream}`);
+      expect(await age()).toBe(day);
+    } finally {
+      await manager.streams.update(stream, { max_age: limit * day });
+    }
+  }
+);

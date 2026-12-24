@@ -15,7 +15,9 @@ import { broker, type EventsBroker } from './broker.js';
 const stream = 'USER_QUARANTINE';
 const subject = 'user.quarantine';
 const maxBytes = 64 * 1024 * 1024;
-const maxAge = 30 * 24 * 60 * 60 * 1_000_000_000;
+const day = 24 * 60 * 60 * 1_000_000_000;
+const maxAge = 14 * day;
+const previousMaxAge = 30 * day;
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 class QuarantineProtocolError extends Data.TaggedError('QuarantineProtocolError')<{
   readonly message: string;
@@ -44,6 +46,8 @@ const warnAboutLongerRetention = Effect.fnUntraced(function* (config: StreamConf
     );
 });
 
+/** Startup lowers the previous age limit to the current one. Any other difference is the operator's to
+ * migrate, and is never rewritten. */
 export const ensureQuarantine = Effect.fn('profiles.quarantine.initialize')(function* (
   service: EventsBroker
 ) {
@@ -79,7 +83,11 @@ export const ensureQuarantine = Effect.fn('profiles.quarantine.initialize')(func
       'quarantine-configuration',
       `Quarantine requires file storage, limits retention, discard-new, at most 64 MiB, an age limit of at least ${Duration.format(ageLimit(maxAge))} (found ${Duration.format(ageLimit(config.max_age))}) and no per-subject eviction`
     );
-  yield* warnAboutLongerRetention(config);
+  if (config.max_age === previousMaxAge)
+    yield* broker('shorten-quarantine-retention', () =>
+      service.manager.streams.update(stream, { max_age: maxAge })
+    );
+  else yield* warnAboutLongerRetention(config);
 });
 
 function envelope(id: string, type: string, time: string): MsgHdrs {

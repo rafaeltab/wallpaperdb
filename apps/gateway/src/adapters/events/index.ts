@@ -88,9 +88,16 @@ const deliverTranslatedProjection = Effect.fn('catalogue.delivery')(function* (
         return outcome;
       })
     ),
-    Effect.annotateLogs(attributes)
+    Effect.annotateLogs(withoutProfile(attributes, translated))
   );
 });
+
+/** A Profile ID belongs to the delivery's trace, not to its logs. */
+function withoutProfile<A extends object>(attributes: A, event: TranslatedEvent) {
+  return event._tag === 'Translated' && event.change._tag === 'ProfilePublished'
+    ? { ...attributes, 'catalogue.subject_id': undefined }
+    : attributes;
+}
 
 function projectionAttributes(event: TranslatedEvent) {
   if (event._tag === 'Invalid') return {};
@@ -194,12 +201,15 @@ function broker<A>(operation: string, run: () => Promise<A>): Effect.Effect<A, B
   return Effect.tryPromise({ try: run, catch: (cause) => brokerError(operation, cause) });
 }
 
+const quarantineMaxAge = 14 * 24 * 60 * 60 * 1_000_000_000;
+
+/** Limits a stream created before the limit existed. An age an operator chose is kept. */
 const ensureQuarantine = Effect.fn('catalogue.events.ensureQuarantine')(function* (
   manager: JetStreamManager,
   options: NatsProjectionOptions
 ) {
   const name = options.quarantineStream ?? 'GATEWAY_QUARANTINE';
-  yield* broker('inspect quarantine', () => manager.streams.info(name)).pipe(
+  const quarantine = yield* broker('inspect quarantine', () => manager.streams.info(name)).pipe(
     Effect.catchIf(
       (error) => notFound(error.cause),
       () =>
@@ -210,10 +220,15 @@ const ensureQuarantine = Effect.fn('catalogue.events.ensureQuarantine')(function
             storage: StorageType.File,
             discard: DiscardPolicy.New,
             max_msg_size: quarantineMessageBytes,
+            max_age: quarantineMaxAge,
           })
         )
     )
   );
+  if (quarantine.config.max_age === 0)
+    yield* broker('limit quarantine retention', () =>
+      manager.streams.update(name, { max_age: quarantineMaxAge })
+    );
 });
 
 const subscribe = Effect.fn('catalogue.events.subscribe')(function* (
@@ -417,7 +432,7 @@ const processMessage = Effect.fn('catalogue.events.consume')(function* (
         }).pipe(Effect.catchCause(() => Effect.void));
       })
     ),
-    Effect.annotateLogs(attributes)
+    Effect.annotateLogs(withoutProfile(attributes, translated))
   );
 });
 

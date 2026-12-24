@@ -21,7 +21,9 @@ export const quarantineStream = 'COLOR_EXTRACTOR_QUARANTINE';
 const stream = quarantineStream;
 const subject = 'color-extractor.quarantine';
 const maxBytes = 1024 * 1024 * 1024;
-const maxAge = 30 * 24 * 60 * 60 * 1_000_000_000;
+const day = 24 * 60 * 60 * 1_000_000_000;
+const maxAge = 14 * day;
+const previousMaxAge = 30 * day;
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 
 /** NATS reports an unlimited stream age as zero. */
@@ -55,7 +57,8 @@ function safeConfiguration(config: StreamConfig) {
   );
 }
 
-/** Existing streams must be explicitly migrated by their operator; startup never rewrites retention. */
+/** Startup lowers the previous age limit to the current one. Any other difference is the operator's to
+ * migrate, and is never rewritten. */
 export const ensureQuarantine = Effect.fn('colors.quarantine.initialize')(function* (
   service: NatsBroker
 ) {
@@ -89,7 +92,11 @@ export const ensureQuarantine = Effect.fn('colors.quarantine.initialize')(functi
         Effect.logError('Quarantine configuration rejected', { cause: error.cause })
       )
     );
-  yield* warnAboutLongerRetention(info.config);
+  if (info.config.max_age === previousMaxAge)
+    yield* broker('shorten-quarantine-retention', () =>
+      service.manager.streams.update(stream, { max_age: maxAge })
+    );
+  else yield* warnAboutLongerRetention(info.config);
 });
 
 const publish = Effect.fn('colors.quarantine.store')(function* (

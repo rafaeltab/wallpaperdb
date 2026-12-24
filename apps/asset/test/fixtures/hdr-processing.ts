@@ -21,6 +21,15 @@ export const transfers = { pq: 16, hlg: 18 } as const;
 
 const stored = new Map<string, Buffer>();
 const stagingDirs: string[] = [];
+const streams = new Map<string, (body: Buffer) => AsyncIterable<Uint8Array>>();
+
+/** Replaces how the stored bytes of one Source are delivered to the processor. */
+export function deliverSource(
+  sourceId: string,
+  stream: (body: Buffer) => AsyncIterable<Uint8Array>
+) {
+  streams.set(sourceId, stream);
+}
 
 /** Removes every directory the fixtures created; call it after each test. */
 export async function removeHdrScratch() {
@@ -42,9 +51,11 @@ const sourceBytes: SourceBytesPort = {
       const body = stored.get(sourceId);
       if (!body) return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
       return Effect.succeed({
-        bytes: (async function* () {
-          yield body;
-        })(),
+        bytes:
+          streams.get(sourceId)?.(body) ??
+          (async function* () {
+            yield body;
+          })(),
         close: () => Effect.void,
         closed: Effect.void,
       });

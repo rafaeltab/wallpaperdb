@@ -4,8 +4,20 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import type { ActiveNative } from './child.js';
 
-class NativeToolError extends Error {
+interface NativeToolExit {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly aborted: boolean;
+  readonly oversize: boolean;
+  readonly diagnostics: string;
+}
+
+/** A tool that ran and did not finish cleanly. A spawn failure is not one of these. */
+export class NativeToolError extends Error {
   readonly _tag = 'NativeToolError';
+  constructor(readonly exit: NativeToolExit) {
+    super('Native tool did not finish');
+  }
 }
 
 /** The pinned build the HDR paths were qualified with. A bundle with another revision is a
@@ -112,14 +124,12 @@ export function runNativeTool<E>(options: NativeToolOptions<E>): Effect.Effect<B
               size > maxStdoutBytes ||
               (options.failOnDiagnostics === true && diagnostics.length > 0);
             if (failed)
-              throw new NativeToolError('Native tool did not finish', {
-                cause: {
-                  code,
-                  signal: child.signal(),
-                  aborted: signal.aborted,
-                  oversize: size > maxStdoutBytes,
-                  diagnostics: diagnostics.toString('utf8'),
-                },
+              throw new NativeToolError({
+                code,
+                signal: child.signal(),
+                aborted: signal.aborted,
+                oversize: size > maxStdoutBytes,
+                diagnostics: diagnostics.toString('utf8'),
               });
             return Buffer.concat(output);
           } finally {

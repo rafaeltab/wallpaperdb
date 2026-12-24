@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Effect } from 'effect';
 import { type RenditionProcessingJob, SourceFailure } from '../../capabilities/sources/index.js';
-import { type ActiveNative, type HdrToolchain, runNativeTool } from '../native/index.js';
+import {
+  type ActiveNative,
+  type HdrToolchain,
+  NativeToolError,
+  runNativeTool,
+} from '../native/index.js';
 import {
   cicpPrimaries,
   cicpTransfers,
@@ -135,17 +140,21 @@ const persistent = (cause: unknown) =>
 
 const failed = (cause: unknown) => new SourceFailure({ operation: 'resize-rendition', cause });
 
-/** A tool that exits on its own while reading the Source rejects those bytes again on every
- * retry. A killed tool does not, and neither does a tool working on generated intermediates,
- * whose failures are host faults. */
-function sourceRejected(cause: unknown) {
-  const exit =
-    cause instanceof Error && typeof cause.cause === 'object' && cause.cause !== null
-      ? { code: Reflect.get(cause.cause, 'code'), aborted: Reflect.get(cause.cause, 'aborted') }
-      : undefined;
-  return typeof exit?.code === 'number' && exit.aborted === false
-    ? persistent(cause)
-    : failed(cause);
+const ownExit = (cause: unknown) =>
+  cause instanceof NativeToolError && cause.exit.code !== null && !cause.exit.aborted
+    ? cause.exit
+    : undefined;
+
+/** Reading container facts writes nothing, so a tool that exits on its own there rejects the
+ * Source bytes, and does so again on every retry. A killed tool does not. */
+const unreadable = (cause: unknown) => (ownExit(cause) ? persistent(cause) : failed(cause));
+
+/** The decode also writes an intermediate, so only its stated decode error blames the Source;
+ * a full disk or failed allocation is a host fault. */
+function undecodable(cause: unknown) {
+  const diagnostics = ownExit(cause)?.diagnostics ?? '';
+  const rejected = diagnostics.includes('Failed to decode') && !diagnostics.includes('memory');
+  return rejected ? persistent(cause) : failed(cause);
 }
 
 async function stageSource(run: HdrAvifRun, path: string, signal: AbortSignal) {
@@ -274,7 +283,7 @@ export function processHdrAvif(run: HdrAvifRun) {
       catch: (cause) => new SourceFailure({ operation: 'stage-rendition', cause }),
     });
     if (!intact) return yield* persistent(new HdrAvifError('Source bytes differ from their facts'));
-    const source = sourceEncoding(run, yield* inspect(paths.source, sourceRejected));
+    const source = sourceEncoding(run, yield* inspect(paths.source, unreadable));
     if (!source) return yield* persistent(new HdrAvifError('Source is not the qualified model'));
     const alpha = source.info.alpha !== 'absent';
     yield* tool(
@@ -291,7 +300,7 @@ export function processHdrAvif(run: HdrAvifRun) {
         paths.source,
         paths.decoded,
       ],
-      sourceRejected
+      undecodable
     );
     const coverage = codedAlphaCoverage(run.bits);
     yield* runNativeTool({

@@ -8,6 +8,7 @@ import { hdrChart } from './fixtures/hdr-color.js';
 import {
   chartSource,
   createRuntime,
+  deliverSource,
   half,
   hdrScratchDir,
   job,
@@ -172,6 +173,91 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
+    }
+  });
+
+  it('fails a Source read that breaks during staging and cleans up', async () => {
+    const { runtime, stagingDir } = await createRuntime();
+    try {
+      const broken = job('broken-read', await chartSource(pq10), pq10, half);
+      deliverSource('broken-read', async function* (body) {
+        yield body.subarray(0, 16);
+        throw new Error('read broke');
+      });
+      const failed = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(broken)).pipe(Effect.flip)
+      );
+      expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'stage-rendition' });
+      expect(failed).not.toHaveProperty('persistent');
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('frees the native slot and staging when cancelled while the Source is still arriving', async () => {
+    const { runtime, stagingDir } = await createRuntime(hdrToolchainDir, 60000, 1);
+    try {
+      const stalled = job('stalled-read', await chartSource(pq10), pq10, half);
+      let arrived = () => {};
+      const started = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      deliverSource('stalled-read', async function* (body) {
+        yield body.subarray(0, 16);
+        arrived();
+        await new Promise(() => {});
+      });
+      const fiber = runtime.runFork(RenditionProcessor.use((p) => p.process(stalled)));
+      await started;
+      await runtime.runPromise(Fiber.interrupt(fiber));
+      await runtime.runPromise(
+        NativeWork.use((native) => native.run('foreground', Effect.void)).pipe(
+          Effect.timeout('2 seconds')
+        )
+      );
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('blames the Source for a payload the decoder rejects, but not for a failed decode write', async () => {
+    const body = await chartSource(pq10);
+    const corrupt = Buffer.from(body);
+    const payload = corrupt.indexOf('mdat') + 4;
+    corrupt.fill(0xff, payload, payload + 64);
+    const { runtime } = await createRuntime();
+    try {
+      const failed = await runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(job('corrupt', corrupt, pq10, half))).pipe(
+          Effect.flip
+        )
+      );
+      expect(failed).toMatchObject({ operation: 'resize-rendition', persistent: true });
+    } finally {
+      await runtime.dispose();
+    }
+    const dir = await hdrScratchDir('hdr-failing-decode-');
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'revision'), 'hdr-toolchain-1\n');
+    const real = join(hdrToolchainDir, 'bin', 'avifdec');
+    await writeFile(
+      join(dir, 'bin', 'avifdec'),
+      `#!/bin/sh\n[ "$1" = --info ] && exec '${real}' "$@"\necho 'No space left on device' >&2\nexit 1\n`
+    );
+    await chmod(join(dir, 'bin', 'avifdec'), 0o755);
+    const host = await createRuntime(dir);
+    try {
+      const failed = await host.runtime.runPromise(
+        RenditionProcessor.use((p) => p.process(job('disk-full', body, pq10, half))).pipe(
+          Effect.flip
+        )
+      );
+      expect(failed).toMatchObject({ _tag: 'SourceFailure', operation: 'resize-rendition' });
+      expect(failed).not.toHaveProperty('persistent');
+    } finally {
+      await host.runtime.dispose();
     }
   });
 

@@ -29,12 +29,12 @@ An authority file from before `erase-owner` keeps working without it. To let Use
 
 Exhausted Source confirmations, cleanup and inspection wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them. Until `recover-cleanup` succeeds, quarantined cleanup keeps its bytes and the Owner's identity, even after that Owner's erasure was confirmed.
 
-Asset refuses to create an Asset from a command issued more than 10 days ago. A longer stream limit doesn't extend this, and recovering an older command from quarantine only publishes the rejection.
-
 `ASSET_COMMANDS`, `ASSET_RESULTS` and `ASSET_OPERATIONS` drop messages after 7 days, even unprocessed ones. If an outage or a blocked quarantine may last longer:
 
 1. Raise `max_age` on the affected streams with the application's operator credentials. Use a longer limit, not 0: provisioning keeps a longer limit but resets 0 to the default.
 2. Set it back to 7 days once the backlog is processed.
+
+A longer limit doesn't save old creations: Asset rejects a creation issued more than 10 days ago, also after recovery from `ASSET_QUARANTINE`.
 
 You can also raise the 14-day limit of `USER_QUARANTINE` and `COLOR_EXTRACTOR_QUARANTINE`, but not to exactly 30 days. That was the former limit, so their services lower it to 14 at the next start. They warn about any other longer limit and refuse to start with a shorter one.
 

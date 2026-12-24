@@ -26,7 +26,8 @@ export function controlledLifecycle() {
       if (command.result.assetId === id) command.ownerSubject = null;
   };
   const erase = (owner: Owner, command: string, until: Date) => {
-    fences.set(ownerKey(owner), { command, until });
+    const prior = fences.get(ownerKey(owner))?.until ?? until;
+    fences.set(ownerKey(owner), { command, until: prior > until ? prior : until });
     const owned = [...assets.values()].filter((asset) => ownerKey(asset.owner) === ownerKey(owner));
     for (const asset of owned) remove(asset.id, asset.applicationId);
     return owned.length;

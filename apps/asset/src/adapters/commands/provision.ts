@@ -10,6 +10,7 @@ import {
   type ConsumerConfig,
 } from 'nats';
 import type { Authority } from '../../authority.js';
+import { commandRoutes } from './transport.js';
 
 class BrokerProvisioningError extends Data.TaggedError('BrokerProvisioningError')<{
   readonly message: string;
@@ -56,9 +57,9 @@ export function renderBrokerConfiguration(authority: Authority): string {
           password: credential.password,
           permissions: permissions(
             [
-              ...application.allowedOperations.map((operation) =>
-                operation === 'create' ? application.createSubject : application.deleteSubject
-              ),
+              ...commandRoutes(application)
+                .filter(({ operation }) => application.allowedOperations.includes(operation))
+                .map(({ subject }) => subject),
               '$JS.API.INFO',
               ...consumerOperations(results, application.resultConsumer),
             ],
@@ -155,7 +156,7 @@ export async function provisionAssetBroker(
     throw new BrokerProvisioningError({ message: 'Unknown configured application' });
   const manager = await connection.jetstreamManager();
   for (const [name, subjects] of [
-    [commands, [application.createSubject, application.deleteSubject]],
+    [commands, commandRoutes(application).map(({ subject }) => subject)],
     [results, [application.resultSubject]],
     ['ASSET_QUARANTINE', ['asset.quarantine']],
     ['ASSET_OPERATIONS', ['asset.operator.notifications']],

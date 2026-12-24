@@ -118,7 +118,7 @@ const schema = z
       z
         .object({
           ownerNamespace: OwnerValueSchema,
-          allowedOperations: z.array(z.enum(['create', 'delete'])).min(1),
+          allowedOperations: z.array(z.enum(['create', 'delete', 'erase-owner'])).min(1),
           allowedTypes: z.array(AssetIdentifierSchema).min(1),
           credentials: z.array(credential).min(1),
         })
@@ -263,6 +263,10 @@ export function parseAuthority(input: unknown) {
         id,
         createSubject: `asset.commands.${id}.create`,
         deleteSubject: `asset.commands.${id}.delete`,
+        // Absent without the grant, so adding the operation left existing identities unchanged.
+        ...(entry.allowedOperations.includes('erase-owner')
+          ? { eraseOwnerSubject: `asset.commands.${id}.erase-owner` }
+          : {}),
         resultSubject: `asset.results.${id}`,
         resultConsumer: `results_${id}`,
         inboxPrefix: `_ASSET_INBOX.${id}`,

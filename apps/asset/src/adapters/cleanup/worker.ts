@@ -100,10 +100,11 @@ export function cleanupWorkerLayer(options: Options) {
             }
             return progress.failed === 0;
           }).pipe(Effect.catch(remainsDurable));
-          const expired = yield* cleanup
-            .expireCommands()
-            .pipe(Effect.as(true), Effect.catch(remainsDurable));
-          yield* Ref.set(healthy, successful && expired);
+          const expiries = yield* Effect.forEach(
+            [cleanup.expireCommands(), cleanup.expireOwnerFences()],
+            (expiry) => expiry.pipe(Effect.as(true), Effect.catch(remainsDurable))
+          );
+          yield* Ref.set(healthy, successful && expiries.every(Boolean));
           yield* Effect.sleep(options.pollMs);
         }
       }).pipe(

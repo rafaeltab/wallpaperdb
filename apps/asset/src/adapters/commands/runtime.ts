@@ -10,7 +10,13 @@ import {
   type ResultOutboxPort,
 } from '../../capabilities/lifecycle/index.js';
 import { observeWorkflow } from '../telemetry/index.js';
-import { decodeAssetCommand, encodeAssetResult, type CommandRoute } from './transport.js';
+import {
+  type CommandApplication,
+  commandRoutes,
+  type CommandRoute,
+  decodeAssetCommand,
+  encodeAssetResult,
+} from './transport.js';
 
 export class CommandBrokerFailure extends Data.TaggedError('CommandBrokerFailure')<{
   readonly operation: string;
@@ -29,10 +35,7 @@ export interface ProtectedCommandOptions {
   readonly applications: Readonly<
     Record<
       string,
-      {
-        readonly id: string;
-        readonly createSubject: string;
-        readonly deleteSubject: string;
+      CommandApplication & {
         readonly resultSubject: string;
         readonly serviceUser: string;
       }
@@ -55,19 +58,6 @@ function broker<A>(operation: string, run: () => Promise<A>) {
     Effect.withSpan(`asset.commands.broker.${operation}`)
   );
 }
-const routesFor = (options: ProtectedCommandOptions): readonly CommandRoute[] =>
-  Object.values(options.applications).flatMap((application) => [
-    {
-      subject: application.createSubject,
-      applicationId: application.id,
-      operation: 'create' as const,
-    },
-    {
-      subject: application.deleteSubject,
-      applicationId: application.id,
-      operation: 'delete' as const,
-    },
-  ]);
 const quarantine = Effect.fn('asset.commands.quarantine')(function* (
   connection: NatsConnection,
   message: JsMsg,
@@ -191,13 +181,14 @@ const dispatch = Effect.fn('asset.commands.dispatch-results')(function* (
   const publications = yield* outbox.claim(1);
   let healthy = true;
   for (const publication of publications) {
+    const encoded = encodeAssetResult(publication);
     const succeeded = yield* observeWorkflow(
       'asset.commands.publish-result',
       publication.context,
       {
         'event.id': publication.id,
         'event.source': 'https://wallpaperdb/asset',
-        'event.type': 'asset.command.result',
+        'event.type': encoded.event.type,
         'event.causation_id': publication.context.occurrence.id,
         'event.causation_source': publication.context.occurrence.source,
         'event.delivery_attempt': publication.attempts,
@@ -218,7 +209,6 @@ const dispatch = Effect.fn('asset.commands.dispatch-results')(function* (
               cause: new CommandRoutingError({ message: 'No configured application connection' }),
             })
           );
-        const encoded = encodeAssetResult(publication);
         yield* broker('publish-result', () =>
           connection.jetstream().publish(encoded.subject, JSON.stringify(encoded.event), {
             msgID: publication.id,
@@ -329,7 +319,7 @@ export function protectedCommandsLayer(
           connection.jetstreamManager({ timeout: 5000 })
         );
         const stream = yield* broker('verify-stream', () => manager.streams.info('ASSET_COMMANDS'));
-        const routes = routesFor({ ...options, applications: { [application.id]: application } });
+        const routes = commandRoutes(application);
         const expected = routes.map((route) => route.subject).sort();
         if (hasUnexpectedCommandIngress(stream.config, expected))
           return yield* Effect.fail(

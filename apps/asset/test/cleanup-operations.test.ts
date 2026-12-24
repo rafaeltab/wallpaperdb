@@ -220,6 +220,7 @@ it('keeps expiring commands while Source cleanup is failing', serviceComposition
                     new CleanupFailure({ operation: 'claim', cause: 'controlled outage' })
                   ),
                 expireCommands: () => Effect.sync(() => ++expirations),
+                expireOwnerFences: () => Effect.succeed(0),
               })
             )
           )

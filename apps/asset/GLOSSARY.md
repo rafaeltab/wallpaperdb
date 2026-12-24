@@ -15,19 +15,22 @@ _Avoid_: File, original when referring to non-Wallpaper assets
 The stable identity assigned to an Asset by the Asset service, distinct from Source rendition identities and the consuming application's domain identities.
 
 **Asset deletion**:
-The terminal end of an Asset's lifecycle, authorized by its application and executed by the Asset service. A deleted Asset cannot be restored by later source activity; completing physical cleanup is distinct from disabling its delivery.
+The terminal end of an Asset's lifecycle, authorized by its application or by an Owner erasure, and executed by the Asset service. A deleted Asset cannot be restored by later source activity; completing physical cleanup is distinct from disabling its delivery.
+
+**Owner erasure**:
+The terminal deletion of every Asset of one Owner, whichever application created it. For a limited time afterward, no Asset can be created for that Owner. Retained private evidence becomes due for removal at once.
 
 **Application reference**:
 An opaque reference supplied by an application to associate Asset creation and its confirmation with the application's own domain record. It is distinct from Asset ID, Owner reference and command identity; a new creation command can reuse it for a fresh Asset.
 
 **Creating application**:
-The trusted application that requested an Asset's creation and may authorize its full deletion. It is distinct from the Asset owner and from the application's opaque Application reference.
+The trusted application that requested an Asset's creation and may authorize its full deletion. Only an Owner erasure deletes the Asset without it. It is distinct from the Asset owner and from the application's opaque Application reference.
 
 **Asset type**:
 A classification selecting an Asset's Source acceptance policy, permitted lifecycle transitions and private-evidence retention policy.
 
 **Asset owner**:
-The principal whose ownership permits author operations on an Asset's Source renditions. Full Asset deletion requires the Creating application's authority.
+The principal whose ownership permits author operations on an Asset's Source renditions. Full Asset deletion requires the authority of the Creating application or an Owner erasure.
 
 **Owner reference**:
 The combination of an Owner namespace and an opaque subject identifying an Asset owner. Both parts must match for ownership; the same subject in another namespace identifies a different owner.
@@ -68,7 +71,7 @@ The accepted Source rendition designated as an Asset's reference for preservatio
 Removal of a non-default Source rendition from an Asset's active membership while retaining at least one source. It is distinct from deleting the entire Asset.
 
 **Private evidence retention**:
-The Asset service's retention of retired Source bytes under the policy selected by Asset type, separately from public delivery and active source membership. Retained evidence does not restore a deleted Asset, and its recorded expiry survives later configuration changes.
+The Asset service's retention of retired Source bytes under the policy selected by Asset type, separately from public delivery and active source membership. Retained evidence does not restore a deleted Asset, and its recorded expiry survives later configuration changes. An Owner erasure ends it early.
 
 **Source candidate**:
 An Owner's private proposal to add or replace a Source rendition, bound to one Asset and one intended operation. Receiving its bytes or verifying its mandatory facts does not make it an accepted member of the Asset. Cancelling a candidate cannot withdraw an accepted Source rendition.

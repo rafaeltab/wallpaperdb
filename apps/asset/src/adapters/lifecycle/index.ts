@@ -1,10 +1,11 @@
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { createHash, randomUUID } from 'node:crypto';
-import { AssetCommandResultSchema } from '@wallpaperdb/events/schemas';
+import { AssetCommandResultSchema, OwnerErasedSchema } from '@wallpaperdb/events/schemas';
 import { and, asc, eq, inArray, lte, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Effect, Layer } from 'effect';
+import { Clock, Context, Effect, Layer } from 'effect';
 import type { Pool } from 'pg';
+import { z } from 'zod';
 import {
   LifecycleFailure,
   LifecycleStore,
@@ -24,7 +25,15 @@ import {
 } from '../../db/schema.js';
 import { replanRuns } from '../materialization-rows/index.js';
 import { databasePool } from '../database/index.js';
-import { deleteAsset, LifecyclePersistenceError } from './deletion.js';
+import {
+  deleteAsset,
+  erasedAnother,
+  eraseOwner,
+  isErased,
+  LifecyclePersistenceError,
+  lockOwner,
+  type Transaction,
+} from './deletion.js';
 import { findOwnedAsset, listOwnedAssets } from './owned.js';
 
 interface PostgresOptions {
@@ -79,11 +88,41 @@ async function connection<A>(
     if (!released) client.release(failed);
   }
 }
-function result(input: unknown): CommandResult {
-  const parsed = AssetCommandResultSchema.parse(input);
-  return parsed;
+const storedResult = z.union([
+  AssetCommandResultSchema,
+  OwnerErasedSchema.extend({ outcome: z.literal('owner-erased'), assetId: z.null() }),
+]);
+const result = (input: unknown): CommandResult => storedResult.parse(input);
+const rejected = (
+  input: Acceptance,
+  reason: Extract<CommandResult, { outcome: 'rejected' }>['reason']
+): CommandResult => ({ ...input.correlation, outcome: 'rejected', assetId: null, reason });
+
+async function decide(tx: Transaction, input: Acceptance, now: Date): Promise<CommandResult> {
+  const { decision } = input;
+  switch (decision.kind) {
+    case 'reject':
+      return rejected(input, decision.reason);
+    case 'delete':
+      return deleteAsset(tx, input, decision, now);
+    case 'erase-owner':
+      return eraseOwner(tx, input, decision, now);
+    case 'create': {
+      await lockOwner(tx, decision.owner, 'shared');
+      if (await isErased(tx, decision.owner, now)) return rejected(input, 'owner-erased');
+      const id = `asset_${randomUUID()}`;
+      await tx.insert(ownedAssets).values({
+        id,
+        applicationId: input.applicationId,
+        assetType: decision.assetType,
+        ownerNamespace: decision.owner.namespace,
+        ownerSubject: decision.owner.subject,
+      });
+      return { ...input.correlation, outcome: 'created', assetId: id };
+    }
+  }
 }
-async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
+async function accept(db: ReturnType<typeof drizzle>, input: Acceptance, now: Date) {
   return db.transaction(async (tx) => {
     const [active] = await tx
       .select()
@@ -107,42 +146,18 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
     const conflicting =
       recorded !== undefined &&
       (recorded.canonical !== input.canonical ||
-        (recorded.ownerSubject !== null && recorded.ownerSubject !== input.ownerSubject));
+        (recorded.ownerSubject !== null && recorded.ownerSubject !== input.ownerSubject) ||
+        (await erasedAnother(tx, input)));
     let outcome: CommandResult;
     if (recorded)
-      outcome = !conflicting
-        ? result(recorded.result)
-        : {
-            ...input.correlation,
-            outcome: 'rejected',
-            assetId: null,
-            reason: 'idempotency-conflict',
-          };
+      outcome = conflicting ? rejected(input, 'idempotency-conflict') : result(recorded.result);
     else {
-      if (input.decision.kind === 'create') {
-        const id = `asset_${randomUUID()}`;
-        await tx.insert(ownedAssets).values({
-          id,
-          applicationId: input.applicationId,
-          assetType: input.decision.assetType,
-          ownerNamespace: input.decision.owner.namespace,
-          ownerSubject: input.decision.owner.subject,
-        });
-        outcome = { ...input.correlation, outcome: 'created', assetId: id };
-      } else if (input.decision.kind === 'delete') {
-        outcome = await deleteAsset(tx, input, input.decision);
-      } else
-        outcome = {
-          ...input.correlation,
-          outcome: 'rejected',
-          assetId: null,
-          reason: input.decision.reason,
-        };
+      outcome = await decide(tx, input, now);
       await tx.insert(assetCommands).values({
         applicationId: input.applicationId,
         commandId: input.correlation.commandId,
         canonical: input.canonical,
-        ownerSubject: input.ownerSubject,
+        ownerSubject: outcome.outcome === 'created' ? input.ownerSubject : null,
         result: outcome,
       });
     }
@@ -262,7 +277,10 @@ export function lifecyclePostgresLayer(options: PostgresOptions) {
           });
       });
       const store: LifecycleStorePort = {
-        accept: (input) => run('accept-command', (db) => accept(db, input)),
+        accept: (input) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) => run('accept-command', (db) => accept(db, input, new Date(now))))
+          ),
         find: (id) => run('inspect-owner', (db) => findOwnedAsset(db, id)),
         owned: (owner, after, limit) =>
           run('list-owned', (db) => listOwnedAssets(db, owner, after, limit)),

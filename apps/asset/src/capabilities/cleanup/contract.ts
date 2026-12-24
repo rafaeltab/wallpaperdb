@@ -56,6 +56,11 @@ export class CleanupStore extends Context.Service<
       completedBefore: Date,
       limit: number
     ) => Effect.Effect<number, CleanupFailure>;
+    /** Forgets up to `limit` erased Owners whose fence ended at or before the given time. */
+    readonly expireOwnerFences: (
+      endedBy: Date,
+      limit: number
+    ) => Effect.Effect<number, CleanupFailure>;
   }
 >()('wallpaperdb.asset.cleanup.CleanupStore') {}
 export class Cleanup extends Context.Service<
@@ -66,6 +71,8 @@ export class Cleanup extends Context.Service<
     ) => Effect.Effect<{ readonly completed: number; readonly failed: number }, CleanupFailure>;
     /** Forgets one bounded batch of commands past their retention and returns its size. */
     readonly expireCommands: () => Effect.Effect<number, CleanupFailure>;
+    /** Forgets one bounded batch of erased Owners whose fence ended and returns its size. */
+    readonly expireOwnerFences: () => Effect.Effect<number, CleanupFailure>;
   }
 >()('wallpaperdb.asset.cleanup.Cleanup') {}
 /** Replaces only the exact reserved identities with compact, empty reclamation

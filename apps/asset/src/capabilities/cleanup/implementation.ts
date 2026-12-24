@@ -3,7 +3,7 @@ import { Cleanup, CleanupBytes, CleanupStore, type CleanupWork } from './contrac
 
 const materializedPage = 32;
 const commandRetentionMs = 30 * 24 * 60 * 60 * 1000;
-const commandPage = 100;
+const expiryPage = 100;
 
 export const cleanupLayer = Layer.effect(
   Cleanup,
@@ -49,7 +49,11 @@ export const cleanupLayer = Layer.effect(
       }),
       expireCommands: Effect.fn('asset.cleanup.expire-commands')(function* () {
         const now = yield* Clock.currentTimeMillis;
-        return yield* store.expireCommands(new Date(now - commandRetentionMs), commandPage);
+        return yield* store.expireCommands(new Date(now - commandRetentionMs), expiryPage);
+      }),
+      expireOwnerFences: Effect.fn('asset.cleanup.expire-owner-fences')(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        return yield* store.expireOwnerFences(new Date(now), expiryPage);
       }),
     };
   })

@@ -153,6 +153,7 @@ it(
                 'user',
                 {
                   operation: 'create',
+                  issuedAt: new Date(),
                   commandId: 'business-command-1',
                   applicationReference: 'different-application-reference',
                   assetType: 'picture',

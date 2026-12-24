@@ -11,11 +11,12 @@ temporaryPictureBytesContract(drivenAdapterUnitTests, async () => ({
   close: async () => {},
 }));
 import { controlledLifecycle } from './fixtures/controlled-lifecycle.js';
-import { lifecycleStoreContract } from './contracts/lifecycle-store.js';
-lifecycleStoreContract(drivenAdapterUnitTests, async () => ({
-  ...controlledLifecycle(),
-  close: async () => {},
-}));
+import { lifecycleStoreContract, ownerErasureContract } from './contracts/lifecycle-store.js';
+for (const contract of [lifecycleStoreContract, ownerErasureContract])
+  contract(drivenAdapterUnitTests, async () => ({
+    ...controlledLifecycle(),
+    close: async () => {},
+  }));
 import {
   controlledMaterializedBytes,
   controlledRenditionProcessor,
@@ -79,9 +80,9 @@ materializedBytesContract(drivenAdapterUnitTests, async () => ({
   port: controlledMaterializedBytes(),
   close: async () => {},
 }));
-import { controlledCommandExpiry } from './fixtures/controlled-command-expiry.js';
-import { commandExpiryContract } from './contracts/command-expiry.js';
-commandExpiryContract(drivenAdapterUnitTests, async () => ({
-  ...controlledCommandExpiry(),
+import { controlledExpiry } from './fixtures/controlled-expiry.js';
+import { expiryContract } from './contracts/expiry.js';
+expiryContract('records', drivenAdapterUnitTests, async () => ({
+  ...controlledExpiry(),
   close: async () => {},
 }));

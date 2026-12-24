@@ -87,7 +87,7 @@ export async function configureDevelopment(
           },
           user: {
             ownerNamespace: 'clerk-development',
-            allowedOperations: ['create', 'delete'],
+            allowedOperations: ['create', 'delete', 'erase-owner'],
             allowedTypes: ['picture'],
             credentials: [credential('user-1')],
           },
@@ -124,6 +124,13 @@ export async function configureDevelopment(
   const pictures = raw.assetTypes?.picture?.admission;
   if (isDeepStrictEqual(pictures?.sourceModels, picturesBeforeHdr)) {
     pictures.sourceModels = [...initialSourcePolicies.picture.admission.sourceModels];
+    upgraded = true;
+  }
+  // User erases Owners. Setup grants that only to the operations it generated before, so an
+  // operator's own restriction stays.
+  const user = raw.applications?.user;
+  if (isDeepStrictEqual(user?.allowedOperations, ['create', 'delete'])) {
+    user.allowedOperations.push('erase-owner');
     upgraded = true;
   }
   let authority = parseAuthority(raw);
@@ -208,15 +215,15 @@ export async function configureDevelopment(
     { mode: 0o600 }
   );
   await chmod(workflowPath, 0o600);
-  const user = authority.applications.user?.credentials[0];
-  if (!user) throw new Error('User application credential is required');
+  const userCredential = authority.applications.user?.credentials[0];
+  if (!userCredential) throw new Error('User application credential is required');
   const userWorkflow = join(root, 'apps/user/.workflow.json');
   await mkdir(join(root, 'apps/user'), { recursive: true });
   await writeFile(
     userWorkflow,
     `${JSON.stringify(
       {
-        credential: { user: user.user, password: user.password },
+        credential: { user: userCredential.user, password: userCredential.password },
         operatorNotification: {
           url: authority.operatorNotification.url,
           token: authority.operatorNotification.token,

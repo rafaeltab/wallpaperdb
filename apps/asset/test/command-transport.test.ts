@@ -30,7 +30,7 @@ it(
     ).toEqual({
       kind: 'command',
       applicationId: 'user',
-      command: { operation: 'create', ...envelope.data },
+      command: { operation: 'create', ...envelope.data, issuedAt: new Date(envelope.time) },
       context: {
         occurrence: { id: 'occurrence-1', source: envelope.source },
         correlationId: 'workflow-1',
@@ -148,5 +148,50 @@ it(
     expect(bytes.byteLength).toBeLessThan(16384);
     expect(() => decodeAssetCommand([route], route.subject, bytes)).not.toThrow();
     expect(decodeAssetCommand([route], route.subject, bytes)).toEqual({ kind: 'invalid' });
+  }
+);
+
+it(
+  'decodes an erasure and confirms it as its own event without naming the Owner',
+  drivingAdapterUnitTests,
+  () => {
+    const erase = { ...route, operation: 'erase-owner' as const, subject: 'granted.erase-owner' };
+    const data = { commandId: 'erase-1', applicationReference: 'erasure', ownerSubject: 'owner-1' };
+    const event = { ...envelope, type: 'asset.command.erase-owner', data };
+    const decoded = decodeAssetCommand([erase], erase.subject, Buffer.from(JSON.stringify(event)));
+    expect(decoded).toMatchObject({
+      kind: 'command',
+      command: { operation: 'erase-owner', ...data },
+    });
+    expect(
+      decodeAssetCommand(
+        [erase],
+        erase.subject,
+        Buffer.from(JSON.stringify({ ...event, data: { ...data, ownerNamespace: 'other' } }))
+      )
+    ).toMatchObject({ kind: 'command', command: { operation: 'erase-owner', invalid: true } });
+    expect(
+      encodeAssetResult({
+        id: 'erased-occurrence',
+        leaseId: 'lease',
+        occurredAt: '2026-10-22T00:00:01.000Z',
+        attempts: 1,
+        applicationId: 'user',
+        context: { occurrence: { id: envelope.id, source: envelope.source } },
+        result: {
+          commandId: 'erase-1',
+          applicationReference: 'erasure',
+          outcome: 'owner-erased',
+          assetId: null,
+          deletedAssets: 3,
+        },
+      })
+    ).toMatchObject({
+      subject: 'asset.results.user',
+      event: {
+        type: 'asset.owner.erased',
+        data: { commandId: 'erase-1', applicationReference: 'erasure', deletedAssets: 3 },
+      },
+    });
   }
 );

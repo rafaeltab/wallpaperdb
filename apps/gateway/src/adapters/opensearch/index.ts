@@ -6,7 +6,6 @@ import {
   CatalogueUnavailable,
   type ProfileSearchSelection,
   type SearchSelection,
-  type CursorValue,
 } from '../../capabilities/catalogue/index.js';
 import {
   type ProjectionChange,
@@ -26,6 +25,7 @@ import {
 import {
   followsSearchCursor,
   partialWallpaperResponse,
+  samePageCursors,
   storageError,
   toWallpaper,
   updateResponse,
@@ -48,18 +48,6 @@ import {
   type StoredWallpaper,
   type WallpaperChange,
 } from './wallpaper-projection.js';
-
-function samePageCursors(
-  expected: readonly { readonly sort: readonly CursorValue[] }[],
-  observed: readonly { readonly sort: readonly CursorValue[] }[]
-): boolean {
-  return (
-    expected.length === observed.length &&
-    expected.every((hit, position) =>
-      hit.sort.every((value, component) => value === observed[position]?.sort[component])
-    )
-  );
-}
 
 export { profilePictureHdr } from './asset-capabilities.js';
 export interface OpenSearchGatewayOptions {
@@ -113,8 +101,8 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       Effect.gen({ self: this }, function* () {
         const result = yield* getDocument(this, this.wallpapers, id);
         if (result === null) return null;
-        const { userId, asset } = (yield* partialWallpaperResponse(result))._source;
-        if (userId === undefined || asset?.deliverable !== true) return null;
+        const { userId, deleted, asset } = (yield* partialWallpaperResponse(result))._source;
+        if (deleted === true || userId === undefined || asset?.deliverable !== true) return null;
         return toWallpaper((yield* wallpaperResponse(result))._source);
       })
     )
@@ -194,6 +182,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       WallpaperPublished: 'publish',
       AssetCapabilitiesAnnounced: 'join_asset_capabilities',
       AssetColorsMeasured: 'join_asset_colors',
+      WallpaperDeleted: 'delete',
       ProfilePublished: 'profile_project',
       ProfileDeleted: 'profile_delete',
     }[change._tag];
@@ -208,6 +197,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           return yield* this.applyCapabilities(change);
         if (change._tag === 'AssetColorsMeasured')
           return projectionWrite(yield* this.applyAssetColors(change));
+        if (change._tag === 'WallpaperDeleted') return yield* this.applyDeletion(change);
         const document =
           change._tag === 'ProfilePublished'
             ? change.profile
@@ -246,7 +236,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
         const result = yield* this.request(() =>
           this.client.deleteByQuery({
             // Every index listed here stores when a tombstone was created as `deletedAt`.
-            index: [this.profilesIndex],
+            index: [this.profilesIndex, this.wallpapers],
             body: expiredTombstones(instant),
             conflicts: 'proceed',
             refresh: true,
@@ -278,6 +268,17 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       complete: completeWallpaper,
     });
     return written;
+  });
+  private readonly applyDeletion = Effect.fnUntraced(function* (
+    this: SearchProjection,
+    { wallpaperId }: Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }>
+  ) {
+    const deletedAt = DateTime.formatIso(yield* DateTime.now);
+    return projectionWrite(
+      yield* this.writeWallpaper(wallpaperId, (current) =>
+        endedWallpaper(current, { wallpaperId, deletedAt })
+      )
+    );
   });
   /** Only the terminal snapshot itself leaves a tombstone where no document is stored. A replay of
    * anything earlier is already stopped by the Asset's own record. */

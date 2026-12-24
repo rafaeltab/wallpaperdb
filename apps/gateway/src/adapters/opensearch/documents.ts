@@ -114,6 +114,7 @@ export const partialWallpaperResponse = Schema.decodeUnknownEffect(
     _source: Schema.Struct({
       userId: Schema.optional(Schema.Unknown),
       asset: Schema.optional(Schema.Struct({ deliverable: Schema.optional(Schema.Unknown) })),
+      deleted: Schema.optional(Schema.Unknown),
     }),
   })
 );
@@ -229,6 +230,17 @@ export function followsSearchCursor(
     typeof id === 'string' &&
     typeof previousId === 'string' &&
     Buffer.compare(Buffer.from(id), Buffer.from(previousId)) * -direction > 0
+  );
+}
+export function samePageCursors(
+  expected: readonly { readonly sort: readonly CursorValue[] }[],
+  observed: readonly { readonly sort: readonly CursorValue[] }[]
+): boolean {
+  return (
+    expected.length === observed.length &&
+    expected.every((hit, position) =>
+      hit.sort.every((value, component) => value === observed[position]?.sort[component])
+    )
   );
 }
 export function wallpaperSearchResponse(selection: SearchSelection, index: string) {

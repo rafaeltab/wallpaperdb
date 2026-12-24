@@ -30,6 +30,7 @@ import { measuredAsset } from './helpers/colors.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
+const publishedConsumer = 'gateway-wallpaper-published-v1';
 
 const publishedData = {
   wallpaperId: 'wlpr_nats_contract',
@@ -157,7 +158,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     await expect
       .poll(
         async () => {
-          const info = await manager.consumers.info('WALLPAPER', 'gateway-wallpaper-published');
+          const info = await manager.consumers.info('WALLPAPER', publishedConsumer);
           return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
         },
         { timeout: 10000, interval: 20 }
@@ -238,7 +239,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
           async () => {
             const info = await manager.consumers.info(
               'WALLPAPER',
-              'gateway-wallpaper-colors-extracted'
+              'gateway-wallpaper-colors-extracted-v1'
             );
             return [info.num_pending, info.num_ack_pending];
           },
@@ -280,14 +281,13 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     await runtime.dispose();
     expect(await Effect.runPromise(adapter.check())).toBe(false);
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    await manager.consumers.update('WALLPAPER', 'gateway-wallpaper-published', {
+    await manager.consumers.update('WALLPAPER', publishedConsumer, {
       max_ack_pending: 1,
     });
     const restarted = await consumer(new ControlledProjection());
     expect(await Effect.runPromise(restarted.adapter.check())).toBe(true);
     expect(
-      (await manager.consumers.info('WALLPAPER', 'gateway-wallpaper-published')).config
-        .max_ack_pending
+      (await manager.consumers.info('WALLPAPER', publishedConsumer)).config.max_ack_pending
     ).toBe(1000);
   });
 
@@ -304,7 +304,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     );
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const pending = async () => {
-      const info = await manager.consumers.info('WALLPAPER', 'gateway-wallpaper-published');
+      const info = await manager.consumers.info('WALLPAPER', publishedConsumer);
       return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
     };
     const laterIds = Array.from({ length: 16 }, (_, index) => `evt_parallel_${index}`);
@@ -360,7 +360,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   it('reports a terminated subscription as unhealthy and retains its work for a replacement consumer', async () => {
     const connection = await tester.nats.getConnection();
     const rejection = connection.subscribe(
-      '$JS.API.CONSUMER.MSG.NEXT.WALLPAPER.gateway-wallpaper-published',
+      `$JS.API.CONSUMER.MSG.NEXT.WALLPAPER.${publishedConsumer}`,
       {
         callback: (error, message) => {
           if (!error) message.respond(undefined, { headers: headers(400, 'Bad Request') });
@@ -424,9 +424,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     expect(interrupted).toBe(true);
     expect(await Effect.runPromise(adapter.check())).toBe(false);
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    expect(
-      (await manager.consumers.info('WALLPAPER', 'gateway-wallpaper-published')).num_ack_pending
-    ).toBe(1);
+    expect((await manager.consumers.info('WALLPAPER', publishedConsumer)).num_ack_pending).toBe(1);
     await consumer(project);
     await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(2);
     await acknowledged();
@@ -484,7 +482,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       data: {
         subject: 'wallpaper.published',
         original: Buffer.from(original).toString('base64'),
-        consumer: 'gateway-wallpaper-published',
+        consumer: publishedConsumer,
         outcome: 'Exhausted',
       },
     });
@@ -933,7 +931,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
         .mockRejectedValueOnce(new Error('missing ACK'));
       try {
         await consumer(new ControlledProjection());
-        await manager.consumers.update('WALLPAPER', 'gateway-wallpaper-published', {
+        await manager.consumers.update('WALLPAPER', publishedConsumer, {
           ack_wait: 2_000_000_000,
         });
         await publish(replacement);
@@ -957,7 +955,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     await first.runtime.dispose();
 
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    await manager.consumers.delete('WALLPAPER', 'gateway-wallpaper-published');
+    await manager.consumers.delete('WALLPAPER', publishedConsumer);
     await consumer(new ControlledProjection());
     await acknowledged();
     expect(await quarantine()).toEqual(original);
@@ -1025,9 +1023,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     await publish('{invalid json');
     await expect
       .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'gateway-wallpaper-published'))
-            .num_redelivered,
+        async () => (await manager.consumers.info('WALLPAPER', publishedConsumer)).num_redelivered,
         { timeout: 10000, interval: 20 }
       )
       .toBeGreaterThan(0);

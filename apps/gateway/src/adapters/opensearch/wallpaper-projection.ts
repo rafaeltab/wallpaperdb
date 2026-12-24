@@ -63,7 +63,7 @@ const liveWallpaper = Schema.Struct({
     );
   })
 );
-/** All that remains of a Wallpaper whose Asset ended. It names no contributor and never changes. */
+/** All that remains of a deleted Wallpaper. It names no contributor and never changes. */
 const tombstone = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
   deleted: Schema.Literal(true),

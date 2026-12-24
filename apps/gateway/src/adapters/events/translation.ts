@@ -5,7 +5,9 @@ import {
   ProfileDeletedEventSchema,
   ProfileUpdatedEventSchema,
   PublicProfileSnapshotSchema,
+  WALLPAPER_DELETED_SUBJECT,
   WallpaperColorsExtractedEventSchema,
+  WallpaperDeletedSchema,
   WallpaperPublishedSchema,
   type AssetCapabilities,
   type ProfileDeletedEvent,
@@ -71,9 +73,14 @@ const publishedWallpaper = WallpaperPublishedSchema.extend({
 const capabilitiesEvent = BaseEventSchema.extend({
   eventType: z.literal('asset.capabilities'),
 }).passthrough();
+const wallpaperDeletedEvent = WallpaperDeletedSchema.extend({
+  ...BaseEventSchema.shape,
+  eventType: z.literal(WALLPAPER_DELETED_SUBJECT),
+});
 const historicalProfile = PublicProfileSnapshotSchema.strip();
 type LegacyEvent =
   | WallpaperColorsExtractedEvent
+  | z.infer<typeof wallpaperDeletedEvent>
   | ProfileUpdatedEvent
   | (WallpaperPublished & {
       eventId: string;
@@ -142,6 +149,8 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
       return publishedWallpaper.safeParse(value).data;
     case 'asset.capabilities':
       return parseCapabilities(value);
+    case 'wallpaper.deleted':
+      return wallpaperDeletedEvent.safeParse(value).data;
     case 'profile.updated':
       return ProfileUpdatedEventSchema.safeParse(normalizeHistoricalProfileUpdated(value)).data;
     case 'profile.deleted':
@@ -223,6 +232,7 @@ function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
     case 'wallpaper.colors.extracted':
       return 'wallpaperdb/color-extractor';
     case 'wallpaper.published':
+    case 'wallpaper.deleted':
       return 'wallpaperdb/wallpaper';
     case 'profile.created':
     case 'profile.updated':
@@ -253,6 +263,8 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         descriptor: event.measurements,
         provenance: event.provenance,
       };
+    case 'wallpaper.deleted':
+      return { _tag: 'WallpaperDeleted', occurrence, wallpaperId: event.wallpaperId };
     case 'profile.created':
     case 'profile.updated':
       return { _tag: 'ProfilePublished', occurrence, profile: { ...event.profile } };

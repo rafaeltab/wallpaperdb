@@ -343,7 +343,7 @@ it(
 );
 
 it(
-  'bounds output-frame work before the fallback encodes another frame',
+  'rejects excessive output frames before the fallback encodes any frame',
   drivenAdapterUnitTests,
   async () => {
     const encoded = new Blob(
@@ -386,7 +386,7 @@ it(
     await expect(
       picture.process(initialPictureCrop(picture), policy, new AbortController().signal)
     ).rejects.toThrow('decoded byte limit');
-    expect(encode).toHaveBeenCalledTimes(1);
+    expect(encode).not.toHaveBeenCalled();
     picture.dispose();
   }
 );

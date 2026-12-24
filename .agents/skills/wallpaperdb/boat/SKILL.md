@@ -16,7 +16,7 @@ Use it for resource-expensive tasks, for example `make ci`, `make test-integrati
 2. `make boat-run ARGS='<command>'`, for example `ARGS='make ci'`. Each run first mirrors your local changes, including deletions and uncommitted edits. Only Make targets select the project's tools there, so prefer `make run` over calling `pnpm` directly.
 3. `make boat-stop` when you are done.
 
-The sandbox stops after `BOAT_HOURS` (default 2), even if you never come back. You cannot resume a stopped sandbox. Commands do not extend that time; running `make boat-start` again resets it.
+The sandbox stops after `BOAT_HOURS` (default 2), even if you never come back. Commands do not extend that time; running `make boat-start` again resets it.
 
 ## Commands
 

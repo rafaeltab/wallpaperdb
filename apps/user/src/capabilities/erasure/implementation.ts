@@ -3,7 +3,7 @@ import { ErasureStore, Erasures, IdentityDeletion } from './contract.js';
 import * as messages from './messages.js';
 
 const DAY_MS = 86_400_000;
-/** ADR 0017: longer than any session token plus the seven-day event streams. */
+/** Outlasts the session tokens of a deleted identity and late deliveries of its events. */
 const FENCE_MS = 14 * DAY_MS;
 const LEASE_MS = 60_000;
 const MAX_RETRY_MS = 3_600_000;

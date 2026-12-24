@@ -24,6 +24,7 @@ describe('User HTTP adapter', drivingAdapterUnitTests, () => {
     ['handle-unavailable', 409, 'handle-unavailable'],
     ['handle-cooldown', 429, 'handle-cooldown'],
     ['version-conflict', 409, 'profile-version-conflict'],
+    ['profile-erased', 410, 'profile-erased'],
   ] as const)(
     'translates the %s decision into its public Problem Details contract',
     async (reason, status, type) => {

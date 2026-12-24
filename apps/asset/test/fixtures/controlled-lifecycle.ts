@@ -76,6 +76,8 @@ export function controlledLifecycle() {
   };
   return {
     port,
+    /** Everything the store still holds, as text. */
+    recorded: () => JSON.stringify([[...assets], [...deleted], [...commands]]),
     activate: async (next: string) => {
       revision = next;
     },

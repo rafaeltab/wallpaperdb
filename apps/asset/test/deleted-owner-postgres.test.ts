@@ -9,7 +9,11 @@ import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import { CleanupStore } from '../src/capabilities/cleanup/index.js';
-import { type Acceptance, LifecycleStore } from '../src/capabilities/lifecycle/index.js';
+import {
+  type Acceptance,
+  LifecycleStore,
+  ResultOutbox,
+} from '../src/capabilities/lifecycle/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
 import { commandExpiryContract } from './contracts/command-expiry.js';
 import { activateAs } from './fixtures/authority.js';
@@ -188,6 +192,22 @@ it(
       CleanupStore.use((store) => store.expireCommands(new Date(Date.now() + 60_000), 100))
     );
     expect(await mentions(pool, 'user_rejected')).toEqual({});
+  }
+);
+
+it(
+  'publishes the conflict when one occurrence is reused for another owner',
+  drivenAdapterIntegrationTests,
+  async () => {
+    await accept(create('reused-occurrence', 'user_first'));
+    await accept(create('reused-occurrence', 'user_second'));
+    const results = await stores.runPromise(ResultOutbox.use((outbox) => outbox.claim(100)));
+    expect(
+      results
+        .filter(({ result }) => result.commandId === 'reused-occurrence')
+        .map(({ result }) => result.outcome)
+        .sort()
+    ).toEqual(['created', 'rejected']);
   }
 );
 

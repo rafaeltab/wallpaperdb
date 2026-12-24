@@ -7,7 +7,7 @@ import {
 import type { BrowserProviderOption } from "vitest/node";
 import { acquirePreViteSlots, type DockerSlotMode } from "./coverage-slots.js";
 import { defaults } from "./defaults.js";
-import { serveModulesFromNode } from "./node-served-browser.js";
+import { serveBrowserFromNode } from "./node-served-browser.js";
 import { createTestingGlossaryTags, TestTagPolicy } from "./test-tags.js";
 import { VitestTestExecutions } from "./vitest-test-executions.js";
 
@@ -234,7 +234,7 @@ export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 				? {
 						test: {
 							browser: {
-								provider: serveModulesFromNode(provider),
+								provider: serveBrowserFromNode(provider),
 							},
 						},
 					}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserProviderOption } from "vitest/node";
-import { serveModulesFromNode } from "../src/node-served-browser.ts";
+import { serveBrowserFromNode } from "../src/node-served-browser.ts";
 
 const detail = {
 	tags: [
@@ -29,21 +29,22 @@ function controlledProvider(contexts: Record<string, object>) {
 			close: () => undefined,
 		}),
 	};
-	const provider = serveModulesFromNode(option).providerFactory(
+	const provider = serveBrowserFromNode(option).providerFactory(
 		Object.create(null),
 	);
 	return { provider, visits };
 }
 
 interface ControlledRoute {
-	request: () => { resourceType: () => string };
+	request: () => { method: () => string; resourceType: () => string };
 	fetch: () => Promise<string>;
 	fulfill: (options: { response: string }) => Promise<void>;
 	fallback: () => Promise<void>;
 	abort: () => Promise<void>;
 }
 
-async function outcomeOf(resourceType: string, fetch: () => Promise<string>) {
+async function outcomeOf(request: string, fetch: () => Promise<string>) {
+	const [method = "", type = ""] = request.split(" ");
 	const outcomes: string[] = [];
 	const { provider } = controlledProvider({
 		one: {
@@ -53,7 +54,7 @@ async function outcomeOf(resourceType: string, fetch: () => Promise<string>) {
 				handler: (route: ControlledRoute) => Promise<void>,
 			) =>
 				handler({
-					request: () => ({ resourceType: () => resourceType }),
+					request: () => ({ method: () => method, resourceType: () => type }),
 					fetch,
 					fulfill: async ({ response }) => void outcomes.push(response),
 					fallback: async () => void outcomes.push("left to the browser"),
@@ -65,7 +66,7 @@ async function outcomeOf(resourceType: string, fetch: () => Promise<string>) {
 	return outcomes;
 }
 
-describe("browser modules served from Node", detail, () => {
+describe("browser requests served from Node", detail, () => {
 	it("routes the server's requests once, before the page loads", async () => {
 		const routed: string[] = [];
 		const { provider, visits } = controlledProvider({
@@ -84,10 +85,12 @@ describe("browser modules served from Node", detail, () => {
 		expect(visits).toEqual(["about:blank", url, "about:blank", url]);
 	});
 
-	it.for(["document", "script"])(
+	it.for(["GET document", "GET script", "GET fetch"])(
 		"answers a %s request with the server's response",
-		async (type) => {
-			expect(await outcomeOf(type, async () => "module")).toEqual(["module"]);
+		async (request) => {
+			expect(await outcomeOf(request, async () => "module")).toEqual([
+				"module",
+			]);
 		},
 	);
 
@@ -98,14 +101,14 @@ describe("browser modules served from Node", detail, () => {
 			return Promise.reject(new Error("reset"));
 		};
 
-		expect(await outcomeOf("script", drop)).toEqual(["failed"]);
+		expect(await outcomeOf("GET script", drop)).toEqual(["failed"]);
 		expect(requests).toBe(1);
 	});
 
-	it.for(["fetch", "image", "stylesheet"])(
+	it.for(["POST fetch", "GET image", "GET eventsource"])(
 		"leaves a %s request to the browser",
-		async (type) => {
-			expect(await outcomeOf(type, async () => "module")).toEqual([
+		async (request) => {
+			expect(await outcomeOf(request, async () => "module")).toEqual([
 				"left to the browser",
 			]);
 		},

@@ -1,7 +1,12 @@
 import type { BrowserProvider, BrowserProviderOption } from "vitest/node";
 
+interface Request {
+	method(): string;
+	resourceType(): string;
+}
+
 interface Route<Response> {
-	request(): { resourceType(): string };
+	request(): Request;
 	fetch(options: { maxRedirects: number; timeout: number }): Promise<Response>;
 	fulfill(options: { response: Response }): Promise<void>;
 	fallback(): Promise<void>;
@@ -23,10 +28,17 @@ function isPlaywrightContext(context: unknown): context is PlaywrightContext {
 	return typeof context === "object" && context !== null && "route" in context;
 }
 
-const servedTypes = new Set(["document", "script"]);
+function isServedFromNode(request: Request) {
+	const type = request.resourceType();
+	return (
+		type === "document" ||
+		type === "script" ||
+		(type === "fetch" && request.method() === "GET")
+	);
+}
 
 async function serveFromNode<Response>(route: Route<Response>) {
-	if (!servedTypes.has(route.request().resourceType())) return route.fallback();
+	if (!isServedFromNode(route.request())) return route.fallback();
 	try {
 		const response = await route.fetch({ maxRedirects: 0, timeout: 0 });
 		await route.fulfill({ response });
@@ -37,11 +49,11 @@ async function serveFromNode<Response>(route: Route<Response>) {
 }
 
 /**
- * Fetches a Playwright browser's pages and modules from Vitest's server through Node.
+ * Fetches a Playwright browser's pages, modules and fixtures from Vitest's server through Node.
  * Chromium fails requests waiting for a connection with ERR_NETWORK_CHANGED when a
  * network interface changes, as it does whenever a container starts or stops.
  */
-export function serveModulesFromNode<Options extends object>(
+export function serveBrowserFromNode<Options extends object>(
 	option: BrowserProviderOption<Options>,
 ): BrowserProviderOption<Options> {
 	return {

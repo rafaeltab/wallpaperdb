@@ -1,6 +1,6 @@
 import { quarantineRecordMatches, planQuarantine } from '@wallpaperdb/asset-core/quarantine';
 import { createHash, randomUUID } from 'node:crypto';
-import { Data, Effect, Schema } from 'effect';
+import { Data, Duration, Effect, Schema } from 'effect';
 import {
   DiscardPolicy,
   RetentionPolicy,
@@ -24,6 +24,24 @@ const maxBytes = 1024 * 1024 * 1024;
 const maxAge = 30 * 24 * 60 * 60 * 1_000_000_000;
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 
+/** NATS reports an unlimited stream age as zero. */
+const ageLimit = (nanos: number) => (nanos > 0 ? Duration.nanos(BigInt(nanos)) : Duration.infinity);
+
+/** A longer limit loses nothing, so it only warns. */
+const warnAboutLongerRetention = Effect.fnUntraced(function* (config: StreamConfig) {
+  const actual = ageLimit(config.max_age);
+  const expected = ageLimit(maxAge);
+  if (Duration.isGreaterThan(actual, expected))
+    yield* Effect.logWarning(
+      'Quarantine keeps messages longer than expected; they can contain personal data, so a longer limit should be temporary',
+      {
+        'quarantine.stream': stream,
+        'quarantine.age_limit': Duration.format(actual),
+        'quarantine.expected_age_limit': Duration.format(expected),
+      }
+    );
+});
+
 function safeConfiguration(config: StreamConfig) {
   return (
     config.retention === RetentionPolicy.Limits &&
@@ -31,7 +49,7 @@ function safeConfiguration(config: StreamConfig) {
     config.discard === DiscardPolicy.New &&
     config.max_bytes > 0 &&
     config.max_bytes <= maxBytes &&
-    config.max_age === maxAge &&
+    !Duration.isLessThan(ageLimit(config.max_age), ageLimit(maxAge)) &&
     (config.max_msgs_per_subject <= 0 || config.discard_new_per_subject === true) &&
     config.subjects.includes(subject)
   );
@@ -63,8 +81,7 @@ export const ensureQuarantine = Effect.fn('colors.quarantine.initialize')(functi
       new ExtractionUnavailable({
         operation: 'configure-quarantine',
         cause: new QuarantineProtocolError({
-          message:
-            'Quarantine requires file storage, limits retention, discard-new, at most 1 GiB, and exactly 30 days, and no per-subject eviction; migrate existing streams explicitly',
+          message: `Quarantine requires file storage, limits retention, discard-new, at most 1 GiB, an age limit of at least ${Duration.format(ageLimit(maxAge))} (found ${Duration.format(ageLimit(info.config.max_age))}), and no per-subject eviction; migrate existing streams explicitly`,
         }),
       })
     ).pipe(
@@ -72,6 +89,7 @@ export const ensureQuarantine = Effect.fn('colors.quarantine.initialize')(functi
         Effect.logError('Quarantine configuration rejected', { cause: error.cause })
       )
     );
+  yield* warnAboutLongerRetention(info.config);
 });
 
 const publish = Effect.fn('colors.quarantine.store')(function* (

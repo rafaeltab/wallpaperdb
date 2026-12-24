@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +38,51 @@ async function recordedSources(directory: string) {
   );
   return reports.flat();
 }
+
+it.each([
+  {
+    file: 'planner.json',
+    state: { requestId: 'earlier' },
+    args: ['thread', 'start', 'project-id', 'Request: {"requestId":"later"}\n'],
+  },
+  {
+    file: 'restacker.json',
+    state: { messages: [], thread: { threadId: 'restacker', runCount: 1 } },
+    args: [
+      'thread',
+      'send',
+      'restacker',
+      'Restack reconciliation operation:1. Factory instruction operation:resolve.',
+    ],
+  },
+])(
+  'gives a concurrent reader the complete earlier $file while the T3 fixture publishes a later one',
+  drivenAdapterIntegrationTests,
+  async ({ file, state, args }) => {
+    const host = await protocol();
+    try {
+      await host.save({ planner: {}, restack: { outcome: 'SIMPLE' } });
+      const path = join(host.directory, file);
+      const earlier = JSON.stringify({
+        ...state,
+        ...('thread' in state && {
+          thread: { ...state.thread, worktreePath: host.repository },
+        }),
+      });
+      await writeFile(path, earlier);
+      const reader = await open(path);
+      try {
+        await run(host.binary, args, { env: { ...process.env, FACTORY_FIXTURE: host.configFile } });
+        expect(await reader.readFile('utf8')).toBe(earlier);
+      } finally {
+        await reader.close();
+      }
+      expect(await readFile(path, 'utf8')).not.toBe(earlier);
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
 
 it(
   'keeps controlled CLI fixtures out of coverage collection',

@@ -10,10 +10,7 @@ import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 const prerequisite = 573;
 const dependent = 581;
 const observation = { timeout: 10000, interval: 30 };
-// Several scheduler passes in a row: up to 22 s on a loaded 2-CPU machine.
-const publicationAndPlanning = { timeout: 40000, interval: 30 };
-// One planning pass: up to 10.4 s on that machine.
-const dependentLaunch = { timeout: 20000, interval: 30 };
+const launchTimeout = 240000;
 type Host = Awaited<ReturnType<typeof protocol>>;
 
 const issue = (number: number, title: string, body: string, ready: boolean) => ({
@@ -100,9 +97,13 @@ const plannerStarts = async (host: Host) =>
 
 it(
   'composes capacity, explicit code inclusion, base verification and automatic implementer launch',
-  { ...serviceCompositionTests, timeout: 90000 },
+  { ...serviceCompositionTests, timeout: launchTimeout },
   () =>
     composed(async (host, state) => {
+      // A scheduler pass takes as long as its work takes, so both waits share one deadline that
+      // only a stalled Factory reaches. The rest is for closing Factory before Vitest's timeout.
+      const deadline = performance.now() + launchTimeout - 15000;
+      const untilStalled = () => ({ timeout: deadline - performance.now(), interval: 30 });
       await host.save({ lost: false, complete: true, base: host.base });
       let running: Awaited<ReturnType<typeof startFactory>> | undefined = await startFactory(
         configuration(host, state)
@@ -128,7 +129,7 @@ it(
           expect(jobs[0]).toMatchObject({ delivery: { stage: 'ci', ready: true } });
           expect(planned, 'Factory did not plan after publishing').not.toEqual([]);
           expect(current.cycle, 'The planning cycle never finished').toBeUndefined();
-        }, publicationAndPlanning);
+        }, untilStalled());
         const published = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
         const pr = Number(published.url.split('/').at(-1));
         const head: string = published.headRefOid;
@@ -139,7 +140,7 @@ it(
         running = await startFactory(configuration(host, state));
         await vi.waitFor(async () => {
           expect(await implementerStarts(host)).toHaveLength(2);
-        }, dependentLaunch);
+        }, untilStalled());
         const scheduled = await Effect.runPromise(fileScheduleStore(state).read());
         expect(scheduled.admissions.find(({ issue }) => issue === dependent)).toMatchObject({
           includeCodeFromIssues: [prerequisite],

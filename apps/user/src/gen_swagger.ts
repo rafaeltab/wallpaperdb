@@ -3,6 +3,7 @@ import { Effect, Layer } from 'effect';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { Profiles } from './capabilities/profile/index.js';
 import { Erasures } from './capabilities/erasure/index.js';
+import { AccessExports } from './capabilities/access-export/index.js';
 import { PictureAttachments, AttachmentHealth } from './capabilities/picture-attachments/index.js';
 import { registerAttachmentHttp } from './http/index.js';
 import { createHttpApp } from './http/index.js';
@@ -32,7 +33,8 @@ const services = Layer.mergeAll(
     identityDeleted: unavailable,
     deleteIdentities: unavailable,
     removeExpired: unavailable,
-  })
+  }),
+  Layer.succeed(AccessExports, { export: unavailable })
 );
 const app = await createHttpApp({ nodeEnv: 'test', port: 3009 }, services, {
   configure: (app) =>

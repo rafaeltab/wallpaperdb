@@ -5,7 +5,8 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 import { Profiles } from '../capabilities/profile/index.js';
 import { Availability } from '../capabilities/availability/index.js';
 import { Erasures } from '../capabilities/erasure/index.js';
-export type HttpServices = Profiles | Erasures | Availability;
+import { AccessExports } from '../capabilities/access-export/index.js';
+export type HttpServices = Profiles | Erasures | Availability | AccessExports;
 export interface Execution {
   run<A, E>(
     effect: Effect.Effect<A, E, HttpServices>,
@@ -20,6 +21,7 @@ export const executionLayer = Layer.effect(
     yield* Profiles;
     yield* Availability;
     yield* Erasures;
+    yield* AccessExports;
     const fibers = yield* FiberSet.make();
     const run = yield* FiberSet.runtimePromise(fibers)<HttpServices>();
     return Execution.of({

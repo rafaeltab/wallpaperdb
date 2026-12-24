@@ -6,7 +6,8 @@
     "adapters/pictures",
     "adapters/events",
     "adapters/erasure",
-    "adapters/observations"
+    "adapters/observations",
+    "adapters/access-export"
   ],
   "sharedAdapterModules": ["adapters/database", "adapters/observations"],
   "allowedCapabilityDependencies": {

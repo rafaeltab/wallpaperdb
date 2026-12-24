@@ -1,0 +1,53 @@
+import { Effect } from 'effect';
+import type { FastifyInstance } from 'fastify';
+import { type AccessExport, AccessExports } from '../capabilities/access-export/index.js';
+import type { Execution } from './execution.js';
+import { problem } from './problem.js';
+
+function representation(data: AccessExport) {
+  return {
+    exportedAt: data.exportedAt.toISOString(),
+    profileId: data.profileId,
+    profile: data.profile,
+    handleAliases: data.aliases,
+    profilePicture: data.pictureAssetId === null ? null : { assetId: data.pictureAssetId },
+    wallpapers: data.wallpapers,
+    assets: data.assets,
+    profileEvents: data.events,
+  };
+}
+export function registerAccessExportRoutes(app: FastifyInstance, execution: Execution) {
+  app.get('/profile/me/export', (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const principal = request.profilePrincipal;
+    if (!principal)
+      return reply
+        .code(401)
+        .type('application/problem+json')
+        .send(problem(401, 'unauthorized', 'Unauthorized'));
+    return execution.run(
+      AccessExports.use((exports) => exports.export(principal)).pipe(
+        Effect.match({
+          onSuccess: (data) =>
+            reply
+              .header('Content-Disposition', 'attachment; filename="wallpaperdb-export.json"')
+              .send(representation(data)),
+          onFailure: () =>
+            reply
+              .code(503)
+              .type('application/problem+json')
+              .send(
+                problem(
+                  503,
+                  'access-export-unavailable',
+                  'Data export unavailable',
+                  'Part of your data could not be read, so no export was created. Try again later.'
+                )
+              ),
+        })
+      ),
+      request,
+      reply
+    );
+  });
+}

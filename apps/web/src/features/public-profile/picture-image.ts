@@ -12,7 +12,7 @@ const slotWidths: Record<
 };
 const screenDensities = [1, 2, 3];
 
-/** Asset stores exactly these requests ahead of time. */
+/** Asset's picture policy lists exactly these requests, so static ones are ready ahead of time. */
 const renditionUrl = (assetUrl: string, assetId: string, width: number) =>
   `${assetUrl}/assets/${encodeURIComponent(assetId)}?w=${width}&h=${width}&format=webp&range=sdr&gamut=srgb`;
 
@@ -38,7 +38,6 @@ export function profilePictureImage(
         minViewport ? `(min-width: ${minViewport}) ${width}px` : `${width}px`
       )
       .join(', '),
-    // React sets attributes in this order; `src` last avoids a first request for the wrong width.
     src: renditionUrl(assetUrl, pictureId, widths[0]),
   };
 }

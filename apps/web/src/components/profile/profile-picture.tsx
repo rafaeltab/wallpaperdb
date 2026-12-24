@@ -41,6 +41,23 @@ export function ProfilePicture({ profile, slot = 'profile' }: ProfilePictureProp
   );
 }
 
+/** A browser that selects another width blanks the image and reports no failed load. */
+function watchSelectedWidth(image: HTMLImageElement, reload: () => void) {
+  let frame = 0;
+  const check = () => {
+    window.cancelAnimationFrame(frame);
+    // The browser selects the width after its resize event, before the next frame.
+    frame = window.requestAnimationFrame(() => {
+      if (!image.complete || image.naturalWidth === 0) reload();
+    });
+  };
+  window.addEventListener('resize', check);
+  return () => {
+    window.cancelAnimationFrame(frame);
+    window.removeEventListener('resize', check);
+  };
+}
+
 function ProfilePictureLoad({
   profile,
   slot,
@@ -55,6 +72,7 @@ function ProfilePictureLoad({
   );
   const [status, setStatus] = useState<'loading' | 'waiting' | 'ready' | 'unavailable'>('loading');
   const [retries, setRetries] = useState(0);
+  const [reloads, setReloads] = useState(0);
   const pending = Boolean(pictureId) && (status === 'loading' || status === 'waiting');
   const accessibleName = `${profile.displayName}'s profile picture`;
 
@@ -103,10 +121,17 @@ function ProfilePictureLoad({
             : 'waiting'
           : current
       );
+    const reload = () => {
+      setReloads((count) => count + 1);
+      setRetries(0);
+      setStatus('loading');
+    };
     const image = (
       <img
+        key={reloads}
         ref={(image) => {
-          if (!image || ready) return;
+          if (!image) return;
+          if (ready) return watchSelectedWidth(image, reload);
           let active = true;
           const loaded = () => {
             void image.decode().then(

@@ -1,9 +1,5 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
-
-export const migrateDatabase = (pool: Pool) =>
-  migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+import { migrateAsset } from '../helpers/postgres.js';
 
 /** Creates an empty, migrated database beside the container's own and returns its URI. */
 export async function createMigratedDatabase(
@@ -20,7 +16,7 @@ export async function createMigratedDatabase(
   uri.pathname = `/${name}`;
   const database = new Pool({ connectionString: uri.toString() });
   try {
-    await migrateDatabase(database);
+    await migrateAsset(database);
   } finally {
     await database.end();
   }

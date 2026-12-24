@@ -12,7 +12,7 @@ import sharp from 'sharp';
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
 import { authorityFixture } from './fixtures/authority.js';
-import { createMigratedDatabase, migrateDatabase } from './fixtures/database.js';
+import { createMigratedDatabase } from './fixtures/database.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { renderBrokerConfiguration, provisionAssetBroker } from '../src/adapters/commands/index.js';
 import {
@@ -37,6 +37,7 @@ import {
   InspectionHealth,
 } from '../src/adapters/inspection/index.js';
 import { inspectionLayer } from '../src/capabilities/inspection/index.js';
+import { migrateAsset } from './helpers/postgres.js';
 import { serviceCompositionTests as svc } from './helpers/tags.js';
 const authority = parseAuthority(authorityFixture());
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
@@ -50,7 +51,7 @@ beforeAll(async () => {
   await tester.setup();
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
-  await migrateDatabase(pool);
+  await migrateAsset(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   broker = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([
@@ -975,8 +976,8 @@ it(
   'serves byte-free reads across first acceptance and background inspection of real bytes',
   svc,
   async () => {
-    // The worker inspects the oldest Source first, including any that other tests left pending.
-    const databaseUrl = await createMigratedDatabase(postgres, 'background_inspection');
+    // The worker would inspect other tests' pending Sources first.
+    const databaseUrl = await createMigratedDatabase(postgres, 'inspection');
     await Effect.runPromise(activateLifecycle(databaseUrl, authority));
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({

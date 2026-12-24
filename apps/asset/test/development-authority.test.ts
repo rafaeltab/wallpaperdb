@@ -49,6 +49,16 @@ it(
         token: authority.operatorNotification.token,
       });
       expect((await stat(userWorkflow)).mode & 0o777).toBe(0o600);
+      const wallpaperConfig = JSON.parse(
+        await readFile(join(directory, 'apps/wallpaper/.workflow.json'), 'utf8')
+      );
+      for (const [config, credential] of [
+        [userConfig, authority.contributorErasure.user],
+        [wallpaperConfig, authority.contributorErasure.wallpaper],
+      ] as const)
+        expect(config.contributorErasure).toEqual({
+          credential: { user: credential.user, password: credential.password },
+        });
       await configureDevelopment(directory, {
         issuer: 'https://selected.clerk.accounts.dev',
         ingress: 'http://localhost:8970',
@@ -181,6 +191,37 @@ it.each([
         })
       ).rejects.toThrow();
       expect(await readFile(path, 'utf8')).toBe(before);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+// classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
+it(
+  'adds contributor erasure credentials to an authority from before them without a new Asset activation',
+  drivingAdapterIntegrationTests,
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'asset-dev-erasure-'));
+    const options = {
+      issuer: 'https://selected.clerk.accounts.dev',
+      ingress: 'http://localhost:8970',
+    };
+    try {
+      await configureDevelopment(directory, options);
+      const path = join(directory, 'apps/asset/.authority.json');
+      const initial = readAuthority(path);
+      const { contributorErasure: _removed, ...existing } = JSON.parse(
+        await readFile(path, 'utf8')
+      );
+      await writeFile(path, JSON.stringify(existing));
+      await configureDevelopment(directory, options);
+      const upgraded = readAuthority(path);
+      expect(upgraded.contributorErasure.user.password).not.toBe(
+        initial.contributorErasure.user.password
+      );
+      expect(upgraded.identity).toBe(initial.identity);
+      expect(upgraded.applications).toEqual(initial.applications);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

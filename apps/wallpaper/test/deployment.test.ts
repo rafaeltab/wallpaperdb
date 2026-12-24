@@ -201,7 +201,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
     const wallpaper = await fetch(`${url}/wallpaper`, { signal: AbortSignal.timeout(1000) });
     expect(wallpaper.status).toBe(404);
     await wallpaper.arrayBuffer();
-    await expect.poll(connections).toMatchObject({ num_connections: 3 });
+    await expect.poll(connections).toMatchObject({ num_connections: allClientNames.length });
     service.child.kill('SIGTERM');
     expect(await service.waitForExit()).toEqual({ code: 0, signal: null });
     await expect.poll(connections).toMatchObject({ num_connections: 0 });
@@ -237,6 +237,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
     const workflowSessions = (await sessions()).filter(({ name }) => name !== 'wallpaper');
     const workflowSockets =
       proxy.socketCountFor('wallpaper-asset-workflow') +
+      proxy.socketCountFor('wallpaper-contributor-erasure') +
       proxy.socketCountFor('wallpaper-publication');
     expect(workflowSockets).toBeGreaterThan(0);
     const healthySockets = proxy.socketCount();

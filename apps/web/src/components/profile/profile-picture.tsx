@@ -187,12 +187,22 @@ function ProfilePictureLoad({
     );
   }
 
+  return <GeneratedAvatar profile={profile} className={pictureClassName} />;
+}
+
+function GeneratedAvatar({
+  profile,
+  className,
+}: {
+  profile: ReturnType<typeof resolveProfilePicture>;
+  className: string;
+}) {
   return (
     <div
       role="img"
-      aria-label={accessibleName}
-      aria-description={pictureId ? 'Profile picture unavailable' : undefined}
-      className={pictureClassName}
+      aria-label={`${profile.displayName}'s profile picture`}
+      aria-description={profile.pictureId ? 'Profile picture unavailable' : undefined}
+      className={className}
       style={{ backgroundColor: profileFallbackColor(profile.id) }}
     >
       {profileInitials(profile.displayName)}

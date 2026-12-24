@@ -2,9 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, gt, lt, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Data, Effect, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import {
+  persistAcceptance,
+  SourcePersistenceError,
+  type SourceChange,
+  type SourceTransaction,
+} from './acceptance-rows.js';
 import { observeWorkflow } from '../telemetry/index.js';
 import { loadInspections } from '../inspection-rows/index.js';
 import { activeSource, loadMaterialized, materializedOfRow } from './materialized-rows.js';
@@ -35,9 +41,6 @@ import {
   materializedRenditions,
 } from '../../db/schema.js';
 
-class SourcePersistenceError extends Data.TaggedError('SourcePersistenceError')<{
-  readonly message: string;
-}> {}
 interface Options {
   readonly databaseUrl: string;
   readonly maxAttempts: number;
@@ -54,9 +57,7 @@ function decide<A>(change: () => A): A {
     throw new SourceDecisionDefect(cause);
   }
 }
-type SourceTransaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 type SourceSelection = Parameters<SourceStorePort['transact']>[3];
-type SourceChange = ReturnType<Parameters<SourceStorePort['transact']>[2]>;
 
 interface CleanupIdentity {
   assetId: string;
@@ -213,24 +214,6 @@ async function loadLockedSourceState(
       : null;
   if (initial) await hydrate(tx, initial, assetId, selection);
   return { asset, initial };
-}
-
-async function persistConfirmation(
-  tx: SourceTransaction,
-  assetId: string,
-  state: SourceChange['state'],
-  confirmation: NonNullable<SourceChange['confirmation']>
-) {
-  if (
-    !state ||
-    confirmation.assetId !== assetId ||
-    confirmation.applicationId !== state.asset.applicationId
-  )
-    throw new SourcePersistenceError({ message: 'Invalid Source confirmation' });
-  await tx
-    .insert(sourceAcceptanceOutbox)
-    .values({ id: confirmation.id, confirmation })
-    .onConflictDoNothing();
 }
 
 async function persistCandidateChanges(
@@ -569,8 +552,7 @@ export function sourcePostgresLayer(options: Options) {
                   set: { state },
                 });
               }
-              if (changed.confirmation)
-                await persistConfirmation(tx, assetId, changed.state, changed.confirmation);
+              await persistAcceptance(tx, assetId, changed);
               return changed.result;
             })
           ),

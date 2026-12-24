@@ -1,4 +1,4 @@
-import { Context, Data, type Effect } from 'effect';
+import { Context, type Effect } from 'effect';
 import type { OwnedAsset, Owner, CommandContext } from '../lifecycle/index.js';
 import type {
   MaterializedProvenance,
@@ -6,7 +6,8 @@ import type {
   QualifiedPathKind,
   StoredProfile,
 } from './contract/materialized.js';
-export * from './contract/materialized.js';
+import type { SourceFailure } from './contract/failure.js';
+import type { AcceptedAnalysisInput } from './contract/analysis-input.js';
 import type {
   RenditionAlpha,
   RenditionGamut,
@@ -14,7 +15,10 @@ import type {
   RenditionMotion,
   RenditionRange,
 } from './contract/characteristics.js';
+export * from './contract/materialized.js';
 export * from './contract/characteristics.js';
+export * from './contract/failure.js';
+export * from './contract/analysis-input.js';
 export type { RenditionLimits, ReuseQualityGate, SourceOperations } from './contract/limits.js';
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
@@ -32,14 +36,6 @@ export interface SourcePolicy {
   readonly retention: { readonly evidenceMs: number; readonly candidateMs: number };
   readonly temporaryInput: { readonly maxBytes: number; readonly abandonedMs: number };
 }
-export class SourceFailure extends Data.TaggedError('SourceFailure')<{
-  readonly operation: string;
-  readonly cause: unknown;
-  /** Set when a deadline, capacity budget or shutdown ended the work, not an input fault. */
-  readonly bound?: 'deadline' | 'shutdown' | 'capacity';
-  /** Set when retrying cannot help, such as bytes or facts the processor rejects. */
-  readonly persistent?: true;
-}> {}
 export interface SourceFacts {
   readonly model: string;
   readonly mimeType: string;
@@ -387,6 +383,7 @@ export interface SourceStorePort {
       readonly state: SourceState | null;
       readonly result: A;
       readonly confirmation?: SourceConfirmation;
+      readonly analysisInput?: AcceptedAnalysisInput;
       readonly retirement?: {
         readonly sourceId: string;
         readonly evidenceExpiresAt: string;

@@ -31,6 +31,7 @@ import {
   resolveReuseQualityGate,
   resolveSourceOperations,
 } from './policy.js';
+import { protectedReads } from './protected-read.js';
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {
   decideRendition,
@@ -304,47 +305,11 @@ export function sourcesLayer(configuration: {
       const processor = yield* RenditionProcessor;
       const scope = yield* Effect.scope;
       const lifetimeMs = operations.readLifetimeMs;
-      const protection = (readId: string, sourceId: string, startedAt: number) => ({
-        readId,
-        sourceId,
-        expiresAt: new Date(startedAt + lifetimeMs).toISOString(),
-      });
-      const releaseRead = (readId: string) =>
-        store.releaseRead(readId).pipe(
-          Effect.catch((error) =>
-            Effect.logError('Read protection release remains bounded by its recorded expiry', {
-              operation: error.operation,
-              cause: error.cause,
-            })
-          )
-        );
-      /** Opens recorded read-protected bytes, or yields undefined once the finite reservation
-       * expired. The reservation is released when the stream closes or opening fails. */
-      const openProtected = Effect.fnUntraced(function* (
-        readId: string,
-        assetId: string,
-        sourceId: string,
-        startedAt: number
-      ) {
-        const release = releaseRead(readId);
-        const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
-        if (elapsed >= lifetimeMs) {
-          yield* release;
-          return undefined;
-        }
-        const opened = yield* storage
-          .read(sourceId, assetId, Math.min(lifetimeMs, lifetimeMs - elapsed))
-          .pipe(Effect.onError(() => release));
-        if ((yield* Clock.currentTimeMillis) >= startedAt + lifetimeMs) {
-          yield* opened.close().pipe(Effect.ensuring(release));
-          return undefined;
-        }
-        yield* opened.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
-        return {
-          bytes: opened.bytes,
-          close: () => opened.close().pipe(Effect.ensuring(release)),
-        };
-      });
+      const {
+        protection,
+        release: releaseRead,
+        open: openProtected,
+      } = protectedReads({ releaseRead: store.releaseRead, storage, lifetimeMs, scope });
       const deliverExact = Effect.fnUntraced(function* (
         readId: string,
         assetId: string,
@@ -881,6 +846,8 @@ export function sourcesLayer(configuration: {
               layout: current.layout,
             });
             state.defaultSourceId ??= current.sourceId;
+            const analysed =
+              state.initialAnalysisSourceId === null && state.asset.assetType === 'wallpaper';
             state.initialAnalysisSourceId ??= current.sourceId;
             state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
             state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
@@ -891,6 +858,16 @@ export function sourcesLayer(configuration: {
               state,
               result: result(current),
               cleanupContext: context,
+              ...(analysed
+                ? {
+                    analysisInput: {
+                      analysisInputId: `analysis_${crypto.randomUUID()}`,
+                      sourceId: current.sourceId,
+                      purpose: 'wallpaper-colors' as const,
+                      context,
+                    },
+                  }
+                : {}),
               ...(retired.length > 0
                 ? {
                     retirements: retired.map((source) => ({

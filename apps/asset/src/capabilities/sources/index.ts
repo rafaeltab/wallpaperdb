@@ -35,6 +35,8 @@ export {
   type MaterializedRecordsPort,
   type SourceState,
   type SourceConfirmation,
+  type AnalysisPurpose,
+  type AcceptedAnalysisInput,
   type SourceOutcome,
   type SourceChangeOutcome,
   type SourceStorePort,
@@ -49,6 +51,7 @@ export {
   type ReuseQualityGate,
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
+export { protectedReads } from './protected-read.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
 export { canonicalJson, resolveMaterialization } from './materialization.js';
 export { decideMaterialization } from './materialization-planning.js';

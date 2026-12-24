@@ -29,7 +29,8 @@ export function controlledBytes(): SourceBytesPort {
     read: (source, asset) =>
       Effect.suspend(() => {
         const bytes = stored.get(sourceKey(asset, source));
-        if (!bytes) return Effect.fail(new SourceFailure({ operation: 'read', cause: null }));
+        if (!bytes)
+          return Effect.fail(new SourceFailure({ operation: 'read', cause: null, missing: true }));
         let closed = false;
         let finish!: () => void;
         const ended = new Promise<void>((resolve) => {

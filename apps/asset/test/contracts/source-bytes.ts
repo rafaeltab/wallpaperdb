@@ -51,7 +51,11 @@ export function sourceBytesContract(
             })
           )
         ).rejects.toThrow();
-        await expect(Effect.runPromise(f.port.read('source', 'other-asset'))).rejects.toThrow();
+        await expect(Effect.runPromise(f.port.read('source', 'other-asset'))).rejects.toMatchObject(
+          {
+            missing: true,
+          }
+        );
         const read = await Effect.runPromise(f.port.read('source', 'asset'));
         try {
           const chunks: number[] = [];

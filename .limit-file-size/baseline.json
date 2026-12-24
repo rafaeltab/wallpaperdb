@@ -4,10 +4,10 @@
   "count": 125,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25421],
-    "apps/asset/src/adapters/sources/postgres.ts": [27762],
+    "apps/asset/src/adapters/sources/postgres.ts": [27017],
     "apps/asset/src/adapters/sources/rendition-worker.mts": [24904],
-    "apps/asset/src/capabilities/sources/contract.ts": [23840],
-    "apps/asset/src/capabilities/sources/implementation.ts": [39733],
+    "apps/asset/src/capabilities/sources/contract.ts": [23707],
+    "apps/asset/src/capabilities/sources/implementation.ts": [38800],
     "apps/asset/src/capabilities/sources/rendition-planning.ts": [39931],
     "apps/asset/test/catalog-postgres.test.ts": [22529],
     "apps/asset/test/cleanup-postgres.test.ts": [32566],

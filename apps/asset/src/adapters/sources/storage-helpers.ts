@@ -1,3 +1,4 @@
+import { NoSuchKey } from '@aws-sdk/client-s3';
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { type Readable, Transform } from 'node:stream';
@@ -180,3 +181,11 @@ export async function stageVerified(
   }
   return length === expected.facts.byteLength && hash.digest('hex') === expected.facts.digest;
 }
+
+export const reclaimedBytes = 'Reclaimed Source bytes';
+/** Marks a failure in which storage answered that the object is gone, not one to answer. */
+export const absent = (cause: unknown): { readonly missing?: true } =>
+  cause instanceof NoSuchKey ||
+  (cause instanceof SourceStorageError && cause.message === reclaimedBytes)
+    ? { missing: true }
+    : {};

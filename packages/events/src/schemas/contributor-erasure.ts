@@ -9,6 +9,13 @@ export const CONTRIBUTOR_ERASURE_STREAM = "CONTRIBUTOR_ERASURE" as const;
 export const ERASE_CONTRIBUTOR_SUBJECT = "contributor.commands.erase" as const;
 export const CONTRIBUTOR_ERASED_SUBJECT = "contributor.results.erased" as const;
 
+/** The stream's durable consumers, one per receiver, and the only inbox prefix each side may
+ * subscribe to. */
+export const CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER = "commands_wallpaper" as const;
+export const CONTRIBUTOR_ERASURE_RESULTS_CONSUMER = "results_user" as const;
+export const CONTRIBUTOR_ERASURE_WALLPAPER_INBOX = "_CONTRIBUTOR_ERASURE_INBOX.wallpaper" as const;
+export const CONTRIBUTOR_ERASURE_USER_INBOX = "_CONTRIBUTOR_ERASURE_INBOX.user" as const;
+
 /** CloudEvent data. */
 export const EraseContributorSchema = z
   .object({ commandId, contributorId: OwnerValueSchema })

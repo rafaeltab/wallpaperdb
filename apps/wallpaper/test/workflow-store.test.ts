@@ -12,13 +12,14 @@ import {
   creationLayer,
   WorkflowStore,
   WorkflowDelivery,
-  type Wallpaper,
+  type LiveWallpaper,
   type WorkflowPublication,
 } from '../src/capabilities/creation/index.js';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
 import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
 import { decodeConfirmation } from '../src/adapters/confirmations/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { beginWallpaper } from './helpers/wallpapers.js';
 let container: StartedTestContainer;
 const databaseUrl = () =>
   `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/wallpaper`;
@@ -59,9 +60,7 @@ it(
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
           runtime.runPromise(
-            WorkflowStore.use((s) =>
-              s.begin({ namespace: 'authors', subject: 'creator' }, 'same-key')
-            )
+            beginWallpaper({ namespace: 'authors', subject: 'creator' }, 'same-key')
           )
         )
       );
@@ -70,7 +69,7 @@ it(
       await runtime.dispose();
       runtime = ManagedRuntime.make(layer());
       const replay = await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin({ namespace: 'authors', subject: 'creator' }, 'same-key'))
+        beginWallpaper({ namespace: 'authors', subject: 'creator' }, 'same-key')
       );
       expect(replay).toEqual(results[0]);
       const pending = await runtime.runPromise(WorkflowDelivery.use((s) => s.claim()));
@@ -106,9 +105,7 @@ it(
     let runtime = ManagedRuntime.make(layer());
     try {
       const wallpaper = await runtime.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin({ namespace: 'authors', subject: 'recovery-owner' }, 'recovery-key')
-        )
+        beginWallpaper({ namespace: 'authors', subject: 'recovery-owner' }, 'recovery-key')
       );
       const first = (await runtime.runPromise(WorkflowDelivery.use((s) => s.claim())))[0];
       if (!first) throw new Error('No claim');
@@ -140,7 +137,7 @@ it(
         { id: first.id, scope: 'outbox', reason: 'exhausted', quarantineId: expect.any(String) },
       ]);
       expect(
-        await runtime.runPromise(WorkflowStore.use((s) => s.begin(wallpaper.owner, wallpaper.key)))
+        await runtime.runPromise(beginWallpaper(wallpaper.owner, wallpaper.key))
       ).toMatchObject({ attentionRequired: true });
       const [alert] = alerts;
       if (!alert) throw new Error('Expected outbox notice');
@@ -172,9 +169,7 @@ it(
     try {
       const owner = { namespace: 'authors', subject: 'atomic-owner' };
       const [first, second] = await Promise.all(
-        ['one', 'two'].map((key) =>
-          runtime.runPromise(WorkflowStore.use((s) => s.begin(owner, key)))
-        )
+        ['one', 'two'].map((key) => runtime.runPromise(beginWallpaper(owner, key)))
       );
       if (!first || !second) throw new Error('Missing identities');
       await runtime.runPromise(
@@ -214,9 +209,7 @@ it(
     const defect = new Error('unique-wallpaper-transition-defect');
     const owner = { namespace: 'authors', subject: 'defect-owner' };
     try {
-      const wallpaper = await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin(owner, 'defect'))
-      );
+      const wallpaper = await runtime.runPromise(beginWallpaper(owner, 'defect'));
       const exit = await runtime.runPromiseExit(
         WorkflowStore.use((s) =>
           s.change({ kind: 'wallpaper', id: wallpaper.id }, (current) => {
@@ -298,7 +291,7 @@ it.each(['transition', 'complete', 'cancellation'])(
     const cancellation = new AbortController();
     let pending: ReturnType<typeof runtime.runPromiseExit> | undefined;
     try {
-      const wallpaper = await runtime.runPromise(WorkflowStore.use((s) => s.begin(owner, 'loss')));
+      const wallpaper = await runtime.runPromise(beginWallpaper(owner, 'loss'));
       const publication = await claim(runtime);
       await blocker.query('BEGIN');
       await blocker.query('SELECT id FROM wallpaper_intents WHERE id=$1 FOR UPDATE', [
@@ -375,7 +368,7 @@ it.each(['transition', 'complete', 'cancellation'])(
     }
   }
 );
-function resultEvent(w: Wallpaper) {
+function resultEvent(w: LiveWallpaper) {
   return {
     specversion: '1.0',
     id: `result:${w.id}`,
@@ -395,7 +388,7 @@ function resultEvent(w: Wallpaper) {
     },
   };
 }
-function sourceEvent(w: Wallpaper) {
+function sourceEvent(w: LiveWallpaper) {
   return {
     ...resultEvent(w),
     id: `source:${w.id}`,
@@ -423,16 +416,14 @@ it(
     let runtime = recoveryRuntime();
     try {
       const wallpaper = await runtime.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin({ namespace: 'authors', subject: 'stale-notice' }, 'request')
-        )
+        beginWallpaper({ namespace: 'authors', subject: 'stale-notice' }, 'request')
       );
       const first = await claim(runtime);
       await runtime.runPromise(WorkflowDelivery.use((s) => s.failed(first)));
       const [alert] = await runtime.runPromise(WorkflowDelivery.use((s) => s.alerts()));
       if (alert?.scope !== 'outbox') throw new Error('Expected first outbox notice');
       expect(
-        await runtime.runPromise(WorkflowStore.use((s) => s.begin(wallpaper.owner, wallpaper.key)))
+        await runtime.runPromise(beginWallpaper(wallpaper.owner, wallpaper.key))
       ).toMatchObject({ attentionRequired: true });
       expect(await runtime.runPromise(WorkflowDelivery.use((s) => s.alerts()))).toEqual([alert]);
       expect(await runtime.runPromise(WorkflowDelivery.use((s) => s.recover(first.id)))).toBe(true);
@@ -505,12 +496,12 @@ async function claim<R>(runtime: ManagedRuntime.ManagedRuntime<R | WorkflowDeliv
   if (!p) throw new Error('Expected publication claim');
   return p;
 }
-async function read(runtime: ReturnType<typeof recoveryRuntime>, w: Wallpaper) {
+async function read(runtime: ReturnType<typeof recoveryRuntime>, w: LiveWallpaper) {
   return (await runtime.runPromise(Creation.use((c) => c.list(w.owner)))).find(
     (item) => item.id === w.id
   );
 }
-async function attach(runtime: ReturnType<typeof recoveryRuntime>, w: Wallpaper) {
+async function attach(runtime: ReturnType<typeof recoveryRuntime>, w: LiveWallpaper) {
   await runtime.runPromise(
     Creation.use((c) =>
       c.assetResult({
@@ -523,7 +514,7 @@ async function attach(runtime: ReturnType<typeof recoveryRuntime>, w: Wallpaper)
     )
   );
 }
-async function publish(runtime: ReturnType<typeof recoveryRuntime>, w: Wallpaper) {
+async function publish(runtime: ReturnType<typeof recoveryRuntime>, w: LiveWallpaper) {
   await attach(runtime, w);
   await runtime.runPromise(
     Creation.use((c) =>
@@ -551,9 +542,7 @@ it(
     const runtime = recoveryRuntime();
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin({ namespace: 'authors', subject: 'completed-confirmations' }, 'request')
-        )
+        beginWallpaper({ namespace: 'authors', subject: 'completed-confirmations' }, 'request')
       );
       const command = await claim(runtime);
       await runtime.runPromise(WorkflowDelivery.use((s) => s.complete(command)));
@@ -605,11 +594,9 @@ it.each(['asset-create', 'publication'])(
     const runtime = recoveryRuntime();
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin({ namespace: 'authors', subject: destination }, 'request', {
-            traceparent: '00-11111111111111111111111111111111-2222222222222222-01',
-          })
-        )
+        beginWallpaper({ namespace: 'authors', subject: destination }, 'request', {
+          traceparent: '00-11111111111111111111111111111111-2222222222222222-01',
+        })
       );
       let original = await claim(runtime);
       if (destination === 'publication') {
@@ -644,7 +631,7 @@ it(
     let runtime = recoveryRuntime(2);
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin({ namespace: 'authors', subject: 'abandoned' }, 'request'))
+        beginWallpaper({ namespace: 'authors', subject: 'abandoned' }, 'request')
       );
       const first = await claim(runtime);
       await runtime.dispose();
@@ -688,9 +675,7 @@ it(
     const runtime = recoveryRuntime();
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin({ namespace: 'authors', subject: 'other-duty' }, 'request')
-        )
+        beginWallpaper({ namespace: 'authors', subject: 'other-duty' }, 'request')
       );
       const original = await claim(runtime);
       await attach(runtime, w);
@@ -734,8 +719,8 @@ it(
     const holder = await pool.connect();
     try {
       const owner = { namespace: 'authors', subject: 'locking' };
-      const first = await runtime.runPromise(WorkflowStore.use((s) => s.begin(owner, 'one')));
-      const second = await runtime.runPromise(WorkflowStore.use((s) => s.begin(owner, 'two')));
+      const first = await runtime.runPromise(beginWallpaper(owner, 'one'));
+      const second = await runtime.runPromise(beginWallpaper(owner, 'two'));
       await holder.query('BEGIN');
       await holder.query('SELECT id FROM wallpaper_intents WHERE id=$1 FOR UPDATE', [first.id]);
       const claims = await runtime.runPromise(WorkflowDelivery.use((s) => s.claim()));
@@ -864,18 +849,16 @@ it(
     );
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin(
-            { namespace: 'authors', subject: 'registration-atomic-owner' },
-            'registration-atomic'
-          )
+        beginWallpaper(
+          { namespace: 'authors', subject: 'registration-atomic-owner' },
+          'registration-atomic'
         )
       );
       const register = (candidate: string) =>
         runtime.runPromise(
           WorkflowStore.use((s) =>
             s.change({ kind: 'wallpaper', id: w.id }, (current) => {
-              if (!current) throw new Error('Expected Wallpaper');
+              if (!current || current.state === 'deleted') throw new Error('Expected Wallpaper');
               current.assetId = 'registration-atomic-asset';
               current.state = 'accepting-source';
               current.intent = { candidateId: candidate, intentId: 'registered-intent' };
@@ -937,32 +920,29 @@ it(
     );
     const owner = { namespace: 'authors', subject: 'paging-owner' };
     try {
-      const records: Wallpaper[] = [];
+      const records: LiveWallpaper[] = [];
       for (let i = 0; i < 102; i++) {
-        const w = await runtime.runPromise(WorkflowStore.use((s) => s.begin(owner, `page-${i}`)));
+        const w = await runtime.runPromise(beginWallpaper(owner, `page-${i}`));
         // Equal timestamps exercise the stable identity tie breaker.
         await runtime.runPromise(
           WorkflowStore.use((s) =>
             s.change({ kind: 'wallpaper', id: w.id }, (current) => ({
-              wallpaper: current
-                ? {
-                    ...current,
-                    createdAt: '2026-10-22T00:00:00.000Z',
-                    state: i === 0 ? 'published' : 'awaiting-source',
-                  }
-                : null,
+              wallpaper:
+                current && current.state !== 'deleted'
+                  ? {
+                      ...current,
+                      createdAt: '2026-10-22T00:00:00.000Z',
+                      state: i === 0 ? 'published' : 'awaiting-source',
+                    }
+                  : null,
               result: undefined,
             }))
           )
         );
         records.push(w);
       }
-      await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin({ ...owner, subject: 'other' }, 'other-subject'))
-      );
-      await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin({ ...owner, namespace: 'other' }, 'other-namespace'))
-      );
+      await runtime.runPromise(beginWallpaper({ ...owner, subject: 'other' }, 'other-subject'));
+      await runtime.runPromise(beginWallpaper({ ...owner, namespace: 'other' }, 'other-namespace'));
       const first = await runtime.runPromise(WorkflowStore.use((s) => s.list(owner)));
       expect(first).toHaveLength(100);
       const last = first.at(-1);
@@ -991,7 +971,7 @@ it(
     const runtime = recoveryRuntime();
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin({ namespace: 'authors', subject: 'isolated' }, 'request'))
+        beginWallpaper({ namespace: 'authors', subject: 'isolated' }, 'request')
       );
       const unrelated = sourceEvent({ ...w, id: 'unrelated' });
       await pool.query(
@@ -1041,7 +1021,7 @@ it(
     const runtime = recoveryRuntime();
     try {
       const w = await runtime.runPromise(
-        WorkflowStore.use((s) => s.begin({ namespace: 'authors', subject: 'legacy' }, 'request'))
+        beginWallpaper({ namespace: 'authors', subject: 'legacy' }, 'request')
       );
       const payload = JSON.stringify(resultEvent(w));
       await pool.query(

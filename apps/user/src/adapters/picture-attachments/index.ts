@@ -16,7 +16,7 @@ class OperatorNotificationRejectedError extends Data.TaggedError(
   readonly message: string;
 }> {}
 
-interface Options extends AttachmentConfig {
+interface Options extends Omit<AttachmentConfig, 'contributorErasure'> {
   readonly natsUrl: string;
 }
 function confirmationOperation(

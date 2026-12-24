@@ -20,6 +20,11 @@ export const authorityFixture = () => ({
     service: { user: 'asset-service', password: 'service-secret', revision: '1' },
     operator: { user: 'asset-operator', password: 'operator-secret', revision: '1' },
   },
+  contributorErasure: {
+    operator: { user: 'erasure-operator', password: 'erasure-operator-secret', revision: '1' },
+    user: { user: 'erasure-user', password: 'erasure-user-secret', revision: '1' },
+    wallpaper: { user: 'erasure-wallpaper', password: 'erasure-wallpaper-secret', revision: '1' },
+  },
   applications: {
     wallpaper: {
       ownerNamespace: 'clerk-test',

@@ -11,13 +11,14 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import type { Wallpaper } from '../capabilities/creation/index.js';
+import type { EraseContributor } from '../capabilities/deletion/index.js';
 export const wallpaperIntents = pgTable(
   'wallpaper_intents',
   {
     id: text('id').primaryKey(),
     ownerNamespace: text('owner_namespace').notNull(),
-    contributorId: text('contributor_id').notNull(),
-    key: text('request_key').notNull(),
+    contributorId: text('contributor_id'),
+    key: text('request_key'),
     assetId: text('asset_id'),
     state: jsonb('state').$type<Wallpaper>().notNull(),
   },
@@ -29,6 +30,32 @@ export const wallpaperIntents = pgTable(
       t.contributorId,
       sql`(${t.state}->>'createdAt') desc`,
       t.id.desc()
+    ),
+    check(
+      'wallpaper_deleted_scrubbed',
+      sql`((${t.state}->>'state') = 'deleted') = (${t.contributorId} IS NULL) AND (${t.contributorId} IS NULL) = (${t.key} IS NULL)`
+    ),
+  ]
+);
+/** A row fences its contributor until it expires, or for as long as the erasure is unfinished. */
+export const contributorErasures = pgTable(
+  'contributor_erasures',
+  {
+    commandId: text('command_id').primaryKey(),
+    ownerNamespace: text('owner_namespace').notNull(),
+    contributorId: text('contributor_id').notNull(),
+    occurrence: jsonb('occurrence').$type<EraseContributor['occurrence']>().notNull(),
+    deletedWallpapers: integer('deleted_wallpapers').notNull().default(0),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** Set while the result still has to be sent. */
+    resultDueAt: timestamp('result_due_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('contributor_erasures_contributor').on(t.ownerNamespace, t.contributorId),
+    check(
+      'contributor_erasures_completion',
+      sql`(${t.completedAt} IS NULL) = (${t.expiresAt} IS NULL) AND (${t.completedAt} IS NOT NULL OR ${t.resultDueAt} IS NULL)`
     ),
   ]
 );

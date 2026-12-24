@@ -20,7 +20,7 @@ try {
     if (!rows.length) break;
     for (const row of rows) {
       const decoded = decodeConfirmation(new TextEncoder().encode(row.payload));
-      const reference = decoded.kind === 'created' ? decoded.result.wallpaperId : null;
+      const reference = decoded.kind === 'result' ? decoded.result.wallpaperId : null;
       const asset = decoded.kind === 'source' ? decoded.confirmation.assetId : null;
       await pool.query(
         'UPDATE wallpaper_workflow_quarantine SET application_reference=$2,asset_id=$3 WHERE id=$1',

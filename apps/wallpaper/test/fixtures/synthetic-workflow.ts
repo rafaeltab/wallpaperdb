@@ -5,6 +5,11 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { AckPolicy, connect, StorageType } from 'nats';
 import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
+import {
+  contributorErasureAccount,
+  contributorErasureCredential,
+  provisionContributorErasure,
+} from './contributor-erasure-broker.js';
 import type { WorkflowConfig } from '../../src/workflow-config.js';
 
 /** Public, disposable workflow dependencies for the real development entry point. */
@@ -26,6 +31,7 @@ export async function syntheticWorkflow(
           jetstream: { store_dir: '/data' },
           no_auth_user: 'legacy',
           accounts: {
+            CONTRIBUTOR_ERASURE: contributorErasureAccount,
             LEGACY: { jetstream: 'enabled', users: [{ user: 'legacy', password: '' }] },
             ASSET_WALLPAPER: {
               jetstream: 'enabled',
@@ -72,12 +78,14 @@ export async function syntheticWorkflow(
     ack_policy: AckPolicy.Explicit,
   });
   await operator.close();
+  await provisionContributorErasure(brokerUrl);
   const workflowFile = join(directory, 'workflow.json');
   await writeFile(
     workflowFile,
     JSON.stringify({
       ownerNamespace: 'test-authors',
       credential: { user: 'wallpaper-client', password: 'application-test' },
+      contributorErasure: { credential: contributorErasureCredential },
       identityProviders: [
         {
           issuer: 'https://identity.example.test',

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   Creation,
   CreatorAuthentication,
-  type Wallpaper,
+  type LiveWallpaper,
   WorkflowFailure,
   WorkflowHealth,
 } from '../src/capabilities/creation/index.js';
@@ -15,8 +15,9 @@ import { drivingAdapterUnitTests } from './helpers/tags.js';
 const token = 'user-export-token-'.padEnd(40, 'x');
 const service = { authorization: `Bearer ${token}` };
 const url = '/internal/contributor-wallpapers';
-const wallpaper: Wallpaper = {
+const wallpaper: LiveWallpaper = {
   id: 'wlp_1',
+  version: 1,
   owner: { namespace: 'authors', subject: 'user_ada' },
   key: 'private-key',
   commandId: 'private-command',

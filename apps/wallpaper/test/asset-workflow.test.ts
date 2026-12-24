@@ -19,7 +19,6 @@ import { z } from 'zod';
 import {
   Creation,
   creationLayer,
-  WorkflowStore,
   WorkflowDelivery,
   WorkflowHealth,
   WorkflowFailure,
@@ -28,6 +27,7 @@ import {
 } from '../src/capabilities/creation/index.js';
 import { assetWorkflowLayer, recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
 import { serviceCompositionTests } from './helpers/tags.js';
+import { beginWallpaper } from './helpers/wallpapers.js';
 type Release = () => unknown | Promise<unknown>;
 type Defer = (release: Release) => void;
 async function withResources(run: (defer: Defer) => Promise<void>) {
@@ -522,9 +522,7 @@ it(
       const originalConfig = (await publicManager.streams.info('WALLPAPER')).config;
       await publicManager.streams.update('WALLPAPER', { max_msg_size: 128 });
       const owner = { namespace: 'authors', subject: 'renewed-publication-owner' };
-      const wallpaper = await storage.runPromise(
-        WorkflowStore.use((s) => s.begin(owner, 'renewed'))
-      );
+      const wallpaper = await storage.runPromise(beginWallpaper(owner, 'renewed'));
       worker = start();
       await worker.runPromise(WorkflowHealth);
       await expect.poll(() => completions.map((p) => p.id)).toEqual([wallpaper.creationEventId]);
@@ -601,9 +599,9 @@ it(
       if (!original) throw new Error('Expected failed publication');
       const firstReceipt = (await receipts())[0];
       expect(firstReceipt?.notice.recoveryId).toBe(original.id);
-      expect(
-        await storage.runPromise(WorkflowStore.use((s) => s.begin(owner, 'renewed')))
-      ).toMatchObject({ attentionRequired: true });
+      expect(await storage.runPromise(beginWallpaper(owner, 'renewed'))).toMatchObject({
+        attentionRequired: true,
+      });
       holdAcknowledgements = true;
       expect(await storage.runPromise(delivery.recover(original.id))).toBe(true);
       worker = start();
@@ -777,9 +775,7 @@ it(
         return publication;
       };
       const owner = { namespace: 'authors', subject: 'broker-recovery' };
-      const completed = await storage.runPromise(
-        WorkflowStore.use((s) => s.begin(owner, 'completed'))
-      );
+      const completed = await storage.runPromise(beginWallpaper(owner, 'completed'));
       const command = await nextClaim();
       await storage.runPromise(WorkflowDelivery.use((s) => s.complete(command)));
       await storage.runPromise(
@@ -822,11 +818,9 @@ it(
       );
       expect(await storage.runPromise(recoverConfirmation(recoveryId))).toBe(true);
       const abandoned = await storage.runPromise(
-        WorkflowStore.use((s) =>
-          s.begin(owner, 'abandoned', {
-            traceparent: '00-11111111111111111111111111111111-2222222222222222-01',
-          })
-        )
+        beginWallpaper(owner, 'abandoned', {
+          traceparent: '00-11111111111111111111111111111111-2222222222222222-01',
+        })
       );
       const lost = await nextClaim();
       await pool.query('UPDATE wallpaper_workflow_outbox SET available_at=$1 WHERE id=$2', [

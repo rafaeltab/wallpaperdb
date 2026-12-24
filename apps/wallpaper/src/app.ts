@@ -1,6 +1,8 @@
 import { serviceAuthenticator } from '@wallpaperdb/auth/service';
 import { Effect, Layer } from 'effect';
 import { creationLayer, WorkflowHealth } from './capabilities/creation/index.js';
+import { deletionLayer, ErasureHealth } from './capabilities/deletion/index.js';
+import { contributorErasureLayer } from './adapters/contributor-erasure/index.js';
 import { workflowPostgresLayer } from './adapters/workflow/index.js';
 import { assetWorkflowLayer } from './adapters/asset-workflow/index.js';
 import { publishedOutboxLayer, retentionWorkerLayer } from './adapters/retention/index.js';
@@ -32,15 +34,16 @@ export function wallpaperLayer(config: Config, options: AppOptions = {}) {
     Layer.provideMerge(tracingLayer)
   );
 }
-/** Readiness covers the workflow's transport and its retention. */
-const retainedWorkflowHealthLayer = Layer.effect(
+/** Readiness covers the workflow's transport, contributor erasure and retention. */
+const workersHealthLayer = Layer.effect(
   WorkflowHealth,
   Effect.gen(function* () {
     const workflow = yield* WorkflowHealth;
+    const erasure = yield* ErasureHealth;
     const retention = yield* RetentionHealth;
     return {
       check: () =>
-        Effect.all([workflow.check(), retention.check()]).pipe(
+        Effect.all([workflow.check(), erasure.check(), retention.check()]).pipe(
           Effect.map((checks) => checks.every(Boolean))
         ),
     };
@@ -64,20 +67,26 @@ export function createApp(config: Config, options: AppOptions = {}) {
             const creation = creationLayer(workflow.ownerNamespace).pipe(
               Layer.provide(persistence)
             );
-            const workers = assetWorkflowLayer({ ...workflow, natsUrl: config.natsUrl }).pipe(
-              Layer.provide(creation),
+            const assetWorkflow = assetWorkflowLayer({
+              ...workflow,
+              natsUrl: config.natsUrl,
+            }).pipe(Layer.provide(creation), Layer.provide(persistence));
+            const contributorErasure = contributorErasureLayer({
+              ...workflow,
+              natsUrl: config.natsUrl,
+            }).pipe(
+              Layer.provide(deletionLayer(workflow.ownerNamespace)),
               Layer.provide(persistence)
             );
             const retention = retentionWorkerLayer({ pollMs: 60_000, retryMs: 1000 }).pipe(
               Layer.provide(retentionLayer),
               Layer.provide(publishedOutboxLayer({ databaseUrl: config.databaseUrl }))
             );
-            const health = retainedWorkflowHealthLayer.pipe(
-              Layer.provide(Layer.merge(workers, retention))
-            );
             const services = Layer.mergeAll(
               creation,
-              health,
+              workersHealthLayer.pipe(
+                Layer.provide(Layer.mergeAll(assetWorkflow, contributorErasure, retention))
+              ),
               creatorAuthenticationLayer(workflow.identityProviders)
             ).pipe(Layer.provideMerge(tracingLayer));
             await registerCreationHttp(app, services, {

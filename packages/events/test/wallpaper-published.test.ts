@@ -12,6 +12,7 @@ it(
       assetId: "asset-1",
       firstSourceId: "source-1",
       initialAnalysisSourceId: "source-1",
+      version: 1,
     };
     expect(WallpaperPublishedSchema.parse(data)).toEqual(data);
     expect(
@@ -20,3 +21,15 @@ it(
     expect(WallpaperPublishedSchema.safeParse({ ...data, renditions: [] }).success).toBe(false);
   }
 );
+
+it("reads a publication from before versions as the first version", contractDetailTests, () => {
+  const data = {
+    wallpaperId: "wallpaper-1",
+    contributorId: "creator-1",
+    assetId: "asset-1",
+    firstSourceId: "source-1",
+    initialAnalysisSourceId: "source-1",
+  };
+  expect(WallpaperPublishedSchema.parse(data)).toEqual({ ...data, version: 1 });
+  expect(WallpaperPublishedSchema.safeParse({ ...data, version: 0 }).success).toBe(false);
+});

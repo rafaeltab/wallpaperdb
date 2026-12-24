@@ -5,11 +5,13 @@ const https = z
   .url()
   .refine((value) => new URL(value).protocol === 'https:');
 const identity = z.string().min(1).max(256);
+const credential = z.object({ user: identity, password: z.string().min(1) }).strict();
 const schema = z
   .object({
     operatorNotification: z.object({ url: z.string().url(), token: z.string().min(1) }).strict(),
     ownerNamespace: identity,
-    credential: z.object({ user: identity, password: z.string().min(1) }).strict(),
+    credential,
+    contributorErasure: z.object({ credential }).strict(),
     identityProviders: z
       .array(
         z

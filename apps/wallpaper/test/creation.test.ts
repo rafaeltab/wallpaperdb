@@ -1,88 +1,22 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { type Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
-import {
-  Creation,
-  WorkflowStore,
-  creationLayer,
-  type Wallpaper,
-  type Publication,
-} from '../src/capabilities/creation/index.js';
+import { Creation, creationLayer } from '../src/capabilities/creation/index.js';
+import { controlledStore } from './helpers/controlled-store.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const owner = { namespace: 'authors', subject: 'creator-1' };
 function setup() {
-  const records = new Map<string, Wallpaper>();
-  const events: Publication[] = [];
-  const registrations = new Set<string>();
-  const registrationKey = (wallpaper: string, candidate: string, intent: string) =>
-    JSON.stringify([wallpaper, candidate, intent]);
-  const layer = Layer.succeed(WorkflowStore, {
-    list: (principal) =>
-      Effect.succeed(
-        [...records.values()].filter(
-          (w) => w.owner.namespace === principal.namespace && w.owner.subject === principal.subject
-        )
-      ),
-    begin: (principal, key) =>
-      Effect.sync(() => {
-        const old = [...records.values()].find(
-          (w) =>
-            w.owner.namespace === principal.namespace &&
-            w.owner.subject === principal.subject &&
-            w.key === key
-        );
-        if (old) return old;
-        const wallpaper: Wallpaper = {
-          id: `wallpaper-${records.size}`,
-          owner: principal,
-          key,
-          commandId: `command-${records.size}`,
-          creationEventId: `event-${records.size}`,
-          state: 'creating-asset',
-          assetId: null,
-          intent: null,
-          sourceId: null,
-          initialAnalysisSourceId: null,
-          createdAt: '2026-10-22T00:00:00.000Z',
-        };
-        records.set(wallpaper.id, wallpaper);
-        return wallpaper;
-      }),
-    change: (selector, transition) =>
-      Effect.sync(() => {
-        const current =
-          selector.kind === 'wallpaper'
-            ? records.get(selector.id)
-            : [...records.values()].find((w) => w.assetId === selector.id);
-        const registered =
-          !!current &&
-          selector.kind === 'asset' &&
-          !!selector.sourceIntent &&
-          registrations.has(
-            registrationKey(
-              current.id,
-              selector.sourceIntent.candidateId,
-              selector.sourceIntent.intentId
-            )
-          );
-        const changed = transition(current ? structuredClone(current) : null, registered);
-        if (changed.registration && changed.wallpaper)
-          registrations.add(
-            registrationKey(
-              changed.wallpaper.id,
-              changed.registration.candidateId,
-              changed.registration.intentId
-            )
-          );
-        if (changed.wallpaper) records.set(changed.wallpaper.id, changed.wallpaper);
-        if (changed.publication) events.push(changed.publication);
-        return changed.result;
-      }),
-  });
-  const runtime = ManagedRuntime.make(creationLayer('authors').pipe(Layer.provide(layer)));
+  const store = controlledStore();
+  const publications = () =>
+    store.messages().flatMap((message) => {
+      if (message.kind !== 'publication') return [];
+      const { kind: _kind, ...publication } = message;
+      return [publication];
+    });
+  const runtime = ManagedRuntime.make(creationLayer('authors').pipe(Layer.provide(store.layer)));
   const run = <A, E>(f: (service: Creation['Service']) => Effect.Effect<A, E>) =>
     runtime.runPromise(Creation.use(f));
-  return { run, events, close: () => runtime.dispose() };
+  return { run, publications, close: () => runtime.dispose() };
 }
 
 it(
@@ -127,7 +61,7 @@ it(
       };
       expect(await s.run((c) => c.sourceAccepted(confirmation))).toBe('applied');
       expect(await s.run((c) => c.sourceAccepted(confirmation))).toBe('ignored');
-      expect(s.events).toEqual([
+      expect(s.publications()).toEqual([
         {
           id: `published:${w.id}`,
           wallpaperId: w.id,
@@ -135,6 +69,7 @@ it(
           sourceId: 'source-1',
           initialAnalysisSourceId: 'source-1',
           contributorId: 'creator-1',
+          version: 1,
           causationId: 'acceptance-1',
         },
       ]);
@@ -208,7 +143,7 @@ it(
           })
         )
       ).toBe('ignored');
-      expect(s.events).toEqual([]);
+      expect(s.publications()).toEqual([]);
       expect(await s.run((c) => c.sourceAccepted(accepted))).toBe('applied');
       expect(await s.run((c) => c.sourceAccepted(accepted))).toBe('ignored');
       expect(
@@ -216,7 +151,7 @@ it(
           c.sourceAccepted({ ...accepted, candidateId: 'candidate-2', intentId: 'intent-2' })
         )
       ).toBe('ignored');
-      expect(s.events).toHaveLength(1);
+      expect(s.publications()).toHaveLength(1);
       expect(await s.run((c) => c.get(owner, w.id))).toMatchObject({
         wallpaper: {
           state: 'published',
@@ -290,7 +225,7 @@ it(
         await s.run((c) => c.sourceAccepted({ ...confirmation, intentId: 'unregistered-intent' }))
       ).toBe('ignored');
       expect(await s.run((c) => c.sourceAccepted(confirmation))).toBe('applied');
-      expect(s.events).toHaveLength(1);
+      expect(s.publications()).toHaveLength(1);
     } finally {
       await s.close();
     }

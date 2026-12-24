@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { Creation, WorkflowDelivery } from '../../capabilities/creation/index.js';
 import { decodeConfirmation } from '../confirmations/index.js';
-import { observeWorkflow } from './observation.js';
+import { observeWorkflow } from '../observation/index.js';
 /** Only trusted operator composition exposes replay of retained valid input. */
 export const recoverConfirmation = (id: string) =>
   Effect.gen(function* () {
@@ -21,7 +21,7 @@ export const recoverConfirmation = (id: string) =>
       },
       Effect.gen(function* () {
         const recovery =
-          decoded.kind === 'created'
+          decoded.kind === 'result'
             ? creation.assetResult(decoded.result)
             : creation.sourceAccepted(decoded.confirmation);
         const outcome = yield* recovery;

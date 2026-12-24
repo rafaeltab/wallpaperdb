@@ -19,7 +19,7 @@ export interface SourceIntent {
   readonly candidateId: string;
   readonly intentId: string;
 }
-export interface Wallpaper {
+export interface LiveWallpaper {
   attentionRequired?: boolean;
   readonly id: string;
   readonly owner: Creator;
@@ -32,6 +32,28 @@ export interface Wallpaper {
   intent: SourceIntent | null;
   sourceId: string | null;
   initialAnalysisSourceId: string | null;
+  /** 0 until the Wallpaper is published. */
+  version: number;
+}
+/** What stays of a deleted Wallpaper, permanently. Nothing here identifies the contributor or
+ * derives from their request. The creation identities match an Asset confirmed after the
+ * deletion, so that it's deleted too. */
+export interface DeletedWallpaper {
+  attentionRequired?: boolean;
+  readonly id: string;
+  readonly commandId: string;
+  readonly creationEventId: string;
+  readonly deletionCommandId: string;
+  readonly deletedAt: string;
+  readonly state: 'deleted';
+  assetId: string | null;
+  readonly version: number;
+}
+export type Wallpaper = LiveWallpaper | DeletedWallpaper;
+export interface AssetDeletion {
+  readonly commandId: string;
+  readonly wallpaperId: string;
+  readonly assetId: string;
 }
 export interface Publication {
   readonly id: string;
@@ -40,6 +62,7 @@ export interface Publication {
   readonly sourceId: string;
   readonly initialAnalysisSourceId: string;
   readonly contributorId: string;
+  readonly version: number;
   readonly causationId: string;
   readonly trace?: WorkflowTrace;
 }
@@ -48,13 +71,14 @@ export class WorkflowFailure extends Data.TaggedError('WorkflowFailure')<{
   readonly cause: unknown;
 }> {}
 export type WallpaperOutcome =
-  | { readonly kind: 'wallpaper'; readonly wallpaper: Wallpaper }
-  | { readonly kind: 'unavailable' | 'conflict' | 'forbidden' };
+  | { readonly kind: 'wallpaper'; readonly wallpaper: LiveWallpaper }
+  | { readonly kind: 'unavailable' | 'conflict' | 'forbidden' | 'contributor-erased' };
 export interface AssetResult {
   readonly wallpaperId: string;
   readonly commandId: string;
+  /** The event that carried the command. For an answer to a deletion it's the deletion's. */
   readonly creationEventId: string;
-  readonly outcome: 'created' | 'rejected';
+  readonly outcome: 'created' | 'rejected' | 'deleted' | 'already-deleted';
   readonly assetId: string | null;
 }
 export interface SourceAcceptance extends SourceIntent {
@@ -73,7 +97,7 @@ export interface CreationPort {
   readonly list: (
     owner: Creator,
     before?: CreationPosition
-  ) => Effect.Effect<readonly Wallpaper[], WorkflowFailure>;
+  ) => Effect.Effect<readonly LiveWallpaper[], WorkflowFailure>;
   readonly begin: (
     owner: Creator,
     key: string,
@@ -85,9 +109,10 @@ export interface CreationPort {
     id: string,
     intent: SourceIntent
   ) => Effect.Effect<WallpaperOutcome, WorkflowFailure>;
+  /** requires-attention: Asset refused to delete the Asset of a deleted Wallpaper. */
   readonly assetResult: (
     result: AssetResult
-  ) => Effect.Effect<'applied' | 'ignored', WorkflowFailure>;
+  ) => Effect.Effect<'applied' | 'ignored' | 'requires-attention', WorkflowFailure>;
   readonly sourceAccepted: (
     confirmation: SourceAcceptance
   ) => Effect.Effect<'applied' | 'ignored', WorkflowFailure>;
@@ -99,12 +124,14 @@ export interface WorkflowStorePort {
   readonly list: (
     owner: Creator,
     before?: CreationPosition
-  ) => Effect.Effect<readonly Wallpaper[], WorkflowFailure>;
+  ) => Effect.Effect<readonly LiveWallpaper[], WorkflowFailure>;
+  /** Refuses an erased contributor. The check and the creation are serialized with the erasure's
+   * fence, so the erasure sees every creation that got through. */
   readonly begin: (
     owner: Creator,
     key: string,
     trace?: WorkflowTrace
-  ) => Effect.Effect<Wallpaper, WorkflowFailure>;
+  ) => Effect.Effect<LiveWallpaper | 'contributor-erased', WorkflowFailure>;
   /** transition must be pure; it receives detached values. */
   readonly change: <A>(
     selector:
@@ -118,6 +145,7 @@ export interface WorkflowStorePort {
       readonly result: A;
       readonly publication?: Publication;
       readonly registration?: SourceIntent;
+      readonly assetDeletion?: AssetDeletion;
     }
   ) => Effect.Effect<A, WorkflowFailure>;
 }
@@ -143,7 +171,7 @@ export type WorkflowAlert =
     }
   | {
       readonly id: string;
-      readonly scope: 'confirmation';
+      readonly scope: 'confirmation' | 'erasure';
       readonly reason: 'invalid' | 'exhausted';
     };
 /** Leased claims survive restart and consume the finite budget even when abandoned.

@@ -1,13 +1,11 @@
-import { databaseFailure } from '@wallpaperdb/telemetry';
-import { WallpaperPublishedSchema } from '@wallpaperdb/events/schemas';
 import { randomUUID, createHash } from 'node:crypto';
-import { Context, Data, Effect, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { and, eq, lte, or, sql, isNull, ne } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import {
   WorkflowStore,
   WorkflowDelivery,
-  WorkflowFailure,
+  type AssetDeletion,
+  type LiveWallpaper,
   type Publication,
   type SourceIntent,
   type Wallpaper,
@@ -21,87 +19,30 @@ import {
   workflowQuarantine,
   sourceIntents,
 } from '../../db/schema.js';
+import { DeletionStore } from '../../capabilities/deletion/index.js';
 import { decodeConfirmation } from '../confirmations/index.js';
-import { databasePool } from '../database/index.js';
+import { contributorErased, deletionStore, lockContributor } from './deletion.js';
+import {
+  decide,
+  type Transaction,
+  workflowDatabase,
+  WorkflowPersistenceError,
+} from './database.js';
+import { assetCreationMessage, assetDeletionMessage, publicationMessage } from './messages.js';
 interface Options {
   readonly databaseUrl: string;
   readonly maxAttempts: number;
   readonly retryDelayMs: number;
   readonly leaseMs: number;
 }
-class WorkflowPersistenceError extends Data.TaggedError('WorkflowPersistenceError')<{
-  readonly message: string;
-}> {}
-class WorkflowDecisionDefect {
-  constructor(readonly cause: unknown) {}
-}
-function decide<A>(transition: () => A): A {
-  try {
-    return transition();
-  } catch (cause) {
-    throw new WorkflowDecisionDefect(cause);
-  }
-}
 export function workflowPostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
-      const pool = yield* databasePool(options.databaseUrl, 'wallpaper.workflow', {
-        max: 10,
-        connectionTimeoutMillis: 2000,
-        statement_timeout: 5000,
-        idle_in_transaction_session_timeout: 5000,
-      });
-      type Database = ReturnType<typeof drizzle>;
-      const query = <A>(operation: string, run: (db: Database) => Promise<A>) =>
-        Effect.tryPromise({
-          try: async (signal) => {
-            const client = await pool.connect();
-            let released = false;
-            let connectionFailure: Error | undefined;
-            // pg emits borrowed-client errors in addition to rejecting queries.
-            const connectionError = (cause: Error) => {
-              connectionFailure = cause;
-            };
-            client.on('error', connectionError);
-            const abort = () => {
-              if (!released) {
-                released = true;
-                client.release(true);
-              }
-            };
-            signal.addEventListener('abort', abort, { once: true });
-            try {
-              if (signal.aborted) {
-                abort();
-                throw new WorkflowPersistenceError({ message: 'Wallpaper operation cancelled' });
-              }
-              const result = await run(drizzle(client));
-              if (connectionFailure) throw connectionFailure;
-              return result;
-            } finally {
-              signal.removeEventListener('abort', abort);
-              if (!released) client.release(connectionFailure !== undefined);
-              client.off('error', connectionError);
-            }
-          },
-          catch: (cause) => new WorkflowFailure({ operation, cause: databaseFailure(cause) }),
-        }).pipe(
-          Effect.catchTag('WorkflowFailure', (failure) =>
-            failure.cause instanceof WorkflowDecisionDefect
-              ? Effect.die(failure.cause.cause)
-              : Effect.fail(failure)
-          ),
-          Effect.tapError((error) =>
-            Effect.logError('Wallpaper persistence unavailable', { operation, cause: error.cause })
-          ),
-          Effect.withSpan(`wallpaper.persistence.${operation}`)
-        );
-      type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+      const query = yield* workflowDatabase(options.databaseUrl);
       type Target = NonNullable<Parameters<WorkflowDeliveryPort['quarantine']>[3]>;
       const targetOf = (payload: string): Target | undefined => {
         const decoded = decodeConfirmation(new TextEncoder().encode(payload));
-        if (decoded.kind === 'created')
-          return { kind: 'wallpaper', id: decoded.result.wallpaperId };
+        if (decoded.kind === 'result') return { kind: 'wallpaper', id: decoded.result.wallpaperId };
         if (decoded.kind === 'source') return { kind: 'asset', id: decoded.confirmation.assetId };
         return undefined;
       };
@@ -148,7 +89,15 @@ export function workflowPostgresLayer(options: Options) {
         tx: Transaction,
         current: Wallpaper | null,
         wallpaper: Wallpaper,
-        { registration, publication }: { registration?: SourceIntent; publication?: Publication }
+        {
+          registration,
+          publication,
+          assetDeletion,
+        }: {
+          registration?: SourceIntent;
+          publication?: Publication;
+          assetDeletion?: AssetDeletion;
+        }
       ) => {
         if (current?.attentionRequired) wallpaper.attentionRequired = true;
         if (registration) {
@@ -167,36 +116,13 @@ export function workflowPostgresLayer(options: Options) {
           .update(wallpaperIntents)
           .set({ state: wallpaper, assetId: wallpaper.assetId })
           .where(eq(wallpaperIntents.id, wallpaper.id));
-        if (publication) {
-          const { id, ...data } = publication;
+        if (publication)
           await tx
             .insert(workflowOutbox)
-            .values({
-              id,
-              wallpaperId: wallpaper.id,
-              destination: 'publication',
-              event: {
-                specversion: '1.0',
-                id,
-                source: 'https://wallpaperdb/wallpaper',
-                type: 'wallpaper.published',
-                time: new Date().toISOString(),
-                datacontenttype: 'application/json',
-                correlationid: wallpaper.id,
-                causationid: data.causationId,
-                causationsource: 'https://wallpaperdb/asset',
-                ...data.trace,
-                data: WallpaperPublishedSchema.parse({
-                  wallpaperId: data.wallpaperId,
-                  contributorId: data.contributorId,
-                  assetId: data.assetId,
-                  firstSourceId: data.sourceId,
-                  initialAnalysisSourceId: data.initialAnalysisSourceId,
-                }),
-              },
-            })
+            .values(publicationMessage(publication))
             .onConflictDoNothing();
-        }
+        if (assetDeletion)
+          await tx.insert(workflowOutbox).values(assetDeletionMessage(assetDeletion));
       };
       const store: WorkflowStorePort = {
         list: (owner, before) =>
@@ -218,15 +144,17 @@ export function workflowPostgresLayer(options: Options) {
                 sql`${wallpaperIntents.id} desc nulls last`
               )
               .limit(100);
-            return rows.map((row) => row.state);
+            return rows.flatMap(({ state }) => (state.state === 'deleted' ? [] : [state]));
           }),
         begin: (owner, key, trace) =>
           query('begin', (db) =>
             db.transaction(async (tx) => {
+              await lockContributor(tx, owner, 'share');
+              if (await contributorErased(tx, owner)) return 'contributor-erased' as const;
               const id = `wlp_${randomUUID()}`;
               const creationEventId = randomUUID();
               const createdAt = new Date().toISOString();
-              const wallpaper: Wallpaper = {
+              const wallpaper: LiveWallpaper = {
                 id,
                 owner,
                 key,
@@ -238,6 +166,7 @@ export function workflowPostgresLayer(options: Options) {
                 intent: null,
                 sourceId: null,
                 initialAnalysisSourceId: null,
+                version: 0,
               };
               const inserted = await tx
                 .insert(wallpaperIntents)
@@ -251,27 +180,7 @@ export function workflowPostgresLayer(options: Options) {
                 .onConflictDoNothing()
                 .returning();
               if (inserted.length) {
-                await tx.insert(workflowOutbox).values({
-                  id: creationEventId,
-                  wallpaperId: id,
-                  destination: 'asset-create',
-                  event: {
-                    specversion: '1.0',
-                    id: creationEventId,
-                    source: 'https://wallpaperdb/wallpaper',
-                    type: 'asset.command.create',
-                    time: createdAt,
-                    datacontenttype: 'application/json',
-                    correlationid: id,
-                    ...trace,
-                    data: {
-                      commandId: wallpaper.commandId,
-                      applicationReference: id,
-                      assetType: 'wallpaper',
-                      ownerSubject: owner.subject,
-                    },
-                  },
-                });
+                await tx.insert(workflowOutbox).values(assetCreationMessage(wallpaper, trace));
                 return wallpaper;
               }
               const rows = await tx
@@ -284,11 +193,12 @@ export function workflowPostgresLayer(options: Options) {
                     eq(wallpaperIntents.key, key)
                   )
                 );
-              if (!rows[0])
+              const existing = rows[0]?.state;
+              if (!existing || existing.state === 'deleted')
                 throw new WorkflowPersistenceError({
                   message: 'Creation identity reservation missing',
                 });
-              return rows[0].state;
+              return existing;
             })
           ),
         change: (selector, transition) =>
@@ -347,11 +257,12 @@ export function workflowPostgresLayer(options: Options) {
               })),
               ...inbox.map((row) => ({
                 id: row.id,
-                scope: 'confirmation' as const,
-                reason:
-                  row.reason === 'invalid-confirmation'
-                    ? ('invalid' as const)
-                    : ('exhausted' as const),
+                scope: row.reason.endsWith('-erasure')
+                  ? ('erasure' as const)
+                  : ('confirmation' as const),
+                reason: row.reason.includes('exhausted')
+                  ? ('exhausted' as const)
+                  : ('invalid' as const),
               })),
             ];
           }),
@@ -584,7 +495,10 @@ export function workflowPostgresLayer(options: Options) {
             })
           ),
       };
-      return Context.make(WorkflowStore, store).pipe(Context.add(WorkflowDelivery, delivery));
+      return Context.make(WorkflowStore, store).pipe(
+        Context.add(WorkflowDelivery, delivery),
+        Context.add(DeletionStore, deletionStore(query))
+      );
     })
   );
 }

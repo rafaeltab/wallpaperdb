@@ -9,7 +9,7 @@ import {
   Creation,
   WorkflowHealth,
   type Creator,
-  type Wallpaper,
+  type LiveWallpaper,
   CreatorAuthentication,
   type WallpaperOutcome,
 } from '../capabilities/creation/index.js';
@@ -81,9 +81,15 @@ function recordUpload(
     ),
   ]);
 }
+const refusalStatus = {
+  unavailable: 404,
+  forbidden: 403,
+  conflict: 409,
+  'contributor-erased': 410,
+};
 function respond(reply: FastifyReply, result: WallpaperOutcome, accepted = false) {
   if (result.kind !== 'wallpaper') {
-    const status = result.kind === 'unavailable' ? 404 : result.kind === 'forbidden' ? 403 : 409;
+    const status = refusalStatus[result.kind];
     return reply
       .code(status)
       .type('application/problem+json')
@@ -91,7 +97,7 @@ function respond(reply: FastifyReply, result: WallpaperOutcome, accepted = false
   }
   return reply.code(accepted ? 202 : 200).send(publicWallpaper(result.wallpaper));
 }
-function publicWallpaper(w: Wallpaper) {
+function publicWallpaper(w: LiveWallpaper) {
   return {
     wallpaperId: w.id,
     state: w.state,
@@ -102,7 +108,7 @@ function publicWallpaper(w: Wallpaper) {
     ...(w.attentionRequired ? { attentionRequired: true } : {}),
   };
 }
-function wallpaperPage(wallpapers: readonly Wallpaper[]) {
+function wallpaperPage(wallpapers: readonly LiveWallpaper[]) {
   const last = wallpapers.at(-1);
   return {
     wallpapers: wallpapers.map(publicWallpaper),

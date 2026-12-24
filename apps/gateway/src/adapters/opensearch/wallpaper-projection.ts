@@ -70,14 +70,22 @@ const tombstone = Schema.Struct({
   deletedAt: timestamp,
 });
 const storedWallpaper = Schema.Union([tombstone, liveWallpaper]);
+const storedFields = {
+  _index: Schema.NonEmptyString,
+  _id: Schema.NonEmptyString,
+  _seq_no: Schema.Int,
+  _primary_term: Schema.Int,
+};
 export const storedWallpaperResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    _index: Schema.NonEmptyString,
-    _id: Schema.NonEmptyString,
-    _seq_no: Schema.Int,
-    _primary_term: Schema.Int,
-    _source: storedWallpaper,
-  })
+  Schema.Struct({ ...storedFields, _source: storedWallpaper })
+);
+const deletableWallpaper = Schema.Union([
+  tombstone,
+  Schema.Struct({ wallpaperId: Schema.NonEmptyString }),
+]);
+/** A deletion must also succeed for a document that this version can no longer project onto. */
+export const deletableWallpaperResponse = Schema.decodeUnknownEffect(
+  Schema.Struct({ ...storedFields, _source: deletableWallpaper })
 );
 type LiveWallpaper = typeof liveWallpaper.Type;
 export type StoredWallpaper = typeof storedWallpaper.Type;
@@ -133,9 +141,9 @@ function advanceAsset(
 }
 
 export function endedWallpaper(
-  current: StoredWallpaper | null,
+  current: typeof deletableWallpaper.Type | null,
   { wallpaperId, deletedAt }: { readonly wallpaperId: string; readonly deletedAt: string }
-): StoredWallpaper | null {
+): typeof tombstone.Type | null {
   return current !== null && 'deleted' in current
     ? null
     : { wallpaperId, deleted: true, deletedAt };

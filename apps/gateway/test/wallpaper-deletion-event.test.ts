@@ -29,11 +29,11 @@ const ended = {
 };
 const live = { ...ended, data: { ...ended.data, revision: '1', terminal: false } };
 
-async function deliver(event: { type: string }) {
+async function deliver(event: object) {
   const changes: ProjectionChange[] = [];
   const decision = await Effect.runPromise(
     deliverProjection({
-      subject: event.type,
+      subject: deleted.type,
       payload: new TextEncoder().encode(JSON.stringify(event)),
       attempt: 1,
     }).pipe(
@@ -73,6 +73,13 @@ describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
   ])('rejects a wallpaper deletion %s', async (_name, change) => {
     const invalid = { ...deleted, data: { ...deleted.data, ...change } };
     const { decision, changes } = await deliver(invalid);
+    expect(decision).toEqual({ _tag: 'Invalid' });
+    expect(changes).toEqual([]);
+  });
+
+  it('rejects a wallpaper deletion without CloudEvents metadata', async () => {
+    const bare = { ...deleted.data, eventId: deleted.id, eventType: deleted.type, timestamp };
+    const { decision, changes } = await deliver(bare);
     expect(decision).toEqual({ _tag: 'Invalid' });
     expect(changes).toEqual([]);
   });

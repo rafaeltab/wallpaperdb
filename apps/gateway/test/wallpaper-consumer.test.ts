@@ -11,6 +11,7 @@ import {
   type ProjectionChange,
   ProjectionUnavailable,
 } from '../src/capabilities/projection/index.js';
+import { originalOnly } from './helpers/capabilities.js';
 import { measuredAsset } from './helpers/colors.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -35,8 +36,14 @@ const events = {
     measurements: descriptor,
   },
   'wallpaper.deleted': { wallpaperId, assetId, version: 2 },
+  'asset.capabilities': { assetId, revision: '1', terminal: false, ...originalOnly },
 };
-const everyChange = ['AssetColorsMeasured', 'WallpaperDeleted', 'WallpaperPublished'];
+const everyChange = [
+  'AssetCapabilitiesAnnounced',
+  'AssetColorsMeasured',
+  'WallpaperDeleted',
+  'WallpaperPublished',
+];
 
 function envelope(type: string, data: object, id = `event-${type}`) {
   return JSON.stringify({
@@ -102,8 +109,11 @@ describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
     await expect.poll(() => [...second].sort(), { timeout: 10_000 }).toEqual(everyChange);
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const names: string[] = [];
-    for await (const { name } of manager.consumers.list('WALLPAPER')) names.push(name);
+    for (const stream of ['WALLPAPER', 'ASSET'])
+      for await (const { name } of manager.consumers.list(stream)) names.push(name);
     expect(names.sort()).toEqual([
+      'gateway-asset-capabilities-v1',
+      'gateway-asset-capabilities-v2',
       'gateway-wallpaper-colors-extracted-v1',
       'gateway-wallpaper-colors-extracted-v2',
       'gateway-wallpaper-deleted-v1',

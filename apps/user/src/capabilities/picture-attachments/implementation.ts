@@ -65,6 +65,17 @@ function applyDeletionResult(
   return { intent, result: 'applied' };
 }
 
+function acceptAsset(
+  intent: PictureAttachment,
+  profile: AttachmentProfile | null,
+  assetId: string
+) {
+  intent.assetId = assetId;
+  if (terminal(intent)) intent.deletion = 'pending';
+  else if (!hasCurrentPictureIntent(profile, intent)) orphan(intent, 'conflicted');
+  else intent.state = 'awaiting-source';
+}
+
 function applyCreationResult(
   intent: PictureAttachment,
   profile: AttachmentProfile | null,
@@ -79,10 +90,7 @@ function applyCreationResult(
   if (intent.assetId !== null || intent.state === 'attached') return { result: 'ignored' };
   if (result.outcome === 'created') {
     if (!result.assetId) return { result: 'ignored' };
-    intent.assetId = result.assetId;
-    if (terminal(intent)) intent.deletion = 'pending';
-    else if (!hasCurrentPictureIntent(profile, intent)) orphan(intent, 'conflicted');
-    else intent.state = 'awaiting-source';
+    acceptAsset(intent, profile, result.assetId);
   } else if (!terminal(intent) || intent.profileId === null) intent.state = 'failed';
   return { intent, result: 'applied' };
 }

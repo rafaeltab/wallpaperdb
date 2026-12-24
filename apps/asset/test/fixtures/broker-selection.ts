@@ -20,14 +20,13 @@ import { natsEventsLayer, EventsHealth } from '../../src/adapters/events/index.j
 import { cleanupWorkerLayer, CleanupHealth } from '../../src/adapters/cleanup/index.js';
 import { Cleanup, CleanupStore } from '../../src/capabilities/cleanup/index.js';
 
-const [mode, url, path] = process.argv.slice(2);
-if (!url || !path) throw new Error('Fixture arguments required');
+const [path, ...attempts] = process.argv.slice(2);
+if (!path || !attempts.length || attempts.length % 2) throw new Error('Fixture arguments required');
 const authority = readAuthority(path);
 const user = authority.applications.user;
 if (!user) throw new Error('Missing User authority fixture');
 const applications = { user };
-const options = {
-  url,
+const shared = {
   credential: authority.broker.service,
   applications,
   maxAckPending: authority.broker.maxAckPending,
@@ -47,7 +46,8 @@ const controlled = Layer.merge(
     recover: () => Effect.succeed(false),
   })
 );
-try {
+async function select(mode: string, url: string, path: string) {
+  const options = { ...shared, url };
   if (mode === 'operator') {
     await runOperator(['provision', '--url', url, '--authority-file', path]);
   } else if (mode === 'commands') {
@@ -134,8 +134,15 @@ try {
       await runtime.dispose();
     }
   } else throw new Error('Unknown fixture mode');
-  process.stdout.write('broker-selection: accepted\n');
-} catch {
-  process.stdout.write('broker-selection: refused\n');
-  process.exitCode = 1;
+}
+// One process serves every attempt that shares its trust settings, since starting one dominates the cost.
+for (let index = 0; index < attempts.length; index += 2) {
+  const mode = attempts[index] ?? '';
+  let outcome = 'accepted';
+  try {
+    await select(mode, attempts[index + 1] ?? '', path);
+  } catch {
+    outcome = 'refused';
+  }
+  process.stdout.write(`\nbroker-selection: ${mode} ${outcome}\n`);
 }

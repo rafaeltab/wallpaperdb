@@ -418,7 +418,7 @@ it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_sub
       storage: 'file',
       discard: 'new',
       max_bytes: 1024 * 1024 * 1024,
-      max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
+      max_age: 14 * 24 * 60 * 60 * 1_000_000_000,
     });
     await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', override);
     const incompatible = makeRuntime();
@@ -434,7 +434,7 @@ it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_sub
       await incompatible.dispose();
       await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', {
         max_bytes: 1024 * 1024 * 1024,
-        max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
+        max_age: 14 * 24 * 60 * 60 * 1_000_000_000,
         max_msgs_per_subject: -1,
       });
     }

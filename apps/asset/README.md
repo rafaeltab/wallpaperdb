@@ -22,6 +22,13 @@ Only the Creating application can delete a whole Asset. Credential rotation must
 
 Exhausted Source confirmations, cleanup and inspection wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them.
 
+`ASSET_COMMANDS`, `ASSET_RESULTS` and `ASSET_OPERATIONS` drop messages after 7 days, even unprocessed ones. If an outage or a blocked quarantine may last longer:
+
+1. Raise `max_age` on the affected streams with the application's operator credentials. Use a longer limit, not 0: provisioning keeps a longer limit but resets 0 to the default.
+2. Set it back to 7 days once the backlog is processed.
+
+Don't raise a quarantine stream to exactly 30 days. The services treat 30 days as the former limit and lower it to 14 at the next start.
+
 ## Processing and storage limits
 
 Sharp runs inspection, rendition and materialization work in child processes, so cancellation and deadlines can stop native work. Each Asset service process has one limiter that keeps capacity for foreground intake and delivery. Its limits apply per process, so every replica adds its own. The Color Extractor runs outside this limiter.

@@ -46,7 +46,12 @@ async function restartWithQuarantineAge(maxAge: number) {
   await initial.runPromise(AnalysisConsumerHealth);
   await initial.dispose();
   const original = (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).config.max_age;
-  await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_age: maxAge });
+  const { subjects } = (
+    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_age: maxAge })
+  ).config;
+  const { seq } = await (await tester.nats.getConnection())
+    .jetstream()
+    .publish(subjects[0] ?? '', 'retained record');
   const restarted = makeRuntime();
   try {
     const failure = await restarted.runPromise(AnalysisConsumerHealth).then(
@@ -54,7 +59,8 @@ async function restartWithQuarantineAge(maxAge: number) {
       (error: unknown) => error
     );
     const { config } = await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE');
-    return { failure, warnings, maxAge: config.max_age };
+    const record = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', { seq });
+    return { failure, warnings, maxAge: config.max_age, record: record.string() };
   } finally {
     await restarted.dispose();
     await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_age: original });
@@ -78,7 +84,7 @@ it.each([
         {
           'quarantine.stream': 'COLOR_EXTRACTOR_QUARANTINE',
           'quarantine.age_limit': actual,
-          'quarantine.expected_age_limit': '30d',
+          'quarantine.expected_age_limit': '14d',
         },
       ],
     ]);
@@ -86,16 +92,29 @@ it.each([
 );
 
 it(
+  'lowers the former limit of 30 days to 14 days without losing records',
+  drivingAdapterIntegrationTests,
+  async () => {
+    expect(await restartWithQuarantineAge(30 * day)).toEqual({
+      failure: undefined,
+      warnings: [],
+      maxAge: 14 * day,
+      record: 'retained record',
+    });
+  }
+);
+
+it(
   'refuses to start when quarantine keeps messages shorter than expected, naming both limits',
   drivingAdapterIntegrationTests,
   async () => {
-    const restart = await restartWithQuarantineAge(29 * day);
+    const restart = await restartWithQuarantineAge(13 * day);
     expect(restart.failure).toMatchObject({
       _tag: 'ExtractionUnavailable',
       operation: 'configure-quarantine',
-      cause: { message: expect.stringMatching(/at least 30d.*found 29d/) },
+      cause: { message: expect.stringMatching(/at least 14d.*found 13d/) },
     });
-    expect(restart.maxAge).toBe(29 * day);
+    expect(restart.maxAge).toBe(13 * day);
     expect(restart.warnings).toEqual([]);
   }
 );

@@ -87,9 +87,15 @@ function missingBrokerResource(error: unknown): null {
   throw error;
 }
 
+const days = (count: number) => count * 24 * 60 * 60 * 1_000_000_000;
+
+/** Limits a stream created before the limit existed, and keeps an age an operator raised to protect
+ * unacknowledged work during a long outage. */
+const retainedAge = (existing: number, limit: number) => (existing === 0 ? limit : existing);
+
 async function ensureProtectedStream(
   manager: JetStreamManager,
-  config: Partial<StreamConfig> & Pick<StreamConfig, 'name'>
+  config: Partial<StreamConfig> & Pick<StreamConfig, 'name' | 'max_age'>
 ): Promise<void> {
   const { name } = config;
   const existing = await manager.streams.info(name).catch(missingBrokerResource);
@@ -99,7 +105,7 @@ async function ensureProtectedStream(
       existing.config.storage !== StorageType.File ||
       existing.config.retention !== RetentionPolicy.Limits ||
       existing.config.discard !== DiscardPolicy.New ||
-      existing.config.max_age !== 0 ||
+      retainedAge(existing.config.max_age, config.max_age) < config.max_age ||
       existing.config.subject_transform ||
       existing.config.sources?.length ||
       existing.config.mirror
@@ -107,7 +113,10 @@ async function ensureProtectedStream(
       throw new BrokerProvisioningError({
         message: `Unsafe protected stream configuration: ${name}`,
       });
-    await manager.streams.update(name, config);
+    await manager.streams.update(name, {
+      ...config,
+      max_age: retainedAge(existing.config.max_age, config.max_age),
+    });
   }
 }
 
@@ -133,7 +142,7 @@ async function ensureProtectedConsumer(
 }
 
 /** Trusted bootstrap credentials own stream/consumer setup. Runtime credentials
- * cannot create, update or redirect them. Retention never evicts pending work. */
+ * cannot create, update or redirect them. The age limit also evicts unacknowledged work. */
 export async function provisionAssetBroker(
   connection: NatsConnection,
   authority: Authority,
@@ -157,7 +166,7 @@ export async function provisionAssetBroker(
       storage: StorageType.File,
       retention: RetentionPolicy.Limits,
       discard: DiscardPolicy.New,
-      max_age: 0,
+      max_age: days(name === 'ASSET_QUARANTINE' ? 14 : 7),
       max_msgs: authority.broker.streams[name].maxMessages,
       max_bytes: authority.broker.streams[name].maxBytes,
       // JetStream counts protocol headers as well as the bounded command body.

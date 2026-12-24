@@ -18,7 +18,7 @@ const script = new URL("./boat.ts", import.meta.url).pathname;
 
 // A stand-in boat CLI: `ssh` runs in a local directory that plays the sandbox home.
 const fakeBoat = `#!/usr/bin/env node
-const { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const { join } = require("node:path");
 const state = process.env.FAKE_BOAT_STATE;
@@ -26,18 +26,29 @@ const home = join(state, "home");
 const [command, id, ...rest] = process.argv.slice(2);
 appendFileSync(join(state, "calls"), [command, id, ...rest].join(" ") + "\\n");
 const live = (sandbox) => join(state, "live-" + sandbox);
+const snapshot = (sandbox) => join(state, "snapshot-" + sandbox);
 const print = (value) => console.log(JSON.stringify(value));
 if (command === "new") {
 	const count = existsSync(join(state, "count")) ? Number(readFileSync(join(state, "count"), "utf8")) + 1 : 1;
 	writeFileSync(join(state, "count"), String(count));
-	writeFileSync(live("bx_fake" + count), "");
+	writeFileSync(live("bx_fake" + count), "idle");
+	if (!process.argv.includes("--no-snapshots")) writeFileSync(snapshot("bx_fake" + count), "");
 	print({ event: "created", id: "bx_fake" + count });
 	print({ event: "ready", id: "bx_fake" + count });
 } else if (command === "info") {
 	if (!existsSync(live(id))) process.exit(1);
-	print({ state: "idle" });
-} else if (command === "delete") {
-	rmSync(live(id), { force: true });
+	const current = readFileSync(live(id), "utf8");
+	print({ sandbox: { id, state: current, labels: { repo: process.env.FAKE_BOAT_REPO || "wallpaperdb" } } });
+	if (current === "stopping") writeFileSync(live(id), process.env.FAKE_BOAT_STOPPED || "stopped");
+} else if (command === "stop") {
+	// Like boat, a stop erases a sandbox that has no snapshots.
+	if (existsSync(snapshot(id))) writeFileSync(live(id), "stopping");
+	else rmSync(live(id), { force: true });
+} else if (command === "snapshots") {
+	const ids = readdirSync(state).filter((file) => file.startsWith("snapshot-")).map((file) => file.slice(9));
+	print({ snapshots: ids.map((sandboxId) => ({ sandboxId })) });
+} else if (command === "snapshot") {
+	rmSync(snapshot(rest[rest.indexOf("--all") + 1]), { force: true });
 } else if (command === "ssh") {
 	mkdirSync(home, { recursive: true });
 	const result = spawnSync("sh", ["-c", rest.join(" ")], { cwd: home, env: { ...process.env, HOME: home }, stdio: "inherit" });
@@ -93,6 +104,12 @@ function fixture(t: TestContext) {
 	const sandbox = join(state, "home");
 	return {
 		root,
+		sandboxState: (id: string) => {
+			const file = join(state, `live-${id}`);
+			return existsSync(file) ? readFileSync(file, "utf8") : "erased";
+		},
+		expire: (id: string) => writeFileSync(join(state, `live-${id}`), "stopped"),
+		hasSnapshot: (id: string) => existsSync(join(state, `snapshot-${id}`)),
 		checkout,
 		sandbox,
 		git,
@@ -233,16 +250,73 @@ describe("boat sandbox", commandTests, () => {
 		).toBe("bx_fake2");
 	});
 
-	test("stop deletes the recorded sandbox and forgets it", (t) => {
+	test("start leaves boat's CPU and memory monitoring on", (t) => {
+		const f = fixture(t);
+
+		expect(f.boat("start").status).toBe(0);
+
+		expect(f.calls()).toMatch(/^new /m);
+		expect(f.calls()).not.toContain("--no-monitoring");
+	});
+
+	test("stop keeps the stopped sandbox, discards its snapshots and forgets it", (t) => {
 		const f = fixture(t);
 		expect(f.boat("start").status).toBe(0);
 
 		const result = f.boat("stop");
 
 		expect(result.status, result.stderr).toBe(0);
-		expect(f.calls()).toContain("delete bx_fake1 --yes");
+		expect(f.sandboxState("bx_fake1")).toBe("stopped");
+		expect(f.hasSnapshot("bx_fake1")).toBe(false);
 		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(false);
 	});
+
+	test("stop reports a sandbox that keeps running and still records it", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		const result = f.boat("stop", { FAKE_BOAT_STOPPED: "running" });
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("bx_fake1 is still running");
+		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(true);
+	});
+
+	test("stop forgets a sandbox that boat already erased", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		rmSync(join(f.root, "state", "live-bx_fake1"));
+
+		const result = f.boat("stop");
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(false);
+	});
+
+	test("start discards the snapshots of expired sandboxes but not of running ones", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		expect(f.boat("start", { BOAT_NAME: "second" }).status).toBe(0);
+		f.expire("bx_fake1");
+
+		const result = f.boat("start");
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(f.sandboxState("bx_fake1")).toBe("stopped");
+		expect(f.hasSnapshot("bx_fake1")).toBe(false);
+		expect(f.hasSnapshot("bx_fake2")).toBe(true);
+	});
+
+	test("start leaves the snapshots of other repositories' sandboxes alone", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		f.expire("bx_fake1");
+
+		expect(f.boat("start", { FAKE_BOAT_REPO: "other" }).status).toBe(0);
+
+		expect(f.hasSnapshot("bx_fake1")).toBe(true);
+	});
+
 	test("sandbox commands take this worktree's slot", (t) => {
 		const f = fixture(t);
 		writeFileSync(

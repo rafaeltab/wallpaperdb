@@ -16,7 +16,7 @@ Use it for resource-expensive tasks, for example `make ci`, `make test-integrati
 2. `make boat-run ARGS='<command>'`, for example `ARGS='make ci'`. Each run first mirrors your local changes, including deletions and uncommitted edits. Only Make targets select the project's tools there, so prefer `make run` over calling `pnpm` directly.
 3. `make boat-stop` when you are done.
 
-The sandbox stops and is erased after `BOAT_HOURS` (default 2), even if you never come back. Commands do not extend that time; running `make boat-start` again resets it.
+The sandbox stops after `BOAT_HOURS` (default 2), even if you never come back. You cannot resume a stopped sandbox. Commands do not extend that time; running `make boat-start` again resets it.
 
 ## Commands
 
@@ -26,3 +26,7 @@ The sandbox stops and is erased after `BOAT_HOURS` (default 2), even if you neve
 - Application: `make boat-run ARGS='make infra-start apps-start'`. Then run `make boat-forward` in the background and open the URL it prints in the preview browser.
 
 To run more than one sandbox for a worktree, add `BOAT=<name>` to every target. They share the worktree's ports, so forward one at a time.
+
+## CPU and memory usage
+
+Stopped sandboxes stay in the [boat dashboard](https://boat.dev/dashboard?tab=sandboxes). boat keeps their CPU and memory samples for 7 days. `boat delete <id>` erases the samples, so don't use it to clean up.

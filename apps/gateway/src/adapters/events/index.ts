@@ -31,12 +31,9 @@ import {
   type MsgHdrs,
   type NatsConnection,
 } from 'nats';
-import {
-  ProjectCatalogue,
-  type ProjectionChange,
-  type ProjectionOutcome,
-} from '../../capabilities/projection/index.js';
+import { ProjectCatalogue, type ProjectionOutcome } from '../../capabilities/projection/index.js';
 import { StartupDiagnostic } from '../../startup-diagnostics.js';
+import { deliveryLimit, subjectId } from './changes.js';
 import { ensureMessageBudgets, quarantineMessageBytes } from './message-budget.js';
 import { type Subscription, subscriptions } from './subscriptions.js';
 import { translate, type TranslatedEvent } from './translation.js';
@@ -70,7 +67,8 @@ const deliverTranslatedProjection = Effect.fn('catalogue.delivery')(function* (
   delivery: Pick<ProjectionDelivery, 'subject' | 'attempt'>
 ): Effect.fn.Return<DeliveryDecision, never, ProjectCatalogue> {
   if (translated._tag === 'Invalid') return { _tag: 'Invalid' };
-  if (delivery.attempt > 4) return { _tag: 'Exhausted' };
+  const limit = deliveryLimit(translated.change);
+  if (delivery.attempt > limit) return { _tag: 'Exhausted' };
   const attributes = {
     ...projectionAttributes(translated),
     'event.subject': delivery.subject,
@@ -81,7 +79,9 @@ const deliverTranslatedProjection = Effect.fn('catalogue.delivery')(function* (
   return yield* project.record(translated.change).pipe(
     Effect.catchTag('ProjectionUnavailable', (error) =>
       Effect.gen(function* () {
-        const outcome: DeliveryDecision = { _tag: delivery.attempt >= 4 ? 'Exhausted' : 'Retry' };
+        const outcome: DeliveryDecision = {
+          _tag: delivery.attempt >= limit ? 'Exhausted' : 'Retry',
+        };
         yield* Effect.logWarning('Projection unavailable', {
           error: error._tag,
           outcome: outcome._tag,
@@ -114,24 +114,8 @@ function projectionAttributes(event: TranslatedEvent) {
   };
 }
 
-function subjectId(change: ProjectionChange): string {
-  switch (change._tag) {
-    case 'ProfilePublished':
-      return change.profile.id;
-    case 'ProfileDeleted':
-      return change.profileId;
-    case 'AssetCapabilitiesAnnounced':
-      return change.snapshot.assetId;
-    case 'AssetColorsMeasured':
-      return change.assetId;
-    default:
-      return change.wallpaperId;
-  }
-}
-
 export interface NatsProjectionOptions {
   readonly url: string;
-  /** Names this deployment's consumers. */
   readonly projectionVersion: number;
   readonly wallpaperStream?: string;
   readonly serviceName?: string;

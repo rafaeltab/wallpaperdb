@@ -1,7 +1,11 @@
-import { Effect } from 'effect';
+import { Effect, Logger } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { deliverProjection } from '../src/adapters/events/index.js';
-import { ProjectCatalogue, type ProjectionChange } from '../src/capabilities/projection/index.js';
+import {
+  ProjectCatalogue,
+  ProjectionUnavailable,
+  type ProjectionChange,
+} from '../src/capabilities/projection/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -57,5 +61,47 @@ describe('Profile deletion event', drivingAdapterUnitTests, () => {
     ['of an unknown type', 'profile.renamed', { ...deleted, eventType: 'profile.renamed' }],
   ])('is rejected %s', async (_name, subject, event) => {
     expect(await deliver(subject, event)).toEqual({ decision: { _tag: 'Invalid' }, changes: [] });
+  });
+
+  it.each([
+    { attempt: 5, decision: 'Retry' },
+    { attempt: 2879, decision: 'Retry' },
+    { attempt: 2880, decision: 'Exhausted' },
+  ])(
+    'results in $decision at delivery $attempt while the catalogue is unavailable',
+    async ({ attempt, decision }) => {
+      expect(
+        await Effect.runPromise(
+          deliverProjection({
+            subject: 'profile.deleted',
+            payload: new TextEncoder().encode(JSON.stringify(deleted)),
+            attempt,
+          }).pipe(
+            Effect.provideService(ProjectCatalogue, {
+              record: () => Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' })),
+            })
+          )
+        )
+      ).toEqual({ _tag: decision });
+    }
+  );
+
+  it('keeps the Profile ID out of the logs of a failed delivery', async () => {
+    const logged: string[] = [];
+    await Effect.runPromise(
+      deliverProjection({
+        subject: 'profile.deleted',
+        payload: new TextEncoder().encode(JSON.stringify(deleted)),
+        attempt: 1,
+      }).pipe(
+        Effect.provideService(ProjectCatalogue, {
+          record: () => Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' })),
+        }),
+        Effect.provide(Logger.layer([Logger.map(Logger.formatJson, (line) => logged.push(line))]))
+      )
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain('event-1');
+    expect(logged[0]).not.toContain('profile-1');
   });
 });

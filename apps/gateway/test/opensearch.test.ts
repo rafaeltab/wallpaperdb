@@ -1,5 +1,6 @@
 import { it as effectIt } from '@effect/vitest';
-import { Effect, Layer } from 'effect';
+import { inspect } from 'node:util';
+import { Cause, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { openSearchLayer } from '../src/adapters/opensearch/index.js';
 import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
@@ -358,7 +359,11 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
     { label: 'timed out', result: { timed_out: true, deleted: 1, failures: [] } },
     {
       label: 'could not remove every tombstone',
-      result: { timed_out: false, deleted: 1, failures: [{ status: 503 }] },
+      result: {
+        timed_out: false,
+        deleted: 1,
+        failures: [{ id: 'private-profile-id', status: 503 }],
+      },
     },
   ])('reports a tombstone removal that $label as unavailable', async ({ result }) => {
     await withSearchEndpoint(
@@ -371,6 +376,8 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           )
         );
         expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
+        expect(Cause.pretty(Cause.fail(failure))).not.toContain('private-profile-id');
+        expect(inspect(failure, { depth: null })).not.toContain('private-profile-id');
       }
     );
   });

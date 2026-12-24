@@ -16,7 +16,7 @@ interface OwnerServices {
   readonly timeoutMs?: number;
 }
 class OwnerReadError extends Data.TaggedError('OwnerReadError')<{
-  readonly category: 'configuration' | 'response' | 'continuation';
+  readonly category: 'response' | 'continuation';
   readonly status?: number;
 }> {}
 
@@ -64,17 +64,22 @@ export const ownedRecordsLayer = (services: OwnerServices) => {
     readonly items: (page: Page) => readonly Item[];
   }): Effect.Effect<readonly Item[], AccessExportUnavailable> =>
     Effect.gen(function* () {
+      const { origin } = input;
+      const { token } = services;
+      if (!origin || !token)
+        return yield* new AccessExportUnavailable({
+          owner: input.owner,
+          cause: { category: 'configuration' },
+        });
       const span = yield* Effect.currentSpan.pipe(Effect.orDie);
       const traceparent = `00-${span.traceId}-${span.spanId}-${span.sampled ? '01' : '00'}`;
       return yield* Effect.tryPromise({
         try: async (interrupted) => {
-          if (!input.origin || !services.token)
-            throw new OwnerReadError({ category: 'configuration' });
           const signal = AbortSignal.any([
             interrupted,
             AbortSignal.timeout(services.timeoutMs ?? 10_000),
           ]);
-          const url = `${input.origin.replace(/\/+$/, '')}${input.path}`;
+          const url = `${origin.replace(/\/+$/, '')}${input.path}`;
           const items: Item[] = [];
           const seen = new Set<string>();
           let cursor: string | undefined;
@@ -82,7 +87,7 @@ export const ownedRecordsLayer = (services: OwnerServices) => {
             const response = await fetch(url, {
               method: 'POST',
               headers: {
-                authorization: `Bearer ${services.token}`,
+                authorization: `Bearer ${token}`,
                 'content-type': 'application/json',
                 traceparent,
               },
@@ -105,9 +110,8 @@ export const ownedRecordsLayer = (services: OwnerServices) => {
         },
         catch: (cause) =>
           new AccessExportUnavailable({ owner: input.owner, cause: diagnostic(cause) }),
-      });
+      }).pipe(monitorDependency(input.owner));
     }).pipe(
-      monitorDependency(input.owner),
       Effect.tapError((error) =>
         Effect.logError('Access export owner could not be read', {
           owner: error.owner,

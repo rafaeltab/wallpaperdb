@@ -92,7 +92,7 @@ const ownerPage = z
 export function registerOwnerReadRoutes(
   app: FastifyInstance,
   execution: AuthorExecution,
-  authenticate: ServiceAuthenticator<string>
+  authenticate: ServiceAuthenticator<'user'>
 ) {
   app.post('/internal/owned-assets', { schema: { hide: true } }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

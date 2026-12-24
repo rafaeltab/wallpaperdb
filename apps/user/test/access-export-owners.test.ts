@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import { Effect } from 'effect';
+import { Effect, Layer, Metric } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ownedRecordsLayer } from '../src/adapters/access-export/index.js';
 import { OwnedRecords } from '../src/capabilities/access-export/index.js';
@@ -132,5 +132,27 @@ describe('owning service reads', drivenAdapterUnitTests, () => {
     const failure = await read((records) => records.assets('user_ada').pipe(Effect.flip), services);
     expect(failure.cause).toEqual({ category: 'configuration' });
     expect(requests).toEqual([]);
+  });
+
+  it('reports dependency health only for owners it contacted', async () => {
+    const observed = (services: Parameters<typeof ownedRecordsLayer>[0]) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          yield* OwnedRecords.use((records) => records.assets('user_ada')).pipe(Effect.exit);
+          return yield* Metric.snapshot;
+        }).pipe(
+          Effect.provide(ownedRecordsLayer(services)),
+          Effect.provide(Layer.succeed(Metric.MetricRegistry, new Map()))
+        )
+      );
+    respond(async () => new Response(null, { status: 500 }));
+    expect(await observed(configured)).toContainEqual(
+      expect.objectContaining({
+        id: 'user.dependency.last_operation_healthy',
+        attributes: { dependency: 'asset' },
+        state: { value: 0 },
+      })
+    );
+    expect(await observed({ ...configured, token: undefined })).toEqual([]);
   });
 });

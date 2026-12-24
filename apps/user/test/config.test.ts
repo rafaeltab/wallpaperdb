@@ -75,7 +75,12 @@ describe('User service configuration', functionalDetailTests, () => {
       userExportServiceToken: 't'.repeat(32),
     });
     process.env.USER_EXPORT_SERVICE_TOKEN = '';
-    expect(loadConfig().userExportServiceToken).toBeUndefined();
+    process.env.WALLPAPER_SERVICE_URL = '';
+    process.env.ASSET_SERVICE_URL = '';
+    const blank = loadConfig();
+    expect(blank.userExportServiceToken).toBeUndefined();
+    expect(blank.wallpaperServiceUrl).toBeUndefined();
+    expect(blank.assetServiceUrl).toBeUndefined();
     process.env.USER_EXPORT_SERVICE_TOKEN = 't'.repeat(31);
     expect(() => loadConfig()).toThrow();
   });

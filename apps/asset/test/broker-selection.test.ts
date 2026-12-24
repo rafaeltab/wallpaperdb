@@ -25,6 +25,8 @@ async function callers(attempts: Attempt[], directory: string, ca?: string) {
       ['PATH', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot'].includes(key)
     )
   );
+  const outcomes = (stdout: unknown) =>
+    [...String(stdout).matchAll(/^broker-selection: (.+)$/gm)].map(([, outcome]) => outcome);
   const { stdout } = await exec(
     process.execPath,
     [
@@ -41,8 +43,14 @@ async function callers(attempts: Attempt[], directory: string, ca?: string) {
       },
       timeout: 15000,
     }
-  );
-  return [...stdout.matchAll(/^broker-selection: (.+)$/gm)].map(([, outcome]) => outcome);
+  ).catch((error: { stdout?: unknown }) => {
+    const finished = outcomes(error.stdout).join(', ') || 'none';
+    const planned = attempts.map(({ mode }) => mode).join(', ');
+    throw new Error(`Broker child stopped. Finished: ${finished}. Planned: ${planned}.`, {
+      cause: error,
+    });
+  });
+  return outcomes(stdout);
 }
 it.each([
   {

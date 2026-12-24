@@ -1,6 +1,6 @@
 import { Client } from '@opensearch-project/opensearch';
-import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { Clock, Context, DateTime, Effect, Exit, Layer, type Schema } from 'effect';
+import { recordHistogram } from '@wallpaperdb/telemetry';
+import { Context, DateTime, Effect, Layer, type Schema } from 'effect';
 import {
   CatalogueRead,
   CatalogueUnavailable,
@@ -14,13 +14,8 @@ import {
   ProjectionUnavailable,
   type ProjectionWrite,
 } from '../../capabilities/projection/index.js';
-import {
-  assetCapabilitiesIndexMapping,
-  assetEnded,
-  joinAsset,
-  readPictureHdrs,
-  withPictureHdr,
-} from './asset-capabilities.js';
+import { TombstonesUnavailable, TombstoneStore } from '../../capabilities/tombstones/index.js';
+import { assetCapabilitiesIndexMapping, assetEnded, joinAsset } from './asset-capabilities.js';
 import { assetColorsIndexMapping, joinAssetColors } from './asset-colors.js';
 import {
   getDocument,
@@ -31,10 +26,6 @@ import {
 import {
   followsSearchCursor,
   partialWallpaperResponse,
-  profileBatchResponse,
-  profileDiscoveryResponse,
-  profileResponse,
-  profileSearchResponse,
   storageError,
   toWallpaper,
   updateResponse,
@@ -44,9 +35,11 @@ import {
 import { searchFailure } from './failures.js';
 import { ensureIndex, type OpenSearchStartupError, startupFailure } from './indices.js';
 import { profilesIndexMapping, wallpapersIndexMapping } from './mappings.js';
-import { aliasClaimSearch, profileSearchBody } from './profiles.js';
+import { readProfile, readProfileByHandle, readProfiles, readSearchProfiles } from './profiles.js';
 import { searchBody } from './query.js';
 import { profileUpdate } from './scripts.js';
+import { measure, recordTelemetry } from './telemetry.js';
+import { expiredTombstones, removalResponse } from './tombstones.js';
 import {
   completeWallpaper,
   endedWallpaper,
@@ -86,7 +79,7 @@ export interface OpenSearchGateway {
 export const OpenSearchGateway = Context.Service<OpenSearchGateway>(
   'wallpaperdb.gateway.opensearch.OpenSearchGateway'
 );
-class SearchProjection implements CatalogueRead, ProjectionStore {
+class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore {
   constructor(
     readonly client: Client,
     private readonly active: Set<{ abort(): void }>,
@@ -126,120 +119,22 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       })
     )
   );
+  private get profileIndices() {
+    return { profiles: this.profilesIndex, assetCapabilities: this.assetCapabilities };
+  }
+
   readonly profile = Effect.fn('catalogue.storage.profile')((id: string) =>
-    read(
-      'get',
-      Effect.gen({ self: this }, function* () {
-        const result = yield* getDocument(this, this.profilesIndex, id);
-        if (result === null) return null;
-        const found = (yield* profileResponse(result))._source;
-        const hdrs = found.pictureAssetId
-          ? yield* readPictureHdrs(this, this.assetCapabilities, [found.pictureAssetId])
-          : new Map();
-        return withPictureHdr(found, hdrs);
-      })
-    )
+    read('get', readProfile(this, this.profileIndices, id))
   );
   readonly profileByHandle = Effect.fn('catalogue.storage.profile-by-handle')((handle: string) =>
-    read(
-      'search',
-      Effect.gen({ self: this }, function* () {
-        const normalized = handle.toLowerCase();
-        const now = DateTime.formatIso(yield* DateTime.now);
-        const [currentResult, aliasResult] = yield* Effect.all(
-          [
-            this.request(() =>
-              this.client.search({
-                index: this.profilesIndex,
-                body: {
-                  query: { term: { handle: normalized } },
-                  sort: [{ claimGeneration: 'desc' }],
-                  size: 1,
-                },
-              })
-            ),
-            this.request(() =>
-              this.client.search({
-                index: this.profilesIndex,
-                body: aliasClaimSearch(normalized, now),
-              })
-            ),
-          ],
-          { concurrency: 2 }
-        );
-        const current = (yield* profileSearchResponse(currentResult.body)).hits.hits[0];
-        const alias = (yield* profileSearchResponse(aliasResult.body)).hits.hits[0];
-        const found =
-          alias && (!current || alias.sort[0] > current.sort[0])
-            ? alias._source
-            : (current?._source ?? null);
-        if (!found) return null;
-        const hdrs = found.pictureAssetId
-          ? yield* readPictureHdrs(this, this.assetCapabilities, [found.pictureAssetId])
-          : new Map();
-        return withPictureHdr(found, hdrs);
-      })
-    )
+    read('search', readProfileByHandle(this, this.profileIndices, handle))
   );
   readonly searchProfiles = Effect.fn('catalogue.storage.search-profiles')(
     (selection: ProfileSearchSelection) =>
-      read(
-        'search',
-        Effect.gen({ self: this }, function* () {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          const result = yield* this.request(() =>
-            this.client.search({
-              index: this.profilesIndex,
-              body: profileSearchBody(selection, now),
-            })
-          );
-          const { hits } = yield* profileDiscoveryResponse(result.body);
-          const hdrs = yield* readPictureHdrs(
-            this,
-            this.assetCapabilities,
-            hits.hits.flatMap((hit) =>
-              hit._source.pictureAssetId ? [hit._source.pictureAssetId] : []
-            )
-          );
-          yield* recordTelemetry(() =>
-            recordHistogram('opensearch.search.results', hits.hits.length, {
-              'opensearch.index': this.profilesIndex,
-            })
-          );
-          return {
-            entries: hits.hits.map((hit) => ({
-              profile: withPictureHdr(hit._source, hdrs),
-              cursor: [...hit.sort],
-            })),
-          };
-        })
-      )
+      read('search', readSearchProfiles(this, this.profileIndices, selection))
   );
   readonly profiles = Effect.fn('catalogue.storage.profiles')((ids: string[]) =>
-    read(
-      'mget',
-      Effect.gen({ self: this }, function* () {
-        if (ids.length === 0) return [];
-        const result = yield* this.request(() =>
-          this.client.mget({ index: this.profilesIndex, body: { ids } })
-        );
-        const { docs } = yield* profileBatchResponse(result.body);
-        if (docs.length !== ids.length)
-          return yield* new SearchRequestError({
-            cause: new SearchProtocolError({ message: 'Invalid profile batch response' }),
-          });
-        const hdrs = yield* readPictureHdrs(
-          this,
-          this.assetCapabilities,
-          docs.flatMap((doc) =>
-            doc.found && doc._source.pictureAssetId ? [doc._source.pictureAssetId] : []
-          )
-        );
-        return docs.map((document) =>
-          document.found ? withPictureHdr(document._source, hdrs) : null
-        );
-      })
-    )
+    read('mget', readProfiles(this, this.profileIndices, ids))
   );
   private readonly searchPage = Effect.fn('catalogue.storage.search-page')(
     (selection: SearchSelection) =>
@@ -300,6 +195,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       AssetCapabilitiesAnnounced: 'join_asset_capabilities',
       AssetColorsMeasured: 'join_asset_colors',
       ProfilePublished: 'profile_project',
+      ProfileDeleted: 'profile_delete',
     }[change._tag];
     return measure(
       operation,
@@ -312,11 +208,19 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
           return yield* this.applyCapabilities(change);
         if (change._tag === 'AssetColorsMeasured')
           return projectionWrite(yield* this.applyAssetColors(change));
+        const document =
+          change._tag === 'ProfilePublished'
+            ? change.profile
+            : {
+                id: change.profileId,
+                version: change.version,
+                deletedAt: DateTime.formatIso(yield* DateTime.now),
+              };
         const result = yield* this.request(() =>
           this.client.update({
             index: this.profilesIndex,
-            id: change.profile.id,
-            body: profileUpdate(change.profile),
+            id: document.id,
+            body: profileUpdate(document),
             refresh: true,
             retry_on_conflict: 5,
           })
@@ -335,6 +239,23 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       })
     );
   });
+  readonly removeStoredUntil = Effect.fn('catalogue.storage.remove-tombstones')((instant: string) =>
+    measure(
+      'remove_tombstones',
+      Effect.gen({ self: this }, function* () {
+        const result = yield* this.request(() =>
+          this.client.deleteByQuery({
+            // Every index listed here stores when a tombstone was created as `deletedAt`.
+            index: [this.profilesIndex],
+            body: expiredTombstones(instant),
+            conflicts: 'proceed',
+            refresh: true,
+          })
+        );
+        return (yield* removalResponse(result.body)).deleted;
+      })
+    ).pipe(Effect.mapError((cause) => new TombstonesUnavailable({ cause })))
+  );
   private readonly applyWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,
     change: WallpaperChange
@@ -428,34 +349,12 @@ function read<T, E>(
     Effect.mapError((cause) => new CatalogueUnavailable({ cause }))
   );
 }
-const measure = Effect.fnUntraced(function* <T, E>(
-  operation: string,
-  request: Effect.Effect<T, E>
-) {
-  const start = yield* Clock.currentTimeMillis;
-  return yield* request.pipe(
-    Effect.onExit((exit) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.flatMap((end) =>
-          recordTelemetry(() => {
-            const attributes = {
-              'opensearch.operation': operation,
-              'operation.success': Exit.isSuccess(exit),
-            };
-            recordCounter('opensearch.operation.total', 1, attributes);
-            recordHistogram('opensearch.operation.duration_ms', end - start, attributes);
-          })
-        )
-      )
-    )
-  );
-});
-function recordTelemetry(record: () => void): Effect.Effect<void> {
-  return Effect.try(record).pipe(Effect.ignore);
-}
 export function openSearchLayer(
   options: OpenSearchGatewayOptions
-): Layer.Layer<OpenSearchGateway | CatalogueRead | ProjectionStore, OpenSearchStartupError> {
+): Layer.Layer<
+  OpenSearchGateway | CatalogueRead | ProjectionStore | TombstoneStore,
+  OpenSearchStartupError
+> {
   return Layer.effectContext(
     Effect.gen(function* () {
       const active = new Set<{ abort(): void }>();
@@ -510,7 +409,8 @@ export function openSearchLayer(
       };
       return Context.make(OpenSearchGateway, gateway).pipe(
         Context.add(CatalogueRead, adapter),
-        Context.add(ProjectionStore, adapter)
+        Context.add(ProjectionStore, adapter),
+        Context.add(TombstoneStore, adapter)
       );
     })
   );

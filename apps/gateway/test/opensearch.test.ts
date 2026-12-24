@@ -2,6 +2,7 @@ import { it as effectIt } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { openSearchLayer } from '../src/adapters/opensearch/index.js';
+import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
 import {
   json,
   wallpaperMapping,
@@ -350,6 +351,26 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
             },
           });
         }
+      }
+    );
+  });
+  it.each([
+    { label: 'timed out', result: { timed_out: true, deleted: 1, failures: [] } },
+    {
+      label: 'could not remove every tombstone',
+      result: { timed_out: false, deleted: 1, failures: [{ status: 503 }] },
+    },
+  ])('reports a tombstone removal that $label as unavailable', async ({ result }) => {
+    await withSearchEndpoint(
+      (_request, response) => json(response, result),
+      async (options) => {
+        const failure = await Effect.runPromise(
+          TombstoneStore.use((store) => store.removeStoredUntil('2026-01-01T00:00:00.000Z')).pipe(
+            Effect.flip,
+            Effect.provide(openSearchLayer(options))
+          )
+        );
+        expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
       }
     );
   });

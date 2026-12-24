@@ -1,17 +1,18 @@
 import type { Profile } from '../../capabilities/catalogue/index.js';
+import type { ProfileTombstone } from './documents.js';
 
-export function profileUpdate(profile: Profile) {
+export function profileUpdate(document: Profile | ProfileTombstone) {
   return {
     scripted_upsert: true,
     script: {
       lang: 'painless',
       source: `
-        if (ctx.op == 'create' || params.profile.version > ctx._source.version) {
-          ctx._source = params.profile;
+        if (ctx.op == 'create' || params.document.version > ctx._source.version) {
+          ctx._source = params.document;
         } else { ctx.op = 'none'; }
       `,
-      params: { profile },
+      params: { document },
     },
-    upsert: profile,
+    upsert: document,
   };
 }

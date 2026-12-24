@@ -96,11 +96,18 @@ const profileDocument = Schema.Struct({
   createdAt: timestamp,
   updatedAt: timestamp,
 });
+const profileTombstone = Schema.Struct({
+  id: Schema.NonEmptyString,
+  version: positiveInteger,
+  deletedAt: timestamp,
+});
+export type ProfileTombstone = typeof profileTombstone.Type;
+const storedProfile = Schema.Union([profileTombstone, profileDocument]);
 export const wallpaperResponse = Schema.decodeUnknownEffect(
   Schema.Struct({ _source: wallpaperDocument })
 );
 export const profileResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ _source: profileDocument })
+  Schema.Struct({ _source: storedProfile })
 );
 export const partialWallpaperResponse = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -115,7 +122,7 @@ export const profileBatchResponse = Schema.decodeUnknownEffect(
     docs: Schema.Array(
       Schema.Union([
         Schema.Struct({ found: Schema.Literal(false) }),
-        Schema.Struct({ found: Schema.Literal(true), _source: profileDocument }),
+        Schema.Struct({ found: Schema.Literal(true), _source: storedProfile }),
       ])
     ),
   })
@@ -292,6 +299,9 @@ function toAsset({ assetId, snapshot }: typeof deliverableWallpaperAsset.Type): 
       })),
     })),
   };
+}
+export function toProfile(document: typeof storedProfile.Type) {
+  return 'deletedAt' in document ? null : document;
 }
 export function toWallpaper(document: typeof wallpaperDocument.Type): Wallpaper {
   return {

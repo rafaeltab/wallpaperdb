@@ -66,6 +66,12 @@ export type ProjectionChange =
       readonly _tag: 'ProfilePublished';
       readonly occurrence: Occurrence;
       readonly profile: Profile;
+    }
+  | {
+      readonly _tag: 'ProfileDeleted';
+      readonly occurrence: Occurrence;
+      readonly profileId: string;
+      readonly version: number;
     };
 
 export class ProjectionUnavailable extends Schema.TaggedError<ProjectionUnavailable>()(
@@ -83,12 +89,14 @@ export type ProjectionWrite =
  * entire bank, including values unavailable in stored source. Replays never reset
  * enrichment; enrichment before upload is durable but invisible to Catalogue readers.
  * Colors converge by precise occurrence time and identity. Profile
- * snapshots only advance version. Asset colors reach a Wallpaper once both name the same
- * Asset and Source, in either order; the first such colors are final. A published Wallpaper
- * and its Asset's snapshot also meet in either order, and only a higher revision advances the
- * snapshot. A terminal snapshot removes the Wallpaper with its contributor, and no later
- * change restores it. Reads see completed writes. Independent target
- * documents and the broker acknowledgement do not share a transaction. */
+ * snapshots only advance version. A Profile deletion counts as a version: no read
+ * returns the deleted Profile, and until its tombstone is swept only a later version
+ * replaces it. Asset colors reach a Wallpaper once both name the same Asset and Source,
+ * in either order; the first such colors are final. A published Wallpaper and its Asset's
+ * snapshot also meet in either order, and only a higher revision advances the snapshot.
+ * A terminal snapshot removes the Wallpaper with its contributor, and no later change
+ * restores it. Reads see completed writes. Independent target documents and the broker
+ * acknowledgement do not share a transaction. */
 export interface ProjectionStore {
   apply(change: ProjectionChange): Effect.Effect<ProjectionWrite, ProjectionUnavailable>;
 }

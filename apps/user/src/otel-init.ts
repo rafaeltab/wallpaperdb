@@ -25,8 +25,18 @@ class OtelInitializationError extends Schema.TaggedError<OtelInitializationError
 
 const exportTimeoutMillis = telemetryExportTimeoutMillis;
 
-const shutdownSdk = (sdk: NodeSDK, transports: TelemetryExportTransport) =>
-  Effect.tryPromise(() => sdk.shutdown()).pipe(
+// Shutting down the span processor does not wait for a scheduled export, unlike logs and
+// metrics. The exporter allows one export at a time, so the final batch would be rejected,
+// and that rejection would cut off every signal. The transport deadline bounds this wait.
+const shutdownSdk = (
+  sdk: NodeSDK,
+  traceExporter: OTLPTraceExporter,
+  transports: TelemetryExportTransport
+) =>
+  Effect.tryPromise(async () => {
+    await traceExporter.forceFlush();
+    await sdk.shutdown();
+  }).pipe(
     Effect.interruptible,
     Effect.timeout('4 seconds'),
     Effect.catch(() => Effect.logWarning('User telemetry shutdown failed')),
@@ -53,19 +63,15 @@ export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (
       Effect.provide(Resource.layer({ serviceName: config.otelServiceName }))
     );
     const transport = transports.options;
+    const traceExporter = transports.monitor(
+      new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
+    );
     const acquireSdk = Effect.gen(function* () {
       const sdk = yield* Effect.try({
         try: () =>
           new NodeSDK({
             serviceName: config.otelServiceName,
-            spanProcessors: [
-              new BatchSpanProcessor(
-                transports.monitor(
-                  new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
-                ),
-                telemetryBatchOptions
-              ),
-            ],
+            spanProcessors: [new BatchSpanProcessor(traceExporter, telemetryBatchOptions)],
             logRecordProcessors: [
               new sdkLogs.BatchLogRecordProcessor({
                 exporter: transports.monitor(
@@ -100,12 +106,12 @@ export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (
       yield* Effect.try({
         try: () => sdk.start(),
         catch: (cause) => new OtelInitializationError({ cause }),
-      }).pipe(Effect.onError(() => shutdownSdk(sdk, transports)));
+      }).pipe(Effect.onError(() => shutdownSdk(sdk, traceExporter, transports)));
       return sdk;
     });
     yield* Effect.acquireRelease(
       acquireSdk.pipe(Effect.onError(() => Effect.promise(() => transports.close()))),
-      (sdk) => shutdownSdk(sdk, transports)
+      (sdk) => shutdownSdk(sdk, traceExporter, transports)
     );
     return { _tag: 'Started' } as const;
   });

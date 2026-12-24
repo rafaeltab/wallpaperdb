@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
 import { context, metrics, propagation, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
-import { recordCounter } from '@wallpaperdb/telemetry';
+import { recordCounter, telemetryBatchOptions } from '@wallpaperdb/telemetry';
 import { Effect } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initializeOtel } from '../src/otel-init.js';
@@ -72,6 +72,66 @@ describe('Telemetry SDK ownership', serviceCompositionTests, () => {
       await vi.waitFor(() => expect(sockets.size).toBe(0), { timeout: 1000 });
     } finally {
       for (const socket of sockets) socket.destroy();
+      collector.closeAllConnections();
+      await new Promise<void>((resolve, reject) => {
+        collector.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it('delivers every signal when shutdown starts during scheduled exports', async () => {
+    const received = new Map<string, string>();
+    const collector = createServer((request, response) => {
+      const path = request.url ?? '';
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const scheduled = !received.has(path) && path !== '/v1/metrics';
+        received.set(path, (received.get(path) ?? '') + Buffer.concat(chunks).toString());
+        if (!scheduled) {
+          response.end('{}');
+          return;
+        }
+        // biome-ignore lint/plugin/noTestSetTimeout: deliberate latency keeps this export in flight while the scope closes
+        setTimeout(() => response.end('{}'), 400);
+      });
+    });
+    await new Promise<void>((resolve) => {
+      collector.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const address = collector.address();
+      if (!address || typeof address === 'string') throw new Error('Missing collector TCP address');
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* initializeOtel({
+            otelServiceName: 'user-shutdown-overlap',
+            otelEndpoint: `http://127.0.0.1:${address.port}`,
+          });
+          const tracer = trace.getTracer('contract');
+          const logger = logs.getLogger('contract');
+          // Full batches export at once instead of after the scheduled delay.
+          for (let index = 0; index < telemetryBatchOptions.maxExportBatchSize; index++) {
+            tracer.startSpan('scheduled.span').end();
+            logger.emit({ body: 'Scheduled log' });
+          }
+          yield* Effect.promise(() =>
+            vi.waitFor(
+              () => expect([...received.keys()].sort()).toEqual(['/v1/logs', '/v1/traces']),
+              {
+                interval: 10,
+              }
+            )
+          );
+          tracer.startSpan('final.span').end();
+          logger.emit({ body: 'Final log' });
+          recordCounter('final.metric', 1);
+        }).pipe(Effect.scoped)
+      );
+      expect(received.get('/v1/traces')).toContain('final.span');
+      expect(received.get('/v1/logs')).toContain('Final log');
+      expect(received.get('/v1/metrics')).toContain('final.metric');
+    } finally {
       collector.closeAllConnections();
       await new Promise<void>((resolve, reject) => {
         collector.close((error) => (error ? reject(error) : resolve()));

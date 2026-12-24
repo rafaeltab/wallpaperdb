@@ -139,6 +139,7 @@ function authorityComposition(config: Config) {
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
     stagedBudget,
+    ...(config.hdrToolchainDir ? { hdrToolchainDir: config.hdrToolchainDir } : {}),
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
   const sources = sourcesLayer({
     revision: authority.identity,

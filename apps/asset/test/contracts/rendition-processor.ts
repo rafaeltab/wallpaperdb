@@ -144,25 +144,15 @@ export function renditionProcessorContract(
                 format: output.format,
                 mimeType: mimeTypes[output.format],
                 motion: output.motion,
-                range: 'sdr',
+                range: output.range,
                 gamut: output.gamut,
                 depth: { kind: 'exact', depth: output.depth },
                 transparency,
               },
             });
-            return (
-              qualified !== undefined &&
-              isDeepStrictEqual(
-                {
-                  format: qualified.format,
-                  motion: qualified.motion,
-                  gamut: qualified.gamut,
-                  depth: qualified.depth,
-                  alpha: qualified.alpha,
-                },
-                { ...output }
-              )
-            );
+            if (!qualified) return false;
+            const { format, motion, range, gamut, depth, alpha } = qualified;
+            return isDeepStrictEqual({ format, motion, range, gamut, depth, alpha }, { ...output });
           });
           expect(qualifies, JSON.stringify(output)).toBe(true);
         }

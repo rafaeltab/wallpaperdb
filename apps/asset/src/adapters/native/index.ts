@@ -9,8 +9,15 @@ export {
 export {
   nativeWorkerPath,
   runNativeChild,
+  type ActiveNative,
   type NativeChild,
 } from './child.js';
+export {
+  hdrToolchainRevision,
+  openHdrToolchain,
+  runNativeTool,
+  type HdrToolchain,
+} from './tools.js';
 export {
   alphaCoverage,
   encodingSignals,

@@ -109,7 +109,7 @@ function sourceRows(
       kind: 'qualified',
       format: output.format,
       motion: output.motion,
-      range: 'sdr',
+      range: output.range,
       gamut: output.gamut,
       depth: output.depth,
       alpha: output.alpha,

@@ -407,6 +407,7 @@ function outputsForFormat(
           outputs.push({
             format,
             motion,
+            range: 'sdr',
             gamut,
             depth: { kind: 'single', bits },
             alpha: handled.alpha,

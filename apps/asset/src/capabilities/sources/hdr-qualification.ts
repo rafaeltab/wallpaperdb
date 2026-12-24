@@ -1,0 +1,176 @@
+import type {
+  QualifiedOutput,
+  QualifiedRenditionPath,
+  QualifiedRenditionTarget,
+  RenditionAlpha,
+  RenditionGamut,
+  RenditionPotentialInput,
+  RenditionProcessingJob,
+  RenditionQualification,
+  RenditionQualificationInput,
+  SourceFacts,
+  SupplementaryFacts,
+} from './contract.js';
+import { animated, effectiveAlpha, requestedFormat } from './proportional-geometry.js';
+import { motionOf, requestedMotion } from './rendition-motion.js';
+
+type HdrBits = 8 | 10 | 12;
+const hdrBits: readonly HdrBits[] = [8, 10, 12];
+const hdrGamuts: ReadonlySet<RenditionGamut> = new Set(['p3', 'rec2020']);
+/** Geometry the same-transfer path resamples in linear light; contain padding is not drawn. */
+const hdrFramings: ReadonlySet<QualifiedRenditionTarget['framing']> = new Set([
+  'proportional',
+  'cover',
+  'fill',
+]);
+
+interface HdrAvifSource {
+  readonly gamut: RenditionGamut;
+  readonly bits: HdrBits;
+  readonly alpha: RenditionAlpha;
+}
+
+const staticAvif = (facts: SourceFacts) =>
+  facts.mimeType === 'image/avif' && !animated(facts) && (facts.orientation ?? 1) === 1;
+
+/** A static single-layer PQ or HLG AVIF with complete facts. */
+function hdrAvifSource(
+  facts: SourceFacts,
+  supplementary: SupplementaryFacts | null
+): HdrAvifSource | undefined {
+  if (!staticAvif(facts) || supplementary?.range !== 'hdr') return undefined;
+  const { gamut, depth } = supplementary;
+  const alpha = effectiveAlpha(facts, supplementary);
+  if (!gamut || !hdrGamuts.has(gamut) || depth?.kind !== 'single' || !alpha) return undefined;
+  const bits = hdrBits.find((supported) => supported === depth.bits);
+  return bits ? { gamut, bits, alpha } : undefined;
+}
+
+function keepsDepth(target: QualifiedRenditionTarget, bits: HdrBits) {
+  if (target.depth.kind === 'auto') return true;
+  const requested = target.depth.depth;
+  return requested.kind === 'single' && requested.bits === bits;
+}
+
+/** AVIF keeps every alpha coverage, so only an opaque composite changes Source alpha. */
+const keepsAlpha = (target: QualifiedRenditionTarget) => target.transparency.kind !== 'background';
+
+function qualifyHdrAvif({
+  source,
+  supplementary,
+  target,
+}: RenditionQualificationInput): QualifiedRenditionPath | undefined {
+  const src = hdrAvifSource(source.facts, supplementary);
+  if (!src || target.exactGeometry || !hdrFramings.has(target.framing)) return undefined;
+  if (target.format !== 'avif' || target.motion !== 'static' || target.range !== 'hdr')
+    return undefined;
+  if (target.gamut !== src.gamut || !keepsDepth(target, src.bits) || !keepsAlpha(target))
+    return undefined;
+  return {
+    path: 'hdr-resize',
+    format: 'avif',
+    mimeType: 'image/avif',
+    motion: 'static',
+    range: 'hdr',
+    gamut: src.gamut,
+    depth: { kind: 'single', bits: src.bits },
+    alpha: src.alpha,
+    gamutOperation: 'keep',
+    alphaOperation: { kind: 'keep' },
+  };
+}
+
+function mayKeepRange(input: RenditionPotentialInput) {
+  const { request, sourceSup, refSup } = input;
+  if (sourceSup && sourceSup.range !== 'hdr') return false;
+  if (request.range === 'sdr') return false;
+  return request.range !== 'preserve' || refSup?.range !== 'sdr';
+}
+
+function mayKeepColor(input: RenditionPotentialInput) {
+  const { request, sourceSup, refSup } = input;
+  const sourceGamut = sourceSup?.gamut ?? null;
+  const gamut =
+    request.gamut === 'inherit'
+      ? sourceGamut
+      : request.gamut === 'preserve'
+        ? (refSup?.gamut ?? null)
+        : request.gamut;
+  if (gamut && !hdrGamuts.has(gamut)) return false;
+  if (gamut && sourceGamut && gamut !== sourceGamut) return false;
+  const sourceDepth = sourceSup?.depth ?? null;
+  if (typeof request.depth !== 'number' || !sourceDepth) return true;
+  return sourceDepth.kind === 'single' && sourceDepth.bits === request.depth;
+}
+
+function mayQualifyHdrAvif(input: RenditionPotentialInput): boolean {
+  const { source, request, reference, sourceSup, target } = input;
+  if (!staticAvif(source.facts) || target.exact) return false;
+  if (sourceSup && !hdrAvifSource(source.facts, sourceSup)) return false;
+  if (target.framing === 'exact' || !hdrFramings.has(target.framing)) return false;
+  if (requestedFormat(request, 'avif', reference.facts) !== 'avif') return false;
+  if (requestedMotion(request.motion, 'static', motionOf(reference.facts)) !== 'static')
+    return false;
+  const composites =
+    request.transparency !== 'inherit' &&
+    request.transparency !== 'coerce' &&
+    request.transparency !== 'preserve';
+  return !composites && mayKeepRange(input) && mayKeepColor(input);
+}
+
+function hdrAvifOutputs(
+  facts: SourceFacts,
+  supplementary: SupplementaryFacts | null
+): readonly QualifiedOutput[] {
+  const src = hdrAvifSource(facts, supplementary);
+  if (!src) return [];
+  return [
+    {
+      format: 'avif',
+      motion: 'static',
+      range: 'hdr',
+      gamut: src.gamut,
+      depth: { kind: 'single', bits: src.bits },
+      alpha: src.alpha,
+    },
+  ];
+}
+
+/** Qualification of the native same-transfer HDR path: a static PQ or HLG AVIF Source resized,
+ * cropped or stretched into an AVIF with the same transfer, gamut, coded depth and alpha. */
+export const hdrAvifQualification: RenditionQualification = {
+  qualify: qualifyHdrAvif,
+  mayQualify: mayQualifyHdrAvif,
+  outputs: hdrAvifOutputs,
+};
+
+/** One processor's qualification from the paths it runs, earlier paths first. */
+export function combinedQualification(
+  ...paths: readonly RenditionQualification[]
+): RenditionQualification {
+  return {
+    qualify: (input) => {
+      for (const path of paths) {
+        const qualified = path.qualify(input);
+        if (qualified) return qualified;
+      }
+      return undefined;
+    },
+    mayQualify: (input) => paths.some((path) => path.mayQualify(input)),
+    outputs: (facts, supplementary, limits) =>
+      paths.flatMap((path) => path.outputs(facts, supplementary, limits)),
+  };
+}
+
+/** The coded depth of a job the same-transfer HDR path runs, or nothing for any other job. */
+export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits | undefined {
+  if (job.path !== 'hdr-resize' || job.input || !staticAvif(job.sourceFacts)) return undefined;
+  if (job.format !== 'avif' || job.motion !== 'static' || job.range !== 'hdr') return undefined;
+  if (!hdrGamuts.has(job.gamut) || !hdrFramings.has(job.framing)) return undefined;
+  if (job.gamutOperation !== 'keep' || job.alphaOperation.kind !== 'keep') return undefined;
+  if (job.padding !== undefined || job.storedProfile) return undefined;
+  if (job.contentWidth !== job.width || job.contentHeight !== job.height) return undefined;
+  if (job.width > job.sourceFacts.width || job.height > job.sourceFacts.height) return undefined;
+  const depth = job.depth;
+  return depth.kind === 'single' ? hdrBits.find((bits) => bits === depth.bits) : undefined;
+}

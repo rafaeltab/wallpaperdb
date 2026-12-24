@@ -1,0 +1,75 @@
+import { PROFILE_DELETED_SUBJECT, type ProfileDeletedEvent } from '@wallpaperdb/events';
+import { eq, sql } from 'drizzle-orm';
+import { ulid } from 'ulid';
+import {
+  handleClaims,
+  outboxEvents,
+  profileErasures,
+  profilePictureImports,
+  profiles,
+  wallpaperOwnership,
+} from '../../db/schema.js';
+import { eraseAttachments } from './attachment-transactions.js';
+import type { ProfileEventTraceMetadata } from './profile-events.js';
+import type { DatabaseClient, DatabaseTransaction } from './types.js';
+
+/** Creating rows about a User that no Profile row guards must hold this lock while checking
+ * the fence, or a concurrent erasure could miss them. */
+export async function lockProfileIdentity(tx: DatabaseTransaction, profileId: string) {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`user.profile:${profileId}`}, 0))`
+  );
+}
+
+export async function isProfileErased(
+  reader: Pick<DatabaseClient, 'select'>,
+  profileId: string
+): Promise<boolean> {
+  const rows = await reader
+    .select({ id: profileErasures.profileId })
+    .from(profileErasures)
+    .where(eq(profileErasures.profileId, profileId));
+  return rows.length > 0;
+}
+
+export async function eraseProfile(
+  tx: DatabaseTransaction,
+  profileId: string,
+  now: Date,
+  metadata: ProfileEventTraceMetadata
+) {
+  await lockProfileIdentity(tx, profileId);
+  const fenced = await tx
+    .insert(profileErasures)
+    .values({ profileId, nextAttemptAt: now })
+    .onConflictDoNothing()
+    .returning({ id: profileErasures.profileId });
+  if (!fenced.length) return;
+  await tx.delete(wallpaperOwnership).where(eq(wallpaperOwnership.profileId, profileId));
+  const [profile] = await tx
+    .select({ version: profiles.version })
+    .from(profiles)
+    .where(eq(profiles.id, profileId))
+    .for('update');
+  if (!profile) return;
+  await eraseAttachments(tx, profileId);
+  await tx.delete(profilePictureImports).where(eq(profilePictureImports.profileId, profileId));
+  await tx.delete(handleClaims).where(eq(handleClaims.profileId, profileId));
+  // The deletion supersedes snapshots that were not published yet.
+  await tx.delete(outboxEvents).where(eq(outboxEvents.aggregateId, profileId));
+  await tx.delete(profiles).where(eq(profiles.id, profileId));
+  const event: ProfileDeletedEvent = {
+    eventId: `evt_${ulid()}`,
+    eventType: PROFILE_DELETED_SUBJECT,
+    timestamp: now.toISOString(),
+    profile: { id: profileId, version: profile.version + 1 },
+  };
+  await tx.insert(outboxEvents).values({
+    id: event.eventId,
+    subject: event.eventType,
+    aggregateId: profileId,
+    payload: event,
+    createdAt: now,
+    ...metadata,
+  });
+}

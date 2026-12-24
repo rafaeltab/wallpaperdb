@@ -7,7 +7,14 @@ import {
   wallpaperOwnership,
 } from '../../db/schema.js';
 import { MaintenanceFailure, MaintenanceStore } from '../../capabilities/maintenance/index.js';
-import { Database, databaseDiagnostic } from '../database/index.js';
+import {
+  Database,
+  databaseDiagnostic,
+  isProfileErased,
+  lockProfileIdentity,
+} from '../database/index.js';
+
+const published = ['profile.created', 'profile.updated', 'profile.deleted'];
 
 const expired = (cutoff: Date) =>
   and(
@@ -70,12 +77,16 @@ export const eventStoreLayer = () =>
             );
           }),
         recordWallpaperOwnership: (ownership) =>
-          execute('record-wallpaper-ownership', async (db) => {
-            await db
-              .insert(wallpaperOwnership)
-              .values(ownership)
-              .onConflictDoNothing({ target: wallpaperOwnership.wallpaperId });
-          }),
+          execute('record-wallpaper-ownership', (db) =>
+            db.transaction(async (tx) => {
+              await lockProfileIdentity(tx, ownership.profileId);
+              if (await isProfileErased(tx, ownership.profileId)) return;
+              await tx
+                .insert(wallpaperOwnership)
+                .values(ownership)
+                .onConflictDoNothing({ target: wallpaperOwnership.wallpaperId });
+            })
+          ),
         recordAssetCapabilities: (capabilities) =>
           execute('record-asset-capabilities', async (db) => {
             const hdr = capabilities.terminal ? null : capabilities.hdr;
@@ -138,7 +149,7 @@ export const eventStoreLayer = () =>
               .from(outboxEvents)
               .where(
                 and(
-                  inArray(outboxEvents.subject, ['profile.created', 'profile.updated']),
+                  inArray(outboxEvents.subject, published),
                   isNull(outboxEvents.publishedAt),
                   after
                     ? or(
@@ -156,6 +167,11 @@ export const eventStoreLayer = () =>
           ),
         markPublished: (id, now) =>
           execute('mark-published', async (db) => {
+            const deleted = await db
+              .delete(outboxEvents)
+              .where(and(eq(outboxEvents.id, id), eq(outboxEvents.subject, 'profile.deleted')))
+              .returning({ id: outboxEvents.id });
+            if (deleted.length) return;
             await db
               .update(outboxEvents)
               .set({ publishedAt: now })

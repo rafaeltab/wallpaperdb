@@ -134,6 +134,11 @@ export const databaseLayer = (config: { readonly databaseUrl: string }) =>
   );
 
 export {
+  eraseProfile,
+  isProfileErased,
+  lockProfileIdentity,
+} from './profile-erasure.js';
+export {
   fencePendingAttachment,
   isPendingAttachment,
   persistAttachment,

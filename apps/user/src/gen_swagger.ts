@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { Effect, Layer } from 'effect';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { Profiles } from './capabilities/profile/index.js';
+import { Erasures } from './capabilities/erasure/index.js';
 import { PictureAttachments, AttachmentHealth } from './capabilities/picture-attachments/index.js';
 import { registerAttachmentHttp } from './http/index.js';
 import { createHttpApp } from './http/index.js';
@@ -25,6 +26,12 @@ const services = Layer.mergeAll(
     expireAliasImmediately: unavailable,
     expireDueAlias: unavailable,
     removePicture: unavailable,
+  }),
+  Layer.succeed(Erasures, {
+    request: unavailable,
+    identityDeleted: unavailable,
+    deleteIdentities: unavailable,
+    removeExpired: unavailable,
   })
 );
 const app = await createHttpApp({ nodeEnv: 'test', port: 3009 }, services, {

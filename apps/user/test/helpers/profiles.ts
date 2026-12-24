@@ -54,6 +54,7 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
   const pendingAttachments = new Set<string>();
   const transitions: RecordedTransition[] = [];
   const creations: CreateProfile[] = [];
+  const erased = new Set<string>();
   const identityReads: string[] = [];
 
   function references(transition: RecordedTransition): string[] {
@@ -168,6 +169,7 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
     transitions.push(structuredClone({ profileId: profile.id, at: now, mutation }));
   }
   const store: ProfileStore = {
+    isErased: (profileId) => Effect.sync(() => erased.has(profileId)),
     read: (profileId, now) =>
       Effect.sync(() => {
         const profile = profiles.get(profileId);
@@ -176,6 +178,7 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
     create: (input) =>
       Effect.sync(() => {
         creations.push(structuredClone(input));
+        if (erased.has(input.profileId)) return null;
         const existing = profiles.get(input.profileId);
         if (existing) return owner(existing, input.now);
         if (claims.has(input.handle)) return null;
@@ -203,6 +206,15 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
     transact: (query, decide) =>
       Effect.sync(() => {
         const current = profiles.get(query.profileId);
+        if (!current && erased.has(query.profileId))
+          return {
+            outcome: {
+              _tag: 'Rejected',
+              reason: 'profile-erased',
+              message: 'This Profile has been erased',
+            },
+            changed: false,
+          };
         if (!current)
           return {
             outcome: {
@@ -288,6 +300,12 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
     ensure,
     transitions,
     creations,
+    erase: (profileId: string) => {
+      erased.add(profileId);
+      profiles.delete(profileId);
+      for (const [handle, claim] of claims)
+        if (claim.profileId === profileId) claims.delete(handle);
+    },
     identityReads,
     setIdentity: (profileId: string, identity: ExternalIdentity) =>
       identities.set(profileId, identity),

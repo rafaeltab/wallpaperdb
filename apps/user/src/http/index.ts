@@ -1,5 +1,6 @@
 import { Execution, executionLayer, type HttpServices } from './execution.js';
 import { registerProfileRoutes } from './profile.js';
+import { registerErasureRoutes } from './erasure.js';
 import { registerPictureRoutes } from './pictures.js';
 import { problem } from './problem.js';
 import { registerOpenAPI } from '@wallpaperdb/openapi';
@@ -14,6 +15,7 @@ export interface HttpConfig {
   readonly nodeEnv: 'development' | 'test' | 'production';
   readonly port: number;
   readonly clerkSecretKey?: string;
+  readonly clerkWebhookSigningSecret?: string;
 }
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -144,6 +146,7 @@ export async function createHttpApp<E>(
     });
     registerProfileRoutes(app, execution);
     registerPictureRoutes(app, execution);
+    await registerErasureRoutes(app, execution, config);
     await options.configure?.(app);
     app.get('/health', { config: { skipAuth: true } }, (request, reply) =>
       execution.run(

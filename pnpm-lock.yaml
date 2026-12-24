@@ -765,6 +765,9 @@ importers:
 
   apps/user:
     dependencies:
+      '@clerk/backend':
+        specifier: ^3.4.1
+        version: 3.4.1(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@clerk/fastify':
         specifier: ^3.1.19
         version: 3.1.19(fastify@5.6.2)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)

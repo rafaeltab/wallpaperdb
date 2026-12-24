@@ -1,4 +1,8 @@
-import { ProfileCreatedEventSchema, ProfileUpdatedEventSchema } from '@wallpaperdb/events/schemas';
+import {
+  ProfileCreatedEventSchema,
+  ProfileDeletedEventSchema,
+  ProfileUpdatedEventSchema,
+} from '@wallpaperdb/events/schemas';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import { eq } from 'drizzle-orm';
@@ -35,11 +39,10 @@ function decodeRecordedProfileEvent(
 ) {
   const parsed =
     stored?.subject === 'profile.created'
-      ? ProfileCreatedEventSchema.safeParse({
-          ...stored.payload,
-          change: stored.payload.change ?? { type: 'created' },
-        })
-      : ProfileUpdatedEventSchema.safeParse(normalizeStoredPayload(stored?.payload));
+      ? ProfileCreatedEventSchema.safeParse({ change: { type: 'created' }, ...stored.payload })
+      : stored?.subject === 'profile.deleted'
+        ? ProfileDeletedEventSchema.safeParse(stored.payload)
+        : ProfileUpdatedEventSchema.safeParse(normalizeStoredPayload(stored?.payload));
   if (
     !parsed.success ||
     parsed.data.eventId !== eventId ||

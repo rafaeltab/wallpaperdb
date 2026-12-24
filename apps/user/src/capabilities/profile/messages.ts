@@ -26,3 +26,4 @@ export const handleClaimed = 'This Handle is already claimed';
 export const noAliasSlot = 'No retained alias slot is available';
 export const aliasNotFound = 'This Handle is not one of your aliases';
 export const aliasNotScheduled = 'Schedule this alias for removal before expiring it immediately';
+export const profileErased = 'This Profile has been erased';

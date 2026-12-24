@@ -11,6 +11,7 @@ export interface ProfileStoreFixture {
   // Adapter-specific observation of the declared occurrence effect. This is not
   // an additional application operation on ProfileStore.
   occurrences(): Promise<number>;
+  erase(profileId: string): Promise<void>;
 }
 
 const now = new Date('2040-01-01T00:00:00.000Z');
@@ -244,6 +245,24 @@ const cases: ReadonlyArray<{
       ).rejects.toBe(defect);
       expect(await run(f.store.read(query.profileId, now)), 'rollback').toEqual(before);
       expect(await f.occurrences(), 'no occurrence').toBe(events);
+    },
+  },
+  {
+    id: 'an erased Profile releases its Handle and can neither return nor change',
+    async check(f) {
+      await seed(f.store);
+      expect(await run(f.store.isErased(query.profileId)), 'live Profile').toBe(false);
+      await f.erase(query.profileId);
+      expect(await run(f.store.isErased(query.profileId)), 'fenced').toBe(true);
+      expect(await run(f.store.read(query.profileId, now)), 'gone').toBeNull();
+      expect(await run(f.store.transact(query, () => change)), 'change refused').toMatchObject({
+        changed: false,
+        outcome: { _tag: 'Rejected', reason: 'profile-erased' },
+      });
+      expect(await seed(f.store, query.profileId, 'ada'), 'creation refused').toBeNull();
+      expect(await seed(f.store, 'contract-other', 'ada'), 'Handle released').toMatchObject({
+        handle: 'ada',
+      });
     },
   },
   {

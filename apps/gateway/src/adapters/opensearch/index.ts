@@ -42,10 +42,10 @@ import { measure, recordTelemetry } from './telemetry.js';
 import { expiredTombstones, removalResponse } from './tombstones.js';
 import {
   completeWallpaper,
+  deletableWallpaperResponse,
   endedWallpaper,
   nextWallpaper,
   storedWallpaperResponse,
-  type StoredWallpaper,
   type WallpaperChange,
 } from './wallpaper-projection.js';
 
@@ -197,7 +197,10 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           return yield* this.applyCapabilities(change);
         if (change._tag === 'AssetColorsMeasured')
           return projectionWrite(yield* this.applyAssetColors(change));
-        if (change._tag === 'WallpaperDeleted') return yield* this.applyDeletion(change);
+        if (change._tag === 'WallpaperDeleted') {
+          const deletedAt = DateTime.formatIso(yield* DateTime.now);
+          return projectionWrite(yield* this.deleteWallpaper(change.wallpaperId, deletedAt));
+        }
         const document =
           change._tag === 'ProfilePublished'
             ? change.profile
@@ -250,35 +253,31 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     this: SearchProjection,
     change: WallpaperChange
   ) {
-    return yield* this.writeWallpaper(change.wallpaperId, (current) =>
-      nextWallpaper(current, change)
-    );
-  });
-  private readonly writeWallpaper = Effect.fnUntraced(function* (
-    this: SearchProjection,
-    wallpaperId: string,
-    next: (current: StoredWallpaper | null) => StoredWallpaper | null
-  ) {
     const { written } = yield* writeConditionally(this, {
       index: this.wallpapers,
-      id: wallpaperId,
+      id: change.wallpaperId,
       decode: storedWallpaperResponse,
-      identifies: (document) => document.wallpaperId === wallpaperId,
-      next,
+      identifies: (document) => document.wallpaperId === change.wallpaperId,
+      next: (current) => nextWallpaper(current, change),
       complete: completeWallpaper,
     });
     return written;
   });
-  private readonly applyDeletion = Effect.fnUntraced(function* (
+  private readonly deleteWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,
-    { wallpaperId }: Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }>
+    wallpaperId: string,
+    deletedAt: string,
+    onlyStored = false
   ) {
-    const deletedAt = DateTime.formatIso(yield* DateTime.now);
-    return projectionWrite(
-      yield* this.writeWallpaper(wallpaperId, (current) =>
-        endedWallpaper(current, { wallpaperId, deletedAt })
-      )
-    );
+    const { written } = yield* writeConditionally(this, {
+      index: this.wallpapers,
+      id: wallpaperId,
+      decode: deletableWallpaperResponse,
+      identifies: (document) => document.wallpaperId === wallpaperId,
+      next: (current) =>
+        current === null && onlyStored ? null : endedWallpaper(current, { wallpaperId, deletedAt }),
+    });
+    return written;
   });
   /** Only the terminal snapshot itself leaves a tombstone where no document is stored. A replay of
    * anything earlier is already stopped by the Asset's own record. */
@@ -288,9 +287,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     change: ProjectionChange
   ) => {
     const announced = change._tag === 'AssetCapabilitiesAnnounced' && change.snapshot.terminal;
-    return this.writeWallpaper(wallpaperId, (current) =>
-      current === null && !announced ? null : endedWallpaper(current, { wallpaperId, deletedAt })
-    );
+    return this.deleteWallpaper(wallpaperId, deletedAt, !announced);
   };
   private readonly applyPublication = Effect.fnUntraced(function* (
     this: SearchProjection,

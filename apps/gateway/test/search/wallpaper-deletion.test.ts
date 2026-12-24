@@ -1,6 +1,6 @@
 import { it as effectIt } from '@effect/vitest';
 import { Client } from '@opensearch-project/opensearch';
-import { DateTime, Effect } from 'effect';
+import { Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
@@ -23,6 +23,7 @@ import {
 } from '../helpers/capabilities.js';
 import { colorFixture, measuredAsset } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { wallpaperTombstoneContract } from '../helpers/wallpaper-tombstone-contract.js';
 import {
   acquireSearchFixture,
   createSearchFixture,
@@ -36,6 +37,42 @@ const occurrence = (id: string, time = timestamp) => ({
   occurredAt: time,
 });
 const colors = colorFixture.descriptor;
+
+describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () => {
+  beforeAll(() => createSearchFixture().connect(), searchSetupTimeout);
+  const acquire = Effect.gen(function* () {
+    const indices = yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        const fixture = createSearchFixture();
+        await fixture.connect();
+        return fixture;
+      }),
+      (fixture) => Effect.promise(() => fixture.destroy())
+    );
+    const catalogue = yield* Effect.acquireRelease(
+      Effect.promise(() => acquireSearchFixture(indices.options)),
+      (fixture) => Effect.promise(() => fixture.dispose())
+    );
+    return { ...catalogue, read: (id: string) => catalogue.adapter.read.wallpaper(id) };
+  });
+  wallpaperTombstoneContract(acquire);
+
+  effectIt.effect('keeps an ended Asset closed after its Wallpaper tombstone is swept', () =>
+    Effect.gen(function* () {
+      const { project, retention, read } = yield* acquire;
+      const id = 'ended';
+      const live = [published(id), announced(`asset-${id}`, '1')];
+      for (const change of live) yield* project.record(change);
+      expect(yield* read(id)).not.toBeNull();
+      yield* project.record(announced(`asset-${id}`, '2', 'terminal'));
+      yield* TestClock.adjust('14 days');
+      expect(yield* retention.sweep()).toBe(1);
+      for (const change of live) expect(yield* project.record(change)).toEqual({ _tag: 'Ignored' });
+      expect(yield* read(id)).toBeNull();
+      expect(yield* retention.sweep()).toBe(0);
+    })
+  );
+});
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {
   const searchFixture = createSearchFixture();
@@ -120,38 +157,6 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     expect(indexed.body.hits.hits).toEqual([]);
   });
 
-  it.each([
-    {
-      name: 'a newer publication',
-      stale: (id: string) =>
-        record({ ...published(id, '2099-01-01T00:00:00.000Z'), profileId: id }),
-    },
-    {
-      name: 'newer color measurements',
-      stale: (id: string) => addColors(id, colors, '2099-01-01T00:00:00.000Z'),
-    },
-    { name: 'a repeated deletion', stale: (id: string) => remove(id) },
-  ])('ignores $name after the deletion', async ({ name, stale }) => {
-    const id = `stale-${name.replaceAll(' ', '-')}`;
-    await publish(id);
-    await addColors(id);
-    await remove(id);
-    const deleted = await stored(id);
-    expect(await stale(id)).toEqual({ _tag: 'Ignored' });
-    expect(await stored(id)).toEqual(deleted);
-    expect(await get(id)).toBeNull();
-  });
-
-  it('keeps a wallpaper deleted when its deletion arrives before every other event', async () => {
-    const id = 'deleted-first';
-    expect(await remove(id)).toEqual({ _tag: 'Completed' });
-    await record({ ...published(id), profileId: id });
-    await record(announced(`asset-${id}`, '1', originalOnly));
-    await addColors(id);
-    expect(await stored(id)).toEqual(tombstone(id));
-    expect(await get(id)).toBeNull();
-  });
-
   it('keeps a wallpaper deleted when the deletion races with its other events', async () => {
     const id = 'deleted-race';
     await Promise.all([
@@ -212,31 +217,27 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     expect(await search({ profileId: id })).toEqual({ entries: [], total: 0 });
   });
 
-  effectIt.effect('sweeps a tombstone 14 days after it was stored, and no live wallpaper', () =>
-    Effect.gen(function* () {
-      const id = 'swept';
-      const exists = Effect.promise(async () => {
-        const index = searchFixture.options.wallpaperIndex;
-        return (await client.exists({ index, id })).body;
-      });
-      yield* Effect.promise(() => publish('not-swept'));
-      // Every other tombstone here was stored later than the test clock ever reaches.
-      yield* project.record(deletion(id));
-      expect((yield* Effect.promise(() => stored(id))).deletedAt).toBe(
-        DateTime.formatIso(yield* DateTime.now)
-      );
-      yield* TestClock.adjust('10 days');
-      expect(yield* project.record(deletion(id))).toEqual({ _tag: 'Ignored' });
-      yield* TestClock.adjust('4 days');
-      yield* TestClock.adjust(-1);
-      expect(yield* fixture.retention.sweep()).toBe(0);
-      expect(yield* exists).toBe(true);
-      yield* TestClock.adjust(1);
-      expect(yield* fixture.retention.sweep()).toBe(1);
-      expect(yield* exists).toBe(false);
-      expect(yield* Effect.promise(() => get('not-swept'))).not.toBeNull();
-    })
-  );
+  it('deletes a stored wallpaper that this version can no longer read', async () => {
+    const id = 'unreadable';
+    await client.index({
+      index: searchFixture.options.wallpaperIndex,
+      id,
+      body: {
+        wallpaperId: id,
+        userId: id,
+        uploadedAt: timestamp,
+        updatedAt: timestamp,
+        colorReady: 'superseded-utility-version',
+      },
+      refresh: true,
+    });
+    expect(await Effect.runPromise(Effect.flip(project.record(published(id))))).toMatchObject({
+      _tag: 'ProjectionUnavailable',
+    });
+    expect(await remove(id)).toEqual({ _tag: 'Completed' });
+    expect(await stored(id)).toEqual(tombstone(id));
+    expect(await get(id)).toBeNull();
+  });
 
   it('adds the tombstone fields to an index created before them and keeps its wallpapers', async () => {
     const index = searchFixture.index('before-tombstones');

@@ -224,16 +224,16 @@ function projectionMetadata(metadata: typeof cloudMetadata.Type | undefined) {
   };
 }
 
-/** The producer of an event from before CloudEvents. Asset has always sent envelopes. */
+/** Events that were never sent without CloudEvents metadata have no legacy source. */
 function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
   switch (eventType) {
-    case 'asset.capabilities':
-      return undefined;
     case 'wallpaper.colors.extracted':
       return 'wallpaperdb/color-extractor';
     case 'wallpaper.published':
-    case 'wallpaper.deleted':
       return 'wallpaperdb/wallpaper';
+    case 'wallpaper.deleted':
+    case 'asset.capabilities':
+      return undefined;
     case 'profile.created':
     case 'profile.updated':
     case 'profile.deleted':

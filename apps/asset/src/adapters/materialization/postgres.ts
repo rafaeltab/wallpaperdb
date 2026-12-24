@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'drizzle-orm';
@@ -142,7 +143,8 @@ export function materializationPostgresLayer(options: Options) {
               client.off('error', onError);
             }
           },
-          catch: (cause) => new MaterializationFailure({ operation, cause }),
+          catch: (cause) =>
+            new MaterializationFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Materialization persistence failed', { operation }, Cause.fail(error))

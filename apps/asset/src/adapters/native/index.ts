@@ -13,6 +13,7 @@ export {
 } from './child.js';
 export {
   openHdrToolchain,
+  NativeToolError,
   runNativeTool,
   type HdrToolchain,
 } from './tools.js';

@@ -8,9 +8,9 @@ import { GenericContainer, Wait } from 'testcontainers';
 import { connect, type NatsConnection } from 'nats';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { Pool } from 'pg';
 import { Effect, ManagedRuntime } from 'effect';
 import { parseAuthority } from '../../src/authority.js';
+import { openPool } from '../helpers/postgres.js';
 import { authorityFixture } from './authority.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../../src/adapters/sources/index.js';
@@ -52,8 +52,8 @@ export async function withCleanupOperationsFixture(
     const authority = parseAuthority(raw);
     const postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
     releases.push(() => postgres.stop());
-    const pool = new Pool({ connectionString: postgres.getConnectionUri() });
-    releases.push(() => pool.end());
+    const { pool, close } = openPool(postgres.getConnectionUri());
+    releases.push(close);
     const broker = await new GenericContainer('nats:2.10-alpine')
       .withCopyContentToContainer([
         { content: renderBrokerConfiguration(authority), target: '/etc/nats/asset.conf' },

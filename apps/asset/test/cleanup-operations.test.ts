@@ -2,7 +2,7 @@ import { access, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   cleanupPostgresLayer,
   cleanupWorkerLayer,
@@ -277,6 +277,8 @@ it(
     const teardownFailure = new Error('controlled listener release rejection');
     const previous = process.env.DATABASE_URL;
     let captured: Fixture | undefined;
+    let connected = false;
+    let connectedAtStop: boolean | undefined;
     let actual: unknown;
     try {
       await withCleanupOperationsFixture(
@@ -288,7 +290,17 @@ it(
           afterAcquisition: async (fixture) => {
             captured = fixture;
             // Materialize a real PostgreSQL client before the controlled setup failure.
-            await fixture.pool.query('SELECT 1');
+            const client = await fixture.pool.connect();
+            connected = true;
+            client.once('end', () => {
+              connected = false;
+            });
+            client.release();
+            const stop = fixture.postgres.stop.bind(fixture.postgres);
+            vi.spyOn(fixture.postgres, 'stop').mockImplementationOnce((options) => {
+              connectedAtStop = connected;
+              return stop(options);
+            });
             process.env.DATABASE_URL = fixture.postgres.getConnectionUri();
             throw setupFailure;
           },
@@ -309,6 +321,7 @@ it(
       if (!(actual instanceof AggregateError))
         throw new Error('Expected retained setup and teardown causes');
       expect(actual.errors).toEqual([setupFailure, teardownFailure]);
+      expect(connectedAtStop).toBe(false);
       expect(process.env.DATABASE_URL).toBe(previous);
       expect(captured).toBeDefined();
       if (captured) await assertReleased(captured);

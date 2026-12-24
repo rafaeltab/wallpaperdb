@@ -6,10 +6,13 @@ import { GenericContainer, Wait } from 'testcontainers';
 import { describe, expect, it, vi } from 'vitest';
 import { startDevelopmentWatcher } from './fixtures/development-watcher.js';
 import { syntheticWorkflow } from './fixtures/synthetic-workflow.js';
-import { quarantinedServiceCompositionTests } from './helpers/tags.js';
+import { serviceCompositionTests } from './helpers/tags.js';
 
-// Quarantined pending #1158.
-describe('Wallpaper development watch entry', quarantinedServiceCompositionTests, () => {
+// Each start transpiles and imports the whole service from a fresh copy. With every CPU busy that
+// takes 10 s or more, so readiness gets a generous deadline of its own.
+const readinessTimeout = 30_000;
+
+describe('Wallpaper development watch entry', serviceCompositionTests, () => {
   it('restarts and adopts a private broker-worker-only edit', async () => {
     const releases: Array<() => Promise<unknown>> = [];
     const failures: unknown[] = [];
@@ -56,7 +59,7 @@ describe('Wallpaper development watch entry', quarantinedServiceCompositionTests
           expect(await health()).toMatchObject({
             checks: { database: true, nats: true },
           }),
-        { timeout: 10000 }
+        { timeout: readinessTimeout }
       );
       await watcher.recordProcesses('before worker edit');
       const worker = join(directory, 'src/adapters/dependencies/broker-worker.mts');
@@ -74,7 +77,7 @@ describe('Wallpaper development watch entry', quarantinedServiceCompositionTests
             expect(await health()).toMatchObject({
               checks: { database: true, nats: false },
             }),
-          { timeout: 10000 }
+          { timeout: readinessTimeout }
         );
         console.info('Development watch adopted changed worker behavior');
       } finally {
@@ -108,7 +111,7 @@ describe('Wallpaper development watch entry', quarantinedServiceCompositionTests
     if (failures.length === 1) throw failures[0];
     if (failures.length)
       throw new AggregateError(failures, 'Development watch check and cleanup failed');
-  });
+  }, 120_000);
 });
 
 async function availablePort() {

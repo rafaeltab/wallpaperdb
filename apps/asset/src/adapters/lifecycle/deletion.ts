@@ -1,8 +1,9 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
 import { Data } from 'effect';
 import type { Acceptance, CommandResult } from '../../capabilities/lifecycle/index.js';
 import {
+  assetCommands,
   assetDeletions,
   assetSourceState,
   immutableSources,
@@ -44,6 +45,7 @@ export async function deleteAsset(
   const evidenceExpiresAt = new Date(deletedAt.getTime() + retentionMs);
   await persistDeletions(tx, {
     assetIds: [asset.id],
+    ownerSubject: asset.ownerSubject,
     deletedAt,
     evidenceExpiresAt,
     context: input.context,
@@ -51,17 +53,20 @@ export async function deleteAsset(
   return { ...input.correlation, outcome: 'deleted', assetId: asset.id };
 }
 
-/** Ends live Assets, whose rows the caller has locked. Every deletion goes through here, so every
- * one also announces its terminal snapshot. One statement per table covers the whole set. */
+/** Ends live Assets of one owner, whose rows the caller has locked. Every deletion goes through
+ * here, so every one also forgets the owner and announces its terminal snapshot. One statement per
+ * table covers the whole set. */
 async function persistDeletions(
   tx: Transaction,
   {
     assetIds,
+    ownerSubject,
     deletedAt,
     evidenceExpiresAt,
     context,
   }: {
     readonly assetIds: readonly string[];
+    readonly ownerSubject: string | null;
     readonly deletedAt: Date;
     readonly evidenceExpiresAt: Date;
     readonly context: Acceptance['context'];
@@ -69,7 +74,19 @@ async function persistDeletions(
 ) {
   // One array parameter, because PostgreSQL limits how many parameters a statement can have.
   const ids = sql`(${sql.param(assetIds)}::text[])`;
-  await tx.update(ownedAssets).set({ deletedAt }).where(sql`${ownedAssets.id} = ANY${ids}`);
+  await tx
+    .update(ownedAssets)
+    .set({ deletedAt, ownerSubject: null })
+    .where(sql`${ownedAssets.id} = ANY${ids}`);
+  await tx
+    .update(assetCommands)
+    .set({ ownerSubject: null })
+    .where(
+      and(
+        sql`${assetCommands.result}->>'assetId' = ANY${ids}`,
+        isNotNull(assetCommands.ownerSubject)
+      )
+    );
   await tx
     .update(sourceCandidates)
     .set({
@@ -96,7 +113,7 @@ async function persistDeletions(
   await tx
     .update(assetSourceState)
     .set({
-      state: sql`${assetSourceState.state} || jsonb_build_object(
+      state: sql`jsonb_set(${assetSourceState.state}, '{asset,owner,subject}', 'null') || jsonb_build_object(
         'sources', '[]'::jsonb,
         'defaultSourceId', NULL,
         'nonterminalCandidateCount', 0,
@@ -120,6 +137,11 @@ async function persistDeletions(
     FROM ${immutableSources} source JOIN ${ownedAssets} asset ON asset.id = source.asset_id
     WHERE source.id = ANY(${sql.param(retired.map(({ id }) => id))}::text[])
     ON CONFLICT (id) DO UPDATE SET due_at = excluded.due_at, context = excluded.context`);
+  // An owner's erasure finds the bytes still to reclaim through these rows alone.
+  await tx
+    .update(sourceCleanup)
+    .set({ ownerSubject })
+    .where(and(sql`${sourceCleanup.assetId} = ANY${ids}`, ne(sourceCleanup.status, 'completed')));
   await tx.execute(sql`
     INSERT INTO ${assetDeletions}
       (asset_id, deleted_at, source_set_revision, delivery_revision, evidence_expires_at)

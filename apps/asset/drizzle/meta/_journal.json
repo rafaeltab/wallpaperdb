@@ -239,6 +239,13 @@
       "when": 1798206413140,
       "tag": "0033_retire-legacy-profile-picture-catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798216133748,
+      "tag": "0034_forget-deleted-owners",
+      "breakpoints": true
     }
   ]
 }

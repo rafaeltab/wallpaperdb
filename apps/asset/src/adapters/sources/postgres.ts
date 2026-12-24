@@ -19,6 +19,7 @@ import {
 import { type CleanupIdentity, persistRetirements } from './retirement-rows.js';
 import { observeWorkflow } from '../telemetry/index.js';
 import { loadInspections } from '../inspection-rows/index.js';
+import { liveSourceState } from './state-rows.js';
 import { activeSource, loadMaterialized, materializedOfRow } from './materialized-rows.js';
 import { scheduleOnSelectionChange } from '../materialization-rows/index.js';
 import {
@@ -196,24 +197,7 @@ async function loadLockedSourceState(
     .select()
     .from(assetSourceState)
     .where(eq(assetSourceState.assetId, assetId));
-  const initial: SourceState | null =
-    asset && asset.deletedAt === null
-      ? (record?.state ?? {
-          asset: {
-            id: asset.id,
-            applicationId: asset.applicationId,
-            assetType: asset.assetType,
-            owner: { namespace: asset.ownerNamespace, subject: asset.ownerSubject },
-          },
-          sourceSetRevision: '0',
-          deliveryRevision: '0',
-          defaultSourceId: null,
-          initialAnalysisSourceId: null,
-          sources: [],
-          candidates: [],
-          nonterminalCandidateCount: 0,
-        })
-      : null;
+  const initial = liveSourceState(asset, record);
   if (initial) await hydrate(tx, initial, assetId, selection);
   return { asset, initial };
 }

@@ -22,7 +22,6 @@ function canonical(command: Command) {
         command.commandId,
         command.applicationReference,
         command.assetType,
-        command.ownerSubject,
       ])
     : JSON.stringify([
         command.operation,
@@ -69,6 +68,7 @@ export function lifecycleLayer(policy: LifecyclePolicy) {
             revision: policy.revision,
             applicationId,
             canonical: canonical(command),
+            ...('ownerSubject' in command ? { ownerSubject: command.ownerSubject } : {}),
             correlation: {
               commandId: command.commandId,
               applicationReference: command.applicationReference,

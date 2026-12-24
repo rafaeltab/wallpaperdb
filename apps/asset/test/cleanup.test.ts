@@ -1,4 +1,5 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import { expect, it } from 'vitest';
 import {
   Cleanup,
@@ -8,6 +9,7 @@ import {
   cleanupLayer,
   type CleanupWork,
 } from '../src/capabilities/cleanup/index.js';
+import { controlledCommandExpiry } from './fixtures/controlled-command-expiry.js';
 import { capabilityTests } from './helpers/tags.js';
 
 it(
@@ -49,6 +51,7 @@ it(
               pendingAlerts: () => Effect.succeed([]),
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
+              expireCommands: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: (target) =>
@@ -123,6 +126,7 @@ it(
               pendingAlerts: () => Effect.succeed([]),
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
+              expireCommands: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: (target) => Effect.sync(() => steps.push(`reclaim:${target.kind}`)),
@@ -183,6 +187,7 @@ it(
               pendingAlerts: () => Effect.succeed([]),
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
+              expireCommands: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: () => Effect.sync(() => steps.push('reclaim')),
@@ -204,3 +209,50 @@ it(
     }
   }
 );
+
+it('forgets commands thirty days after they completed', capabilityTests, async () => {
+  const commands = controlledCommandExpiry();
+  const completedAt = Date.parse('2030-01-01T00:00:00.000Z');
+  await commands.record('first', new Date(completedAt));
+  await commands.record('second', new Date(completedAt + 1));
+  const runtime = ManagedRuntime.make(
+    Layer.merge(
+      TestClock.layer(),
+      cleanupLayer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(CleanupStore, {
+              claim: () => Effect.succeed([]),
+              materialized: () => Effect.succeed([]),
+              forgetMaterialized: () => Effect.void,
+              completed: () => Effect.void,
+              failed: () => Effect.void,
+              pendingAlerts: () => Effect.succeed([]),
+              alerted: () => Effect.void,
+              recover: () => Effect.succeed(false),
+              ...commands.port,
+            }),
+            Layer.succeed(CleanupBytes, {
+              reclaim: () => Effect.void,
+              reclaimMaterialized: () => Effect.void,
+            })
+          )
+        )
+      )
+    )
+  );
+  const expireAt = (time: string) =>
+    runtime.runPromise(
+      TestClock.setTime(Date.parse(time)).pipe(
+        Effect.andThen(Cleanup.use((cleanup) => cleanup.expireCommands()))
+      )
+    );
+  try {
+    expect(await expireAt('2030-01-30T23:59:59.999Z')).toBe(0);
+    expect(await commands.remaining()).toEqual(['first', 'second']);
+    expect(await expireAt('2030-01-31T00:00:00.000Z')).toBe(1);
+    expect(await commands.remaining()).toEqual(['second']);
+  } finally {
+    await runtime.dispose();
+  }
+});

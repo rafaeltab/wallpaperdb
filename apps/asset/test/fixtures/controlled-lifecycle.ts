@@ -10,7 +10,10 @@ export function controlledLifecycle() {
   let sequence = 0;
   const assets = new Map<string, OwnedAsset>();
   const deleted = new Map<string, string>();
-  const commands = new Map<string, { canonical: string; result: CommandResult }>();
+  const commands = new Map<
+    string,
+    { canonical: string; ownerSubject: string | null; result: CommandResult }
+  >();
   const port: LifecycleStorePort = {
     accept: (input) =>
       Effect.suspend(() => {
@@ -20,7 +23,8 @@ export function controlledLifecycle() {
           const key = JSON.stringify([input.applicationId, input.correlation.commandId]);
           const prior = commands.get(key);
           if (prior)
-            return prior.canonical === input.canonical
+            return prior.canonical === input.canonical &&
+              (prior.ownerSubject === null || prior.ownerSubject === input.ownerSubject)
               ? structuredClone(prior.result)
               : {
                   ...input.correlation,
@@ -50,6 +54,8 @@ export function controlledLifecycle() {
             const outcome = deleted.has(decision.assetId) ? 'already-deleted' : 'deleted';
             assets.delete(decision.assetId);
             deleted.set(decision.assetId, input.applicationId);
+            for (const command of commands.values())
+              if (command.result.assetId === decision.assetId) command.ownerSubject = null;
             result = { ...input.correlation, outcome, assetId: decision.assetId };
           } else
             result = {
@@ -58,7 +64,11 @@ export function controlledLifecycle() {
               assetId: null,
               reason: decision.kind === 'reject' ? decision.reason : 'unavailable-asset',
             };
-          commands.set(key, { canonical: input.canonical, result: structuredClone(result) });
+          commands.set(key, {
+            canonical: input.canonical,
+            ownerSubject: input.ownerSubject ?? null,
+            result: structuredClone(result),
+          });
           return result;
         });
       }),

@@ -8,7 +8,12 @@ import {
   cleanupWorkerLayer,
   CleanupHealth,
 } from '../src/adapters/cleanup/index.js';
-import { CleanupBytes, CleanupFailure, cleanupLayer } from '../src/capabilities/cleanup/index.js';
+import {
+  Cleanup,
+  CleanupBytes,
+  CleanupFailure,
+  cleanupLayer,
+} from '../src/capabilities/cleanup/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
 import {
@@ -193,6 +198,40 @@ it(
     );
   }
 );
+
+it('keeps expiring commands while Source cleanup is failing', serviceCompositionTests, async () => {
+  await withCleanupOperationsFixture(
+    (_request, response) => response.end(),
+    async ({ authority, url, options, ownWorker }) => {
+      let expirations = 0;
+      const runtime = ManagedRuntime.make(
+        cleanupWorkerLayer({
+          url,
+          credential: authority.broker.service,
+          applications: authority.applications,
+          ...authority.delivery,
+        }).pipe(
+          Layer.provide(
+            Layer.merge(
+              cleanupPostgresLayer(options),
+              Layer.succeed(Cleanup, {
+                run: () =>
+                  Effect.fail(
+                    new CleanupFailure({ operation: 'claim', cause: 'controlled outage' })
+                  ),
+                expireCommands: () => Effect.sync(() => ++expirations),
+              })
+            )
+          )
+        )
+      );
+      ownWorker(() => runtime.dispose());
+      const health = await runtime.runPromise(CleanupHealth);
+      await expect.poll(() => expirations, { timeout: 5000 }).toBeGreaterThan(1);
+      expect(await runtime.runPromise(health.check())).toBe(false);
+    }
+  );
+});
 
 // classification/uncertain: service-composition/integration — tests the cleanup-operations fixture itself and takes its file's classification; no glossary scope fits fixture self-tests.
 it(

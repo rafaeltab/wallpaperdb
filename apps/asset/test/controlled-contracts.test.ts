@@ -79,3 +79,9 @@ materializedBytesContract(drivenAdapterUnitTests, async () => ({
   port: controlledMaterializedBytes(),
   close: async () => {},
 }));
+import { controlledCommandExpiry } from './fixtures/controlled-command-expiry.js';
+import { commandExpiryContract } from './contracts/command-expiry.js';
+commandExpiryContract(drivenAdapterUnitTests, async () => ({
+  ...controlledCommandExpiry(),
+  close: async () => {},
+}));

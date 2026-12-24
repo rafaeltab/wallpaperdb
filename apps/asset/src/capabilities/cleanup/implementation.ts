@@ -1,7 +1,9 @@
-import { Effect, Layer } from 'effect';
+import { Clock, Effect, Layer } from 'effect';
 import { Cleanup, CleanupBytes, CleanupStore, type CleanupWork } from './contract.js';
 
 const materializedPage = 32;
+const commandRetentionMs = 30 * 24 * 60 * 60 * 1000;
+const commandPage = 100;
 
 export const cleanupLayer = Layer.effect(
   Cleanup,
@@ -44,6 +46,10 @@ export const cleanupLayer = Layer.effect(
           }
         }
         return { completed, failed };
+      }),
+      expireCommands: Effect.fn('asset.cleanup.expire-commands')(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        return yield* store.expireCommands(new Date(now - commandRetentionMs), commandPage);
       }),
     };
   })

@@ -26,43 +26,6 @@ export const assetConfiguration = pgTable(
   },
   (table) => [check('asset_configuration_singleton', sql`${table.id} = 1`)]
 );
-export const ownedAssets = pgTable(
-  'owned_assets',
-  {
-    id: text('id').primaryKey(),
-    applicationId: text('application_id').notNull(),
-    deletedAt: timestamp('deleted_at', { withTimezone: true }),
-    assetType: text('asset_type').notNull(),
-    ownerNamespace: text('owner_namespace').notNull(),
-    ownerSubject: text('owner_subject').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    /** Creation order; a bulk generation plan's population ends at its high-water mark. */
-    position: bigint('position', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
-  },
-  (table) => [
-    uniqueIndex('owned_assets_position').on(table.position),
-    index('owned_assets_type_position').on(table.assetType, table.position),
-    check('owned_assets_application_id', sql`${table.applicationId} ~ '^[A-Za-z0-9_-]{1,64}$'`),
-    check('owned_assets_type', sql`${table.assetType} ~ '^[A-Za-z0-9_-]{1,64}$'`),
-    check('owned_assets_namespace', sql`octet_length(${table.ownerNamespace}) BETWEEN 1 AND 256`),
-    check('owned_assets_subject', sql`octet_length(${table.ownerSubject}) BETWEEN 1 AND 256`),
-  ]
-);
-
-export const assetCommands = pgTable(
-  'asset_commands',
-  {
-    applicationId: text('application_id').notNull(),
-    commandId: text('command_id').notNull(),
-    canonical: text('canonical').notNull(),
-    result: jsonb('result').notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.applicationId, table.commandId] }),
-    check('asset_commands_identity', sql`octet_length(${table.commandId}) BETWEEN 1 AND 128`),
-  ]
-);
-
 export const assetResultOutbox = pgTable(
   'asset_result_outbox',
   {
@@ -92,12 +55,19 @@ export const assetResultOutbox = pgTable(
   ]
 );
 
+type SourceState = import('../capabilities/sources/index.js').SourceState;
+type StoredSourceState = Omit<SourceState, 'asset'> & {
+  readonly asset: Omit<SourceState['asset'], 'owner'> & {
+    /** The subject is null once the Asset is deleted. */
+    readonly owner: { readonly namespace: string; subject: string | null };
+  };
+};
 /** One serialization boundary per owned Asset, independent of legacy catalogue rows. */
 export const assetSourceState = pgTable(
   'asset_source_state',
   {
     assetId: text('asset_id').primaryKey(),
-    state: jsonb('state').notNull().$type<import('../capabilities/sources/index.js').SourceState>(),
+    state: jsonb('state').notNull().$type<StoredSourceState>(),
     /** The processing support the Asset was last compared with. Empty while an announcement is
      * owed, as it is for every Asset from before announcements existed. */
     announcedSupport: text('announced_support').notNull().default(''),
@@ -183,6 +153,8 @@ export const sourceCleanup = pgTable(
     id: text('id').primaryKey(),
     assetId: text('asset_id').notNull(),
     applicationId: text('application_id').notNull(),
+    /** The deleted Asset's former owner, kept only until this target is reclaimed. */
+    ownerSubject: text('owner_subject'),
     context: jsonb('context').$type<import('../capabilities/lifecycle/index.js').CommandContext>(),
     target: jsonb('target')
       .notNull()
@@ -203,6 +175,10 @@ export const sourceCleanup = pgTable(
       sql`${table.status} IN ('pending', 'reclaiming', 'completed', 'quarantined')`
     ),
     check('source_cleanup_attempts', sql`${table.attempts} >= 0`),
+    check(
+      'source_cleanup_reclaimed_owner',
+      sql`${table.status} <> 'completed' OR ${table.ownerSubject} IS NULL`
+    ),
   ]
 );
 
@@ -344,3 +320,4 @@ export {
 } from './bulk-generation.js';
 export { analysisInputs } from './analysis-inputs.js';
 export { capabilityAnnouncements, capabilitySupport } from './capability-announcements.js';
+export { assetCommands, ownedAssets } from './owned-assets.js';

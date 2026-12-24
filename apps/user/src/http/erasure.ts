@@ -70,7 +70,13 @@ export async function registerErasureRoutes(
       reply.header('Cache-Control', 'no-store');
       // Clerk retries a 5xx, so events survive until the secret is configured.
       if (!config.clerkWebhookSigningSecret)
-        return send(reply, 503, 'webhook-unavailable', 'Webhook unavailable');
+        return execution.run(
+          Effect.logError('Clerk webhook refused: CLERK_WEBHOOK_SIGNING_SECRET is not set', {
+            cause: { category: 'configuration' },
+          }).pipe(Effect.map(() => send(reply, 503, 'webhook-unavailable', 'Webhook unavailable'))),
+          request,
+          reply
+        );
       const event = await verifiedEvent(request, config.clerkWebhookSigningSecret);
       if (!event) return send(reply, 400, 'invalid-webhook', 'Invalid webhook');
       if (event.type !== 'user.deleted') return reply.code(204).send();

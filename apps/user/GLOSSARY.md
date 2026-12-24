@@ -44,9 +44,9 @@ Published event details expire after the configured rolling retention window (30
 _Avoid_: Event-sourced Profile, permanent history
 
 **User erasure**:
-The permanent removal of a User's Profile, Handle aliases, Profile events and pictures from WallpaperDB, together with their Clerk identity. The User can request it here or delete their account in Clerk.
+The permanent removal of a User's Profile, Handle aliases, Profile events and pictures from the User service, together with their Clerk identity. The User can request it here or delete their account in Clerk.
 _Avoid_: Account deletion, deactivation
 
 **Erasure fence**:
-The Profile ID kept after a User erasure so that late requests and events cannot bring the Profile back. It expires 14 days after Clerk confirms that the identity is gone.
+The Profile ID kept after a User erasure so that late requests and events cannot bring the Profile back.
 _Avoid_: Tombstone, erased Profile

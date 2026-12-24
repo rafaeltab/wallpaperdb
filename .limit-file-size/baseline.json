@@ -114,6 +114,6 @@
     "scripts/local-e2e.test.ts": [63644],
     "scripts/local-e2e.ts": [26337],
     "scripts/makefile.test.ts": [49693],
-    "scripts/setup-worktree.ts": [22540]
+    "scripts/setup-worktree.ts": [20431]
   }
 }

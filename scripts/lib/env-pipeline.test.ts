@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	applyOverrides,
@@ -89,3 +90,29 @@ it.each(["ASSET_ANALYSIS_SERVICE_TOKEN", "ASSET_FIRST_SOURCE_SERVICE_TOKEN"])(
 		).toHaveLength(1);
 	},
 );
+
+describe("Data export service credentials", functionalDetailTests, () => {
+	it("gives User, Wallpaper and Asset the same generated token through their example files", () => {
+		const secrets = parseEnvValues(
+			syncKnownSecretsToContent("", knownUserSecrets),
+		);
+		expect(secrets.USER_EXPORT_SERVICE_TOKEN).toMatch(/^[a-f0-9]{64}$/);
+		for (const service of ["user", "wallpaper", "asset"]) {
+			const example = readFileSync(
+				new URL(`../../apps/${service}/.env.example`, import.meta.url),
+				"utf8",
+			);
+			const applicable = filterApplicableSecrets(
+				secrets,
+				extractKeys(example),
+				`apps/${service}`,
+				() => {},
+			);
+			expect(
+				parseEnvValues(applyOverrides(example, applicable, {}))
+					.USER_EXPORT_SERVICE_TOKEN,
+				service,
+			).toBe(secrets.USER_EXPORT_SERVICE_TOKEN);
+		}
+	});
+});

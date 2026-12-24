@@ -5,8 +5,6 @@ import {
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { GenericContainer, Wait } from 'testcontainers';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import { Pool } from 'pg';
@@ -14,6 +12,7 @@ import sharp from 'sharp';
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { createMigratedDatabase, migrateDatabase } from './fixtures/database.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { renderBrokerConfiguration, provisionAssetBroker } from '../src/adapters/commands/index.js';
 import {
@@ -38,7 +37,7 @@ import {
   InspectionHealth,
 } from '../src/adapters/inspection/index.js';
 import { inspectionLayer } from '../src/capabilities/inspection/index.js';
-import { flakyServiceTests, serviceCompositionTests as svc } from './helpers/tags.js';
+import { serviceCompositionTests as svc } from './helpers/tags.js';
 const authority = parseAuthority(authorityFixture());
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
 const tester = new Tester().withS3().withS3Bucket('composition-private');
@@ -51,7 +50,7 @@ beforeAll(async () => {
   await tester.setup();
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
   pool = new Pool({ connectionString: postgres.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  await migrateDatabase(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   broker = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([
@@ -974,11 +973,14 @@ it(
 
 it(
   'serves byte-free reads across first acceptance and background inspection of real bytes',
-  flakyServiceTests,
+  svc,
   async () => {
+    // The worker inspects the oldest Source first, including any that other tests left pending.
+    const databaseUrl = await createMigratedDatabase(postgres, 'background_inspection');
+    await Effect.runPromise(activateLifecycle(databaseUrl, authority));
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({
-        databaseUrl: postgres.getConnectionUri(),
+        databaseUrl,
         revision: authority.identity,
         ...authority.delivery,
         leaseMs: 1000,
@@ -996,12 +998,12 @@ it(
       bucket: 'composition-private',
     }).pipe(Layer.provide(native));
     const persistence = sourcePostgresLayer({
-      databaseUrl: postgres.getConnectionUri(),
+      databaseUrl,
       ...authority.delivery,
       leaseMs: 1000,
     });
     const inspectionPersistence = inspectionPostgresLayer({
-      databaseUrl: postgres.getConnectionUri(),
+      databaseUrl,
       ...authority.delivery,
       leaseMs: authority.inspection.timeoutMs + 30000,
     });
@@ -1143,7 +1145,6 @@ it(
         }).pipe(Layer.provide(Layer.merge(inspection, inspectionPersistence)))
       );
       await worker.runPromise(InspectionHealth);
-      // The worker first inspects, one child at a time, the Sources earlier tests left pending.
       await expect
         .poll(async () => (await read('metadata')).statusCode, { timeout: 45000 })
         .toBe(200);

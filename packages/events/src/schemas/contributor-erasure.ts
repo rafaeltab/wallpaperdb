@@ -3,10 +3,13 @@ import { OwnerValueSchema } from "./asset-commands.js";
 
 const commandId = z.string().min(1).max(128);
 
-/** User commands Wallpaper over the WALLPAPER stream, which already captures `wallpaper.>`, so
- * both messages share that stream's retention. */
-export const ERASE_CONTRIBUTOR_SUBJECT = "wallpaper.commands.erase-contributor" as const;
-export const CONTRIBUTOR_ERASED_SUBJECT = "wallpaper.results.contributor-erased" as const;
+/** The stream belongs to a NATS account that only User and Wallpaper can use, and keeps messages
+ * for at most 7 days. User may publish only the command and Wallpaper only the result. The
+ * subjects stay outside `wallpaper.>`, which the WALLPAPER stream captures. Each subject is also
+ * the CloudEvent type. */
+export const CONTRIBUTOR_ERASURE_STREAM = "CONTRIBUTOR_ERASURE" as const;
+export const ERASE_CONTRIBUTOR_SUBJECT = "contributor.commands.erase" as const;
+export const CONTRIBUTOR_ERASED_SUBJECT = "contributor.results.erased" as const;
 
 /** CloudEvent data. */
 export const EraseContributorSchema = z

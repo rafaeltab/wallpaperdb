@@ -19,7 +19,8 @@ export const CreateAssetSchema = z
   .strict();
 export const DeleteAssetSchema = z.object({ ...correlation, assetId: utf8(256) }).strict();
 /** Asset takes the Owner namespace from the authenticated application, as it does for
- * CreateAsset. Erasure covers the Owner's Assets from every application in that namespace. */
+ * CreateAsset. Erasure covers the Owner's Assets of every type and from every application in that
+ * namespace, so Asset must grant an application this operation explicitly. */
 export const EraseOwnerSchema = z
   .object({ ...correlation, ownerSubject: OwnerValueSchema })
   .strict();

@@ -10,9 +10,14 @@ import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 import { expireModel } from './fixtures/model-expiry.js';
 
+// One planning pass syncs GitHub and runs about ten child processes. On a loaded 2-CPU machine
+// the slowest wait here took 16 s and the whole test 121 s.
+const planningPass = { timeout: 30_000, interval: 20 };
+const multiplePlanningPasses = { ...serviceCompositionTests, timeout: 180_000 };
+
 it(
   'pauses after three distinct automatic model deadlines and retains their durations after restart',
-  serviceCompositionTests,
+  multiplePlanningPasses,
   async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.UTC(2026, 10, 8, 12));
@@ -107,10 +112,7 @@ it(
       await writeFile(`${host.directory}/release-planning-read`, 'continue discovery');
       const elapsed = [11 * 60_000, 12 * 60_000, 10.5 * 60_000];
       for (let index = 0; index < 3; index++) {
-        await vi.waitFor(async () => expect(await starts()).toHaveLength(index + 1), {
-          timeout: 6000,
-          interval: 20,
-        });
+        await vi.waitFor(async () => expect(await starts()).toHaveLength(index + 1), planningPass);
         // Each provider run gets a different actual elapsed interval. A fixed ten-minute
         // duration, or discovery time charged to model execution, fails these assertions.
         await expireObservedModel(elapsed[index]);
@@ -121,7 +123,7 @@ it(
                 (await requireFixture(running, 'running').app.inject('/api/v2/board')).json().meta
                   .factory.planning.consecutiveModelDeadlineFailures
               ).toBe(1),
-            { timeout: 5000, interval: 20 }
+            planningPass
           );
           const first = (await running.app.inject('/api/v2/board')).json<BoardSnapshot>();
           const acknowledge = Object.values(first.entities.actions).find(
@@ -157,10 +159,7 @@ it(
       await vi.waitFor(
         async () =>
           expect((await requireFixture(running, 'running').schedule()).state.paused).toBe(true),
-        {
-          timeout: 6000,
-          interval: 20,
-        }
+        planningPass
       );
       await vi.waitFor(
         async () => {
@@ -344,21 +343,13 @@ it(
         allowance: resumeState.allowance,
       });
       expect(resumed).toBe('saved');
-      await vi.waitFor(async () => expect(await starts()).toHaveLength(4), {
-        timeout: 6000,
-        interval: 20,
-      });
+      await vi.waitFor(async () => expect(await starts()).toHaveLength(4), planningPass);
       await expireObservedModel(11 * 60_000);
-      await vi.waitFor(
-        async () => {
-          const next = (
-            await requireFixture(running, 'running').app.inject('/api/v2/board')
-          ).json();
-          expect(next.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(1);
-          expect(next.meta.factory.planning.notice.id).not.toBe(notice.id);
-        },
-        { timeout: 6000, interval: 20 }
-      );
+      await vi.waitFor(async () => {
+        const next = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
+        expect(next.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(1);
+        expect(next.meta.factory.planning.notice.id).not.toBe(notice.id);
+      }, planningPass);
       expect((await send(request)).json()).toEqual(receipt);
       expect((await send({ ...request, commandId: randomUUID() })).statusCode).toBe(412);
       expect(
@@ -372,39 +363,31 @@ it(
       const saved = JSON.parse(await readFile(host.configFile, 'utf8'));
       await host.save({ ...saved, planner: { ...saved.planner, status: 'completed' } });
       running = await start();
-      await vi.waitFor(
-        async () => {
-          const planned = (
-            await requireFixture(running, 'running').app.inject('/api/v2/board')
-          ).json();
-          expect(planned.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(0);
-          expect(planned.meta.factory.planning.notice).toEqual(unseen);
-        },
-        { timeout: 6000, interval: 20 }
-      );
+      await vi.waitFor(async () => {
+        const planned = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json();
+        expect(planned.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(0);
+        expect(planned.meta.factory.planning.notice).toEqual(unseen);
+      }, planningPass);
       await running.close();
       running = undefined;
       await host.save(saved);
       const beforeNew = (await starts()).length;
       running = await start();
-      await vi.waitFor(async () => expect(await starts()).toHaveLength(beforeNew + 1), {
-        timeout: 6000,
-        interval: 20,
-      });
-      await expireObservedModel(11 * 60_000);
       await vi.waitFor(
-        async () => {
-          const next = (
-            await requireFixture(running, 'running').app.inject('/api/v2/board')
-          ).json();
-          expect(next.meta.factory.planning).toMatchObject({
-            consecutiveModelDeadlineFailures: 1,
-            pendingNoticeCount: 2,
-            notice: { id: unseen.id },
-          });
-        },
-        { timeout: 6000, interval: 20 }
+        async () => expect(await starts()).toHaveLength(beforeNew + 1),
+        planningPass
       );
+      await expireObservedModel(11 * 60_000);
+      await vi.waitFor(async () => {
+        const next = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
+        expect(next.meta.factory.planning).toMatchObject({
+          consecutiveModelDeadlineFailures: 1,
+          pendingNoticeCount: 2,
+          notice: { id: unseen.id },
+        });
+      }, planningPass);
       const pending = (await running.app.inject('/api/v2/board')).json<BoardSnapshot>();
       const nextAck = Object.values(pending.entities.actions).find(
         (a) => a.kind === 'acknowledge-planning-failures'

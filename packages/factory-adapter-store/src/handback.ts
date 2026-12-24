@@ -8,6 +8,7 @@ import {
   scheduleSchema,
 } from '@wallpaperdb/factory-platform';
 import type { ScheduleState, ScheduleStore } from '@wallpaperdb/factory-capabilities/plan';
+import { newestRecord } from './revisions.js';
 
 type Reader = Pick<BetterSQLite3Database, 'select'>;
 type HandbackGuards = NonNullable<Parameters<ScheduleStore['save']>[1]>;
@@ -31,17 +32,7 @@ function resolveHandbackOwner(
   if (matches.length !== 1) return undefined;
   const owner = matches[0];
   if (!owner) return undefined;
-  const controls = tx
-    .select()
-    .from(records)
-    .where(eq(records.namespace, owner.namespace))
-    .all()
-    .filter((record) => /^control-[0-9]+\.json$/.test(record.name))
-    .map((record) => controlSchema.parse(record.value));
-  const current = controls.reduce<Control | undefined>(
-    (latest, value) => (!latest || value.revision > latest.revision ? value : latest),
-    undefined
-  );
+  const current = newestRecord(tx, owner.namespace, 'control', controlSchema);
   if (
     !current ||
     current.cancelled ||

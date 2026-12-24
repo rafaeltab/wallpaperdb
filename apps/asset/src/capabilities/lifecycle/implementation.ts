@@ -102,7 +102,7 @@ export function lifecycleLayer(policy: LifecyclePolicy) {
           if (namespace === undefined)
             return yield* new LifecycleFailure({
               operation: 'list-owned',
-              cause: 'The calling application has no Owner namespace',
+              cause: 'unknown-application',
             });
           const records = yield* store.owned({ namespace, subject }, after, ownedPageSize + 1);
           const page = records.slice(0, ownedPageSize);

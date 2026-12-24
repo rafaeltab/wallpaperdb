@@ -51,7 +51,7 @@ ensure_stream "WALLPAPER" "wallpaper.>" "0"
 # Profile state changes are retained independently for read-model rebuilds.
 ensure_stream "PROFILE" "profile.>" "0"
 
-# Accepted analysis inputs stay until every analysis has consumed them.
+# Accepted analysis inputs are retained for late and replayed analyses.
 ensure_stream "ASSET" "asset.analysis-input.>" "0"
 
 # Add more streams here as needed

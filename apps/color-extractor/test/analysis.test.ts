@@ -9,11 +9,12 @@ import {
   SourceMeasurements,
   type AnalysisRequest,
   type InputState,
-  type MeasuredSource,
 } from '../src/capabilities/analysis/index.js';
 import { ExtractionUnavailable, type MeasuredImage } from '../src/capabilities/extraction/index.js';
+import { measuredSource, measurementRecordsContract } from './contracts/measurement-records.js';
+import { controlledMeasurements } from './fixtures/controlled-measurements.js';
 import { measuredImage } from './fixtures/measurements.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests, drivenAdapterUnitTests } from './helpers/tags.js';
 
 const request: AnalysisRequest = {
   analysisInputId: 'analysis_1',
@@ -23,11 +24,13 @@ const request: AnalysisRequest = {
   timestamp: '2026-12-24T10:00:00.000Z',
 };
 const bytes = new TextEncoder().encode('first default');
-const keyOf = (source: MeasuredSource) =>
-  [source.assetId, source.sourceId, source.algorithmRevision].join('/');
+const source = measuredSource(request.assetId, request.sourceId);
+
+const controlled = controlledMeasurements();
+measurementRecordsContract(drivenAdapterUnitTests, (use) => Effect.runPromise(use(controlled)));
 
 function harness() {
-  const records = new Map<string, MeasuredImage>();
+  const records = controlledMeasurements();
   const published: { sourceId: string; measured: MeasuredImage }[] = [];
   const measuredBytes: Uint8Array[] = [];
   const input: { state: InputState; failure?: ExtractionUnavailable; onMeasure?: () => void } = {
@@ -53,15 +56,7 @@ function harness() {
               return measuredImage('red');
             }),
         }),
-        Layer.succeed(MeasurementRecords, {
-          find: (source) => Effect.sync(() => records.get(keyOf(source))),
-          record: (source, measured) =>
-            Effect.sync(() => {
-              const kept = records.get(keyOf(source)) ?? measured;
-              records.set(keyOf(source), kept);
-              return kept;
-            }),
-        }),
+        Layer.succeed(MeasurementRecords, records),
         Layer.succeed(SourceColorEvents, {
           publish: ({ sourceId }, measured) =>
             Effect.sync(() => {
@@ -91,7 +86,7 @@ it(
     expect(await f.analyze()).toEqual({ _tag: 'Analyzed' });
     expect(f.measuredBytes).toEqual([bytes]);
     expect(f.published).toEqual([{ sourceId: 'source_first', measured: measuredImage('red') }]);
-    expect([...f.records.keys()]).toEqual(['asset_1/source_first/shade-hue-256-v1']);
+    expect(await Effect.runPromise(f.records.find(source))).toEqual(measuredImage('red'));
   }
 );
 
@@ -106,8 +101,7 @@ it('replays the original measurements after the input bytes expired', capability
 
 it('publishes the measurements another analysis recorded first', capabilityTests, async () => {
   const f = harness();
-  f.input.onMeasure = () =>
-    f.records.set('asset_1/source_first/shade-hue-256-v1', measuredImage('dark-red'));
+  f.input.onMeasure = () => Effect.runSync(f.records.record(source, measuredImage('dark-red')));
   await f.analyze();
   expect(f.published.map((p) => p.measured)).toEqual([measuredImage('dark-red')]);
 });

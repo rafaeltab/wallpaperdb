@@ -13,6 +13,10 @@ export const drivingAdapterIntegrationTests = {
   tags: ['scope/driving-adapter', 'boundary/integration', 'type/contract', examples],
 };
 
+export const drivenAdapterUnitTests = {
+  tags: ['scope/driven-adapter', 'boundary/unit', 'type/contract', examples],
+};
+
 export const drivenAdapterIntegrationTests = {
   tags: ['scope/driven-adapter', 'boundary/integration', 'type/contract', examples],
 };

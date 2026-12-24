@@ -9,6 +9,10 @@ interface Route<Response> {
 }
 
 interface PlaywrightContext {
+	grantPermissions(
+		permissions: string[],
+		options: { origin: string },
+	): Promise<void>;
 	route(
 		url: string,
 		handler: <Response>(route: Route<Response>) => Promise<void>,
@@ -19,8 +23,10 @@ function isPlaywrightContext(context: unknown): context is PlaywrightContext {
 	return typeof context === "object" && context !== null && "route" in context;
 }
 
-async function serveScript<Response>(route: Route<Response>) {
-	if (route.request().resourceType() !== "script") return route.fallback();
+const servedTypes = new Set(["document", "script"]);
+
+async function serveFromNode<Response>(route: Route<Response>) {
+	if (!servedTypes.has(route.request().resourceType())) return route.fallback();
 	try {
 		const response = await route.fetch({ maxRedirects: 0, timeout: 0 });
 		await route.fulfill({ response });
@@ -31,12 +37,11 @@ async function serveScript<Response>(route: Route<Response>) {
 }
 
 /**
- * Fetches a Playwright browser's modules from Vitest's server through Node.
+ * Fetches a Playwright browser's pages and modules from Vitest's server through Node.
  * Chromium fails requests waiting for a connection with ERR_NETWORK_CHANGED when a
- * network interface changes, as it does whenever a container starts or stops. Module
- * graphs exceed Chromium's connections per host, so their requests wait.
+ * network interface changes, as it does whenever a container starts or stops.
  */
-export function serveScriptsFromNode<Options extends object>(
+export function serveModulesFromNode<Options extends object>(
 	option: BrowserProviderOption<Options>,
 ): BrowserProviderOption<Options> {
 	return {
@@ -56,7 +61,10 @@ export function serveScriptsFromNode<Options extends object>(
 					throw new Error("Browser suites require the Playwright provider");
 				if (!served.has(context)) {
 					served.add(context);
-					await context.route(`${new URL(url).origin}/**`, serveScript);
+					const { origin } = new URL(url);
+					// Chromium cannot tell that a page served from Node is local.
+					await context.grantPermissions(["local-network-access"], { origin });
+					await context.route(`${origin}/**`, serveFromNode);
 				}
 				await openPage(sessionId, url, options);
 			};

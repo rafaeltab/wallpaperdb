@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserProviderOption } from "vitest/node";
-import { serveScriptsFromNode } from "../src/node-served-browser.ts";
+import { serveModulesFromNode } from "../src/node-served-browser.ts";
 
 const detail = {
 	tags: [
@@ -29,7 +29,7 @@ function controlledProvider(contexts: Record<string, object>) {
 			close: () => undefined,
 		}),
 	};
-	const provider = serveScriptsFromNode(option).providerFactory(
+	const provider = serveModulesFromNode(option).providerFactory(
 		Object.create(null),
 	);
 	return { provider, visits };
@@ -47,6 +47,7 @@ async function outcomeOf(resourceType: string, fetch: () => Promise<string>) {
 	const outcomes: string[] = [];
 	const { provider } = controlledProvider({
 		one: {
+			grantPermissions: async () => undefined,
 			route: (
 				_pattern: string,
 				handler: (route: ControlledRoute) => Promise<void>,
@@ -64,11 +65,12 @@ async function outcomeOf(resourceType: string, fetch: () => Promise<string>) {
 	return outcomes;
 }
 
-describe("browser scripts served from Node", detail, () => {
+describe("browser modules served from Node", detail, () => {
 	it("routes the server's requests once, before the page loads", async () => {
 		const routed: string[] = [];
 		const { provider, visits } = controlledProvider({
 			one: {
+				grantPermissions: async () => undefined,
 				route: async (pattern: string) => {
 					routed.push(`${pattern} after ${visits.join()}`);
 				},
@@ -82,9 +84,12 @@ describe("browser scripts served from Node", detail, () => {
 		expect(visits).toEqual(["about:blank", url, "about:blank", url]);
 	});
 
-	it("answers a script with the server's response", async () => {
-		expect(await outcomeOf("script", async () => "module")).toEqual(["module"]);
-	});
+	it.for(["document", "script"])(
+		"answers a %s request with the server's response",
+		async (type) => {
+			expect(await outcomeOf(type, async () => "module")).toEqual(["module"]);
+		},
+	);
 
 	it("fails a script the server drops, without asking again", async () => {
 		let requests = 0;
@@ -97,7 +102,7 @@ describe("browser scripts served from Node", detail, () => {
 		expect(requests).toBe(1);
 	});
 
-	it.for(["document", "fetch", "image", "websocket"])(
+	it.for(["fetch", "image", "stylesheet"])(
 		"leaves a %s request to the browser",
 		async (type) => {
 			expect(await outcomeOf(type, async () => "module")).toEqual([

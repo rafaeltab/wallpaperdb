@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Data, Effect, Schema } from 'effect';
+import { Data, Duration, Effect, Schema } from 'effect';
 import {
   DiscardPolicy,
   RetentionPolicy,
@@ -7,6 +7,7 @@ import {
   headers,
   type JsMsg,
   type MsgHdrs,
+  type StreamConfig,
 } from 'nats';
 import { MaintenanceFailure } from '../../capabilities/maintenance/index.js';
 import { broker, type EventsBroker } from './broker.js';
@@ -24,6 +25,24 @@ const failed = (operation: string, message: string) =>
   Effect.fail(
     new MaintenanceFailure({ operation, cause: new QuarantineProtocolError({ message }) })
   );
+
+/** NATS reports an unlimited stream age as zero. */
+const ageLimit = (nanos: number) => (nanos > 0 ? Duration.nanos(BigInt(nanos)) : Duration.infinity);
+
+/** A longer limit loses nothing, so it only warns. */
+const warnAboutLongerRetention = Effect.fnUntraced(function* (config: StreamConfig) {
+  const actual = ageLimit(config.max_age);
+  const expected = ageLimit(maxAge);
+  if (Duration.isGreaterThan(actual, expected))
+    yield* Effect.logWarning(
+      'Quarantine keeps messages longer than expected; they can contain personal data, so a longer limit should be temporary',
+      {
+        'quarantine.stream': stream,
+        'quarantine.age_limit': Duration.format(actual),
+        'quarantine.expected_age_limit': Duration.format(expected),
+      }
+    );
+});
 
 export const ensureQuarantine = Effect.fn('profiles.quarantine.initialize')(function* (
   service: EventsBroker
@@ -52,14 +71,15 @@ export const ensureQuarantine = Effect.fn('profiles.quarantine.initialize')(func
     config.discard !== DiscardPolicy.New ||
     config.max_bytes <= 0 ||
     config.max_bytes > maxBytes ||
-    config.max_age !== maxAge ||
+    Duration.isLessThan(ageLimit(config.max_age), ageLimit(maxAge)) ||
     !config.subjects.includes(subject) ||
     (config.max_msgs_per_subject > 0 && config.discard_new_per_subject !== true)
   )
     return yield* failed(
       'quarantine-configuration',
-      'Quarantine requires file storage, limits retention, discard-new, at most 64 MiB, exactly 30 days and no per-subject eviction'
+      `Quarantine requires file storage, limits retention, discard-new, at most 64 MiB, an age limit of at least ${Duration.format(ageLimit(maxAge))} (found ${Duration.format(ageLimit(config.max_age))}) and no per-subject eviction`
     );
+  yield* warnAboutLongerRetention(config);
 });
 
 function envelope(id: string, type: string, time: string): MsgHdrs {

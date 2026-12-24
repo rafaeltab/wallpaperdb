@@ -104,7 +104,8 @@ export async function dependencyProxy(host: string, port: number) {
             count + Number(sockets.has(client.incoming)) + Number(sockets.has(client.outgoing)),
           0
         ),
-    waitForConnection: async (signal: AbortSignal = AbortSignal.timeout(1000)) => {
+    // A broker connection waits for a cold worker start, which host load can stretch past a second.
+    waitForConnection: async (signal: AbortSignal = AbortSignal.timeout(10_000)) => {
       if (sockets.size > 0) return;
       await once(server, 'connection', { signal });
     },

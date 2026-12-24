@@ -7,6 +7,7 @@ export {
   WorkflowHealth,
 } from './contract.js';
 export type {
+  Creator,
   SourceIntent,
   Wallpaper,
   WallpaperOutcome,

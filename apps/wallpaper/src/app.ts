@@ -1,3 +1,4 @@
+import { serviceAuthenticator } from '@wallpaperdb/auth/service';
 import { Effect, Layer } from 'effect';
 import { creationLayer, WorkflowHealth } from './capabilities/creation/index.js';
 import { workflowPostgresLayer } from './adapters/workflow/index.js';
@@ -79,7 +80,13 @@ export function createApp(config: Config, options: AppOptions = {}) {
               health,
               creatorAuthenticationLayer(workflow.identityProviders)
             ).pipe(Layer.provideMerge(tracingLayer));
-            await registerCreationHttp(app, services, { monitorWorkflow: true });
+            await registerCreationHttp(app, services, {
+              monitorWorkflow: true,
+              contributorReads: {
+                authenticate: serviceAuthenticator({ user: config.userExportServiceToken }),
+                contributorNamespace: workflow.ownerNamespace,
+              },
+            });
           }
         : undefined,
     }

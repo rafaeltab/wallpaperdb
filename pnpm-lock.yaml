@@ -106,6 +106,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
+      '@wallpaperdb/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -991,6 +994,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
+      '@wallpaperdb/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config

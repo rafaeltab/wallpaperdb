@@ -1,6 +1,5 @@
 import { Effect } from 'effect';
 import {
-  AccessExportErased,
   AccessExportUnavailable,
   type ProfileRecords,
   type ProfileRecordStore,
@@ -21,7 +20,7 @@ export function controlledProfileRecords(initial: Readonly<Record<string, Profil
     read: (profileId, eventsAfter) =>
       Effect.suspend((): ReturnType<ProfileRecordStore['read']> => {
         if (control.unavailable) return outage();
-        if (erased.has(profileId)) return Effect.fail(new AccessExportErased());
+        if (erased.has(profileId)) return Effect.succeed(null);
         const account = accounts.get(profileId);
         return Effect.succeed({
           profile: account?.profile ?? null,

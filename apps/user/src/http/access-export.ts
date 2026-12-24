@@ -1,7 +1,6 @@
 import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { type AccessExport, AccessExports } from '../capabilities/access-export/index.js';
-import { profileErased } from '../capabilities/profile/index.js';
 import type { Execution } from './execution.js';
 import { problem } from './problem.js';
 import { sendProfile } from './profile.js';
@@ -35,13 +34,14 @@ export function registerAccessExportRoutes(app: FastifyInstance, execution: Exec
     return execution.run(
       AccessExports.use((exports) => exports.export(principal)).pipe(
         Effect.match({
-          onSuccess: (data) =>
+          onSuccess: (outcome) =>
+            outcome._tag === 'Exported'
+              ? reply
+                  .header('Content-Disposition', 'attachment; filename="wallpaperdb-export.json"')
+                  .send(representation(outcome.data))
+              : sendProfile(reply, outcome),
+          onFailure: () =>
             reply
-              .header('Content-Disposition', 'attachment; filename="wallpaperdb-export.json"')
-              .send(representation(data)),
-          onFailure: (failure) => {
-            if (failure._tag === 'AccessExportErased') return sendProfile(reply, profileErased());
-            return reply
               .code(503)
               .type('application/problem+json')
               .send(
@@ -51,8 +51,7 @@ export function registerAccessExportRoutes(app: FastifyInstance, execution: Exec
                   'Data export unavailable',
                   'Part of your data could not be read, so no export was created. Try again later.'
                 )
-              );
-          },
+              ),
         })
       ),
       request,

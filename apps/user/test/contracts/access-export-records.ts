@@ -15,7 +15,10 @@ const beforeEverything = new Date('2000-01-01T00:00:00.000Z');
 // Later than the wall clock, so an adapter records exactly this acceptance time.
 const at = (minute: number) => new Date(Date.UTC(2040, 0, 1, 0, minute));
 const read = (f: ProfileRecordStoreFixture, profileId: string, eventsAfter = beforeEverything) =>
-  Effect.runPromise(f.store.read(profileId, eventsAfter));
+  Effect.runPromise(f.store.read(profileId, eventsAfter)).then((records) => {
+    if (!records) throw new Error('Expected a User who is not erased');
+    return records;
+  });
 
 const cases: ReadonlyArray<{
   id: string;
@@ -97,10 +100,7 @@ const cases: ReadonlyArray<{
       await f.erase('contract-owner');
       await f.erase('contract-newcomer');
       for (const profileId of ['contract-owner', 'contract-newcomer']) {
-        const failure = await Effect.runPromise(
-          f.store.read(profileId, beforeEverything).pipe(Effect.flip)
-        );
-        expect(failure).toMatchObject({ _tag: 'AccessExportErased' });
+        expect(await Effect.runPromise(f.store.read(profileId, beforeEverything))).toBeNull();
         expect(await isErased(profileId)).toBe(true);
       }
       expect(await isErased('contract-other')).toBe(false);

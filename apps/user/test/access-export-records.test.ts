@@ -63,8 +63,13 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
         store.transact({ profileId, now }, () => ({ _tag: 'Change', mutation }))
       )
     );
-  const read = (profileId: string, eventsAfter = beforeEverything) =>
-    runtime.runPromise(ProfileRecordStore.use((store) => store.read(profileId, eventsAfter)));
+  const read = async (profileId: string) => {
+    const records = await runtime.runPromise(
+      ProfileRecordStore.use((store) => store.read(profileId, beforeEverything))
+    );
+    if (!records) throw new Error('Expected a User who is not erased');
+    return records;
+  };
 
   profileRecordStoreContract(async () => ({
     store: await runtime.runPromise(ProfileRecordStore),

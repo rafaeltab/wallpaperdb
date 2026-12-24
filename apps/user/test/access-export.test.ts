@@ -93,7 +93,7 @@ function owners(accounts: Record<string, Account>) {
   };
   return { layer, setAvailable, erase: records.erase, contacted, during };
 }
-async function exportFor(
+async function outcomeFor(
   profileId: string,
   controlled: ReturnType<typeof owners>,
   profileEvidenceRetentionDays = 30
@@ -106,6 +106,12 @@ async function exportFor(
   } finally {
     await runtime.dispose();
   }
+}
+
+async function exportFor(...request: Parameters<typeof outcomeFor>) {
+  const outcome = await outcomeFor(...request);
+  if (outcome._tag !== 'Exported') throw new Error(`Export rejected: ${outcome.reason}`);
+  return outcome.data;
 }
 
 describe('access export', capabilityTests, () => {
@@ -164,8 +170,9 @@ describe('access export', capabilityTests, () => {
   it('refuses an erased User without contacting the other owners', async () => {
     const controlled = owners({ user_ada: ada() });
     controlled.erase('user_ada');
-    await expect(exportFor('user_ada', controlled)).rejects.toMatchObject({
-      _tag: 'AccessExportErased',
+    expect(await outcomeFor('user_ada', controlled)).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'profile-erased',
     });
     expect(controlled.contacted).toEqual([]);
   });
@@ -173,8 +180,9 @@ describe('access export', capabilityTests, () => {
   it('discards an export whose User is erased while the owners are read', async () => {
     const controlled = owners({ user_ada: ada() });
     controlled.during.wallpapers = () => controlled.erase('user_ada');
-    await expect(exportFor('user_ada', controlled)).rejects.toMatchObject({
-      _tag: 'AccessExportErased',
+    expect(await outcomeFor('user_ada', controlled)).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'profile-erased',
     });
   });
 

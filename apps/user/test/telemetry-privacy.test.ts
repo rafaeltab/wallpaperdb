@@ -39,7 +39,7 @@ async function exportFromChild(
           env: {
             ...process.env,
             TEST_DATABASE_URL: databaseUrl,
-            OTEL_NODE_DISABLED_INSTRUMENTATIONS: 'undici',
+            ...(mode === 'request' ? { OTEL_NODE_DISABLED_INSTRUMENTATIONS: 'undici' } : {}),
           },
         }
       );

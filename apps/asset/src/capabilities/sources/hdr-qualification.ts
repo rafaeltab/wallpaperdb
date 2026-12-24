@@ -87,35 +87,45 @@ function mayKeepRange(input: RenditionPotentialInput) {
   return request.range !== 'preserve' || refSup?.range !== 'sdr';
 }
 
-function mayKeepColor(input: RenditionPotentialInput) {
-  const { request, sourceSup, refSup } = input;
-  const sourceGamut = sourceSup?.gamut ?? null;
-  const gamut =
-    request.gamut === 'inherit'
-      ? sourceGamut
-      : request.gamut === 'preserve'
-        ? (refSup?.gamut ?? null)
-        : request.gamut;
-  if (gamut && !hdrGamuts.has(gamut)) return false;
-  if (gamut && sourceGamut && gamut !== sourceGamut) return false;
-  const sourceDepth = sourceSup?.depth ?? null;
+function requestedGamut({ request, sourceSup, refSup }: RenditionPotentialInput) {
+  if (request.gamut === 'inherit') return sourceSup?.gamut ?? null;
+  return request.gamut === 'preserve' ? (refSup?.gamut ?? null) : request.gamut;
+}
+
+function mayKeepGamut(input: RenditionPotentialInput) {
+  const gamut = requestedGamut(input);
+  if (!gamut) return true;
+  const sourceGamut = input.sourceSup?.gamut ?? gamut;
+  return hdrGamuts.has(gamut) && gamut === sourceGamut;
+}
+
+function mayKeepDepth({ request, sourceSup }: RenditionPotentialInput) {
+  const sourceDepth = sourceSup?.depth;
   if (typeof request.depth !== 'number' || !sourceDepth) return true;
   return sourceDepth.kind === 'single' && sourceDepth.bits === request.depth;
 }
 
-function mayQualifyHdrAvif(input: RenditionPotentialInput): boolean {
-  const { source, request, reference, sourceSup, target } = input;
-  if (!staticAvif(source.facts) || target.exact) return false;
-  if (sourceSup && !hdrAvifSource(source.facts, sourceSup)) return false;
-  if (target.framing === 'exact' || !hdrFramings.has(target.framing)) return false;
+const keptTransparency: ReadonlySet<RenditionPotentialInput['request']['transparency']> = new Set([
+  'inherit',
+  'coerce',
+  'preserve',
+]);
+
+function mayKeepEncoding({ request, reference }: RenditionPotentialInput) {
   if (requestedFormat(request, 'avif', reference.facts) !== 'avif') return false;
   if (requestedMotion(request.motion, 'static', motionOf(reference.facts)) !== 'static')
     return false;
-  const composites =
-    request.transparency !== 'inherit' &&
-    request.transparency !== 'coerce' &&
-    request.transparency !== 'preserve';
-  return !composites && mayKeepRange(input) && mayKeepColor(input);
+  return keptTransparency.has(request.transparency);
+}
+
+function mayQualifyHdrAvif(input: RenditionPotentialInput): boolean {
+  const { source, sourceSup, target } = input;
+  if (!staticAvif(source.facts) || target.exact) return false;
+  if (sourceSup && !hdrAvifSource(source.facts, sourceSup)) return false;
+  if (target.framing === 'exact' || !hdrFramings.has(target.framing)) return false;
+  return (
+    mayKeepEncoding(input) && mayKeepRange(input) && mayKeepGamut(input) && mayKeepDepth(input)
+  );
 }
 
 function hdrAvifOutputs(
@@ -162,15 +172,28 @@ export function combinedQualification(
   };
 }
 
+const keepsJobEncoding = (job: RenditionProcessingJob) =>
+  job.format === 'avif' &&
+  job.motion === 'static' &&
+  job.range === 'hdr' &&
+  hdrGamuts.has(job.gamut) &&
+  job.gamutOperation === 'keep' &&
+  job.alphaOperation.kind === 'keep' &&
+  !job.storedProfile;
+
+/** Whole-frame output no larger than the Source: nothing is padded or enlarged. */
+const keepsJobGeometry = (job: RenditionProcessingJob) =>
+  hdrFramings.has(job.framing) &&
+  job.padding === undefined &&
+  job.contentWidth === job.width &&
+  job.contentHeight === job.height &&
+  job.width <= job.sourceFacts.width &&
+  job.height <= job.sourceFacts.height;
+
 /** The coded depth of a job the same-transfer HDR path runs, or nothing for any other job. */
 export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits | undefined {
   if (job.path !== 'hdr-resize' || job.input || !staticAvif(job.sourceFacts)) return undefined;
-  if (job.format !== 'avif' || job.motion !== 'static' || job.range !== 'hdr') return undefined;
-  if (!hdrGamuts.has(job.gamut) || !hdrFramings.has(job.framing)) return undefined;
-  if (job.gamutOperation !== 'keep' || job.alphaOperation.kind !== 'keep') return undefined;
-  if (job.padding !== undefined || job.storedProfile) return undefined;
-  if (job.contentWidth !== job.width || job.contentHeight !== job.height) return undefined;
-  if (job.width > job.sourceFacts.width || job.height > job.sourceFacts.height) return undefined;
+  if (!keepsJobEncoding(job) || !keepsJobGeometry(job)) return undefined;
   const depth = job.depth;
   return depth.kind === 'single' ? hdrBits.find((bits) => bits === depth.bits) : undefined;
 }

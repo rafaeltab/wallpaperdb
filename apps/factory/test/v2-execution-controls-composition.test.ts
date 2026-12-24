@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import type { FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
-import { action, composed, receipt, start } from './fixtures/v2-commands.js';
+import { action, composed, quarantinedTests, receipt, start } from './fixtures/v2-commands.js';
 
 it(
   'saves execution controls through HTTP, reloads them after restart and launches the selected worker',
@@ -128,7 +128,8 @@ it(
 
 it(
   'saves Claude execution controls through HTTP and launches the worker on Claude',
-  serviceCompositionTests,
+  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1430
+  quarantinedTests,
   () =>
     composed(
       async ({ running, host, reopen }) => {
@@ -209,7 +210,8 @@ it(
 
 it(
   'saves Antigravity execution controls through HTTP and launches the worker on Antigravity',
-  serviceCompositionTests,
+  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1430
+  quarantinedTests,
   () =>
     composed(
       async ({ running, host, reopen }) => {

@@ -73,7 +73,7 @@ function check(
 	const result = capture(command, args, options);
 	if (result.status !== 0)
 		throw new BoatError(
-			`${command} ${args[0]} failed (${result.status}): ${result.stderr.trim()}`,
+			`${command} ${args[0]} failed (${result.status}): ${result.stderr.trim() || result.stdout.trim()}`,
 		);
 	return result.stdout;
 }
@@ -146,18 +146,25 @@ function listIds(args: string[], list: string, key: string) {
  * later. Their snapshots hold the copied secrets and are never resumed.
  */
 function discardExpiredSnapshots() {
-	try {
+	warnOnFailure(() => {
 		const withSnapshots = listIds(
 			["snapshots", "--all"],
 			"snapshots",
 			"sandboxId",
 		);
 		const stopped = listIds(
-			["list", "--label", "repo=wallpaperdb", "--filter", "se"],
+			["list", "--label", "repo=wallpaperdb", "--filter", "s"],
 			"sandboxes",
 			"id",
 		);
-		for (const id of stopped) if (withSnapshots.has(id)) discardSnapshots(id);
+		for (const id of stopped)
+			if (withSnapshots.has(id)) warnOnFailure(() => discardSnapshots(id));
+	});
+}
+
+function warnOnFailure(cleanup: () => void) {
+	try {
+		cleanup();
 	} catch (error) {
 		if (!(error instanceof BoatError)) throw error;
 		console.error(`Could not discard old snapshots: ${error.message}`);
@@ -355,7 +362,9 @@ async function stop() {
 	// --force skips saving the disk, which would only be discarded below.
 	const result = capture("boat", ["stop", id, "--force", "--yes", "--json"]);
 	if (result.status !== 0 && isLive(id))
-		throw new BoatError(`boat stop failed: ${result.stderr.trim()}`);
+		throw new BoatError(
+			`boat stop failed: ${result.stderr.trim() || result.stdout.trim()}`,
+		);
 	const deadline = Date.now() + 5 * 60_000;
 	let state = sandboxState(id);
 	while (state === "stopping" && Date.now() < deadline) {

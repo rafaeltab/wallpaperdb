@@ -51,7 +51,7 @@ if (command === "new") {
 	const ids = readdirSync(state).filter((file) => file.startsWith("live-")).map((file) => file.slice(5));
 	const sandboxes = ids.map((sandbox) => ({ id: sandbox, state: readFileSync(live(sandbox), "utf8") }));
 	const matches = process.argv.includes("repo=" + (process.env.FAKE_BOAT_REPO || "wallpaperdb"));
-	print({ sandboxes: matches ? sandboxes.filter((sandbox) => ["stopped", "error"].includes(sandbox.state)) : [] });
+	print({ sandboxes: matches ? sandboxes.filter((sandbox) => rest.includes("s") && sandbox.state === "stopped") : [] });
 } else if (command === "stop") {
 	// Like boat, a stop erases a sandbox that has no snapshots.
 	if (existsSync(snapshot(id))) writeFileSync(live(id), "stopping");
@@ -61,6 +61,10 @@ if (command === "new") {
 	const padding = "x".repeat(Number(process.env.FAKE_BOAT_SNAPSHOT_BYTES || "0"));
 	print({ snapshots: ids.map((sandboxId) => ({ sandboxId, padding })) });
 } else if (command === "snapshot") {
+	if (rest.includes(process.env.FAKE_BOAT_UNDELETABLE)) {
+		print({ error: "deletion refused" });
+		process.exit(1);
+	}
 	rmSync(snapshot(rest[rest.indexOf("--all") + 1]), { force: true });
 } else if (command === "ssh") {
 	mkdirSync(home, { recursive: true });
@@ -351,6 +355,21 @@ describe("boat sandbox", commandTests, () => {
 		expect(f.sandboxState("bx_fake1")).toBe("stopped");
 		expect(f.hasSnapshot("bx_fake1")).toBe(false);
 		expect(f.hasSnapshot("bx_fake2")).toBe(true);
+	});
+
+	test("start warns about a snapshot it can't discard and discards the others", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		expect(f.boat("start", { BOAT_NAME: "second" }).status).toBe(0);
+		f.expire("bx_fake1");
+		f.expire("bx_fake2");
+
+		const result = f.boat("start", { FAKE_BOAT_UNDELETABLE: "bx_fake1" });
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stderr).toContain("deletion refused");
+		expect(f.hasSnapshot("bx_fake1")).toBe(true);
+		expect(f.hasSnapshot("bx_fake2")).toBe(false);
 	});
 
 	test("start leaves the snapshots of other repositories' sandboxes alone", (t) => {

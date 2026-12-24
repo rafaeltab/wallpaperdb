@@ -159,6 +159,44 @@ it(
   }
 );
 
+it('refuses creation for an erased contributor as gone', drivingAdapterUnitTests, async () => {
+  const app = Fastify();
+  await registerCreationHttp(
+    app,
+    Layer.mergeAll(
+      Layer.succeed(CreatorAuthentication, {
+        verify: () => Effect.succeed({ namespace: 'authors', subject: 'creator' }),
+      }),
+      Layer.succeed(Creation, {
+        list: () => Effect.succeed([]),
+        begin: () => Effect.succeed({ kind: 'contributor-erased' }),
+        get: () => Effect.succeed({ kind: 'unavailable' }),
+        expectSource: () => Effect.succeed({ kind: 'unavailable' }),
+        assetResult: () => Effect.succeed('ignored'),
+        sourceAccepted: () => Effect.succeed('ignored'),
+      }),
+      Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) })
+    )
+  );
+  try {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/wallpapers',
+      headers: { 'idempotency-key': 'key' },
+      payload: {},
+    });
+    expect(response.statusCode).toBe(410);
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.json()).toEqual({
+      status: 410,
+      title: 'contributor erased',
+      type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/contributor-erased.md',
+    });
+  } finally {
+    await app.close();
+  }
+});
+
 it.each([
   {
     authorization: undefined,

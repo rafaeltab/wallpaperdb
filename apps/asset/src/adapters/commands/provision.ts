@@ -93,6 +93,7 @@ export function renderBrokerConfiguration(authority: Authority): string {
     accounts: {
       LEGACY: { jetstream: 'enabled', users: [{ user: 'legacy', password: '' }] },
       ...accounts,
+      // One account for both sides: a forged message could only reach the side that forged it.
       CONTRIBUTOR_ERASURE: {
         jetstream: 'enabled',
         users: [
@@ -145,6 +146,7 @@ async function ensureProtectedStream(
       existing.config.storage !== StorageType.File ||
       existing.config.retention !== RetentionPolicy.Limits ||
       existing.config.discard !== DiscardPolicy.New ||
+      (config.max_age === 0 && existing.config.max_age !== 0) ||
       retainedAge(existing.config.max_age, config.max_age) < config.max_age ||
       existing.config.subject_transform ||
       existing.config.sources?.length ||

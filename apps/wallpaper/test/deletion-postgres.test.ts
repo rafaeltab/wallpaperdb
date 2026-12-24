@@ -1,5 +1,6 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
+import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
 import { WorkflowDelivery } from '../src/capabilities/creation/index.js';
 import { deletionRuntime, deletionStoreContract, erase } from './contracts/deletion-store.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -112,6 +114,65 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
     expect(await tablesHolding(...names)).toEqual([]);
   });
 
+  it('removes a retained Source confirmation, and recovers a retained creation result', async () => {
+    await using s = setup();
+    const retain = (id: string, type: string, data: Record<string, unknown>) =>
+      s.runtime.runPromise(
+        WorkflowDelivery.use((d) =>
+          d.quarantine(id, JSON.stringify(assetEvent(id, type, data)), 'confirmation-exhausted')
+        )
+      );
+    const attached = await s.attach('pg-retained', 'attached');
+    await retain('pg-source', 'asset.source.accepted', {
+      assetId: attached.assetId,
+      assetType: 'wallpaper',
+      candidateId: 'pg-retained-candidate',
+      sourceId: 'pg-retained-source',
+      defaultSourceId: 'pg-retained-source',
+      initialAnalysisSourceId: 'pg-retained-source',
+      sourceSetRevision: '1',
+      deliveryRevision: '1',
+    });
+    const begun = await s.begin('pg-retained', 'begun');
+    await retain(begun.creationEventId, 'asset.command.result', {
+      commandId: begun.commandId,
+      applicationReference: begun.id,
+      outcome: 'created',
+      assetId: 'pg-retained-late',
+    });
+    await s.deletion((d) => d.deleteWallpaper(attached.id));
+    await s.deletion((d) => d.deleteWallpaper(begun.id));
+    expect(await tablesHolding('pg-retained-candidate', 'pg-retained-source')).toEqual([]);
+    const recovery = recoverConfirmation(quarantineId(begun.creationEventId));
+    expect(await s.runtime.runPromise(recovery)).toBe(true);
+    expect(await s.claimed(begun.id)).toMatchObject([
+      { destination: 'asset-delete', event: { data: { assetId: 'pg-retained-late' } } },
+    ]);
+  });
+
+  it('keeps a refused Asset deletion open when an operator replays it', async () => {
+    await using s = setup();
+    const { id, assetId } = await s.attach('pg-refused', 'key');
+    await s.deletion((d) => d.deleteWallpaper(id));
+    const refusal = assetEvent(`asset-delete:${id}`, 'asset.command.result', {
+      commandId: `delete:${id}`,
+      applicationReference: id,
+      outcome: 'rejected',
+      assetId,
+      reason: 'unavailable-asset',
+    });
+    await s.runtime.runPromise(
+      WorkflowDelivery.use((d) =>
+        d.quarantine(refusal.id, JSON.stringify(refusal), 'rejected-deletion')
+      )
+    );
+    const recoveryId = quarantineId(refusal.id);
+    expect(await s.runtime.runPromise(recoverConfirmation(recoveryId))).toBe(false);
+    expect(
+      await s.runtime.runPromise(WorkflowDelivery.use((d) => d.retainedConfirmation(recoveryId)))
+    ).toBe(JSON.stringify(refusal));
+  });
+
   it.each(['complete', 'failed'] as const)(
     'deletes the late Asset when a sender had claimed its creation and then reports it %s',
     async (settlement) => {
@@ -203,6 +264,23 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
     );
     expect(rows).toEqual([{ count: 5 }]);
   });
+});
+
+const quarantineId = (id: string) => createHash('sha256').update(id).digest('hex');
+const assetEvent = (causationid: string, type: string, data: Record<string, unknown>) => ({
+  specversion: '1.0',
+  id: causationid,
+  source: 'https://wallpaperdb/asset',
+  type,
+  time: '2026-12-24T00:00:00.000Z',
+  datacontenttype: 'application/json',
+  causationsource:
+    type === 'asset.command.result'
+      ? 'https://wallpaperdb/wallpaper'
+      : 'https://wallpaperdb/asset/authors',
+  causationid,
+  correlationid: 'intent',
+  data,
 });
 
 async function waitingSessions() {

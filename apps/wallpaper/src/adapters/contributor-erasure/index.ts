@@ -31,7 +31,7 @@ const sweepMs = 60_000;
 /** Well within the consumer's 30-second acknowledgement deadline. */
 const progressMs = 10_000;
 
-export function contributorErasureLayer(options: Options) {
+export function contributorErasureLayer(options: Options, connectToBroker = connect) {
   return Layer.effect(
     ErasureHealth,
     Effect.gen(function* () {
@@ -56,7 +56,7 @@ export function contributorErasureLayer(options: Options) {
           const url = new URL(options.natsUrl);
           url.username = '';
           url.password = '';
-          return connect({
+          return connectToBroker({
             servers: url.toString(),
             user: options.contributorErasure.credential.user,
             pass: options.contributorErasure.credential.password,
@@ -98,7 +98,7 @@ export function contributorErasureLayer(options: Options) {
             : null;
         const work = !command
           ? quarantine(message, 'invalid-erasure')
-          : message.info.redeliveryCount >= options.maxAttempts
+          : message.info.deliveryCount > options.maxAttempts
             ? quarantine(message, 'exhausted-erasure')
             : deletion
                 .eraseContributor(command)
@@ -135,7 +135,7 @@ export function contributorErasureLayer(options: Options) {
               message.nak(
                 Math.min(
                   maxRetryDelayMs,
-                  options.retryDelayMs * 2 ** Math.min(message.info.redeliveryCount, 16)
+                  options.retryDelayMs * 2 ** Math.min(message.info.deliveryCount - 1, 16)
                 )
               )
             )

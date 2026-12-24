@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
-import { expect, test } from "vitest";
+import { syncBuiltinESMExports } from "node:module";
+import { createServer } from "node:net";
+import { expect, test, vi } from "vitest";
 import { freePorts } from "./test-ports.ts";
 import { packageInterfaceTests } from "./test-tags.ts";
 
@@ -63,29 +65,36 @@ async function listen(port: number) {
 	}
 }
 
+async function occupyPort() {
+	for (let port = 20000; port < ephemeralFloor(); port++) {
+		const server = (await isUnclaimed(port)) && (await listen(port));
+		if (server) return { port, server };
+	}
+	throw new Error("No port left to occupy");
+}
+
 test(
 	"a fixture port stays claimed, and a candidate already in use does not",
 	packageInterfaceTests,
 	async () => {
-		const inUse = new Map<number, Server>();
+		const occupied = await occupyPort();
+		const pick = vi
+			.spyOn(crypto, "randomInt")
+			.mockImplementationOnce(() => occupied.port);
+		syncBuiltinESMExports();
 		try {
-			// Enough occupied ports that 500 random picks are certain to hit some.
-			for (let port = 20000; inUse.size < 500; port++) {
-				const server = (await isUnclaimed(port)) && (await listen(port));
-				if (server) inUse.set(port, server);
-			}
-			const claimed = async (ports: Iterable<number>) => {
-				const result: number[] = [];
-				for (const port of ports)
-					if (!(await isUnclaimed(port))) result.push(port);
-				return result;
-			};
-			const ports = await freePorts(500);
-			expect(await claimed(ports)).toEqual(ports);
-			// Another process may briefly claim one while it checks it.
-			await expect.poll(() => claimed(inUse.keys())).toEqual([]);
+			const [port] = await freePorts(1);
+			expect(pick.mock.calls.length).toBeGreaterThan(1);
+			expect(port).not.toBe(occupied.port);
+			expect(await isUnclaimed(port)).toBe(false);
+			// Another process may briefly claim the port while it checks it.
+			await expect
+				.poll(() => isUnclaimed(occupied.port), { timeout: 10_000 })
+				.toBe(true);
 		} finally {
-			for (const server of inUse.values()) server.close();
+			pick.mockRestore();
+			syncBuiltinESMExports();
+			occupied.server.close();
 		}
 	},
 );

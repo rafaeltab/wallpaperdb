@@ -6,7 +6,7 @@ import {
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { limitedSourceStorage } from './fixtures/native.js';
 import {
   SourceBytes,
@@ -29,11 +29,16 @@ afterAll(() => tester.destroy());
 
 it.each(['hung', 'failed'] as const)(
   'closes a %s actual S3/HTTP stream and promptly releases its accepted protection',
-  { tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'] },
+  serviceCompositionTests,
   async (mode) => {
     const s3 = tester.getS3(),
       owner = { namespace: 'test', subject: 'owner' },
       upstream = new URL(s3.endpoints.fromHost);
+    const readLifetimeMs = 30000;
+    // Ends the open read: the hung stream outlives its lifetime, or the upstream connection fails.
+    let endRead = () => {
+      vi.advanceTimersByTime(readLifetimeMs);
+    };
     const active = new Set<import('node:http').IncomingMessage>();
     const proxy = createServer((incoming, outgoing) => {
       const forwarded = request(
@@ -58,7 +63,7 @@ it.each(['hung', 'failed'] as const)(
             if (Buffer.isBuffer(first)) outgoing.write(first);
             outgoing.flushHeaders();
             response.pause();
-            if (mode === 'failed') setImmediate(() => outgoing.destroy());
+            if (mode === 'failed') endRead = () => outgoing.destroy();
           });
         }
       );
@@ -101,7 +106,7 @@ it.each(['hung', 'failed'] as const)(
     const sourceServices = sourcesLayer({
       revision: 'one',
       types: initialSourcePolicies,
-      readLifetimeMs: 100,
+      readLifetimeMs,
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -164,16 +169,21 @@ it.each(['hung', 'failed'] as const)(
         await direct.dispose();
       }
       const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      // The lifetime of the open stream only elapses when the test advances it.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       const guard = AbortSignal.timeout(3000);
       const response = await fetch(`${address}/assets/asset/sources/${sourceId}/original`, {
         signal: guard,
       });
       expect(response.status).toBe(200);
+      expect(reads.size).toBe(1);
+      endRead();
       await expect(response.arrayBuffer()).rejects.toBeDefined();
       expect(guard.aborted).toBe(false);
       await expect.poll(() => reads.size).toBe(0);
       await expect.poll(() => active.size).toBe(0);
     } finally {
+      vi.useRealTimers();
       await app.close();
       await runtime.dispose();
       for (const response of active) response.destroy();

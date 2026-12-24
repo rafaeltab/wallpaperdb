@@ -9,6 +9,7 @@ describe('controlled ProfileStore contract', drivenAdapterUnitTests, () => {
     return {
       store: controlled.store,
       occurrences: async () => controlled.transitions.length,
+      erase: async (profileId) => controlled.erase(profileId),
     };
   });
 });

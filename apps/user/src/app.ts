@@ -9,6 +9,7 @@ import {
   EventsHealth,
   ConsumerHealth,
 } from './adapters/events/index.js';
+import { clerkIdentityDeletionLayer, erasureStoreLayer } from './adapters/erasure/index.js';
 import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
 import { pictureCodecLayer } from './adapters/pictures/index.js';
 import {
@@ -17,6 +18,7 @@ import {
   pictureSourceLayer,
 } from './adapters/picture-imports/index.js';
 import { Identities, profilesLayer } from './capabilities/profile/index.js';
+import { Erasures, erasuresLayer, IdentityDeletion } from './capabilities/erasure/index.js';
 import { picturesLayer } from './capabilities/pictures/index.js';
 import { PictureImports, pictureImportsLayer } from './capabilities/picture-imports/index.js';
 import { Maintenance, maintenanceLayer } from './capabilities/maintenance/index.js';
@@ -36,6 +38,7 @@ export interface AppOptions {
   readonly shutdownTimeoutMs?: number;
   readonly otelHealthy?: boolean;
   readonly identities?: Identities;
+  readonly identityDeletion?: IdentityDeletion;
   readonly workers?: boolean;
 }
 /** The attachment workflow's durable state; each caller names the database it runs on. */
@@ -72,6 +75,16 @@ export function userLayer(config: Config, options: AppOptions = {}) {
         options.identities
           ? Layer.succeed(Identities, options.identities)
           : clerkIdentitiesLayer({ clerkSecretKey: config.clerkSecretKey })
+      )
+    )
+  );
+  const erasures = erasuresLayer.pipe(
+    Layer.provide(
+      Layer.merge(
+        erasureStoreLayer.pipe(Layer.provide(database)),
+        options.identityDeletion
+          ? Layer.succeed(IdentityDeletion, options.identityDeletion)
+          : clerkIdentityDeletionLayer({ clerkSecretKey: config.clerkSecretKey })
       )
     )
   );
@@ -128,6 +141,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
           Effect.gen(function* () {
             const jobs = yield* Maintenance;
             const pictureImports = yield* PictureImports;
+            const erasure = yield* Erasures;
             return workerLayer(
               [
                 {
@@ -158,11 +172,24 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                       .cleanupEvents(new Date(), stopping)
                       .pipe(Effect.map((result) => result.failed === 0)),
                 },
+                {
+                  name: 'identity-deletion',
+                  intervalMs: 1000,
+                  run: (stopping) =>
+                    erasure
+                      .deleteIdentities(stopping)
+                      .pipe(Effect.map((result) => result.failed === 0)),
+                },
+                {
+                  name: 'erasure-retention',
+                  intervalMs: 60_000,
+                  run: () => erasure.removeExpired().pipe(Effect.as(true)),
+                },
               ],
               options.shutdownTimeoutMs
             );
           })
-        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports)));
+        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports, erasures)));
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
@@ -189,6 +216,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   const services = Layer.mergeAll(
     profiles,
     pictures,
+    erasures,
     maintenance,
     availabilityLayer.pipe(Layer.provide(probe))
   ).pipe(Layer.provideMerge(database), Layer.provideMerge(tracingLayer));
@@ -203,6 +231,7 @@ export function createApp(config: Config, options: AppOptions = {}) {
       nodeEnv: config.nodeEnv,
       port: config.port,
       clerkSecretKey: config.clerkSecretKey,
+      clerkWebhookSigningSecret: config.clerkWebhookSigningSecret,
     },
     userLayer(config, options),
     {

@@ -10,7 +10,8 @@ export interface SourceIntent {
 }
 export interface PictureAttachment {
   readonly id: string;
-  readonly profileId: string;
+  /** Null after the Profile was erased, while its Asset still has to be deleted. */
+  readonly profileId: string | null;
   readonly key: string;
   /** Absent for an attachment the owner started. */
   readonly origin?: 'clerk-import';

@@ -40,5 +40,13 @@ _Avoid_: Description, bio
 
 **Profile event**:
 An append-only record of an accepted change to a Profile or its Handle aliases. Profile events explain recent state changes but are not the source of current Profile state.
-Published event details expire after the configured rolling retention window (30 days by default). Unpublished events remain available for delivery; their age still limits Handle reactivation. Current state and active routing claims survive evidence cleanup.
+Published event details expire after the configured rolling retention window (30 days by default). Unpublished events remain available for delivery; their age still limits Handle reactivation. Current state and active routing claims survive evidence cleanup. User erasure removes them all at once.
 _Avoid_: Event-sourced Profile, permanent history
+
+**User erasure**:
+The permanent removal of a User's Profile, Handle aliases, Profile events and pictures from WallpaperDB, together with their Clerk identity. The User can request it here or delete their account in Clerk.
+_Avoid_: Account deletion, deactivation
+
+**Erasure fence**:
+The Profile ID kept after a User erasure so that late requests and events cannot bring the Profile back. It expires 14 days after Clerk confirms that the identity is gone.
+_Avoid_: Tombstone, erased Profile

@@ -2,10 +2,7 @@ import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
 import { Clock, Data, Effect, Layer, Random } from 'effect';
 import type {
   ExternalIdentity,
-  OwnerProfile,
-  Profile,
   ProfileDecision,
-  ProfilePictureHdr,
   ProfilePolicy,
   ProfilePrincipal,
   ProfileRejection,
@@ -53,6 +50,10 @@ export function reject(reason: RejectionReason, message: string): ProfileRejecti
 
 export function versionConflict() {
   return reject('version-conflict', messages.profileChanged);
+}
+
+export function profileErased() {
+  return reject('profile-erased', messages.profileErased);
 }
 
 function normalizeName(value: string) {
@@ -344,6 +345,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
           const now = new Date(yield* Clock.currentTimeMillis);
           const existing = yield* store.read(principal.profileId, now);
           if (existing) return { _tag: 'Success', profile: existing } as const;
+          if (yield* store.isErased(principal.profileId)) return profileErased();
           const identity = yield* identities.getIdentity(principal.profileId);
           const { displayName, base } = initialProfileNaming(identity, principal.profileId, policy);
           for (let attempt = 0; attempt < 100; attempt++) {
@@ -370,6 +372,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
             if (profile) return { _tag: 'Success', profile } as const;
             const raced = yield* store.read(principal.profileId, now);
             if (raced) return { _tag: 'Success', profile: raced } as const;
+            if (yield* store.isErased(principal.profileId)) return profileErased();
           }
           return yield* Effect.fail(
             new ProfileUnavailable({
@@ -443,46 +446,5 @@ function decideAlias(
       before: targetClaim.expiresAt.toISOString(),
       reason: 'immediate',
     },
-  };
-}
-
-/** Resolve all owner-facing limits and historical-handle availability in one place. */
-export function describeOwnerProfile(
-  profile: Profile,
-  aliases: OwnerProfile['aliases'],
-  history: Array<{ handle: string; eligibleUntil: string }>,
-  claims: readonly { handle: string; profileId: string }[],
-  pictureImportStatus: OwnerProfile['pictureImportStatus'],
-  policy: ProfilePolicy,
-  pictureHdr?: ProfilePictureHdr | null
-): OwnerProfile {
-  const retained = new Set(
-    aliases.filter((alias) => alias.expiresAt === null).map((alias) => alias.handle)
-  );
-  const claimedByOthers = new Set(
-    claims.filter((claim) => claim.profileId !== profile.id).map((claim) => claim.handle)
-  );
-  return {
-    ...profile,
-    ...(pictureHdr ? { pictureHdr } : {}),
-    aliases,
-    pictureImportStatus,
-    biographyMaxLength: policy.profileBiographyMaxLength,
-    retainedAliasLimit: policy.profileRetainedAliasLimit,
-    pictureUploadLimits: {
-      maxBytes: policy.profilePictureMaxBytes,
-      maxPixels: policy.profilePictureMaxPixels,
-      maxDecodedBytes: policy.profilePictureMaxDecodedBytes,
-    },
-    historicalHandles: history
-      .filter((entry) => entry.handle !== profile.handle && !retained.has(entry.handle))
-      .map((entry) => ({
-        ...entry,
-        unavailableReason: claimedByOthers.has(entry.handle)
-          ? 'claimed'
-          : retained.size >= policy.profileRetainedAliasLimit
-            ? 'alias-limit'
-            : null,
-      })),
   };
 }

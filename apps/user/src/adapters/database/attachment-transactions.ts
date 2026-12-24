@@ -3,6 +3,7 @@ import type { PictureAttachment } from '../../capabilities/picture-attachments/i
 import {
   attachmentOutbox,
   attachmentQuarantine,
+  attachmentSourceIntents,
   pictureAttachmentIntents,
   pictureAttachmentSlots,
 } from '../../db/schema.js';
@@ -55,12 +56,33 @@ export async function reconcileAttention(tx: DatabaseTransaction, intent: Pictur
     .where(eq(pictureAttachmentIntents.id, intent.id));
 }
 
+function isErasedAndSettled(intent: PictureAttachment): boolean {
+  return intent.profileId === null && (intent.deletion === 'complete' || intent.state === 'failed');
+}
+
+async function discardAttachment(tx: DatabaseTransaction, intent: PictureAttachment) {
+  await tx
+    .delete(attachmentQuarantine)
+    .where(
+      or(
+        eq(attachmentQuarantine.applicationReference, intent.id),
+        intent.assetId ? eq(attachmentQuarantine.assetId, intent.assetId) : undefined
+      )
+    );
+  await tx
+    .delete(attachmentSourceIntents)
+    .where(eq(attachmentSourceIntents.attachmentId, intent.id));
+  await tx.delete(attachmentOutbox).where(eq(attachmentOutbox.attachmentId, intent.id));
+  await tx.delete(pictureAttachmentIntents).where(eq(pictureAttachmentIntents.id, intent.id));
+}
+
 /** The caller owns the Profile row lock. These writes share its local transaction. */
 export async function persistAttachment(
   tx: DatabaseTransaction,
   intent: PictureAttachment,
   creation = false
 ) {
+  if (isErasedAndSettled(intent)) return discardAttachment(tx, intent);
   await tx
     .insert(pictureAttachmentIntents)
     .values({
@@ -72,7 +94,7 @@ export async function persistAttachment(
     })
     .onConflictDoUpdate({
       target: pictureAttachmentIntents.id,
-      set: { assetId: intent.assetId, state: intent },
+      set: { profileId: intent.profileId, key: intent.key, assetId: intent.assetId, state: intent },
     });
   const deleting = intent.deletion === 'pending' && intent.assetId !== null;
   if (creation || deleting) {
@@ -140,4 +162,44 @@ export async function fencePendingAttachment(
   intent.state = removed ? 'cancelled' : 'conflicted';
   if (intent.assetId) intent.deletion = 'pending';
   await persistAttachment(tx, intent);
+}
+
+/** The caller owns the Profile row lock and deletes the Profile in the same transaction. An
+ * intent survives, without its owner, only while Asset may still hold an Asset for it. */
+export async function eraseAttachments(tx: DatabaseTransaction, profileId: string) {
+  await tx.delete(pictureAttachmentSlots).where(eq(pictureAttachmentSlots.profileId, profileId));
+  const records = await tx
+    .select()
+    .from(pictureAttachmentIntents)
+    .where(eq(pictureAttachmentIntents.profileId, profileId))
+    .for('update');
+  for (const { state: intent } of records) {
+    // The creation command names the Owner, so an unpublished one is withdrawn.
+    const [creation] = await tx
+      .delete(attachmentOutbox)
+      .where(eq(attachmentOutbox.id, intent.creationEventId))
+      .returning();
+    const neverSent =
+      creation?.status === 'pending' &&
+      creation.attempts === 0 &&
+      !intent.attentionPublications?.includes(creation.id);
+    const settled = intent.assetId
+      ? intent.deletion === 'complete'
+      : intent.state === 'failed' || neverSent;
+    if (settled) {
+      await discardAttachment(tx, intent);
+      continue;
+    }
+    await tx
+      .delete(attachmentSourceIntents)
+      .where(eq(attachmentSourceIntents.attachmentId, intent.id));
+    await persistAttachment(tx, {
+      ...intent,
+      profileId: null,
+      key: intent.id,
+      state: 'cancelled',
+      sourceIntent: null,
+      deletion: intent.assetId ? 'pending' : 'none',
+    });
+  }
 }

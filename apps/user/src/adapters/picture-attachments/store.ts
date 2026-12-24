@@ -175,17 +175,29 @@ async function resolveIntentSelection(tx: AttachmentTransaction, selector: Attac
   return { profileId: selected?.profileId, selectedId: selected?.id };
 }
 
-function decideMissingAttachment<A>(
+/** An erased Profile leaves its intent until Asset confirms the deletion. */
+async function changeErasedAttachment<A>(
+  tx: AttachmentTransaction,
+  selectedId: string | undefined,
   decide: (snapshot: AttachmentSnapshot) => AttachmentTransition<A>
-): A {
-  return decideAttachment(decide, {
-    intent: null,
+): Promise<A> {
+  const [record] = selectedId
+    ? await tx
+        .select()
+        .from(pictureAttachmentIntents)
+        .where(eq(pictureAttachmentIntents.id, selectedId))
+        .for('update')
+    : [];
+  const changed = decideAttachment(decide, {
+    intent: record?.state ?? null,
     previous: null,
     profile: null,
-    existing: false,
+    existing: record !== undefined,
     registered: false,
     importing: false,
-  }).result;
+  });
+  if (record && changed.intent) await persistAttachment(tx, changed.intent);
+  return changed.result;
 }
 
 const attachmentTrace = ({
@@ -345,13 +357,10 @@ export function attachmentPostgresLayer(options: {
             return yield* query('transition', (db) =>
               db.transaction(async (tx) => {
                 const { profileId, selectedId } = await resolveIntentSelection(tx, selector);
-                if (!profileId) return decideMissingAttachment(decide);
-                const [profile] = await tx
-                  .select()
-                  .from(profiles)
-                  .where(eq(profiles.id, profileId))
-                  .for('update');
-                if (!profile) return decideMissingAttachment(decide);
+                const [profile] = profileId
+                  ? await tx.select().from(profiles).where(eq(profiles.id, profileId)).for('update')
+                  : [];
+                if (!profileId || !profile) return changeErasedAttachment(tx, selectedId, decide);
                 const { snapshot, slotIntentId, creationId } = await loadLockedSnapshot(
                   tx,
                   selector,

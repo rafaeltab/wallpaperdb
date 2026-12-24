@@ -14,6 +14,7 @@ import {
   type ProfileSnapshot,
   ProfileStore,
   ProfileUnavailable,
+  profileErased,
   reject,
   versionConflict,
 } from '../../capabilities/profile/index.js';
@@ -34,6 +35,8 @@ import {
   endPictureImport,
   fencePendingAttachment,
   isPendingAttachment,
+  isProfileErased,
+  lockProfileIdentity,
   type ProfileEventTraceMetadata,
   ProfileInvariant,
   selectedAttachment,
@@ -163,6 +166,7 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
           Effect.withSpan(`profiles.store.${name}`)
         );
       const adapter: ProfileStore = {
+        isErased: (profileId) => operation('is-erased', (db) => isProfileErased(db, profileId)),
         read: (profileId, now) =>
           operation('read-profile', (db) =>
             db.transaction(async (tx) => {
@@ -178,6 +182,8 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
           operation('create-profile', async (db, metadata) => {
             try {
               return await db.transaction(async (tx) => {
+                await lockProfileIdentity(tx, input.profileId);
+                if (await isProfileErased(tx, input.profileId)) return null;
                 const [raced] = await tx
                   .select()
                   .from(profiles)
@@ -224,7 +230,13 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
                   .from(profiles)
                   .where(eq(profiles.id, query.profileId))
                   .for('update');
-                if (!current) return { outcome: versionConflict(), changed: false };
+                if (!current)
+                  return {
+                    outcome: (await isProfileErased(tx, query.profileId))
+                      ? profileErased()
+                      : versionConflict(),
+                    changed: false,
+                  };
                 const snapshot = await loadMutationSnapshot(tx, current, query, policy);
                 const { profile, observedAt } = snapshot;
                 let decision: ProfileDecision;

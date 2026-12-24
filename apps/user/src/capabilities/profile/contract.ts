@@ -74,7 +74,8 @@ export type RejectionReason =
   | 'alias-not-scheduled'
   | 'handle-unavailable'
   | 'handle-cooldown'
-  | 'version-conflict';
+  | 'version-conflict'
+  | 'profile-erased';
 
 export interface ProfileRejection {
   readonly _tag: 'Rejected';
@@ -173,8 +174,11 @@ export interface ProfileQuery {
  * results are detached values, including their mutable Date fields; callers
  * cannot write to persistence by mutating a returned Profile.
  * The decision must not escape its scope or perform external effects.
+ * An erased Profile cannot be created or changed: create returns null and transact
+ * rejects with profile-erased.
  */
 export interface ProfileStore {
+  isErased(profileId: string): Effect.Effect<boolean, ProfileUnavailable>;
   read(profileId: string, now: Date): Effect.Effect<OwnerProfile | null, ProfileUnavailable>;
   create(input: CreateProfile): Effect.Effect<OwnerProfile | null, ProfileUnavailable>;
   transact(

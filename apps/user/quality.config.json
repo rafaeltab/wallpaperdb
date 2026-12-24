@@ -5,6 +5,7 @@
     "adapters/profiles",
     "adapters/pictures",
     "adapters/events",
+    "adapters/erasure",
     "adapters/observations"
   ],
   "sharedAdapterModules": ["adapters/database", "adapters/observations"],

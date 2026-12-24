@@ -5,8 +5,10 @@ import { Effect, Layer, Logger, ManagedRuntime, Tracer } from 'effect';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { databaseLayer } from '../src/adapters/database/index.js';
+import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
+import { ErasureStore } from '../src/capabilities/erasure/index.js';
 import { MaintenanceStore } from '../src/capabilities/maintenance/index.js';
 import { profileStoreContract } from './contracts/profile-store.js';
 import {
@@ -33,7 +35,7 @@ const testLayer = (databaseUrl: string, settings: ProfilePolicy = policy) =>
   profilesLayer(settings).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        Layer.mergeAll(profileStoreLayer(settings), eventStoreLayer()).pipe(
+        Layer.mergeAll(profileStoreLayer(settings), eventStoreLayer(), erasureStoreLayer).pipe(
           Layer.provide(databaseLayer({ databaseUrl }))
         ),
         Layer.succeed(Identities, {
@@ -53,7 +55,7 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
   let database: StartedPostgreSqlContainer;
   let sql: ReturnType<typeof postgres>;
   let runtime: ManagedRuntime.ManagedRuntime<
-    Profiles | ProfileStore | Identities | MaintenanceStore,
+    Profiles | ProfileStore | Identities | MaintenanceStore | ErasureStore,
     unknown
   >;
   beforeAll(async () => {
@@ -68,7 +70,7 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
     runtime = ManagedRuntime.make(testLayer(databaseUrl));
   });
   beforeEach(async () => {
-    await sql`truncate table outbox_events, handle_claims, wallpaper_ownership, profiles cascade`;
+    await sql`truncate table outbox_events, handle_claims, wallpaper_ownership, profile_erasures, profiles cascade`;
   });
   afterAll(async () => {
     await runtime?.dispose();
@@ -91,6 +93,8 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
             Effect.map((events) => events.length)
           )
         ),
+      erase: (profileId) =>
+        runtime.runPromise(ErasureStore.use((store) => store.begin(profileId, new Date()))),
     }));
   });
 

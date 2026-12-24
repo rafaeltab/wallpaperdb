@@ -1,4 +1,8 @@
-import type { ProfileCreatedEvent, ProfileUpdatedEvent } from '@wallpaperdb/events';
+import type {
+  ProfileCreatedEvent,
+  ProfileDeletedEvent,
+  ProfileUpdatedEvent,
+} from '@wallpaperdb/events';
 import type { PictureAttachment } from '../capabilities/picture-attachments/index.js';
 import { sql } from 'drizzle-orm';
 import {
@@ -61,7 +65,9 @@ export const outboxEvents = pgTable(
     id: text('id').primaryKey(),
     subject: text('subject').notNull(),
     aggregateId: text('aggregate_id').notNull(),
-    payload: jsonb('payload').$type<ProfileCreatedEvent | ProfileUpdatedEvent>().notNull(),
+    payload: jsonb('payload')
+      .$type<ProfileCreatedEvent | ProfileUpdatedEvent | ProfileDeletedEvent>()
+      .notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     traceParent: text('trace_parent'),
@@ -157,9 +163,8 @@ export const pictureAttachmentIntents = pgTable(
   'picture_attachment_intents',
   {
     id: text('id').primaryKey(),
-    profileId: text('profile_id')
-      .notNull()
-      .references(() => profiles.id),
+    // Null once the Profile is erased and only the Asset's deletion remains.
+    profileId: text('profile_id').references(() => profiles.id),
     key: text('request_key').notNull(),
     assetId: text('asset_id'),
     state: jsonb('state').$type<PictureAttachment>().notNull(),
@@ -243,5 +248,21 @@ export const attachmentSourceIntents = pgTable(
       sql`octet_length(${t.candidateId}) BETWEEN 1 AND 256`
     ),
     check('picture_attachment_intent_bound', sql`octet_length(${t.intentId}) BETWEEN 1 AND 256`),
+  ]
+);
+
+// Outlives the Profile, so it has no foreign key.
+export const profileErasures = pgTable(
+  'profile_erasures',
+  {
+    profileId: text('profile_id').primaryKey(),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull(),
+    /** Set once the identity is deleted. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('profile_erasures_due_idx').on(t.nextAttemptAt).where(sql`${t.expiresAt} is null`),
+    index('profile_erasures_expiry_idx').on(t.expiresAt),
   ]
 );

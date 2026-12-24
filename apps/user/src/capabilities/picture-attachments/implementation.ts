@@ -83,7 +83,7 @@ function applyCreationResult(
     if (terminal(intent)) intent.deletion = 'pending';
     else if (!hasCurrentPictureIntent(profile, intent)) orphan(intent, 'conflicted');
     else intent.state = 'awaiting-source';
-  } else if (!terminal(intent)) intent.state = 'failed';
+  } else if (!terminal(intent) || intent.profileId === null) intent.state = 'failed';
   return { intent, result: 'applied' };
 }
 

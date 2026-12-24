@@ -29,12 +29,15 @@ async function lockIntent(
         : eq(pictureAttachmentIntents.assetId, target.id)
     );
   if (!selected) return undefined;
-  const [profile] = await tx
-    .select({ id: profiles.id })
-    .from(profiles)
-    .where(eq(profiles.id, selected.profileId))
-    .for('update', skipLocked ? { skipLocked: true } : {});
-  if (!profile) return undefined;
+  if (selected.profileId !== null) {
+    const [profile] = await tx
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.id, selected.profileId))
+      .for('update', skipLocked ? { skipLocked: true } : {});
+    // Without skipLocked, only an erasure that just committed can have removed the Profile.
+    if (!profile && skipLocked) return undefined;
+  }
   const [intent] = await tx
     .select()
     .from(pictureAttachmentIntents)

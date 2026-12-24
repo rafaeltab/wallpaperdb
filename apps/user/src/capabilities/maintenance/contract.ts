@@ -39,7 +39,8 @@ export interface MaintenanceStore {
   pendingEvents(
     after?: EventReference
   ): Effect.Effect<readonly EventReference[], MaintenanceFailure>;
-  /** Marks only the identified, still unpublished event after its publication was acknowledged. */
+  /** Marks only the identified, still unpublished event after its publication was acknowledged.
+   * A published Profile deletion is removed instead, because it names an erased User. */
   markPublished(id: string, now: Date): Effect.Effect<void, MaintenanceFailure>;
   /** Only acknowledged Profile evidence at/before cutoff is eligible; pages contain at most 100. */
   expiredEvents(
@@ -48,7 +49,8 @@ export interface MaintenanceStore {
   ): Effect.Effect<readonly EventReference[], MaintenanceFailure>;
   /** Rechecks publication, subject and cutoff before deletion; unrelated records never change. */
   deleteExpiredEvent(id: string, cutoff: Date): Effect.Effect<boolean, MaintenanceFailure>;
-  /** The first accepted owner remains immutable under concurrent duplicates and later conflicting facts. */
+  /** The first accepted owner remains immutable under concurrent duplicates and later conflicting
+   * facts. Facts about an erased Profile are dropped. */
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
   /** Records the latest revision of an Asset's compact HDR picture facts; terminal snapshots are final. */
   recordAssetCapabilities(

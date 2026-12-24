@@ -1,5 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { Availability, type Health } from '../src/capabilities/availability/index.js';
+import { Erasures } from '../src/capabilities/erasure/index.js';
 import { Profiles, type OwnerProfile } from '../src/capabilities/profile/index.js';
 export const profile: OwnerProfile = {
   id: 'user_owner',
@@ -33,11 +34,19 @@ export const auth = { authorization: `Bearer ${token}` };
 export function services(
   ensure: Profiles['ensure'],
   updateDetails: Profiles['updateDetails'] = () => Effect.die('Unexpected details command'),
-  overrides: Partial<Profiles> = {}
+  overrides: Partial<Profiles> = {},
+  erasures: Partial<Erasures> = {}
 ) {
   const unexpected = () => Effect.die('Unexpected profile operation');
   return Layer.mergeAll(
     availability,
+    Layer.succeed(Erasures, {
+      request: unexpected,
+      identityDeleted: unexpected,
+      deleteIdentities: unexpected,
+      removeExpired: unexpected,
+      ...erasures,
+    }),
     Layer.succeed(Profiles, {
       ensure,
       updateDetails,

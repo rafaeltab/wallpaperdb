@@ -31,6 +31,7 @@ describe('User service configuration', functionalDetailTests, () => {
       process.env.USER_ASSET_WORKFLOW_FILE,
       JSON.stringify({
         credential: { user: 'user', password: 'password' },
+        contributorErasure: { credential: { user: 'erasure', password: 'password' } },
         operatorNotification: { url: 'http://operator.example/events', token: 'token' },
         maxAttempts: 3,
         retryDelayMs: 1,

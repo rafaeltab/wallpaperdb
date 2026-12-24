@@ -43,6 +43,13 @@
       "when": 1795040538980,
       "tag": "0005_neat_daimon_hellstrom",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798155622571,
+      "tag": "0006_wallpaper_deletion",
+      "breakpoints": true
     }
   ]
 }

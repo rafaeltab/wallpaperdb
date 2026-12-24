@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ERASE_CONTRIBUTOR_SUBJECT } from '@wallpaperdb/events/schemas';
 import { Cause, Data, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import {
@@ -9,18 +10,31 @@ import {
 } from '../../capabilities/creation/index.js';
 import type { WorkflowConfig } from '../../workflow-config.js';
 import { decodeConfirmation, type Confirmation } from '../confirmations/index.js';
-import { observeWorkflow } from './observation.js';
+import { observeWorkflow } from '../observation/index.js';
 class OperatorNotificationRejectedError extends Data.TaggedError(
   'OperatorNotificationRejectedError'
 )<{
   readonly message: string;
 }> {}
 
-interface Options extends WorkflowConfig {
+interface Options extends Omit<WorkflowConfig, 'contributorErasure'> {
   readonly natsUrl: string;
 }
+const applicationSubjects: Readonly<Record<string, string>> = {
+  'asset-create': 'asset.commands.wallpaper.create',
+  'asset-delete': 'asset.commands.wallpaper.delete',
+};
+const publicSubjects: Readonly<Record<string, string>> = {
+  publication: 'wallpaper.published',
+  deletion: 'wallpaper.deleted',
+};
+const alertSubjects = {
+  outbox: 'wallpaper.workflow.outbox',
+  confirmation: 'asset.results.wallpaper',
+  erasure: ERASE_CONTRIBUTOR_SUBJECT,
+};
 function confirmationAttributes(decoded: Confirmation, identity: string): Record<string, string> {
-  if (decoded.kind === 'created')
+  if (decoded.kind === 'result')
     return {
       'wallpaper.id': decoded.result.wallpaperId,
       ...(decoded.result.assetId ? { 'asset.id': decoded.result.assetId } : {}),
@@ -127,12 +141,13 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
           const publications = yield* delivery.claim();
           let succeeded = true;
           for (const p of publications) {
-            const connection: NatsConnection =
-              p.destination === 'asset-create' ? protectedConnection : publicationConnection;
-            const subject =
-              p.destination === 'asset-create'
-                ? 'asset.commands.wallpaper.create'
-                : 'wallpaper.published';
+            const applicationSubject = applicationSubjects[p.destination];
+            const connection: NatsConnection = applicationSubject
+              ? protectedConnection
+              : publicationConnection;
+            const subject = applicationSubject ?? publicSubjects[p.destination];
+            if (!subject)
+              return yield* Effect.die(`Unknown workflow destination: ${p.destination}`);
             const outcome = yield* observeWorkflow(
               'wallpaper.workflow.publish',
               p.event,
@@ -179,10 +194,7 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
                   id,
                   applicationId: 'wallpaper',
                   kind: 'wallpaper-workflow-quarantine',
-                  subject:
-                    alert.scope === 'outbox'
-                      ? 'wallpaper.workflow.outbox'
-                      : 'asset.results.wallpaper',
+                  subject: alertSubjects[alert.scope],
                   reason: alert.reason,
                   recoveryId: alert.id,
                   recoveryScope: alert.scope,
@@ -212,8 +224,23 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
               ? decodeConfirmation(message.data)
               : { kind: 'invalid' as const };
           const operation =
-            decoded.kind === 'created'
-              ? creation.assetResult(decoded.result)
+            decoded.kind === 'result'
+              ? creation
+                  .assetResult(decoded.result)
+                  .pipe(
+                    Effect.flatMap((outcome) =>
+                      outcome === 'requires-attention'
+                        ? delivery
+                            .quarantine(
+                              identity,
+                              new TextDecoder().decode(message.data),
+                              'rejected-deletion',
+                              { kind: 'wallpaper', id: decoded.result.wallpaperId }
+                            )
+                            .pipe(Effect.as('quarantined-rejection'))
+                        : Effect.succeed(outcome)
+                    )
+                  )
               : decoded.kind === 'source'
                 ? creation.sourceAccepted(decoded.confirmation)
                 : delivery.quarantine(
@@ -228,7 +255,7 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
                     identity,
                     new TextDecoder().decode(message.data),
                     'confirmation-exhausted',
-                    decoded.kind === 'created'
+                    decoded.kind === 'result'
                       ? { kind: 'wallpaper', id: decoded.result.wallpaperId }
                       : decoded.kind === 'source'
                         ? { kind: 'asset', id: decoded.confirmation.assetId }

@@ -1,0 +1,246 @@
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Pool } from 'pg';
+import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
+import { WorkflowDelivery } from '../src/capabilities/creation/index.js';
+import { deletionRuntime, deletionStoreContract, erase } from './contracts/deletion-store.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+
+let container: StartedTestContainer;
+let pool: Pool;
+const databaseUrl = (name = 'wallpaper') =>
+  `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/${name}`;
+beforeAll(async () => {
+  container = await new GenericContainer('postgres:16-alpine')
+    .withEnvironment({ POSTGRES_PASSWORD: 'test', POSTGRES_DB: 'wallpaper' })
+    .withExposedPorts(5432)
+    .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
+    .start();
+  pool = new Pool({ connectionString: databaseUrl() });
+  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+});
+afterAll(async () => {
+  await pool?.end();
+  await container?.stop();
+});
+beforeEach(async () => {
+  await pool.query('TRUNCATE contributor_erasures');
+});
+function setup() {
+  const fixture = deletionRuntime(
+    workflowPostgresLayer({
+      databaseUrl: databaseUrl(),
+      maxAttempts: 3,
+      retryDelayMs: 0,
+      leaseMs: 60_000,
+    })
+  );
+  const claimed = async (wallpaperId: string) =>
+    (await fixture.runtime.runPromise(WorkflowDelivery.use((d) => d.claim()))).filter(
+      (message) => message.wallpaperId === wallpaperId
+    );
+  return { ...fixture, claimed, [Symbol.asyncDispose]: fixture.close };
+}
+/** Every table that names the contributor or their request key. */
+async function tablesHolding(...values: string[]) {
+  const { rows } = await pool.query<{ table_name: string }>(
+    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+  );
+  const holding: string[] = [];
+  for (const { table_name } of rows) {
+    const found = await pool.query(
+      `SELECT 1 FROM "${table_name}" t WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) v WHERE t::text LIKE '%' || v || '%') LIMIT 1`,
+      [values]
+    );
+    if (found.rowCount) holding.push(table_name);
+  }
+  return holding;
+}
+
+describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
+  deletionStoreContract(drivenAdapterIntegrationTests, setup);
+
+  it("replaces the Wallpaper's messages with its deletion", async () => {
+    await using s = setup();
+    const { id, assetId } = await s.publish('pg-messages', 'key');
+    await s.deletion((d) => d.deleteWallpaper(id));
+    const messages = await s.claimed(id);
+    expect(messages.map(({ destination, event }) => ({ destination, event }))).toEqual([
+      {
+        destination: 'asset-delete',
+        event: {
+          specversion: '1.0',
+          id: `asset-delete:${id}`,
+          source: 'https://wallpaperdb/wallpaper',
+          type: 'asset.command.delete',
+          time: expect.any(String),
+          datacontenttype: 'application/json',
+          correlationid: id,
+          data: { commandId: `delete:${id}`, applicationReference: id, assetId },
+        },
+      },
+      {
+        destination: 'deletion',
+        event: {
+          specversion: '1.0',
+          id: `deleted:${id}`,
+          source: 'https://wallpaperdb/wallpaper',
+          type: 'wallpaper.deleted',
+          time: expect.any(String),
+          datacontenttype: 'application/json',
+          correlationid: id,
+          data: { wallpaperId: id, assetId, version: 2 },
+        },
+      },
+    ]);
+  });
+
+  it('names an erased contributor only in the fence, until it expires', async () => {
+    await using s = setup();
+    const names = ['pg-scrubbed-contributor', 'pg-scrubbed-key'] as const;
+    await s.publish(names[0], `${names[1]}-published`);
+    await s.attach(names[0], `${names[1]}-attached`);
+    await s.begin(names[0], `${names[1]}-begun`);
+    await s.deletion((d) => d.eraseContributor(erase('pg-scrubbed', names[0])));
+    expect(await tablesHolding(...names)).toEqual(['contributor_erasures']);
+    await s.store((d) => d.removeExpired(new Date('9999-01-01T00:00:00.000Z')));
+    expect(await tablesHolding(...names)).toEqual([]);
+  });
+
+  it.each(['complete', 'failed'] as const)(
+    'deletes the late Asset when a sender had claimed its creation and then reports it %s',
+    async (settlement) => {
+      await using s = setup();
+      const wallpaper = await s.begin(`pg-claimed-${settlement}`, 'key');
+      const [creation] = await s.claimed(wallpaper.id);
+      if (!creation) throw new Error('Expected the claimed creation');
+      await s.deletion((d) => d.deleteWallpaper(wallpaper.id));
+      await s.runtime.runPromise(WorkflowDelivery.use((d) => d[settlement](creation)));
+      expect(await s.claimed(wallpaper.id)).toEqual([]);
+      const created = {
+        wallpaperId: wallpaper.id,
+        commandId: wallpaper.commandId,
+        creationEventId: wallpaper.creationEventId,
+        outcome: 'created' as const,
+        assetId: `late-${settlement}`,
+      };
+      expect(await s.creation((c) => c.assetResult(created))).toBe('applied');
+      expect(await s.creation((c) => c.assetResult(created))).toBe('ignored');
+      expect(await s.claimed(wallpaper.id)).toMatchObject([
+        { destination: 'asset-delete', event: { data: { assetId: `late-${settlement}` } } },
+      ]);
+    }
+  );
+
+  it.each(['complete', 'failed'] as const)(
+    'keeps the deletion messages when a sender had claimed the publication and then reports it %s',
+    async (settlement) => {
+      await using s = setup();
+      const wallpaper = await s.publish(`pg-publishing-${settlement}`, 'key');
+      const publication = (await s.claimed(wallpaper.id)).find(
+        ({ destination }) => destination === 'publication'
+      );
+      if (!publication) throw new Error('Expected the claimed publication');
+      await s.deletion((d) => d.deleteWallpaper(wallpaper.id));
+      await s.runtime.runPromise(WorkflowDelivery.use((d) => d[settlement](publication)));
+      expect((await s.claimed(wallpaper.id)).map(({ destination }) => destination)).toEqual([
+        'asset-delete',
+        'deletion',
+      ]);
+    }
+  );
+
+  it('waits for a creation in progress, so none slips past the fence', async () => {
+    await using s = setup();
+    const owner = { namespace: 'authors', subject: 'pg-in-progress' };
+    // Holds the creation's transaction open on the unique request key it wants to insert.
+    const blocker = await pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query(
+        `INSERT INTO wallpaper_intents (id, owner_namespace, contributor_id, request_key, state)
+         VALUES ('pg-blocker', $1, $2, 'key', '{"id":"pg-blocker","state":"failed"}')`,
+        [owner.namespace, owner.subject]
+      );
+      const creating = s.begin(owner.subject, 'key');
+      await expect.poll(waitingSessions).toBe(1);
+      const erasing = s.deletion((d) => d.eraseContributor(erase('pg-in-progress', owner.subject)));
+      await expect.poll(waitingSessions).toBe(2);
+      const refused = s.creation((c) => c.begin(owner, 'another'));
+      await blocker.query('ROLLBACK');
+      const wallpaper = await creating;
+      expect(await erasing).toBe('erased');
+      await refused;
+      expect(await s.creation((c) => c.list(owner))).toEqual([]);
+      expect(await s.creation((c) => c.get(owner, wallpaper.id))).toEqual({ kind: 'unavailable' });
+      expect(await s.creation((c) => c.begin(owner, 'late'))).toEqual({
+        kind: 'contributor-erased',
+      });
+    } finally {
+      await blocker.query('ROLLBACK').catch(() => undefined);
+      blocker.release();
+    }
+  });
+
+  it('finishes only when no Wallpaper is left, also with two commands at once', async () => {
+    await using s = setup();
+    const owner = { namespace: 'authors', subject: 'pg-two-commands' };
+    for (let index = 0; index < 5; index++) await s.begin(owner.subject, `key-${index}`);
+    await Promise.all(
+      ['pg-first', 'pg-second'].map((id) =>
+        s.deletion((d) => d.eraseContributor(erase(id, owner.subject)))
+      )
+    );
+    expect(await s.creation((c) => c.list(owner))).toEqual([]);
+    const { rows } = await pool.query<{ count: number }>(
+      'SELECT sum(deleted_wallpapers)::int AS count FROM contributor_erasures WHERE contributor_id = $1',
+      [owner.subject]
+    );
+    expect(rows).toEqual([{ count: 5 }]);
+  });
+});
+
+async function waitingSessions() {
+  const { rows } = await pool.query<{ count: number }>(
+    "SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+  );
+  return rows[0]?.count;
+}
+
+it(
+  'gives existing published Wallpapers version 1 and unpublished ones version 0',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'wallpaper-migrations-'));
+    await pool.query('CREATE DATABASE upgrade');
+    const upgrade = new Pool({ connectionString: databaseUrl('upgrade') });
+    try {
+      await cp('./drizzle', directory, { recursive: true });
+      const journalPath = join(directory, 'meta/_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8'));
+      journal.entries = journal.entries.filter(({ tag }: { tag: string }) => tag < '0006');
+      await writeFile(journalPath, JSON.stringify(journal));
+      await migrate(drizzle(upgrade), { migrationsFolder: directory });
+      for (const state of ['published', 'awaiting-source'])
+        await upgrade.query(
+          `INSERT INTO wallpaper_intents (id, owner_namespace, contributor_id, request_key, state)
+           VALUES ($1, 'authors', 'creator', $1, jsonb_build_object('id', $1::text, 'state', $1::text))`,
+          [state]
+        );
+      await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
+      const { rows } = await upgrade.query('SELECT state FROM wallpaper_intents ORDER BY id');
+      expect(rows).toEqual([
+        { state: { id: 'awaiting-source', state: 'awaiting-source', version: 0 } },
+        { state: { id: 'published', state: 'published', version: 1 } },
+      ]);
+    } finally {
+      await upgrade.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);

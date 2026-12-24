@@ -42,6 +42,12 @@ export function developmentIssuer(environment: Readonly<Record<string, string | 
 const picturesBeforeHdr = ['sdr-webp', 'animated-sdr-webp'];
 const secret = () => randomBytes(32).toString('hex');
 const credential = (user: string) => ({ user, password: secret(), revision: '1' });
+const contributorErasure = () => ({
+  operator: credential('contributor-erasure-operator'),
+  user: credential('contributor-erasure-user'),
+  wallpaper: credential('contributor-erasure-wallpaper'),
+});
+const login = ({ user, password }: { user: string; password: string }) => ({ user, password });
 export async function configureDevelopment(
   root: string,
   options: {
@@ -78,6 +84,7 @@ export async function configureDevelopment(
             ASSET_OPERATIONS: budget,
           },
         },
+        contributorErasure: contributorErasure(),
         applications: {
           wallpaper: {
             ownerNamespace: 'clerk-development',
@@ -107,10 +114,14 @@ export async function configureDevelopment(
         assetTypes: structuredClone(initialSourcePolicies),
         delivery: { maxAttempts: 3, retryDelayMs: 1000, pollMs: 1000, shutdownTimeoutMs: 5000 },
       };
-  // Explicit setup upgrades the former empty type entries and adds the initial materialization
-  // arrays to entries without any and HDR to the former picture models, while preserving
-  // credentials.
+  // Explicit setup upgrades the former empty type entries, adds the initial materialization
+  // arrays to entries without any, adds HDR to the former picture models, and adds missing
+  // erasure credentials, while preserving others.
   let upgraded = false;
+  if (raw.broker && !raw.contributorErasure) {
+    raw.contributorErasure = contributorErasure();
+    upgraded = true;
+  }
   for (const [type, policy] of Object.entries(initialSourcePolicies)) {
     const entry = raw.assetTypes?.[type];
     if (entry && Object.keys(entry).length === 0) {
@@ -203,7 +214,8 @@ export async function configureDevelopment(
           token: authority.operatorNotification.token,
         },
         ownerNamespace: application.ownerNamespace,
-        credential: { user: selected.user, password: selected.password },
+        credential: login(selected),
+        contributorErasure: { credential: login(authority.contributorErasure.wallpaper) },
         identityProviders: Object.values(authority.identityProviders)
           .filter((provider) => provider.ownerNamespace === application.ownerNamespace)
           .map(({ adapter: _adapter, tokenProfile: _profile, ...provider }) => provider),
@@ -223,7 +235,8 @@ export async function configureDevelopment(
     userWorkflow,
     `${JSON.stringify(
       {
-        credential: { user: userCredential.user, password: userCredential.password },
+        credential: login(userCredential),
+        contributorErasure: { credential: login(authority.contributorErasure.user) },
         operatorNotification: {
           url: authority.operatorNotification.url,
           token: authority.operatorNotification.token,

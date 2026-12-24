@@ -23,7 +23,7 @@ it(
   drivingAdapterUnitTests,
   () => {
     expect(decodeConfirmation(encode(event))).toMatchObject({
-      kind: 'created',
+      kind: 'result',
       result: {
         wallpaperId: 'wallpaper-1',
         commandId: 'command-1',
@@ -43,6 +43,22 @@ it(
     ).toEqual({ kind: 'invalid' });
   }
 );
+it.each([
+  { outcome: 'deleted', assetId: 'asset-1' },
+  { outcome: 'already-deleted', assetId: 'asset-1' },
+  { outcome: 'rejected', assetId: null, reason: 'unavailable-asset' },
+])('translates an answer to an Asset deletion: $outcome', drivingAdapterUnitTests, (answer) => {
+  const data = { commandId: 'delete:wallpaper-1', applicationReference: 'wallpaper-1', ...answer };
+  expect(decodeConfirmation(encode({ ...event, data }))).toMatchObject({
+    kind: 'result',
+    result: {
+      wallpaperId: 'wallpaper-1',
+      commandId: 'delete:wallpaper-1',
+      outcome: answer.outcome,
+      assetId: answer.assetId,
+    },
+  });
+});
 it(
   'requires source confirmation to carry a bounded first-Source correlation',
   drivingAdapterUnitTests,
@@ -93,7 +109,7 @@ it(
       encode({ ...event, traceparent, tracestate: 'vendor=retained', correlationid: 'wallpaper-1' })
     );
     expect(decoded).toMatchObject({
-      kind: 'created',
+      kind: 'result',
       context: {
         id: 'result-1',
         source: 'https://wallpaperdb/asset',

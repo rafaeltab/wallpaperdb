@@ -7,9 +7,13 @@ export {
   WorkflowHealth,
 } from './contract.js';
 export type {
-  Creator,
   SourceIntent,
   Wallpaper,
+  LiveWallpaper,
+  DeletedWallpaper,
+  AssetDeletion,
+  Creator,
+  WorkflowTrace,
   WallpaperOutcome,
   Publication,
   AssetResult,

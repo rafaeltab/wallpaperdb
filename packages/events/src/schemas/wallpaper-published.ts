@@ -9,6 +9,8 @@ export const WallpaperPublishedSchema = z
     assetId: identity,
     firstSourceId: identity,
     initialAnalysisSourceId: identity,
+    /** Wallpaper's own version. Events published before it existed announce the first one. */
+    version: z.number().int().positive().default(1),
   })
   .strict();
 export type WallpaperPublished = z.infer<typeof WallpaperPublishedSchema>;

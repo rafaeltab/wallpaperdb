@@ -1,3 +1,12 @@
+import {
+  CONTRIBUTOR_ERASED_SUBJECT,
+  CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER,
+  CONTRIBUTOR_ERASURE_RESULTS_CONSUMER,
+  CONTRIBUTOR_ERASURE_STREAM,
+  CONTRIBUTOR_ERASURE_USER_INBOX,
+  CONTRIBUTOR_ERASURE_WALLPAPER_INBOX,
+  ERASE_CONTRIBUTOR_SUBJECT,
+} from '@wallpaperdb/events/schemas';
 import { Data } from 'effect';
 import {
   AckPolicy,
@@ -70,6 +79,12 @@ export function renderBrokerConfiguration(authority: Authority): string {
       return [application.account, { jetstream: 'enabled', users }];
     })
   );
+  const erasurePermissions = (subject: string, consumer: string, inbox: string) =>
+    permissions(
+      ['$JS.API.INFO', subject, ...consumerOperations(CONTRIBUTOR_ERASURE_STREAM, consumer)],
+      inbox
+    );
+  const { operator, user, wallpaper } = authority.contributorErasure;
   return JSON.stringify({
     port: 4222,
     http: 8222,
@@ -78,6 +93,30 @@ export function renderBrokerConfiguration(authority: Authority): string {
     accounts: {
       LEGACY: { jetstream: 'enabled', users: [{ user: 'legacy', password: '' }] },
       ...accounts,
+      CONTRIBUTOR_ERASURE: {
+        jetstream: 'enabled',
+        users: [
+          { user: operator.user, password: operator.password },
+          {
+            user: user.user,
+            password: user.password,
+            permissions: erasurePermissions(
+              ERASE_CONTRIBUTOR_SUBJECT,
+              CONTRIBUTOR_ERASURE_RESULTS_CONSUMER,
+              CONTRIBUTOR_ERASURE_USER_INBOX
+            ),
+          },
+          {
+            user: wallpaper.user,
+            password: wallpaper.password,
+            permissions: erasurePermissions(
+              CONTRIBUTOR_ERASED_SUBJECT,
+              CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER,
+              CONTRIBUTOR_ERASURE_WALLPAPER_INBOX
+            ),
+          },
+        ],
+      },
     },
   });
 }
@@ -202,5 +241,41 @@ export async function provisionAssetBroker(
       filter_subject: 'asset.operator.notifications',
       ack_policy: AckPolicy.Explicit,
       max_deliver: -1,
+    });
+}
+
+/** Creates the stream between User and Wallpaper and a consumer for each. A command that
+ * Wallpaper hasn't handled within the age limit is lost, so User repeats it until the result
+ * arrives. */
+export async function provisionContributorErasure(
+  connection: NatsConnection,
+  { broker }: Authority
+): Promise<void> {
+  const manager = await connection.jetstreamManager();
+  await ensureProtectedStream(manager, {
+    name: CONTRIBUTOR_ERASURE_STREAM,
+    subjects: [ERASE_CONTRIBUTOR_SUBJECT, CONTRIBUTOR_ERASED_SUBJECT],
+    storage: StorageType.File,
+    retention: RetentionPolicy.Limits,
+    discard: DiscardPolicy.New,
+    max_age: days(7),
+    max_msgs: 10_000,
+    max_bytes: 16 * 1024 * 1024,
+    max_msg_size: 16384,
+    duplicate_window: 120_000_000_000,
+  });
+  for (const [durable_name, filter_subject] of [
+    [CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER, ERASE_CONTRIBUTOR_SUBJECT],
+    [CONTRIBUTOR_ERASURE_RESULTS_CONSUMER, CONTRIBUTOR_ERASED_SUBJECT],
+  ] as const)
+    await ensureProtectedConsumer(manager, CONTRIBUTOR_ERASURE_STREAM, {
+      durable_name,
+      filter_subject,
+      ack_policy: AckPolicy.Explicit,
+      max_deliver: -1,
+      ack_wait: 30_000_000_000,
+      max_ack_pending: broker.maxAckPending,
+      max_batch: 1,
+      max_expires: 30_000_000_000,
     });
 }

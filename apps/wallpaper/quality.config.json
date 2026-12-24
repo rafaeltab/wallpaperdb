@@ -7,7 +7,9 @@
     "adapters/workflow",
     "adapters/asset-workflow",
     "adapters/confirmations",
-    "adapters/creators"
+    "adapters/creators",
+    "adapters/observation",
+    "adapters/contributor-erasure"
   ],
-  "sharedAdapterModules": ["adapters/confirmations", "adapters/database"]
+  "sharedAdapterModules": ["adapters/confirmations", "adapters/database", "adapters/observation"]
 }

@@ -1,4 +1,8 @@
-export { renderBrokerConfiguration, provisionAssetBroker } from './provision.js';
+export {
+  renderBrokerConfiguration,
+  provisionAssetBroker,
+  provisionContributorErasure,
+} from './provision.js';
 export { decodeAssetCommand, encodeAssetResult } from './transport.js';
 export { noticeSchema, operatorWebhookLayer, OperatorNotificationHealth } from './notifications.js';
 export { recoverQuarantine } from './recovery.js';

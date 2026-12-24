@@ -39,6 +39,7 @@ it(
               intent: null,
               sourceId: null,
               initialAnalysisSourceId: null,
+              version: 0,
             },
           });
         },
@@ -246,6 +247,7 @@ it(
       intent: null,
       sourceId: null,
       initialAnalysisSourceId: null,
+      version: 0,
     };
     const app = Fastify();
     await registerCreationHttp(
@@ -398,6 +400,7 @@ it(
                     creationEventId: 'evt-1',
                     createdAt: '2026-10-22T00:00:00.000Z',
                     state: 'creating-asset',
+                    version: 1,
                     assetId: null,
                     intent: null,
                     sourceId: null,

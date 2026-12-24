@@ -113,6 +113,11 @@ const schema = z
           .strict(),
       })
       .strict(),
+    /** Broker credentials of the contributor erasure between User and Wallpaper. Asset only
+     * provisions their account. */
+    contributorErasure: z
+      .object({ operator: credential, user: credential, wallpaper: credential })
+      .strict(),
     applications: z.record(
       AssetIdentifierSchema,
       z
@@ -194,6 +199,7 @@ function validateAuthorityRelationships(parsed: z.infer<typeof schema>) {
   const credentials = [
     parsed.broker.service,
     parsed.broker.operator,
+    ...Object.values(parsed.contributorErasure),
     ...Object.values(parsed.applications).flatMap((entry) => entry.credentials),
   ];
   for (const entry of credentials) {
@@ -282,8 +288,9 @@ export function parseAuthority(input: unknown) {
       users.add(user);
     }
   }
+  const { contributorErasure: _contributorErasure, ...own } = parsed;
   const effective = {
-    ...parsed,
+    ...own,
     operatorNotification: {
       url: parsed.operatorNotification.url,
       revision: parsed.operatorNotification.revision,

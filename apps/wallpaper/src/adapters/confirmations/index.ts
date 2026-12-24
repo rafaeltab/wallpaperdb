@@ -23,7 +23,7 @@ export type ConfirmationContext = Omit<ConfirmationEvent, 'data'>;
 export type Confirmation =
   | { readonly kind: 'invalid' }
   | {
-      readonly kind: 'created';
+      readonly kind: 'result';
       readonly result: AssetResult;
       readonly context: ConfirmationContext;
     }
@@ -45,20 +45,16 @@ export function decodeConfirmation(bytes: Uint8Array): Confirmation {
   const event = parsed.data;
   const { data: _data, ...context } = event;
   return event.type === 'asset.command.result'
-    ? decodeCreationResult(event, context)
+    ? decodeCommandResult(event, context)
     : decodeSourceAcceptance(event, context);
 }
 
-function decodeCreationResult(
-  event: ConfirmationEvent,
-  context: ConfirmationContext
-): Confirmation {
+function decodeCommandResult(event: ConfirmationEvent, context: ConfirmationContext): Confirmation {
   if (event.causationsource !== 'https://wallpaperdb/wallpaper') return { kind: 'invalid' };
   const data = AssetCommandResultSchema.safeParse(event.data);
-  if (!data.success || (data.data.outcome !== 'created' && data.data.outcome !== 'rejected'))
-    return { kind: 'invalid' };
+  if (!data.success) return { kind: 'invalid' };
   return {
-    kind: 'created',
+    kind: 'result',
     context,
     result: {
       wallpaperId: data.data.applicationReference,

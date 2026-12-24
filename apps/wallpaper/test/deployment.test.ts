@@ -11,6 +11,11 @@ import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainer
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { dependencyProxy } from './fixtures/dependency-proxy.js';
+import {
+  contributorErasureAccount,
+  contributorErasureCredential,
+  provisionContributorErasure,
+} from './fixtures/contributor-erasure-broker.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const brokerConnections = z.object({
@@ -60,6 +65,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
             jetstream: { store_dir: '/data' },
             no_auth_user: 'legacy',
             accounts: {
+              CONTRIBUTOR_ERASURE: contributorErasureAccount,
               LEGACY: { jetstream: 'enabled', users: [{ user: 'legacy', password: '' }] },
               ASSET_WALLPAPER: {
                 jetstream: 'enabled',
@@ -93,6 +99,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
         filter_subject: 'asset.results.wallpaper',
         ack_policy: AckPolicy.Explicit,
       });
+      await provisionContributorErasure(brokerUrl());
     } catch (cause) {
       setupFailures.push(cause);
     }
@@ -107,6 +114,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
       JSON.stringify({
         ownerNamespace: 'test-authors',
         credential: { user: 'wallpaper-client', password: 'application-test' },
+        contributorErasure: { credential: contributorErasureCredential },
         identityProviders: [
           {
             issuer: 'https://identity.example.test',
@@ -158,7 +166,12 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
       .map(({ cid, name }) => ({ cid, name }))
       .sort((left, right) => left.cid - right.cid);
   const clientNames = async () => (await sessions()).map(({ name }) => name).sort();
-  const allClientNames = ['wallpaper', 'wallpaper-asset-workflow', 'wallpaper-publication'];
+  const allClientNames = [
+    'wallpaper',
+    'wallpaper-asset-workflow',
+    'wallpaper-contributor-erasure',
+    'wallpaper-publication',
+  ];
 
   it('serves operational endpoints and releases all broker sessions on SIGTERM', async () => {
     const [port] = await freePorts(1);

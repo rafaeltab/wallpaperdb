@@ -13,7 +13,11 @@ import {
   initializeLifecycle,
   lifecyclePostgresLayer,
 } from '../src/adapters/lifecycle/index.js';
-import { provisionAssetBroker, recoverQuarantine } from '../src/adapters/commands/index.js';
+import {
+  provisionAssetBroker,
+  provisionContributorErasure,
+  recoverQuarantine,
+} from '../src/adapters/commands/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
 import { SourceAcceptanceOutbox } from '../src/capabilities/sources/index.js';
 import { ResultOutbox } from '../src/capabilities/lifecycle/index.js';
@@ -159,6 +163,14 @@ export async function runOperator(args: readonly string[]) {
         '_ASSET_INBOX.operator',
         (connection) => provisionAssetBroker(connection, authority, application.id)
       );
+    const { operator } = authority.contributorErasure;
+    await usingConnection(
+      url,
+      operator.user,
+      operator.password,
+      '_CONTRIBUTOR_ERASURE_INBOX.operator',
+      (connection) => provisionContributorErasure(connection, authority)
+    );
     if (mode === 'bootstrap') {
       if (!databaseUrl) throw new Error('DATABASE_URL required');
       await Effect.runPromise(initializeLifecycle(databaseUrl, authority));

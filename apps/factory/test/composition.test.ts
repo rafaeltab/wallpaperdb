@@ -5,11 +5,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
-import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  protocol,
+  requireFixture,
+  serviceCompositionTests,
+} from '@wallpaperdb/factory-test-fixtures';
 
-const deliveryObservation = { timeout: 10000, interval: 30 };
+// Ticks also plan. On two overloaded cores a stage took 30 s, a test 160 s.
+const deliveryObservation = { timeout: 60000, interval: 30 };
+const deliveryTests = { ...serviceCompositionTests, timeout: 300000 };
 
 async function fixtureThread(directory: string) {
   return JSON.parse(await readFile(join(directory, 'resource.json'), 'utf8'));
@@ -163,7 +167,7 @@ it.each([
 
 it(
   'recovers incomplete implementation checks and then follows implement, review-loop and publish exactly once',
-  serviceCompositionTests,
+  deliveryTests,
   async () => {
     const host = await protocol({ origin: true, manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
@@ -266,7 +270,7 @@ it(
 
 it(
   'continues admitted work through publication without an operations-page observer',
-  serviceCompositionTests,
+  deliveryTests,
   async () => {
     const host = await protocol({ origin: true, manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
@@ -361,14 +365,11 @@ it(
         waitingForGithub: true,
         overrides: { status: 'completed' },
       });
-      await vi.waitFor(
-        async () => {
-          expect((await running.schedule()).jobs[0]).toMatchObject({
-            delivery: { activity: 'waiting-for-github' },
-          });
-        },
-        { timeout: 10000, interval: 30 }
-      );
+      await vi.waitFor(async () => {
+        expect((await running.schedule()).jobs[0]).toMatchObject({
+          delivery: { activity: 'waiting-for-github' },
+        });
+      }, deliveryObservation);
       const repair = (await host.calls()).find(
         (call) =>
           call.binary === 't3' && call.args.some((arg: string) => arg.includes('Use $babysit-pr'))

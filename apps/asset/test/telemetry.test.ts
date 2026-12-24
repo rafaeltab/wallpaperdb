@@ -76,6 +76,7 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
       Layer.succeed(Lifecycle, {
         command: () => Effect.die('No HTTP creation route'),
         inspect: () => Effect.die('Authentication failure cannot inspect Assets'),
+        owned: () => Effect.die('Authentication failure cannot list Assets'),
       })
     );
     try {

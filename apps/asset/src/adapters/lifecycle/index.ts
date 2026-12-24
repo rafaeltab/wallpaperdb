@@ -25,6 +25,7 @@ import {
 import { replanRuns } from '../materialization-rows/index.js';
 import { databasePool } from '../database/index.js';
 import { deleteAsset, LifecyclePersistenceError } from './deletion.js';
+import { findOwnedAsset, listOwnedAssets } from './owned.js';
 
 interface PostgresOptions {
   readonly databaseUrl: string;
@@ -262,21 +263,9 @@ export function lifecyclePostgresLayer(options: PostgresOptions) {
       });
       const store: LifecycleStorePort = {
         accept: (input) => run('accept-command', (db) => accept(db, input)),
-        find: (id) =>
-          run('inspect-owner', async (db) => {
-            const [row] = await db
-              .select()
-              .from(ownedAssets)
-              .where(and(eq(ownedAssets.id, id), isNull(ownedAssets.deletedAt)));
-            return row && row.ownerSubject !== null
-              ? {
-                  id: row.id,
-                  applicationId: row.applicationId,
-                  assetType: row.assetType,
-                  owner: { namespace: row.ownerNamespace, subject: row.ownerSubject },
-                }
-              : null;
-          }),
+        find: (id) => run('inspect-owner', (db) => findOwnedAsset(db, id)),
+        owned: (owner, after, limit) =>
+          run('list-owned', (db) => listOwnedAssets(db, owner, after, limit)),
       };
       const leaseMatch = (publication: ResultPublication) =>
         and(

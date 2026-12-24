@@ -35,6 +35,19 @@ export interface OwnedAsset {
   readonly assetType: string;
   readonly owner: Owner;
 }
+export interface OwnedAssetRecord {
+  readonly id: string;
+  readonly applicationId: string;
+  readonly assetType: string;
+  readonly createdAt: string;
+  /** Creation order, stable across pages. */
+  readonly position: number;
+}
+export interface OwnedAssetPage {
+  readonly assets: readonly Omit<OwnedAssetRecord, 'position'>[];
+  /** Continues after the last returned Asset; null once every live Asset was returned. */
+  readonly next: number | null;
+}
 export class LifecycleFailure extends Data.TaggedError('LifecycleFailure')<{
   readonly operation: string;
   readonly cause: unknown;
@@ -70,6 +83,12 @@ export interface Acceptance {
 export interface LifecycleStorePort {
   readonly accept: (input: Acceptance) => Effect.Effect<CommandResult, LifecycleFailure>;
   readonly find: (assetId: string) => Effect.Effect<OwnedAsset | null, LifecycleFailure>;
+  /** Live Assets of exactly this Owner in creation order, strictly after a position. */
+  readonly owned: (
+    owner: Owner,
+    after: number,
+    limit: number
+  ) => Effect.Effect<readonly OwnedAssetRecord[], LifecycleFailure>;
 }
 export class LifecycleStore extends Context.Service<LifecycleStore, LifecycleStorePort>()(
   'wallpaperdb.asset.lifecycle.LifecycleStore'
@@ -146,6 +165,13 @@ export interface LifecyclePort {
     { readonly kind: 'found'; readonly asset: AssetInspection } | { readonly kind: 'unavailable' },
     LifecycleFailure
   >;
+  /** Lists what one Owner has across every Creating application. The calling application's
+   * Owner namespace applies; an application without one fails instead of finding nothing. */
+  readonly owned: (
+    applicationId: string,
+    ownerSubject: string,
+    after?: number
+  ) => Effect.Effect<OwnedAssetPage, LifecycleFailure>;
 }
 export interface CommandContext {
   readonly occurrence: { readonly source: string; readonly id: string };

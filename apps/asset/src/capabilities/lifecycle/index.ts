@@ -8,6 +8,7 @@ export {
   type CommandResult,
   type Acceptance,
   type OwnedAsset,
+  type OwnedAssetRecord,
   type LifecycleStorePort,
   type ResultOutboxPort,
   type ResultPublication,

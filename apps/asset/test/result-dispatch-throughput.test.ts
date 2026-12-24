@@ -108,7 +108,11 @@ it.each(['success', 'retry'] as const)(
       ).pipe(
         Layer.provide(
           Layer.merge(
-            Layer.succeed(Lifecycle, { command: unexpected, inspect: unexpected }),
+            Layer.succeed(Lifecycle, {
+              command: unexpected,
+              inspect: unexpected,
+              owned: unexpected,
+            }),
             Layer.succeed(ResultOutbox, {
               claim,
               published: (publication) =>

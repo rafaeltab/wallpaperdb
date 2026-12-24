@@ -36,6 +36,7 @@ const controlled = Layer.merge(
   Layer.succeed(Lifecycle, {
     command: () => Effect.die('No commands expected'),
     inspect: () => Effect.die('No inspection expected'),
+    owned: () => Effect.die('No listing expected'),
   }),
   Layer.succeed(ResultOutbox, {
     claim: () => Effect.succeed([]),

@@ -28,6 +28,9 @@ export const ownedAssets = pgTable(
   (table) => [
     uniqueIndex('owned_assets_position').on(table.position),
     index('owned_assets_type_position').on(table.assetType, table.position),
+    index('owned_assets_live_owner_position')
+      .on(table.ownerNamespace, table.ownerSubject, table.position)
+      .where(sql`${table.deletedAt} IS NULL`),
     check('owned_assets_application_id', sql`${table.applicationId} ~ '^[A-Za-z0-9_-]{1,64}$'`),
     check('owned_assets_type', sql`${table.assetType} ~ '^[A-Za-z0-9_-]{1,64}$'`),
     check('owned_assets_namespace', sql`octet_length(${table.ownerNamespace}) BETWEEN 1 AND 256`),

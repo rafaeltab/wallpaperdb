@@ -161,12 +161,12 @@ test(
         try {
           await viewer.page.goto(`/web/wallpapers/${wallpaperId}`);
           await expectSlot(slots.contributor(viewer.page, handle), 48);
-          if (view === "owner") await expectSlot(slots.menu(viewer.page), 24);
 
           await viewer.page.goto(
             `/web/?profileId=${encodeURIComponent(owner.id)}`,
           );
           await expectSlot(slots.filter(viewer.page), 40);
+          if (view === "owner") await expectSlot(slots.menu(viewer.page), 24);
 
           await viewer.page.goto(`/web/profiles/@${handle}`);
           await expectSlot(slots.profile(viewer.page), 104);

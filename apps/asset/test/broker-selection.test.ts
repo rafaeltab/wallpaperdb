@@ -13,20 +13,24 @@ import { authorityFixture } from './fixtures/authority.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
 const exec = promisify(execFile);
-async function caller(mode: string, url: string, directory: string, ca?: string) {
+interface Attempt {
+  mode: string;
+  url: string;
+}
+/** Runs the attempts in order in one child process and returns each outcome as `<mode> accepted|refused`. */
+async function callers(attempts: Attempt[], directory: string, ca?: string) {
   // Only this disposable child trusts the fixture CA. Parent/OS trust is unchanged.
   const environment = Object.fromEntries(
     Object.entries(process.env).filter(([key]) =>
       ['PATH', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot'].includes(key)
     )
   );
-  const result = await exec(
+  const { stdout } = await exec(
     process.execPath,
     [
       resolve('dist/compiled/test/fixtures/broker-selection.js'),
-      mode,
-      url,
       join(directory, 'authority.json'),
+      ...attempts.flatMap(({ mode, url }) => [mode, url]),
     ],
     {
       cwd: directory,
@@ -37,14 +41,8 @@ async function caller(mode: string, url: string, directory: string, ca?: string)
       },
       timeout: 15000,
     }
-  ).then(
-    () => true,
-    (error: unknown) => {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 1) throw error;
-      return false;
-    }
   );
-  return result;
+  return [...stdout.matchAll(/^broker-selection: (.+)$/gm)].map(([, outcome]) => outcome);
 }
 it.each([
   {
@@ -88,7 +86,9 @@ it.each([
       if (!address || typeof address === 'string') throw new Error('Missing protocol fixture');
       for (const mode of modes) {
         const before = authentications;
-        expect(await caller(mode, `tls://127.0.0.1:${address.port}`, directory)).toBe(false);
+        expect(
+          await callers([{ mode, url: `tls://127.0.0.1:${address.port}` }], directory)
+        ).toEqual([`${mode} refused`]);
         if (mode === 'sources' || mode === 'cleanup')
           expect(serviceCredentialLeaks, `${mode} leaked synthetic service authentication`).toBe(0);
         expect(authentications - before, `${mode} sent authentication to plaintext INFO`).toBe(0);
@@ -106,13 +106,8 @@ it.each([
     label: 'protected callers',
     modes: ['operator', 'commands', 'notifications', 'sources', 'legacy-setup', 'events'],
   },
+  { label: 'cleanup', modes: ['cleanup'] },
 ])(
-  '$label accepts trusted TLS with default verification and preserves protected plaintext',
-  { tags: [...drivingAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'] },
-  acceptsTrustedTls
-);
-
-it.each([{ label: 'cleanup', modes: ['cleanup'] }])(
   '$label accepts trusted TLS with default verification and preserves protected plaintext',
   drivingAdapterIntegrationTests,
   acceptsTrustedTls
@@ -164,15 +159,25 @@ async function acceptsTrustedTls({ modes }: { modes: string[] }) {
       releases.push(() => container.stop());
       const url = `${tls ? 'tls' : 'nats'}://${container.getHost()}:${container.getMappedPort(4222)}`;
       if (tls) {
-        expect(await caller('operator', url, directory)).toBe(false);
-        for (const mode of modes.filter((mode) => mode !== 'legacy-setup' && mode !== 'events'))
-          expect(
-            await caller(mode, url, directory),
-            `${mode} accepted an untrusted certificate`
-          ).toBe(false);
-      } else expect(await caller('operator', url.replace('nats://', ''), directory)).toBe(true);
-      for (const mode of modes)
-        expect(await caller(mode, url, directory, tls ? cert : undefined), mode).toBe(true);
+        const untrusted = [
+          'operator',
+          ...modes.filter((mode) => mode !== 'legacy-setup' && mode !== 'events'),
+        ];
+        expect(
+          await callers(
+            untrusted.map((mode) => ({ mode, url })),
+            directory
+          ),
+          'accepted an untrusted certificate'
+        ).toEqual(untrusted.map((mode) => `${mode} refused`));
+      }
+      const accepted = [
+        ...(tls ? [] : [{ mode: 'operator', url: url.replace('nats://', '') }]),
+        ...modes.map((mode) => ({ mode, url })),
+      ];
+      expect(await callers(accepted, directory, tls ? cert : undefined)).toEqual(
+        accepted.map(({ mode }) => `${mode} accepted`)
+      );
       await container.stop();
     }
   } catch (error) {

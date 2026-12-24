@@ -116,32 +116,55 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
 
   it('removes a retained Source confirmation, and recovers a retained creation result', async () => {
     await using s = setup();
-    const retain = (id: string, type: string, data: Record<string, unknown>) =>
+    const retain = (
+      id: string,
+      type: string,
+      data: Record<string, unknown>,
+      target: { kind: 'wallpaper' | 'asset'; id: string }
+    ) =>
       s.runtime.runPromise(
         WorkflowDelivery.use((d) =>
-          d.quarantine(id, JSON.stringify(assetEvent(id, type, data)), 'confirmation-exhausted')
+          d.quarantine(
+            id,
+            JSON.stringify(assetEvent(id, type, data)),
+            'confirmation-exhausted',
+            target
+          )
         )
       );
     const attached = await s.attach('pg-retained', 'attached');
-    await retain('pg-source', 'asset.source.accepted', {
-      assetId: attached.assetId,
-      assetType: 'wallpaper',
-      candidateId: 'pg-retained-candidate',
-      sourceId: 'pg-retained-source',
-      defaultSourceId: 'pg-retained-source',
-      initialAnalysisSourceId: 'pg-retained-source',
-      sourceSetRevision: '1',
-      deliveryRevision: '1',
-    });
+    const retainSource = (id: string) =>
+      retain(
+        id,
+        'asset.source.accepted',
+        {
+          assetId: attached.assetId,
+          assetType: 'wallpaper',
+          candidateId: 'pg-retained-candidate',
+          sourceId: 'pg-retained-source',
+          defaultSourceId: 'pg-retained-source',
+          initialAnalysisSourceId: 'pg-retained-source',
+          sourceSetRevision: '1',
+          deliveryRevision: '1',
+        },
+        { kind: 'asset', id: attached.assetId }
+      );
+    await retainSource('pg-source-before');
     const begun = await s.begin('pg-retained', 'begun');
-    await retain(begun.creationEventId, 'asset.command.result', {
-      commandId: begun.commandId,
-      applicationReference: begun.id,
-      outcome: 'created',
-      assetId: 'pg-retained-late',
-    });
+    await retain(
+      begun.creationEventId,
+      'asset.command.result',
+      {
+        commandId: begun.commandId,
+        applicationReference: begun.id,
+        outcome: 'created',
+        assetId: 'pg-retained-late',
+      },
+      { kind: 'wallpaper', id: begun.id }
+    );
     await s.deletion((d) => d.deleteWallpaper(attached.id));
     await s.deletion((d) => d.deleteWallpaper(begun.id));
+    await retainSource('pg-source-after');
     expect(await tablesHolding('pg-retained-candidate', 'pg-retained-source')).toEqual([]);
     const recovery = recoverConfirmation(quarantineId(begun.creationEventId));
     expect(await s.runtime.runPromise(recovery)).toBe(true);
@@ -258,11 +281,10 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
       )
     );
     expect(await s.creation((c) => c.list(owner))).toEqual([]);
-    const { rows } = await pool.query<{ count: number }>(
-      'SELECT sum(deleted_wallpapers)::int AS count FROM contributor_erasures WHERE contributor_id = $1',
-      [owner.subject]
-    );
-    expect(rows).toEqual([{ count: 5 }]);
+    const later = new Date('9999-01-01T00:00:00.000Z');
+    const claim = () => s.store((d) => d.claimResult(new Date(), later));
+    const results = [await claim(), await claim()];
+    expect(results.reduce((sum, result) => sum + (result?.deletedWallpapers ?? 0), 0)).toBe(5);
   });
 });
 

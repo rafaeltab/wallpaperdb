@@ -49,7 +49,7 @@
     "apps/user/test/profile-capability.test.ts": [38430],
     "apps/user/test/profile-picture-processing.test.ts": [44346],
     "apps/user/test/profile-transactions.test.ts": [60760],
-    "apps/wallpaper/src/adapters/workflow/index.ts": [20622],
+    "apps/wallpaper/src/adapters/workflow/index.ts": [20397],
     "apps/wallpaper/test/asset-workflow.test.ts": [34880],
     "apps/wallpaper/test/dependencies.test.ts": [25599],
     "apps/wallpaper/test/workflow-store.test.ts": [41783],

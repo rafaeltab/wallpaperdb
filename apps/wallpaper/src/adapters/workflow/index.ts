@@ -20,7 +20,7 @@ import {
   sourceIntents,
 } from '../../db/schema.js';
 import { DeletionStore } from '../../capabilities/deletion/index.js';
-import { decodeConfirmation } from '../confirmations/index.js';
+import { confirmationTarget } from '../confirmations/index.js';
 import { contributorErased, deletionStore, lockContributor } from './deletion.js';
 import {
   decide,
@@ -40,22 +40,13 @@ export function workflowPostgresLayer(options: Options) {
     Effect.gen(function* () {
       const query = yield* workflowDatabase(options.databaseUrl);
       type Target = NonNullable<Parameters<WorkflowDeliveryPort['quarantine']>[3]>;
-      const targetOf = (payload: string): Target | undefined => {
-        const decoded = decodeConfirmation(new TextEncoder().encode(payload));
-        if (decoded.kind === 'result') return { kind: 'wallpaper', id: decoded.result.wallpaperId };
-        if (decoded.kind === 'source') return { kind: 'asset', id: decoded.confirmation.assetId };
-        return undefined;
-      };
       // All writers acquire the Wallpaper before its delivery rows, as store.change does.
       const lockWallpaper = async (tx: Transaction, target: Target, skipLocked = false) => {
+        const column = target.kind === 'wallpaper' ? wallpaperIntents.id : wallpaperIntents.assetId;
         const [row] = await tx
           .select()
           .from(wallpaperIntents)
-          .where(
-            target.kind === 'wallpaper'
-              ? eq(wallpaperIntents.id, target.id)
-              : eq(wallpaperIntents.assetId, target.id)
-          )
+          .where(eq(column, target.id))
           .for('update', skipLocked ? { skipLocked: true } : {});
         return row;
       };
@@ -303,7 +294,7 @@ export function workflowPostgresLayer(options: Options) {
                 .from(workflowQuarantine)
                 .where(eq(workflowQuarantine.id, id));
               if (!confirmation) return;
-              const target = targetOf(confirmation.payload);
+              const target = confirmationTarget(confirmation.payload);
               const record = target ? await lockWallpaper(tx, target) : undefined;
               const recovered = await tx
                 .update(workflowQuarantine)
@@ -443,12 +434,15 @@ export function workflowPostgresLayer(options: Options) {
         quarantine: (id, payload, reason, target) =>
           query('quarantine', (db) =>
             db.transaction(async (tx) => {
-              const retainedTarget = targetOf(payload.slice(0, 16384));
-              const record = target ? await lockWallpaper(tx, target) : undefined;
+              const retainedTarget = confirmationTarget(payload.slice(0, 16384));
+              const record = target && (await lockWallpaper(tx, target));
+              // Its Wallpaper no longer needs a Source confirmation, which holds Source IDs.
+              if (record?.state.state === 'deleted' && retainedTarget?.kind === 'asset') return;
+              const key = createHash('sha256').update(id).digest('hex');
               await tx
                 .insert(workflowQuarantine)
                 .values({
-                  id: createHash('sha256').update(id).digest('hex'),
+                  id: key,
                   payload: payload.slice(0, 16384),
                   applicationReference:
                     retainedTarget?.kind === 'wallpaper' ? retainedTarget.id : null,
@@ -460,7 +454,7 @@ export function workflowPostgresLayer(options: Options) {
                 const [confirmation] = await tx
                   .select({ recoveredAt: workflowQuarantine.recoveredAt })
                   .from(workflowQuarantine)
-                  .where(eq(workflowQuarantine.id, createHash('sha256').update(id).digest('hex')));
+                  .where(eq(workflowQuarantine.id, key));
                 if (confirmation?.recoveredAt === null)
                   await tx
                     .update(wallpaperIntents)

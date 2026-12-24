@@ -853,10 +853,7 @@ export async function runProtocol(
         const head = git(worktree, 'rev-parse', 'HEAD');
         const conflictCount = records.filter(({ state }) => !state.automatic).length;
         if (!automatic && state?.operation && state.operation !== operation)
-          writeFileSync(
-            join(config.directory, `restacker-${state.operation}.json`),
-            JSON.stringify(state)
-          );
+          publishResource(join(config.directory, `restacker-${state.operation}.json`), state);
         const requestedThreadId =
           automatic || conflictCount > 0 ? `restacker-${operation}` : 'restacker';
         state = {
@@ -936,7 +933,7 @@ export async function runProtocol(
             },
           ],
         };
-        writeFileSync(path, JSON.stringify(state));
+        publishResource(path, state);
         await hold('restack');
         if (config.restack.loseLaunch) process.exit(1);
         console.log(
@@ -1007,7 +1004,7 @@ export async function runProtocol(
                 ),
             }
           );
-          writeFileSync(path, JSON.stringify(state));
+          publishResource(path, state);
           await hold('recovery-send');
           if (config.loseRecoverySend) throw new Error('Controlled lost recovery response');
           console.log('{}');
@@ -1080,7 +1077,7 @@ export async function runProtocol(
             ),
           },
         ];
-        writeFileSync(path, JSON.stringify(state));
+        publishResource(path, state);
         if (config.loseInitialReviewSend)
           throw new Error('Controlled lost initial review response');
         console.log('{}');
@@ -1676,21 +1673,18 @@ export async function runProtocol(
         process.exit(1);
       }
       const request = JSON.parse(prompt.split('Request: ')[1].split('\n')[0]);
-      writeFileSync(
-        join(config.directory, 'planner.json'),
-        JSON.stringify({
-          ...request,
-          options: args.includes('--execution-options')
-            ? JSON.parse(flag('--execution-options'))
-            : [],
-          runtimeMode: args.includes('--permission-level')
-            ? flag('--permission-level') || 'full-access'
-            : 'full-access',
-          prompt,
-          providerInstanceId: flag('--provider'),
-          model: flag('--model'),
-        })
-      );
+      publishResource(join(config.directory, 'planner.json'), {
+        ...request,
+        options: args.includes('--execution-options')
+          ? JSON.parse(flag('--execution-options'))
+          : [],
+        runtimeMode: args.includes('--permission-level')
+          ? flag('--permission-level') || 'full-access'
+          : 'full-access',
+        prompt,
+        providerInstanceId: flag('--provider'),
+        model: flag('--model'),
+      });
       writeFileSync(join(config.directory, 'planner-settled'), 'false');
       writeFileSync(join(config.directory, 'planner-interrupted'), 'false');
       if (config.planner.lostStart) process.exit(1);

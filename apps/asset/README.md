@@ -27,6 +27,8 @@ Exhausted Source confirmations, cleanup and inspection wait for an operator to r
 1. Raise `max_age` on the affected streams with the application's operator credentials. Use a longer limit, not 0: provisioning keeps a longer limit but resets 0 to the default.
 2. Set it back to 7 days once the backlog is processed.
 
+Keep `ASSET_COMMANDS` and `ASSET_QUARANTINE` below 30 days. Asset forgets a completed command after 30 days, so an older message could create a second Asset.
+
 Don't change the limit of `MEDIA_QUARANTINE`, `USER_QUARANTINE`, `COLOR_EXTRACTOR_QUARANTINE` or `VARIANT_GENERATOR_QUARANTINE`. Their services lower exactly 30 days, the former limit, to 14 and refuse to start with any other limit.
 
 ## Processing and storage limits

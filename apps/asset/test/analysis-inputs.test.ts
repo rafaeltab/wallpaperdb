@@ -1,4 +1,4 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
 import {
   AnalysisInputs,
@@ -20,7 +20,10 @@ import { capabilityTests, drivenAdapterUnitTests } from './helpers/tags.js';
 const controlled = controlledAnalysisInputs();
 analysisInputStoreContract(drivenAdapterUnitTests, () => controlled);
 
-async function harness(read?: SourceBytesPort['read']) {
+async function harness(
+  read?: SourceBytesPort['read'],
+  admitting: Effect.Effect<void> = Effect.void
+) {
   const store = controlledAnalysisInputs();
   const bytes = controlledBytes();
   const input = analysisNotice();
@@ -42,7 +45,9 @@ async function harness(read?: SourceBytesPort['read']) {
     analysisInputsLayer().pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.succeed(AnalysisInputStore, store.port),
+          Layer.succeed(AnalysisInputStore, {
+            admit: (request) => admitting.pipe(Effect.andThen(store.port.admit(request))),
+          }),
           Layer.succeed(SourceBytes, { ...bytes, read: read ?? bytes.read }),
           Layer.succeed(SourceStore, {
             transact: () => Effect.die('unused'),
@@ -58,9 +63,10 @@ async function harness(read?: SourceBytesPort['read']) {
   return {
     store,
     input,
-    open: () =>
+    open: (signal?: AbortSignal) =>
       runtime.runPromise(
-        AnalysisInputs.use((inputs) => inputs.open('wallpaper-colors', input.analysisInputId))
+        AnalysisInputs.use((inputs) => inputs.open('wallpaper-colors', input.analysisInputId)),
+        { signal }
       ),
     inspect: () =>
       runtime.runPromise(
@@ -90,6 +96,25 @@ it('releases the protection of a cancelled transfer', capabilityTests, async () 
   const opened = await f.open();
   if (opened.kind !== 'opened') throw new Error(`Expected bytes, got ${opened.kind}`);
   await Effect.runPromise(opened.close());
+  expect(f.store.protections.size).toBe(0);
+});
+
+it('releases protection committed while its caller was leaving', capabilityTests, async () => {
+  const admitting = Effect.runSync(Deferred.make<void>());
+  const commit = Effect.runSync(Deferred.make<void>());
+  await using f = await harness(
+    undefined,
+    Deferred.succeed(admitting, undefined).pipe(Effect.andThen(Deferred.await(commit)))
+  );
+  const caller = new AbortController();
+  const opened = f.open(caller.signal).then(
+    () => 'opened',
+    () => 'interrupted'
+  );
+  await Effect.runPromise(Deferred.await(admitting));
+  caller.abort();
+  await Effect.runPromise(Deferred.succeed(commit, undefined));
+  expect(await opened).toBe('interrupted');
   expect(f.store.protections.size).toBe(0);
 });
 

@@ -17,12 +17,15 @@ test(
         method: "POST",
         path: `/asset/${firstSource}/candidate_1/accept`,
       },
+      { method: "POST", path: "/wallpaper/internal/contributor-wallpapers" },
+      { method: "POST", path: "/asset/internal/owned-assets" },
     ])
       expect(
         (await request.fetch(path, { method })).status(),
         `${method} ${path}`,
       ).toBe(404);
-    // Readiness, unlike /health, ignores background workers.
-    expect((await request.get("/asset/ready")).status()).toBe(200);
+    // The same services stay reachable. Readiness, unlike /health, ignores background workers.
+    for (const path of ["/wallpaper/ready", "/asset/ready"])
+      expect((await request.get(path)).status(), path).toBe(200);
   },
 );

@@ -26,6 +26,7 @@ Additional contexts are documented lazily as their domain language is resolved.
 - **Wallpaper and User -> Asset**: Each application requests Asset creation through durable commands and stores the confirmed Asset reference. Separate NATS credentials establish the Creating application's authority. See [ADR 0010](./docs/adr/0010-authenticate-media-owners-through-configured-identity-providers.md).
 - **Creators -> Asset**: Asset verifies the configured identity provider's credentials and maps the authenticated subject into an Owner namespace. Matching Owners can add, replace and withdraw immutable Sources under the Source acceptance policy.
 - **User -> Asset**: User unlinks a removed Profile picture and durably requests Asset deletion without waiting for Asset. See [ADR 0011](./docs/adr/0011-unlink-profile-pictures-before-asynchronous-media-deletion.md).
+- **User -> Wallpaper and Asset**: User reads a User's Wallpapers and Assets from their owners for an Access export. See [ADR 0018](./docs/adr/0018-read-owners-synchronously-for-access-exports.md).
 - **Wallpaper -> User**: User projects Wallpaper contributor facts to validate Biography embeds. They identify the contributor by Profile ID.
 - **User -> Web**: User accepts authenticated Profile commands; Web presents and edits Profiles.
 - **User <-> Web**: A [shared Markdown policy](./docs/adr/0005-share-the-profile-markdown-policy.md) keeps Biography acceptance and React rendering aligned.

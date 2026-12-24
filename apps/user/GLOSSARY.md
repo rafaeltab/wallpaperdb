@@ -38,6 +38,10 @@ _Avoid_: Handle, username
 A Profile's self-authored, freely editable Markdown description.
 _Avoid_: Description, bio
 
+**Access export**:
+A User's own copy of the personal data WallpaperDB currently holds: their Profile, active Handle aliases, Profile picture reference, contributed Wallpapers, owned Assets and still-retained Profile events. It is complete or it is not produced.
+_Avoid_: Backup, data dump
+
 **Profile event**:
 An append-only record of an accepted change to a Profile or its Handle aliases. Profile events explain recent state changes but are not the source of current Profile state.
 Published event details expire after the configured rolling retention window (30 days by default). Unpublished events remain available for delivery; their age still limits Handle reactivation. Current state and active routing claims survive evidence cleanup. User erasure removes them all at once.

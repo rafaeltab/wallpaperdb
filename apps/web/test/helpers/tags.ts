@@ -24,8 +24,3 @@ export const drivenAdapterIntegrationTests = {
 export const functionalDetailTests = {
   tags: ['scope/detail', 'boundary/unit', 'type/functional', examples],
 };
-
-// Skipped unless selected; cite the tracking issue where it is used.
-export const quarantinedUiTests = {
-  tags: [...uiCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-};

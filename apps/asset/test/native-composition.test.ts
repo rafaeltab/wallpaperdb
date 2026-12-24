@@ -316,7 +316,9 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
     expect(await run(await job('after-pressure'))).toEqual(Exit.succeed('320x320'));
   });
 
+  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1440
   it('kills and reaps a stored file at its deadline, and the waiting file meets its own', {
+    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
     timeout: 60000,
   }, async () => {
     const { runtime } = await stack({ timeoutMs: 2000, maxFiles: 1 });

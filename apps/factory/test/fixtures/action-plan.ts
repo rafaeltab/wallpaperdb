@@ -1,12 +1,13 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
 import { fileStore, jobStateDirectory } from '@wallpaperdb/factory-adapter-store';
 import type { Start } from '@wallpaperdb/factory-capabilities/job';
 import type { ActionRecord, ScheduleState } from '@wallpaperdb/factory-capabilities/plan';
 import type { protocol } from '@wallpaperdb/factory-test-fixtures';
 import type { startFactory } from '../../src/composition/index.js';
+import type { SchedulerTicks } from './scheduler-ticks.js';
 
 type Host = Awaited<ReturnType<typeof protocol>>;
 type Running = Awaited<ReturnType<typeof startFactory>>;
@@ -74,6 +75,21 @@ export async function publishWorker(
   };
 }
 
+/** A running tick can save the schedule first, which makes the revision stale. */
+export async function saveControls(
+  schedule: { until: SchedulerTicks['until']; readState: () => Promise<ScheduleState> },
+  factory: Running,
+  controls: Omit<Parameters<Running['configure']>[0], 'revision'>
+) {
+  const outcome = await schedule.until(async () => {
+    const { controlsRevision, revision } = await schedule.readState();
+    const saved = await factory.configure({ revision: controlsRevision ?? revision, ...controls });
+    if (saved === 'conflict') throw new Error('The schedule changed while saving controls');
+    return saved;
+  });
+  expect(outcome).toBe('saved');
+}
+
 /** Repairs hosted CI on the rewritten stack head; undefined when a foreign append wins. */
 export async function repairStackedCi(scenario: {
   host: Host;
@@ -90,30 +106,20 @@ export async function repairStackedCi(scenario: {
   provider: object;
   readState: () => Promise<ScheduleState>;
   action: (id: string) => Promise<ActionRecord | undefined>;
-  options: { timeout: number; interval: number };
+  until: SchedulerTicks['until'];
   final: Running;
   restart: () => Promise<Running>;
 }): Promise<string | undefined> {
   const { host, git, foreign, a, b, consumer, publishedA, publishedB, rewritten } = scenario;
-  const { hosted, hostedPath, provider, readState, action, options } = scenario;
+  const { hosted, hostedPath, provider, readState, action, until } = scenario;
   let final = scenario.final;
-  const configure = async (
+  const configure = (
     ignoredCiChecks: string[],
     allowance: number,
     concurrency = 2,
     paused = false
-  ) => {
-    const current = await readState();
-    expect(
-      await final.configure({
-        revision: current.controlsRevision ?? current.revision,
-        concurrency,
-        allowance,
-        paused,
-        ignoredCiChecks,
-      })
-    ).toBe('saved');
-  };
+  ) =>
+    saveControls({ until, readState }, final, { concurrency, allowance, paused, ignoredCiChecks });
   const setChecks = async (result: 'SUCCESS' | 'FAILURE' | 'PENDING') => {
     const next = join(host.directory, 'join-checks.json');
     await writeFile(
@@ -153,7 +159,7 @@ export async function repairStackedCi(scenario: {
   }
   await configure(['E2E Tests'], 2);
   await setChecks('FAILURE');
-  await vi.waitFor(async () => {
+  await until(async () => {
     expect((await final.schedule()).jobs).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -166,12 +172,12 @@ export async function repairStackedCi(scenario: {
         }),
       ])
     );
-  }, options);
+  });
   expect(await activeRepair()).toBeUndefined();
   expect(await repairStarts()).toEqual([]);
 
   const waitForUnreadyCi = (failed: boolean) =>
-    vi.waitFor(async () => {
+    until(async () => {
       expect((await final.schedule()).jobs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -184,15 +190,15 @@ export async function repairStackedCi(scenario: {
           }),
         ])
       );
-    }, options);
+    });
   if (!foreign) {
     await configure([], 3, 4, true);
-    await vi.waitFor(async () => {
+    await until(async () => {
       expect(await activeRepair()).toMatchObject({
         state: 'queued',
         failingChecks: ['E2E Tests'],
       });
-    }, options);
+    });
     expect(await repairStarts()).toEqual([]);
     await waitForUnreadyCi(true);
     await setChecks('PENDING');
@@ -204,13 +210,13 @@ export async function repairStackedCi(scenario: {
     await setChecks('FAILURE');
   }
   await configure([], 3, foreign ? 1 : 2);
-  await vi.waitFor(async () => {
+  await until(async () => {
     expect(await activeRepair()).toMatchObject({
       action: { pr: 102, head: rewritten.head, dependsOn: ['stack'] },
       state: foreign ? 'queued' : 'running',
     });
     expect(await repairStarts()).toHaveLength(foreign ? 0 : 1);
-  }, options);
+  });
   expect(await action('consumer')).toMatchObject({ state: 'queued' });
   if (foreign) {
     const writer = join(host.directory, 'foreign-writer');
@@ -221,9 +227,9 @@ export async function repairStackedCi(scenario: {
     const advanced = git(writer, 'rev-parse', 'HEAD');
     git(writer, 'push', 'origin', `HEAD:refs/heads/${publishedB.branch}`);
     await setChecks('SUCCESS');
-    await vi.waitFor(async () => {
+    await until(async () => {
       expect(await activeRepair()).toMatchObject({ state: 'failed' });
-    }, options);
+    });
     expect(await repairStarts()).toHaveLength(0);
     expect((await readState()).admissions.map(({ issue }) => issue).sort()).toEqual([a, b]);
     expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(advanced);
@@ -252,30 +258,30 @@ export async function repairStackedCi(scenario: {
   git(worker, 'commit', '-m', 'Repair CI');
   const downstreamHead = git(worker, 'rev-parse', 'HEAD');
   git(worker, 'push', 'origin', `HEAD:refs/heads/${publishedB.branch}`);
-  await vi.waitFor(async () => {
+  await until(async () => {
     const observed = (await final.schedule()).jobs.find(
       (job) => job.kind === 'job' && job.intent.issue === b
     );
     expect(observed).toMatchObject({
       delivery: { pr: { commit: downstreamHead, ci: { failed: true } } },
     });
-  }, options);
+  });
   expect(await activeRepair()).toMatchObject({ state: 'running' });
   expect(await action('consumer')).toMatchObject({ state: 'queued' });
   await setChecks('SUCCESS');
-  await vi.waitFor(async () => {
+  await until(async () => {
     expect(await activeRepair()).toMatchObject({
       state: 'published',
       result: { pr: 102, head: downstreamHead },
     });
-  }, options);
+  });
   expect(await repairStarts()).toHaveLength(1);
   // The scheduler reserves the consumer before launching and observing its worker.
-  await vi.waitFor(async () => {
+  await until(async () => {
     expect((await readState()).admissions.find(({ issue }) => issue === consumer)).toMatchObject({
       actionId: 'consumer',
       base: downstreamHead,
     });
-  }, options);
+  });
   return downstreamHead;
 }

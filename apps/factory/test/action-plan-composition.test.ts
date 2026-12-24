@@ -3,13 +3,16 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Option } from 'effect';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import type { ImplementationAction, ProposedAction } from '@wallpaperdb/factory-capabilities/plan';
 import { startFactory } from '../src/composition/index.js';
 import { protocol, receivedWrites } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
-import { publishWorker, repairStackedCi } from './fixtures/action-plan.js';
+import { publishWorker, repairStackedCi, saveControls } from './fixtures/action-plan.js';
+import { schedulerTicks } from './fixtures/scheduler-ticks.js';
+
+const timeout = 240000;
 
 async function exercise(
   classification: 'clean' | 'simple' | 'complex' | 'unclassified' | 'ci-repair' | 'ci-foreign'
@@ -67,8 +70,9 @@ async function exercise(
   const readState = () => Effect.runPromise(schedule.read());
   const action = async (id: string) =>
     (await readState()).actions?.find((record) => record.action.id === id);
-  const options = { timeout: 15000, interval: 30 };
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
+  // Leave time to report a stalled phase and close Factory before Vitest's own timeout.
+  const ticks = schedulerTicks(timeout - 15000);
 
   try {
     const origin = join(host.directory, 'remote.git');
@@ -114,7 +118,7 @@ async function exercise(
     ).toBe(true);
     running = await startFactory(configuration);
     const first = running;
-    await vi.waitFor(async () => {
+    await ticks.until(async () => {
       const jobs = (await first.schedule()).jobs;
       expect(jobs).toHaveLength(2);
       for (const job of jobs)
@@ -122,12 +126,12 @@ async function exercise(
           intent: { base: host.base, prBase: 'main' },
           execution: { kind: 'found', status: 'running' },
         });
-    }, options);
+    });
 
-    await vi.waitFor(async () => {
+    await ticks.until(async () => {
       expect(await action('stack')).toMatchObject({ state: 'queued' });
       expect(await action('consumer')).toMatchObject({ state: 'queued' });
-    }, options);
+    });
     await first.close();
     running = undefined;
 
@@ -209,12 +213,12 @@ async function exercise(
     await host.save(provider);
     await publishedA.recordReceipt();
     running = await startFactory(configuration);
-    await vi.waitFor(async () => {
+    await ticks.until(async () => {
       expect(await action('work-a')).toMatchObject({
         state: 'published',
         result: { pr: 101, head: publishedA.commit },
       });
-    }, options);
+    });
     expect(await action('stack')).toMatchObject({ state: 'queued' });
     expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(
       publishedB.commit
@@ -226,14 +230,14 @@ async function exercise(
     running = await startFactory(configuration);
     let final = running;
     if (classification === 'unclassified') {
-      await vi.waitFor(async () => {
+      await ticks.until(async () => {
         expect(await action('stack')).toMatchObject({
           state: 'failed',
           reason: expect.stringContaining('Recovery reconciliation attempt limit reached'),
         });
         expect(await action('conflict:stack')).toMatchObject({ state: 'failed' });
         expect(await action('consumer')).toMatchObject({ state: 'failed' });
-      }, options);
+      });
       expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(
         publishedB.commit
       );
@@ -244,26 +248,26 @@ async function exercise(
       expect(starts).toHaveLength(3);
       return;
     }
-    // Downstream work after a complex rebase or a CI repair waits for fresh passing checks.
-    const postRestartOptions =
-      classification === 'complex' || repairing ? { ...options, timeout: 50000 } : options;
     if (classification === 'clean') {
       try {
-        await vi.waitFor(async () => {
+        await ticks.until(async () => {
           expect(await readFile(join(host.directory, 'held-group'), 'utf8')).toBe('group');
-        }, options);
+        });
         expect(await action('stack')).toMatchObject({ state: 'published', result: { pr: 102 } });
-        await vi.waitFor(
-          async () => {
-            expect(await action('extend-stack')).toMatchObject({
-              state: 'running',
-              progress: { phase: 'replayed' },
-            });
-          },
-          { ...options, timeout: 8000 }
-        );
+        await ticks.until(async () => {
+          expect(await action('extend-stack')).toMatchObject({
+            state: 'running',
+            progress: { phase: 'replayed' },
+          });
+        });
+        // Planning in the running tick could outlast the next hold.
+        await saveControls({ until: ticks.until, readState }, final, {
+          concurrency: 2,
+          allowance: 3,
+          paused: true,
+        });
         await writeFile(join(host.directory, 'release-group'), '');
-        await vi.waitFor(async () => {
+        await ticks.until(async () => {
           expect(await readFile(join(host.directory, 'held-confirm-group'), 'utf8')).toBe(
             'confirm-group'
           );
@@ -271,13 +275,13 @@ async function exercise(
             state: 'published',
             result: { pr: 103 },
           });
-        }, options);
+        });
         expect(
           host.github.http
             ?.requests()
             .some(({ path }) => /\/stacks\?(?:.*&)?pull_request=103\b/.test(path))
         ).toBe(false);
-        await vi.waitFor(async () => {
+        await ticks.withoutTicks(async () => {
           const stopped = await Effect.runPromise(
             // Let the active scheduling cycle finish before testing shutdown.
             schedule.withCycle(
@@ -291,20 +295,25 @@ async function exercise(
             )
           );
           expect(Option.isSome(stopped)).toBe(true);
-        }, options);
+        });
         expect(await stackMembers()).toEqual([[101, 102, 103]]);
         running = await startFactory(configuration);
         final = running;
+        await saveControls({ until: ticks.until, readState }, final, {
+          concurrency: 2,
+          allowance: 3,
+          paused: false,
+        });
       } finally {
         await writeFile(join(host.directory, 'release-group'), '');
         await writeFile(join(host.directory, 'release-confirm-group'), '');
       }
     }
-    const rewritten = await vi.waitFor(async () => {
+    const rewritten = await ticks.until(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));
       return record.result;
-    }, postRestartOptions);
+    });
     expect(rewritten).toMatchObject({
       pr: 102,
       rebase: {
@@ -344,13 +353,13 @@ async function exercise(
       expect(blob).toBe(name);
     }
     const hostedPath = join(host.directory, 'join-live.json');
-    const hosted = await vi.waitFor(async () => {
+    const hosted = await ticks.until(async () => {
       const observed = JSON.parse(await readFile(hostedPath, 'utf8'));
       const read = await host.github.github.readPullRequest(102);
       expect(read).toMatchObject({ ok: true, value: { baseRefName: publishedA.branch } });
       expect(await stackMembers()).toEqual([[101, 102, ...(thirdHead ? [103] : [])]]);
       return observed;
-    }, postRestartOptions);
+    });
     const pulls = '/repos/rafaeltab/wallpaperdb/pulls';
     const stacks = '/repos/rafaeltab/wallpaperdb/stacks';
     expect(receivedWrites(host.github)).toEqual([
@@ -368,7 +377,7 @@ async function exercise(
         : []),
     ]);
 
-    await vi.waitFor(async () => {
+    await ticks.until(async () => {
       expect((await final.schedule()).jobs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -381,7 +390,7 @@ async function exercise(
           }),
         ])
       );
-    }, postRestartOptions);
+    });
     let downstreamHead = rewritten.head;
     if (repairing) {
       const repaired = await repairStackedCi({
@@ -399,7 +408,7 @@ async function exercise(
         provider,
         readState,
         action,
-        options,
+        until: ticks.until,
         final,
         restart: async () => {
           await final.close();
@@ -415,22 +424,18 @@ async function exercise(
     if (classification === 'clean') {
       // Prior eligible CI can be reused once an execution slot is available.
       expect(await action('consumer')).toMatchObject({ state: 'queued' });
-      const current = await readState();
-      expect(
-        await final.configure({
-          revision: current.controlsRevision ?? current.revision,
-          concurrency: 3,
-          allowance: 3,
-          paused: false,
-        })
-      ).toBe('saved');
+      await saveControls({ until: ticks.until, readState }, final, {
+        concurrency: 3,
+        allowance: 3,
+        paused: false,
+      });
     }
     if (classification === 'complex') {
       // The exact published result still has pending checks despite B's earlier pass.
       expect(await action('consumer')).toMatchObject({ state: 'queued' });
       await host.save({ ...provider, pendingChecks: { 101: 'always' } });
     }
-    await vi.waitFor(async () => {
+    await ticks.until(async () => {
       expect((await final.schedule()).jobs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -444,7 +449,7 @@ async function exercise(
           }),
         ])
       );
-    }, postRestartOptions);
+    });
     const starts = (await host.calls()).filter(
       (call) => call.binary === 't3' && call.args[1] === 'start' && call.args.includes('--worktree')
     );
@@ -460,6 +465,7 @@ async function exercise(
       `Factory handoff (${classification}): B published ${rewritten.head} onto A after restart. Downstream started ${classification === 'ci-repair' ? `on repaired head ${downstreamHead} after fresh passing CI` : classification === 'complex' ? 'after fresh passing CI' : 'with current CI pending'}.\n`
     );
   } finally {
+    ticks.stop();
     await running?.close();
     process.env.PATH = previous.path;
     if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
@@ -468,38 +474,32 @@ async function exercise(
   }
 }
 
-// Quarantined pending #1143 (intermittent action-plan-composition exercise() state flakes in CI).
-const quarantinedServiceCompositionTests = {
-  ...serviceCompositionTests,
-  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-};
-
 it.each(['clean', 'simple'] as const)(
   'restores a sibling stack plan and starts downstream work after a %s rebase',
-  { ...quarantinedServiceCompositionTests, timeout: 60000 },
+  { ...serviceCompositionTests, timeout },
   exercise
 );
 
 it(
   'restores a sibling stack plan and starts downstream work after a complex rebase',
-  { ...quarantinedServiceCompositionTests, timeout: 120000 },
+  { ...serviceCompositionTests, timeout },
   () => exercise('complex')
 );
 
 it(
   'fails a conflict when the latest receipt omits classification after reconciliation',
-  { ...quarantinedServiceCompositionTests, timeout: 60000 },
+  { ...serviceCompositionTests, timeout },
   () => exercise('unclassified')
 );
 
 it(
   'ignores a configured failure, then repairs it when applicable and starts downstream on the passing head',
-  { ...quarantinedServiceCompositionTests, timeout: 90000 },
+  { ...serviceCompositionTests, timeout },
   () => exercise('ci-repair')
 );
 
 it(
   'preserves a passing external append and rejects it as the result of an unstarted repair',
-  { ...quarantinedServiceCompositionTests, timeout: 90000 },
+  { ...serviceCompositionTests, timeout },
   () => exercise('ci-foreign')
 );

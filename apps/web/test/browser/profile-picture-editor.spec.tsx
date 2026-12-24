@@ -8,7 +8,7 @@ import { profileQueryKey } from '../../src/features/profile-management/adapters/
 import { userApi, UserApiError, type Profile } from '../../src/lib/api/user';
 import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 import '../../src/index.css';
-import { quarantinedUiTests, uiCompositionTests } from '../helpers/tags';
+import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock(import('../../src/features/picture-editor/adapters/browser'), async (importOriginal) => {
   const original = await importOriginal();
@@ -573,9 +573,11 @@ it('resizes the crop with a real two-finger pinch', uiCompositionTests, async ()
   }
 });
 
-// Quarantined pending #1252.
-it('keeps the GIF preview playing after dragging and zooming', quarantinedUiTests, async () => {
-  const response = await fetch(new URL('../fixtures/profile-disposal.gif', import.meta.url));
+// Setup alone can take over 8 s under load.
+const slowSetupTests = { ...uiCompositionTests, timeout: 20000 };
+it('keeps the GIF preview playing after dragging and zooming', slowSetupTests, async () => {
+  // Endless 200 ms frames in seven colors, so slow screenshots cannot keep hitting one.
+  const response = await fetch(new URL('../fixtures/profile-looping.gif', import.meta.url));
   expect(response.ok).toBe(true);
   await choose(new File([await response.blob()], 'picture.gif', { type: 'image/gif' }));
   zoom().focus();
@@ -605,16 +607,11 @@ it('keeps the GIF preview playing after dragging and zooming', quarantinedUiTest
           const context = canvas.getContext('2d');
           if (!context) throw new Error('Missing screenshot canvas');
           context.drawImage(bitmap, 0, 0);
-          const [red, green, blue] = context.getImageData(
-            Math.floor(bitmap.width / 4),
-            Math.floor(bitmap.height / 2),
-            1,
-            1
-          ).data;
-          if (red > 220 && green < 40 && blue < 40) colors.add('red');
-          if (green > 220 && red < 40 && blue < 40) colors.add('green');
-          if (red > 220 && green > 220 && blue > 220) colors.add('white');
-          if (red > 220 && green > 220 && blue < 40) colors.add('yellow');
+          const x = Math.floor(bitmap.width / 4);
+          const y = Math.floor(bitmap.height / 2);
+          const pixel = [...context.getImageData(x, y, 1, 1).data];
+          if (pixel.every((value) => value < 40 || value > 220))
+            colors.add(pixel.map((value) => value > 220).join());
           return colors.size;
         } finally {
           bitmap.close();

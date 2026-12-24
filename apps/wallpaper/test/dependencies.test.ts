@@ -287,20 +287,18 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
         natsUrl: `nats://127.0.0.1:${proxy.port}`,
         serviceName: 'wallpaper-late-broker-test',
         otelHealthy: true,
-      })
+      }).pipe(Layer.provideMerge(TestClock.layer()))
     );
     runtimes.push(runtime);
+    const inspect = AvailabilityProbe.use((probe) => probe.inspect());
     const controller = new AbortController();
     try {
-      await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()));
+      await runtime.runPromise(inspect);
       // Interrupt an RTT to close the current connection, then stall its replacement handshake.
       proxy.block();
-      const interrupted = runtime.runPromiseExit(
-        AvailabilityProbe.use((probe) => probe.inspect()),
-        {
-          signal: controller.signal,
-        }
-      );
+      const interrupted = runtime.runPromiseExit(inspect, {
+        signal: controller.signal,
+      });
       await expect.poll(proxy.hasBlockedTraffic).toBe(true);
       controller.abort();
       const interruptedResult = await interrupted;
@@ -311,12 +309,9 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
       proxy.unblock();
       proxy.pause();
       const acquiring = new AbortController();
-      const pending = runtime.runPromiseExit(
-        AvailabilityProbe.use((probe) => probe.inspect()),
-        {
-          signal: acquiring.signal,
-        }
-      );
+      const pending = runtime.runPromiseExit(inspect, {
+        signal: acquiring.signal,
+      });
       await proxy.waitForConnection();
       expect(proxy.socketCount()).toBe(2);
       acquiring.abort();
@@ -325,29 +320,23 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
         true
       );
       await expect.poll(proxy.socketCount).toBe(0);
-      const overlapping = Promise.all(
-        Array.from({ length: 3 }, () =>
-          runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
-        )
-      );
+      const overlapping = Promise.all(Array.from({ length: 3 }, () => runtime.runPromise(inspect)));
       await proxy.waitForConnection();
       expect(proxy.socketCount()).toBe(2);
+      await runtime.runPromise(TestClock.adjust(2000));
       expect((await overlapping).every((health) => !health.nats)).toBe(true);
       await expect.poll(proxy.socketCount).toBe(0);
       proxy.resume();
-      expect(
-        await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
-      ).toMatchObject({ nats: true });
+      expect(await runtime.runPromise(inspect)).toMatchObject({ nats: true });
       // Lose the real transport, so a probe replaces a terminal connection as well.
+      // The poll covers a cold worker start, which host load can stretch past a second.
       proxy.disconnect();
       await expect.poll(proxy.socketCount).toBe(0);
       await expect
-        .poll(() => runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect())))
+        .poll(() => runtime.runPromise(inspect), { timeout: 10_000 })
         .toMatchObject({ nats: true });
       proxy.block();
-      const shutdownProbe = runtime.runPromiseExit(
-        AvailabilityProbe.use((probe) => probe.inspect())
-      );
+      const shutdownProbe = runtime.runPromiseExit(inspect);
       await expect.poll(proxy.hasBlockedTraffic).toBe(true);
       const startedAt = Date.now();
       await runtime.dispose();

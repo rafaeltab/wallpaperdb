@@ -60,7 +60,7 @@
     "apps/variant-generator/test/containers/events-consumer.test.ts": [43472],
     "apps/wallpaper/src/adapters/workflow/index.ts": [24528],
     "apps/wallpaper/test/asset-workflow.test.ts": [34971],
-    "apps/wallpaper/test/dependencies.test.ts": [25773],
+    "apps/wallpaper/test/dependencies.test.ts": [25637],
     "apps/wallpaper/test/workflow-store.test.ts": [42224],
     "apps/web-e2e/specs/profile-picture-journey.spec.ts": [21145],
     "apps/web-e2e/test/playwright-config.test.ts": [21300],

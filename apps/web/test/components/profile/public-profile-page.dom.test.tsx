@@ -195,7 +195,7 @@ describe('PublicProfilePage', componentTests, () => {
     );
   });
 
-  it('renders the Profile picture URL when one is available', () => {
+  it('renders the Profile picture when one is available', () => {
     render(
       <PublicProfilePage
         profile={{
@@ -203,7 +203,7 @@ describe('PublicProfilePage', componentTests, () => {
           handle: 'grace-hopper',
           displayName: 'Grace Hopper',
           biographyMarkdown: 'Compiler pioneer',
-          picture: { id: 'picture_1', url: 'https://asset.example/profile-picture.webp' },
+          picture: { id: 'pic_1' },
           canonicalPath: '/profiles/@grace-hopper',
         }}
       />
@@ -211,7 +211,7 @@ describe('PublicProfilePage', componentTests, () => {
 
     expect(screen.getByAltText("Grace Hopper's profile picture")).toHaveAttribute(
       'src',
-      'https://asset.example/profile-picture.webp'
+      '/asset/profile-pictures/pic_1'
     );
     expect(screen.getByText('Compiler pioneer')).toBeInTheDocument();
   });

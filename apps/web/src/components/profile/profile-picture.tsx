@@ -2,7 +2,9 @@ import {
   profileInitials,
   profileFallbackColor,
   projectionRetryDelay,
+  profilePictureImage,
   resolveProfilePicture,
+  type ProfilePictureSlot,
 } from '@/features/public-profile';
 import { cn } from '@/lib/utils';
 import { useEffect, useState } from 'react';
@@ -12,58 +14,48 @@ import { useOwnerProfile } from '@/hooks/use-owner-profile';
 import type { Profile as OwnerProfile } from '@/lib/api/user';
 import type { Profile } from '@/lib/graphql/types';
 
+const slotClassNames: Record<ProfilePictureSlot, string> = {
+  profile: 'size-24 border-4 border-card text-2xl font-bold shadow-sm sm:size-28 sm:text-3xl',
+  menu: 'size-6 text-xs font-medium',
+  filter: 'size-10 text-sm font-semibold',
+  contributor: 'size-12 text-sm font-bold',
+};
+
 interface ProfilePictureProps {
   profile:
     | Pick<Profile, 'id' | 'displayName' | 'picture' | 'version'>
     | Pick<OwnerProfile, 'id' | 'displayName' | 'pictureAssetId'>;
-  className?: string;
+  slot?: ProfilePictureSlot;
 }
 
-export function ProfilePicture({ profile, className }: ProfilePictureProps) {
+export function ProfilePicture({ profile, slot = 'profile' }: ProfilePictureProps) {
   const { profile: cachedOwner, refreshedAt } = useOwnerProfile(profile.id);
-  const resolved = resolveProfilePicture(
-    profile,
-    cachedOwner,
-    import.meta.env.VITE_ASSET_URL || '/asset'
-  );
-  const picture = resolved.picture;
+  const resolved = resolveProfilePicture(profile, cachedOwner);
   const publicVersion = 'version' in profile ? profile.version : 0;
   return (
-    <ProfilePictureImage
-      key={`${profile.id}:${picture?.url ?? ''}:${refreshedAt}:${publicVersion}`}
-      profile={resolved}
-      className={className}
-    />
-  );
-}
-
-export function ProfilePictureImage({
-  profile,
-  className,
-}: {
-  profile: Pick<Profile, 'id' | 'displayName' | 'picture'>;
-  className?: string;
-}) {
-  return (
     <ProfilePictureLoad
-      key={`${profile.id}:${profile.picture?.id ?? ''}:${profile.picture?.url ?? ''}`}
-      profile={profile}
-      className={className}
+      key={`${profile.id}:${resolved.pictureId ?? ''}:${refreshedAt}:${publicVersion}`}
+      profile={resolved}
+      slot={slot}
     />
   );
 }
 
 function ProfilePictureLoad({
   profile,
-  className = 'flex size-24 shrink-0 items-center justify-center border-4 border-card object-cover text-2xl font-bold text-white shadow-sm sm:size-28 sm:text-3xl',
+  slot,
 }: {
-  profile: Pick<Profile, 'id' | 'displayName' | 'picture'>;
-  className?: string;
+  profile: ReturnType<typeof resolveProfilePicture>;
+  slot: ProfilePictureSlot;
 }) {
-  const pictureClassName = cn(className, 'rounded-full');
+  const { pictureId } = profile;
+  const pictureClassName = cn(
+    'flex shrink-0 items-center justify-center rounded-full text-white',
+    slotClassNames[slot]
+  );
   const [status, setStatus] = useState<'loading' | 'waiting' | 'ready' | 'unavailable'>('loading');
   const [retries, setRetries] = useState(0);
-  const pending = Boolean(profile.picture) && (status === 'loading' || status === 'waiting');
+  const pending = Boolean(pictureId) && (status === 'loading' || status === 'waiting');
   const accessibleName = `${profile.displayName}'s profile picture`;
 
   useEffect(() => {
@@ -83,7 +75,7 @@ function ProfilePictureLoad({
   }, [pending]);
 
   useEffect(() => {
-    if (!profile.picture || status !== 'unavailable') return;
+    if (!pictureId || status !== 'unavailable') return;
     const retry = () => {
       setRetries(0);
       setStatus('loading');
@@ -99,9 +91,9 @@ function ProfilePictureLoad({
       window.removeEventListener('online', retry);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [status, profile.picture]);
+  }, [status, pictureId]);
 
-  if (profile.picture && status !== 'unavailable') {
+  if (pictureId && status !== 'unavailable') {
     const ready = status === 'ready';
     const failed = () =>
       setStatus((current) =>
@@ -137,7 +129,7 @@ function ProfilePictureLoad({
           'absolute inset-0 size-full rounded-full object-cover',
           !ready && 'opacity-0'
         )}
-        src={profile.picture.url}
+        {...profilePictureImage(pictureId, slot, import.meta.env.VITE_ASSET_URL || '/asset')}
         alt={accessibleName}
         aria-hidden="true"
         onError={failed}
@@ -174,7 +166,7 @@ function ProfilePictureLoad({
     <div
       role="img"
       aria-label={accessibleName}
-      aria-description={profile.picture ? 'Profile picture unavailable' : undefined}
+      aria-description={pictureId ? 'Profile picture unavailable' : undefined}
       className={pictureClassName}
       style={{ backgroundColor: profileFallbackColor(profile.id) }}
     >

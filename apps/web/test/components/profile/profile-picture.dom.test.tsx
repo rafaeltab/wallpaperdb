@@ -10,8 +10,9 @@ import { componentTests } from '../../helpers/tags';
 const profile = {
   id: 'user_123',
   displayName: 'Ada Lovelace',
-  picture: { id: 'picture_1', url: '/asset/profile-pictures/picture_1' },
+  picture: { id: 'pic_1' },
 };
+const pictureUrl = '/asset/profile-pictures/pic_1';
 
 describe('ProfilePicture', componentTests, () => {
   const originalDecode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'decode');
@@ -41,7 +42,7 @@ describe('ProfilePicture', componentTests, () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
   });
 
@@ -123,7 +124,7 @@ describe('ProfilePicture', componentTests, () => {
     fireEvent(window, new Event('focus'));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
   });
 
@@ -166,13 +167,13 @@ describe('ProfilePicture', componentTests, () => {
     });
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
     await exhaust();
     rendered.rerender(view(2));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
   });
 
@@ -211,15 +212,49 @@ describe('ProfilePicture', componentTests, () => {
     rendered.rerender(view(4));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
     rendered.rerender(view(1, 'another_user'));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
     for (const query of [GET_PROFILE, GET_PROFILE_BY_HANDLE, GET_WALLPAPER])
       expect(query).toMatch(/\bversion\b/);
+  });
+
+  it.each(['pic_1', 'asset_1'])('shows many %s pictures without a metadata request', (id) => {
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    render(
+      Array.from({ length: 30 }, (_, index) => `user_${index}`).map((user) => (
+        <ProfilePicture
+          key={user}
+          profile={{ ...profile, id: user, picture: { id } }}
+          slot="filter"
+        />
+      ))
+    );
+    expect(screen.getAllByAltText("Ada Lovelace's profile picture")).toHaveLength(30);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed Asset picture at the same sizes, then explains the generated avatar', async () => {
+    vi.useFakeTimers();
+    render(<ProfilePicture profile={{ ...profile, picture: { id: 'asset_1' } }} slot="menu" />);
+    const srcSet = screen.getByAltText("Ada Lovelace's profile picture").getAttribute('srcset');
+    expect(srcSet).toContain('/asset/assets/asset_1?w=24&h=24');
+    for (const delay of [1000, 2000, 4000]) {
+      fireEvent.error(screen.getByAltText("Ada Lovelace's profile picture"));
+      expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
+      await act(async () => vi.advanceTimersByTimeAsync(delay));
+      expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+        'srcset',
+        srcSet
+      );
+    }
+    fireEvent.error(screen.getByAltText("Ada Lovelace's profile picture"));
+    expect(screen.getByRole('img')).toHaveTextContent('AL');
+    expect(screen.getByRole('img')).toHaveAccessibleDescription('Profile picture unavailable');
   });
 
   it('keeps loading between bounded retries and explains the terminal fallback until the asset changes', async () => {
@@ -233,7 +268,7 @@ describe('ProfilePicture', componentTests, () => {
     for (const delay of [1000, 2000, 4000]) {
       await act(async () => vi.advanceTimersByTime(delay));
       const retry = screen.getByAltText("Ada Lovelace's profile picture");
-      expect(retry).toHaveAttribute('src', profile.picture.url);
+      expect(retry).toHaveAttribute('src', pictureUrl);
       fireEvent.error(retry);
       if (delay < 4000) {
         expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
@@ -250,18 +285,18 @@ describe('ProfilePicture', componentTests, () => {
       <ProfilePicture
         profile={{
           ...profile,
-          picture: { id: 'picture_2', url: '/asset/profile-pictures/picture_2' },
+          picture: { id: 'pic_2' },
         }}
       />
     );
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/picture_2'
+      '/asset/profile-pictures/pic_2'
     );
     fireEvent.load(screen.getByAltText("Ada Lovelace's profile picture"));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/picture_2'
+      '/asset/profile-pictures/pic_2'
     );
   });
 
@@ -283,7 +318,7 @@ describe('ProfilePicture', componentTests, () => {
       await act(async () => vi.advanceTimersByTimeAsync(60000));
       expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
         'src',
-        profile.picture.url
+        pictureUrl
       );
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
     }
@@ -317,7 +352,7 @@ describe('ProfilePicture', componentTests, () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      profile.picture.url
+      pictureUrl
     );
   });
 
@@ -334,7 +369,7 @@ describe('ProfilePicture', componentTests, () => {
     });
     fireEvent.load(original);
     await act(async () => vi.advanceTimersByTimeAsync(10000));
-    const replacement = { ...profile, picture: { id: 'new', url: '/new-picture' } };
+    const replacement = { ...profile, picture: { id: 'pic_new' } };
     view.rerender(<ProfilePicture profile={replacement} />);
     await act(async () => finishDecoding());
     fireEvent.load(original);

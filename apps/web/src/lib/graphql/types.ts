@@ -92,7 +92,6 @@ export interface VariantFilter {
 
 export interface ProfilePicture {
   id: string;
-  url: string;
 }
 
 export interface Profile {

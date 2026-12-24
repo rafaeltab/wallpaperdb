@@ -27,6 +27,7 @@ export const EraseOwnerSchema = z
 export const ERASE_OWNER_TYPE = "asset.command.erase-owner" as const;
 export const OWNER_ERASED_TYPE = "asset.owner.erased" as const;
 /** Confirms that the Owner is fenced and has no live Assets left, without naming the Owner.
+ * Retained bytes are due for reclamation at once, but this does not confirm that they are gone.
  * A repeated command repeats the first count. A refused command gets the ordinary rejected
  * AssetCommandResult with a null assetId. */
 export const OwnerErasedSchema = z
@@ -38,6 +39,8 @@ export const AssetRejectionReasonSchema = z.enum([
   "forbidden-operation",
   "unsupported-type",
   "unavailable-asset",
+  "expired-command",
+  "owner-erased",
 ]);
 export const AssetCommandResultSchema = z.discriminatedUnion("outcome", [
   z.object({ ...correlation, assetId: utf8(256), outcome: z.literal("created") }).strict(),

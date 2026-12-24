@@ -36,3 +36,19 @@ export const markDeleted = (pool: Pool, assetId: string) =>
   pool.query('UPDATE owned_assets SET deleted_at = now(), owner_subject = NULL WHERE id = $1', [
     assetId,
   ]);
+
+/** Every row that mentions `text`, by table, so a copy nobody thought of fails the test. */
+export async function mentions(database: Pool, text: string) {
+  const { rows: tables } = await database.query<{ name: string }>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
+  );
+  const found: Record<string, number> = {};
+  for (const { name } of tables) {
+    const { rows } = await database.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM "${name}" AS entry WHERE strpos(to_jsonb(entry)::text, $1) > 0`,
+      [text]
+    );
+    if (rows[0]?.count) found[name] = rows[0].count;
+  }
+  return found;
+}

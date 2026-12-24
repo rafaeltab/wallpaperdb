@@ -8,7 +8,7 @@ import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
 function deleteAuthority() {
   const raw = authorityFixture();
-  raw.applications.user.allowedOperations.push('delete');
+  raw.applications.user.allowedOperations.push('delete', 'erase-owner');
   raw.applications.wallpaper.allowedOperations.push('delete');
   return raw;
 }
@@ -73,9 +73,18 @@ it(
     const manager = await operator.jetstreamManager();
     await user.jetstream().publish('asset.commands.user.create', codec.encode('trusted-user'));
     await user.jetstream().publish('asset.commands.user.delete', codec.encode('trusted-delete'));
+    await user
+      .jetstream()
+      .publish('asset.commands.user.erase-owner', codec.encode('trusted-erase'));
+    await expect(
+      wallpaper.request('asset.commands.wallpaper.erase-owner', codec.encode('{}'), {
+        timeout: 200,
+      })
+    ).rejects.toMatchObject({ code: 'PERMISSIONS_VIOLATION' });
     for (const target of [
       'asset.commands.wallpaper.create',
       'asset.commands.wallpaper.delete',
+      'asset.commands.wallpaper.erase-owner',
       'asset.commands.user.delete.extra',
       'asset.commands.delete',
       'asset.commands.user',
@@ -113,7 +122,7 @@ it(
       .jetstream()
       .publish('asset.commands.user.delete', codec.encode('legacy-delete'), { timeout: 200 })
       .catch(() => undefined);
-    expect((await manager.streams.info('ASSET_COMMANDS')).state.messages).toBe(2);
+    expect((await manager.streams.info('ASSET_COMMANDS')).state.messages).toBe(3);
     await service.jetstream().publish('asset.results.user', codec.encode('user-result'));
     const wallpaperService = await connection(
       'asset-service_wallpaper',
@@ -137,6 +146,32 @@ it(
     expect(
       (await manager.consumers.info('ASSET_RESULTS', 'results_user')).config.filter_subject
     ).toBe('asset.results.user');
+  }
+);
+
+it(
+  'adds a newly granted operation to a stream provisioned without it and keeps its messages',
+  drivingAdapterIntegrationTests,
+  async () => {
+    const operator = await connection('asset-operator_wallpaper', 'operator-secret');
+    const manager = await operator.jetstreamManager();
+    const wallpaper = await connection('wallpaper-1', 'wallpaper-secret', '_ASSET_INBOX.wallpaper');
+    await wallpaper.jetstream().publish('asset.commands.wallpaper.create', 'before-the-grant');
+    const { messages } = (await manager.streams.info('ASSET_COMMANDS')).state;
+    const raw = deleteAuthority();
+    raw.applications.wallpaper.allowedOperations.push('erase-owner');
+    try {
+      await provisionAssetBroker(operator, parseAuthority(raw), 'wallpaper');
+      const upgraded = await manager.streams.info('ASSET_COMMANDS');
+      expect(upgraded.config.subjects).toEqual([
+        'asset.commands.wallpaper.create',
+        'asset.commands.wallpaper.delete',
+        'asset.commands.wallpaper.erase-owner',
+      ]);
+      expect(upgraded.state.messages).toBe(messages);
+    } finally {
+      await provisionAssetBroker(operator, authority, 'wallpaper');
+    }
   }
 );
 
@@ -236,6 +271,7 @@ it(
     expect((await manager.streams.info('ASSET_COMMANDS')).config.subjects).toEqual([
       'asset.commands.user.create',
       'asset.commands.user.delete',
+      'asset.commands.user.erase-owner',
     ]);
   }
 );

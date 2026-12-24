@@ -1,5 +1,6 @@
 import { controlledLifecycle } from './fixtures/controlled-lifecycle.js';
 import { Effect, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import { expect, it } from 'vitest';
 import { Lifecycle, LifecycleStore, lifecycleLayer } from '../src/capabilities/lifecycle/index.js';
 import { capabilityTests } from './helpers/tags.js';
@@ -41,6 +42,7 @@ it(
             applicationReference: 'profile-1',
             assetType: 'picture',
             ownerSubject: 'owner-1',
+            issuedAt: new Date(),
           };
           expect(yield* send('user', command)).toEqual({
             commandId: 'create-1',
@@ -216,6 +218,7 @@ it(
       applicationReference: 'attachment-1',
       assetType: 'picture',
       ownerSubject: 'user_forgotten',
+      issuedAt: new Date(),
     };
     try {
       const created = await send(creation);
@@ -238,4 +241,152 @@ it(
       await runtime.dispose();
     }
   }
+);
+
+const day = 24 * 60 * 60 * 1000;
+const start = Date.parse('2030-01-01T00:00:00.000Z');
+
+/** Runs commands against one controlled store, each at its own time. */
+async function withErasureApplications(
+  run: (fixture: {
+    readonly sendAt: (
+      time: number,
+      applicationId: string,
+      command: import('../src/capabilities/lifecycle/index.js').Command
+    ) => Promise<import('../src/capabilities/lifecycle/index.js').CommandResult>;
+    readonly recorded: () => string;
+  }) => Promise<void>
+) {
+  const controlled = controlledLifecycle();
+  await controlled.activate('policy-1');
+  const runtime = ManagedRuntime.make(
+    Layer.merge(
+      TestClock.layer(),
+      lifecycleLayer({
+        assetTypes: {
+          picture: { retention: { evidenceMs: 1000 } },
+          wallpaper: { retention: { evidenceMs: 1000 } },
+        },
+        revision: 'policy-1',
+        applications: {
+          user: {
+            ownerNamespace: 'clerk',
+            allowedOperations: ['create', 'delete', 'erase-owner'],
+            allowedTypes: ['picture'],
+          },
+          wallpaper: {
+            ownerNamespace: 'clerk',
+            allowedOperations: ['create', 'delete'],
+            allowedTypes: ['wallpaper'],
+          },
+        },
+      }).pipe(Layer.provide(Layer.succeed(LifecycleStore, controlled.port)))
+    )
+  );
+  try {
+    await run({
+      sendAt: (time, applicationId, command) =>
+        runtime.runPromise(
+          TestClock.setTime(time).pipe(
+            Effect.andThen(
+              Lifecycle.use((service) =>
+                service.command(applicationId, command, {
+                  occurrence: { source: 'https://test/app', id: command.commandId },
+                })
+              )
+            )
+          )
+        ),
+      recorded: controlled.recorded,
+    });
+  } finally {
+    await runtime.dispose();
+  }
+}
+const createFor = (
+  ownerSubject: string,
+  commandId: string,
+  assetType: string,
+  issuedAt: number
+) => ({
+  operation: 'create' as const,
+  commandId,
+  applicationReference: 'reference',
+  assetType,
+  ownerSubject,
+  issuedAt: new Date(issuedAt),
+});
+const eraseOwner = (ownerSubject: string) => ({
+  operation: 'erase-owner' as const,
+  commandId: 'erase-1',
+  applicationReference: 'reference',
+  ownerSubject,
+});
+
+it(
+  'erases Assets of types the erasing application may not create, then fences the Owner for 14 days',
+  capabilityTests,
+  () =>
+    withErasureApplications(async ({ sendAt, recorded }) => {
+      await sendAt(start, 'wallpaper', createFor('user_1', 'wallpaper-1', 'wallpaper', start));
+      await sendAt(start, 'user', createFor('user_1', 'picture-1', 'picture', start));
+      expect(await sendAt(start, 'user', eraseOwner('user_1'))).toEqual({
+        commandId: 'erase-1',
+        applicationReference: 'reference',
+        outcome: 'owner-erased',
+        assetId: null,
+        deletedAssets: 2,
+      });
+      const createAt = (time: number, commandId: string) =>
+        sendAt(time, 'wallpaper', createFor('user_1', commandId, 'wallpaper', time));
+      expect(await createAt(start + 14 * day - 1, 'late')).toMatchObject({
+        outcome: 'rejected',
+        reason: 'owner-erased',
+      });
+      // Only the fence itself may name the erased Owner.
+      expect(recorded().match(/user_1/g)).toHaveLength(1);
+      expect(await createAt(start + 14 * day, 'after')).toMatchObject({ outcome: 'created' });
+    })
+);
+
+it(
+  'refuses an erasure from an application without the operation and leaves the Assets alone',
+  capabilityTests,
+  () =>
+    withErasureApplications(async ({ sendAt }) => {
+      const creation = createFor('user_2', 'wallpaper-2', 'wallpaper', start);
+      await sendAt(start, 'wallpaper', creation);
+      expect(await sendAt(start, 'wallpaper', eraseOwner('user_2'))).toEqual({
+        commandId: 'erase-1',
+        applicationReference: 'reference',
+        outcome: 'rejected',
+        assetId: null,
+        reason: 'forbidden-operation',
+      });
+      expect(
+        await sendAt(start, 'wallpaper', createFor('user_2', 'wallpaper-3', 'wallpaper', start))
+      ).toMatchObject({ outcome: 'created' });
+    })
+);
+
+it(
+  'refuses a creation issued more than 10 days ago without recording its Owner',
+  capabilityTests,
+  () =>
+    withErasureApplications(async ({ sendAt, recorded }) => {
+      const now = start + 10 * day;
+      expect(await sendAt(now, 'user', createFor('user_3', 'old', 'picture', start - 1))).toEqual({
+        commandId: 'old',
+        applicationReference: 'reference',
+        outcome: 'rejected',
+        assetId: null,
+        reason: 'expired-command',
+      });
+      expect(recorded()).not.toContain('user_3');
+      const inTime = createFor('user_3', 'in-time', 'picture', start);
+      const created = await sendAt(now, 'user', inTime);
+      expect(created).toMatchObject({ outcome: 'created' });
+      // A replay creates nothing, so it still learns what the first delivery did.
+      expect(await sendAt(now + day, 'user', inTime)).toEqual(created);
+    })
 );

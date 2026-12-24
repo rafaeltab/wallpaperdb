@@ -18,16 +18,23 @@ The [author routes](src/http/sources.ts) define the Owner interface; the [author
 
 The [development authority setup](scripts/development-authority.ts) keeps existing credentials, permissions and origins. Pass `--authorized-origin` to add a browser origin. After changing a trusted policy file, activate it with the [operator script](scripts/operator.ts) before restarting. Admission changes apply only to future acceptance.
 
-Only the Creating application can delete a whole Asset. Credential rotation must keep its identity.
+Only the Creating application can delete a whole Asset. Owner erasure is the exception: an application with the `erase-owner` operation deletes an Owner's Assets from every application. Grant it only to User. Credential rotation must keep an application's identity.
 
-Exhausted Source confirmations, cleanup and inspection wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them.
+An authority file from before `erase-owner` keeps working without it. To let User erase Owners:
+
+1. Add `erase-owner` to `applications.user.allowedOperations`. In development, `make install` does this.
+2. Reload NATS with the broker configuration generated from the file.
+3. Run the operator script with `provision`, then with `activate`.
+4. Restart Asset.
+
+Exhausted Source confirmations, cleanup and inspection wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them. Until `recover-cleanup` succeeds, quarantined cleanup keeps its bytes and the Owner's identity, even after that Owner's erasure was confirmed.
+
+Asset refuses to create an Asset from a command issued more than 10 days ago. A longer stream limit doesn't extend this, and recovering an older command from quarantine only publishes the rejection.
 
 `ASSET_COMMANDS`, `ASSET_RESULTS` and `ASSET_OPERATIONS` drop messages after 7 days, even unprocessed ones. If an outage or a blocked quarantine may last longer:
 
 1. Raise `max_age` on the affected streams with the application's operator credentials. Use a longer limit, not 0: provisioning keeps a longer limit but resets 0 to the default.
 2. Set it back to 7 days once the backlog is processed.
-
-Asset forgets a completed command after 30 days, so an older message could create a second Asset. Keep the total age a command can reach under 30 days. It can wait in `ASSET_COMMANDS`, then in `ASSET_QUARANTINE`, and recovery puts it back in `ASSET_COMMANDS` with a fresh age. The default limits allow 7 + 14 + 7 = 28 days. Recovering the same command a second time can exceed 30.
 
 You can also raise the 14-day limit of `USER_QUARANTINE` and `COLOR_EXTRACTOR_QUARANTINE`, but not to exactly 30 days. That was the former limit, so their services lower it to 14 at the next start. They warn about any other longer limit and refuse to start with a shorter one.
 

@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { TestClock } from 'effect/testing';
 import { expect, it, type TestOptions } from 'vitest';
 import type {
   Acceptance,
@@ -182,6 +183,151 @@ export function lifecycleStoreContract(
         const rest = await list(page.at(-1)?.position ?? 0, 2);
         expect(rest.map((asset) => asset.id)).toEqual([third]);
         expect(await list(rest.at(-1)?.position ?? 0, 2)).toEqual([]);
+      } finally {
+        await f.close();
+      }
+    }
+  );
+}
+
+/** Cases that share one database keep apart through the owner each one names. */
+export function ownerErasureContract(
+  classification: TestOptions,
+  open: () => Promise<{ port: LifecycleStorePort; close: () => Promise<unknown> }>
+) {
+  const erasedAt = Date.parse('2030-01-01T00:00:00.000Z');
+  const fencedUntil = new Date('2030-01-15T00:00:00.000Z');
+  const using = (port: LifecycleStorePort, owner: string, namespace = 'clerk') => {
+    const issue = (
+      commandId: string,
+      applicationId: string,
+      decision: Acceptance['decision'],
+      ownerSubject?: string
+    ): Acceptance => ({
+      context: { occurrence: { source: 'https://test/contracts', id: commandId } },
+      revision: 'revision-1',
+      applicationId,
+      canonical: JSON.stringify([decision.kind, commandId]),
+      ...(ownerSubject ? { ownerSubject } : {}),
+      correlation: { commandId, applicationReference: 'reference' },
+      decision,
+    });
+    const acceptAt = (time: number, input: Acceptance) =>
+      Effect.runPromise(
+        TestClock.setTime(time).pipe(
+          Effect.andThen(port.accept(input)),
+          Effect.provide(TestClock.layer())
+        )
+      );
+    return {
+      find: (assetId: string | null) => Effect.runPromise(port.find(assetId ?? '')),
+      owned: async () =>
+        (await Effect.runPromise(port.owned({ namespace, subject: owner }, 0, 10))).map(
+          ({ id }) => id
+        ),
+      create: (commandId: string, applicationId = 'wallpaper', time = erasedAt) =>
+        acceptAt(
+          time,
+          issue(
+            commandId,
+            applicationId,
+            { kind: 'create', assetType: applicationId, owner: { namespace, subject: owner } },
+            owner
+          )
+        ),
+      erase: (commandId: string, time = erasedAt) =>
+        acceptAt(
+          time,
+          issue(
+            commandId,
+            'user',
+            { kind: 'erase-owner', owner: { namespace, subject: owner }, fencedUntil },
+            owner
+          )
+        ),
+    };
+  };
+
+  it(
+    'erases an Owner’s Assets from every application, and repeats the first count',
+    classification,
+    async () => {
+      const f = await open();
+      const owner = using(f.port, 'erased');
+      const others = [using(f.port, 'bystander'), using(f.port, 'erased', 'other-namespace')];
+      try {
+        const owned = [await owner.create('e-1'), await owner.create('e-2', 'user')];
+        const kept = [
+          await others[0]?.create('e-bystander'),
+          await others[1]?.create('e-namespace'),
+        ];
+        expect(await owner.owned()).toEqual(owned.map(({ assetId }) => assetId));
+        const erased = {
+          commandId: 'erase-every',
+          applicationReference: 'reference',
+          outcome: 'owner-erased',
+          assetId: null,
+          deletedAssets: 2,
+        };
+        expect(await owner.erase('erase-every')).toEqual(erased);
+        for (const { assetId } of owned) expect(await owner.find(assetId)).toBeNull();
+        expect(await owner.owned()).toEqual([]);
+        for (const [index, other] of others.entries())
+          expect(await other.owned()).toEqual([kept[index]?.assetId]);
+        for (const asset of kept)
+          expect(await owner.find(asset?.assetId ?? null)).toMatchObject({ id: asset?.assetId });
+        expect(await owner.erase('erase-every')).toEqual(erased);
+        expect(await owner.erase('erase-again')).toMatchObject({ deletedAssets: 0 });
+        expect(await owner.erase('erase-every')).toEqual(erased);
+        expect(await owner.create('e-1')).toEqual(owned[0]);
+      } finally {
+        await f.close();
+      }
+    }
+  );
+
+  it(
+    'rejects creation for an erased Owner until the fence ends, whichever application asks',
+    classification,
+    async () => {
+      const f = await open();
+      const owner = using(f.port, 'fenced');
+      try {
+        await owner.erase('erase-fenced');
+        const rejected = { outcome: 'rejected', assetId: null, reason: 'owner-erased' };
+        expect(await owner.create('f-1')).toMatchObject(rejected);
+        expect(await owner.create('f-2', 'user', fencedUntil.getTime() - 1)).toMatchObject(
+          rejected
+        );
+        expect(await using(f.port, 'unfenced').create('f-other')).toMatchObject({
+          outcome: 'created',
+        });
+        expect(await owner.create('f-3', 'user', fencedUntil.getTime())).toMatchObject({
+          outcome: 'created',
+        });
+        expect(await owner.create('f-1', 'wallpaper', fencedUntil.getTime())).toMatchObject(
+          rejected
+        );
+      } finally {
+        await f.close();
+      }
+    }
+  );
+
+  it(
+    'refuses to confirm an erasure when its command is reused for another Owner',
+    classification,
+    async () => {
+      const f = await open();
+      const other = using(f.port, 'reused-second');
+      try {
+        const asset = await other.create('r-1');
+        await using(f.port, 'reused-first').erase('erase-reused');
+        expect(await other.erase('erase-reused')).toMatchObject({
+          outcome: 'rejected',
+          reason: 'idempotency-conflict',
+        });
+        expect(await other.find(asset.assetId)).toMatchObject({ id: asset.assetId });
       } finally {
         await f.close();
       }

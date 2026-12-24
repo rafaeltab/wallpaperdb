@@ -170,6 +170,9 @@ export const sourceCleanup = pgTable(
   (table) => [
     index('source_cleanup_ready').on(table.status, table.dueAt, table.availableAt),
     index('source_cleanup_asset').on(table.assetId),
+    index('source_cleanup_owner')
+      .on(table.ownerSubject)
+      .where(sql`${table.ownerSubject} IS NOT NULL`),
     check(
       'source_cleanup_status',
       sql`${table.status} IN ('pending', 'reclaiming', 'completed', 'quarantined')`
@@ -320,4 +323,4 @@ export {
 } from './bulk-generation.js';
 export { analysisInputs } from './analysis-inputs.js';
 export { capabilityAnnouncements, capabilitySupport } from './capability-announcements.js';
-export { assetCommands, ownedAssets } from './owned-assets.js';
+export { assetCommands, erasedOwners, ownedAssets } from './owned-assets.js';

@@ -20,7 +20,7 @@ import {
   assetDeletions,
   sourceReads,
 } from '../../db/schema.js';
-import { expireCommands } from './commands.js';
+import { expireCommands, expireOwnerFences } from './expiry.js';
 import { claimedBy, forgetMaterialized, listMaterialized } from './materialized.js';
 
 class CleanupOperationCancelledError extends Data.TaggedError('CleanupOperationCancelledError')<{
@@ -475,6 +475,8 @@ export function cleanupPostgresLayer(options: Options) {
           }),
         expireCommands: (completedBefore, limit) =>
           run('expire-commands', (db) => expireCommands(db, completedBefore, limit)),
+        expireOwnerFences: (endedBy, limit) =>
+          run('expire-owner-fences', (db) => expireOwnerFences(db, endedBy, limit)),
       };
     })
   );

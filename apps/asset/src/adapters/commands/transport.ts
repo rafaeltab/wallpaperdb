@@ -3,6 +3,10 @@ import {
   AssetCommandResultSchema,
   CreateAssetSchema,
   DeleteAssetSchema,
+  ERASE_OWNER_TYPE,
+  EraseOwnerSchema,
+  OWNER_ERASED_TYPE,
+  OwnerErasedSchema,
 } from '@wallpaperdb/events/schemas';
 import { z } from 'zod';
 import type {
@@ -14,8 +18,28 @@ import type {
 export interface CommandRoute {
   readonly subject: string;
   readonly applicationId: string;
-  readonly operation: 'create' | 'delete';
+  readonly operation: Command['operation'];
 }
+export interface CommandApplication {
+  readonly id: string;
+  readonly createSubject: string;
+  readonly deleteSubject: string;
+  /** Present only for an application that was granted the operation. */
+  readonly eraseOwnerSubject?: string;
+}
+export const commandRoutes = (application: CommandApplication): readonly CommandRoute[] => [
+  { subject: application.createSubject, applicationId: application.id, operation: 'create' },
+  { subject: application.deleteSubject, applicationId: application.id, operation: 'delete' },
+  ...(application.eraseOwnerSubject
+    ? [
+        {
+          subject: application.eraseOwnerSubject,
+          applicationId: application.id,
+          operation: 'erase-owner' as const,
+        },
+      ]
+    : []),
+];
 const bounded = (bytes: number) =>
   z
     .string()
@@ -29,7 +53,7 @@ const envelope = z
       .string()
       .url()
       .refine((value) => Buffer.byteLength(value) <= 256),
-    type: z.enum(['asset.command.create', 'asset.command.delete']),
+    type: z.enum(['asset.command.create', 'asset.command.delete', ERASE_OWNER_TYPE]),
     time: z.string().datetime().max(64),
     datacontenttype: z.literal('application/json'),
     correlationid: bounded(256).optional(),
@@ -100,25 +124,8 @@ function decodeRoutedCommand(route: CommandRoute, value: z.infer<typeof envelope
     ...(value.traceparent ? { traceparent: value.traceparent } : {}),
     ...(value.tracestate ? { tracestate: value.tracestate } : {}),
   };
-  if (route.operation === 'create') {
-    const body = CreateAssetSchema.safeParse(value.data);
-    if (body.success)
-      return {
-        kind: 'command',
-        applicationId: route.applicationId,
-        command: { operation: 'create', ...body.data },
-        context,
-      };
-  } else {
-    const body = DeleteAssetSchema.safeParse(value.data);
-    if (body.success)
-      return {
-        kind: 'command',
-        applicationId: route.applicationId,
-        command: { operation: 'delete', ...body.data },
-        context,
-      };
-  }
+  const command = wellFormedCommand(route.operation, value);
+  if (command) return { kind: 'command', applicationId: route.applicationId, command, context };
   const identifiers = correlation.safeParse(value.data);
   if (!identifiers.success) return { kind: 'invalid' };
   return {
@@ -135,15 +142,39 @@ function decodeRoutedCommand(route: CommandRoute, value: z.infer<typeof envelope
     },
   };
 }
+function wellFormedCommand(
+  operation: CommandRoute['operation'],
+  { data, time }: z.infer<typeof envelope>
+): Command | null {
+  if (operation === 'create') {
+    const body = CreateAssetSchema.safeParse(data);
+    return body.success ? { operation, ...body.data, issuedAt: new Date(time) } : null;
+  }
+  if (operation === 'delete') {
+    const body = DeleteAssetSchema.safeParse(data);
+    return body.success ? { operation, ...body.data } : null;
+  }
+  const body = EraseOwnerSchema.safeParse(data);
+  return body.success ? { operation, ...body.data } : null;
+}
+function encodeOutcome({ result }: ResultPublication) {
+  if (result.outcome !== 'owner-erased')
+    return { type: 'asset.command.result', data: AssetCommandResultSchema.parse(result) };
+  const { commandId, applicationReference, deletedAssets } = result;
+  return {
+    type: OWNER_ERASED_TYPE,
+    data: OwnerErasedSchema.parse({ commandId, applicationReference, deletedAssets }),
+  };
+}
 export function encodeAssetResult(publication: ResultPublication) {
-  const data = AssetCommandResultSchema.parse(publication.result);
+  const { type, data } = encodeOutcome(publication);
   return {
     subject: `asset.results.${publication.applicationId}`,
     event: {
       specversion: '1.0',
       id: publication.id,
       source: 'https://wallpaperdb/asset',
-      type: 'asset.command.result',
+      type,
       time: publication.occurredAt,
       datacontenttype: 'application/json',
       causationid: publication.context.occurrence.id,

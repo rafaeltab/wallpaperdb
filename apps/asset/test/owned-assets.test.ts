@@ -37,6 +37,7 @@ const create = (service: Lifecycle['Service'], commandId: string, creator = 'wal
         applicationReference: commandId,
         assetType: 'wallpaper',
         ownerSubject: 'user_ada',
+        issuedAt: new Date(),
       },
       { occurrence: { source: 'https://test/app', id: commandId } }
     )

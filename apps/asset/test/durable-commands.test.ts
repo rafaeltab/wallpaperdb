@@ -1,34 +1,25 @@
 import { once } from 'node:events';
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GenericContainer, Wait } from 'testcontainers';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect, ManagedRuntime } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { parseAuthority } from '../src/authority.js';
-import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
-import {
-  renderBrokerConfiguration,
-  provisionAssetBroker,
-  protectedCommandsLayer,
-  ProtectedCommandHealth,
-  encodeAssetResult,
-  recoverQuarantine,
-  operatorWebhookLayer,
-  OperatorNotificationHealth,
-} from '../src/adapters/commands/index.js';
-import {
-  Lifecycle,
-  LifecycleStore,
-  ResultOutbox,
-  lifecycleLayer,
-} from '../src/capabilities/lifecycle/index.js';
-import { activateAs, authorityFixture } from './fixtures/authority.js';
 import { runOperator } from '../scripts/operator.js';
-import { migrateAsset, openPool } from './helpers/postgres.js';
+import {
+  encodeAssetResult,
+  OperatorNotificationHealth,
+  operatorWebhookLayer,
+  ProtectedCommandHealth,
+  provisionAssetBroker,
+  recoverQuarantine,
+} from '../src/adapters/commands/index.js';
+import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
+import { parseAuthority } from '../src/authority.js';
+import { Lifecycle, LifecycleStore, ResultOutbox } from '../src/capabilities/lifecycle/index.js';
+import { activateAs, authorityFixture } from './fixtures/authority.js';
+import { startCommandStack } from './fixtures/command-stack.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 function deleteAuthority() {
@@ -38,68 +29,17 @@ function deleteAuthority() {
   return raw;
 }
 const authority = parseAuthority(deleteAuthority());
-let postgres: Awaited<ReturnType<PostgreSqlContainer['start']>>;
-let broker: Awaited<ReturnType<GenericContainer['start']>>;
+let stack: Awaited<ReturnType<typeof startCommandStack>>;
+let postgres: typeof stack.postgres;
 let pool: Pool;
-let closePool: (() => Promise<void>) | undefined;
 let url: string;
 let operator: NatsConnection;
 let application: NatsConnection;
 let runtime: ReturnType<typeof start>;
-function start() {
-  const persistence = lifecyclePostgresLayer({
-    databaseUrl: postgres.getConnectionUri(),
-    revision: authority.identity,
-    ...authority.delivery,
-    leaseMs: 1000,
-  });
-  const lifecycle = lifecycleLayer({
-    assetTypes: authority.assetTypes,
-    revision: authority.identity,
-    applications: authority.applications,
-  }).pipe(Layer.provide(persistence));
-  return ManagedRuntime.make(
-    protectedCommandsLayer({
-      url,
-      credential: authority.broker.service,
-      applications: authority.applications,
-      maxAckPending: authority.broker.maxAckPending,
-      ...authority.delivery,
-    }).pipe(Layer.provideMerge(lifecycle), Layer.provide(persistence))
-  );
-}
+const start = () => stack.start();
 beforeAll(async () => {
-  postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
-  ({ pool, close: closePool } = openPool(postgres.getConnectionUri()));
-  await migrateAsset(pool);
-  await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
-  broker = await new GenericContainer('nats:2.10-alpine')
-    .withCopyContentToContainer([
-      { content: renderBrokerConfiguration(authority), target: '/etc/nats/asset.conf' },
-    ])
-    .withCommand(['-c', '/etc/nats/asset.conf'])
-    .withExposedPorts(4222)
-    .withWaitStrategy(Wait.forLogMessage('Server is ready'))
-    .start();
-  url = `nats://${broker.getHost()}:${broker.getMappedPort(4222)}`;
-  operator = await connect({
-    servers: url,
-    ...{ user: 'asset-operator_user', pass: authority.broker.operator.password },
-  });
-  await provisionAssetBroker(operator, authority, 'user');
-  const wallpaperOperator = await connect({
-    servers: url,
-    user: 'asset-operator_wallpaper',
-    pass: authority.broker.operator.password,
-  });
-  await provisionAssetBroker(wallpaperOperator, authority, 'wallpaper');
-  await wallpaperOperator.close();
-  application = await connect({
-    servers: url,
-    user: 'user-1',
-    pass: 'user-secret',
-    inboxPrefix: '_ASSET_INBOX.user',
-  });
+  stack = await startCommandStack(authority);
+  ({ postgres, pool, url, operator, application } = stack);
   runtime = start();
   await runtime.runPromise(ProtectedCommandHealth);
 });
@@ -161,11 +101,7 @@ it(
 );
 afterAll(async () => {
   await runtime?.dispose();
-  await application?.close();
-  await operator?.close();
-  await closePool?.();
-  await broker?.stop();
-  await postgres?.stop();
+  await stack?.close();
 });
 it(
   'creates durably over protected NATS, returns its assigned empty Asset, and returns the original result after restart/replay',
@@ -177,7 +113,7 @@ it(
       id: 'create-occurrence-1',
       source: 'https://spoof.example/wallpaper',
       type: 'asset.command.create',
-      time: '2026-10-22T00:00:00.000Z',
+      time: new Date().toISOString(),
       datacontenttype: 'application/json',
       data: {
         commandId: 'create-one',
@@ -256,7 +192,7 @@ it(
     const context = {
       specversion: '1.0',
       source: 'https://spoof.example/user',
-      time: '2026-10-22T00:00:00.000Z',
+      time: new Date().toISOString(),
       datacontenttype: 'application/json',
     };
     const create = {
@@ -538,6 +474,7 @@ it(
             applicationReference: '',
             assetType: 'picture',
             ownerSubject: 'quarantined-delete-owner',
+            issuedAt: new Date(),
           },
           { occurrence: { source: 'https://test/app', id: 'quarantined-delete-create' } }
         )
@@ -551,7 +488,7 @@ it(
       correlationid: 'quarantine-workflow',
       traceparent: '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01',
       type: 'asset.command.delete',
-      time: '2026-10-22T00:00:00.000Z',
+      time: new Date().toISOString(),
       datacontenttype: 'application/json',
       data: { commandId: 'bounded-quarantine', applicationReference: '', assetId: created.assetId },
     });
@@ -658,7 +595,7 @@ it(
       id: 'deep-malformed',
       source: 'https://example.test/application',
       type: 'asset.command.create',
-      time: '2026-10-22T00:00:00.000Z',
+      time: new Date().toISOString(),
       datacontenttype: 'application/json',
       data: { commandId: 'deep-malformed', applicationReference: '', nested: null },
     }).replace('"nested":null', `"nested":${'['.repeat(5000)}0${']'.repeat(5000)}`);

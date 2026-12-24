@@ -31,7 +31,11 @@ it(
       const authority = readAuthority(path);
       expect(authority.identityProviders.clerk?.issuer).toBe('https://selected.clerk.accounts.dev');
       expect(authority.broker.service.password).toBe(initial.broker.service.password);
-      expect(authority.applications.user?.allowedOperations).toEqual(['create', 'delete']);
+      expect(authority.applications.user?.allowedOperations).toEqual([
+        'create',
+        'delete',
+        'erase-owner',
+      ]);
       expect(authority.applications.wallpaper?.allowedOperations).toEqual(['create', 'delete']);
       expect((await stat(path)).mode & 0o777).toBe(0o600);
       const userWorkflow = join(directory, 'apps/user/.workflow.json');
@@ -45,6 +49,14 @@ it(
         token: authority.operatorNotification.token,
       });
       expect((await stat(userWorkflow)).mode & 0o777).toBe(0o600);
+      await configureDevelopment(directory, {
+        issuer: 'https://selected.clerk.accounts.dev',
+        ingress: 'http://localhost:8970',
+      });
+      expect(await readFile(path, 'utf8')).toBe(first);
+      const previous = JSON.parse(first);
+      previous.applications.user.allowedOperations = ['create', 'delete'];
+      await writeFile(path, JSON.stringify(previous));
       await configureDevelopment(directory, {
         issuer: 'https://selected.clerk.accounts.dev',
         ingress: 'http://localhost:8970',

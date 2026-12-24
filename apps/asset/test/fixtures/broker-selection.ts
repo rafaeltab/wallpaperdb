@@ -90,6 +90,7 @@ async function select(mode: string, url: string, path: string) {
             Layer.succeed(Cleanup, {
               run: () => Effect.succeed({ completed: 0, failed: 0 }),
               expireCommands: () => Effect.succeed(0),
+              expireOwnerFences: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupStore, {
               claim: () => Effect.succeed([]),
@@ -101,6 +102,7 @@ async function select(mode: string, url: string, path: string) {
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
               expireCommands: () => Effect.succeed(0),
+              expireOwnerFences: () => Effect.succeed(0),
             })
           )
         )

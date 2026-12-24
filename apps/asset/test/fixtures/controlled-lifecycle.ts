@@ -1,8 +1,9 @@
-import { Effect } from 'effect';
+import { Clock, Effect } from 'effect';
 import {
   LifecycleFailure,
   type LifecycleStorePort,
   type OwnedAsset,
+  type Owner,
   type CommandResult,
 } from '../../src/capabilities/lifecycle/index.js';
 export function controlledLifecycle() {
@@ -14,17 +15,40 @@ export function controlledLifecycle() {
     string,
     { canonical: string; ownerSubject: string | null; result: CommandResult }
   >();
+  const fences = new Map<string, { command: string; until: Date }>();
+  const ownerKey = (owner: Owner) => JSON.stringify([owner.namespace, owner.subject]);
+  const fenced = (owner: Owner, now: number) =>
+    (fences.get(ownerKey(owner))?.until.getTime() ?? 0) > now;
+  const remove = (id: string, applicationId: string) => {
+    assets.delete(id);
+    deleted.set(id, applicationId);
+    for (const command of commands.values())
+      if (command.result.assetId === id) command.ownerSubject = null;
+  };
+  const erase = (owner: Owner, command: string, until: Date) => {
+    fences.set(ownerKey(owner), { command, until });
+    const owned = [...assets.values()].filter((asset) => ownerKey(asset.owner) === ownerKey(owner));
+    for (const asset of owned) remove(asset.id, asset.applicationId);
+    return owned.length;
+  };
   const port: LifecycleStorePort = {
     accept: (input) =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
         if (input.revision !== revision)
-          return Effect.fail(new LifecycleFailure({ operation: 'inactive-policy', cause: null }));
-        return Effect.sync(() => {
+          return yield* Effect.fail(
+            new LifecycleFailure({ operation: 'inactive-policy', cause: null })
+          );
+        const now = yield* Clock.currentTimeMillis;
+        return yield* Effect.sync(() => {
           const key = JSON.stringify([input.applicationId, input.correlation.commandId]);
           const prior = commands.get(key);
+          const erased = [...fences].find(([, fence]) => fence.command === key)?.[0];
           if (prior)
             return prior.canonical === input.canonical &&
-              (prior.ownerSubject === null || prior.ownerSubject === input.ownerSubject)
+              (prior.ownerSubject === null || prior.ownerSubject === input.ownerSubject) &&
+              (erased === undefined ||
+                (input.decision.kind === 'erase-owner' &&
+                  erased === ownerKey(input.decision.owner)))
               ? structuredClone(prior.result)
               : {
                   ...input.correlation,
@@ -34,7 +58,21 @@ export function controlledLifecycle() {
                 };
           const decision = input.decision;
           let result: CommandResult;
-          if (decision.kind === 'create') {
+          if (decision.kind === 'create' && fenced(decision.owner, now))
+            result = {
+              ...input.correlation,
+              outcome: 'rejected',
+              assetId: null,
+              reason: 'owner-erased',
+            };
+          else if (decision.kind === 'erase-owner')
+            result = {
+              ...input.correlation,
+              outcome: 'owner-erased',
+              assetId: null,
+              deletedAssets: erase(decision.owner, key, decision.fencedUntil),
+            };
+          else if (decision.kind === 'create') {
             const id = `asset_controlled_${++sequence}`;
             assets.set(
               id,
@@ -54,10 +92,7 @@ export function controlledLifecycle() {
               deleted.get(decision.assetId) === input.applicationId)
           ) {
             const outcome = deleted.has(decision.assetId) ? 'already-deleted' : 'deleted';
-            assets.delete(decision.assetId);
-            deleted.set(decision.assetId, input.applicationId);
-            for (const command of commands.values())
-              if (command.result.assetId === decision.assetId) command.ownerSubject = null;
+            remove(decision.assetId, input.applicationId);
             result = { ...input.correlation, outcome, assetId: decision.assetId };
           } else
             result = {
@@ -68,7 +103,7 @@ export function controlledLifecycle() {
             };
           commands.set(key, {
             canonical: input.canonical,
-            ownerSubject: input.ownerSubject ?? null,
+            ownerSubject: result.outcome === 'created' ? (input.ownerSubject ?? null) : null,
             result: structuredClone(result),
           });
           return result;
@@ -98,7 +133,7 @@ export function controlledLifecycle() {
   return {
     port,
     /** Everything the store still holds, as text. */
-    recorded: () => JSON.stringify([[...assets], [...deleted], [...commands]]),
+    recorded: () => JSON.stringify([[...assets], [...deleted], [...commands], [...fences]]),
     activate: async (next: string) => {
       revision = next;
     },

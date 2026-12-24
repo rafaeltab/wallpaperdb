@@ -9,7 +9,7 @@ import {
   cleanupLayer,
   type CleanupWork,
 } from '../src/capabilities/cleanup/index.js';
-import { controlledCommandExpiry } from './fixtures/controlled-command-expiry.js';
+import { controlledExpiry } from './fixtures/controlled-expiry.js';
 import { capabilityTests } from './helpers/tags.js';
 
 it(
@@ -52,6 +52,7 @@ it(
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
               expireCommands: () => Effect.succeed(0),
+              expireOwnerFences: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: (target) =>
@@ -127,6 +128,7 @@ it(
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
               expireCommands: () => Effect.succeed(0),
+              expireOwnerFences: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: (target) => Effect.sync(() => steps.push(`reclaim:${target.kind}`)),
@@ -188,6 +190,7 @@ it(
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
               expireCommands: () => Effect.succeed(0),
+              expireOwnerFences: () => Effect.succeed(0),
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: () => Effect.sync(() => steps.push('reclaim')),
@@ -210,11 +213,22 @@ it(
   }
 );
 
-it('forgets commands thirty days after they completed', capabilityTests, async () => {
-  const commands = controlledCommandExpiry();
-  const completedAt = Date.parse('2030-01-01T00:00:00.000Z');
-  await commands.record('first', new Date(completedAt));
-  await commands.record('second', new Date(completedAt + 1));
+const recordedAt = Date.parse('2030-01-01T00:00:00.000Z');
+it.each([
+  {
+    subject: 'commands thirty days after they completed',
+    expiry: 'expireCommands' as const,
+    dueAt: Date.parse('2030-01-31T00:00:00.000Z'),
+  },
+  {
+    subject: 'erased Owners when their fence ends',
+    expiry: 'expireOwnerFences' as const,
+    dueAt: recordedAt,
+  },
+])('forgets $subject', capabilityTests, async ({ expiry, dueAt }) => {
+  const records = controlledExpiry();
+  await records.record('first', new Date(recordedAt));
+  await records.record('second', new Date(recordedAt + 1));
   const runtime = ManagedRuntime.make(
     Layer.merge(
       TestClock.layer(),
@@ -230,7 +244,9 @@ it('forgets commands thirty days after they completed', capabilityTests, async (
               pendingAlerts: () => Effect.succeed([]),
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
-              ...commands.port,
+              expireCommands: () => Effect.die('unexpected expiry'),
+              expireOwnerFences: () => Effect.die('unexpected expiry'),
+              [expiry]: records.expire,
             }),
             Layer.succeed(CleanupBytes, {
               reclaim: () => Effect.void,
@@ -241,17 +257,15 @@ it('forgets commands thirty days after they completed', capabilityTests, async (
       )
     )
   );
-  const expireAt = (time: string) =>
+  const expireAt = (time: number) =>
     runtime.runPromise(
-      TestClock.setTime(Date.parse(time)).pipe(
-        Effect.andThen(Cleanup.use((cleanup) => cleanup.expireCommands()))
-      )
+      TestClock.setTime(time).pipe(Effect.andThen(Cleanup.use((cleanup) => cleanup[expiry]())))
     );
   try {
-    expect(await expireAt('2030-01-30T23:59:59.999Z')).toBe(0);
-    expect(await commands.remaining()).toEqual(['first', 'second']);
-    expect(await expireAt('2030-01-31T00:00:00.000Z')).toBe(1);
-    expect(await commands.remaining()).toEqual(['second']);
+    expect(await expireAt(dueAt - 1)).toBe(0);
+    expect(await records.remaining()).toEqual(['first', 'second']);
+    expect(await expireAt(dueAt)).toBe(1);
+    expect(await records.remaining()).toEqual(['second']);
   } finally {
     await runtime.dispose();
   }

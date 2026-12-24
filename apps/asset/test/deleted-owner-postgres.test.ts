@@ -14,11 +14,11 @@ import {
   LifecycleStore,
   ResultOutbox,
 } from '../src/capabilities/lifecycle/index.js';
-import { SourceStore } from '../src/capabilities/sources/index.js';
-import { commandExpiryContract } from './contracts/command-expiry.js';
+import { expiryContract } from './contracts/expiry.js';
 import { activateAs } from './fixtures/authority.js';
 import { claimAt } from './fixtures/cleanup.js';
-import { migrateAsset, openPool } from './helpers/postgres.js';
+import { setSources } from './fixtures/owned-sources.js';
+import { mentions, migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const revision = 'deleted-owner-1';
@@ -78,45 +78,8 @@ const remove = (commandId: string, assetId: string): Acceptance => ({
 const accept = (input: Acceptance) =>
   stores.runPromise(LifecycleStore.use((store) => store.accept(input)));
 
-/** Every row that mentions `text`, by table, so a copy nobody thought of fails the test. */
-async function mentions(database: Pool, text: string) {
-  const { rows: tables } = await database.query<{ name: string }>(
-    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
-  );
-  const found: Record<string, number> = {};
-  for (const { name } of tables) {
-    const { rows } = await database.query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM "${name}" AS entry WHERE strpos(to_jsonb(entry)::text, $1) > 0`,
-      [text]
-    );
-    if (rows[0]?.count) found[name] = rows[0].count;
-  }
-  return found;
-}
-
 const giveSource = (assetId: string, sourceId: string) =>
-  stores.runPromise(
-    SourceStore.use((store) =>
-      store.transact(assetId, null, (state) => {
-        if (!state) throw new Error('Expected Asset');
-        state.sources = [
-          {
-            sourceId,
-            layout: 'asset-layout-1',
-            facts: {
-              digest: 'a'.repeat(64),
-              byteLength: 4,
-              mimeType: 'image/png',
-              model: 'sdr-png',
-              width: 2,
-              height: 2,
-            },
-          },
-        ];
-        return { state, result: undefined };
-      })
-    )
-  );
+  stores.runPromise(setSources(assetId, [sourceId]));
 
 it(
   'keeps a deleted Asset’s owner only on unreclaimed cleanup, and nowhere once its bytes are reclaimed',
@@ -177,23 +140,15 @@ it(
   }
 );
 
-it(
-  'forgets a rejected creation’s owner when the command expires',
-  drivenAdapterIntegrationTests,
-  async () => {
-    expect(
-      await accept({
-        ...create('rejected-create', 'user_rejected'),
-        decision: { kind: 'reject', reason: 'unsupported-type' },
-      })
-    ).toMatchObject({ outcome: 'rejected', assetId: null });
-    expect(await mentions(pool, 'user_rejected')).toEqual({ asset_commands: 1 });
-    await stores.runPromise(
-      CleanupStore.use((store) => store.expireCommands(new Date(Date.now() + 60_000), 100))
-    );
-    expect(await mentions(pool, 'user_rejected')).toEqual({});
-  }
-);
+it('never records a rejected creation’s owner', drivenAdapterIntegrationTests, async () => {
+  expect(
+    await accept({
+      ...create('rejected-create', 'user_rejected'),
+      decision: { kind: 'reject', reason: 'unsupported-type' },
+    })
+  ).toMatchObject({ outcome: 'rejected', assetId: null });
+  expect(await mentions(pool, 'user_rejected')).toEqual({});
+});
 
 it(
   'publishes the conflict when one occurrence is reused for another owner',
@@ -211,10 +166,10 @@ it(
   }
 );
 
-commandExpiryContract(drivenAdapterIntegrationTests, async () => {
+expiryContract('commands', drivenAdapterIntegrationTests, async () => {
   await pool.query('TRUNCATE asset_commands');
   return {
-    port: await stores.runPromise(CleanupStore),
+    expire: (await stores.runPromise(CleanupStore)).expireCommands,
     record: async (id, completedAt) => {
       await pool.query(
         `INSERT INTO asset_commands (application_id, command_id, canonical, result, completed_at) VALUES ('wallpaper', $1, '', '{}', $2)`,
@@ -315,10 +270,20 @@ it(
         reason: 'malformed-command',
       });
       await seedCommand('create-malformed', malformed, rejected);
+      await seedCommand(
+        'create-refused',
+        ['create', 'create-refused', 'reference', 'unknown', 'user_refused'],
+        outcome('create-refused', {
+          outcome: 'rejected',
+          assetId: null,
+          reason: 'unsupported-type',
+        })
+      );
 
       await migrateAsset(upgrade);
 
       expect(await mentions(upgrade, 'user_gone')).toEqual({ source_cleanup: 1 });
+      expect(await mentions(upgrade, 'user_refused')).toEqual({});
       expect(
         (await upgrade.query('SELECT id, owner_subject FROM source_cleanup ORDER BY id')).rows
       ).toEqual([

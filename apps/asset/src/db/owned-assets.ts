@@ -49,6 +49,7 @@ export const assetCommands = pgTable(
     commandId: text('command_id').notNull(),
     /** Never contains the owner, so forgetting one leaves replay comparison intact. */
     canonical: text('canonical').notNull(),
+    /** Known only while the Asset this command created is live. */
     ownerSubject: text('owner_subject'),
     result: jsonb('result').notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }).notNull().defaultNow(),
@@ -60,5 +61,23 @@ export const assetCommands = pgTable(
       .where(sql`${table.ownerSubject} IS NOT NULL`),
     index('asset_commands_completed').on(table.completedAt),
     check('asset_commands_identity', sql`octet_length(${table.commandId}) BETWEEN 1 AND 128`),
+  ]
+);
+
+/** Owners whose Assets can't be created until the fence expires, with the command that last erased
+ * each one. Cleanup removes expired fences. */
+export const erasedOwners = pgTable(
+  'erased_owners',
+  {
+    ownerNamespace: text('owner_namespace').notNull(),
+    ownerSubject: text('owner_subject').notNull(),
+    applicationId: text('application_id').notNull(),
+    commandId: text('command_id').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerNamespace, table.ownerSubject] }),
+    uniqueIndex('erased_owners_command').on(table.applicationId, table.commandId),
+    index('erased_owners_expiry').on(table.expiresAt),
   ]
 );

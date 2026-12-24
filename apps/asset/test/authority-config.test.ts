@@ -150,6 +150,13 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     ])
       expect(() => parseAuthority({ ...raw, renditionReuse })).toThrow();
   });
+  it('gives only an application granted Owner erasure a route for it', () => {
+    const raw = authorityFixture();
+    raw.applications.user.allowedOperations.push('erase-owner');
+    const { user, wallpaper } = parseAuthority(raw).applications;
+    expect(user?.eraseOwnerSubject).toBe('asset.commands.user.erase-owner');
+    expect(wallpaper).not.toHaveProperty('eraseOwnerSubject');
+  });
   it('computes order-independent non-secret configuration identity and rejects unsafe routing', () => {
     const raw = authorityFixture();
     const parsed = parseAuthority(raw);

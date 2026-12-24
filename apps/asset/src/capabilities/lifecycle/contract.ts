@@ -10,10 +10,17 @@ export interface Correlation {
 }
 export type Command = Correlation &
   (
-    | { readonly operation: 'create'; readonly assetType: string; readonly ownerSubject: string }
+    | {
+        readonly operation: 'create';
+        readonly assetType: string;
+        readonly ownerSubject: string;
+        /** When the application first issued the command, unchanged by redelivery or recovery. */
+        readonly issuedAt: Date;
+      }
+    | { readonly operation: 'erase-owner'; readonly ownerSubject: string }
     | { readonly operation: 'delete'; readonly assetId: string }
     | {
-        readonly operation: 'create' | 'delete';
+        readonly operation: 'create' | 'delete' | 'erase-owner';
         readonly invalid: true;
         readonly payloadIdentity: string;
       }
@@ -23,11 +30,14 @@ export type Rejection =
   | 'idempotency-conflict'
   | 'forbidden-operation'
   | 'unsupported-type'
-  | 'unavailable-asset';
+  | 'unavailable-asset'
+  | 'expired-command'
+  | 'owner-erased';
 export type CommandResult = Correlation &
   (
     | { readonly outcome: 'created' | 'deleted' | 'already-deleted'; readonly assetId: string }
     | { readonly outcome: 'rejected'; readonly assetId: string | null; readonly reason: Rejection }
+    | { readonly outcome: 'owner-erased'; readonly assetId: null; readonly deletedAssets: number }
   );
 export interface OwnedAsset {
   readonly id: string;
@@ -56,7 +66,7 @@ export interface Acceptance {
   readonly context: CommandContext;
   readonly revision: string;
   readonly applicationId: string;
-  /** The command without its owner, which would otherwise outlive the Asset's deletion. */
+  /** The command without its owner, which would otherwise outlive the Asset or the erasure. */
   readonly canonical: string;
   /** Compared on replay only while the store still holds the recorded owner. */
   readonly ownerSubject?: string;
@@ -68,6 +78,7 @@ export interface Acceptance {
         readonly assetId: string;
         readonly evidenceRetentionMsByType: Readonly<Record<string, number>>;
       }
+    | { readonly kind: 'erase-owner'; readonly owner: Owner; readonly fencedUntil: Date }
     | { readonly kind: 'reject'; readonly reason: Rejection };
 }
 /** Atomically records (application, command), assigns a non-reused Asset identity,
@@ -79,7 +90,14 @@ export interface Acceptance {
  * capability responsibility, fixed evidence deadlines and cleanup obligations.
  * Deletion also erases the owner from the Asset and its creation command; only
  * unreclaimed cleanup keeps it. Terminal fences are permanent. Command fences last
- * until cleanup expires them. A lost COMMIT response is resolved by replay. */
+ * until cleanup expires them. A lost COMMIT response is resolved by replay.
+ *
+ * Erasing an Owner fences it, deletes all its live Assets from every application and
+ * makes the bytes it still retains due at once, including those of Assets deleted
+ * earlier. Until the fence ends, creation for that Owner is rejected and its subject
+ * is not recorded. An erasure is serialized with every creation for the same Owner.
+ * Only the fence knows which Owner a command erased, so reuse of its identity for
+ * another Owner is rejected only while the fence lasts. */
 export interface LifecycleStorePort {
   readonly accept: (input: Acceptance) => Effect.Effect<CommandResult, LifecycleFailure>;
   readonly find: (assetId: string) => Effect.Effect<OwnedAsset | null, LifecycleFailure>;

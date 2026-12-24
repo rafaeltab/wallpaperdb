@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect';
+import { Clock, Effect, Layer } from 'effect';
 import {
   Lifecycle,
   LifecycleFailure,
@@ -9,6 +9,12 @@ import {
 } from './contract.js';
 
 const ownedPageSize = 100;
+const dayMs = 24 * 60 * 60 * 1000;
+const ownerFenceMs = 14 * dayMs;
+/** Shorter than the owner fence and the 30-day command record, so a creation that waited in a
+ * stream or quarantine can neither outlive an erasure nor run twice. */
+const creationAgeLimitMs = 10 * dayMs;
+
 function canonical(command: Command) {
   if ('invalid' in command)
     return JSON.stringify([
@@ -18,19 +24,13 @@ function canonical(command: Command) {
       command.commandId,
       command.applicationReference,
     ]);
-  return command.operation === 'create'
-    ? JSON.stringify([
-        command.operation,
-        command.commandId,
-        command.applicationReference,
-        command.assetType,
-      ])
-    : JSON.stringify([
-        command.operation,
-        command.commandId,
-        command.applicationReference,
-        command.assetId,
-      ]);
+  return JSON.stringify([
+    command.operation,
+    command.commandId,
+    command.applicationReference,
+    ...(command.operation === 'create' ? [command.assetType] : []),
+    ...(command.operation === 'delete' ? [command.assetId] : []),
+  ]);
 }
 export function lifecycleLayer(policy: LifecyclePolicy) {
   return Layer.effect(
@@ -42,6 +42,7 @@ export function lifecycleLayer(policy: LifecyclePolicy) {
       return Lifecycle.of({
         command: Effect.fn('asset.lifecycle.command')(function* (applicationId, command, context) {
           const creator = application(applicationId);
+          const now = yield* Clock.currentTimeMillis;
           let decision: Acceptance['decision'];
           if ('invalid' in command) decision = { kind: 'reject', reason: 'malformed-command' };
           else if (!creator?.allowedOperations.includes(command.operation))
@@ -57,8 +58,16 @@ export function lifecycleLayer(policy: LifecyclePolicy) {
                 ])
               ),
             };
+          else if (command.operation === 'erase-owner')
+            decision = {
+              kind: 'erase-owner',
+              owner: { namespace: creator.ownerNamespace, subject: command.ownerSubject },
+              fencedUntil: new Date(now + ownerFenceMs),
+            };
           else if (!creator.allowedTypes.includes(command.assetType))
             decision = { kind: 'reject', reason: 'unsupported-type' };
+          else if (now - command.issuedAt.getTime() > creationAgeLimitMs)
+            decision = { kind: 'reject', reason: 'expired-command' };
           else
             decision = {
               kind: 'create',

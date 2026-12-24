@@ -3,7 +3,7 @@ import { Data } from 'effect';
 import type { NatsConnection } from 'nats';
 import { z } from 'zod';
 import type { Authority } from '../../authority.js';
-import { type CommandRoute, decodeAssetCommand } from './transport.js';
+import { commandRoutes, decodeAssetCommand } from './transport.js';
 import { noticeSchema } from './notifications.js';
 
 class QuarantineRecoveryError extends Data.TaggedError('QuarantineRecoveryError')<{
@@ -20,7 +20,6 @@ const quarantineRecordSchema = z.object({
 
 interface ReplayTarget {
   readonly application: Application;
-  readonly applicationId: string;
   readonly subject: string;
   readonly bytes: Buffer;
 }
@@ -35,12 +34,8 @@ const assertReplayable: Record<
       throw new QuarantineRecoveryError({ message: 'Invalid notification recovery target' });
     noticeSchema.parse(JSON.parse(bytes.toString('utf8')));
   },
-  'asset.command.quarantined': ({ application, applicationId, subject, bytes }) => {
-    const routes: CommandRoute[] = [
-      { subject: application.createSubject, applicationId, operation: 'create' },
-      { subject: application.deleteSubject, applicationId, operation: 'delete' },
-    ];
-    if (decodeAssetCommand(routes, subject, bytes).kind !== 'command')
+  'asset.command.quarantined': ({ application, subject, bytes }) => {
+    if (decodeAssetCommand(commandRoutes(application), subject, bytes).kind !== 'command')
       throw new QuarantineRecoveryError({
         message: 'Quarantined command needs correction before replay',
       });
@@ -82,7 +77,7 @@ export async function recoverQuarantine(
   const record = await manager.streams.getMessage('ASSET_QUARANTINE', { seq: sequence });
   const { type, data } = quarantineRecordSchema.parse(JSON.parse(record.string()));
   const bytes = decodeCanonicalBase64(data.encoded);
-  assertReplayable[type]({ application, applicationId, subject: data.subject, bytes });
+  assertReplayable[type]({ application, subject: data.subject, bytes });
   return connection.jetstream().publish(data.subject, bytes, {
     msgID: `operator-recovery:${randomUUID()}`,
     timeout: 5000,

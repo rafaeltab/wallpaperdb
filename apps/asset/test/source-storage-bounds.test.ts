@@ -9,6 +9,7 @@ import {
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
@@ -152,23 +153,22 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
     }
   });
 
-  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1401
-  it('enforces the configured mandatory inspection deadline', {
-    tags: [...drivenAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'],
-  }, async () => {
+  it('enforces the configured mandatory inspection deadline', async () => {
     const s3 = tester.getS3();
     const native = nativeWorkLayer({ maxFiles: 1, maxBackgroundFiles: 1 });
+    const inspectionTimeoutMs = 20000;
     const runtime = ManagedRuntime.make(
-      Layer.merge(
+      Layer.mergeAll(
         sourceStorageLayer({
           endpoint: s3.endpoints.fromHost,
           region: 'us-east-1',
           accessKeyId: s3.options.accessKey,
           secretAccessKey: s3.options.secretKey,
           bucket: 'source-bounds',
-          inspectionTimeoutMs: 400,
+          inspectionTimeoutMs,
         }).pipe(Layer.provide(native)),
-        native
+        native,
+        TestClock.layer()
       )
     );
     const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } })
@@ -191,13 +191,18 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
             )
             .pipe(Effect.forkChild);
           yield* Deferred.await(entered);
-          const timedOut = yield* Effect.exit(
-            intake.inspect('cand_deadline', initialSourcePolicies.wallpaper)
-          );
+          const waiting = yield* intake
+            .inspect('cand_deadline', initialSourcePolicies.wallpaper)
+            .pipe(Effect.forkChild);
+          yield* TestClock.adjust(inspectionTimeoutMs - 1);
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust(1);
+          const timedOut = yield* Fiber.await(waiting);
           expect(Exit.isFailure(timedOut)).toBe(true);
           expect(JSON.stringify(timedOut)).toContain('"bound":"deadline"');
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(holder);
+          // The test clock stands still here, so the deadline cannot race the native worker.
           expect(
             yield* intake.inspect('cand_deadline', initialSourcePolicies.wallpaper)
           ).toMatchObject({ kind: 'verified' });

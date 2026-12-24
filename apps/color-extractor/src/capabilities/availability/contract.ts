@@ -2,6 +2,8 @@ import { Context, type Effect } from 'effect';
 
 export interface DependencyHealth {
   readonly s3: boolean;
+  /** Absent when no work needs the database. */
+  readonly database?: boolean;
   readonly consumer: boolean;
   readonly nats: boolean;
   readonly otel: boolean;

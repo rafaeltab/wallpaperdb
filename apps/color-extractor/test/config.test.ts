@@ -52,14 +52,20 @@ it(
       required();
       vi.stubEnv('ASSET_SERVICE_URL', 'http://asset:3003');
       vi.stubEnv('ASSET_ANALYSIS_SERVICE_TOKEN', 'service-token');
+      vi.stubEnv('DATABASE_URL', 'postgresql://postgres:5432/colors');
       vi.stubEnv('OPERATOR_NOTIFICATION_URL', 'http://inbox:3012/events');
       vi.stubEnv('OPERATOR_NOTIFICATION_FILE', file);
       expect(loadConfig().analysis).toEqual({
         assetServiceUrl: 'http://asset:3003',
         serviceToken: 'service-token',
+        databaseUrl: 'postgresql://postgres:5432/colors',
         operatorNotification: { url: 'http://inbox:3012/events', token: 'inbox-token' },
       });
-      for (const name of ['ASSET_ANALYSIS_SERVICE_TOKEN', 'OPERATOR_NOTIFICATION_URL']) {
+      for (const name of [
+        'ASSET_ANALYSIS_SERVICE_TOKEN',
+        'DATABASE_URL',
+        'OPERATOR_NOTIFICATION_URL',
+      ]) {
         const value = process.env[name];
         vi.stubEnv(name, undefined);
         expect(() => loadConfig()).toThrow();

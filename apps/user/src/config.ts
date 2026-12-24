@@ -116,8 +116,8 @@ export function loadConfig(): Config {
       .split(',')
       .map((host) => host.trim().toLowerCase())
       .filter(Boolean),
-    wallpaperServiceUrl: process.env.WALLPAPER_SERVICE_URL,
-    assetServiceUrl: process.env.ASSET_SERVICE_URL,
+    wallpaperServiceUrl: process.env.WALLPAPER_SERVICE_URL || undefined,
+    assetServiceUrl: process.env.ASSET_SERVICE_URL || undefined,
     userExportServiceToken: process.env.USER_EXPORT_SERVICE_TOKEN || undefined,
     attachmentWorkflow: process.env.USER_ASSET_WORKFLOW_FILE
       ? readAttachmentConfig(process.env.USER_ASSET_WORKFLOW_FILE)

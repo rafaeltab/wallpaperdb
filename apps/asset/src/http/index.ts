@@ -286,7 +286,7 @@ export async function createHttpApp<
     readonly analysisServiceToken?: string;
     /** User's credential; without it every first Source is refused. */
     readonly firstSourceServiceToken?: string;
-    readonly authenticateService?: ServiceAuthenticator<string>;
+    readonly authenticateService?: ServiceAuthenticator<'user'>;
   } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary> = {}
 ): Promise<FastifyInstance> {
   const graph = Layer.mergeAll(

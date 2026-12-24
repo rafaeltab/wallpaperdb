@@ -56,6 +56,11 @@ export { materializationProfiles, storedInputPlan, storedProfileFor } from './re
 export { processingFactsMatch } from './processing-facts.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
+  combinedQualification,
+  hdrAvifQualification,
+  qualifiedHdrJobDepthBits,
+} from './hdr-qualification.js';
+export {
   defaultRenditionQualification,
   qualifiedJobDepthBits,
 } from './rendition-qualification.js';

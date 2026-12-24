@@ -4,17 +4,28 @@ import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
+  combinedQualification,
   defaultRenditionQualification,
-  qualifiedJobDepthBits,
+  hdrAvifQualification,
   MaterializedBytes,
+  qualifiedHdrJobDepthBits,
+  qualifiedJobDepthBits,
+  type RenditionProcessingJob,
+  type RenditionProcessingResult,
   RenditionProcessor,
   resolveSourceOperations,
   SourceBytes,
   SourceFailure,
-  type RenditionProcessingJob,
-  type RenditionProcessingResult,
 } from '../../capabilities/sources/index.js';
-import { NativeWork, nativeWorkerPath, runNativeChild, type NativeChild } from '../native/index.js';
+import {
+  type ActiveNative,
+  type HdrToolchain,
+  NativeWork,
+  nativeWorkerPath,
+  openHdrToolchain,
+  runNativeChild,
+} from '../native/index.js';
+import { processHdrAvif } from './hdr-avif.js';
 import { stagedFile } from './staged-file.js';
 import {
   createStagedByteBudget,
@@ -85,7 +96,15 @@ interface Options {
   readonly stagedBudget?: StagedByteBudget;
   /** Optional parent directory for bounded transient staging files (defaults to os.tmpdir()). */
   readonly stagingDir?: string;
+  /** The pinned HDR toolchain bundle. Without the qualified build, HDR paths stay unqualified. */
+  readonly hdrToolchainDir?: string;
+  readonly hdrThreads?: number;
 }
+
+/** The native path a job runs on, with the coded depth it writes. */
+type JobPath =
+  | { readonly kind: 'sdr'; readonly depthBits: 8 | 16 }
+  | { readonly kind: 'hdr-avif'; readonly bits: 8 | 10 | 12; readonly toolchain: HdrToolchain };
 
 const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp' | 'avif' | 'gif'>> = {
   'image/jpeg': 'jpg',
@@ -174,10 +193,19 @@ export function renditionProcessorLayer(options: Options) {
           ? materialized.read(job.assetId, job.input, lifetimeMs)
           : storage.read(job.sourceId, job.assetId, lifetimeMs);
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
+      const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
+      const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
+        const depthBits = qualifiedJobDepthBits(job);
+        if (depthBits) return { kind: 'sdr', depthBits };
+        const bits = hdrToolchain ? qualifiedHdrJobDepthBits(job) : undefined;
+        return bits && hdrToolchain
+          ? { kind: 'hdr-avif', bits, toolchain: hdrToolchain }
+          : undefined;
+      };
       const stagedBudget =
         options.stagedBudget ??
         createStagedByteBudget(options.maxStagedBytes ?? resolveSourceOperations().maxStagedBytes);
-      const activeChildren = new Set<NativeChild>();
+      const activeChildren = new Set<ActiveNative>();
       const activeStaged = new Set<{ close: () => Promise<void> }>();
       const stagedDirs = new Map<string, () => void>();
       let disposed = false;
@@ -223,7 +251,7 @@ export function renditionProcessorLayer(options: Options) {
           : error;
       const runInSlot = (
         job: RenditionProcessingJob,
-        depthBits: 8 | 16,
+        path: JobPath,
         recordDir: (dir: string) => void,
         recordReservation: (reservation: StagedByteReservation) => void
       ) =>
@@ -255,29 +283,44 @@ export function renditionProcessorLayer(options: Options) {
               return reserved;
             });
             if (!reservation) return yield* stagedLimitExceeded();
-            const outcome = yield* runNativeChild({
-              path: workerPath,
-              argument: workerArgument(job, depthBits, dir, reservation.bytes),
-              input: opened.bytes,
-              maxStdoutBytes: maxStdoutBytes(job),
-              parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
-              onError: workerFailure,
-              active: activeChildren,
-            });
+            const work: Effect.Effect<
+              z.infer<typeof workerOutcomeSchema>,
+              SourceFailure
+            > = path.kind === 'hdr-avif'
+              ? processHdrAvif({
+                  job,
+                  bits: path.bits,
+                  dir,
+                  input: opened.bytes,
+                  maxOutputBytes: reservation.bytes,
+                  toolchain: path.toolchain,
+                  threads: options.hdrThreads ?? 1,
+                  active: activeChildren,
+                })
+              : runNativeChild({
+                  path: workerPath,
+                  argument: workerArgument(job, path.depthBits, dir, reservation.bytes),
+                  input: opened.bytes,
+                  maxStdoutBytes: maxStdoutBytes(job),
+                  parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
+                  onError: workerFailure,
+                  active: activeChildren,
+                });
+            const outcome = yield* work;
             return { dir, outcome, reservation };
           })
         );
 
       const executeBounded = (
         job: RenditionProcessingJob,
-        depthBits: 8 | 16,
+        path: JobPath,
         recordDir: (dir: string) => void,
         recordReservation: (reservation: StagedByteReservation) => void
       ) =>
         native
           .run(
             job.storedProfile ? 'background' : 'foreground',
-            runInSlot(job, depthBits, recordDir, recordReservation)
+            runInSlot(job, path, recordDir, recordReservation)
           )
           .pipe(
             Effect.catchTag('NativeCapacityExceeded', (cause) =>
@@ -303,12 +346,14 @@ export function renditionProcessorLayer(options: Options) {
           );
 
       return RenditionProcessor.of({
-        qualification: defaultRenditionQualification,
+        qualification: hdrToolchain
+          ? combinedQualification(defaultRenditionQualification, hdrAvifQualification)
+          : defaultRenditionQualification,
         process: (job) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const depthBits = qualifiedJobDepthBits(job);
-              if (!depthBits)
+              const path = jobPath(job);
+              if (!path)
                 return yield* new SourceFailure({
                   operation: 'unsupported-path',
                   cause: job.path,
@@ -327,7 +372,7 @@ export function renditionProcessorLayer(options: Options) {
                 upfrontReservation = reservation;
               };
               const { dir, outcome, reservation } = yield* restore(
-                executeBounded(job, depthBits, recordDir, recordReservation)
+                executeBounded(job, path, recordDir, recordReservation)
               ).pipe(
                 Effect.mapError(boundedByShutdown),
                 Effect.onExit((exit) => {

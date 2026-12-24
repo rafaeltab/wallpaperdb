@@ -1,16 +1,20 @@
 {
   "extends": ["//"],
   "tasks": {
+    "build:hdr-toolchain": {
+      "inputs": ["Dockerfile", "hdr-toolchain/**"],
+      "outputs": [".hdr-toolchain/**"]
+    },
     "test": {
       "extends": false,
-      "dependsOn": ["build", "^build"],
+      "dependsOn": ["build", "^build", "build:hdr-toolchain"],
       "outputs": ["coverage/all/**"]
     },
     "test:integration": {
       "cache": true,
       "inputs": ["$TURBO_DEFAULT$"],
       "outputs": ["coverage/integration/**"],
-      "dependsOn": ["build", "^build"],
+      "dependsOn": ["build", "^build", "build:hdr-toolchain"],
       "passThroughEnv": ["MISE_TRUSTED_CONFIG_PATHS", "MISE_LOCKED", "MISE_AUTO_INSTALL"]
     },
     "test:unit": {

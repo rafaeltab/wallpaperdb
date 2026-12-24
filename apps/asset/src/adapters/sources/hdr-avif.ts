@@ -1,0 +1,379 @@
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { finished } from 'node:stream/promises';
+import { Effect } from 'effect';
+import { type RenditionProcessingJob, SourceFailure } from '../../capabilities/sources/index.js';
+import { type ActiveNative, type HdrToolchain, runNativeTool } from '../native/index.js';
+import {
+  cicpPrimaries,
+  cicpTransfers,
+  type HdrGamut,
+  type HdrTransfer,
+  hdrResizeFilterGraph,
+} from './hdr-avif-filters.js';
+
+class HdrAvifError extends Error {
+  readonly _tag = 'HdrAvifError';
+}
+
+/** Settings of the same-transfer HDR AVIF path. Any change needs new qualification evidence
+ * and a new revision. */
+export const hdrAvifProfile = {
+  revision: 'hdr-avif-1',
+  encoder: 'aom',
+  speed: 6,
+  quality: 100,
+  alphaQuality: 100,
+  chroma: '444',
+} as const;
+
+/** Matrix coefficients the encoder writes back unchanged at 4:4:4. */
+const keptMatrices: ReadonlySet<number> = new Set([0, 1, 6, 9]);
+
+export interface AvifInfo {
+  readonly width: number;
+  readonly height: number;
+  readonly bits: number;
+  readonly primaries: number;
+  readonly transfer: number;
+  readonly matrix: number;
+  readonly fullRange: boolean;
+  readonly alpha: 'absent' | 'straight' | 'premultiplied';
+  readonly transformed: boolean;
+  readonly gainMap: boolean;
+  readonly frames: number;
+}
+
+function field(info: string, name: string) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^\\s*\\*?\\s*${escaped}\\s*:\\s*(.*)$`, 'm').exec(info)?.[1]?.trim();
+}
+
+function alphaOf(value: string | undefined): AvifInfo['alpha'] | undefined {
+  if (value === 'Absent') return 'absent';
+  if (value === 'Not premultiplied') return 'straight';
+  return value === 'Premultiplied' ? 'premultiplied' : undefined;
+}
+
+/** Reads the container facts `avifdec --info` prints. Anything it does not state is unknown,
+ * which no caller treats as a default. */
+export function parseAvifInfo(info: string): AvifInfo | undefined {
+  const resolution = /^(\d+)x(\d+)$/.exec(field(info, 'Resolution') ?? '');
+  const number = (name: string) => {
+    const value = Number.parseInt(field(info, name) ?? '', 10);
+    return Number.isInteger(value) ? value : undefined;
+  };
+  const bits = number('Bit Depth');
+  const primaries = number('Color Primaries');
+  const transfer = number('Transfer Char.');
+  const matrix = number('Matrix Coeffs.');
+  const range = field(info, 'Range');
+  const alpha = alphaOf(field(info, 'Alpha'));
+  const transformations = field(info, 'Transformations');
+  const gainMap = field(info, 'Gain map');
+  if (!resolution || bits === undefined || primaries === undefined || transfer === undefined)
+    return undefined;
+  if (matrix === undefined || !alpha || transformations === undefined || gainMap === undefined)
+    return undefined;
+  if (range !== 'Full' && range !== 'Limited') return undefined;
+  const frames = /,\s*(\d+) frames?\s*$/m.exec(info)?.[1];
+  return {
+    width: Number(resolution[1]),
+    height: Number(resolution[2]),
+    bits,
+    primaries,
+    transfer,
+    matrix,
+    fullRange: range === 'Full',
+    alpha,
+    transformed: transformations !== 'None',
+    gainMap: gainMap !== 'Absent',
+    frames: frames ? Number(frames) : 1,
+  };
+}
+
+const gamutByPrimaries = new Map<number, HdrGamut>(
+  (['p3', 'rec2020'] as const).map((gamut) => [cicpPrimaries[gamut], gamut])
+);
+const transferByCode = new Map<number, HdrTransfer>(
+  (['pq', 'hlg'] as const).map((transfer) => [cicpTransfers[transfer], transfer])
+);
+
+export interface HdrAvifRun {
+  readonly job: RenditionProcessingJob;
+  readonly bits: 8 | 10 | 12;
+  readonly dir: string;
+  readonly input: AsyncIterable<Uint8Array>;
+  readonly maxOutputBytes: number;
+  readonly toolchain: HdrToolchain;
+  readonly threads: number;
+  readonly active: Set<ActiveNative>;
+}
+
+const persistent = (cause: unknown) =>
+  new SourceFailure({ operation: 'resize-rendition', cause, persistent: true });
+
+/** A tool that rejects the bytes it was given does so again on every retry; a killed tool or a
+ * host fault does not. */
+function toolFailure(cause: unknown) {
+  const exit =
+    cause instanceof Error && typeof cause.cause === 'object' && cause.cause !== null
+      ? { code: Reflect.get(cause.cause, 'code'), aborted: Reflect.get(cause.cause, 'aborted') }
+      : undefined;
+  const rejected = typeof exit?.code === 'number' && exit.aborted === false;
+  return new SourceFailure({
+    operation: 'resize-rendition',
+    cause,
+    ...(rejected ? { persistent: true as const } : {}),
+  });
+}
+
+async function stageSource(run: HdrAvifRun, path: string) {
+  const { byteLength, digest } = run.job.sourceFacts;
+  const hash = createHash('sha256');
+  const writer = createWriteStream(path, { flags: 'wx' });
+  let length = 0;
+  try {
+    for await (const chunk of run.input) {
+      length += chunk.length;
+      if (length > byteLength) break;
+      hash.update(chunk);
+      if (!writer.write(chunk)) await once(writer, 'drain');
+    }
+    writer.end();
+    await finished(writer);
+  } catch (error) {
+    writer.destroy();
+    throw error;
+  }
+  return length === byteLength && hash.digest('hex') === digest;
+}
+
+async function digestFile(path: string) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+/** Classifies little-endian 16-bit alpha as the encoder stores it: rounded to the coded depth. */
+function codedAlphaCoverage(bits: number) {
+  const max = 2 ** bits - 1;
+  let opaque = true;
+  let binary = true;
+  let carry: number | undefined;
+  const add = (low: number, high: number) => {
+    const coded = Math.round((((high << 8) | low) * max) / 65535);
+    if (coded !== max) opaque = false;
+    if (coded !== 0 && coded !== max) binary = false;
+  };
+  return {
+    add: (chunk: Buffer) => {
+      let offset = 0;
+      if (carry !== undefined && chunk.length > 0) {
+        add(carry, chunk.readUInt8(0));
+        carry = undefined;
+        offset = 1;
+      }
+      for (; offset + 1 < chunk.length; offset += 2)
+        add(chunk.readUInt8(offset), chunk.readUInt8(offset + 1));
+      if (offset < chunk.length) carry = chunk.readUInt8(offset);
+    },
+    result: (): 'opaque' | 'binary' | 'fractional' =>
+      opaque ? 'opaque' : binary ? 'binary' : 'fractional',
+  };
+}
+
+interface SourceEncoding {
+  readonly info: AvifInfo;
+  readonly transfer: HdrTransfer;
+  readonly gamut: HdrGamut;
+}
+
+/** The Source must be the static single-layer HDR AVIF its facts and the job describe. */
+function sourceEncoding(run: HdrAvifRun, info: AvifInfo | undefined): SourceEncoding | undefined {
+  const { job } = run;
+  if (info?.frames !== 1 || info.gainMap || info.transformed) return undefined;
+  if (info.width !== job.sourceFacts.width || info.height !== job.sourceFacts.height)
+    return undefined;
+  const transfer = transferByCode.get(info.transfer);
+  const gamut = gamutByPrimaries.get(info.primaries);
+  if (!transfer || !gamut || gamut !== job.gamut || info.bits !== run.bits) return undefined;
+  if (!keptMatrices.has(info.matrix) || info.alpha === 'premultiplied') return undefined;
+  return { info, transfer, gamut };
+}
+
+/** Resizes one static PQ or HLG AVIF into an AVIF with the same transfer, primaries, matrix,
+ * range, coded depth and alpha. Every tool is a direct child of this process, so interruption
+ * kills and reaps whichever one is running. Generated bytes carry no Source metadata: only
+ * decoded pixels cross from the Source to the encoder. */
+export function processHdrAvif(run: HdrAvifRun) {
+  const { job, toolchain } = run;
+  const paths = {
+    source: join(run.dir, 'input.avif'),
+    decoded: join(run.dir, 'decoded.png'),
+    resized: join(run.dir, 'resized.png'),
+    output: join(run.dir, 'output'),
+  };
+  const threads = String(run.threads);
+  const tool = (
+    path: string,
+    args: readonly string[],
+    extra?: { onStdout?: (c: Buffer) => void }
+  ) =>
+    runNativeTool({
+      path,
+      args,
+      maxStdoutBytes: 16384,
+      onError: toolFailure,
+      active: run.active,
+      ...extra,
+    });
+  const inspect = (path: string) =>
+    tool(toolchain.avifdec, ['--info', path]).pipe(
+      Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))
+    );
+  return Effect.gen(function* () {
+    const intact = yield* Effect.tryPromise({
+      try: () => stageSource(run, paths.source),
+      catch: (cause) => new SourceFailure({ operation: 'stage-rendition', cause }),
+    });
+    if (!intact) return yield* persistent(new HdrAvifError('Source bytes differ from their facts'));
+    const source = sourceEncoding(run, yield* inspect(paths.source));
+    if (!source) return yield* persistent(new HdrAvifError('Source is not the qualified model'));
+    const alpha = source.info.alpha !== 'absent';
+    yield* tool(toolchain.avifdec, [
+      '-j',
+      threads,
+      '-c',
+      'dav1d',
+      '-d',
+      '16',
+      '--png-compress',
+      '0',
+      paths.source,
+      paths.decoded,
+    ]);
+    const coverage = codedAlphaCoverage(run.bits);
+    yield* runNativeTool({
+      path: toolchain.ffmpeg,
+      args: [
+        '-v',
+        'error',
+        '-nostdin',
+        '-filter_complex_threads',
+        threads,
+        '-i',
+        paths.decoded,
+        '-filter_complex',
+        hdrResizeFilterGraph({
+          transfer: source.transfer,
+          gamut: source.gamut,
+          alpha,
+          sourceWidth: source.info.width,
+          sourceHeight: source.info.height,
+          width: job.width,
+          height: job.height,
+          framing: job.framing === 'cover' || job.framing === 'fill' ? job.framing : 'proportional',
+        }),
+        '-map',
+        '[out]',
+        '-frames:v',
+        '1',
+        '-map_metadata',
+        '-1',
+        '-compression_level',
+        '0',
+        '-threads',
+        threads,
+        '-f',
+        'image2',
+        '-update',
+        '1',
+        paths.resized,
+      ],
+      failOnDiagnostics: true,
+      onError: toolFailure,
+      active: run.active,
+    });
+    // A separate pass: extracting alpha from a split of the resize graph crashes FFmpeg 8.1.2.
+    if (alpha)
+      yield* runNativeTool({
+        path: toolchain.ffmpeg,
+        args: [
+          '-v',
+          'error',
+          '-nostdin',
+          '-i',
+          paths.resized,
+          '-vf',
+          'format=rgba64le,alphaextract,format=gray16le',
+          '-frames:v',
+          '1',
+          '-threads',
+          threads,
+          '-f',
+          'rawvideo',
+          'pipe:1',
+        ],
+        failOnDiagnostics: true,
+        onStdout: coverage.add,
+        onError: toolFailure,
+        active: run.active,
+      });
+    yield* tool(toolchain.avifenc, [
+      '-c',
+      hdrAvifProfile.encoder,
+      '-j',
+      threads,
+      '-s',
+      String(hdrAvifProfile.speed),
+      '-q',
+      String(hdrAvifProfile.quality),
+      '--qalpha',
+      String(hdrAvifProfile.alphaQuality),
+      '-y',
+      hdrAvifProfile.chroma,
+      '-d',
+      String(run.bits),
+      '--cicp',
+      `${source.info.primaries}/${source.info.transfer}/${source.info.matrix}`,
+      '-r',
+      source.info.fullRange ? 'full' : 'limited',
+      '--ignore-exif',
+      '--ignore-xmp',
+      '--ignore-profile',
+      paths.resized,
+      paths.output,
+    ]);
+    const encoded = yield* inspect(paths.output);
+    const size = yield* Effect.tryPromise({
+      try: () => stat(paths.output),
+      catch: (cause) => new SourceFailure({ operation: 'stage-rendition', cause }),
+    });
+    if (size.size > run.maxOutputBytes) return { limitExceeded: true as const };
+    if (!encoded) return yield* persistent(new HdrAvifError('Output facts are unreadable'));
+    const digest = yield* Effect.tryPromise({
+      try: () => digestFile(paths.output),
+      catch: (cause) => new SourceFailure({ operation: 'stage-rendition', cause }),
+    });
+    return {
+      facts: {
+        width: encoded.width,
+        height: encoded.height,
+        format: 'avif' as const,
+        mimeType: 'image/avif' as const,
+        byteLength: size.size,
+        digest,
+        motion: 'static' as const,
+        range: transferByCode.has(encoded.transfer) ? ('hdr' as const) : null,
+        gamut: gamutByPrimaries.get(encoded.primaries) ?? null,
+        depth: { kind: 'single' as const, bits: encoded.bits },
+        alpha: encoded.alpha === 'absent' ? ('opaque' as const) : coverage.result(),
+        orientation: encoded.transformed ? 0 : 1,
+      },
+    };
+  });
+}

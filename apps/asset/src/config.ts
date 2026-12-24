@@ -32,6 +32,7 @@ const configSchema = z.object({
   maxResizeHeight: z.number().int().positive().default(4320), // 8K height
   userServiceUrl: z.string().url().optional(),
   userAssetServiceToken: z.string().min(1).optional(),
+  hdrToolchainDir: z.string().min(1).optional(),
 });
 
 export type Config = z.infer<typeof configSchema> & { readonly authority?: Authority };
@@ -68,6 +69,7 @@ export function loadConfig(): Config {
     maxResizeHeight: parseIntEnv(process.env.MAX_RESIZE_HEIGHT, 4320),
     userServiceUrl: process.env.USER_SERVICE_URL,
     userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
+    hdrToolchainDir: process.env.ASSET_HDR_TOOLCHAIN_DIR,
   };
 
   return {

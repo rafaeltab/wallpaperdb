@@ -14,6 +14,8 @@ export interface NativeChild {
   readonly exited: Promise<number | null>;
   readonly kill: () => void;
 }
+/** A running native process a shutdown can kill and wait for. */
+export type ActiveNative = Pick<NativeChild, 'kill' | 'exited'>;
 /** Resolves a worker module beside its caller in source, compiled and bundled layouts. */
 export function nativeWorkerPath(name: string, base: string) {
   return fileURLToPath(new URL(base.endsWith('.ts') ? `./${name}.mts` : `./${name}.mjs`, base));
@@ -21,7 +23,7 @@ export function nativeWorkerPath(name: string, base: string) {
 /** Spawns an isolated native worker as a scoped resource. Releasing the scope, including
  * by interruption, kills the worker and waits until it has exited and been reaped, so
  * an enclosing native slot is never returned while the process still runs. */
-function nativeChild(path: string, argument: string, active?: Set<NativeChild>) {
+function nativeChild(path: string, argument: string, active?: Set<ActiveNative>) {
   return Effect.acquireRelease(
     Effect.sync((): NativeChild => {
       const child = spawn(
@@ -55,7 +57,7 @@ export interface RunNativeChildOptions<A, E> {
   readonly maxStdoutBytes: number;
   readonly parse: (stdout: Buffer) => A;
   readonly onError: (cause: unknown) => E;
-  readonly active?: Set<NativeChild>;
+  readonly active?: Set<ActiveNative>;
 }
 
 /** Runs one isolated native worker with bounded stdout, stdin streaming, abort killing,

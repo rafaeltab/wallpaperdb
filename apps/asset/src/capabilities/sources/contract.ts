@@ -7,6 +7,8 @@ import type {
   StoredProfile,
 } from './contract/materialized.js';
 export * from './contract/materialized.js';
+import type { QualifiedOutput } from './contract/qualified-output.js';
+export type { QualifiedOutput };
 export type { RenditionLimits, ReuseQualityGate, SourceOperations } from './contract/limits.js';
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
@@ -215,13 +217,6 @@ export interface RenditionPotentialInput {
   readonly refSup: SupplementaryFacts | null;
 }
 /** One jointly qualified output combination of a Source, as published in capabilities. */
-export interface QualifiedOutput {
-  readonly format: RenditionFormat;
-  readonly motion: RenditionMotion;
-  readonly gamut: RenditionGamut;
-  readonly depth: SourceDepth;
-  readonly alpha: RenditionAlpha;
-}
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;

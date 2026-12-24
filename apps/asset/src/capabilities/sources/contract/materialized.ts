@@ -1,4 +1,9 @@
-export type QualifiedPathKind = 'sdr-resize' | 'embedded-sdr-base' | 'hdr-to-sdr' | 'convert';
+export type QualifiedPathKind =
+  | 'sdr-resize'
+  | 'embedded-sdr-base'
+  | 'hdr-to-sdr'
+  | 'hdr-resize'
+  | 'convert';
 /** Encoding profiles whose output may be stored as a Materialized rendition. */
 export type StoredProfile = 'sdr-hq-1' | 'sdr-hq-2';
 /** Where a stored output's SDR pixels come from, in delivery's SDR precedence order: authored

@@ -84,7 +84,7 @@
     "packages/factory-adapter-github/test/observations-github.test.ts": [36850],
     "packages/factory-adapter-github/test/planning-github.test.ts": [31422],
     "packages/factory-adapter-github/test/publication.test.ts": [28017],
-    "packages/factory-adapter-github/test/synced-admission-github.test.ts": [25740],
+    "packages/factory-adapter-github/test/synced-admission-github.test.ts": [25706],
     "packages/factory-adapter-t3/src/observations.ts": [28480],
     "packages/factory-adapter-t3/src/planner.ts": [24024],
     "packages/factory-adapter-t3/src/restack.ts": [29342],

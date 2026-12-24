@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { admissionVerdict, prerequisiteVerdict } from '@wallpaperdb/factory-capabilities/admission';
 import {
   drivenAdapterIntegrationTests,
@@ -6,7 +5,7 @@ import {
   sendTo,
 } from '@wallpaperdb/factory-test-fixtures';
 import type { SelectedPullRequest } from '@wallpaperdb/github-sdk';
-import { Effect } from 'effect';
+import { Deferred, Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type { VerifiedPrerequisite } from '../src/index.js';
 import { githubIssues, githubObservations, syncedAdmission } from '../src/index.js';
@@ -18,6 +17,7 @@ import {
   intercepted,
   type Selected,
 } from './fixtures/github-reads.js';
+import { publishedHead } from './fixtures/published-head.js';
 import { syncedEvidence } from './fixtures/synced.js';
 
 const connection = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false } });
@@ -116,26 +116,6 @@ async function withGithub(work: (host: Host) => Promise<void>) {
     else process.env.FACTORY_FIXTURE = previous.fixture;
     await host.cleanup();
   }
-}
-
-/** A real commit on its own branch, so base selection can read it from the repository. */
-function publishedHead(host: Host, branch: string) {
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
-  git('switch', '-c', branch);
-  git(
-    '-c',
-    'user.name=Test',
-    '-c',
-    'user.email=test@example.invalid',
-    'commit',
-    '--allow-empty',
-    '-m',
-    'published prerequisite'
-  );
-  const head = git('rev-parse', 'HEAD');
-  git('switch', 'main');
-  return head;
 }
 
 /**
@@ -295,12 +275,20 @@ it(
           ci: Effect.succeed({ ignored: [], failures: [], managedRebases: [] }),
           now: Effect.succeed(0),
         });
+        // The sync reads issues and pull requests at once, and also asks for a linked pull request
+        // it has not observed yet. Issues wait, so both syncs observe the open one first.
+        const observed = Deferred.makeUnsafe<void>();
         const facts = await Effect.runPromise(
           githubObservations(
-            sendTo(host.github.github),
+            sendTo(
+              intercepted(host.github.github, {
+                beforeSelection: ({ issues }) =>
+                  issues.numbers.length ? Effect.runPromise(Deferred.await(observed)) : undefined,
+              })
+            ),
             () => Effect.succeed([]),
             admission.evaluate
-          ).read()
+          ).read(() => Deferred.succeed(observed, undefined))
         );
         const requests = host.github.requests().slice(before);
         return { facts, operations: requests.map(({ operation }) => operation) };

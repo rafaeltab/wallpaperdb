@@ -8,7 +8,7 @@ import { COLOR_UTILITY_VERSION, encodeColorUtilities } from '../../capabilities/
 import type { ProjectionChange } from '../../capabilities/projection/index.js';
 import { variantDocument, timestamp } from './documents.js';
 
-const colorSnapshot = Schema.Struct({
+export const measuredColors = Schema.Struct({
   descriptor: Schema.Struct({
     version: Schema.String,
     sampleCount: Schema.Int,
@@ -24,7 +24,6 @@ const colorSnapshot = Schema.Struct({
       Schema.Struct({ coverage: Schema.Int, quality: Schema.Number })
     ),
   }),
-  original: Schema.Struct({ owner: Schema.Literal('ingestor'), id: Schema.NonEmptyString }),
   provenance: Schema.Struct({
     referenceCommit: Schema.String.check(
       Schema.makeFilter((value) => value === COLOR_REFERENCE_COMMIT)
@@ -34,6 +33,17 @@ const colorSnapshot = Schema.Struct({
     ),
     originalSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   }),
+});
+const colorSnapshot = Schema.Struct({
+  ...measuredColors.fields,
+  original: Schema.Union([
+    Schema.Struct({ owner: Schema.Literal('ingestor'), id: Schema.NonEmptyString }),
+    Schema.Struct({
+      owner: Schema.Literal('asset'),
+      assetId: Schema.NonEmptyString,
+      sourceId: Schema.NonEmptyString,
+    }),
+  ]),
 });
 const storedWallpaper = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
@@ -52,7 +62,8 @@ const storedWallpaper = Schema.Struct({
     return (
       document.colorReady === COLOR_UTILITY_VERSION &&
       document.colorOrder !== undefined &&
-      document.colorSnapshot.original.id === document.wallpaperId &&
+      (document.colorSnapshot.original.owner === 'asset' ||
+        document.colorSnapshot.original.id === document.wallpaperId) &&
       ColorMeasurementsSchema.safeParse(document.colorSnapshot.descriptor).success
     );
   })
@@ -67,14 +78,15 @@ export const storedWallpaperResponse = Schema.decodeUnknownEffect(
   })
 );
 export type StoredWallpaper = typeof storedWallpaper.Type;
-export const indexResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    _index: Schema.NonEmptyString,
-    _id: Schema.NonEmptyString,
-    result: Schema.Literals(['created', 'updated']),
-    _shards: Schema.Struct({ failed: Schema.Literal(0) }),
-  })
-);
+
+/** The first measurement of the Source a Wallpaper was published with. */
+export type AssetColorsJoined = Omit<
+  Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }>,
+  '_tag'
+> & { readonly _tag: 'AssetColorsJoined'; readonly wallpaperId: string };
+export type WallpaperChange =
+  | Extract<ProjectionChange, { _tag: 'WallpaperUploaded' | 'VariantAvailable' | 'ColorsMeasured' }>
+  | AssetColorsJoined;
 
 function comparableOrder(order: string): string {
   const separator = order.indexOf('/');
@@ -83,7 +95,7 @@ function comparableOrder(order: string): string {
 
 export function nextWallpaper(
   current: StoredWallpaper | null,
-  change: Exclude<ProjectionChange, { _tag: 'ProfilePublished' }>
+  change: WallpaperChange
 ): StoredWallpaper | null {
   const updatedAt = DateTime.formatIso(DateTime.makeUnsafe(change.occurrence.occurredAt));
   const snapshot: StoredWallpaper = current ?? {
@@ -121,9 +133,24 @@ export function nextWallpaper(
         variantOrder: { ...snapshot.variantOrder, [key]: order },
       };
     }
+    // Colors of the first Default Source never change, whatever the Asset serves later.
+    case 'AssetColorsJoined':
+      return snapshot.colorSnapshot?.original.owner === 'asset'
+        ? null
+        : {
+            ...advanced,
+            colorOrder: order,
+            colorReady: COLOR_UTILITY_VERSION,
+            colorSnapshot: {
+              descriptor: change.descriptor,
+              provenance: change.provenance,
+              original: { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
+            },
+          };
     case 'ColorsMeasured':
-      return snapshot.colorOrder !== undefined &&
-        comparableOrder(snapshot.colorOrder) >= comparableOrder(order)
+      return snapshot.colorSnapshot?.original.owner === 'asset' ||
+        (snapshot.colorOrder !== undefined &&
+          comparableOrder(snapshot.colorOrder) >= comparableOrder(order))
         ? null
         : {
             ...advanced,

@@ -10,7 +10,7 @@ import {
   createSearchFixture,
   searchSetupTimeout,
 } from '../search-fixture.js';
-import { measuredColors } from '../helpers/colors.js';
+import { measuredAsset, measuredColors } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../helpers/tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
@@ -188,6 +188,66 @@ describe('Gateway composition with real adapters', () => {
           colorSnapshot: { descriptor: measured.descriptor, provenance: event.data.provenance },
         });
         expect(result.body._source.utilities).toBeUndefined();
+      } finally {
+        await client.close();
+      }
+    }
+  );
+
+  it(
+    'joins published Wallpaper and Asset color events into one snapshot',
+    serviceCompositionTests,
+    async () => {
+      const id = 'wlpr_asset_colors';
+      const measured = measuredAsset('asset_colors', 'source_first', timestamp);
+      const publish = async (source: string, type: string, data: object) =>
+        (await tester.nats.getJsClient()).publish(
+          type,
+          JSON.stringify({
+            specversion: '1.0',
+            source: `https://wallpaperdb/${source}`,
+            id: `evt_${source}_asset_colors`,
+            type,
+            time: timestamp,
+            datacontenttype: 'application/json',
+            data,
+          })
+        );
+      await publish('wallpaper', 'wallpaper.published', {
+        wallpaperId: id,
+        contributorId: 'user_asset_colors',
+        assetId: measured.assetId,
+        firstSourceId: measured.sourceId,
+        initialAnalysisSourceId: measured.sourceId,
+      });
+      await publish('color-extractor', 'wallpaper.colors.extracted', {
+        schemaVersion: 2,
+        assetId: measured.assetId,
+        sourceId: measured.sourceId,
+        provenance: measured.provenance,
+        measurements: measured.descriptor,
+      });
+      const client = new Client({ node: tester.search.options.url });
+      try {
+        await expect
+          .poll(
+            async () => {
+              const { body } = await client.mget({
+                index: tester.search.options.wallpaperIndex,
+                body: { ids: [id] },
+              });
+              return body.docs[0];
+            },
+            { timeout: 10000, interval: 25 }
+          )
+          .toMatchObject({
+            _source: {
+              colorSnapshot: {
+                descriptor: measured.descriptor,
+                original: { owner: 'asset', assetId: 'asset_colors', sourceId: 'source_first' },
+              },
+            },
+          });
       } finally {
         await client.close();
       }

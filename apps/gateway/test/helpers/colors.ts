@@ -27,3 +27,14 @@ export function measuredColors(
     },
   };
 }
+
+/** The same measurement, published for an Asset's first Default Source. */
+export function measuredAsset(
+  assetId: string,
+  sourceId: string,
+  occurredAt?: string,
+  name?: string
+): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
+  const { occurrence, descriptor, provenance } = measuredColors(assetId, occurredAt, name);
+  return { _tag: 'AssetColorsMeasured', assetId, sourceId, occurrence, descriptor, provenance };
+}

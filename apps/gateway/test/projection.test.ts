@@ -1,6 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { measuredColors } from './helpers/colors.js';
+import { measuredAsset, measuredColors } from './helpers/colors.js';
 import {
   ProjectCatalogue,
   projectionLayer,
@@ -138,6 +138,20 @@ describe('Catalogue projection', capabilityTests, () => {
       ProjectCatalogue.use((projection) => projection.record({ ...valid, ...invalid })).pipe(
         Effect.provide(layer(store))
       )
+    );
+    expect(outcome).toEqual({ _tag: 'Rejected', reason: 'incompatible-color-measurements' });
+    expect(store.changes).toEqual([]);
+  });
+  it('rejects Asset colors from another algorithm revision without changing persistence', async () => {
+    const store = new ControlledProjection();
+    const measured = measuredAsset('asset', 'source');
+    const outcome = await Effect.runPromise(
+      ProjectCatalogue.use((projection) =>
+        projection.record({
+          ...measured,
+          descriptor: { ...measured.descriptor, version: 'unsupported' },
+        })
+      ).pipe(Effect.provide(layer(store)))
     );
     expect(outcome).toEqual({ _tag: 'Rejected', reason: 'incompatible-color-measurements' });
     expect(store.changes).toEqual([]);

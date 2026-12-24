@@ -30,7 +30,11 @@ import {
   type MsgHdrs,
   type NatsConnection,
 } from 'nats';
-import { ProjectCatalogue, type ProjectionOutcome } from '../../capabilities/projection/index.js';
+import {
+  ProjectCatalogue,
+  type ProjectionChange,
+  type ProjectionOutcome,
+} from '../../capabilities/projection/index.js';
 import { StartupDiagnostic } from '../../startup-diagnostics.js';
 import { ensureMessageBudgets, quarantineMessageBytes } from './message-budget.js';
 import { translate, type TranslatedEvent } from './translation.js';
@@ -96,9 +100,13 @@ function projectionAttributes(event: TranslatedEvent) {
     ...(event.correlationId ? { 'event.correlation_id': event.correlationId } : {}),
     ...(event.causationId ? { 'event.causation_id': event.causationId } : {}),
     ...(event.causationSource ? { 'event.causation_source': event.causationSource } : {}),
-    'catalogue.subject_id':
-      event.change._tag === 'ProfilePublished' ? event.change.profile.id : event.change.wallpaperId,
+    'catalogue.subject_id': subjectId(event.change),
   };
+}
+
+function subjectId(change: ProjectionChange): string {
+  if (change._tag === 'ProfilePublished') return change.profile.id;
+  return change._tag === 'AssetColorsMeasured' ? change.assetId : change.wallpaperId;
 }
 
 export interface NatsProjectionOptions {
@@ -173,6 +181,7 @@ const subscriptions = [
     subject: 'wallpaper.colors.extracted',
     durable: 'gateway-wallpaper-colors-extracted',
   },
+  { stream: 'WALLPAPER', subject: 'wallpaper.published', durable: 'gateway-wallpaper-published' },
   { stream: 'PROFILE', subject: 'profile.created', durable: 'gateway-profile-created' },
   { stream: 'PROFILE', subject: 'profile.updated', durable: 'gateway-profile-updated' },
 ];

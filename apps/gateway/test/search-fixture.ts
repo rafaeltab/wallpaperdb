@@ -76,6 +76,18 @@ export function createSearchFixture() {
         ...connection(),
         wallpaperIndex: index('wallpapers'),
         profileIndex: index('profiles'),
+        assetColorsIndex: index('asset_colors'),
+      };
+    },
+    /** The same connection and indices, as configuration of a Gateway process. */
+    get environment() {
+      return {
+        OPENSEARCH_URL: this.options.url,
+        OPENSEARCH_USERNAME: this.options.username,
+        OPENSEARCH_PASSWORD: this.options.password,
+        OPENSEARCH_INDEX: this.options.wallpaperIndex,
+        OPENSEARCH_PROFILE_INDEX: this.options.profileIndex,
+        OPENSEARCH_ASSET_COLORS_INDEX: this.options.assetColorsIndex,
       };
     },
     index,

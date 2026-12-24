@@ -36,6 +36,7 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
         : Redacted.value(config.opensearchPassword),
     wallpaperIndex: config.opensearchIndex,
     profileIndex: config.opensearchProfileIndex,
+    assetColorsIndex: config.opensearchAssetColorsIndex,
   });
   const projection = projectionLayer.pipe(Layer.provide(search));
   const consumers = natsProjectionLayer({

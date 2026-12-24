@@ -10,7 +10,10 @@ export const projectionLayer: Layer.Layer<ProjectCatalogue, never, ProjectionSto
     const record = Effect.fn('catalogue.project')(function* (
       change: ProjectionChange
     ): Effect.fn.Return<ProjectionOutcome, ProjectionUnavailable> {
-      if (change._tag === 'ColorsMeasured' && !compatibleMeasurements(change)) {
+      if (
+        (change._tag === 'ColorsMeasured' || change._tag === 'AssetColorsMeasured') &&
+        !compatibleMeasurements(change)
+      ) {
         return { _tag: 'Rejected', reason: 'incompatible-color-measurements' };
       }
       const outcome = yield* store.apply(change);

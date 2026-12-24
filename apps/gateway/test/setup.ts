@@ -31,11 +31,7 @@ export function createGatewayTester(
       config = {
         ...loadConfig({
           NODE_ENV: 'test',
-          OPENSEARCH_URL: search.options.url,
-          OPENSEARCH_USERNAME: search.options.username,
-          OPENSEARCH_PASSWORD: search.options.password,
-          OPENSEARCH_INDEX: search.options.wallpaperIndex,
-          OPENSEARCH_PROFILE_INDEX: search.options.profileIndex,
+          ...search.environment,
           NATS_URL: broker.nats.config.endpoints.fromHost,
           REDIS_ENABLED: 'false',
           ASSET_SERVICE_URL: 'http://asset.example.test',

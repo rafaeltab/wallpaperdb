@@ -46,12 +46,19 @@ export async function withSearchEndpoint<T>(
 ) {
   const server = createServer((request, response) => {
     request.resume();
-    if (request.method === 'HEAD' && ['/wallpapers', '/profiles'].includes(request.url ?? '')) {
+    if (
+      request.method === 'HEAD' &&
+      ['/wallpapers', '/profiles', '/asset-colors'].includes(request.url ?? '')
+    ) {
       response.writeHead(200);
       response.end();
     } else if (request.method === 'GET' && request.url === '/wallpapers/_mapping') {
       json(response, { wallpapers: { mappings: mapping } });
-    } else if (request.method === 'PUT' && request.url === '/profiles/_mapping') {
+    } else if (
+      request.method === 'PUT' &&
+      request.url !== '/wallpapers/_mapping' &&
+      request.url?.endsWith('/_mapping')
+    ) {
       json(response, { acknowledged: true });
     } else {
       respond(request, response);

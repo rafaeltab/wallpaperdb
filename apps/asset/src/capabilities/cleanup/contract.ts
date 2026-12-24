@@ -50,6 +50,12 @@ export class CleanupStore extends Context.Service<
     >;
     readonly alerted: (id: string, notificationId: string) => Effect.Effect<void, CleanupFailure>;
     readonly recover: (id: string) => Effect.Effect<boolean, CleanupFailure>;
+    /** Forgets up to `limit` commands completed at or before the given time, oldest
+     * first, and returns how many. Concurrent callers never wait for each other. */
+    readonly expireCommands: (
+      completedBefore: Date,
+      limit: number
+    ) => Effect.Effect<number, CleanupFailure>;
   }
 >()('wallpaperdb.asset.cleanup.CleanupStore') {}
 export class Cleanup extends Context.Service<
@@ -58,6 +64,8 @@ export class Cleanup extends Context.Service<
     readonly run: (
       limit: number
     ) => Effect.Effect<{ readonly completed: number; readonly failed: number }, CleanupFailure>;
+    /** Forgets one bounded batch of commands past their retention and returns its size. */
+    readonly expireCommands: () => Effect.Effect<number, CleanupFailure>;
   }
 >()('wallpaperdb.asset.cleanup.Cleanup') {}
 /** Replaces only the exact reserved identities with compact, empty reclamation

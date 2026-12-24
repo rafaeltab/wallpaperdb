@@ -5,6 +5,10 @@ import type { SourceState } from '../../capabilities/sources/index.js';
 import { sourceInspections } from '../../db/schema.js';
 
 type Row = typeof sourceInspections.$inferSelect;
+/** What inspection and announcements read of an Asset's Source state; a deleted one has no owner. */
+export type OwnerlessState = Omit<SourceState, 'asset'> & {
+  readonly asset: Omit<SourceState['asset'], 'owner'>;
+};
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
 /** Maps a stored inspection row to the inspection state Source delivery and inspection share. */
@@ -36,7 +40,7 @@ const inspectionRows = async (tx: Transaction, sources: SourceState['sources']) 
 
 const inspectedWith = (
   assetId: string,
-  state: SourceState | undefined,
+  state: OwnerlessState | undefined,
   rows: ReadonlyMap<string, Row>
 ): InspectedAsset => ({
   assetId,
@@ -54,10 +58,10 @@ const bySource = (rows: readonly Row[]) => new Map(rows.map((row) => [row.source
 export const inspectedAsset = async (
   tx: Transaction,
   assetId: string,
-  state: SourceState | undefined
+  state: OwnerlessState | undefined
 ) => inspectedWith(assetId, state, bySource(await inspectionRows(tx, state?.sources ?? [])));
 
-export async function inspectedAssets(tx: Transaction, states: readonly SourceState[]) {
+export async function inspectedAssets(tx: Transaction, states: readonly OwnerlessState[]) {
   const rows = bySource(
     await inspectionRows(
       tx,

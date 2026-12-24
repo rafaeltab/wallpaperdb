@@ -86,7 +86,10 @@ async function select(mode: string, url: string, path: string) {
       cleanupWorkerLayer(options).pipe(
         Layer.provide(
           Layer.merge(
-            Layer.succeed(Cleanup, { run: () => Effect.succeed({ completed: 0, failed: 0 }) }),
+            Layer.succeed(Cleanup, {
+              run: () => Effect.succeed({ completed: 0, failed: 0 }),
+              expireCommands: () => Effect.succeed(0),
+            }),
             Layer.succeed(CleanupStore, {
               claim: () => Effect.succeed([]),
               materialized: () => Effect.succeed([]),
@@ -96,6 +99,7 @@ async function select(mode: string, url: string, path: string) {
               pendingAlerts: () => Effect.succeed([]),
               alerted: () => Effect.void,
               recover: () => Effect.succeed(false),
+              expireCommands: () => Effect.succeed(0),
             })
           )
         )

@@ -43,7 +43,10 @@ export interface Acceptance {
   readonly context: CommandContext;
   readonly revision: string;
   readonly applicationId: string;
+  /** The command without its owner, which would otherwise outlive the Asset's deletion. */
   readonly canonical: string;
+  /** Compared on replay only while the store still holds the recorded owner. */
+  readonly ownerSubject?: string;
   readonly correlation: Correlation;
   readonly decision:
     | { readonly kind: 'create'; readonly assetType: string; readonly owner: Owner }
@@ -61,7 +64,9 @@ export interface Acceptance {
  * participates in that transaction. Deletion locks the same Asset row as Source
  * changes, checks its Creating application, and commits terminal state, empty
  * capability responsibility, fixed evidence deadlines and cleanup obligations.
- * Terminal and command fences outlive byte retention. A lost COMMIT response is resolved by replay. */
+ * Deletion also erases the owner from the Asset and its creation command; only
+ * unreclaimed cleanup keeps it. Terminal fences are permanent. Command fences last
+ * until cleanup expires them. A lost COMMIT response is resolved by replay. */
 export interface LifecycleStorePort {
   readonly accept: (input: Acceptance) => Effect.Effect<CommandResult, LifecycleFailure>;
   readonly find: (assetId: string) => Effect.Effect<OwnedAsset | null, LifecycleFailure>;

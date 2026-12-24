@@ -11,7 +11,6 @@ import {
   canonicalJson,
   type RenditionLimits,
   resolveRenditionLimits,
-  type SourceState,
 } from '../../capabilities/sources/index.js';
 import {
   assetDeletions,
@@ -20,7 +19,7 @@ import {
   capabilitySupport,
   ownedAssets,
 } from '../../db/schema.js';
-import { inspectedAsset } from '../inspection-rows/index.js';
+import { inspectedAsset, type OwnerlessState } from '../inspection-rows/index.js';
 import { openHdrToolchain } from '../native/index.js';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
@@ -80,7 +79,7 @@ export async function announcedSupport(tx: Transaction) {
  * not the announced one leaves the announcement to reannouncement. */
 export async function announceCapabilities(
   tx: Transaction,
-  state: SourceState,
+  state: OwnerlessState,
   support: DescribedSupport,
   context: CommandContext | undefined
 ) {

@@ -19,6 +19,7 @@ import {
   assetDeletions,
   sourceReads,
 } from '../../db/schema.js';
+import { expireCommands } from './commands.js';
 import { claimedBy, forgetMaterialized, listMaterialized } from './materialized.js';
 
 class CleanupOperationCancelledError extends Data.TaggedError('CleanupOperationCancelledError')<{
@@ -360,7 +361,7 @@ export function cleanupPostgresLayer(options: Options) {
                   .for('update');
                 const rows = await tx
                   .update(sourceCleanup)
-                  .set({ status: 'completed', leaseId: null })
+                  .set({ status: 'completed', leaseId: null, ownerSubject: null })
                   .where(claimedBy(work))
                   .returning({ assetId: sourceCleanup.assetId });
                 if (!rows[0]) return 'stale-claim';
@@ -471,6 +472,8 @@ export function cleanupPostgresLayer(options: Options) {
             );
             return outcome === 'recovered';
           }),
+        expireCommands: (completedBefore, limit) =>
+          run('expire-commands', (db) => expireCommands(db, completedBefore, limit)),
       };
     })
   );

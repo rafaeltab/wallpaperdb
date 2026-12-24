@@ -6,6 +6,7 @@ const contractAcceptance: Acceptance = {
   revision: 'revision-1',
   applicationId: 'user',
   canonical: 'create-contract',
+  ownerSubject: 'owner',
   correlation: { commandId: 'contract-create', applicationReference: 'profile' },
   decision: {
     kind: 'create',
@@ -42,6 +43,10 @@ export function lifecycleStoreContract(
           outcome: 'rejected',
           reason: 'idempotency-conflict',
         });
+        expect(await accept({ ...contractAcceptance, ownerSubject: 'other' })).toMatchObject({
+          outcome: 'rejected',
+          reason: 'idempotency-conflict',
+        });
         const otherApplication = await accept({
           ...contractAcceptance,
           applicationId: 'wallpaper',
@@ -51,6 +56,7 @@ export function lifecycleStoreContract(
         const deletion: Acceptance = {
           ...contractAcceptance,
           canonical: 'delete-contract',
+          ownerSubject: undefined,
           correlation: { commandId: 'contract-delete', applicationReference: 'profile' },
           decision: {
             kind: 'delete',
@@ -75,6 +81,42 @@ export function lifecycleStoreContract(
         await expect(accept(contractAcceptance)).rejects.toThrow();
         expect(await accept({ ...contractAcceptance, revision: 'revision-2' })).toEqual(created);
         expect(await Effect.runPromise(f.port.find(created.assetId))).toBeNull();
+      } finally {
+        await f.close();
+      }
+    }
+  );
+  it(
+    'returns the original creation for a replay after deletion without still knowing its owner',
+    classification,
+    async () => {
+      const f = await open();
+      const accept = (input: Acceptance) => Effect.runPromise(f.port.accept(input));
+      const creation: Acceptance = {
+        ...contractAcceptance,
+        canonical: 'create-forgotten',
+        correlation: { commandId: 'create-forgotten', applicationReference: 'profile' },
+      };
+      try {
+        const created = await accept(creation);
+        if (created.outcome !== 'created') throw new Error('Expected creation');
+        await accept({
+          ...creation,
+          canonical: 'delete-forgotten',
+          ownerSubject: undefined,
+          correlation: { commandId: 'delete-forgotten', applicationReference: 'profile' },
+          decision: {
+            kind: 'delete',
+            assetId: created.assetId,
+            evidenceRetentionMsByType: { picture: 1000 },
+          },
+        });
+        expect(await accept(creation)).toEqual(created);
+        expect(await accept({ ...creation, ownerSubject: 'other' })).toEqual(created);
+        expect(await accept({ ...creation, canonical: 'different' })).toMatchObject({
+          outcome: 'rejected',
+          reason: 'idempotency-conflict',
+        });
       } finally {
         await f.close();
       }

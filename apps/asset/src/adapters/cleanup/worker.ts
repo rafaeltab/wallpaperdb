@@ -31,6 +31,12 @@ const broker = <A>(operation: string, work: () => Promise<A>) =>
     Effect.withSpan(`asset.cleanup.broker.${operation}`)
   );
 
+const remainsDurable = (error: CleanupFailure) =>
+  Effect.logError('Cleanup remains durable while a dependency is unavailable', {
+    operation: error.operation,
+    cause: error.cause,
+  }).pipe(Effect.as(false));
+
 export function cleanupWorkerLayer(options: Options) {
   return Layer.effect(
     CleanupHealth,
@@ -93,15 +99,11 @@ export function cleanupWorkerLayer(options: Options) {
               yield* store.alerted(alert.id, alert.notificationId);
             }
             return progress.failed === 0;
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.logError('Cleanup remains durable while a dependency is unavailable', {
-                operation: error.operation,
-                cause: error.cause,
-              }).pipe(Effect.as(false))
-            )
-          );
-          yield* Ref.set(healthy, successful);
+          }).pipe(Effect.catch(remainsDurable));
+          const expired = yield* cleanup
+            .expireCommands()
+            .pipe(Effect.as(true), Effect.catch(remainsDurable));
+          yield* Ref.set(healthy, successful && expired);
           yield* Effect.sleep(options.pollMs);
         }
       }).pipe(

@@ -125,7 +125,8 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
     let outcome: CommandResult;
     if (recorded)
       outcome =
-        recorded.canonical === input.canonical
+        recorded.canonical === input.canonical &&
+        (recorded.ownerSubject === null || recorded.ownerSubject === input.ownerSubject)
           ? result(recorded.result)
           : {
               ...input.correlation,
@@ -157,11 +158,19 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
         applicationId: input.applicationId,
         commandId: input.correlation.commandId,
         canonical: input.canonical,
+        ownerSubject: input.ownerSubject,
         result: outcome,
       });
     }
     const digest = createHash('sha256')
-      .update(JSON.stringify([input.applicationId, input.correlation.commandId, input.canonical]))
+      .update(
+        JSON.stringify([
+          input.applicationId,
+          input.correlation.commandId,
+          input.canonical,
+          input.ownerSubject,
+        ])
+      )
       .digest('hex');
     const publicationId = createHash('sha256')
       .update(
@@ -277,7 +286,7 @@ export function lifecyclePostgresLayer(options: PostgresOptions) {
               .select()
               .from(ownedAssets)
               .where(and(eq(ownedAssets.id, id), isNull(ownedAssets.deletedAt)));
-            return row
+            return row && row.ownerSubject !== null
               ? {
                   id: row.id,
                   applicationId: row.applicationId,

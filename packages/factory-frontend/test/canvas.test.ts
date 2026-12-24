@@ -7,6 +7,7 @@ import {
   type FactoryV2CommandReceipt,
   type FactoryV2Snapshot,
 } from '@wallpaperdb/factory-http-contract';
+import { serveBuiltFrontend } from './helpers/built-frontend.js';
 import { uiCompositionTests } from './helpers/tags.js';
 it('keeps dated attention and toolbar controls accessible at narrow widths', {
   ...uiCompositionTests,
@@ -316,12 +317,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
 
 it.each([100, 200, 300] as const)(
   'renders the archived %i-item scale scenario through the public v2 data model',
-  {
-    ...uiCompositionTests,
-    // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1246
-    tags: [...uiCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-    timeout: 120000,
-  },
+  { ...uiCompositionTests, timeout: 120000 },
   async (count) => {
     const { buildScaleFixture } = await import('./fixtures/canvas/factory-scale-fixture.js');
     const { scenarioBoard } = await import('./fixtures/canvas/board.js');
@@ -329,7 +325,6 @@ it.each([100, 200, 300] as const)(
     const seed = (await backend.inject('/api/v2/board')).json<
       import('@wallpaperdb/factory-http-contract').FactoryV2Snapshot
     >();
-    const vite = await createServer({ configFile: 'vite.config.ts', server: { port: 0 } });
     const browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({
       viewport: { width: 1600, height: 1000 },
@@ -340,12 +335,9 @@ it.each([100, 200, 300] as const)(
     // Rendering and routing every item is CPU-bound and slows down on a loaded CI runner.
     const scaleWait = { timeout: 30000 };
     try {
-      await vite.listen();
-      const origin = vite.resolvedUrls?.local[0];
-      if (!origin) throw new Error('Missing Vite origin');
+      const origin = await serveBuiltFrontend(page);
       const fixture = buildScaleFixture(count),
         board = scenarioBoard(seed, fixture);
-      await page.unroute('**/api/v2/board');
       await page.route('**/api/v2/board', (route) => route.fulfill({ json: board }));
       await page.goto(origin);
       await browserExpect(page.locator('.cc-item')).toHaveCount(count, scaleWait);
@@ -393,7 +385,6 @@ it.each([100, 200, 300] as const)(
     } finally {
       await page.close();
       await browser.close();
-      await vite.close();
       await backend.close();
     }
   }

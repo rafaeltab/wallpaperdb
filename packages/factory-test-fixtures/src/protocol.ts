@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import nodeProcess from 'node:process';
+import { text } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import {
   readFileSync,
@@ -1667,7 +1668,8 @@ export async function runProtocol(
       !args.includes('--help') &&
       !args.includes('--worktree')
     ) {
-      const prompt = args[3] === '-' ? readFileSync(0, 'utf8') : args[3];
+      // node:process makes stdin non-blocking, so a sync read can fail with EAGAIN.
+      const prompt = await (args[3] === '-' ? text(nodeProcess.stdin) : args[3]);
       if (prompt.length > 120000 || config.planner.rejectStart) {
         console.error('The server refused the arguments: message: maximum length 120000');
         process.exit(1);

@@ -85,6 +85,34 @@ it.each([
 );
 
 it(
+  'reads a planner prompt that reaches the T3 fixture after it started',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    try {
+      await host.save({ planner: {} });
+      const prompt = 'Request: {"requestId":"late"}\n';
+      const launch = run(host.binary, ['thread', 'start', 'project-id', '-'], {
+        env: { ...process.env, FACTORY_FIXTURE: host.configFile },
+      });
+      const writeLate = async () => {
+        // The fixture records its call just before it reads the prompt.
+        await vi.waitFor(async () => expect(await host.calls()).toHaveLength(1), 10000);
+        // biome-ignore lint/plugin/noTestSetTimeout: deliberate latency, so the fixture reads before the prompt arrives
+        await delay(250);
+        launch.child.stdin?.end(prompt);
+      };
+      await Promise.all([launch, writeLate()]);
+      expect(
+        JSON.parse(await readFile(join(host.directory, 'planner.json'), 'utf8'))
+      ).toMatchObject({ requestId: 'late', prompt });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
+
+it(
   'keeps controlled CLI fixtures out of coverage collection',
   drivenAdapterIntegrationTests,
   async () => {

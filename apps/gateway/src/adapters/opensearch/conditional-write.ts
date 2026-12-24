@@ -1,0 +1,125 @@
+import type { Client } from '@opensearch-project/opensearch';
+import { Data, Effect, Schema } from 'effect';
+import { storageError } from './documents.js';
+
+export class SearchRequestError extends Schema.TaggedError<SearchRequestError>()(
+  'SearchRequestError',
+  { cause: Schema.Defect() }
+) {}
+export class SearchProtocolError extends Data.TaggedError('SearchProtocolError')<{
+  readonly message: string;
+}> {}
+
+export interface SearchStorage {
+  readonly client: Client;
+  readonly request: <T>(
+    send: () => Promise<T> & { abort(): void }
+  ) => Effect.Effect<T, SearchRequestError>;
+}
+
+const protocolError = (message: string) =>
+  new SearchRequestError({ cause: new SearchProtocolError({ message }) });
+
+const indexResponse = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    _index: Schema.NonEmptyString,
+    _id: Schema.NonEmptyString,
+    result: Schema.Literals(['created', 'updated']),
+    _shards: Schema.Struct({ failed: Schema.Literal(0) }),
+  })
+);
+
+export const getDocument = Effect.fnUntraced(function* (
+  storage: SearchStorage,
+  index: string,
+  id: string
+) {
+  return yield* storage
+    .request(() => storage.client.get({ index, id }))
+    .pipe(
+      Effect.map((result): unknown => result.body),
+      Effect.catch((error) => {
+        const parsed = storageError(error.cause);
+        return parsed._tag === 'Some' &&
+          parsed.value.meta.statusCode === 404 &&
+          parsed.value.meta.body?.error === undefined
+          ? Effect.succeed(null)
+          : Effect.fail(error);
+      })
+    );
+});
+
+interface StoredDocument<Document> {
+  readonly _index: string;
+  readonly _id: string;
+  readonly _seq_no: number;
+  readonly _primary_term: number;
+  readonly _source: Document;
+}
+
+interface ConditionalWrite<Document> {
+  readonly index: string;
+  readonly id: string;
+  readonly decode: (
+    response: unknown
+  ) => Effect.Effect<StoredDocument<Document>, Schema.SchemaError>;
+  readonly identifies: (document: Document) => boolean;
+  /** Returns null when the change is already reflected. */
+  readonly next: (current: Document | null) => Document | null;
+  readonly complete?: (document: Document) => object;
+}
+
+/** Applies one change to the current document, starting over when another writer got there first. */
+export const writeConditionally = Effect.fn('catalogue.storage.write-conditionally')(function* <
+  Document extends object,
+>(
+  storage: SearchStorage,
+  { index, id, decode, identifies, next, complete }: ConditionalWrite<Document>
+): Effect.fn.Return<
+  { readonly written: boolean; readonly document: Document | null },
+  SearchRequestError | Schema.SchemaError
+> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const existing = yield* getDocument(storage, index, id);
+    const stored = existing === null ? null : yield* decode(existing);
+    if (
+      stored !== null &&
+      (stored._id !== id || stored._index !== index || !identifies(stored._source))
+    )
+      return yield* protocolError('Stored source identity differs');
+    const document = next(stored?._source ?? null);
+    if (document === null) return { written: false, document: stored?._source ?? null };
+    const body = complete === undefined ? document : complete(document);
+    if (Buffer.byteLength(JSON.stringify(body)) > 5 * 1024 * 1024)
+      return yield* protocolError('Indexing payload exceeds byte limit');
+    const response = yield* storage
+      .request(() =>
+        storage.client.index({
+          index,
+          id,
+          body,
+          refresh: true,
+          ...(stored === null
+            ? { op_type: 'create' as const }
+            : { if_seq_no: stored._seq_no, if_primary_term: stored._primary_term }),
+        })
+      )
+      .pipe(
+        Effect.map((result) => ({ _tag: 'Written' as const, body: result.body })),
+        Effect.catch((error) => {
+          const status = storageError(error.cause);
+          return status._tag === 'Some' &&
+            status.value.meta.statusCode === 409 &&
+            status.value.meta.body?.error?.type === 'version_conflict_engine_exception'
+            ? Effect.succeed({ _tag: 'Conflict' as const })
+            : Effect.fail(error);
+        })
+      );
+    if (response._tag === 'Conflict') continue;
+    const acknowledged = yield* indexResponse(response.body);
+    if (acknowledged._id !== id || acknowledged._index !== index)
+      return yield* protocolError('Indexing acknowledgement differs');
+    return { written: true, document };
+  }
+  return yield* protocolError('Concurrent projection retry limit reached');
+});

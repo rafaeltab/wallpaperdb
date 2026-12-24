@@ -42,11 +42,8 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
   function environment(): Record<string, string> {
     return {
       NODE_ENV: 'test',
-      OPENSEARCH_URL: tester.search.options.url,
-      OPENSEARCH_USERNAME: tester.search.options.username,
-      OPENSEARCH_PASSWORD: tester.search.options.password,
+      ...tester.search.environment,
       OPENSEARCH_INDEX: tester.search.index('bootstrap_wallpapers'),
-      OPENSEARCH_PROFILE_INDEX: tester.search.options.profileIndex,
       NATS_URL: tester.nats.config.endpoints.fromHost,
       NATS_STREAM: 'WALLPAPER',
       REDIS_ENABLED: 'false',

@@ -1,6 +1,6 @@
 import { Client } from '@opensearch-project/opensearch';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { Clock, Context, Data, DateTime, Effect, Exit, Layer, Schema } from 'effect';
+import { Clock, Context, DateTime, Effect, Exit, Layer, Schema } from 'effect';
 import {
   colorUtilityFields,
   CatalogueRead,
@@ -16,6 +16,13 @@ import {
   type ProjectionWrite,
 } from '../../capabilities/projection/index.js';
 import { StartupDiagnostic } from '../../startup-diagnostics.js';
+import { assetColorsIndexMapping, joinAssetColors } from './asset-colors.js';
+import {
+  getDocument,
+  SearchProtocolError,
+  SearchRequestError,
+  writeConditionally,
+} from './conditional-write.js';
 import {
   followsSearchCursor,
   partialWallpaperResponse,
@@ -35,9 +42,9 @@ import { searchBody } from './query.js';
 import { profileUpdate } from './scripts.js';
 import {
   completeWallpaper,
-  indexResponse,
   nextWallpaper,
   storedWallpaperResponse,
+  type WallpaperChange,
 } from './wallpaper-projection.js';
 
 function samePageCursors(
@@ -58,6 +65,7 @@ export interface OpenSearchGatewayOptions {
   readonly password?: string;
   readonly wallpaperIndex?: string;
   readonly profileIndex?: string;
+  readonly assetColorsIndex?: string;
 }
 export interface OpenSearchGateway {
   readonly read: CatalogueRead;
@@ -71,13 +79,6 @@ export class OpenSearchStartupError extends Schema.TaggedError<OpenSearchStartup
   'OpenSearchStartupError',
   { diagnostic: StartupDiagnostic, cause: Schema.Defect() }
 ) {}
-class SearchRequestError extends Schema.TaggedError<SearchRequestError>()('SearchRequestError', {
-  cause: Schema.Defect(),
-}) {}
-class SearchProtocolError extends Data.TaggedError('SearchProtocolError')<{
-  readonly message: string;
-}> {}
-
 const startupErrorCode = Schema.decodeUnknownOption(
   Schema.Struct({
     name: Schema.Literals([
@@ -129,10 +130,11 @@ function startupFailure(
 
 class SearchProjection implements CatalogueRead, ProjectionStore {
   constructor(
-    private readonly client: Client,
+    readonly client: Client,
     private readonly active: Set<{ abort(): void }>,
     private readonly wallpapers: string,
-    private readonly profilesIndex: string
+    private readonly profilesIndex: string,
+    private readonly assetColors: string
   ) {}
 
   readonly request = <T>(send: () => Promise<T> & { abort(): void }) =>
@@ -157,7 +159,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
     read(
       'get',
       Effect.gen({ self: this }, function* () {
-        const result = yield* this.get(this.wallpapers, id);
+        const result = yield* getDocument(this, this.wallpapers, id);
         if (result === null) return null;
         const partial = yield* partialWallpaperResponse(result);
         if (partial._source.userId === undefined) return null;
@@ -169,7 +171,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
     read(
       'get',
       Effect.gen({ self: this }, function* () {
-        const result = yield* this.get(this.profilesIndex, id);
+        const result = yield* getDocument(this, this.profilesIndex, id);
         return result === null ? null : (yield* profileResponse(result))._source;
       })
     )
@@ -308,6 +310,8 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       WallpaperUploaded: 'upsert',
       VariantAvailable: 'add_variant',
       ColorsMeasured: 'add_color_utilities',
+      WallpaperPublished: 'join_asset_colors',
+      AssetColorsMeasured: 'join_asset_colors',
       ProfilePublished: 'profile_project',
     }[change._tag];
     return measure(
@@ -316,6 +320,8 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
         ProjectionWrite,
         SearchRequestError | Schema.SchemaError
       > {
+        if (change._tag === 'WallpaperPublished' || change._tag === 'AssetColorsMeasured')
+          return yield* this.applyAssetColors(change);
         if (change._tag !== 'ProfilePublished') return yield* this.applyWallpaper(change);
         const result = yield* this.request(() =>
           this.client.update({
@@ -340,88 +346,27 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       })
     );
   });
-  private readonly loadStoredWallpaper = Effect.fnUntraced(function* (
-    this: SearchProjection,
-    id: string
-  ) {
-    const existing = yield* this.get(this.wallpapers, id);
-    if (existing === null) return null;
-    const stored = yield* storedWallpaperResponse(existing);
-    if (stored._id !== id || stored._index !== this.wallpapers || stored._source.wallpaperId !== id)
-      return yield* new SearchRequestError({
-        cause: new SearchProtocolError({ message: 'Wallpaper source identity differs' }),
-      });
-    return stored;
-  });
-
   private readonly applyWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,
-    change: Exclude<ProjectionChange, { _tag: 'ProfilePublished' }>
+    change: WallpaperChange
   ): Effect.fn.Return<ProjectionWrite, SearchRequestError | Schema.SchemaError> {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const stored = yield* this.loadStoredWallpaper(change.wallpaperId);
-      const next = nextWallpaper(stored?._source ?? null, change);
-      if (next === null) return { _tag: 'Unchanged' };
-      const body = completeWallpaper(next);
-      if (Buffer.byteLength(JSON.stringify(body)) > 5 * 1024 * 1024)
-        return yield* new SearchRequestError({
-          cause: new SearchProtocolError({
-            message: 'Wallpaper indexing payload exceeds byte limit',
-          }),
-        });
-      const written = yield* this.request(() =>
-        this.client.index({
-          index: this.wallpapers,
-          id: change.wallpaperId,
-          body,
-          refresh: true,
-          ...(stored === null
-            ? { op_type: 'create' as const }
-            : { if_seq_no: stored._seq_no, if_primary_term: stored._primary_term }),
-        })
-      ).pipe(
-        Effect.map((response) => ({ _tag: 'Written' as const, body: response.body })),
-        Effect.catch((error) => {
-          const status = storageError(error.cause);
-          return status._tag === 'Some' &&
-            status.value.meta.statusCode === 409 &&
-            status.value.meta.body?.error?.type === 'version_conflict_engine_exception'
-            ? Effect.succeed({ _tag: 'Conflict' as const })
-            : Effect.fail(error);
-        })
-      );
-      if (written._tag === 'Conflict') continue;
-      const acknowledged = yield* indexResponse(written.body);
-      if (acknowledged._id !== change.wallpaperId || acknowledged._index !== this.wallpapers)
-        return yield* new SearchRequestError({
-          cause: new SearchProtocolError({
-            message: 'Wallpaper indexing acknowledgement differs',
-          }),
-        });
-      return { _tag: 'Applied' };
-    }
-    return yield* new SearchRequestError({
-      cause: new SearchProtocolError({
-        message: 'Concurrent wallpaper projection retry limit reached',
-      }),
+    const { written } = yield* writeConditionally(this, {
+      index: this.wallpapers,
+      id: change.wallpaperId,
+      decode: storedWallpaperResponse,
+      identifies: (document) => document.wallpaperId === change.wallpaperId,
+      next: (current) => nextWallpaper(current, change),
+      complete: completeWallpaper,
     });
+    return { _tag: written ? 'Applied' : 'Unchanged' };
   });
-  private readonly get = Effect.fnUntraced(function* (
+  private readonly applyAssetColors = Effect.fnUntraced(function* (
     this: SearchProjection,
-    index: string,
-    id: string
-  ) {
-    return yield* this.request(() => this.client.get({ index, id })).pipe(
-      Effect.map((result): unknown => result.body),
-      Effect.catch((error) => {
-        const parsed = storageError(error.cause);
-        return parsed._tag === 'Some' &&
-          parsed.value.meta.statusCode === 404 &&
-          parsed.value.meta.body?.error === undefined
-          ? Effect.succeed(null)
-          : Effect.fail(error);
-      })
-    );
+    change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' | 'AssetColorsMeasured' }>
+  ): Effect.fn.Return<ProjectionWrite, SearchRequestError | Schema.SchemaError> {
+    const { written, joined } = yield* joinAssetColors(this, this.assetColors, change);
+    const projected = joined === null ? null : yield* this.applyWallpaper(joined);
+    return { _tag: written || projected?._tag === 'Applied' ? 'Applied' : 'Unchanged' };
   });
 }
 function read<T, E>(
@@ -486,9 +431,11 @@ export function openSearchLayer(
       );
       const wallpapers = options.wallpaperIndex ?? 'wallpapers';
       const profiles = options.profileIndex ?? 'profiles';
-      const adapter = new SearchProjection(client, active, wallpapers, profiles);
+      const assetColors = options.assetColorsIndex ?? 'asset-colors';
+      const adapter = new SearchProjection(client, active, wallpapers, profiles, assetColors);
       yield* ensureIndex(adapter, client, wallpapers, wallpapersIndexMapping);
       yield* ensureIndex(adapter, client, profiles, profilesIndexMapping);
+      yield* ensureIndex(adapter, client, assetColors, assetColorsIndexMapping);
       const gateway: OpenSearchGateway = {
         read: adapter,
         projectionStore: adapter,

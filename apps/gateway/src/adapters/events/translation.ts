@@ -4,16 +4,19 @@ import {
   ProfileUpdatedEventSchema,
   PublicProfileSnapshotSchema,
   WallpaperColorsExtractedEventSchema,
+  WallpaperPublishedSchema,
   WallpaperUploadedEventSchema,
   WallpaperVariantAvailableEventSchema,
   type ProfileUpdatedEvent,
   type PublicProfileSnapshot,
   type WallpaperColorsExtractedEvent,
+  type WallpaperPublished,
   type WallpaperUploadedEvent,
   type WallpaperVariantAvailableEvent,
 } from '@wallpaperdb/events';
 import { DateTime, Option, Predicate, Schema, SchemaGetter } from 'effect';
 import type { MsgHdrs } from 'nats';
+import { z } from 'zod';
 import type { Occurrence, ProjectionChange } from '../../capabilities/projection/index.js';
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -61,12 +64,21 @@ const decodeCloudMetadata = Schema.decodeUnknownOption(cloudMetadata);
 const decodeCloud = Schema.decodeUnknownOption(
   Schema.Struct({ ...cloudMetadata.fields, data: Schema.Record(Schema.String, Schema.Unknown) })
 );
+const publishedWallpaper = WallpaperPublishedSchema.extend({
+  ...BaseEventSchema.shape,
+  eventType: z.literal('wallpaper.published'),
+});
 const historicalProfile = PublicProfileSnapshotSchema.strip();
 type LegacyEvent =
   | WallpaperUploadedEvent
   | WallpaperVariantAvailableEvent
   | WallpaperColorsExtractedEvent
   | ProfileUpdatedEvent
+  | (WallpaperPublished & {
+      eventId: string;
+      eventType: 'wallpaper.published';
+      timestamp: string;
+    })
   | {
       eventId: string;
       eventType: 'profile.created';
@@ -85,6 +97,8 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
       return WallpaperVariantAvailableEventSchema.safeParse(value).data;
     case 'wallpaper.colors.extracted':
       return WallpaperColorsExtractedEventSchema.safeParse(value).data;
+    case 'wallpaper.published':
+      return publishedWallpaper.safeParse(value).data;
     case 'profile.updated':
       return ProfileUpdatedEventSchema.safeParse(value).data;
     case 'profile.created': {
@@ -168,6 +182,8 @@ function legacySource(eventType: LegacyEvent['eventType']): string {
       return 'wallpaperdb/media';
     case 'wallpaper.colors.extracted':
       return 'wallpaperdb/color-extractor';
+    case 'wallpaper.published':
+      return 'wallpaperdb/wallpaper';
     case 'profile.created':
     case 'profile.updated':
       return 'wallpaperdb/profile';
@@ -196,7 +212,24 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         },
       };
     }
+    case 'wallpaper.published':
+      return {
+        _tag: 'WallpaperPublished',
+        occurrence,
+        wallpaperId: event.wallpaperId,
+        assetId: event.assetId,
+        sourceId: event.initialAnalysisSourceId,
+      };
     case 'wallpaper.colors.extracted':
+      if (event.schemaVersion === 2)
+        return {
+          _tag: 'AssetColorsMeasured',
+          occurrence,
+          assetId: event.assetId,
+          sourceId: event.sourceId,
+          descriptor: event.measurements,
+          provenance: event.provenance,
+        };
       return {
         _tag: 'ColorsMeasured',
         occurrence,

@@ -92,6 +92,9 @@ export const gatewayConfig = Effect.gen(function* () {
       Configuration.withDefault('wallpapers')
     ),
     opensearchProfileIndex: optional(Configuration.NonEmptyString('OPENSEARCH_PROFILE_INDEX')),
+    opensearchAssetColorsIndex: optional(
+      Configuration.NonEmptyString('OPENSEARCH_ASSET_COLORS_INDEX')
+    ),
     opensearchUsername: optional(Configuration.String('OPENSEARCH_USERNAME')),
     opensearchPassword: optional(Configuration.Redacted('OPENSEARCH_PASSWORD')),
     natsUrl: Configuration.schema(urlString, 'NATS_URL'),

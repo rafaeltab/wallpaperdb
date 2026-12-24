@@ -14,17 +14,22 @@ export function subscriptions(projectionVersion: number): readonly Subscription[
     {
       stream: 'WALLPAPER',
       subject: 'wallpaper.colors.extracted',
-      durable: 'gateway-wallpaper-colors-extracted',
+      durable: versioned('gateway-wallpaper-colors-extracted', projectionVersion),
+    },
+    {
+      stream: 'WALLPAPER',
+      subject: 'wallpaper.deleted',
+      durable: versioned('gateway-wallpaper-deleted', projectionVersion),
     },
     {
       stream: 'WALLPAPER',
       subject: 'wallpaper.published',
-      durable: 'gateway-wallpaper-published',
+      durable: versioned('gateway-wallpaper-published', projectionVersion),
     },
     {
       stream: 'ASSET',
       subject: 'asset.capabilities',
-      durable: 'gateway-asset-capabilities',
+      durable: versioned('gateway-asset-capabilities', projectionVersion),
     },
     {
       stream: 'PROFILE',

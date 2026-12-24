@@ -34,6 +34,7 @@ export function searchBody(selection: SearchSelection) {
           ? [{ constant_score: { filter: { match_all: {} }, boost: 0 } }]
           : [{ match_all: {} }],
         filter: eligibility(selection),
+        must_not: [{ term: { deleted: true } }],
         ...(color
           ? {
               should: color.utilities.map(({ key, multiplicity }) => ({

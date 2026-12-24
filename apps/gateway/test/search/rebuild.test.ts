@@ -8,7 +8,7 @@ import { searchSetupTimeout } from '../search-fixture.js';
 import { createGatewayTester } from '../setup.js';
 
 const time = '2026-09-15T12:00:00.000Z';
-const durable = 'gateway-wallpaper-published';
+const durable = 'gateway-wallpaper-published-v1';
 
 describe('Catalogue rebuild', serviceCompositionTests, () => {
   const tester = createGatewayTester({ app: false });

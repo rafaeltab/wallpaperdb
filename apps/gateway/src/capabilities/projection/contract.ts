@@ -63,6 +63,11 @@ export type ProjectionChange =
       readonly snapshot: AssetSnapshot;
     }
   | {
+      readonly _tag: 'WallpaperDeleted';
+      readonly occurrence: Occurrence;
+      readonly wallpaperId: string;
+    }
+  | {
       readonly _tag: 'ProfilePublished';
       readonly occurrence: Occurrence;
       readonly profile: Profile;
@@ -88,7 +93,9 @@ export type ProjectionWrite =
  * marker commit together with the measurement snapshot. Metadata updates preserve the
  * entire bank, including values unavailable in stored source. Replays never reset
  * enrichment; enrichment before upload is durable but invisible to Catalogue readers.
- * Colors converge by precise occurrence time and identity. Profile
+ * Colors converge by precise occurrence time and identity. A wallpaper
+ * deletion replaces everything stored about it with a tombstone, also when nothing was
+ * stored yet, and no change replaces that tombstone. Profile
  * snapshots only advance version. A Profile deletion counts as a version: no read
  * returns the deleted Profile, and until its tombstone is swept only a later version
  * replaces it. Asset colors reach a Wallpaper once both name the same Asset and Source,

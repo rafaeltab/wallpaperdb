@@ -8,6 +8,10 @@ import {
   type OpenSearchGatewayOptions,
 } from '../src/adapters/opensearch/index.js';
 import { ProjectCatalogue, projectionLayer } from '../src/capabilities/projection/index.js';
+import {
+  TombstoneRetention,
+  tombstoneRetentionLayer,
+} from '../src/capabilities/tombstones/index.js';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -112,12 +116,15 @@ export function createSearchFixture() {
 
 export async function acquireSearchFixture(options: OpenSearchGatewayOptions) {
   const runtime = ManagedRuntime.make(
-    projectionLayer.pipe(Layer.provideMerge(openSearchLayer(options)))
+    Layer.merge(projectionLayer, tombstoneRetentionLayer).pipe(
+      Layer.provideMerge(openSearchLayer(options))
+    )
   );
   try {
     const adapter = await runtime.runPromise(OpenSearchGateway);
     const project = await runtime.runPromise(ProjectCatalogue);
-    return { adapter, project, dispose: () => runtime.dispose() };
+    const retention = await runtime.runPromise(TombstoneRetention);
+    return { adapter, project, retention, dispose: () => runtime.dispose() };
   } catch (error) {
     await runtime.dispose();
     throw error;

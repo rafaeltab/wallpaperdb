@@ -8,9 +8,11 @@ import { availabilityProbeLayer } from './adapters/availability/index.js';
 import { NatsProjectionConsumer, natsProjectionLayer } from './adapters/events/index.js';
 import { OpenSearchGateway, openSearchLayer } from './adapters/opensearch/index.js';
 import { redisQuotaLayer } from './adapters/redis/index.js';
+import { tombstoneSweepLayer } from './adapters/tombstone-sweep/index.js';
 import { admissionLayer } from './capabilities/admission/index.js';
 import { availabilityLayer } from './capabilities/availability/index.js';
 import { catalogueLayer } from './capabilities/catalogue/index.js';
+import { tombstoneRetentionLayer } from './capabilities/tombstones/index.js';
 import type { Config } from './config.js';
 import { signedCursorsLayer } from './cursors/index.js';
 import { createHttpApp } from './http/index.js';
@@ -42,9 +44,14 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
   const projection = projectionLayer.pipe(Layer.provide(search));
   const consumers = natsProjectionLayer({
     url: config.natsUrl,
+    projectionVersion: config.projectionVersion,
     wallpaperStream: config.natsStream,
     shutdownTimeoutMs: options.shutdownTimeoutMs,
   }).pipe(Layer.provide(projection));
+  const tombstoneSweep = tombstoneSweepLayer.pipe(
+    Layer.provide(tombstoneRetentionLayer),
+    Layer.provide(search)
+  );
   const catalogue = catalogueLayer().pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -90,6 +97,7 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
   return Layer.mergeAll(
     catalogue,
     admission,
+    tombstoneSweep,
     quotaUsageTelemetryLayer.pipe(Layer.provide(quota)),
     availabilityLayer.pipe(Layer.provide(probe))
   ).pipe(Layer.provide(gatewayTracingLayer));

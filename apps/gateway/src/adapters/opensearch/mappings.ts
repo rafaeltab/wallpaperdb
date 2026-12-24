@@ -66,5 +66,6 @@ export const profilesIndexMapping = {
     version: { type: 'long' },
     createdAt: { type: 'date' },
     updatedAt: { type: 'date' },
+    deletedAt: { type: 'date' },
   },
 };

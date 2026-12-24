@@ -2,11 +2,13 @@ import { reconcileEventMetadata } from '@wallpaperdb/events/envelope';
 import {
   AssetCapabilitiesSchema,
   BaseEventSchema,
+  ProfileDeletedEventSchema,
   ProfileUpdatedEventSchema,
   PublicProfileSnapshotSchema,
   WallpaperColorsExtractedEventSchema,
   WallpaperPublishedSchema,
   type AssetCapabilities,
+  type ProfileDeletedEvent,
   type ProfileUpdatedEvent,
   type PublicProfileSnapshot,
   type WallpaperColorsExtractedEvent,
@@ -84,6 +86,7 @@ type LegacyEvent =
       timestamp: string;
       snapshot: AssetCapabilities;
     }
+  | ProfileDeletedEvent
   | {
       eventId: string;
       eventType: 'profile.created';
@@ -116,6 +119,18 @@ function normalizeHistoricalProfileUpdated(value: unknown): unknown {
   return value;
 }
 
+function parseCreated(
+  value: unknown,
+  base: z.infer<typeof BaseEventSchema>
+): LegacyEvent | undefined {
+  const created = decodeCreated(value);
+  if (Option.isNone(created)) return undefined;
+  const profile = historicalProfile.safeParse(created.value.profile);
+  return profile.success
+    ? { ...base, eventType: 'profile.created', profile: profile.data }
+    : undefined;
+}
+
 // These payload schemas are shared producer contracts owned by @wallpaperdb/events.
 function parseLegacy(value: unknown): LegacyEvent | undefined {
   const base = BaseEventSchema.safeParse(value);
@@ -129,14 +144,10 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
       return parseCapabilities(value);
     case 'profile.updated':
       return ProfileUpdatedEventSchema.safeParse(normalizeHistoricalProfileUpdated(value)).data;
-    case 'profile.created': {
-      const created = decodeCreated(value);
-      if (Option.isNone(created)) return undefined;
-      const profile = historicalProfile.safeParse(created.value.profile);
-      return profile.success
-        ? { ...base.data, eventType: 'profile.created', profile: profile.data }
-        : undefined;
-    }
+    case 'profile.deleted':
+      return ProfileDeletedEventSchema.safeParse(value).data;
+    case 'profile.created':
+      return parseCreated(value, base.data);
     default:
       return undefined;
   }
@@ -215,6 +226,7 @@ function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
       return 'wallpaperdb/wallpaper';
     case 'profile.created':
     case 'profile.updated':
+    case 'profile.deleted':
       return 'wallpaperdb/profile';
   }
 }
@@ -244,5 +256,12 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
     case 'profile.created':
     case 'profile.updated':
       return { _tag: 'ProfilePublished', occurrence, profile: { ...event.profile } };
+    case 'profile.deleted':
+      return {
+        _tag: 'ProfileDeleted',
+        occurrence,
+        profileId: event.profile.id,
+        version: event.profile.version,
+      };
   }
 }

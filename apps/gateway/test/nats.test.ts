@@ -130,7 +130,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     try {
       await manager.streams.purge('GATEWAY_QUARANTINE');
     } catch {
-      /* It may not exist yet. */
+      /* May not exist. */
     }
   });
 
@@ -138,6 +138,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     const runtime = ManagedRuntime.make(
       natsProjectionLayer({
         url: tester.nats.config.endpoints.fromHost,
+        projectionVersion: 1,
         retryDelayMs: 5,
         ...options,
       }).pipe(Layer.provide(Layer.succeed(ProjectCatalogue, project)))
@@ -929,7 +930,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       const unconfirmedAck = vi.spyOn(JsMsgImpl.prototype, 'ack').mockImplementation(() => {});
       const interruptedConfirmation = vi
         .spyOn(JsMsgImpl.prototype, 'ackAck')
-        .mockRejectedValueOnce(new Error('controlled missing ACK confirmation'));
+        .mockRejectedValueOnce(new Error('missing ACK'));
       try {
         await consumer(new ControlledProjection());
         await manager.consumers.update('WALLPAPER', 'gateway-wallpaper-published', {

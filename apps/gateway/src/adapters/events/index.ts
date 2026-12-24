@@ -23,6 +23,7 @@ import {
   ErrorCode,
   headers,
   StorageType,
+  type ConsumerInfo,
   type ConsumerMessages,
   type JetStreamClient,
   type JetStreamManager,
@@ -37,6 +38,7 @@ import {
 } from '../../capabilities/projection/index.js';
 import { StartupDiagnostic } from '../../startup-diagnostics.js';
 import { ensureMessageBudgets, quarantineMessageBytes } from './message-budget.js';
+import { type Subscription, subscriptions } from './subscriptions.js';
 import { translate, type TranslatedEvent } from './translation.js';
 
 export interface ProjectionDelivery {
@@ -94,7 +96,8 @@ const deliverTranslatedProjection = Effect.fn('catalogue.delivery')(function* (
 
 /** A Profile ID belongs to the delivery's trace, not to its logs. */
 function withoutProfile<A extends object>(attributes: A, event: TranslatedEvent) {
-  return event._tag === 'Translated' && event.change._tag === 'ProfilePublished'
+  return event._tag === 'Translated' &&
+    (event.change._tag === 'ProfilePublished' || event.change._tag === 'ProfileDeleted')
     ? { ...attributes, 'catalogue.subject_id': undefined }
     : attributes;
 }
@@ -115,6 +118,8 @@ function subjectId(change: ProjectionChange): string {
   switch (change._tag) {
     case 'ProfilePublished':
       return change.profile.id;
+    case 'ProfileDeleted':
+      return change.profileId;
     case 'AssetCapabilitiesAnnounced':
       return change.snapshot.assetId;
     case 'AssetColorsMeasured':
@@ -126,6 +131,8 @@ function subjectId(change: ProjectionChange): string {
 
 export interface NatsProjectionOptions {
   readonly url: string;
+  /** Names this deployment's consumers. */
+  readonly projectionVersion: number;
   readonly wallpaperStream?: string;
   readonly serviceName?: string;
   readonly quarantineStream?: string;
@@ -184,17 +191,6 @@ function brokerError(operation: string, cause: unknown): BrokerError {
   });
 }
 
-const subscriptions = [
-  {
-    stream: 'WALLPAPER',
-    subject: 'wallpaper.colors.extracted',
-    durable: 'gateway-wallpaper-colors-extracted',
-  },
-  { stream: 'WALLPAPER', subject: 'wallpaper.published', durable: 'gateway-wallpaper-published' },
-  { stream: 'ASSET', subject: 'asset.capabilities', durable: 'gateway-asset-capabilities' },
-  { stream: 'PROFILE', subject: 'profile.created', durable: 'gateway-profile-created' },
-  { stream: 'PROFILE', subject: 'profile.updated', durable: 'gateway-profile-updated' },
-];
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 
 function broker<A>(operation: string, run: () => Promise<A>): Effect.Effect<A, BrokerError> {
@@ -231,16 +227,45 @@ const ensureQuarantine = Effect.fn('catalogue.events.ensureQuarantine')(function
     );
 });
 
+function sourceStream({ stream }: Subscription, options: NatsProjectionOptions): string {
+  return stream === 'WALLPAPER' ? (options.wallpaperStream ?? 'WALLPAPER') : stream;
+}
+
+/** Another deployment version may still use its consumers, so an operator decides when to delete them. */
+const reportOtherConsumers = Effect.fn('catalogue.events.reportOtherConsumers')(function* (
+  manager: JetStreamManager,
+  current: readonly Subscription[],
+  options: NatsProjectionOptions
+) {
+  const durables = new Set(current.map(({ durable }) => durable));
+  const streams = new Set(current.map((subscription) => sourceStream(subscription, options)));
+  for (const stream of streams) {
+    const consumers = yield* broker('list consumers', async () => {
+      const found: ConsumerInfo[] = [];
+      for await (const info of manager.consumers.list(stream)) found.push(info);
+      return found;
+    });
+    const others = consumers.filter(
+      ({ name }) => name.startsWith('gateway-') && !durables.has(name)
+    );
+    if (others.length > 0)
+      yield* Effect.logWarning(
+        'Found Gateway consumers that this version does not use. Delete them once no running Gateway uses them.',
+        {
+          stream,
+          consumers: others.map(({ name, num_pending }) => ({ name, pending: num_pending })),
+        }
+      );
+  }
+});
+
 const subscribe = Effect.fn('catalogue.events.subscribe')(function* (
   manager: JetStreamManager,
   js: JetStreamClient,
-  subscription: (typeof subscriptions)[number],
+  subscription: Subscription,
   options: NatsProjectionOptions
 ) {
-  const stream =
-    subscription.stream === 'WALLPAPER'
-      ? (options.wallpaperStream ?? 'WALLPAPER')
-      : subscription.stream;
+  const stream = sourceStream(subscription, options);
   const config = {
     durable_name: subscription.durable,
     ack_policy: AckPolicy.Explicit,
@@ -489,7 +514,8 @@ export function natsProjectionLayer(
       const accepting = yield* Ref.make(true);
       const messages: ConsumerMessages[] = [];
       const workers: Fiber.Fiber<void, never>[] = [];
-      for (const subscription of subscriptions) {
+      const current = subscriptions(options.projectionVersion);
+      for (const subscription of current) {
         const subscriptionMessages = yield* subscribe(manager, js, subscription, options);
         messages.push(subscriptionMessages);
         const worker = yield* Stream.fromAsyncIterable(subscriptionMessages, (cause) =>
@@ -514,6 +540,9 @@ export function natsProjectionLayer(
         // including when a later subscription fails during layer acquisition.
         yield* Effect.addFinalizer(() => Effect.sync(() => subscriptionMessages.stop()));
       }
+      yield* reportOtherConsumers(manager, current, options).pipe(
+        Effect.catch((error) => Effect.logWarning('Other Gateway consumers are unknown', error))
+      );
       // This finalizer runs before the scoped fibers and subscriptions are released.
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {

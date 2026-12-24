@@ -11,6 +11,7 @@
     "adapters/opensearch",
     "adapters/redis",
     "adapters/availability",
-    "adapters/admission-telemetry"
+    "adapters/admission-telemetry",
+    "adapters/tombstone-sweep"
   ]
 }

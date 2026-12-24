@@ -101,6 +101,44 @@ await Effect.runPromise(
         Effect.withSpan('privacy.export.control'),
         Effect.provide(tracingLayer)
       );
+    } else if (mode === 'export') {
+      const { ownedRecordsLayer } = yield* Effect.promise(
+        () => import('../../src/adapters/access-export/index.js')
+      );
+      const { OwnedRecords } = yield* Effect.promise(
+        () => import('../../src/capabilities/access-export/index.js')
+      );
+      const { createServer } = yield* Effect.promise(() => import('node:http'));
+      const owner = createServer((request, response) => {
+        response.statusCode = request.url?.endsWith('/owned-assets') ? 500 : 200;
+        response.end('{"wallpapers":"private-response-marker"}');
+      });
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => owner.listen(0, '127.0.0.1', resolve))
+      );
+      const listening = owner.address();
+      if (!listening || typeof listening === 'string') throw new Error('Missing owner port');
+      const origin = `http://127.0.0.1:${listening.port}/private-origin-marker`;
+      const unreachable = 'http://owner.invalid/private-origin-marker';
+      for (const url of [origin, unreachable])
+        yield* OwnedRecords.use((records) =>
+          Effect.all(
+            [records.wallpapers('private-id-marker'), records.assets('private-id-marker')],
+            {
+              mode: 'result',
+            }
+          )
+        ).pipe(
+          Effect.withSpan('privacy.export.control'),
+          Effect.provide(
+            ownedRecordsLayer({
+              token: 'private-token-marker'.padEnd(32, 'x'),
+              wallpaperUrl: url,
+              assetUrl: url,
+            }).pipe(Layer.provideMerge(tracingLayer))
+          )
+        );
+      yield* Effect.promise(() => new Promise((resolve) => owner.close(resolve)));
     } else throw new Error('Unknown privacy contract');
   }).pipe(Effect.scoped)
 );

@@ -83,6 +83,10 @@ describe('User erasure production composition', serviceCompositionTests, () => {
     expect((await post(first, '/profile/me/ensure')).statusCode).toBe(200);
     expect((await post(first, '/profile/me/erasure')).statusCode).toBe(202);
     expect((await post(first, '/profile/me/ensure')).statusCode).toBe(410);
+    const exported = await first.inject({ url: '/profile/me/export', headers });
+    expect(exported.statusCode).toBe(410);
+    expect(exported.json()).toMatchObject({ title: 'Profile erased' });
+    expect(await sql`select id from profiles`).toEqual([]);
     const edit = await first.inject({
       method: 'PATCH',
       url: '/profile/me',

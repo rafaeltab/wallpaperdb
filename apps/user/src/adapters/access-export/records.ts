@@ -7,13 +7,19 @@ import {
 import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
+  AccessExportErased,
   AccessExportUnavailable,
   type ExportedProfile,
   type ExportedProfileEvent,
   ProfileRecordStore,
 } from '../../capabilities/access-export/index.js';
 import { outboxEvents, profiles, wallpaperOwnership } from '../../db/schema.js';
-import { activeProfileAliases, Database, databaseDiagnostic } from '../database/index.js';
+import {
+  activeProfileAliases,
+  Database,
+  databaseDiagnostic,
+  isProfileErased,
+} from '../database/index.js';
 
 function exportedProfile({
   pictureAssetId: _picture,
@@ -51,6 +57,17 @@ function exportedEvent(row: typeof outboxEvents.$inferSelect): ExportedProfileEv
   };
 }
 
+const unavailable = (cause: unknown) =>
+  new AccessExportUnavailable({ owner: 'user', cause: databaseDiagnostic(cause) });
+const reported = <A, E>(operation: Effect.Effect<A, E | AccessExportUnavailable>) =>
+  operation.pipe(
+    Effect.tapError((error) =>
+      error instanceof AccessExportUnavailable
+        ? Effect.logError('Access export records could not be read', { cause: error.cause })
+        : Effect.void
+    )
+  );
+
 export const profileRecordStoreLayer = Layer.effect(
   ProfileRecordStore,
   Effect.gen(function* () {
@@ -63,6 +80,7 @@ export const profileRecordStoreLayer = Layer.effect(
               (db) =>
                 db.transaction(
                   async (tx) => {
+                    if (await isProfileErased(tx, profileId)) return null;
                     const [row] = await tx
                       .select()
                       .from(profiles)
@@ -103,14 +121,19 @@ export const profileRecordStoreLayer = Layer.effect(
                 ),
               signal
             ),
-          catch: (cause) =>
-            new AccessExportUnavailable({ owner: 'user', cause: databaseDiagnostic(cause) }),
+          catch: unavailable,
         }).pipe(
-          Effect.tapError((error) =>
-            Effect.logError('Access export records could not be read', { cause: error.cause })
+          Effect.flatMap((records) =>
+            records ? Effect.succeed(records) : Effect.fail(new AccessExportErased())
           ),
+          reported,
           Effect.withSpan('access-export.records.read')
         ),
+      isErased: (profileId) =>
+        Effect.tryPromise({
+          try: (signal) => database.run((db) => isProfileErased(db, profileId), signal),
+          catch: unavailable,
+        }).pipe(reported, Effect.withSpan('access-export.records.is-erased')),
     });
   })
 );

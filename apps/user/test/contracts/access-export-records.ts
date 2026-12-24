@@ -7,6 +7,7 @@ export interface ProfileRecordStoreFixture {
   // Adapter-specific setup. These are not operations on ProfileRecordStore.
   create(profileId: string, handle: string, now: Date): Promise<void>;
   rename(profileId: string, displayName: string, now: Date): Promise<void>;
+  erase(profileId: string): Promise<void>;
   own(profileId: string, wallpaperId: string): Promise<void>;
 }
 
@@ -84,6 +85,26 @@ const cases: ReadonlyArray<{
       const records = await read(f, 'contract-owner');
       expect(records.profile).toBeNull();
       expect(records.ownedWallpaperIds).toEqual(['wlp_a', 'wlp_b']);
+    },
+  },
+  {
+    id: 'reports an erased User instead of returning empty records',
+    async check(f) {
+      await f.create('contract-owner', 'ada', at(0));
+      await f.create('contract-other', 'eve', at(0));
+      const isErased = (profileId: string) => Effect.runPromise(f.store.isErased(profileId));
+      expect(await isErased('contract-owner')).toBe(false);
+      await f.erase('contract-owner');
+      await f.erase('contract-newcomer');
+      for (const profileId of ['contract-owner', 'contract-newcomer']) {
+        const failure = await Effect.runPromise(
+          f.store.read(profileId, beforeEverything).pipe(Effect.flip)
+        );
+        expect(failure).toMatchObject({ _tag: 'AccessExportErased' });
+        expect(await isErased(profileId)).toBe(true);
+      }
+      expect(await isErased('contract-other')).toBe(false);
+      expect((await read(f, 'contract-other')).profile).toMatchObject({ id: 'contract-other' });
     },
   },
 ];

@@ -4,9 +4,11 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { profileRecordStoreLayer } from '../src/adapters/access-export/index.js';
+import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { ProfileRecordStore } from '../src/capabilities/access-export/index.js';
+import { ErasureStore } from '../src/capabilities/erasure/index.js';
 import { type ProfileMutation, ProfileStore } from '../src/capabilities/profile/index.js';
 import { profileRecordStoreContract } from './contracts/access-export-records.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -19,7 +21,10 @@ const at = (minute: number) => new Date(Date.UTC(2040, 0, 1, 0, minute));
 describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () => {
   let database: StartedPostgreSqlContainer;
   let sql: ReturnType<typeof postgres>;
-  let runtime: ManagedRuntime.ManagedRuntime<ProfileStore | ProfileRecordStore, unknown>;
+  let runtime: ManagedRuntime.ManagedRuntime<
+    ProfileStore | ProfileRecordStore | ErasureStore,
+    unknown
+  >;
   beforeAll(async () => {
     database = await new PostgreSqlContainer('postgres:16-alpine').start();
     const databaseUrl = database.getConnectionUri().replace('localhost', '127.0.0.1');
@@ -30,13 +35,15 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
       .sort())
       await sql.unsafe(readFileSync(new URL(name, migrations), 'utf8'));
     runtime = ManagedRuntime.make(
-      Layer.merge(profileStoreLayer(profilePolicy), profileRecordStoreLayer).pipe(
-        Layer.provide(databaseLayer({ databaseUrl }))
-      )
+      Layer.mergeAll(
+        profileStoreLayer(profilePolicy),
+        profileRecordStoreLayer,
+        erasureStoreLayer
+      ).pipe(Layer.provide(databaseLayer({ databaseUrl })))
     );
   });
   beforeEach(async () => {
-    await sql`truncate table outbox_events, handle_claims, wallpaper_ownership, profiles cascade`;
+    await sql`truncate table outbox_events, handle_claims, wallpaper_ownership, profiles, profile_erasures cascade`;
   });
   afterAll(async () => {
     await runtime?.dispose();
@@ -59,8 +66,10 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
   const read = (profileId: string, eventsAfter = beforeEverything) =>
     runtime.runPromise(ProfileRecordStore.use((store) => store.read(profileId, eventsAfter)));
 
-  profileRecordStoreContract(() => ({
-    store: { read: (profileId, eventsAfter) => Effect.promise(() => read(profileId, eventsAfter)) },
+  profileRecordStoreContract(async () => ({
+    store: await runtime.runPromise(ProfileRecordStore),
+    erase: (profileId) =>
+      runtime.runPromise(ErasureStore.use((store) => store.begin(profileId, new Date()))),
     create: async (profileId, handle, now) => {
       await create(profileId, handle, now);
     },

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AccessExport,
   type AccessExports,
+  AccessExportErased,
   AccessExportUnavailable,
 } from '../src/capabilities/access-export/index.js';
 import { createHttpApp } from '../src/http/index.js';
@@ -125,6 +126,26 @@ describe('access export HTTP adapter', drivingAdapterUnitTests, () => {
       const response = await app.inject({ url: '/profile/me/export' });
       expect(response.statusCode).toBe(401);
       expect(response.headers['content-type']).toContain('application/problem+json');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('answers 410 without data for an erased User', async () => {
+    const app = await application(() => Effect.fail(new AccessExportErased()));
+    try {
+      const response = await app.inject({ url: '/profile/me/export', headers: auth });
+      expect(response.statusCode).toBe(410);
+      expect(response.headers['content-type']).toContain('application/problem+json');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['content-disposition']).toBeUndefined();
+      expect(response.json()).toEqual({
+        type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/profile-erased.md',
+        title: 'Profile erased',
+        status: 410,
+        detail: 'This Profile has been erased',
+        instance: '/profile/me/export',
+      });
     } finally {
       await app.close();
     }

@@ -1,4 +1,6 @@
 import {
+  incomingRequestAttributes,
+  InstrumentationErrorPrivacy,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -59,6 +61,7 @@ export const initializeOtel = Effect.fn('color-extractor.telemetry.initialize')(
           new NodeSDK({
             serviceName: config.otelServiceName,
             spanProcessors: [
+              new InstrumentationErrorPrivacy(),
               new BatchSpanProcessor(
                 transports.monitor(
                   new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
@@ -87,6 +90,9 @@ export const initializeOtel = Effect.fn('color-extractor.telemetry.initialize')(
             instrumentations: [
               getNodeAutoInstrumentations({
                 '@opentelemetry/instrumentation-fs': { enabled: false },
+                '@opentelemetry/instrumentation-http': {
+                  startIncomingSpanHook: incomingRequestAttributes,
+                },
               }),
             ],
           }),

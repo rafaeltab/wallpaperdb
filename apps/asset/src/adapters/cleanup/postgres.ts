@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -185,7 +186,7 @@ export function cleanupPostgresLayer(options: Options) {
               client.off('error', onError);
             }
           },
-          catch: (cause) => new CleanupFailure({ operation, cause }),
+          catch: (cause) => new CleanupFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Cleanup persistence failed', { operation, cause: error.cause })

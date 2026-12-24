@@ -1,3 +1,4 @@
+import { privateError, requestLogSerializers } from '@wallpaperdb/telemetry';
 import { Execution, executionLayer, type HttpServices } from './execution.js';
 import { registerProfileRoutes } from './profile.js';
 import { registerErasureRoutes } from './erasure.js';
@@ -84,7 +85,7 @@ export async function createHttpApp<E>(
 ): Promise<FastifyInstance> {
   const runtime = ManagedRuntime.make(executionLayer.pipe(Layer.provide(services)));
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger === true && { serializers: requestLogSerializers },
     forceCloseConnections: 'idle',
     requestTimeout: 15000,
     connectionTimeout: 15000,
@@ -117,7 +118,7 @@ export async function createHttpApp<E>(
       transport.success && Object.hasOwn(Fastify.errorCodes, transport.data.code)
         ? transport.data.statusCode
         : 500;
-    if (status === 500) request.log.error({ err: error }, 'User request failed');
+    if (status === 500) request.log.error({ err: privateError(error) }, 'User request failed');
     return reply
       .code(status)
       .type('application/problem+json')

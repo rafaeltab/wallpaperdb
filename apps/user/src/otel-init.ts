@@ -1,4 +1,6 @@
 import {
+  incomingRequestAttributes,
+  InstrumentationErrorPrivacy,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -71,7 +73,10 @@ export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (
         try: () =>
           new NodeSDK({
             serviceName: config.otelServiceName,
-            spanProcessors: [new BatchSpanProcessor(traceExporter, telemetryBatchOptions)],
+            spanProcessors: [
+              new InstrumentationErrorPrivacy(),
+              new BatchSpanProcessor(traceExporter, telemetryBatchOptions),
+            ],
             logRecordProcessors: [
               new sdkLogs.BatchLogRecordProcessor({
                 exporter: transports.monitor(
@@ -93,6 +98,9 @@ export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (
             instrumentations: [
               getNodeAutoInstrumentations({
                 '@opentelemetry/instrumentation-fs': { enabled: false },
+                '@opentelemetry/instrumentation-http': {
+                  startIncomingSpanHook: incomingRequestAttributes,
+                },
                 // These instrumentations serialize private source URLs and raw database
                 // error messages before adapter sanitization. Effect adapter spans own
                 // these interactions and record only their safe diagnostic categories.

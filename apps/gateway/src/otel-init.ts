@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
+  incomingRequestAttributes,
+  InstrumentationErrorPrivacy,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -65,6 +67,7 @@ export const initializeOtel = Effect.fn('gateway.telemetry.initialize')(function
             }),
           ],
           spanProcessors: [
+            new InstrumentationErrorPrivacy(),
             new BatchSpanProcessor(
               transports.monitor(
                 new OTLPTraceExporter({
@@ -90,6 +93,9 @@ export const initializeOtel = Effect.fn('gateway.telemetry.initialize')(function
           instrumentations: [
             getNodeAutoInstrumentations({
               '@opentelemetry/instrumentation-fs': { enabled: false },
+              '@opentelemetry/instrumentation-http': {
+                startIncomingSpanHook: incomingRequestAttributes,
+              },
             }),
           ],
         }),

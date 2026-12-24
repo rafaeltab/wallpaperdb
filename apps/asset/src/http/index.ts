@@ -1,3 +1,4 @@
+import { privateError, requestLogSerializers } from '@wallpaperdb/telemetry';
 import cors from '@fastify/cors';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
@@ -277,7 +278,7 @@ export async function createHttpApp<
   ).pipe(Layer.provide(tracingLayer));
   const runtime = ManagedRuntime.make(graph);
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger === true && { serializers: requestLogSerializers },
     forceCloseConnections: 'idle',
     // Long enough for the largest upload at 4 Mbit/s. A silent connection still closes sooner.
     requestTimeout: 120000,
@@ -325,7 +326,7 @@ export async function createHttpApp<
           )
         );
     }
-    request.log.error({ err: error }, 'Asset request failed');
+    request.log.error({ err: privateError(error) }, 'Asset request failed');
     return reply
       .code(500)
       .type('application/problem+json')

@@ -41,6 +41,7 @@ import {
   wallpaperResponse,
   wallpaperSearchResponse,
 } from './documents.js';
+import { searchFailure } from './failures.js';
 import { ensureIndex, type OpenSearchStartupError, startupFailure } from './indices.js';
 import { profilesIndexMapping, wallpapersIndexMapping } from './mappings.js';
 import { aliasClaimSearch, profileSearchBody } from './profiles.js';
@@ -110,7 +111,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
           this.active.delete(request);
         });
       },
-      catch: (cause) => new SearchRequestError({ cause }),
+      catch: (cause) => new SearchRequestError({ cause: searchFailure(cause) }),
     });
 
   readonly wallpaper = Effect.fn('catalogue.storage.wallpaper')((id: string) =>

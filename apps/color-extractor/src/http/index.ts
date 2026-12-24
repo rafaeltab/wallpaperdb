@@ -1,3 +1,4 @@
+import { privateError, requestLogSerializers } from '@wallpaperdb/telemetry';
 import cors from '@fastify/cors';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
@@ -60,7 +61,7 @@ export async function createHttpApp<E>(
 ): Promise<FastifyInstance> {
   const runtime = ManagedRuntime.make(executionLayer.pipe(Layer.provide(services)));
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger === true && { serializers: requestLogSerializers },
     forceCloseConnections: true,
     requestTimeout: 10000,
     connectionTimeout: 10000,
@@ -77,7 +78,7 @@ export async function createHttpApp<E>(
       .send(problem(404, 'not-found', 'Not found'))
   );
   app.setErrorHandler((error, request, reply) => {
-    request.log.error({ err: error }, 'Color extractor request failed');
+    request.log.error({ err: privateError(error) }, 'Color extractor request failed');
     return reply
       .code(500)
       .type('application/problem+json')

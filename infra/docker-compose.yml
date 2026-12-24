@@ -199,7 +199,7 @@ services:
 
   # Grafana LGTM Stack - All-in-one observability (Loki, Grafana, Tempo, Mimir)
   lgtm:
-    image: grafana/otel-lgtm:latest
+    image: grafana/otel-lgtm:0.44.0
     restart: unless-stopped
     ports:
       # Grafana port removed — accessible via Caddy at /grafana in Phase 8.
@@ -213,6 +213,11 @@ services:
       # Caddy sub-path support: Grafana serves all routes under /grafana.
       - GF_SERVER_ROOT_URL=http://localhost:${INGRESS_PORT:-8000}/grafana
       - GF_SERVER_SERVE_FROM_SUB_PATH=true
+      # Telemetry can identify Users, so each store keeps it for at most 14 days.
+      - LOKI_EXTRA_ARGS=-compactor.retention-enabled=true -compactor.delete-request-store=filesystem -store.retention=336h
+      - TEMPO_EXTRA_ARGS=-backend-worker.compaction.block-retention=336h -backend-scheduler.provider.work.compaction.block-retention=336h
+      - PROMETHEUS_EXTRA_ARGS=--storage.tsdb.retention.time=14d
+      - PYROSCOPE_EXTRA_ARGS=-retention-period=336h
     volumes:
       - lgtm-data:/data
       - ./grafana/dashboards:/otel-lgtm/custom-dashboards

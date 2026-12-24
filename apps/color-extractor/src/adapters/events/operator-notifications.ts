@@ -1,10 +1,26 @@
-import { Cause, Context, Data, Effect, Fiber, Layer, Ref, Schema, Stream } from 'effect';
+import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
+import { context, propagation, trace } from '@opentelemetry/api';
+import { ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT } from '@wallpaperdb/events/schemas';
+import {
+  Cause,
+  Clock,
+  Context,
+  Data,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Stream,
+} from 'effect';
 import { AckPolicy, type JsMsg } from 'nats';
 import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 import { NatsBroker } from './broker.js';
 import { ensureQuarantine, quarantineStream } from './quarantine.js';
 import type { SubscriptionHealth } from './subscription.js';
+import { continueTrace } from './trace.js';
 
 export const OperatorNotificationHealth = Context.Service<SubscriptionHealth>(
   'wallpaperdb.color-extractor.events.OperatorNotificationHealth'
@@ -20,24 +36,39 @@ interface Options {
   readonly retryDelayMs?: number;
   readonly shutdownTimeoutMs?: number;
 }
+const maxAttempts = 10;
+const maxDelayMs = 60 * 60 * 1000;
 const durable = 'color-extractor-operator-notifications';
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 
-/** Chunks belong to the manifest that follows them, which is the record an operator recovers. */
+/** Quarantined uploads have no recovery command. Chunks belong to the manifest that follows them,
+ * which is the record an operator recovers. */
 function noticeOf(message: JsMsg) {
   const type = message.headers?.get('ce-type') ?? '';
-  if (type.endsWith('.quarantine-chunk')) return undefined;
+  const subject = message.headers?.get('ce-originalsubject');
+  if (subject !== ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT || type.endsWith('.quarantine-chunk'))
+    return undefined;
   return {
     id: (message.headers?.get('ce-id') ?? '').slice(0, 64),
     applicationId: 'color-extractor',
     kind: 'color-analysis-quarantine',
-    subject: message.headers?.get('ce-originalsubject') ?? '',
+    subject,
     reason: (message.headers?.get('ce-reason') ?? '').toLowerCase(),
     sequence: message.seq,
   };
 }
 
-/** Routes every quarantined delivery to the operator destination until it accepts the notice. */
+function traceHeaders(span: Option.Option<Parameters<typeof trace.setSpan>[1]>) {
+  const carrier: Record<string, string> = {};
+  propagation.inject(
+    Option.isSome(span) ? trace.setSpan(context.active(), span.value) : context.active(),
+    carrier
+  );
+  return carrier;
+}
+
+/** Announces every quarantined analysis input. The quarantine record itself stays recoverable
+ * when the operator destination refuses its last attempt. */
 export function operatorNotificationLayer(options: Options) {
   return Layer.effect(
     OperatorNotificationHealth,
@@ -71,16 +102,22 @@ export function operatorNotificationLayer(options: Options) {
       const notify = Effect.fn('colors.operator.notify')(function* (message: JsMsg) {
         const notice = noticeOf(message);
         if (!notice) return message.ack();
+        const started = yield* Clock.currentTimeMillis;
+        const attempt = message.info.deliveryCount;
         const attributes = {
+          'event.consumer': message.info.consumer,
+          'event.delivery_attempt': attempt,
           'quarantine.id': notice.id,
           'quarantine.sequence': notice.sequence,
           'quarantine.reason': notice.reason,
         };
         yield* Effect.annotateCurrentSpan(attributes);
+        const carrier = traceHeaders(yield* OtelTracer.currentOtelSpan.pipe(Effect.option));
         const delivered = yield* Effect.tryPromise(async (signal) => {
           const response = await fetch(options.url, {
             method: 'POST',
             headers: {
+              ...carrier,
               authorization: `Bearer ${options.token}`,
               'content-type': 'application/json',
             },
@@ -95,22 +132,28 @@ export function operatorNotificationLayer(options: Options) {
         }).pipe(
           Effect.as(true),
           Effect.catch((error) =>
-            Effect.logError('Operator notification remains pending', {
+            Effect.logError('Operator notification was not accepted', {
               ...attributes,
               cause: error.cause,
             }).pipe(Effect.as(false))
           )
         );
         yield* Ref.set(healthy, delivered);
-        if (delivered) message.ack();
-        else message.nak(options.retryDelayMs ?? 30_000);
+        const outcome = delivered ? 'Delivered' : attempt >= maxAttempts ? 'Exhausted' : 'Retry';
+        if (outcome === 'Retry')
+          message.nak(Math.min(maxDelayMs, (options.retryDelayMs ?? 30_000) * 2 ** (attempt - 1)));
+        else message.ack();
+        yield* Effect.annotateCurrentSpan({
+          'event.outcome': outcome,
+          'event.duration_ms': (yield* Clock.currentTimeMillis) - started,
+        });
       });
       const running = yield* Ref.make(true);
       const worker = yield* Stream.fromAsyncIterable(
         messages,
         (cause) => new ExtractionUnavailable({ operation: 'read-notifications', cause })
       ).pipe(
-        Stream.runForEach(notify),
+        Stream.runForEach((message) => continueTrace(message, notify(message))),
         Effect.catchCause((cause) =>
           Cause.hasInterrupts(cause)
             ? Effect.void

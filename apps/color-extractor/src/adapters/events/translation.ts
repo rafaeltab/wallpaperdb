@@ -66,7 +66,7 @@ export function translateAnalysisInput(payload: Uint8Array): AnalysisRequest | u
   if (Option.isNone(raw)) return undefined;
   const parsed = AssetAnalysisInputAcceptedCloudEventSchema.safeParse(raw.value);
   if (!parsed.success) return undefined;
-  const { id, source, time, correlationid, data } = parsed.data;
+  const { id, source, time, correlationid, causationid, data } = parsed.data;
   return {
     analysisInputId: data.analysisInputId,
     assetId: data.assetId,
@@ -74,5 +74,6 @@ export function translateAnalysisInput(payload: Uint8Array): AnalysisRequest | u
     occurrence: { source, id },
     timestamp: time,
     ...(correlationid ? { correlationId: correlationid } : {}),
+    ...(causationid ? { causationId: causationid } : {}),
   };
 }

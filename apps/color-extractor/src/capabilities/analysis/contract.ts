@@ -13,6 +13,7 @@ export interface AnalysisRequest {
   readonly occurrence: { readonly source: string; readonly id: string };
   readonly timestamp: string;
   readonly correlationId?: string;
+  readonly causationId?: string;
 }
 /** `Denied` ends the analysis of a deleted Asset. `InputUnavailable` is a terminal failure: the
  * bytes are gone and nothing may replace them. */

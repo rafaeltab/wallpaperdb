@@ -1,5 +1,3 @@
-import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import { context, propagation, trace } from '@opentelemetry/api';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Cause, Clock, Effect, Fiber, Ref, Schema, Stream } from 'effect';
 import { AckPolicy, type JsMsg } from 'nats';
@@ -7,6 +5,7 @@ import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 import { NatsBroker, type NatsEventsOptions } from './broker.js';
 import { ensureQuarantine, quarantine } from './quarantine.js';
+import { continueTrace } from './trace.js';
 
 export interface SubscriptionHealth {
   check(): Effect.Effect<boolean>;
@@ -128,19 +127,6 @@ const processMessage = Effect.fn('colors.events.consume')(function* <Input>(
     Effect.annotateLogs(attributes)
   );
 });
-function consumeMessage<Input>(
-  message: JsMsg,
-  brokerService: NatsBroker,
-  subscription: Subscription<Input>,
-  options: NatsEventsOptions
-) {
-  const carrier: Record<string, string> = {};
-  for (const key of message.headers?.keys() ?? []) carrier[key] = message.headers?.get(key) ?? '';
-  const parent = trace.getSpanContext(propagation.extract(context.active(), carrier));
-  const effect = processMessage(message, brokerService, subscription, options);
-  return parent ? effect.pipe(OtelTracer.withSpanContext(parent)) : effect;
-}
-
 /** One durable subscription with three attempts, backoff, heartbeats and lossless quarantine. */
 export const subscribe = Effect.fnUntraced(function* <Input>(
   subscription: Subscription<Input>,
@@ -187,7 +173,9 @@ export const subscribe = Effect.fnUntraced(function* <Input>(
     Stream.runForEach((message) =>
       Ref.get(accepting).pipe(
         Effect.flatMap((accept) =>
-          accept ? consumeMessage(message, brokerService, subscription, options) : Effect.void
+          accept
+            ? continueTrace(message, processMessage(message, brokerService, subscription, options))
+            : Effect.void
         )
       )
     ),

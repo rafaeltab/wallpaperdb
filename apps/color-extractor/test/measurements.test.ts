@@ -6,8 +6,8 @@ import {
 import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MeasurementsHealth, measurementRecordsLayer } from '../src/adapters/measurements/index.js';
-import { type MeasuredSource, MeasurementRecords } from '../src/capabilities/analysis/index.js';
-import { colorAlgorithmRevision } from '../src/capabilities/extraction/index.js';
+import { MeasurementRecords } from '../src/capabilities/analysis/index.js';
+import { measuredSource, measurementRecordsContract } from './contracts/measurement-records.js';
 import { migrateMeasurements } from './fixtures/database.js';
 import { measuredImage } from './fixtures/measurements.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -36,48 +36,18 @@ const records = <A, E>(
       Effect.scoped
     )
   );
-const source = (assetId: string, sourceId = 'first'): MeasuredSource => ({
-  assetId,
-  sourceId,
-  algorithmRevision: colorAlgorithmRevision,
-});
-const red = measuredImage('red');
-const other = { ...red, originalSha256: 'b'.repeat(64) };
+measurementRecordsContract(drivenAdapterIntegrationTests, (use) => records(use));
 
 describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => {
-  it('returns the exact measurements to a later process', async () => {
-    expect(await records((store) => store.find(source('kept')))).toBeUndefined();
-    expect(await records((store) => store.record(source('kept'), red))).toEqual(red);
-    expect(await records((store) => store.find(source('kept')))).toEqual(red);
-  });
-
-  it('keeps the first record of a Source through concurrent and later analyses', async () => {
-    const results = await Promise.all(
-      [red, other, red, other].map((measured) =>
-        records((store) => store.record(source('raced'), measured))
-      )
-    );
-    const [first] = results;
-    expect(results).toEqual(results.map(() => first));
-    expect(await records((store) => store.record(source('raced'), other))).toEqual(first);
-    expect(await records((store) => store.find(source('raced')))).toEqual(first);
-  });
-
-  it('never answers for another Source or another Asset', async () => {
-    await records((store) => store.record(source('scoped'), red));
-    expect(await records((store) => store.find(source('scoped', 'second')))).toBeUndefined();
-    expect(await records((store) => store.find(source('neighbor')))).toBeUndefined();
-  });
-
   it('reports a store it cannot read as unavailable, never as an absent record', async () => {
-    await records((store) => store.record(source('corrupted'), red));
+    await records((store) => store.record(measuredSource('corrupted'), measuredImage('red')));
     await tester.postgres.query(
       `UPDATE color_measurements SET original_sha256 = 'invalid' WHERE asset_id = 'corrupted'`
     );
     const unreachable = 'postgresql://postgres:postgres@127.0.0.1:1/unreachable';
     for (const url of [databaseUrl, unreachable])
       expect(
-        await records((store) => store.find(source('corrupted')).pipe(Effect.flip), url)
+        await records((store) => store.find(measuredSource('corrupted')).pipe(Effect.flip), url)
       ).toMatchObject({ _tag: 'ExtractionUnavailable', operation: 'find' });
   });
 

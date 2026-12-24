@@ -60,7 +60,7 @@ const start = () =>
         operatorNotification: { url: `${inbox.origin}/events`, token: inboxToken },
       },
     },
-    { operatorRetryDelayMs: 10 }
+    { operatorRetryDelayMs: 2 }
   );
 beforeAll(async () => {
   await tester.setup();
@@ -236,3 +236,20 @@ it('quarantines an invalid analysis input', serviceCompositionTests, async () =>
   await (await tester.nats.getJsClient()).publish('asset.analysis-input.accepted', '{}');
   expect(await noticeOf(seen)).toMatchObject({ reason: 'invalid' });
 });
+
+it(
+  'gives up on a notice after ten refusals and keeps quarantined uploads out of the inbox',
+  serviceCompositionTests,
+  async () => {
+    const seen = notices.length;
+    const js = await tester.nats.getJsClient();
+    await js.publish('wallpaper.uploaded', '{}');
+    refusals = 10;
+    await js.publish('asset.analysis-input.accepted', '{}');
+    await expect.poll(() => refusals, patience).toBe(0);
+    await js.publish('asset.analysis-input.accepted', '{"next":true}');
+    const notice = await noticeOf(seen);
+    const { state } = await (await manager()).streams.info('COLOR_EXTRACTOR_QUARANTINE');
+    expect(notice).toMatchObject({ reason: 'invalid', sequence: state.last_seq });
+  }
+);

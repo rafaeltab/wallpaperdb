@@ -1598,6 +1598,9 @@ importers:
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
+      nats:
+        specifier: ^2.29.1
+        version: 2.29.3(patch_hash=6cd944b2572f0b3f276cace32d697ab22d9f274f32bd1dd20b6794ed3b9d3cc3)
       pg:
         specifier: ^8.13.1
         version: 8.16.3

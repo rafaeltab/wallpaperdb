@@ -65,11 +65,16 @@ export async function call(
 export async function propose(
   page: Page,
   assetId: string,
-  operation: "add" | "replace-set",
+  operation: "add" | "replace-set" | { readonly replaces: string },
   expectedSourceSetRevision: string,
   picture: Buffer,
 ) {
-  const intent = { operation, expectedSourceSetRevision };
+  const intent = {
+    ...(typeof operation === "string"
+      ? { operation }
+      : { operation: "replace-one", targetSourceId: operation.replaces }),
+    expectedSourceSetRevision,
+  };
   const created = await call(
     page,
     `/asset/assets/${assetId}/source-candidates`,
@@ -90,11 +95,10 @@ export async function propose(
   return { candidateId, intent };
 }
 
-/** Signs the owner in and attaches `picture` as the first Source of a new Profile picture Asset. */
-export async function attachProfilePicture(
+/** Signs the owner in and ensures the Profile that names them publicly. */
+export async function signIn(
   page: Page,
   owner: { email: string; password: string },
-  picture: Buffer,
 ) {
   await page.goto("/web/sign-in");
   await page.getByTestId("sign-in-email-input").fill(owner.email);
@@ -106,6 +110,16 @@ export async function attachProfilePicture(
     method: "POST",
   });
   expect(profile.status).toBe(200);
+  return profile;
+}
+
+/** Signs the owner in and attaches `picture` as the first Source of a new Profile picture Asset. */
+export async function attachProfilePicture(
+  page: Page,
+  owner: { email: string; password: string },
+  picture: Buffer,
+) {
+  const profile = await signIn(page, owner);
   const started = await call(page, "/user/profile/me/picture-attachments", {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },

@@ -1,6 +1,6 @@
 # Color extractor
 
-Color Extractor measures uploaded still images so users can discover wallpapers by color. It reads immutable originals accepted by Ingestor and publishes the complete measurements for consumers to calculate their own search utilities.
+Color Extractor measures still images so users can discover wallpapers by color. It reads immutable originals accepted by Ingestor and the first Default Source of each Wallpaper Asset, and publishes the complete measurements for consumers to calculate their own search utilities.
 
 ## Core capabilities
 
@@ -10,9 +10,15 @@ Color Extractor measures uploaded still images so users can discover wallpapers 
 - Publishes extracted colors durably before marking an upload as processed.
 - Retries failed extraction or publication and retains invalid or repeatedly failing messages with their original bytes and CloudEvent metadata for investigation and replay.
 
-Sharp decodes and resamples images in an isolated process so deadlines and shutdown can stop native image work. Complete measurement bytes travel inline in retained NATS JetStream events, allowing replay without rereading the original. The [event contract](../../packages/events/src/schemas/wallpaper-colors-extracted.ts) binds measurements to their original image hash and frozen descriptor definition. Gateway owns utility calculation and search ranking.
+Sharp decodes and resamples images in an isolated process so deadlines and shutdown can stop native image work. Complete measurement bytes travel inline in retained NATS JetStream events, allowing replay without rereading the original. The [event contract](../../packages/events/src/schemas/wallpaper-colors-extracted.ts) binds measurements to their original image hash and frozen descriptor definition. PostgreSQL keeps the measurements of each Asset's first Default Source after Asset removes its bytes. Gateway owns utility calculation and search ranking.
 
-See the [domain context](GLOSSARY.md) and [decoding isolation decision](docs/adr/0001-isolate-native-image-decoding.md).
+See the [domain context](GLOSSARY.md) and the decisions on [decoding isolation](docs/adr/0001-isolate-native-image-decoding.md) and [reading Sources from Asset](docs/adr/0002-read-first-default-sources-from-asset.md).
+
+## Recover a quarantined Source
+
+1. Take `sequence` from the `color-analysis-quarantine` notification.
+2. Fix the cause. Recovery measures the same Source, so its bytes must be available from Asset again.
+3. Run `make run PACKAGE=color-extractor SCRIPT=operator ARGS='recover --sequence <sequence>'`.
 
 ## Test isolation
 

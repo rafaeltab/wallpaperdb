@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { freePorts } from '@wallpaperdb/scripts/test-ports';
 import { AckPolicy, connect, StorageType } from 'nats';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -161,7 +161,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
   const allClientNames = ['wallpaper', 'wallpaper-asset-workflow', 'wallpaper-publication'];
 
   it('serves operational endpoints and releases all broker sessions on SIGTERM', async () => {
-    const port = await availablePort();
+    const [port] = await freePorts(1);
     const service = startArtifact(directory, {
       PORT: String(port),
       DATABASE_URL: databaseUrl(),
@@ -203,7 +203,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
     const address = new URL(brokerUrl());
     const proxy = await dependencyProxy(address.hostname, Number(address.port));
     proxies.push(proxy);
-    const port = await availablePort();
+    const [port] = await freePorts(1);
     const service = startArtifact(directory, {
       PORT: String(port),
       DATABASE_URL: databaseUrl(),
@@ -292,7 +292,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
     proxies.push(proxy);
     proxy.pause();
     const service = startArtifact(directory, {
-      PORT: String(await availablePort()),
+      PORT: String((await freePorts(1))[0]),
       DATABASE_URL: databaseUrl(),
       NATS_URL: `nats://127.0.0.1:${proxy.port}`,
       WALLPAPER_WORKFLOW_FILE: join(directory, 'workflow.json'),
@@ -315,7 +315,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
   });
 
   it('rejects malformed configuration without serving requests or exposing the supplied value', async () => {
-    const port = await availablePort();
+    const [port] = await freePorts(1);
     const service = startArtifact(directory, {
       PORT: String(port),
       DATABASE_URL: databaseUrl(),
@@ -336,20 +336,6 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
     expect(await connections()).toMatchObject({ num_connections: 0 });
   });
 });
-
-async function availablePort() {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve()))
-  );
-  if (!address || typeof address === 'string') throw new Error('Missing available TCP port');
-  return address.port;
-}
 
 function startArtifact(directory: string, environment: Record<string, string>) {
   let output = '';

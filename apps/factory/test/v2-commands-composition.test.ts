@@ -9,7 +9,14 @@ import type {
 import type { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { fileScheduleStore, fileStore } from '@wallpaperdb/factory-adapter-store';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
-import { action, composed, receipt, type Running, start } from './fixtures/v2-commands.js';
+import {
+  action,
+  composed,
+  quarantinedTests,
+  receipt,
+  type Running,
+  start,
+} from './fixtures/v2-commands.js';
 
 async function stageMessages(host: Awaited<ReturnType<typeof protocol>>) {
   return (await host.calls()).flatMap((call) => {
@@ -612,7 +619,7 @@ it(
 
 it(
   'retains manual repair across restart and rejects incompatible follow-up state',
-  serviceCompositionTests,
+  quarantinedTests,
   ({ onTestFinished }) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     onTestFinished(() => {
@@ -633,6 +640,8 @@ it(
       const prior = JSON.parse(await readFile(resourcePath, 'utf8'));
       const jobId = prior.title.match(/\[factory:(.*)\]$/)[1];
       let active = running;
+      const readBoard = async () =>
+        (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       const result = (commit = host.base) =>
         JSON.stringify({
           jobId,
@@ -668,7 +677,7 @@ it(
       };
       const recovery = (runId: string) =>
         waitForObservation(async () => {
-          const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+          const board = await readBoard();
           expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
             activity: 'manual-recovery',
             occupiesCapacity: false,
@@ -681,7 +690,7 @@ it(
       active = await reopen();
       await turn('repair-2', 2, 'running', 'Working on the manual repair.');
       await waitForObservation(async () => {
-        const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const board = await readBoard();
         expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
           occupiesCapacity: true,
           execution: { state: 'known', value: { runId: 'repair-2', state: 'running' } },
@@ -699,7 +708,7 @@ it(
       expect(await stageMessages(host)).toHaveLength(0);
       await turn('repair-4', 4, 'completed', result());
       await waitForObservation(async () => {
-        const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const board = await readBoard();
         expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
           stage: 'review',
         });

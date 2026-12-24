@@ -3,20 +3,17 @@ import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
+import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
+import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { factoryClient } from './fixtures/v2-client.js';
 import { stopOwnedProcesses, stopProcess as stop } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
-// Quarantined pending #1253 (intermittent second planner launch under load).
-const quarantinedServiceCompositionTests = {
-  ...serviceCompositionTests,
-  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-};
 it(
   'reattaches a durable planner run after process death without launching another planner',
-  quarantinedServiceCompositionTests,
+  serviceCompositionTests,
   async () => {
     const host = await protocol();
     const socket = createServer().listen(0, '127.0.0.1');
@@ -59,6 +56,16 @@ it(
         timeout: 10000,
         interval: 30,
       });
+    // Unpaused, an automatic cycle may launch its own planner once the recovered run finishes.
+    await Effect.runPromise(
+      fileScheduleStore(env.FACTORY_STATE).save({
+        revision: 0,
+        concurrency: 1,
+        allowance: 1,
+        paused: true,
+        admissions: [],
+      })
+    );
     let child = launch();
     try {
       await ready();

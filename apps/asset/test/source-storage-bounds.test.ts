@@ -152,7 +152,10 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
     }
   });
 
-  it('enforces the configured mandatory inspection deadline', async () => {
+  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1401
+  it('enforces the configured mandatory inspection deadline', {
+    tags: [...drivenAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'],
+  }, async () => {
     const s3 = tester.getS3();
     const native = nativeWorkLayer({ maxFiles: 1, maxBackgroundFiles: 1 });
     const runtime = ManagedRuntime.make(

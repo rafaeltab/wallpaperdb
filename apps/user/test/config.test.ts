@@ -65,6 +65,21 @@ describe('User service configuration', functionalDetailTests, () => {
     expect(() => loadConfig()).toThrow();
   });
 
+  it('reads the export owners and requires a strong token when one is set', () => {
+    process.env.WALLPAPER_SERVICE_URL = 'http://wallpaper:3010';
+    process.env.ASSET_SERVICE_URL = 'http://asset:3003';
+    process.env.USER_EXPORT_SERVICE_TOKEN = 't'.repeat(32);
+    expect(loadConfig()).toMatchObject({
+      wallpaperServiceUrl: 'http://wallpaper:3010',
+      assetServiceUrl: 'http://asset:3003',
+      userExportServiceToken: 't'.repeat(32),
+    });
+    process.env.USER_EXPORT_SERVICE_TOKEN = '';
+    expect(loadConfig().userExportServiceToken).toBeUndefined();
+    process.env.USER_EXPORT_SERVICE_TOKEN = 't'.repeat(31);
+    expect(() => loadConfig()).toThrow();
+  });
+
   it('configures the Biography character limit with a default of five thousand', () => {
     delete process.env.PROFILE_BIOGRAPHY_MAX_LENGTH;
     expect(loadConfig().profileBiographyMaxLength).toBe(5000);

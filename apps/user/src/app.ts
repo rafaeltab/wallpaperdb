@@ -10,6 +10,7 @@ import {
   ConsumerHealth,
 } from './adapters/events/index.js';
 import { clerkIdentityDeletionLayer, erasureStoreLayer } from './adapters/erasure/index.js';
+import { ownedRecordsLayer, profileRecordStoreLayer } from './adapters/access-export/index.js';
 import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
 import { pictureCodecLayer } from './adapters/pictures/index.js';
 import {
@@ -17,6 +18,7 @@ import {
   pictureImportStoreLayer,
   pictureSourceLayer,
 } from './adapters/picture-imports/index.js';
+import { accessExportsLayer } from './capabilities/access-export/index.js';
 import { Identities, profilesLayer } from './capabilities/profile/index.js';
 import { Erasures, erasuresLayer, IdentityDeletion } from './capabilities/erasure/index.js';
 import { picturesLayer } from './capabilities/pictures/index.js';
@@ -126,6 +128,20 @@ export function userLayer(config: Config, options: AppOptions = {}) {
           Layer.provide(database)
         )
       : Layer.succeed(PictureImports, { run: () => Effect.succeed({ failed: 0 }) });
+  const accessExports = accessExportsLayer({
+    profileEvidenceRetentionDays: config.profileEvidenceRetentionDays,
+  }).pipe(
+    Layer.provide(
+      Layer.merge(
+        profileRecordStoreLayer.pipe(Layer.provide(database)),
+        ownedRecordsLayer({
+          token: config.userExportServiceToken,
+          wallpaperUrl: config.wallpaperServiceUrl,
+          assetUrl: config.assetServiceUrl,
+        })
+      )
+    )
+  );
   const maintenance = maintenanceLayer({ retentionDays: config.profileEvidenceRetentionDays }).pipe(
     Layer.provide(
       Layer.mergeAll(profiles, eventStoreLayer().pipe(Layer.provide(database)), publisher)
@@ -223,6 +239,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
     profiles,
     pictures,
     erasures,
+    accessExports,
     maintenance,
     availabilityLayer.pipe(Layer.provide(probe))
   ).pipe(Layer.provideMerge(database), Layer.provideMerge(tracingLayer));

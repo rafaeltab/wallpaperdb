@@ -1,4 +1,5 @@
 import { Effect, Layer } from 'effect';
+import { AccessExports } from '../src/capabilities/access-export/index.js';
 import { Availability, type Health } from '../src/capabilities/availability/index.js';
 import { Erasures } from '../src/capabilities/erasure/index.js';
 import { Profiles, type OwnerProfile } from '../src/capabilities/profile/index.js';
@@ -35,11 +36,13 @@ export function services(
   ensure: Profiles['ensure'],
   updateDetails: Profiles['updateDetails'] = () => Effect.die('Unexpected details command'),
   overrides: Partial<Profiles> = {},
-  erasures: Partial<Erasures> = {}
+  erasures: Partial<Erasures> = {},
+  exportData: AccessExports['export'] = () => Effect.die('Unexpected export')
 ) {
   const unexpected = () => Effect.die('Unexpected profile operation');
   return Layer.mergeAll(
     availability,
+    Layer.succeed(AccessExports, { export: exportData }),
     Layer.succeed(Erasures, {
       request: unexpected,
       identityDeleted: unexpected,

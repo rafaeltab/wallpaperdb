@@ -42,8 +42,10 @@ const configSchema = z
     profilePictureMaxDecodedBytes: z.number().int().positive(),
     profilePictureImportTimeoutMs: z.number().int().positive(),
     profilePictureImportHosts: z.array(z.string().min(1)).min(1),
-    attachmentWorkflow: z.unknown().transform(parseAttachmentConfig).optional(),
+    wallpaperServiceUrl: z.string().url().optional(),
     assetServiceUrl: z.string().url().optional(),
+    userExportServiceToken: z.string().min(32).optional(),
+    attachmentWorkflow: z.unknown().transform(parseAttachmentConfig).optional(),
     assetFirstSourceServiceToken: z.string().min(1).optional(),
   })
   .superRefine((config, context) => {
@@ -114,10 +116,12 @@ export function loadConfig(): Config {
       .split(',')
       .map((host) => host.trim().toLowerCase())
       .filter(Boolean),
+    wallpaperServiceUrl: process.env.WALLPAPER_SERVICE_URL,
+    assetServiceUrl: process.env.ASSET_SERVICE_URL,
+    userExportServiceToken: process.env.USER_EXPORT_SERVICE_TOKEN || undefined,
     attachmentWorkflow: process.env.USER_ASSET_WORKFLOW_FILE
       ? readAttachmentConfig(process.env.USER_ASSET_WORKFLOW_FILE)
       : undefined,
-    assetServiceUrl: process.env.ASSET_SERVICE_URL,
     assetFirstSourceServiceToken: process.env.ASSET_FIRST_SOURCE_SERVICE_TOKEN,
   };
 

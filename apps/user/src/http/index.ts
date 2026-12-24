@@ -3,6 +3,7 @@ import { Execution, executionLayer, type HttpServices } from './execution.js';
 import { registerProfileRoutes } from './profile.js';
 import { registerErasureRoutes } from './erasure.js';
 import { registerPictureRoutes } from './pictures.js';
+import { registerAccessExportRoutes } from './access-export.js';
 import { problem } from './problem.js';
 import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -146,6 +147,7 @@ export async function createHttpApp<E>(
       description: 'Profile commands.',
     });
     registerProfileRoutes(app, execution);
+    registerAccessExportRoutes(app, execution);
     registerPictureRoutes(app, execution);
     await registerErasureRoutes(app, execution, config);
     await options.configure?.(app);

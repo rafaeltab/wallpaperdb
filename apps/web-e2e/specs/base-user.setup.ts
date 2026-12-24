@@ -10,6 +10,7 @@ import {
   resolveAuthCredentials,
   resolveAuthStorageStatePath,
 } from "../src/auth-state.ts";
+import { ClerkRequests } from "../src/clerk-requests.ts";
 import { journeyTests } from "./tags.ts";
 
 test.setTimeout(60000);
@@ -22,9 +23,19 @@ test(
 
     await ensureAuthPersonaBypassesClientTrust(process.env);
 
+    const clerkRequests = new ClerkRequests();
+    page.on("request", (request) =>
+      clerkRequests.started(request, request.url()),
+    );
+    page.on("requestfinished", (request) => clerkRequests.finished(request));
+    page.on("requestfailed", (request) =>
+      clerkRequests.failed(request, request.failure()?.errorText),
+    );
+
     const emailInput = page.getByTestId("sign-in-email-input");
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      clerkRequests.reset();
       await page.goto("/web/sign-in");
 
       try {
@@ -37,27 +48,50 @@ test(
       }
     }
 
+    // The form accepts a submission before Clerk has loaded, but if Clerk never
+    // loads it sends nothing and shows no error. One limit covers both steps.
+    const signInDeadline = Date.now() + 15000;
+    try {
+      await page.waitForFunction(
+        () => {
+          const clerk: unknown = Reflect.get(window, "Clerk");
+          return (
+            typeof clerk === "object" &&
+            clerk !== null &&
+            Reflect.get(clerk, "loaded") === true
+          );
+        },
+        undefined,
+        { timeout: 15000 },
+      );
+    } catch (error) {
+      throw new Error(
+        `Clerk did not load, so sign-in was not attempted.\n${clerkRequests.describe()}`,
+        { cause: error },
+      );
+    }
+
     await emailInput.fill(email);
     await page.getByTestId("sign-in-password-input").fill(password);
     await page.getByTestId("sign-in-submit-button").click();
 
     const authError = page.getByRole("alert").first();
+    // Zero would mean no limit.
+    const timeout = Math.max(1, signInDeadline - Date.now());
 
     try {
       await Promise.race([
         page.waitForURL((url) => !url.pathname.endsWith("/sign-in"), {
-          timeout: 15000,
+          timeout,
         }),
-        authError
-          .waitFor({ state: "visible", timeout: 15000 })
-          .then(async () => {
-            throw new Error(
-              formatAuthSetupFailure(
-                BASE_USER_AUTH,
-                (await authError.textContent()) ?? undefined,
-              ),
-            );
-          }),
+        authError.waitFor({ state: "visible", timeout }).then(async () => {
+          throw new Error(
+            formatAuthSetupFailure(
+              BASE_USER_AUTH,
+              (await authError.textContent()) ?? undefined,
+            ),
+          );
+        }),
       ]);
     } catch (error) {
       if (

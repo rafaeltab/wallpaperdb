@@ -27,13 +27,9 @@ export const startupStatusCode = Schema.decodeUnknownOption(
 
 type ResponseMeta = Option.Option.Value<ReturnType<typeof storageError>>['meta'];
 /** Client errors keep the request body, and OpenSearch quotes rejected field values in its reasons. */
-class SearchFailure extends Error {
-  constructor(
-    override readonly name: string,
-    readonly meta?: ResponseMeta
-  ) {
-    super([name, meta?.statusCode, meta?.body?.error?.type].filter(Boolean).join(' '));
-  }
+interface SearchFailure {
+  readonly name: string;
+  readonly meta?: ResponseMeta;
 }
 export function searchFailure(cause: unknown): SearchFailure {
   const code = startupErrorCode(cause);
@@ -45,5 +41,8 @@ export function searchFailure(cause: unknown): SearchFailure {
       : status._tag === 'Some'
         ? { ...status.value.meta, body: { error: { type: 'unrecognized_error' } } }
         : undefined;
-  return new SearchFailure(code._tag === 'Some' ? code.value.name : 'UnknownError', meta);
+  return {
+    name: code._tag === 'Some' ? code.value.name : 'UnknownError',
+    ...(meta === undefined ? {} : { meta }),
+  };
 }

@@ -58,23 +58,13 @@ function watchSelectedWidth(image: HTMLImageElement, reload: () => void) {
   };
 }
 
-function ProfilePictureLoad({
-  profile,
-  slot,
-}: {
-  profile: ReturnType<typeof resolveProfilePicture>;
-  slot: ProfilePictureSlot;
-}) {
-  const { pictureId } = profile;
-  const pictureClassName = cn(
-    'flex shrink-0 items-center justify-center rounded-full text-white',
-    slotClassNames[slot]
-  );
-  const [status, setStatus] = useState<'loading' | 'waiting' | 'ready' | 'unavailable'>('loading');
+type PictureStatus = 'loading' | 'waiting' | 'ready' | 'unavailable';
+
+function usePictureLoad(pictureId: string | null) {
+  const [status, setStatus] = useState<PictureStatus>('loading');
   const [retries, setRetries] = useState(0);
   const [reloads, setReloads] = useState(0);
   const pending = Boolean(pictureId) && (status === 'loading' || status === 'waiting');
-  const accessibleName = `${profile.displayName}'s profile picture`;
 
   useEffect(() => {
     const delay = projectionRetryDelay(retries, false);
@@ -111,21 +101,44 @@ function ProfilePictureLoad({
     };
   }, [status, pictureId]);
 
-  if (pictureId && status !== 'unavailable') {
-    const ready = status === 'ready';
-    const failed = () =>
+  return {
+    status,
+    /** Changes when the picture needs a new image element. */
+    reloads,
+    decoded: () => setStatus((current) => (current === 'loading' ? 'ready' : current)),
+    failed: () =>
       setStatus((current) =>
         current === 'loading'
           ? projectionRetryDelay(retries, false) === undefined
             ? 'unavailable'
             : 'waiting'
           : current
-      );
-    const reload = () => {
+      ),
+    reload: () => {
       setReloads((count) => count + 1);
       setRetries(0);
       setStatus('loading');
-    };
+    },
+  };
+}
+
+function ProfilePictureLoad({
+  profile,
+  slot,
+}: {
+  profile: ReturnType<typeof resolveProfilePicture>;
+  slot: ProfilePictureSlot;
+}) {
+  const { pictureId } = profile;
+  const pictureClassName = cn(
+    'flex shrink-0 items-center justify-center rounded-full text-white',
+    slotClassNames[slot]
+  );
+  const { status, reloads, decoded, failed, reload } = usePictureLoad(pictureId);
+  const accessibleName = `${profile.displayName}'s profile picture`;
+
+  if (pictureId && status !== 'unavailable') {
+    const ready = status === 'ready';
     const image = (
       <img
         key={reloads}
@@ -136,7 +149,7 @@ function ProfilePictureLoad({
           const loaded = () => {
             void image.decode().then(
               () => {
-                if (active) setStatus((current) => (current === 'loading' ? 'ready' : current));
+                if (active) decoded();
               },
               () => {
                 if (active) failed();

@@ -5,7 +5,18 @@ import {
   COLOR_REFERENCE_COMMIT,
   ColorMeasurementsSchema,
 } from "./color-measurements.js";
-const payload = z
+const measured = {
+  provenance: z
+    .object({
+      referenceCommit: z.literal(COLOR_REFERENCE_COMMIT),
+      anchorsSha256: z.literal(COLOR_ANCHORS_SHA256),
+      originalSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict(),
+  measurements: ColorMeasurementsSchema,
+};
+/** Colors of an original accepted by Ingestor. */
+const upload = z
   .object({
     schemaVersion: z.literal(1),
     wallpaperId: z.string().min(1).max(255),
@@ -13,29 +24,31 @@ const payload = z
       owner: z.literal("ingestor"),
       id: z.string().min(1).max(255),
     }),
-    provenance: z
-      .object({
-        referenceCommit: z.literal(COLOR_REFERENCE_COMMIT),
-        anchorsSha256: z.literal(COLOR_ANCHORS_SHA256),
-        originalSha256: z.string().regex(/^[a-f0-9]{64}$/),
-      })
-      .strict(),
-    measurements: ColorMeasurementsSchema,
+    ...measured,
   })
   .strict();
+/** Colors of an Asset's first Default Source. `measurements.version` is the algorithm revision. */
+const asset = z
+  .object({
+    schemaVersion: z.literal(2),
+    assetId: z.string().min(1).max(256),
+    sourceId: z.string().min(1).max(256),
+    ...measured,
+  })
+  .strict();
+const eventFields = {
+  eventId: z.string().min(1).max(128),
+  eventType: z.literal("wallpaper.colors.extracted"),
+  timestamp: z.string().datetime(),
+};
+const identityMatches = (
+  event: Pick<z.infer<typeof upload>, "wallpaperId" | "original"> | { readonly assetId: string }
+) => !("wallpaperId" in event) || event.wallpaperId === event.original.id;
+const identityMismatch = "Original identity must match wallpaper";
 /** Consumer interpretation of the structurally validated measurement fact. */
 export const WallpaperColorsExtractedEventSchema = z
-  .object({
-    eventId: z.string().min(1).max(128),
-    eventType: z.literal("wallpaper.colors.extracted"),
-    timestamp: z.string().datetime(),
-    ...payload.shape,
-  })
-  .strict()
-  .refine(
-    (event) => event.wallpaperId === event.original.id,
-    "Original identity must match wallpaper"
-  );
+  .discriminatedUnion("schemaVersion", [upload.extend(eventFields), asset.extend(eventFields)])
+  .refine(identityMatches, identityMismatch);
 export const WallpaperColorsExtractedCloudEventSchema = z
   .object({
     specversion: z.literal("1.0"),
@@ -47,10 +60,9 @@ export const WallpaperColorsExtractedCloudEventSchema = z
     correlationid: z.string().max(1024).optional(),
     causationid: z.string().max(1024).optional(),
     causationsource: z.string().max(1024).optional(),
-    data: payload.refine(
-      (event) => event.wallpaperId === event.original.id,
-      "Original identity must match wallpaper"
-    ),
+    data: z
+      .discriminatedUnion("schemaVersion", [upload, asset])
+      .refine(identityMatches, identityMismatch),
   })
   .strict();
 export type WallpaperColorsExtractedEvent = z.infer<typeof WallpaperColorsExtractedEventSchema>;

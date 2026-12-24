@@ -1,0 +1,94 @@
+import { expect, it } from "vitest";
+import {
+  AssetAnalysisInputAcceptedCloudEventSchema,
+  WallpaperColorsExtractedCloudEventSchema,
+} from "../src/schemas/index.js";
+import {
+  COLOR_ANCHORS_SHA256,
+  COLOR_CUTOFFS,
+  COLOR_FEATURE_NAMES,
+  COLOR_REFERENCE_COMMIT,
+} from "../src/color-vocabulary.js";
+import { contractDetailTests } from "./helpers/tags.js";
+
+const accepted = {
+  specversion: "1.0",
+  source: "https://wallpaperdb/asset",
+  id: "analysis_1",
+  type: "asset.analysis-input.accepted",
+  time: "2026-12-24T10:00:00.000Z",
+  datacontenttype: "application/json",
+  causationid: "request-1",
+  causationsource: "https://wallpaperdb/asset/authors",
+  data: {
+    assetId: "asset_1",
+    sourceId: "source_1",
+    purpose: "wallpaper-colors",
+    analysisInputId: "analysis_1",
+  },
+};
+const zeros = Array.from({ length: 256 }, () => 0);
+const measurements = {
+  version: "shade-hue-256-v1",
+  sampleCount: 16384,
+  layers: COLOR_CUTOFFS.map((cutoff) => ({ cutoff, coverage: zeros, quality: zeros })),
+  named: Object.fromEntries(COLOR_FEATURE_NAMES.map((name) => [name, { coverage: 0, quality: 0 }])),
+};
+const colors = (data: Record<string, unknown>) => ({
+  specversion: "1.0",
+  source: "https://wallpaperdb/color-extractor",
+  id: "colors-1",
+  type: "wallpaper.colors.extracted",
+  time: "2026-12-24T10:00:00.000Z",
+  datacontenttype: "application/json",
+  data: {
+    provenance: {
+      referenceCommit: COLOR_REFERENCE_COMMIT,
+      anchorsSha256: COLOR_ANCHORS_SHA256,
+      originalSha256: "a".repeat(64),
+    },
+    measurements,
+    ...data,
+  },
+});
+const asset = { schemaVersion: 2, assetId: "asset_1", sourceId: "source_1" };
+const upload = {
+  schemaVersion: 1,
+  wallpaperId: "wallpaper_1",
+  original: { owner: "ingestor", id: "wallpaper_1" },
+};
+
+it("binds one analysis purpose to the exact first Default Source", contractDetailTests, () => {
+  expect(AssetAnalysisInputAcceptedCloudEventSchema.parse(accepted)).toEqual(accepted);
+});
+
+it.each([
+  ["another purpose", { purpose: "restoration" }],
+  ["an Owner", { ownerSubject: "user_1" }],
+  ["storage coordinates", { storageKey: "private/path" }],
+  ["a missing Source", { sourceId: undefined }],
+])("rejects an analysis input naming %s", contractDetailTests, (_name, change) => {
+  expect(
+    AssetAnalysisInputAcceptedCloudEventSchema.safeParse({
+      ...accepted,
+      data: { ...accepted.data, ...change },
+    }).success
+  ).toBe(false);
+});
+
+it.each([
+  ["an Asset's exact Source", asset],
+  ["an Ingestor upload", upload],
+])("accepts colors measured from %s", contractDetailTests, (_name, subject) => {
+  const event = colors(subject);
+  expect(WallpaperColorsExtractedCloudEventSchema.parse(event)).toEqual(event);
+});
+
+it.each([
+  ["no Source", { ...asset, sourceId: undefined }],
+  ["an Owner", { ...asset, ownerSubject: "user_1" }],
+  ["storage coordinates", { ...asset, storageKey: "private/path" }],
+  ["both identities", { ...upload, ...asset }],
+])("rejects Asset colors carrying %s", contractDetailTests, (_name, subject) => {
+  expect(WallpaperColorsExtractedCloudEventSchema.safeParse(colors(subject)).success).toBe(false);
+});

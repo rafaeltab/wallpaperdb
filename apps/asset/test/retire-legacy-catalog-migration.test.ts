@@ -29,9 +29,10 @@ describe(
         await cp('./drizzle', pre0033Dir, { recursive: true });
         const journalPath = join(pre0033Dir, 'meta', '_journal.json');
         const journal = JSON.parse(await readFile(journalPath, 'utf8'));
-        journal.entries = journal.entries.filter(
-          (entry: { tag: string }) => !entry.tag.startsWith('0033_')
+        const retiring = journal.entries.findIndex((entry: { tag: string }) =>
+          entry.tag.startsWith('0033_')
         );
+        journal.entries = journal.entries.slice(0, retiring);
         await writeFile(journalPath, JSON.stringify(journal, null, 2));
 
         await client.connect();

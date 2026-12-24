@@ -13,7 +13,7 @@
     "apps/asset/test/contracts/rendition-processor.ts": [28135],
     "apps/asset/test/durable-commands.test.ts": [28133],
     "apps/asset/test/inspection-encoding.test.ts": [21909],
-    "apps/asset/test/inspection-postgres.test.ts": [24831],
+    "apps/asset/test/inspection-postgres.test.ts": [24697],
     "apps/asset/test/inspection.test.ts": [27858],
     "apps/asset/test/lifecycle-postgres.test.ts": [24178],
     "apps/asset/test/materialized-reuse.test.ts": [21920],

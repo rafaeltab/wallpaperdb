@@ -13,7 +13,7 @@ import {
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
 import { type SourceFacts, SourceStore } from '../src/capabilities/sources/index.js';
-import { migrateAsset, openPool } from './helpers/postgres.js';
+import { markDeleted, migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
@@ -216,7 +216,7 @@ describe('durable supplementary inspection persistence', drivenAdapterIntegratio
   it('skips pending work for deleted Assets and hides them from byte-free reads', async () => {
     await createAsset('asset_deleted');
     await accept('asset_deleted', { sourceId: 'source_deleted', facts: facts(400, 300) });
-    await pool.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_deleted'`);
+    await markDeleted(pool, 'asset_deleted');
     const claimed = await inspection((port) => port.claim(100));
     expect(claimed.some((work) => work.sourceId === 'source_deleted')).toBe(false);
     expect(await inspection((port) => port.describe('asset_deleted'))).toBeNull();
@@ -235,7 +235,7 @@ describe('durable supplementary inspection persistence', drivenAdapterIntegratio
       `UPDATE source_inspections SET available_at = now() - interval '1 hour'
        WHERE source_id = 'source_gone_first'`
     );
-    await pool.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_gone_first'`);
+    await markDeleted(pool, 'asset_gone_first');
     const claimed = await inspection((port) => port.claim(1));
     // The oldest ready row is obsolete; the claim still returns live work after it.
     expect(claimed).toHaveLength(1);
@@ -335,7 +335,7 @@ describe('durable supplementary inspection persistence', drivenAdapterIntegratio
     const second = await claimWhenDue('source_deleted_late');
     await inspection((port) => port.failed(second));
     expect((await pendingAlerts()).map((alert) => alert.sourceId)).toContain('source_deleted_late');
-    await pool.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_deleted_late'`);
+    await markDeleted(pool, 'asset_deleted_late');
     expect((await pendingAlerts()).map((alert) => alert.sourceId)).not.toContain(
       'source_deleted_late'
     );

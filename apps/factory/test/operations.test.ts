@@ -6,9 +6,8 @@ import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { journeyTests } from '@wallpaperdb/factory-test-fixtures';
 
 // classification/uncertain: journey/e2e — drives the packaged UI in Chromium against a live factory with fake gh/t3 CLIs, not the whole system; is ui-composition/integration or service-composition/integration the better fit?
-// Quarantined pending #1108 (intermittent 412 stale-action race on start command).
 it('starts selected work from the packaged Project canvas through the live factory', {
-  tags: [...journeyTests.tags, 'status/flaky', 'status/quarantined'],
+  ...journeyTests,
 }, async () => {
   const host = await protocol({ origin: true });
   const path = process.env.PATH;

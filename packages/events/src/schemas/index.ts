@@ -20,6 +20,12 @@ export {
   CreateAssetSchema,
   type DeleteAsset,
   DeleteAssetSchema,
+  ERASE_OWNER_TYPE,
+  type EraseOwner,
+  EraseOwnerSchema,
+  OWNER_ERASED_TYPE,
+  type OwnerErased,
+  OwnerErasedSchema,
   OwnerValueSchema,
 } from "./asset-commands.js";
 export { type AssetSourceAccepted, AssetSourceAcceptedSchema } from "./asset-source-accepted.js";
@@ -40,12 +46,25 @@ export {
   ColorMeasurementsSchema,
 } from "./color-measurements.js";
 export {
+  CONTRIBUTOR_ERASED_SUBJECT,
+  type ContributorErased,
+  ContributorErasedSchema,
+  ERASE_CONTRIBUTOR_SUBJECT,
+  type EraseContributor,
+  EraseContributorSchema,
+} from "./contributor-erasure.js";
+export {
   PROFILE_CREATED_SUBJECT,
   type ProfileCreatedEvent,
   ProfileCreatedEventSchema,
   type PublicProfileSnapshot,
   PublicProfileSnapshotSchema,
 } from "./profile-created.js";
+export {
+  PROFILE_DELETED_SUBJECT,
+  type ProfileDeletedEvent,
+  ProfileDeletedEventSchema,
+} from "./profile-deleted.js";
 export {
   PROFILE_UPDATED_SUBJECT,
   type ProfileUpdatedEvent,
@@ -57,4 +76,9 @@ export {
   type WallpaperColorsExtractedEvent,
   WallpaperColorsExtractedEventSchema,
 } from "./wallpaper-colors-extracted.js";
+export {
+  WALLPAPER_DELETED_SUBJECT,
+  type WallpaperDeleted,
+  WallpaperDeletedSchema,
+} from "./wallpaper-deleted.js";
 export { type WallpaperPublished, WallpaperPublishedSchema } from "./wallpaper-published.js";

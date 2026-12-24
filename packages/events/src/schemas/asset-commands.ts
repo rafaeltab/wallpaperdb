@@ -18,6 +18,19 @@ export const CreateAssetSchema = z
   .object({ ...correlation, assetType: AssetIdentifierSchema, ownerSubject: OwnerValueSchema })
   .strict();
 export const DeleteAssetSchema = z.object({ ...correlation, assetId: utf8(256) }).strict();
+/** Asset takes the Owner namespace from the authenticated application, as it does for
+ * CreateAsset. Erasure covers the Owner's Assets from every application in that namespace. */
+export const EraseOwnerSchema = z
+  .object({ ...correlation, ownerSubject: OwnerValueSchema })
+  .strict();
+export const ERASE_OWNER_TYPE = "asset.command.erase-owner" as const;
+export const OWNER_ERASED_TYPE = "asset.owner.erased" as const;
+/** Confirms that the Owner is fenced and has no live Assets left, without naming the Owner.
+ * A repeated command repeats the first count. A refused command gets the ordinary rejected
+ * AssetCommandResult with a null assetId. */
+export const OwnerErasedSchema = z
+  .object({ ...correlation, deletedAssets: z.number().int().nonnegative() })
+  .strict();
 export const AssetRejectionReasonSchema = z.enum([
   "malformed-command",
   "idempotency-conflict",
@@ -41,3 +54,5 @@ export const AssetCommandResultSchema = z.discriminatedUnion("outcome", [
 export type CreateAsset = z.infer<typeof CreateAssetSchema>;
 export type DeleteAsset = z.infer<typeof DeleteAssetSchema>;
 export type AssetCommandResult = z.infer<typeof AssetCommandResultSchema>;
+export type EraseOwner = z.infer<typeof EraseOwnerSchema>;
+export type OwnerErased = z.infer<typeof OwnerErasedSchema>;

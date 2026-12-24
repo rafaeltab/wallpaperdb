@@ -51,7 +51,7 @@ function linearToHlg(gamut: HdrGamut, alpha: boolean) {
   return `${scene},${oetf}`;
 }
 
-export interface HdrResizeGeometry {
+interface HdrResizeGeometry {
   readonly sourceWidth: number;
   readonly sourceHeight: number;
   readonly width: number;
@@ -71,7 +71,7 @@ function scaledSize(geometry: HdrResizeGeometry) {
   };
 }
 
-export interface HdrResizeFilter extends HdrResizeGeometry {
+interface HdrResizeFilter extends HdrResizeGeometry {
   readonly transfer: HdrTransfer;
   readonly gamut: HdrGamut;
   readonly alpha: boolean;

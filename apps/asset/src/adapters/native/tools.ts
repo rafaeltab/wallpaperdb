@@ -10,7 +10,7 @@ class NativeToolError extends Error {
 
 /** The pinned build the HDR paths were qualified with. A bundle with another revision is a
  * different build, so its paths stay unqualified. */
-export const hdrToolchainRevision = 'hdr-toolchain-1';
+const hdrToolchainRevision = 'hdr-toolchain-1';
 
 export interface HdrToolchain {
   readonly revision: typeof hdrToolchainRevision;
@@ -37,7 +37,7 @@ export async function openHdrToolchain(
 
 const maxDiagnosticBytes = 2048;
 
-export interface NativeToolOptions<E> {
+interface NativeToolOptions<E> {
   readonly path: string;
   readonly args: readonly string[];
   /** Receives stdout as it arrives. Without it, stdout is collected up to `maxStdoutBytes`. */

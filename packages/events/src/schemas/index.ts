@@ -47,6 +47,7 @@ export {
 } from "./color-measurements.js";
 export {
   CONTRIBUTOR_ERASED_SUBJECT,
+  CONTRIBUTOR_ERASURE_STREAM,
   type ContributorErased,
   ContributorErasedSchema,
   ERASE_CONTRIBUTOR_SUBJECT,

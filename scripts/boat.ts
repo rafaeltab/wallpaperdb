@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Drives this worktree's boat.dev sandbox: start or reuse it, mirror the
- * checkout into it, run commands there, forward its ingress, and delete it.
+ * checkout into it, run commands there, forward its ingress, and stop it.
  * Make exposes it as the boat-* targets.
  */
 import { spawn, spawnSync, type SpawnSyncOptions } from "node:child_process";
@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers/promises";
 import { resolveSecretEnvPath } from "./lib/user-secrets.ts";
 
 // boat is a global mise tool; the project lockfile, which Make enforces, does not list it.
@@ -101,16 +102,47 @@ function requireId() {
 	return id;
 }
 
-function isLive(id: string) {
+function field(value: unknown, key: string): unknown {
+	return value && typeof value === "object"
+		? Reflect.get(value, key)
+		: undefined;
+}
+
+/** Undefined when boat no longer has the sandbox. */
+function sandboxInfo(id: string) {
 	const result = capture("boat", ["info", id, "--json"]);
-	if (result.status !== 0) return false;
-	const [info] = jsonLines(result.stdout);
-	const sandbox = info?.sandbox ?? info;
-	const state =
-		sandbox && typeof sandbox === "object" && "state" in sandbox
-			? sandbox.state
-			: undefined;
-	return typeof state === "string" && liveStates.has(state);
+	if (result.status !== 0) return undefined;
+	const sandbox = field(jsonLines(result.stdout)[0], "sandbox");
+	const state = field(sandbox, "state");
+	if (typeof state !== "string")
+		throw new BoatError(`boat info ${id} reported no state.`);
+	return { state, repo: field(field(sandbox, "labels"), "repo") };
+}
+
+function isLive(id: string) {
+	return liveStates.has(sandboxInfo(id)?.state ?? "");
+}
+
+/**
+ * Stopped sandboxes stay on boat so their CPU and memory usage can be read
+ * later. Their snapshots hold the copied secrets and are never resumed.
+ */
+function discardStoppedSnapshots() {
+	const ids = new Set<string>();
+	for (const page of jsonLines(
+		check("boat", ["snapshots", "--all", "--json"]),
+	)) {
+		const snapshots = Array.isArray(page.snapshots) ? page.snapshots : [];
+		for (const snapshot of snapshots) {
+			const id = field(snapshot, "sandboxId");
+			if (typeof id === "string") ids.add(id);
+		}
+	}
+	for (const id of ids) {
+		const sandbox = sandboxInfo(id);
+		if (sandbox?.state === "stopped" && sandbox.repo === "wallpaperdb")
+			check("boat", ["snapshot", "delete", "--all", id, "--yes", "--json"]);
+	}
 }
 
 function sandboxName() {
@@ -128,8 +160,6 @@ function create() {
 		"--ttl",
 		String(Math.round(hours * 3600)),
 		"--no-env",
-		"--no-snapshots",
-		"--no-monitoring",
 		"--name",
 		sandboxName(),
 		"--label",
@@ -254,6 +284,13 @@ function exec(id: string, script: string) {
 }
 
 async function start() {
+	// Sandboxes that reached their time limit still have their snapshots.
+	try {
+		discardStoppedSnapshots();
+	} catch (error) {
+		if (!(error instanceof BoatError)) throw error;
+		console.error(`Could not discard old snapshots: ${error.message}`);
+	}
 	const existing = recordedId();
 	if (existing && isLive(existing)) {
 		check("boat", ["extend", existing, "--hours", String(hours), "--json"]);
@@ -263,7 +300,7 @@ async function start() {
 		return exec(existing, bootstrap);
 	}
 	const id = create();
-	console.log(`Created ${id}; it stops and is erased in ${hours}h.`);
+	console.log(`Created ${id}; it stops in ${hours}h.`);
 	syncSecrets(id);
 	sync(id);
 	return exec(id, bootstrap);
@@ -296,17 +333,31 @@ function forward() {
 	}).status;
 }
 
-function stop() {
+async function stop() {
 	const id = recordedId();
 	if (!id) {
 		console.log(`No sandbox recorded in ${stateFile}.`);
 		return 0;
 	}
-	const result = capture("boat", ["delete", id, "--yes", "--json"]);
+	// --force skips saving the disk, which would only be discarded below.
+	const result = capture("boat", ["stop", id, "--force", "--yes", "--json"]);
 	if (result.status !== 0 && isLive(id))
-		throw new BoatError(`boat delete failed: ${result.stderr.trim()}`);
+		throw new BoatError(`boat stop failed: ${result.stderr.trim()}`);
+	const deadline = Date.now() + 5 * 60_000;
+	let state = sandboxInfo(id)?.state;
+	while (state === "stopping" && Date.now() < deadline) {
+		await setTimeout(1000);
+		state = sandboxInfo(id)?.state;
+	}
+	if (state && state !== "stopped")
+		throw new BoatError(`${id} is still ${state}. Run make boat-stop again.`);
+	discardStoppedSnapshots();
 	rmSync(stateFile);
-	console.log(`Deleted ${id}.`);
+	console.log(
+		state
+			? `Stopped ${id}. Its usage stays on https://boat.dev/dashboard?tab=sandboxes.`
+			: `${id} no longer exists.`,
+	);
 	return 0;
 }
 

@@ -206,7 +206,7 @@ boat-run: ## Sync, then run ARGS in the boat sandbox, e.g. ARGS='make ci' (optio
 boat-forward: ## Forward the boat sandbox ingress to the same localhost port (optional BOAT)
 	@$(BOAT_SCRIPT) forward
 
-boat-stop: ## Delete the boat sandbox and forget it (optional BOAT)
+boat-stop: ## Stop the boat sandbox, keep its usage and forget it (optional BOAT)
 	@$(BOAT_SCRIPT) stop
 
 infra-start: ## Start infrastructure

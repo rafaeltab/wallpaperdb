@@ -2,6 +2,7 @@ import { Client } from '@opensearch-project/opensearch';
 import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
+import prototype from '../helpers/color-reference.js';
 import { measuredAsset, measuredColors } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
@@ -39,6 +40,13 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       id: `published-${id}`,
       occurredAt: time,
     },
+  });
+  const uploaded = (id: string): ProjectionChange => ({
+    _tag: 'WallpaperUploaded',
+    wallpaperId: id,
+    profileId: 'owner',
+    uploadedAt: time,
+    occurrence: { source: 'wallpaperdb/ingestor', id: `upload-${id}`, occurredAt: time },
   });
   const colors = (id: string, name = 'red', occurredAt = time, sourceId = `source-${id}`) =>
     measuredAsset(`asset-${id}`, sourceId, occurredAt, name);
@@ -109,17 +117,28 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     await record(reference(id));
     await record(colors(id));
     expect(await Effect.runPromise(fixture.adapter.read.wallpaper(id))).toBeNull();
-    await record({
-      _tag: 'WallpaperUploaded',
-      wallpaperId: id,
-      profileId: 'owner',
-      uploadedAt: time,
-      occurrence: { source: 'wallpaperdb/ingestor', id: `upload-${id}`, occurredAt: time },
-    });
+    await record(uploaded(id));
     expect(await Effect.runPromise(fixture.adapter.read.wallpaper(id))).toMatchObject({
       wallpaperId: id,
       profileId: 'owner',
     });
-    expect(await stored(id)).toMatchObject(snapshot(id));
+    const darker = 'hidden-darker';
+    await record(reference(darker));
+    await record(colors(darker, 'dark-red'));
+    await record(uploaded(darker));
+    const [red, darkRed] = ['red', 'dark-red'].map(
+      (name) => prototype.cases.find((value) => value.name === name)?.utilities ?? {}
+    );
+    const key = Object.keys(red).find((name) => red[name] > darkRed[name] && darkRed[name] > 0);
+    if (!key) throw new Error('Expected a utility that ranks red first');
+    const { entries } = await Effect.runPromise(
+      fixture.adapter.read.search({
+        size: 10,
+        sortOrder: 'desc',
+        profileId: 'owner',
+        color: { targetCount: 1, utilities: [{ key, multiplicity: 1 }] },
+      })
+    );
+    expect(entries.map(({ wallpaper }) => wallpaper.wallpaperId)).toEqual([id, darker]);
   });
 });

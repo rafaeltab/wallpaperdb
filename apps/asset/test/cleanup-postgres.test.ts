@@ -14,6 +14,7 @@ import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 import { activateAs } from './fixtures/authority.js';
+import { claimAt } from './fixtures/cleanup.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
@@ -752,7 +753,8 @@ it(
           })
         )
       );
-      const claimed = await cleanup.runPromise(CleanupStore.use((store) => store.claim(100)));
+      const now = Date.now();
+      const claimed = await cleanup.runPromise(claimAt(now));
       expect(claimed.map((work) => work.target)).toEqual(
         expect.arrayContaining([
           { kind: 'candidate', candidateId: 'abandoned' },
@@ -760,12 +762,12 @@ it(
         ])
       );
       expect(claimed).toHaveLength(2);
-      expect(await cleanup.runPromise(CleanupStore.use((store) => store.claim(10)))).toEqual([]);
+      expect(await cleanup.runPromise(claimAt(now + 999))).toEqual([]);
       for (const work of claimed)
         await cleanup.runPromise(CleanupStore.use((store) => store.completed(work)));
       await cleanup.dispose();
       cleanup = ManagedRuntime.make(cleanupPostgresLayer(options()));
-      expect(await cleanup.runPromise(CleanupStore.use((store) => store.claim(10)))).toEqual([]);
+      expect(await cleanup.runPromise(claimAt(now + 1000))).toEqual([]);
       const state = await sources.runPromise(
         SourceStore.use((store) =>
           store.transact(assetId, null, (state) => ({ state, result: state }))

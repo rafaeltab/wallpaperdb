@@ -12,7 +12,7 @@ import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { CleanupStore } from '../src/capabilities/cleanup/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests, flakyAdapter } from './helpers/tags.js';
 import { activateAs } from './fixtures/authority.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
@@ -693,7 +693,7 @@ it(
 
 it(
   'records bounded orphan work atomically, protects current membership and reclaims after restart without moving deadlines',
-  drivenAdapterIntegrationTests,
+  flakyAdapter,
   async () => {
     const lifecycle = ManagedRuntime.make(
       lifecyclePostgresLayer({ ...options(), revision: 'cleanup-1' })

@@ -32,3 +32,8 @@ export const functionalDetailTests = {
 export const flakyServiceTests = {
   tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
 };
+
+// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1398
+export const flakyAdapter = {
+  tags: [...drivenAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'],
+};

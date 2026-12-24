@@ -93,6 +93,42 @@ function comparableOrder(order: string): string {
   return order.slice(0, separator - 1) + order.slice(separator);
 }
 
+/** Colors of the first Default Source never change, whatever the Asset serves later. */
+function acceptsColors(
+  { colorSnapshot, colorOrder }: StoredWallpaper,
+  change: WallpaperChange,
+  order: string
+): boolean {
+  if (colorSnapshot?.original.owner === 'asset') return false;
+  return (
+    change._tag === 'AssetColorsJoined' ||
+    colorOrder === undefined ||
+    comparableOrder(colorOrder) < comparableOrder(order)
+  );
+}
+
+function advanceVariant(
+  snapshot: StoredWallpaper,
+  { variant }: Extract<WallpaperChange, { _tag: 'VariantAvailable' }>,
+  order: string
+): Pick<StoredWallpaper, 'variants' | 'variantOrder'> | null {
+  const key = JSON.stringify([variant.width, variant.height, variant.format]);
+  const previous = snapshot.variantOrder?.[key];
+  if (previous !== undefined && comparableOrder(previous) >= comparableOrder(order)) return null;
+  return {
+    variants: [
+      ...snapshot.variants.filter(
+        (existing) =>
+          existing.width !== variant.width ||
+          existing.height !== variant.height ||
+          existing.format !== variant.format
+      ),
+      variant,
+    ],
+    variantOrder: { ...snapshot.variantOrder, [key]: order },
+  };
+}
+
 export function nextWallpaper(
   current: StoredWallpaper | null,
   change: WallpaperChange
@@ -114,54 +150,26 @@ export function nextWallpaper(
         ? null
         : { ...advanced, userId: change.profileId, uploadedAt: change.uploadedAt };
     case 'VariantAvailable': {
-      const variant = change.variant;
-      const key = JSON.stringify([variant.width, variant.height, variant.format]);
-      const previous = snapshot.variantOrder?.[key];
-      if (previous !== undefined && comparableOrder(previous) >= comparableOrder(order))
-        return null;
-      return {
-        ...advanced,
-        variants: [
-          ...snapshot.variants.filter(
-            (existing) =>
-              existing.width !== variant.width ||
-              existing.height !== variant.height ||
-              existing.format !== variant.format
-          ),
-          variant,
-        ],
-        variantOrder: { ...snapshot.variantOrder, [key]: order },
-      };
+      const variants = advanceVariant(snapshot, change, order);
+      return variants && { ...advanced, ...variants };
     }
-    // Colors of the first Default Source never change, whatever the Asset serves later.
     case 'AssetColorsJoined':
-      return snapshot.colorSnapshot?.original.owner === 'asset'
-        ? null
-        : {
-            ...advanced,
-            colorOrder: order,
-            colorReady: COLOR_UTILITY_VERSION,
-            colorSnapshot: {
-              descriptor: change.descriptor,
-              provenance: change.provenance,
-              original: { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
-            },
-          };
     case 'ColorsMeasured':
-      return snapshot.colorSnapshot?.original.owner === 'asset' ||
-        (snapshot.colorOrder !== undefined &&
-          comparableOrder(snapshot.colorOrder) >= comparableOrder(order))
-        ? null
-        : {
+      return acceptsColors(snapshot, change, order)
+        ? {
             ...advanced,
             colorOrder: order,
             colorReady: COLOR_UTILITY_VERSION,
             colorSnapshot: {
               descriptor: change.descriptor,
               provenance: change.provenance,
-              original: change.original,
+              original:
+                change._tag === 'ColorsMeasured'
+                  ? change.original
+                  : { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
             },
-          };
+          }
+        : null;
   }
 }
 

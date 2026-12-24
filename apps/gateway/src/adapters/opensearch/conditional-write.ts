@@ -69,57 +69,73 @@ interface ConditionalWrite<Document> {
   readonly complete?: (document: Document) => object;
 }
 
+const isConflict = (error: SearchRequestError) => {
+  const status = storageError(error.cause);
+  return (
+    status._tag === 'Some' &&
+    status.value.meta.statusCode === 409 &&
+    status.value.meta.body?.error?.type === 'version_conflict_engine_exception'
+  );
+};
+
+const load = Effect.fnUntraced(function* <Document extends object>(
+  storage: SearchStorage,
+  { index, id, decode, identifies }: ConditionalWrite<Document>
+) {
+  const existing = yield* getDocument(storage, index, id);
+  if (existing === null) return null;
+  const stored = yield* decode(existing);
+  if (stored._id !== id || stored._index !== index || !identifies(stored._source))
+    return yield* protocolError('Stored source identity differs');
+  return stored;
+});
+
+/** Succeeds with false when another writer changed the document after it was loaded. */
+const replace = Effect.fnUntraced(function* <Document extends object>(
+  storage: SearchStorage,
+  { index, id }: ConditionalWrite<Document>,
+  stored: StoredDocument<Document> | null,
+  body: object
+) {
+  if (Buffer.byteLength(JSON.stringify(body)) > 5 * 1024 * 1024)
+    return yield* protocolError('Indexing payload exceeds byte limit');
+  const response = yield* storage
+    .request(() =>
+      storage.client.index({
+        index,
+        id,
+        body,
+        refresh: true,
+        ...(stored === null
+          ? { op_type: 'create' as const }
+          : { if_seq_no: stored._seq_no, if_primary_term: stored._primary_term }),
+      })
+    )
+    .pipe(Effect.catchIf(isConflict, () => Effect.succeed(null)));
+  if (response === null) return false;
+  const acknowledged = yield* indexResponse(response.body);
+  if (acknowledged._id !== id || acknowledged._index !== index)
+    return yield* protocolError('Indexing acknowledgement differs');
+  return true;
+});
+
 /** Applies one change to the current document, starting over when another writer got there first. */
 export const writeConditionally = Effect.fn('catalogue.storage.write-conditionally')(function* <
   Document extends object,
 >(
   storage: SearchStorage,
-  { index, id, decode, identifies, next, complete }: ConditionalWrite<Document>
+  write: ConditionalWrite<Document>
 ): Effect.fn.Return<
   { readonly written: boolean; readonly document: Document | null },
   SearchRequestError | Schema.SchemaError
 > {
   for (let attempt = 0; attempt < 6; attempt++) {
-    const existing = yield* getDocument(storage, index, id);
-    const stored = existing === null ? null : yield* decode(existing);
-    if (
-      stored !== null &&
-      (stored._id !== id || stored._index !== index || !identifies(stored._source))
-    )
-      return yield* protocolError('Stored source identity differs');
-    const document = next(stored?._source ?? null);
-    if (document === null) return { written: false, document: stored?._source ?? null };
-    const body = complete === undefined ? document : complete(document);
-    if (Buffer.byteLength(JSON.stringify(body)) > 5 * 1024 * 1024)
-      return yield* protocolError('Indexing payload exceeds byte limit');
-    const response = yield* storage
-      .request(() =>
-        storage.client.index({
-          index,
-          id,
-          body,
-          refresh: true,
-          ...(stored === null
-            ? { op_type: 'create' as const }
-            : { if_seq_no: stored._seq_no, if_primary_term: stored._primary_term }),
-        })
-      )
-      .pipe(
-        Effect.map((result) => ({ _tag: 'Written' as const, body: result.body })),
-        Effect.catch((error) => {
-          const status = storageError(error.cause);
-          return status._tag === 'Some' &&
-            status.value.meta.statusCode === 409 &&
-            status.value.meta.body?.error?.type === 'version_conflict_engine_exception'
-            ? Effect.succeed({ _tag: 'Conflict' as const })
-            : Effect.fail(error);
-        })
-      );
-    if (response._tag === 'Conflict') continue;
-    const acknowledged = yield* indexResponse(response.body);
-    if (acknowledged._id !== id || acknowledged._index !== index)
-      return yield* protocolError('Indexing acknowledgement differs');
-    return { written: true, document };
+    const stored = yield* load(storage, write);
+    const current = stored?._source ?? null;
+    const document = write.next(current);
+    if (document === null) return { written: false, document: current };
+    const body = write.complete === undefined ? document : write.complete(document);
+    if (yield* replace(storage, write, stored, body)) return { written: true, document };
   }
   return yield* protocolError('Concurrent projection retry limit reached');
 });

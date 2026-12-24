@@ -2,14 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import {
-  S3Client,
-  GetObjectCommand,
-  HeadObjectCommand,
-  PutObjectCommand,
-} from '@aws-sdk/client-s3';
+import type { Readable } from 'node:stream';
+import { S3Client, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { Context, Effect, Exit, Layer } from 'effect';
+import { download } from './download.js';
 import { stagedFile } from './staged-file.js';
 import {
   Bounded,
@@ -154,18 +150,12 @@ export function sourceStorageLayer(options: Options) {
         }
       }
       async function get(key: string, signal: AbortSignal) {
-        const object = await client.send(
-          new GetObjectCommand({ Bucket: options.bucket, Key: key }),
-          { abortSignal: signal }
-        );
-        if (!(object.Body instanceof Readable))
-          throw new SourceStorageError({ message: 'Unavailable Source body' });
-        const body = object.Body;
+        const { body, reclaimed } = await download(client, options.bucket, key, signal);
         if (signal.aborted) {
           body.destroy();
           throw new SourceStorageError({ message: 'Storage read interrupted' });
         }
-        if (object.Metadata?.reclaimed === 'true') {
+        if (reclaimed) {
           body.destroy();
           throw new SourceStorageError({ message: 'Reclaimed Source bytes' });
         }

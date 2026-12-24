@@ -68,6 +68,11 @@ export class OpenSearchContainer extends GenericContainer {
         // disable security plugin if requested
         'plugins.security.disabled': (!this.securityEnabled).toString(),
         OPENSEARCH_INITIAL_ADMIN_PASSWORD: this.password,
+        // Startup is CPU-bound, and the optimizing JIT compiler is over a third of its work.
+        // Options the caller set come last, so they win.
+        OPENSEARCH_JAVA_OPTS: ['-XX:TieredStopAtLevel=1', this.environment.OPENSEARCH_JAVA_OPTS]
+          .filter(Boolean)
+          .join(' '),
       })
       .withStartupTimeout(120_000)
       .withWaitStrategy(this.defaultWaitStrategy);

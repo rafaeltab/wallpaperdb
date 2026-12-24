@@ -113,6 +113,7 @@ describe('Color Extraction Pipeline', serviceCompositionTests, () => {
     expect(envelope.causationid).toBe(event.id);
     expect(envelope.causationsource).toBe(event.source);
     const data = envelope.data;
+    if (data.schemaVersion !== 1) throw new Error('Expected colors of an Ingestor upload');
     expect(data.wallpaperId).toBe(wallpaperId);
     expect(data.original).toEqual({ owner: 'ingestor', id: wallpaperId });
     expect(data.provenance.originalSha256).toBe(

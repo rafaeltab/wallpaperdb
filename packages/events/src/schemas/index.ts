@@ -69,3 +69,9 @@ export {
 } from "./profile-updated.js";
 export { AssetSourceAcceptedSchema, type AssetSourceAccepted } from "./asset-source-accepted.js";
 export { WallpaperPublishedSchema, type WallpaperPublished } from "./wallpaper-published.js";
+export {
+  AssetAnalysisInputAcceptedSchema,
+  AssetAnalysisInputAcceptedCloudEventSchema,
+  type AssetAnalysisInputAccepted,
+  ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT,
+} from "./asset-analysis-input.js";

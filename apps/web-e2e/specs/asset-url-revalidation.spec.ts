@@ -46,6 +46,14 @@ test(
       const assetId = await attachProfilePicture(page, owner, red);
 
       const url = `/asset/assets/${assetId}`;
+      // Finishing the background inspection changes the ETag of the same bytes.
+      await expect
+        .poll(
+          async () => (await page.request.get(`${url}/metadata`)).status(),
+          { timeout: 30000 },
+        )
+        .toBe(200);
+
       const initial = await displayed(page, url);
       expect(initial.pixel).toEqual([255, 0, 0]);
       expect(initial.response.status()).toBe(200);
@@ -57,6 +65,7 @@ test(
       const unchanged = await displayed(page, url);
       expect(unchanged.pixel).toEqual([255, 0, 0]);
       expect(await validator(unchanged.response)).toBe(etag);
+      expect(unchanged.response.headers().etag).toBe(etag);
       // Chromium reports a revalidated cache hit as 200; an origin 304 transfers no body.
       expect(
         (await unchanged.response.request().sizes()).responseBodySize,

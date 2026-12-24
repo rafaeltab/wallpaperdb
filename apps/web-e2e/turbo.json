@@ -7,6 +7,7 @@
         "PLAYWRIGHT_BASE_URL",
         "INGRESS_PORT",
         "POSTGRES_HOST_PORT",
+        "NATS_HOST_PORT",
         "COMPOSE_PROJECT_NAME",
         "E2E_BASE_TEST_EMAIL",
         "E2E_BASE_TEST_PASSWORD",

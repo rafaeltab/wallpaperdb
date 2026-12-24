@@ -30,8 +30,11 @@ describe("erasure contracts", contractDetailTests, () => {
   });
 
   it("announces a deleted Wallpaper without its contributor", () => {
-    const deleted = { wallpaperId: "wp_1", version: 2 };
+    const deleted = { wallpaperId: "wp_1", assetId: "asset_1", version: 2 };
     expect(WallpaperDeletedSchema.parse(deleted)).toEqual(deleted);
+    expect(WallpaperDeletedSchema.safeParse({ wallpaperId: "wp_1", version: 2 }).success).toBe(
+      false
+    );
     expect(WallpaperDeletedSchema.safeParse({ ...deleted, contributorId: "user_1" }).success).toBe(
       false
     );

@@ -36,17 +36,30 @@ if (command === "new") {
 	print({ event: "created", id: "bx_fake" + count });
 	print({ event: "ready", id: "bx_fake" + count });
 } else if (command === "info") {
-	if (!existsSync(live(id))) process.exit(1);
+	if (process.env.FAKE_BOAT_OFFLINE) {
+		print({ error: "could not reach the API" });
+		process.exit(1);
+	}
+	if (!existsSync(live(id))) {
+		print({ code: "not_found", status: 404 });
+		process.exit(1);
+	}
 	const current = readFileSync(live(id), "utf8");
-	print({ sandbox: { id, state: current, labels: { repo: process.env.FAKE_BOAT_REPO || "wallpaperdb" } } });
+	print({ sandbox: { id, state: current } });
 	if (current === "stopping") writeFileSync(live(id), process.env.FAKE_BOAT_STOPPED || "stopped");
+} else if (command === "list") {
+	const ids = readdirSync(state).filter((file) => file.startsWith("live-")).map((file) => file.slice(5));
+	const sandboxes = ids.map((sandbox) => ({ id: sandbox, state: readFileSync(live(sandbox), "utf8") }));
+	const matches = process.argv.includes("repo=" + (process.env.FAKE_BOAT_REPO || "wallpaperdb"));
+	print({ sandboxes: matches ? sandboxes.filter((sandbox) => ["stopped", "error"].includes(sandbox.state)) : [] });
 } else if (command === "stop") {
 	// Like boat, a stop erases a sandbox that has no snapshots.
 	if (existsSync(snapshot(id))) writeFileSync(live(id), "stopping");
 	else rmSync(live(id), { force: true });
 } else if (command === "snapshots") {
 	const ids = readdirSync(state).filter((file) => file.startsWith("snapshot-")).map((file) => file.slice(9));
-	print({ snapshots: ids.map((sandboxId) => ({ sandboxId })) });
+	const padding = "x".repeat(Number(process.env.FAKE_BOAT_SNAPSHOT_BYTES || "0"));
+	print({ snapshots: ids.map((sandboxId) => ({ sandboxId, padding })) });
 } else if (command === "snapshot") {
 	rmSync(snapshot(rest[rest.indexOf("--all") + 1]), { force: true });
 } else if (command === "ssh") {
@@ -280,6 +293,39 @@ describe("boat sandbox", commandTests, () => {
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain("bx_fake1 is still running");
 		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(true);
+	});
+
+	test("stop keeps the record when boat can't report the sandbox", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		const result = f.boat("stop", { FAKE_BOAT_OFFLINE: "1" });
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("could not reach the API");
+		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(true);
+	});
+
+	test("stop discards the snapshots of a failed sandbox and forgets it", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		const result = f.boat("stop", { FAKE_BOAT_STOPPED: "error" });
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(f.hasSnapshot("bx_fake1")).toBe(false);
+		expect(existsSync(join(f.checkout, ".boat", "default"))).toBe(false);
+	});
+
+	test("start discards expired snapshots from a snapshot list of several megabytes", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		f.expire("bx_fake1");
+
+		const result = f.boat("start", { FAKE_BOAT_SNAPSHOT_BYTES: "3000000" });
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(f.hasSnapshot("bx_fake1")).toBe(false);
 	});
 
 	test("stop forgets a sandbox that boat already erased", (t) => {

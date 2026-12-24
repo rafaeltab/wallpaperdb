@@ -108,40 +108,59 @@ function field(value: unknown, key: string): unknown {
 		: undefined;
 }
 
-/** Undefined when boat no longer has the sandbox. */
-function sandboxInfo(id: string) {
+/** Undefined only when boat no longer has the sandbox. */
+function sandboxState(id: string) {
 	const result = capture("boat", ["info", id, "--json"]);
-	if (result.status !== 0) return undefined;
-	const sandbox = field(jsonLines(result.stdout)[0], "sandbox");
-	const state = field(sandbox, "state");
-	if (typeof state !== "string")
-		throw new BoatError(`boat info ${id} reported no state.`);
-	return { state, repo: field(field(sandbox, "labels"), "repo") };
+	const output = jsonLines(`${result.stdout}\n${result.stderr}`);
+	if (output.some((line) => line.code === "not_found")) return undefined;
+	const state = field(field(output[0], "sandbox"), "state");
+	if (result.status !== 0 || typeof state !== "string")
+		throw new BoatError(
+			`boat info ${id} failed (${result.status}): ${result.stderr.trim() || result.stdout.trim()}`,
+		);
+	return state;
 }
 
 function isLive(id: string) {
-	return liveStates.has(sandboxInfo(id)?.state ?? "");
+	return liveStates.has(sandboxState(id) ?? "");
+}
+
+function discardSnapshots(id: string) {
+	check("boat", ["snapshot", "delete", "--all", id, "--yes", "--json"]);
+}
+
+function listIds(args: string[], list: string, key: string) {
+	const output = check("boat", [...args, "--json"], {
+		maxBuffer: 256 * 1024 * 1024,
+	});
+	return new Set(
+		jsonLines(output)
+			.flatMap((page) => page[list])
+			.map((item) => field(item, key))
+			.filter((id) => typeof id === "string"),
+	);
 }
 
 /**
  * Stopped sandboxes stay on boat so their CPU and memory usage can be read
  * later. Their snapshots hold the copied secrets and are never resumed.
  */
-function discardStoppedSnapshots() {
-	const ids = new Set<string>();
-	for (const page of jsonLines(
-		check("boat", ["snapshots", "--all", "--json"]),
-	)) {
-		const snapshots = Array.isArray(page.snapshots) ? page.snapshots : [];
-		for (const snapshot of snapshots) {
-			const id = field(snapshot, "sandboxId");
-			if (typeof id === "string") ids.add(id);
-		}
-	}
-	for (const id of ids) {
-		const sandbox = sandboxInfo(id);
-		if (sandbox?.state === "stopped" && sandbox.repo === "wallpaperdb")
-			check("boat", ["snapshot", "delete", "--all", id, "--yes", "--json"]);
+function discardExpiredSnapshots() {
+	try {
+		const withSnapshots = listIds(
+			["snapshots", "--all"],
+			"snapshots",
+			"sandboxId",
+		);
+		const stopped = listIds(
+			["list", "--label", "repo=wallpaperdb", "--filter", "se"],
+			"sandboxes",
+			"id",
+		);
+		for (const id of stopped) if (withSnapshots.has(id)) discardSnapshots(id);
+	} catch (error) {
+		if (!(error instanceof BoatError)) throw error;
+		console.error(`Could not discard old snapshots: ${error.message}`);
 	}
 }
 
@@ -284,13 +303,7 @@ function exec(id: string, script: string) {
 }
 
 async function start() {
-	// Sandboxes that reached their time limit still have their snapshots.
-	try {
-		discardStoppedSnapshots();
-	} catch (error) {
-		if (!(error instanceof BoatError)) throw error;
-		console.error(`Could not discard old snapshots: ${error.message}`);
-	}
+	discardExpiredSnapshots();
 	const existing = recordedId();
 	if (existing && isLive(existing)) {
 		check("boat", ["extend", existing, "--hours", String(hours), "--json"]);
@@ -344,14 +357,14 @@ async function stop() {
 	if (result.status !== 0 && isLive(id))
 		throw new BoatError(`boat stop failed: ${result.stderr.trim()}`);
 	const deadline = Date.now() + 5 * 60_000;
-	let state = sandboxInfo(id)?.state;
+	let state = sandboxState(id);
 	while (state === "stopping" && Date.now() < deadline) {
 		await setTimeout(1000);
-		state = sandboxInfo(id)?.state;
+		state = sandboxState(id);
 	}
-	if (state && state !== "stopped")
+	if (state === "stopping" || liveStates.has(state ?? ""))
 		throw new BoatError(`${id} is still ${state}. Run make boat-stop again.`);
-	discardStoppedSnapshots();
+	if (state) discardSnapshots(id);
 	rmSync(stateFile);
 	console.log(
 		state

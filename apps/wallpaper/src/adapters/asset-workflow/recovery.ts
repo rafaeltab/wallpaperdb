@@ -11,7 +11,7 @@ export const recoverConfirmation = (id: string) =>
     const decoded = decodeConfirmation(new TextEncoder().encode(payload));
     if (decoded.kind === 'invalid') return false;
     const creation = yield* Creation;
-    yield* observeWorkflow(
+    const outcome = yield* observeWorkflow(
       'wallpaper.workflow.recover-confirmation',
       decoded.context,
       {
@@ -25,9 +25,9 @@ export const recoverConfirmation = (id: string) =>
             ? creation.assetResult(decoded.result)
             : creation.sourceAccepted(decoded.confirmation);
         const outcome = yield* recovery;
-        yield* delivery.confirmationRecovered(id);
+        if (outcome !== 'requires-attention') yield* delivery.confirmationRecovered(id);
         return outcome;
       })
     );
-    return true;
+    return outcome !== 'requires-attention';
   });

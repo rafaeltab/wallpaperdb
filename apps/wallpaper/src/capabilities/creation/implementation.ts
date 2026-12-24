@@ -41,6 +41,11 @@ function resultAfterDeletion(wallpaper: DeletedWallpaper, result: AssetResult) {
     },
   };
 }
+const answersCreation = (wallpaper: LiveWallpaper, result: AssetResult) =>
+  wallpaper.commandId === result.commandId &&
+  wallpaper.creationEventId === result.creationEventId &&
+  (result.outcome === 'rejected' || (result.outcome === 'created' && Boolean(result.assetId)));
+
 export function creationLayer(ownerNamespace: string) {
   return Layer.effect(
     Creation,
@@ -95,13 +100,7 @@ export function creationLayer(ownerNamespace: string) {
               { kind: 'wallpaper', id: result.wallpaperId },
               (wallpaper) => {
                 if (wallpaper?.state === 'deleted') return resultAfterDeletion(wallpaper, result);
-                if (
-                  wallpaper?.state !== 'creating-asset' ||
-                  wallpaper.commandId !== result.commandId ||
-                  wallpaper.creationEventId !== result.creationEventId ||
-                  (result.outcome !== 'created' && result.outcome !== 'rejected') ||
-                  (result.outcome === 'created' && !result.assetId)
-                )
+                if (wallpaper?.state !== 'creating-asset' || !answersCreation(wallpaper, result))
                   return { wallpaper, result: 'ignored' };
                 wallpaper.attentionRequired = false;
                 wallpaper.state = result.outcome === 'created' ? 'awaiting-source' : 'failed';

@@ -11,6 +11,7 @@ import { connect, type NatsConnection } from 'nats';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  provisionAssetBroker,
   provisionContributorErasure,
   renderBrokerConfiguration,
 } from '../src/adapters/commands/index.js';
@@ -137,5 +138,16 @@ describe('contributor erasure broker', drivingAdapterIntegrationTests, () => {
       'Unsafe protected stream configuration'
     );
     await manager.streams.update(CONTRIBUTOR_ERASURE_STREAM, { max_age: 7 * day });
+  });
+
+  it('refuses an Asset command stream that would expire pending commands', async () => {
+    const { user, password } = authority.broker.operator;
+    const connection = await connectAs({ user: `${user}_user`, password });
+    await provisionAssetBroker(connection, authority, 'user');
+    const manager = await connection.jetstreamManager();
+    await manager.streams.update('ASSET_COMMANDS', { max_age: 300_000_000_000 });
+    await expect(provisionAssetBroker(connection, authority, 'user')).rejects.toThrow(
+      'Unsafe protected stream configuration'
+    );
   });
 });

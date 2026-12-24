@@ -11,6 +11,7 @@ import {
   sourceIntents,
   wallpaperIntents,
   workflowOutbox,
+  workflowQuarantine,
 } from '../../db/schema.js';
 import { decide, type Query, type Transaction } from './database.js';
 import { assetDeletionMessage, wallpaperDeletedMessage } from './messages.js';
@@ -51,6 +52,10 @@ export async function contributorErased(tx: Transaction, contributor: Creator) {
 async function applyRemoval(tx: Transaction, { wallpaper, assetDeletion, announcement }: Removal) {
   await tx.delete(sourceIntents).where(eq(sourceIntents.wallpaperId, wallpaper.id));
   await tx.delete(workflowOutbox).where(eq(workflowOutbox.wallpaperId, wallpaper.id));
+  // Only a retained Source confirmation has its Asset ID here. A retained creation result stays:
+  // recovering it is what deletes the late Asset.
+  if (wallpaper.assetId)
+    await tx.delete(workflowQuarantine).where(eq(workflowQuarantine.assetId, wallpaper.assetId));
   await tx
     .update(wallpaperIntents)
     .set({ contributorId: null, key: null, assetId: wallpaper.assetId, state: wallpaper })

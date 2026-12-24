@@ -7,12 +7,16 @@ import type {
   FactoryV2CommandReceipt,
   FactoryV2Snapshot,
 } from '@wallpaperdb/factory-http-contract';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
+import { protocol, serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { initializeState } from '@wallpaperdb/factory-platform';
 import type { ExecutionSettings } from '@wallpaperdb/factory-capabilities/job';
 
 export type Running = Awaited<ReturnType<typeof startFactory>>;
+// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1428
+export const quarantinedTests = {
+  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+};
 export async function composed(
   check: (fixture: {
     running: Running;

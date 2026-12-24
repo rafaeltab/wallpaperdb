@@ -234,7 +234,7 @@ export async function openPictureSource(
       work.add(controller);
       try {
         const result = await runJob(
-          { action: 'process', file, crop, policy, limits },
+          { action: 'process', file, crop, policy, limits, frameCount: preview.frameCount },
           controller.signal
         );
         if (result.blob.type !== policy.output.mimeType)

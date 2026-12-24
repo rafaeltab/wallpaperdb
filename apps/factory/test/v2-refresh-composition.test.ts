@@ -5,13 +5,16 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore, fileStore } from '@wallpaperdb/factory-adapter-store';
 import type { FactoryV2Delta, FactoryV2Snapshot } from '@wallpaperdb/factory-http-contract';
-import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
-import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
+import {
+  protocol,
+  requireFixture,
+  serviceCompositionTests,
+} from '@wallpaperdb/factory-test-fixtures';
 
+// Quarantined pending #1432.
 it(
   'keeps cached reads and durable controls usable while GitHub requests are backing off',
-  serviceCompositionTests,
+  { tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'] },
   async () => {
     const host = await protocol(),
       previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };

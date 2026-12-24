@@ -7,15 +7,13 @@ import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
-// Quarantined pending #1253 (intermittent late implementer launch under load).
-const quarantinedServiceCompositionTests = {
-  ...serviceCompositionTests,
-  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-};
-
 const prerequisite = 573;
 const dependent = 581;
 const observation = { timeout: 10000, interval: 30 };
+// Several scheduler passes in a row: up to 22 s on a loaded 2-CPU machine.
+const publicationAndPlanning = { timeout: 40000, interval: 30 };
+// One planning pass: up to 10.4 s on that machine.
+const dependentLaunch = { timeout: 20000, interval: 30 };
 type Host = Awaited<ReturnType<typeof protocol>>;
 
 const issue = (number: number, title: string, body: string, ready: boolean) => ({
@@ -94,9 +92,15 @@ const implementerStarts = async (host: Host) =>
     (call) => call.args[1] === 'start' && call.args.includes('--worktree')
   );
 
+const plannerStarts = async (host: Host) =>
+  (await host.calls()).filter(
+    (call) =>
+      call.args[1] === 'start' && call.args.some((arg: string) => arg.includes('automatic plan'))
+  );
+
 it(
   'composes capacity, explicit code inclusion, base verification and automatic implementer launch',
-  quarantinedServiceCompositionTests,
+  { ...serviceCompositionTests, timeout: 90000 },
   () =>
     composed(async (host, state) => {
       await host.save({ lost: false, complete: true, base: host.base });
@@ -116,11 +120,15 @@ it(
         const started = await running.start(prerequisite);
         if (started.kind !== 'job') throw new Error('Prerequisite job did not start');
         const factory = running;
+        // The ready pull request starts a planning cycle. Closing during that cycle would leave
+        // the restarted Factory to recover it before it can plan the dependent.
         await vi.waitFor(async () => {
-          expect((await factory.schedule()).jobs[0]).toMatchObject({
-            delivery: { stage: 'ci', ready: true },
-          });
-        }, observation);
+          const planned = await plannerStarts(host);
+          const { jobs, state: current } = await factory.schedule();
+          expect(jobs[0]).toMatchObject({ delivery: { stage: 'ci', ready: true } });
+          expect(planned, 'Factory did not plan after publishing').not.toEqual([]);
+          expect(current.cycle, 'The planning cycle never finished').toBeUndefined();
+        }, publicationAndPlanning);
         const published = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
         const pr = Number(published.url.split('/').at(-1));
         const head: string = published.headRefOid;
@@ -131,7 +139,7 @@ it(
         running = await startFactory(configuration(host, state));
         await vi.waitFor(async () => {
           expect(await implementerStarts(host)).toHaveLength(2);
-        }, observation);
+        }, dependentLaunch);
         const scheduled = await Effect.runPromise(fileScheduleStore(state).read());
         expect(scheduled.admissions.find(({ issue }) => issue === dependent)).toMatchObject({
           includeCodeFromIssues: [prerequisite],

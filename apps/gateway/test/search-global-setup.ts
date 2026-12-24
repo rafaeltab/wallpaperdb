@@ -6,6 +6,14 @@ import { OpenSearchContainer, type StartedOpenSearchContainer } from '@wallpaper
 import type { TestProject } from 'vitest/node';
 
 /**
+ * The wallpaper mapping makes OpenSearch allocate buffers over 512 KiB. In G1's default 1 MiB
+ * regions those are humongous: they don't count toward the young collection trigger, so garbage
+ * alone can pass the 95% parent breaker, and OpenSearch answers 429 because it forces a
+ * collection at most every 5 s. In 4 MiB regions they are ordinary young objects.
+ */
+const avoidHumongousBuffers = '-XX:G1HeapRegionSize=4m';
+
+/**
  * Own one physical server for this invocation, started on the first request from a
  * selected test; workers own their indices and clients. Tag-filtered runs that select
  * no search tests start no container.
@@ -16,6 +24,7 @@ export default async function setup(project: TestProject) {
     if (!started) {
       const attempt = new OpenSearchContainer('opensearchproject/opensearch:2')
         .withSecurityEnabled(false)
+        .withEnvironment({ OPENSEARCH_JAVA_OPTS: avoidHumongousBuffers })
         .start();
       started = attempt;
       // A failed start does not stay cached; the next request from a worker retries.

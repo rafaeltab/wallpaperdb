@@ -8,6 +8,7 @@ import { Context, Effect, Exit, Layer } from 'effect';
 import { download } from './download.js';
 import { stagedFile } from './staged-file.js';
 import {
+  absent,
   Bounded,
   bounded,
   candidateKey,
@@ -15,6 +16,7 @@ import {
   createTransferBudget,
   materializedKey,
   parseMandatoryInspection,
+  reclaimedBytes,
   sourceKey,
   SourceStorageError,
   stageVerified,
@@ -111,7 +113,7 @@ export function sourceStorageLayer(options: Options) {
           catch: (cause) =>
             cause instanceof Bounded
               ? new SourceFailure({ operation, cause: cause.cause, bound: cause.bound })
-              : new SourceFailure({ operation, cause }),
+              : new SourceFailure({ operation, cause, ...absent(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Source storage operation failed', { operation, cause: error.cause })
@@ -157,7 +159,7 @@ export function sourceStorageLayer(options: Options) {
         }
         if (reclaimed) {
           body.destroy();
-          throw new SourceStorageError({ message: 'Reclaimed Source bytes' });
+          throw new SourceStorageError({ message: reclaimedBytes });
         }
         streams.add(body);
         body.once('close', () => streams.delete(body));

@@ -5,14 +5,9 @@ import { startFactory } from '../src/composition/index.js';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
-// Quarantined pending #1253 (intermittent missing observer file under load).
-const quarantinedServiceCompositionTests = {
-  ...serviceCompositionTests,
-  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
-};
 it(
   'bounds HTTP draining and cancels held observer subscriptions while preserving external work',
-  quarantinedServiceCompositionTests,
+  serviceCompositionTests,
   async () => {
     const host = await protocol({ origin: true, manualIssues: [576] });
     const oldPath = process.env.PATH;
@@ -39,9 +34,15 @@ it(
         const request = fetch(`${origin}/api/v2/board`)
           .then((response) => response.text())
           .catch(() => null);
-        await vi.waitFor(async () => {
-          expect(await readFile(join(host.directory, 'observing-websocket'), 'utf8')).toBe('held');
-        });
+        // Factory opens the thread subscription in the background after start() resolves.
+        await vi.waitFor(
+          async () => {
+            expect(await readFile(join(host.directory, 'observing-websocket'), 'utf8')).toBe(
+              'held'
+            );
+          },
+          { timeout: 30000 }
+        );
         const started = performance.now();
         await running.close();
         expect(performance.now() - started).toBeLessThan(8000);

@@ -53,6 +53,7 @@ async function firstSources(
           Layer.succeed(LifecycleStore, {
             accept: () => Effect.die('unused'),
             find: (id) => Effect.succeed(id === asset.id && !options.deleted ? asset : null),
+            owned: () => Effect.die('unused'),
           })
         )
       )

@@ -118,6 +118,7 @@ it(
         Layer.provide(
           Layer.succeed(LifecycleStore, {
             find: () => Effect.succeed(null),
+            owned: () => Effect.succeed([]),
             accept: (input) =>
               Effect.sync(() => {
                 accepted.push(input);

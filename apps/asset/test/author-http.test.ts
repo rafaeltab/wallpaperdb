@@ -23,6 +23,7 @@ it(
       }),
       Layer.succeed(Lifecycle, {
         command: () => Effect.die('No HTTP creation route'),
+        owned: () => Effect.die('No Owner list route'),
         inspect: (owner, assetId) =>
           Effect.sync(() => {
             owners.push(owner);
@@ -102,6 +103,7 @@ it.each(['authentication', 'persistence'] as const)(
       }),
       Layer.succeed(Lifecycle, {
         command: () => Effect.die('unused'),
+        owned: () => Effect.die('unused'),
         inspect: () => Effect.fail(new LifecycleFailure({ operation: 'find', cause })),
       })
     );

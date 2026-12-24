@@ -1,6 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
+import type { ServiceAuthenticator } from '@wallpaperdb/auth/service';
+import { z } from 'zod';
 import { AuthorAuthentication } from '../adapters/authors/index.js';
 import { Lifecycle } from '../capabilities/lifecycle/index.js';
 export interface AuthorExecution {
@@ -73,4 +75,55 @@ export function registerAuthorRoutes(app: FastifyInstance, execution?: AuthorExe
       }
     }
   );
+}
+const ownerPage = z
+  .object({
+    ownerSubject: z.string().min(1).max(256),
+    cursor: z
+      .string()
+      .regex(/^[1-9][0-9]{0,15}$/)
+      .transform(Number)
+      .pipe(z.number().safe())
+      .optional(),
+  })
+  .strict();
+/** Internal: a calling service lists an Owner's live Assets for a data export; see ADR 0018.
+ * The Owner travels in the body because request URLs reach logs and traces. */
+export function registerOwnerReadRoutes(
+  app: FastifyInstance,
+  execution: AuthorExecution,
+  authenticate: ServiceAuthenticator<string>
+) {
+  app.post('/internal/owned-assets', { schema: { hide: true } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const refuse = (status: number, name: string, title: string) =>
+      reply
+        .code(status)
+        .type('application/problem+json')
+        .send(problem(status, name, title));
+    const caller = authenticate(request.headers.authorization);
+    if (!caller) return refuse(401, 'unauthorized', 'Authentication required');
+    const parsed = ownerPage.safeParse(request.body);
+    if (!parsed.success) return refuse(400, 'invalid-request', 'Invalid request');
+    const { ownerSubject, cursor } = parsed.data;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    reply.raw.once('close', abort);
+    try {
+      const page = await execution.run(
+        Lifecycle.use((lifecycle) => lifecycle.owned(caller, ownerSubject, cursor)).pipe(
+          Effect.catch(() => Effect.succeed(null))
+        ),
+        request.headers,
+        controller.signal
+      );
+      if (!page) return refuse(503, 'service-unavailable', 'Service unavailable');
+      return reply.send({
+        assets: page.assets.map(({ id, ...asset }) => ({ assetId: id, ...asset })),
+        ...(page.next === null ? {} : { nextCursor: String(page.next) }),
+      });
+    } finally {
+      reply.raw.off('close', abort);
+    }
+  });
 }

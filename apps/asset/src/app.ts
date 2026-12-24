@@ -1,3 +1,4 @@
+import { serviceAuthenticator } from '@wallpaperdb/auth/service';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -476,6 +477,7 @@ export async function createApp(
     {
       ...options,
       authorServices: authority.authors,
+      authenticateService: serviceAuthenticator({ user: config.userExportServiceToken }),
       sourceServices: authority.sourceAuthors,
       temporaryPictureServices: authority.pictureAuthors,
       firstSourceServices: authority.firstSources,

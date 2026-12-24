@@ -1,0 +1,1 @@
+CREATE INDEX "owned_assets_live_owner_position" ON "owned_assets" USING btree ("owner_namespace","owner_subject","position") WHERE "owned_assets"."deleted_at" IS NULL;

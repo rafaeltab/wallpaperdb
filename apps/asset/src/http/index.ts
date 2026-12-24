@@ -7,7 +7,12 @@ import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Context, Effect, FiberSet, Layer, ManagedRuntime, Schema } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Availability } from '../capabilities/availability/index.js';
-import { registerAuthorRoutes, type AuthorExecution as AuthorExecutionPort } from './authors.js';
+import type { ServiceAuthenticator } from '@wallpaperdb/auth/service';
+import {
+  registerAuthorRoutes,
+  registerOwnerReadRoutes,
+  type AuthorExecution as AuthorExecutionPort,
+} from './authors.js';
 import { AuthorAuthentication } from '../adapters/authors/index.js';
 import { Lifecycle } from '../capabilities/lifecycle/index.js';
 import { tracingLayer } from '../runtime.js';
@@ -250,6 +255,17 @@ const allowedOrigins = ({ nodeEnv }: HttpConfig) =>
   nodeEnv === 'development'
     ? [/^https?:\/\/localhost:\d+$/, /^https?:\/\/127\.0\.0\.1:\d+$/]
     : false;
+async function registerOwnerReads(
+  app: FastifyInstance,
+  options: {
+    readonly authorServices?: unknown;
+    readonly authenticateService?: ServiceAuthenticator<'user'>;
+  },
+  execution: () => Promise<AuthorExecutionPort>
+) {
+  if (options.authorServices && options.authenticateService)
+    registerOwnerReadRoutes(app, await execution(), options.authenticateService);
+}
 export async function createHttpApp<
   E,
   EAuthor = never,
@@ -270,6 +286,7 @@ export async function createHttpApp<
     readonly analysisServiceToken?: string;
     /** User's credential; without it every first Source is refused. */
     readonly firstSourceServiceToken?: string;
+    readonly authenticateService?: ServiceAuthenticator<string>;
   } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary> = {}
 ): Promise<FastifyInstance> {
   const graph = Layer.mergeAll(
@@ -489,6 +506,7 @@ export async function createHttpApp<
         app,
         options.authorServices ? await runtime.runPromise(AuthorExecution) : undefined
       );
+    await registerOwnerReads(app, options, () => runtime.runPromise(AuthorExecution));
     await app.ready();
     app.connectionsState.connectionsInitialized = true;
     return app;

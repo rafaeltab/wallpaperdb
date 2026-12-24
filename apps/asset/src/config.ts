@@ -34,6 +34,7 @@ const configSchema = z.object({
   // User's credential for the first Source of its Assets
   firstSourceServiceToken: z.string().min(1).optional(),
   assetStream: z.string().min(1).default('ASSET'),
+  userExportServiceToken: z.string().min(32).optional(),
 });
 
 export type Config = z.infer<typeof configSchema> & { readonly authority?: Authority };
@@ -69,6 +70,7 @@ export function loadConfig(): Config {
     analysisServiceToken: process.env.ASSET_ANALYSIS_SERVICE_TOKEN,
     firstSourceServiceToken: process.env.ASSET_FIRST_SOURCE_SERVICE_TOKEN,
     assetStream: getEnv('ASSET_STREAM', 'ASSET'),
+    userExportServiceToken: process.env.USER_EXPORT_SERVICE_TOKEN || undefined,
   };
 
   return {

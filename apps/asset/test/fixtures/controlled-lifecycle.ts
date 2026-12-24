@@ -8,7 +8,7 @@ import {
 export function controlledLifecycle() {
   let revision = 'revision-1';
   let sequence = 0;
-  const assets = new Map<string, OwnedAsset>();
+  const assets = new Map<string, OwnedAsset & { position: number; createdAt: string }>();
   const deleted = new Map<string, string>();
   const commands = new Map<
     string,
@@ -43,6 +43,8 @@ export function controlledLifecycle() {
                 applicationId: input.applicationId,
                 assetType: decision.assetType,
                 owner: decision.owner,
+                position: sequence,
+                createdAt: new Date(sequence * 1000).toISOString(),
               })
             );
             result = { ...input.correlation, outcome: 'created', assetId: id };
@@ -72,7 +74,26 @@ export function controlledLifecycle() {
           return result;
         });
       }),
-    find: (id) => Effect.sync(() => structuredClone(assets.get(id) ?? null)),
+    find: (id) =>
+      Effect.sync(() => {
+        const asset = assets.get(id);
+        if (!asset) return null;
+        const { position: _position, createdAt: _createdAt, ...owned } = asset;
+        return structuredClone(owned);
+      }),
+    owned: (owner, after, limit) =>
+      Effect.sync(() =>
+        [...assets.values()]
+          .filter(
+            (asset) =>
+              asset.owner.namespace === owner.namespace &&
+              asset.owner.subject === owner.subject &&
+              asset.position > after
+          )
+          .sort((left, right) => left.position - right.position)
+          .slice(0, limit)
+          .map(({ owner: _owner, ...asset }) => structuredClone(asset))
+      ),
   };
   return {
     port,

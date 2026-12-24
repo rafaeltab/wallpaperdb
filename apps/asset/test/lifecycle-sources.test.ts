@@ -29,6 +29,7 @@ it(
             Layer.succeed(Lifecycle, {
               command: () => Effect.die('unused'),
               inspect: () => Effect.die('empty inspection must be replaced'),
+              owned: () => Effect.die('unused'),
             }),
             Layer.succeed(Sources, {
               selectDefault: () => Effect.succeed({ kind: 'unavailable' }),

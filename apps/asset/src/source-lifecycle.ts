@@ -9,6 +9,7 @@ export const lifecycleSourceInspectionLayer = Layer.effect(
     const sources = yield* Sources;
     return Lifecycle.of({
       command: lifecycle.command,
+      owned: lifecycle.owned,
       inspect: (owner, assetId) =>
         sources
           .list(owner, assetId)

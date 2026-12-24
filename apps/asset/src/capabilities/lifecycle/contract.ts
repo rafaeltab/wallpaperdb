@@ -96,8 +96,8 @@ export interface Acceptance {
  * makes the bytes it still retains due at once, including those of Assets deleted
  * earlier. Until the fence ends, creation for that Owner is rejected and its subject
  * is not recorded. An erasure is serialized with every creation for the same Owner.
- * Only the fence knows which Owner a command erased, so reuse of its identity for
- * another Owner is rejected only while the fence lasts. */
+ * Only the fence knows which Owner a command erased, and it names just the latest
+ * command, so reuse of an older one for another Owner repeats its first result. */
 export interface LifecycleStorePort {
   readonly accept: (input: Acceptance) => Effect.Effect<CommandResult, LifecycleFailure>;
   readonly find: (assetId: string) => Effect.Effect<OwnedAsset | null, LifecycleFailure>;

@@ -207,16 +207,16 @@ it(
       },
     };
     const next = async (consumer: typeof results, commandId: string) => {
-      for (let index = 0; index < 30; index++) {
-        const message = await consumer.next({ expires: 5000 });
-        if (!message) throw new Error('Missing command result');
-        const event = message.json<{
+      for (let i = 0; i < 30; i++) {
+        const msg = await consumer.next({ expires: 5000 });
+        if (!msg) throw new Error('Missing result');
+        const ev = msg.json<{
           data: { commandId: string; assetId: string; outcome: string; reason?: string };
         }>();
-        message.ack();
-        if (event.data.commandId === commandId) return event.data;
+        msg.ack();
+        if (ev.data.commandId === commandId) return ev.data;
       }
-      throw new Error('Result backlog exceeded bounded test fixture');
+      throw new Error('Backlog exceeded');
     };
     try {
       await application.jetstream().publish('asset.commands.user.create', JSON.stringify(create));
@@ -225,6 +225,7 @@ it(
       const deletion = {
         ...context,
         id: 'terminal-delete-event',
+        time: new Date(Date.now() - 40 * 864e5).toISOString(),
         type: 'asset.command.delete',
         data: {
           commandId: 'terminal-broker-delete',

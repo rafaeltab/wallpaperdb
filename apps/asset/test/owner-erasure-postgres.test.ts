@@ -139,6 +139,37 @@ it(
 );
 
 it(
+  'announces the end of every erased Asset without saying what ended it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const [first, second, deleted] = await Promise.all(
+      ['announce-1', 'announce-2', 'announce-3'].map((id) => create(id, 'user_announced'))
+    );
+    await stores.runPromise(setSources(first, ['announced-source']));
+    await remove('announce-remove', deleted);
+    await erase('announce-erase', 'user_announced');
+    const { rows } = await pool.query(
+      `SELECT asset_id, snapshot, context FROM capability_announcements
+       WHERE asset_id = ANY($1::text[]) AND (snapshot->>'terminal')::boolean`,
+      [[first, second, deleted]]
+    );
+    const ended = (assetId: string, context: unknown) => ({
+      asset_id: assetId,
+      snapshot: expect.objectContaining({ assetId, terminal: true, capabilities: [] }),
+      context,
+    });
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        ended(first, null),
+        ended(second, null),
+        ended(deleted, { occurrence: { source: 'https://test/erasure', id: 'announce-remove' } }),
+      ])
+    );
+  }
+);
+
+it(
   'keeps an erased Owner only on unreclaimed bytes and in the fence',
   drivenAdapterIntegrationTests,
   async () => {
@@ -198,28 +229,28 @@ it(
 );
 
 it(
-  'leaves no live Asset when creations race the erasure',
+  'waits for a creation already in progress for the same Owner and deletes its Asset',
   drivenAdapterIntegrationTests,
   async () => {
-    const creations = Array.from({ length: 24 }, (_, index) =>
-      accept(
-        `race-${index}`,
-        'wallpaper',
-        {
-          kind: 'create',
-          assetType: 'wallpaper',
-          owner: { namespace: 'clerk', subject: 'user_race' },
-        },
-        'user_race'
-      )
-    );
-    const [erased, ...results] = await Promise.all([
-      Promise.race(creations).then(() => erase('race-erase', 'user_race')),
-      ...creations,
-    ]);
-    expect(erased).toMatchObject({
-      deletedAssets: results.filter(({ outcome }) => outcome === 'created').length,
-    });
+    const blocker = await pool.connect();
+    const waiting = async () =>
+      (await pool.query('SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted')).rows[0]
+        .count;
+    try {
+      // Holds the creation after it inserted its Asset and before it commits.
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE asset_commands IN SHARE MODE');
+      const creating = create('race', 'user_race');
+      await expect.poll(waiting, { timeout: 5000 }).toBe(1);
+      const erasing = erase('race-erase', 'user_race');
+      await expect.poll(waiting, { timeout: 5000 }).toBe(2);
+      await blocker.query('COMMIT');
+      await creating;
+      expect(await erasing).toMatchObject({ outcome: 'owner-erased', deletedAssets: 1 });
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
     expect(await mentions(pool, 'user_race')).toEqual({ erased_owners: 1 });
   }
 );

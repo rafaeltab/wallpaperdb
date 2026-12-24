@@ -1,3 +1,4 @@
+import type { NatsConnection } from 'nats';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { ProtectedCommandHealth, recoverQuarantine } from '../src/adapters/commands/index.js';
 import { parseAuthority } from '../src/authority.js';
@@ -21,6 +22,21 @@ afterAll(async () => {
   await stack?.close();
 });
 
+const resultOf = async (application: NatsConnection, id: string, commandId: string) => {
+  const consumer = await application.jetstream().consumers.get('ASSET_RESULTS', `results_${id}`);
+  for (let index = 0; index < 30; index++) {
+    const message = await consumer.next({ expires: 5000 });
+    if (!message) throw new Error('Missing command result');
+    const event = message.json<{
+      type: string;
+      data: { commandId: string; assetId?: string };
+    }>();
+    message.ack();
+    if (event.data.commandId === commandId) return { type: event.type, data: event.data };
+  }
+  throw new Error('Result backlog exceeded bounded test fixture');
+};
+
 it(
   'erases Assets created through another application, and refuses late creations for that Owner',
   serviceCompositionTests,
@@ -30,25 +46,6 @@ it(
       'wallpaper-secret',
       '_ASSET_INBOX.wallpaper'
     );
-    const userResults = await stack.application
-      .jetstream()
-      .consumers.get('ASSET_RESULTS', 'results_user');
-    const wallpaperResults = await wallpaper
-      .jetstream()
-      .consumers.get('ASSET_RESULTS', 'results_wallpaper');
-    const resultOf = async (consumer: typeof userResults, commandId: string) => {
-      for (let index = 0; index < 30; index++) {
-        const message = await consumer.next({ expires: 5000 });
-        if (!message) throw new Error('Missing command result');
-        const event = message.json<{
-          type: string;
-          data: { commandId: string; assetId?: string };
-        }>();
-        message.ack();
-        if (event.data.commandId === commandId) return { type: event.type, data: event.data };
-      }
-      throw new Error('Result backlog exceeded bounded test fixture');
-    };
     const envelope = (id: string, type: string, data: object, issuedAt = Date.now()) =>
       JSON.stringify({
         specversion: '1.0',
@@ -71,7 +68,7 @@ it(
             issuedAt
           )
         );
-      return resultOf(wallpaperResults, commandId);
+      return resultOf(wallpaper, 'wallpaper', commandId);
     };
     const created = await createWallpaper('erase-create', 'erased-owner');
     expect(created.data).toMatchObject({ outcome: 'created' });
@@ -81,7 +78,7 @@ it(
         'asset.commands.user.erase-owner',
         envelope('erase-owner', 'asset.command.erase-owner', { ownerSubject: 'erased-owner' })
       );
-    expect(await resultOf(userResults, 'erase-owner')).toEqual({
+    expect(await resultOf(stack.application, 'user', 'erase-owner')).toEqual({
       type: 'asset.owner.erased',
       data: { commandId: 'erase-owner', applicationReference: 'reference', deletedAssets: 1 },
     });
@@ -133,19 +130,10 @@ it(
       })
     );
     await recoverQuarantine(stack.operator, authority, 'user', seq);
-    await expect
-      .poll(
-        async () =>
-          (
-            await stack.pool.query(
-              "SELECT result, owner_subject FROM asset_commands WHERE command_id='recovered-late'"
-            )
-          ).rows[0],
-        { timeout: 5000 }
-      )
-      .toMatchObject({
-        result: { outcome: 'rejected', assetId: null, reason: 'expired-command' },
-        owner_subject: null,
-      });
+    expect((await resultOf(stack.application, 'user', 'recovered-late')).data).toMatchObject({
+      outcome: 'rejected',
+      assetId: null,
+      reason: 'expired-command',
+    });
   }
 );

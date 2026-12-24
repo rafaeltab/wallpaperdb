@@ -176,7 +176,7 @@ async function reclaimAtOnce(tx: Transaction, owner: Owner, now: Date) {
 
 /** Ends live Assets of one owner, whose rows the caller has locked. Every deletion goes through
  * here, so every one also forgets the owner and announces its terminal snapshot. It works on whole
- * sets so an owner's erasure stays within one bounded transaction. */
+ * sets, so an owner with tens of thousands of Assets still fits the store's deadline. */
 async function persistDeletions(
   tx: Transaction,
   {

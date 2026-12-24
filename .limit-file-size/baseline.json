@@ -38,7 +38,7 @@
     "apps/factory/test/sqlite.test.ts": [20001],
     "apps/factory/test/v2-commands-composition.test.ts": [74006],
     "apps/factory/test/v2-live.test.ts": [270499],
-    "apps/factory/test/v2-refresh-composition.test.ts": [27710],
+    "apps/factory/test/v2-refresh-composition.test.ts": [27699],
     "apps/gateway/src/adapters/opensearch/index.ts": [24509],
     "apps/gateway/test/graphql-security.test.ts": [40129],
     "apps/gateway/test/graphql.test.ts": [29653],

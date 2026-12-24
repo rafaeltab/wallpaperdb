@@ -1,10 +1,8 @@
 import { lifecycleStoreContract } from './contracts/lifecycle-store.js';
 import { once } from 'node:events';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import {
   LifecycleStore,
@@ -12,11 +10,13 @@ import {
   type Acceptance,
 } from '../src/capabilities/lifecycle/index.js';
 import { initializeLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 import { activateAs, activation } from './fixtures/authority.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 let runtime: ManagedRuntime.ManagedRuntime<LifecycleStore | ResultOutbox, unknown>;
 const input: Acceptance = {
   context: { occurrence: { source: 'https://test/app', id: 'occurrence-1' } },
@@ -32,8 +32,8 @@ const input: Acceptance = {
 };
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
   await activateAs(container, 'revision-1');
   runtime = ManagedRuntime.make(
     lifecyclePostgresLayer({
@@ -47,7 +47,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await runtime?.dispose();
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 beforeEach(async () => {

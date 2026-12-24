@@ -7,10 +7,7 @@ import {
   DockerTesterBuilder,
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Context, Effect, Layer, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
 import sharp from 'sharp';
 import { expect } from 'vitest';
 import { AuthorAuthentication } from '../../src/adapters/authors/index.js';
@@ -47,6 +44,7 @@ import {
   type RenditionProcessingJob,
 } from '../../src/capabilities/sources/index.js';
 import { createHttpApp } from '../../src/http/index.js';
+import { migrateAsset, openPool } from '../helpers/postgres.js';
 import { authorityFixture } from './authority.js';
 
 export const authority = parseAuthority(authorityFixture());
@@ -93,8 +91,8 @@ export async function startMaterializationStack(
   const tester = new Tester().withS3().withS3Bucket(bucket);
   await tester.setup();
   const postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
-  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  const { pool, close: closePool } = openPool(postgres.getConnectionUri());
+  await migrateAsset(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   const s3 = tester.getS3();
   const stagingDir = await mkdtemp(join(tmpdir(), 'materialization-staging-'));
@@ -374,7 +372,7 @@ export async function startMaterializationStack(
       await lifecycle.dispose();
       await limiter.dispose();
       await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-      await pool.end();
+      await closePool();
       await postgres.stop();
       await tester.destroy();
     },

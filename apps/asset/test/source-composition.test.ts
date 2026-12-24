@@ -7,7 +7,7 @@ import {
 import { GenericContainer, Wait } from 'testcontainers';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, type NatsConnection } from 'nats';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import sharp from 'sharp';
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
@@ -19,6 +19,7 @@ import {
   sourcePostgresLayer,
   sourceConfirmationsLayer,
   SourceConfirmationHealth,
+  sourceStorageLayer,
 } from '../src/adapters/sources/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
 import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
@@ -29,7 +30,6 @@ import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
-import { sourceStorageLayer } from '../src/adapters/sources/index.js';
 import {
   inspectionPostgresLayer,
   inspectionWorkerLayer,
@@ -37,7 +37,7 @@ import {
   InspectionHealth,
 } from '../src/adapters/inspection/index.js';
 import { inspectionLayer } from '../src/capabilities/inspection/index.js';
-import { migrateAsset } from './helpers/postgres.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests as svc } from './helpers/tags.js';
 const authority = parseAuthority(authorityFixture());
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
@@ -45,12 +45,13 @@ const tester = new Tester().withS3().withS3Bucket('composition-private');
 let postgres: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let broker: Awaited<ReturnType<GenericContainer['start']>>;
 let pool: Pool;
+let close: () => Promise<void>;
 let application: NatsConnection;
 let url: string;
 beforeAll(async () => {
   await tester.setup();
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  ({ pool, close } = openPool(postgres.getConnectionUri()));
   await migrateAsset(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   broker = await new GenericContainer('nats:2.10-alpine')
@@ -83,7 +84,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => {
   await application?.close();
-  await pool?.end();
+  await close?.();
   await broker?.stop();
   await postgres?.stop();
   await tester.destroy();

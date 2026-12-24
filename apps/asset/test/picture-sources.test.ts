@@ -5,10 +5,8 @@ import {
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import sharp from 'sharp';
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
@@ -24,6 +22,7 @@ import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { pictureAnimation } from './fixtures/animation.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const authority = parseAuthority(authorityFixture());
@@ -31,15 +30,16 @@ const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3Tes
 const tester = new Tester().withS3().withS3Bucket('picture-source-private');
 let postgres: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   await tester.setup();
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: postgres.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(postgres.getConnectionUri()));
+  await migrateAsset(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
 }, 60000);
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await postgres?.stop();
   await tester.destroy();
 });

@@ -6,11 +6,11 @@ import {
   type PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import type { FastifyInstance } from 'fastify';
-import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { createApp } from '../../src/app.js';
 import type { Config } from '../../src/config.js';
 import * as schema from '../../src/db/schema.js';
+import { openPool } from '../helpers/postgres.js';
 
 export interface InProcessAssetOptions {
   configOverrides?: Partial<Config>;
@@ -30,7 +30,7 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
     const options = this.options;
     return class extends Base {
       app: FastifyInstance | null = null;
-      fixturePool: Pool | null = null;
+      fixtureDatabase: ReturnType<typeof openPool> | null = null;
       _appInitialized = false;
       withInProcessApp() {
         if (this._appInitialized) return this;
@@ -59,23 +59,23 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
             userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
             ...options.configOverrides,
           };
-          this.fixturePool = new Pool({ connectionString: config.databaseUrl });
+          this.fixtureDatabase = openPool(config.databaseUrl);
           this.app = await createApp(config, { logger: options.logger ?? false });
         });
         this.addDestroyHook(async () => {
           try {
             await this.app?.close();
           } finally {
-            await this.fixturePool?.end();
+            await this.fixtureDatabase?.close();
             this.app = null;
-            this.fixturePool = null;
+            this.fixtureDatabase = null;
           }
         });
         return this;
       }
       getFixtureDatabase() {
-        if (!this.fixturePool) throw new Error('Fixture database is not initialized');
-        return drizzle(this.fixturePool, { schema });
+        if (!this.fixtureDatabase) throw new Error('Fixture database is not initialized');
+        return drizzle(this.fixtureDatabase.pool, { schema });
       }
       getApp(): FastifyInstance {
         if (!this.app) throw new Error('App is not initialized');

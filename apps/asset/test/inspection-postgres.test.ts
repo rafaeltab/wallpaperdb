@@ -2,10 +2,8 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
@@ -15,15 +13,17 @@ import {
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
 import { type SourceFacts, SourceStore } from '../src/capabilities/sources/index.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 let runtime: ManagedRuntime.ManagedRuntime<InspectionStore | SourceStore, unknown>;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
   const options = {
     databaseUrl: container.getConnectionUri(),
     maxAttempts: 2,
@@ -36,7 +36,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await runtime?.dispose();
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 
@@ -509,7 +509,7 @@ it(
     await pool.query('CREATE DATABASE inspection_upgrade');
     const url = new URL(container.getConnectionUri());
     url.pathname = '/inspection_upgrade';
-    const upgrade = new Pool({ connectionString: url.toString() });
+    const { pool: upgrade, close: closeUpgrade } = openPool(url.toString());
     const directory = await mkdtemp(join(tmpdir(), 'inspection-upgrade-'));
     try {
       await cp('./drizzle', directory, { recursive: true });
@@ -520,7 +520,7 @@ it(
         (entry: { tag: string }) => entry.tag < '0021_inspect-existing-sources'
       );
       await writeFile(journalPath, JSON.stringify(journal));
-      await migrate(drizzle(upgrade), { migrationsFolder: directory });
+      await migrateAsset(upgrade, directory);
       await upgrade.query(`INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
       VALUES ('asset_live', 'wallpaper', 'wallpaper', 'clerk', 'owner'),
              ('asset_gone', 'wallpaper', 'wallpaper', 'clerk', 'owner')`);
@@ -535,7 +535,7 @@ it(
             sources: [{ sourceId, facts: facts(10, 10), layout: 'asset-layout-1' }],
           }),
         ]);
-      await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
+      await migrateAsset(upgrade);
       const { rows } = await upgrade.query(
         'SELECT source_id, asset_id, application_id, status, attempts, facts FROM source_inspections'
       );
@@ -550,7 +550,7 @@ it(
         },
       ]);
     } finally {
-      await upgrade.end();
+      await closeUpgrade();
       await rm(directory, { recursive: true, force: true });
     }
   }

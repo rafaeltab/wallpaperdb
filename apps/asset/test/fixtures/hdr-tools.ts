@@ -29,10 +29,27 @@ export interface AvifEncoding {
   readonly fullRange?: boolean;
   /** Embeds camera and location metadata a generated output must not carry. */
   readonly privateMetadata?: boolean;
+  readonly icc?: boolean;
+  readonly clli?: readonly [maxCll: number, maxPall: number];
 }
 
 const privateXmp =
   '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" exif:GPSLatitude="51,0,0N" tiff:Make="HDR-FIXTURE-PRIVATE-CAMERA"/></rdf:RDF></x:xmpmeta>';
+
+/** A little-endian TIFF with one ASCII Make entry. */
+function privateExif() {
+  const make = Buffer.from('HDR-FIXTURE-PRIVATE-EXIF\0', 'latin1');
+  const header = Buffer.alloc(26);
+  header.write('II', 0, 'latin1');
+  header.writeUInt16LE(42, 2);
+  header.writeUInt32LE(8, 4);
+  header.writeUInt16LE(1, 8);
+  header.writeUInt16LE(0x010f, 10);
+  header.writeUInt16LE(2, 12);
+  header.writeUInt32LE(make.length, 14);
+  header.writeUInt32LE(26, 18);
+  return Buffer.concat([header, make]);
+}
 
 /** Encodes nonlinear signal samples in [0, 1] as a still AVIF, losslessly when the matrix is
  * the identity. */
@@ -62,7 +79,13 @@ export function encodeAvif(signal: Raster, encoding: AvifEncoding): Promise<Buff
       join(dir, 'source.png'),
     ]);
     const xmp = join(dir, 'private.xmp');
-    if (encoding.privateMetadata) await writeFile(xmp, privateXmp);
+    const exif = join(dir, 'private.exif');
+    const icc = join(dir, 'profile.icc');
+    if (encoding.privateMetadata) {
+      await writeFile(xmp, privateXmp);
+      await writeFile(exif, privateExif());
+    }
+    if (encoding.icc) await writeFile(icc, Buffer.alloc(256, 'HDR-FIXTURE-ICC '));
     await run(tool('avifenc'), [
       '-c',
       'aom',
@@ -82,7 +105,9 @@ export function encodeAvif(signal: Raster, encoding: AvifEncoding): Promise<Buff
       `${encoding.primaries}/${encoding.transfer}/${encoding.matrix}`,
       '-r',
       encoding.fullRange === false ? 'limited' : 'full',
-      ...(encoding.privateMetadata ? ['--xmp', xmp] : []),
+      ...(encoding.privateMetadata ? ['--xmp', xmp, '--exif', exif] : []),
+      ...(encoding.icc ? ['--icc', icc] : []),
+      ...(encoding.clli ? ['--clli', encoding.clli.join(',')] : []),
       join(dir, 'source.png'),
       join(dir, 'source.avif'),
     ]);

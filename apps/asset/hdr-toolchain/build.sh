@@ -16,6 +16,23 @@ unpack() {
     tar -xf "/src/$1" --strip-components=1 -C "$2"
 }
 
+unpack zlib.tar.gz zlib
+(cd zlib && ./configure --prefix="$prefix" --static && make -j"$jobs" install)
+
+unpack libpng.tar.gz libpng
+cmake -S libpng -B libpng-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$prefix" -DPNG_SHARED=OFF -DPNG_STATIC=ON \
+    -DPNG_TESTS=OFF -DPNG_TOOLS=OFF
+cmake --build libpng-build --parallel "$jobs"
+cmake --install libpng-build
+
+unpack libjpeg-turbo.tar.gz libjpeg-turbo
+cmake -S libjpeg-turbo -B libjpeg-turbo-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DENABLE_SHARED=OFF \
+    -DENABLE_STATIC=ON
+cmake --build libjpeg-turbo-build --parallel "$jobs"
+cmake --install libjpeg-turbo-build
+
 unpack aom.tar.gz aom
 cmake -S aom -B aom-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCONFIG_AV1_DECODER=0 -DENABLE_DOCS=OFF \
@@ -41,8 +58,8 @@ cmake -S libavif -B libavif-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SH
     -DCMAKE_FIND_LIBRARY_SUFFIXES=.a -DAVIF_BUILD_APPS=ON -DAVIF_CODEC_AOM=SYSTEM \
     -DAVIF_CODEC_AOM_DECODE=OFF -DAVIF_CODEC_DAV1D=SYSTEM -DAVIF_LIBYUV=OFF \
     -DAVIF_LIBSHARPYUV=OFF -DAVIF_LIBXML2=OFF -DAVIF_ZLIBPNG=SYSTEM -DAVIF_JPEG=SYSTEM \
-    -DPNG_LIBRARY=/usr/lib/libpng.a -DZLIB_LIBRARY=/usr/lib/libz.a \
-    -DJPEG_LIBRARY=/usr/lib/libjpeg.a
+    -DPNG_LIBRARY="$prefix/lib/libpng.a" -DZLIB_LIBRARY="$prefix/lib/libz.a" \
+    -DJPEG_LIBRARY="$prefix/lib/libjpeg.a"
 cmake --build libavif-build --target avifenc avifdec --parallel "$jobs"
 
 unpack ffmpeg.tar.xz ffmpeg
@@ -68,6 +85,9 @@ for tool in /bundle/bin/*; do
     fi
 done
 (cd /bundle/bin && sha256sum avifdec avifenc ffmpeg > ../binaries.sha256)
-(cd /src && sha256sum aom.tar.gz dav1d.tar.xz zimg.tar.gz libavif.tar.gz argparse.tar.gz \
-    ffmpeg.tar.xz libavif-sequence-transform.patch > /bundle/sources.sha256)
+(cd /src && sha256sum zlib.tar.gz libpng.tar.gz libjpeg-turbo.tar.gz aom.tar.gz dav1d.tar.xz \
+    zimg.tar.gz libavif.tar.gz argparse.tar.gz ffmpeg.tar.xz libavif-sequence-transform.patch \
+    > /bundle/sources.sha256)
+# The compiler and build tools come from the pinned base image's package index.
+apk info -v | sort > /bundle/build-packages
 cp /src/revision /bundle/revision

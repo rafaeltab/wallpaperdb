@@ -3,9 +3,14 @@
 # Pinned native HDR tools, statically linked so the same bytes run in the service image and in
 # native adapter tests on the host. Changing a source, flag or patch needs a new revision.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS hdr_toolchain_build
-RUN apk add --no-cache autoconf automake binutils build-base cmake libjpeg-turbo-dev \
-    libjpeg-turbo-static libpng-dev libpng-static libtool linux-headers meson nasm perl pkgconf \
-    samurai xz zlib-dev zlib-static
+RUN apk add --no-cache autoconf automake binutils build-base cmake libtool linux-headers meson \
+    nasm perl pkgconf samurai xz
+ADD --checksum=sha256:bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16 \
+    https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz /src/zlib.tar.gz
+ADD --checksum=sha256:2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5 \
+    https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.59 /src/libpng.tar.gz
+ADD --checksum=sha256:6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a \
+    https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2.tar.gz /src/libjpeg-turbo.tar.gz
 ADD --checksum=sha256:44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5 \
     https://storage.googleapis.com/aom-releases/libaom-3.14.1.tar.gz /src/aom.tar.gz
 ADD --checksum=sha256:732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011 \

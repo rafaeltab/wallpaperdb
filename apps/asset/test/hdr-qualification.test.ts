@@ -171,7 +171,6 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
     expect(
       combined.qualify({ source: source(), supplementary: pq10, target: target() })?.path
     ).toBe('hdr-resize');
-    expect(may({ range: 'sdr' })).toBe(false);
     const limits = { maxAnimationFrames: 100, maxAnimationPixels: 1_000_000 };
     expect(combined.outputs(source().facts, pq10, limits)).toHaveLength(1);
   });

@@ -111,6 +111,7 @@ export interface ResolvedRenditionGeometry {
   readonly contentWidth: number;
   readonly contentHeight: number;
 }
+/** One jointly qualified output combination of a Source, as published in capabilities. */
 export interface QualifiedOutput {
   readonly format: RenditionFormat;
   readonly motion: RenditionMotion;
@@ -223,7 +224,6 @@ export interface RenditionPotentialInput {
   readonly sourceSup: SupplementaryFacts | null;
   readonly refSup: SupplementaryFacts | null;
 }
-/** One jointly qualified output combination of a Source, as published in capabilities. */
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;

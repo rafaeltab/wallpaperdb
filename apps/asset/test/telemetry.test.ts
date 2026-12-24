@@ -187,6 +187,7 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
             s3SecretAccessKey: s3.options.secretKey,
             natsUrl: tester.getNats().endpoints.fromHost,
             natsStream: 'WALLPAPER',
+            assetStream: 'ASSET',
             otelServiceName: 'asset-contract',
           };
           // Decorate the public port while retaining the production dependencies and tracer.

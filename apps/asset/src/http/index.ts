@@ -19,6 +19,12 @@ import {
   registerInspectionRoutes,
   type InspectionExecution as InspectionExecutionPort,
 } from './inspection.js';
+import type { AnalysisInputs } from '../capabilities/analysis-inputs/index.js';
+import {
+  AnalysisInputExecution,
+  analysisInputExecutionLayer,
+  registerAnalysisInputRoutes,
+} from './analysis-inputs.js';
 import { registerRenditionRoutes } from './renditions.js';
 import { BulkGeneration } from '../capabilities/bulk-generation/index.js';
 import {
@@ -170,16 +176,22 @@ const bulkGenerationExecutionLayer = Layer.effect(
     };
   })
 );
-interface ExecutionServices<EAuthor, ESource, EInspection, EBulk> {
+interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis> {
+  readonly analysisInputServices?: Layer.Layer<AnalysisInputs, EAnalysis>;
   readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
   readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
   readonly inspectionServices?: Layer.Layer<Inspection, EInspection>;
   readonly bulkGenerationServices?: Layer.Layer<BulkGeneration, EBulk>;
 }
 /** Route executions; one whose services are absent refuses every call. */
-function routeExecutions<EAuthor, ESource, EInspection, EBulk>(
-  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk>
+function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis>(
+  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis>
 ) {
+  const analysisInputExecution = options.analysisInputServices
+    ? analysisInputExecutionLayer.pipe(Layer.provide(options.analysisInputServices))
+    : Layer.succeed(AnalysisInputExecution, {
+        run: () => Promise.reject(new Error('Analysis inputs are not configured')),
+      });
   const authorExecution = options.authorServices
     ? authorExecutionLayer.pipe(Layer.provide(options.authorServices))
     : Layer.succeed(AuthorExecution, {
@@ -204,7 +216,8 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk>(
     authorExecution,
     sourceExecution,
     inspectionExecution,
-    bulkGenerationExecution
+    bulkGenerationExecution,
+    analysisInputExecution
   );
 }
 export async function createHttpApp<
@@ -213,6 +226,7 @@ export async function createHttpApp<
   ESource = never,
   EInspection = never,
   EBulk = never,
+  EAnalysis = never,
 >(
   config: HttpConfig,
   services: Layer.Layer<Availability | AssetDelivery, E>,
@@ -220,7 +234,9 @@ export async function createHttpApp<
     readonly logger?: boolean;
     readonly signal?: AbortSignal;
     readonly shutdownTimeoutMs?: number;
-  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk> = {}
+    /** Credential of the one analysis caller; without it every analysis read is refused. */
+    readonly analysisServiceToken?: string;
+  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis> = {}
 ): Promise<FastifyInstance> {
   const graph = Layer.mergeAll(
     executionLayer.pipe(Layer.provide(services)),
@@ -300,7 +316,10 @@ export async function createHttpApp<
     });
     await registerOpenAPI(app, {
       title: 'WallpaperDB Asset API',
-      securitySchemes: { ownerSession: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
+      securitySchemes: {
+        ownerSession: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        analysisService: { type: 'http', scheme: 'bearer' },
+      },
       version: '1.0.0',
       description: 'Delivers original and resized wallpapers and current Profile pictures.',
       servers:
@@ -414,6 +433,12 @@ export async function createHttpApp<
       registerInspectionRoutes(app, await runtime.runPromise(InspectionExecution));
     if (options.bulkGenerationServices)
       registerBulkGenerationRoutes(app, await runtime.runPromise(BulkGenerationExecution));
+    if (options.analysisInputServices)
+      registerAnalysisInputRoutes(
+        app,
+        await runtime.runPromise(AnalysisInputExecution),
+        options.analysisServiceToken
+      );
     if (options.sourceServices) {
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);

@@ -33,6 +33,9 @@ const configSchema = z.object({
   userServiceUrl: z.string().url().optional(),
   userAssetServiceToken: z.string().min(1).optional(),
   hdrToolchainDir: z.string().min(1).optional(),
+  // Color Extractor's credential for its analysis inputs
+  analysisServiceToken: z.string().min(1).optional(),
+  assetStream: z.string().min(1).default('ASSET'),
 });
 
 export type Config = z.infer<typeof configSchema> & { readonly authority?: Authority };
@@ -70,6 +73,8 @@ export function loadConfig(): Config {
     userServiceUrl: process.env.USER_SERVICE_URL,
     userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
     hdrToolchainDir: process.env.ASSET_HDR_TOOLCHAIN_DIR,
+    analysisServiceToken: process.env.ASSET_ANALYSIS_SERVICE_TOKEN,
+    assetStream: getEnv('ASSET_STREAM', 'ASSET'),
   };
 
   return {

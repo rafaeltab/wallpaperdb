@@ -1,5 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { AuthorAuthentication } from './adapters/authors/index.js';
+import { AnalysisInputs } from './capabilities/analysis-inputs/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { BulkGeneration } from './capabilities/bulk-generation/index.js';
 import { AssetDelivery } from './capabilities/delivery/index.js';
@@ -54,12 +55,17 @@ const bulkGenerationServices = Layer.succeed(BulkGeneration, {
   run: () => Effect.die('Documentation only'),
   execute: () => Effect.die('Documentation only'),
 });
+const analysisInputServices = Layer.succeed(AnalysisInputs, {
+  inspect: () => Effect.die('Documentation only'),
+  open: () => Effect.die('Documentation only'),
+});
 /** The published OpenAPI document, built from the routes with documentation-only services. */
 export async function openApiDocument() {
   const app = await createHttpApp({ nodeEnv: 'development', port: 3003 }, services, {
     sourceServices,
     inspectionServices,
     bulkGenerationServices,
+    analysisInputServices,
   });
   try {
     return app.swagger();

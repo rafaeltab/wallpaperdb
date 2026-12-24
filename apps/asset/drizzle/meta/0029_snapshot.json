@@ -126,10 +126,7 @@
       "compositePrimaryKeys": {
         "asset_commands_application_id_command_id_pk": {
           "name": "asset_commands_application_id_command_id_pk",
-          "columns": [
-            "application_id",
-            "command_id"
-          ]
+          "columns": ["application_id", "command_id"]
         }
       },
       "uniqueConstraints": {},
@@ -462,12 +459,8 @@
           "name": "bulk_generation_plan_targets_plan_id_bulk_generation_plans_id_fk",
           "tableFrom": "bulk_generation_plan_targets",
           "tableTo": "bulk_generation_plans",
-          "columnsFrom": [
-            "plan_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["plan_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -475,11 +468,7 @@
       "compositePrimaryKeys": {
         "bulk_generation_plan_targets_plan_id_asset_type_target_pk": {
           "name": "bulk_generation_plan_targets_plan_id_asset_type_target_pk",
-          "columns": [
-            "plan_id",
-            "asset_type",
-            "target"
-          ]
+          "columns": ["plan_id", "asset_type", "target"]
         }
       },
       "uniqueConstraints": {},
@@ -761,12 +750,8 @@
           "name": "bulk_generation_run_files_run_id_bulk_generation_runs_id_fk",
           "tableFrom": "bulk_generation_run_files",
           "tableTo": "bulk_generation_runs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -774,10 +759,7 @@
       "compositePrimaryKeys": {
         "bulk_generation_run_files_run_id_asset_id_pk": {
           "name": "bulk_generation_run_files_run_id_asset_id_pk",
-          "columns": [
-            "run_id",
-            "asset_id"
-          ]
+          "columns": ["run_id", "asset_id"]
         }
       },
       "uniqueConstraints": {},
@@ -953,12 +935,8 @@
           "name": "bulk_generation_runs_plan_id_bulk_generation_plans_id_fk",
           "tableFrom": "bulk_generation_runs",
           "tableTo": "bulk_generation_plans",
-          "columnsFrom": [
-            "plan_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["plan_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1049,10 +1027,7 @@
       "compositePrimaryKeys": {
         "catalog_processed_source_occurrence_id_pk": {
           "name": "catalog_processed_source_occurrence_id_pk",
-          "columns": [
-            "source",
-            "occurrence_id"
-          ]
+          "columns": ["source", "occurrence_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1392,10 +1367,7 @@
       "compositePrimaryKeys": {
         "materialization_outcomes_asset_id_target_pk": {
           "name": "materialization_outcomes_asset_id_target_pk",
-          "columns": [
-            "asset_id",
-            "target"
-          ]
+          "columns": ["asset_id", "target"]
         }
       },
       "uniqueConstraints": {},
@@ -1443,10 +1415,7 @@
       "compositePrimaryKeys": {
         "materialization_writes_asset_id_materialized_id_pk": {
           "name": "materialization_writes_asset_id_materialized_id_pk",
-          "columns": [
-            "asset_id",
-            "materialized_id"
-          ]
+          "columns": ["asset_id", "materialized_id"]
         }
       },
       "uniqueConstraints": {},
@@ -2013,10 +1982,7 @@
       "compositePrimaryKeys": {
         "source_candidates_asset_id_candidate_id_pk": {
           "name": "source_candidates_asset_id_candidate_id_pk",
-          "columns": [
-            "asset_id",
-            "candidate_id"
-          ]
+          "columns": ["asset_id", "candidate_id"]
         }
       },
       "uniqueConstraints": {},

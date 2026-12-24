@@ -3,6 +3,7 @@ export {
   AnalysisInputOutbox,
   AnalysisInputStore,
   type AnalysisAdmission,
+  type AnalysisInput,
   type AnalysisInputNotice,
   type AnalysisInputOutboxPort,
   type AnalysisInputStorePort,

@@ -1,13 +1,12 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import { WallpaperVariantAvailableEventSchema } from '@wallpaperdb/events/schemas';
-import { Cause, Clock, Context, Effect, Exit, Fiber, Layer, Metric, Ref } from 'effect';
+import { Clock, Context, Effect, Exit, Layer, Metric } from 'effect';
 import { headers } from 'nats';
 import { CatalogOutbox, type AvailableNotification } from '../../capabilities/catalog/index.js';
 import { broker, BrokerFailure, NatsBroker, type NatsEventsOptions } from './broker.js';
-export interface OutboxHealth {
-  check(): Effect.Effect<boolean>;
-}
+import { outboxWorker, type OutboxWorkerHealth } from './outbox-worker.js';
+export type OutboxHealth = OutboxWorkerHealth;
 export const OutboxHealth = Context.Service<OutboxHealth>('wallpaperdb.asset.events.OutboxHealth');
 // Keep the historical CloudEvent source and deduplication key across the service rename.
 // See the service upgrade guide before changing persistent event identities.
@@ -122,80 +121,21 @@ export function natsOutboxLayer(
     Effect.gen(function* () {
       const service = yield* NatsBroker;
       const outbox = yield* CatalogOutbox;
-      const accepting = yield* Ref.make(true);
-      const healthy = yield* Ref.make(false);
-      const dispatch = Effect.gen(function* () {
-        const rows = yield* outbox.listPending(16);
-        let succeeded = true;
-        for (const row of rows) {
-          if (!(yield* Ref.get(accepting))) return false;
-          const published = yield* publishNotification(service, options, row).pipe(
-            Effect.andThen(() => outbox.markPublished(row.id)),
-            Effect.as(true),
-            Effect.catch((error) =>
-              Effect.logError('Asset outbox publication remains pending', {
-                operation: error.operation,
-                cause: error.cause,
-                'event.id': row.id,
-                'event.source': 'https://wallpaperdb/media',
-                'event.causation_id': row.causationId,
-                'event.causation_source': row.causationSource,
-                'wallpaper.id': row.variant.wallpaperId,
-                ...(row.correlationId ? { 'event.correlation_id': row.correlationId } : {}),
-              }).pipe(Effect.as(false))
-            )
-          );
-          succeeded = succeeded && published;
-        }
-        return succeeded;
-      });
-      const poll = Effect.gen(function* () {
-        const succeeded = yield* dispatch.pipe(
-          Effect.catch((error) =>
-            Effect.logError('Asset outbox unavailable', {
-              operation: error.operation,
-              cause: error.cause,
-            }).pipe(Effect.as(false))
-          )
-        );
-        yield* Ref.set(healthy, succeeded);
-      });
-      // Resolve the first bounded batch before exposing readiness. Failures leave
-      // the service degraded; normal periodic polling owns recovery.
-      yield* poll;
-      const worker = yield* Effect.gen(function* () {
-        while (yield* Ref.get(accepting)) {
-          yield* Effect.sleep(options.outboxPollMs ?? 1000);
-          if (yield* Ref.get(accepting)) yield* poll;
-        }
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause) ? Effect.void : Effect.logError('Asset outbox stopped', cause)
-        ),
-        Effect.ensuring(Ref.set(healthy, false)),
-        Effect.forkScoped
-      );
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          yield* Ref.set(healthy, false);
-          yield* Ref.set(accepting, false);
-          yield* Fiber.await(worker).pipe(
-            Effect.interruptible,
-            Effect.timeoutOrElse({
-              duration: options.shutdownTimeoutMs ?? 5000,
-              orElse: () => Fiber.interrupt(worker),
-            })
-          );
-        })
-      );
-      return {
-        check: () =>
-          Effect.all([Ref.get(healthy), Ref.get(accepting)]).pipe(
-            Effect.map(
-              ([healthy, accepting]) => healthy && accepting && !service.connection.isClosed()
-            )
+      return yield* outboxWorker(service, options, {
+        pending: () => outbox.listPending(16),
+        publish: (row) =>
+          publishNotification(service, options, row).pipe(
+            Effect.andThen(() => outbox.markPublished(row.id))
           ),
-      };
+        describe: (row) => ({
+          'event.id': row.id,
+          'event.source': 'https://wallpaperdb/media',
+          'event.causation_id': row.causationId,
+          'event.causation_source': row.causationSource,
+          'wallpaper.id': row.variant.wallpaperId,
+          ...(row.correlationId ? { 'event.correlation_id': row.correlationId } : {}),
+        }),
+      });
     })
   );
 }

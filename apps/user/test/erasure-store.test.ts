@@ -268,6 +268,25 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
       expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
     });
 
+    it('still deletes the Asset when both sent commands were pruned', async () => {
+      const prune = () =>
+        run(
+          MaintenanceStore.use((store) =>
+            store.prunePublishedAttachments(new Date(Date.now() + 86_400_000))
+          )
+        );
+      const attachment = await begin();
+      await publishAll();
+      expect(await prune()).toBe(1);
+      await erase();
+      expect(await result(attachment, 'create', 'created')).toBe('applied');
+      expect(await prune()).toBe(0);
+      expect(await publishAll()).toMatchObject([deletionOf(attachment)]);
+      expect(await prune()).toBe(1);
+      expect(await result(attachment, 'delete', 'deleted')).toBe('applied');
+      expect(await rowsMentioning(attachment.id)).toEqual({});
+    });
+
     it('forgets a sent creation that Asset rejects after the erasure', async () => {
       const attachment = await begin();
       await publishAll();

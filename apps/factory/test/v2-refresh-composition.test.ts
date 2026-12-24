@@ -11,10 +11,9 @@ import {
   serviceCompositionTests,
 } from '@wallpaperdb/factory-test-fixtures';
 
-// Quarantined pending #1432.
 it(
   'keeps cached reads and durable controls usable while GitHub requests are backing off',
-  { tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'] },
+  serviceCompositionTests,
   async () => {
     const host = await protocol(),
       previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
@@ -48,18 +47,20 @@ it(
         FACTORY_STATE: `${host.directory}/state`,
         FACTORY_PORT: '0',
       });
-      await vi.waitFor(
+      const board = await vi.waitFor(
         async () => {
           const board = (
             await requireFixture(running, 'running').app.inject('/api/v2/board')
           ).json<FactoryV2Snapshot>();
-          expect(board.entities.sources['source:github'].failure?.code).toBe(
-            'provider-unavailable'
-          );
+          // A running refresh is an activity.
+          expect(board.entities.sources).toMatchObject({
+            'source:github': { refresh: 'failed', failure: { code: 'provider-unavailable' } },
+            'source:t3': { refresh: 'idle' },
+          });
+          return board;
         },
         { timeout: 5000, interval: 20 }
       );
-      const board = (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       expect(board.entities.sources['source:github'].observedAt).toBeNull();
       expect(board.meta.activity?.items).toEqual([]);
       expect(board.meta.activity?.admissionReasons).toContainEqual({

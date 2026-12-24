@@ -12,7 +12,7 @@ const ada = {
   id: 'user_Ada',
   handle: 'ada-lovelace',
   displayName: 'Ada Lovelace',
-  picture: { id: 'picture_ada', url: 'https://example.com/ada.png' },
+  picture: { id: 'pic_ada' },
   canonicalPath: '/profiles/@ada-lovelace',
 };
 
@@ -69,7 +69,7 @@ describe('Profile wallpaper filter', componentTests, () => {
     });
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      ada.picture.url
+      '/asset/profile-pictures/pic_ada'
     );
     expect(onChange).not.toHaveBeenCalled();
     const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];

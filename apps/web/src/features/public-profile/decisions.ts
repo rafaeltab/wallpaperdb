@@ -45,13 +45,12 @@ type PictureSource = {
   id: string;
   displayName: string;
   version?: number;
-  picture?: { id: string; url: string } | null;
+  picture?: { id: string } | null;
   pictureAssetId?: string | null;
 };
 export function resolveProfilePicture(
   profile: PictureSource,
-  cachedOwner: (PictureSource & { version: number }) | null | undefined,
-  assetUrl: string
+  cachedOwner: (PictureSource & { version: number }) | null | undefined
 ) {
   const owner =
     'pictureAssetId' in profile
@@ -59,15 +58,12 @@ export function resolveProfilePicture(
       : cachedOwner && resolveProfileContent(profile, cachedOwner) === cachedOwner
         ? cachedOwner
         : null;
-  const picture = owner
-    ? owner.pictureAssetId
-      ? {
-          id: owner.pictureAssetId,
-          url: `${assetUrl.replace(/\/+$/, '')}/profile-pictures/${encodeURIComponent(owner.pictureAssetId)}`,
-        }
-      : null
-    : (profile.picture ?? null);
-  return { id: profile.id, displayName: owner?.displayName ?? profile.displayName, picture };
+  const pictureId = owner ? owner.pictureAssetId : profile.picture?.id;
+  return {
+    id: profile.id,
+    displayName: owner?.displayName ?? profile.displayName,
+    pictureId: pictureId || null,
+  };
 }
 
 export function resolveProfileContent<Profile extends { id: string; version?: number }>(

@@ -6,9 +6,11 @@ import {
   projectionRetryDelay,
   profileInitials,
   profileFallbackColor,
+  profilePictureImage,
   resolveProfilePicture,
 } from '@/features/public-profile';
 import { capabilityTests } from '../helpers/tags';
+
 it('returns explicit canonical, missing, and redirect outcomes', capabilityTests, () => {
   const profile = { id: 'owner' };
   expect(canonicalProfileOutcome(null, 'alias')).toEqual({ kind: 'missing' });
@@ -53,7 +55,7 @@ it(
       id: 'owner',
       displayName: 'Public',
       version: 3,
-      picture: { id: 'public', url: 'public-url' },
+      picture: { id: 'public' },
     };
     const owner = {
       id: 'owner',
@@ -61,23 +63,48 @@ it(
       version: 4,
       pictureAssetId: 'owner-picture',
     };
-    expect(resolveProfilePicture(projection, owner, '/asset')).toMatchObject({
+    const publicPicture = { displayName: 'Public', pictureId: 'public' };
+    expect(resolveProfilePicture(projection, owner)).toMatchObject({
       displayName: 'Owner',
-      picture: { url: '/asset/profile-pictures/owner-picture' },
+      pictureId: 'owner-picture',
     });
-    expect(resolveProfilePicture({ ...projection, version: 5 }, owner, '/asset')).toMatchObject({
-      displayName: 'Public',
-      picture: { url: 'public-url' },
-    });
-    expect(resolveProfilePicture(projection, { ...owner, id: 'other' }, '/asset')).toMatchObject({
-      displayName: 'Public',
-      picture: { url: 'public-url' },
-    });
+    expect(resolveProfilePicture({ ...projection, version: 5 }, owner)).toMatchObject(
+      publicPicture
+    );
+    expect(resolveProfilePicture(projection, { ...owner, id: 'other' })).toMatchObject(
+      publicPicture
+    );
     expect(
-      resolveProfilePicture(projection, { ...owner, pictureAssetId: null }, '/asset').picture
+      resolveProfilePicture(projection, { ...owner, pictureAssetId: null }).pictureId
     ).toBeNull();
   }
 );
+it.each([
+  { slot: 'menu', sizes: '24px', widths: [24, 48, 72] },
+  { slot: 'filter', sizes: '40px', widths: [40, 80, 120] },
+  { slot: 'contributor', sizes: '48px', widths: [48, 96, 144] },
+  {
+    slot: 'profile',
+    sizes: '(min-width: 40rem) 104px, 88px',
+    widths: [88, 104, 176, 208, 264, 312],
+  },
+] as const)(
+  'offers the $slot slot only its own widths as square SDR sRGB WebP',
+  capabilityTests,
+  ({ slot, sizes, widths }) => {
+    const image = profilePictureImage('asset_1', slot, 'https://cdn.example/asset/');
+    const url = (width: number) =>
+      `https://cdn.example/asset/assets/asset_1?w=${width}&h=${width}&format=webp&range=sdr&gamut=srgb`;
+    expect(image.sizes).toBe(sizes);
+    expect(image.srcSet?.split(', ')).toEqual(widths.map((width) => `${url(width)} ${width}w`));
+    expect(image.src).toBe(url(widths[0]));
+  }
+);
+it('loads a picture from the old storage as one file at its old URL', capabilityTests, () => {
+  expect(profilePictureImage('pic_1', 'menu', '/asset')).toEqual({
+    src: '/asset/profile-pictures/pic_1',
+  });
+});
 it('renders deterministic initials and fallback colors', capabilityTests, () => {
   expect(profileInitials('  Ada  Byron ')).toBe('AB');
   expect(profileInitials('')).toBe('?');

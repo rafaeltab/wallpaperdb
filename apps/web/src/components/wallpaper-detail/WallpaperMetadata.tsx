@@ -142,8 +142,6 @@ export function WallpaperMetadata({
 
 function ContributorCard({ wallpaper }: { wallpaper: Wallpaper }) {
   const profile = wallpaper.profile;
-  const pictureClassName =
-    'flex size-12 shrink-0 items-center justify-center rounded-xl object-cover text-sm font-bold text-white';
 
   if (!profile) {
     const unknownProfile = {
@@ -155,7 +153,7 @@ function ContributorCard({ wallpaper }: { wallpaper: Wallpaper }) {
     return (
       <Card>
         <CardContent className="flex items-center gap-3 py-4">
-          <ProfilePicture profile={unknownProfile} className={pictureClassName} />
+          <ProfilePicture profile={unknownProfile} slot="contributor" />
           <div className="min-w-0">
             <div className="font-medium">Unknown Profile</div>
             <div className="truncate font-mono text-xs text-muted-foreground">
@@ -175,7 +173,7 @@ function ContributorCard({ wallpaper }: { wallpaper: Wallpaper }) {
           params={{ handle: profile.handle }}
           className="flex items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ProfilePicture profile={profile} className={pictureClassName} />
+          <ProfilePicture profile={profile} slot="contributor" />
           <div className="min-w-0">
             <div className="truncate font-medium">{profile.displayName}</div>
             <div className="truncate text-sm text-muted-foreground">@{profile.handle}</div>

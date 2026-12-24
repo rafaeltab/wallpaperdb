@@ -47,7 +47,6 @@ export const GET_WALLPAPER = gql`
         displayName
         picture {
           id
-          url
         }
         canonicalPath
       }
@@ -76,7 +75,6 @@ export const GET_PROFILE = gql`
       biographyMarkdown
       picture {
         id
-        url
       }
       canonicalPath
     }
@@ -94,7 +92,6 @@ export const SEARCH_PROFILES = gql`
           displayName
           picture {
             id
-            url
           }
           canonicalPath
         }
@@ -123,7 +120,6 @@ export const GET_PROFILE_BY_HANDLE = gql`
         biographyMarkdown
         picture {
           id
-          url
         }
         canonicalPath
       }

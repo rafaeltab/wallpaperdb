@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cdp, page } from 'vitest/browser';
 import type {} from '@vitest/browser-playwright';
-import { ProfilePictureImage } from '../../src/components/profile/profile-picture';
+import { ProfilePicture } from '../../src/components/profile/profile-picture';
 import '../../src/index.css';
 import { componentTests } from '../helpers/tags';
 
@@ -27,16 +27,31 @@ function createFixturePng(): Promise<Blob> {
 afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   await cdp().send('Emulation.setEmulatedMedia', { features: [] });
 });
 
+function release(token: string, body: Blob) {
+  return fetch(`${DELAYED_IMAGE_PREFIX}${token}/release`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png' },
+    body,
+  });
+}
+
+function abort(token: string) {
+  return fetch(`${DELAYED_IMAGE_PREFIX}${token}/abort`, { method: 'POST' });
+}
+
 it.each([
-  undefined,
-  'flex size-6 shrink-0 items-center justify-center object-cover text-xs font-medium text-white',
-])(
-  'preserves avatar dimensions and its accessible name through delayed success with class %s',
+  ['profile', 112],
+  ['menu', 24],
+  ['filter', 40],
+  ['contributor', 48],
+] as const)(
+  'preserves %s dimensions and its accessible name through delayed success of an old-storage picture',
   componentTests,
-  async (className) => {
+  async (slot, size) => {
     await page.viewport(1280, 800);
     const fixturePng = await createFixturePng();
     const session = cdp();
@@ -44,23 +59,17 @@ it.each([
     const delayedToken = crypto.randomUUID();
     const failureToken = crypto.randomUUID();
     try {
+      vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${delayedToken}`);
       const view = render(
-        <ProfilePictureImage
-          profile={{
-            id: 'ada',
-            displayName: 'Ada Lovelace',
-            picture: {
-              id: 'delayed',
-              url: `${DELAYED_IMAGE_PREFIX}${delayedToken}`,
-            },
-          }}
-          className={className}
+        <ProfilePicture
+          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'pic_delayed' } }}
+          slot={slot}
         />
       );
       const pending = screen.getByRole('img');
       const before = pending.getBoundingClientRect();
       const borderWidth = getComputedStyle(pending).borderWidth;
-      expect(before.width).toBe(className ? 24 : 112);
+      expect(before.width).toBe(size);
       expect(before.width).toBe(before.height);
       expect(Number.parseFloat(getComputedStyle(pending).borderRadius)).toBeGreaterThanOrEqual(
         before.width / 2
@@ -89,12 +98,7 @@ it.each([
         screen.getByAltText("Ada Lovelace's profile picture").getAttribute('aria-hidden')
       ).toBe('true');
       const attempt = screen.getByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
-      const release = await fetch(`${DELAYED_IMAGE_PREFIX}${delayedToken}/release`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'image/png' },
-        body: fixturePng,
-      });
-      expect(release.status).toBe(204);
+      expect((await release(delayedToken, fixturePng)).status).toBe(204);
       await expect
         .element(page.getByRole('img', { name: "Ada Lovelace's profile picture" }))
         .toBeVisible();
@@ -110,14 +114,11 @@ it.each([
       expect(getComputedStyle(ready).borderWidth).toBe(borderWidth);
       // A terminal failure uses the same dimensions and explains the fallback.
       vi.useFakeTimers();
+      vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${failureToken}`);
       view.rerender(
-        <ProfilePictureImage
-          profile={{
-            id: 'ada',
-            displayName: 'Ada Lovelace',
-            picture: { id: 'failure', url: `${DELAYED_IMAGE_PREFIX}${failureToken}` },
-          }}
-          className={className}
+        <ProfilePicture
+          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'pic_failure' } }}
+          slot={slot}
         />
       );
       await act(async () => vi.advanceTimersByTimeAsync(15000));
@@ -125,10 +126,39 @@ it.each([
       expect(screen.getByRole('img').getBoundingClientRect().width).toBe(before.width);
     } finally {
       vi.useRealTimers();
-      await Promise.all([
-        fetch(`${DELAYED_IMAGE_PREFIX}${delayedToken}/abort`, { method: 'POST' }),
-        fetch(`${DELAYED_IMAGE_PREFIX}${failureToken}/abort`, { method: 'POST' }),
-      ]);
+      await Promise.all([abort(delayedToken), abort(failureToken)]);
+    }
+  }
+);
+
+it(
+  'keeps showing an Asset picture while a wider breakpoint loads its own width',
+  componentTests,
+  async () => {
+    const picture = await createFixturePng();
+    const token = crypto.randomUUID();
+    vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${token}`);
+    try {
+      await page.viewport(400, 800);
+      render(
+        <ProfilePicture
+          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'asset_1' } }}
+        />
+      );
+      const image = screen.getByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
+      const width = () => new URL(image.currentSrc).searchParams.get('w');
+      await release(token, picture);
+      await expect.poll(() => screen.queryByRole('status')).toBeNull();
+      expect(width()).toBe('88');
+
+      await page.viewport(1280, 800);
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(getComputedStyle(image).opacity).toBe('1');
+      await release(token, picture);
+      await expect.poll(width).toBe('104');
+      expect(screen.getByAltText("Ada Lovelace's profile picture")).toBe(image);
+    } finally {
+      await abort(token);
     }
   }
 );

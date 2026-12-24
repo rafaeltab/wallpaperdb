@@ -30,10 +30,7 @@ function SelectedProfile({ profileId, onClear }: { profileId: string; onClear: (
       <div className="flex items-center gap-3 rounded-lg border bg-background p-3">
         {selected.data ? (
           <>
-            <ProfilePicture
-              profile={selected.data}
-              className="flex size-10 shrink-0 items-center justify-center rounded-full object-cover text-sm font-semibold text-white"
-            />
+            <ProfilePicture profile={selected.data} slot="filter" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">
                 {selected.data.displayName}
@@ -184,10 +181,7 @@ function ProfileSearchMatches({
                   className="h-auto w-full justify-start gap-3 px-2 py-3 text-left"
                   onClick={() => onSelect(profile.id)}
                 >
-                  <ProfilePicture
-                    profile={profile}
-                    className="flex size-10 shrink-0 items-center justify-center rounded-full object-cover text-sm font-semibold text-white"
-                  />
+                  <ProfilePicture profile={profile} slot="filter" />
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{profile.displayName}</span>
                     <span className="block truncate text-xs text-muted-foreground">

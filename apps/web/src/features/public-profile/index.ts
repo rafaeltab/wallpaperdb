@@ -7,3 +7,4 @@ export {
   resolveProfilePicture,
 } from './decisions';
 export { resolveProfileContent } from './decisions';
+export { profilePictureImage, type ProfilePictureSlot } from './picture-image';

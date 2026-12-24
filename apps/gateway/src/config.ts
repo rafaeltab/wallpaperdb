@@ -59,6 +59,11 @@ function configurationError(error: Configuration.ConfigError): GatewayConfigurat
   });
 }
 
+/** A new version replays retained events, which must not reach the index of another version. */
+function versionedIndex(name: string, projectionVersion: number): string {
+  return projectionVersion === 1 ? name : `${name}_v${projectionVersion}`;
+}
+
 /** Configuration and defaults are resolved once, before constructing the service graph. */
 export const gatewayConfig = Effect.gen(function* () {
   const nodeEnv = yield* Configuration.Literals(
@@ -88,9 +93,7 @@ export const gatewayConfig = Effect.gen(function* () {
       nodeEnv === 'production' ? proxies : proxies.pipe(Configuration.withDefault([])),
     port: Configuration.schema(boundedPort, 'PORT').pipe(Configuration.withDefault(3004)),
     opensearchUrl: Configuration.schema(urlString, 'OPENSEARCH_URL'),
-    opensearchIndex: Configuration.NonEmptyString('OPENSEARCH_INDEX').pipe(
-      Configuration.withDefault('wallpapers')
-    ),
+    opensearchIndex: optional(Configuration.NonEmptyString('OPENSEARCH_INDEX')),
     opensearchProfileIndex: optional(Configuration.NonEmptyString('OPENSEARCH_PROFILE_INDEX')),
     opensearchAssetColorsIndex: optional(
       Configuration.NonEmptyString('OPENSEARCH_ASSET_COLORS_INDEX')
@@ -160,10 +163,16 @@ export const gatewayConfig = Effect.gen(function* () {
         )
       : Effect.succeed({
           ...config,
-          // A new version replays retained events, which must not reach the index of another version.
+          opensearchIndex:
+            config.opensearchIndex ?? versionedIndex('wallpapers', config.projectionVersion),
           opensearchProfileIndex:
-            config.opensearchProfileIndex ??
-            (config.projectionVersion === 1 ? 'profiles' : `profiles_v${config.projectionVersion}`),
+            config.opensearchProfileIndex ?? versionedIndex('profiles', config.projectionVersion),
+          opensearchAssetColorsIndex:
+            config.opensearchAssetColorsIndex ??
+            versionedIndex('asset-colors', config.projectionVersion),
+          opensearchAssetCapabilitiesIndex:
+            config.opensearchAssetCapabilitiesIndex ??
+            versionedIndex('asset-capabilities', config.projectionVersion),
         });
   })
 );

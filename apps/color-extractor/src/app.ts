@@ -8,11 +8,11 @@ import {
   natsAnalysisConsumerLayer,
   natsConsumerLayer,
   natsEventsLayer,
-  natsMeasurementRecordsLayer,
   OperatorNotificationHealth,
   operatorNotificationLayer,
 } from './adapters/events/index.js';
 import { ImageHealth, imageLayer } from './adapters/image/index.js';
+import { MeasurementsHealth, measurementRecordsLayer } from './adapters/measurements/index.js';
 import { analysisLayer } from './capabilities/analysis/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import type { Config } from './config.js';
@@ -47,39 +47,45 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
   const consumer = natsConsumerLayer(eventOptions).pipe(
     Layer.provide(Layer.mergeAll(extraction, events))
   );
-  const analysis = config.analysis
-    ? Layer.merge(
-        natsAnalysisConsumerLayer({ ...eventOptions, stream: config.assetStream }).pipe(
-          Layer.provide(
-            analysisLayer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  image,
-                  natsMeasurementRecordsLayer,
-                  assetAnalysisInputsLayer({
-                    origin: config.analysis.assetServiceUrl,
-                    token: config.analysis.serviceToken,
-                  })
+  const measurements = config.analysis
+    ? measurementRecordsLayer({ databaseUrl: config.analysis.databaseUrl })
+    : undefined;
+  const analysis =
+    config.analysis && measurements
+      ? Layer.mergeAll(
+          natsAnalysisConsumerLayer({ ...eventOptions, stream: config.assetStream }).pipe(
+            Layer.provide(
+              analysisLayer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    image,
+                    measurements,
+                    assetAnalysisInputsLayer({
+                      origin: config.analysis.assetServiceUrl,
+                      token: config.analysis.serviceToken,
+                    })
+                  )
                 )
               )
             )
-          )
-        ),
-        operatorNotificationLayer({
-          ...config.analysis.operatorNotification,
-          retryDelayMs: options.operatorRetryDelayMs,
-          shutdownTimeoutMs: options.shutdownTimeoutMs,
-        })
-      ).pipe(Layer.provide(events))
-    : Layer.merge(
-        Layer.succeed(AnalysisConsumerHealth, unused),
-        Layer.succeed(OperatorNotificationHealth, unused)
-      );
+          ),
+          operatorNotificationLayer({
+            ...config.analysis.operatorNotification,
+            retryDelayMs: options.operatorRetryDelayMs,
+            shutdownTimeoutMs: options.shutdownTimeoutMs,
+          })
+        ).pipe(Layer.provide(events), Layer.provideMerge(measurements))
+      : Layer.mergeAll(
+          Layer.succeed(AnalysisConsumerHealth, unused),
+          Layer.succeed(OperatorNotificationHealth, unused),
+          Layer.succeed(MeasurementsHealth, unused)
+        );
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
       const storage = yield* ImageHealth;
       const broker = yield* EventsHealth;
+      const database = yield* MeasurementsHealth;
       const workers = [
         yield* ConsumerHealth,
         yield* AnalysisConsumerHealth,
@@ -91,6 +97,7 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
             {
               s3: storage.check(),
               nats: broker.check(),
+              ...(config.analysis ? { database: database.check() } : {}),
               consumer: Effect.all(workers.map((worker) => worker.check())).pipe(
                 Effect.map((checks) => checks.every(Boolean))
               ),

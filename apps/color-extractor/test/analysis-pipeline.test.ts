@@ -5,6 +5,7 @@ import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   NatsTesterBuilder,
+  PostgresTesterBuilder,
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import type { FastifyInstance } from 'fastify';
@@ -12,6 +13,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { recoverAnalysisInput } from '../src/adapters/events/index.js';
 import { createApp } from '../src/app.js';
 import { assetToken, bodyOf, controlledAsset, listen } from './fixtures/controlled-asset.js';
+import { migrateMeasurements } from './fixtures/database.js';
 import { measuredImage } from './fixtures/measurements.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
@@ -19,10 +21,12 @@ const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
   .with(S3TesterBuilder)
   .with(NatsTesterBuilder)
+  .with(PostgresTesterBuilder)
   .build();
 const tester = new Tester()
   .withS3()
   .withS3Bucket('wallpapers')
+  .withPostgres()
   .withNats((n) => n.withJetstream())
   .withStream('WALLPAPER')
   .withStream('ASSET');
@@ -50,6 +54,7 @@ const start = () =>
       analysis: {
         assetServiceUrl: asset.origin,
         serviceToken: assetToken,
+        databaseUrl: tester.postgres.config.connectionStrings.fromHost,
         operatorNotification: { url: `${inbox.origin}/events`, token: inboxToken },
       },
     },
@@ -57,6 +62,7 @@ const start = () =>
   );
 beforeAll(async () => {
   await tester.setup();
+  await migrateMeasurements(tester.postgres.config.connectionStrings.fromHost);
   asset = await controlledAsset();
   inbox = await listen(async (request, response) => {
     const notice = JSON.parse(await bodyOf(request));

@@ -353,6 +353,22 @@ for (const [headState, name] of [
 	);
 }
 
+test("setup gives Color Extractor its own database", commandTests, (t) => {
+	const f = fixture(t);
+	f.prepare(f.main);
+	const service = join(f.main, "apps", "color-extractor");
+	mkdirSync(service, { recursive: true });
+	writeFileSync(
+		join(service, ".env.example"),
+		"DATABASE_URL=postgresql://wallpaperdb:wallpaperdb@localhost:5432/wallpaperdb_color_extractor\n",
+	);
+	f.run("setup-worktree.ts", f.main);
+	expect(readValues(join(service, ".env"))).toStrictEqual({
+		DATABASE_URL:
+			"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_color_extractor",
+	});
+});
+
 test(
 	"setup generates Wallpaper connection addresses and the Bruno ingress URL",
 	commandTests,

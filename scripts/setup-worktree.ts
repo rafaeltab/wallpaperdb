@@ -433,6 +433,9 @@ type ServiceEnvironment = {
 	repoRoot: string;
 };
 
+const databaseUrl = (name: string) =>
+	`postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_${name}`;
+
 function buildServiceOverrides(): Record<
 	string,
 	Record<string, string | ((ctx: ServiceEnvironment) => string)>
@@ -454,12 +457,10 @@ function buildServiceOverrides(): Record<
 			FACTORY_PROJECT: (ctx) => ctx.repoRoot,
 		},
 		"apps/ingestor": {
-			DATABASE_URL:
-				"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_ingestor",
+			DATABASE_URL: databaseUrl("ingestor"),
 		},
 		"apps/asset": {
-			DATABASE_URL:
-				"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_media",
+			DATABASE_URL: databaseUrl("media"),
 			USER_SERVICE_URL: "http://user:3009",
 		},
 		"apps/gateway": {
@@ -470,19 +471,16 @@ function buildServiceOverrides(): Record<
 			ASSET_PUBLIC_BASE_URL: "",
 		},
 		"apps/user": {
-			DATABASE_URL:
-				"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_user",
+			DATABASE_URL: databaseUrl("user"),
 		},
 		"apps/wallpaper": {
-			DATABASE_URL:
-				"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_wallpaper",
+			DATABASE_URL: databaseUrl("wallpaper"),
 		},
 		"apps/tags": {
-			DATABASE_URL:
-				"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_tags",
+			DATABASE_URL: databaseUrl("tags"),
 		},
 		"apps/variant-generator": {},
-		"apps/color-extractor": {},
+		"apps/color-extractor": { DATABASE_URL: databaseUrl("color_extractor") },
 		"apps/web": {
 			VITE_BASE_PATH: "/web",
 			VITE_GATEWAY_URL: "/gateway/graphql",

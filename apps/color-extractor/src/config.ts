@@ -16,6 +16,7 @@ loadEnv();
 const analysisSchema = z.object({
   assetServiceUrl: z.string().url(),
   serviceToken: z.string().min(1),
+  databaseUrl: z.string().url(),
   operatorNotification: z.object({ url: z.string().url(), token: z.string().min(1) }),
 });
 const operatorFileSchema = z.object({
@@ -40,6 +41,7 @@ function analysisFromEnvironment() {
   return {
     assetServiceUrl,
     serviceToken: process.env.ASSET_ANALYSIS_SERVICE_TOKEN,
+    databaseUrl: process.env.DATABASE_URL,
     operatorNotification: {
       url: process.env.OPERATOR_NOTIFICATION_URL,
       token: operatorFileSchema.parse(

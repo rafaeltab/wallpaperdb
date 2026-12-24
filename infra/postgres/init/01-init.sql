@@ -13,6 +13,9 @@ CREATE DATABASE wallpaperdb_tags;
 -- Create database for the wallpaper service
 CREATE DATABASE wallpaperdb_wallpaper;
 
+-- Create database for the color extractor service
+CREATE DATABASE wallpaperdb_color_extractor;
+
 -- Create database for the user service
 CREATE DATABASE wallpaperdb_user;
 
@@ -21,4 +24,5 @@ GRANT ALL PRIVILEGES ON DATABASE wallpaperdb_ingestor TO wallpaperdb;
 GRANT ALL PRIVILEGES ON DATABASE wallpaperdb_media TO wallpaperdb;
 GRANT ALL PRIVILEGES ON DATABASE wallpaperdb_tags TO wallpaperdb;
 GRANT ALL PRIVILEGES ON DATABASE wallpaperdb_wallpaper TO wallpaperdb;
+GRANT ALL PRIVILEGES ON DATABASE wallpaperdb_color_extractor TO wallpaperdb;
 GRANT ALL PRIVILEGES ON DATABASE wallpaperdb_user TO wallpaperdb;

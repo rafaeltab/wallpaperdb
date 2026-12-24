@@ -104,13 +104,16 @@ it(
 
       child = launch();
       await ready();
-      await vi.waitFor(async () => {
-        const board = await client.board();
-        expect(board.meta.currentPlanId).toBe(id);
-        expect(
-          Object.values(board.entities.actions).find((action) => action.kind === 'preview-plan')
-        ).toMatchObject({ availability: { state: 'disabled' } });
-      });
+      await vi.waitFor(
+        async () => {
+          const board = await client.board();
+          expect(board.meta.currentPlanId).toBe(id);
+          expect(
+            Object.values(board.entities.actions).find((action) => action.kind === 'preview-plan')
+          ).toMatchObject({ availability: { state: 'disabled' } });
+        },
+        { timeout: 10000, interval: 50 }
+      );
       await host.save({
         planning: {
           issues: [

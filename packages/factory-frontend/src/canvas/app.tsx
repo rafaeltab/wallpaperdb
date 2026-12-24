@@ -8,8 +8,9 @@ import type { TitleMode, RelationshipMode } from './geometry-types.js';
 import { subject } from './model.js';
 import { SourceCoverage } from './sources.js';
 import { CommandFeedback } from './feedback.js';
-import { Controls, Details, Panel, Plan, Start } from './panels.js';
+import { Controls, Details, Panel, Plan } from './panels.js';
 import { PlanningNotice, planningResumeBlocked } from './planning-notice.js';
+import { Start } from './start.js';
 export function FactoryApp({ client: provided }: { client?: FactoryClient }) {
   const [client] = useState(() => provided ?? new FactoryClient());
   const factory = useFactory(client),

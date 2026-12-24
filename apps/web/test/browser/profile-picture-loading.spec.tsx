@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cdp, page } from 'vitest/browser';
 import type {} from '@vitest/browser-playwright';
 import { ProfilePicture } from '../../src/components/profile/profile-picture';
@@ -131,34 +131,45 @@ it.each([
   }
 );
 
-it(
-  'keeps showing an Asset picture while a wider breakpoint loads its own width',
-  componentTests,
-  async () => {
+describe('an Asset picture after the viewport crosses a breakpoint', componentTests, () => {
+  async function showNarrowPicture() {
     const picture = await createFixturePng();
     const token = crypto.randomUUID();
     vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${token}`);
-    try {
-      await page.viewport(400, 800);
-      render(
-        <ProfilePicture
-          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'asset_1' } }}
-        />
-      );
-      const image = screen.getByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
-      const width = () => new URL(image.currentSrc).searchParams.get('w');
-      await release(token, picture);
-      await expect.poll(() => screen.queryByRole('status')).toBeNull();
-      expect(width()).toBe('88');
-
-      await page.viewport(1280, 800);
-      expect(screen.queryByRole('status')).toBeNull();
-      expect(getComputedStyle(image).opacity).toBe('1');
-      await release(token, picture);
-      await expect.poll(width).toBe('104');
-      expect(screen.getByAltText("Ada Lovelace's profile picture")).toBe(image);
-    } finally {
-      await abort(token);
-    }
+    await page.viewport(400, 800);
+    render(
+      <ProfilePicture
+        profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'asset_1' } }}
+      />
+    );
+    await release(token, picture);
+    await expect.poll(loadedWidth).toBe('88');
+    return { picture, token };
   }
-);
+  const status = () => screen.queryByRole('status')?.textContent;
+  function loadedWidth() {
+    const image = screen.queryByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
+    return image?.complete && image.naturalWidth > 0 && !status()
+      ? new URL(image.currentSrc).searchParams.get('w')
+      : null;
+  }
+
+  it('shows the loading status until the width for the new breakpoint is ready', async () => {
+    const { picture, token } = await showNarrowPicture();
+    await page.viewport(1280, 800);
+    await expect.poll(status).toBe('Loading profile picture');
+    await release(token, picture);
+    await expect.poll(loadedWidth).toBe('104');
+  });
+
+  it('retries when the width for the new breakpoint fails', async () => {
+    const { picture, token } = await showNarrowPicture();
+    await page.viewport(1280, 800);
+    await expect.poll(status).toBe('Loading profile picture');
+    await release(token, new Blob(['unavailable']));
+    await expect.poll(() => screen.queryByAltText("Ada Lovelace's profile picture")).toBeNull();
+    expect(status()).toBe('Loading profile picture');
+    await release(token, picture);
+    await expect.poll(loadedWidth, { timeout: 5000 }).toBe('104');
+  });
+});

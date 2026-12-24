@@ -51,7 +51,6 @@ export function createDelayedImageMiddleware(): (
       return;
     }
 
-    // Any path below the token holds too, so the token URL can stand in for a service.
     if (req.method === 'GET') {
       if (aborted.delete(token)) {
         res.destroy();

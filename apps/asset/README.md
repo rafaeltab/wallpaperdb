@@ -27,7 +27,7 @@ Exhausted Source confirmations, cleanup and inspection wait for an operator to r
 1. Raise `max_age` on the affected streams with the application's operator credentials. Use a longer limit, not 0: provisioning keeps a longer limit but resets 0 to the default.
 2. Set it back to 7 days once the backlog is processed.
 
-Don't raise a quarantine stream to exactly 30 days. The services treat 30 days as the former limit and lower it to 14 at the next start.
+Don't change the limit of `MEDIA_QUARANTINE`, `USER_QUARANTINE`, `COLOR_EXTRACTOR_QUARANTINE` or `VARIANT_GENERATOR_QUARANTINE`. Their services lower exactly 30 days, the former limit, to 14 and refuse to start with any other limit.
 
 ## Processing and storage limits
 

@@ -242,7 +242,7 @@ function authorityComposition(config: Config) {
   const reclamation = cleanupWorkerLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(cleanup, cleanupPersistence))
   );
-  const retention = retentionWorkerLayer({ pollMs: 60_000 }).pipe(
+  const retention = retentionWorkerLayer({ pollMs: 60_000, retryMs: 1000 }).pipe(
     Layer.provide(retentionLayer),
     Layer.provide(publishedOutboxLayer({ databaseUrl: config.databaseUrl }))
   );

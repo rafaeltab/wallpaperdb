@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, gt, inArray, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
@@ -132,7 +133,7 @@ export function bulkGenerationPostgresLayer(options: Options) {
       const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
           try: () => work(db),
-          catch: (cause) => new BulkGenerationFailure({ operation, cause }),
+          catch: (cause) => new BulkGenerationFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Bulk generation persistence failed', { operation }, Cause.fail(error))

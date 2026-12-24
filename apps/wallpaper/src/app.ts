@@ -67,7 +67,7 @@ export function createApp(config: Config, options: AppOptions = {}) {
               Layer.provide(creation),
               Layer.provide(persistence)
             );
-            const retention = retentionWorkerLayer({ pollMs: 60_000 }).pipe(
+            const retention = retentionWorkerLayer({ pollMs: 60_000, retryMs: 1000 }).pipe(
               Layer.provide(retentionLayer),
               Layer.provide(publishedOutboxLayer({ databaseUrl: config.databaseUrl }))
             );

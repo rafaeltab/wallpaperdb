@@ -46,7 +46,7 @@ it(
 );
 
 it(
-  'prunes on every interval, reports a failed run and recovers on the next one',
+  'reports a failed run, retries it soon and then prunes on every interval',
   drivingAdapterUnitTests,
   async () => {
     let available = false;
@@ -70,9 +70,13 @@ it(
         expect(runs).toBe(1);
         yield* TestClock.adjust(1);
         expect([runs, yield* health.check()]).toEqual([2, true]);
+        yield* TestClock.adjust(59_999);
+        expect(runs).toBe(2);
+        yield* TestClock.adjust(1);
+        expect(runs).toBe(3);
       }).pipe(
         Effect.provide(
-          retentionWorkerLayer({ pollMs: 1000 }).pipe(
+          retentionWorkerLayer({ pollMs: 60_000, retryMs: 1000 }).pipe(
             Layer.provide(retention),
             Layer.provideMerge(TestClock.layer())
           )

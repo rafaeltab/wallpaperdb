@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
@@ -150,7 +151,7 @@ export function inspectionPostgresLayer(options: Options) {
               client.off('error', onError);
             }
           },
-          catch: (cause) => new InspectionFailure({ operation, cause }),
+          catch: (cause) => new InspectionFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Inspection persistence failed', { operation }, Cause.fail(error))

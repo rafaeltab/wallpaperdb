@@ -174,7 +174,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                 },
                 {
                   name: 'publication-retention',
-                  intervalMs: 60_000,
+                  intervalMs: 1000,
                   run: (stopping) =>
                     jobs.prunePublications(new Date(), stopping).pipe(Effect.as(true)),
                 },

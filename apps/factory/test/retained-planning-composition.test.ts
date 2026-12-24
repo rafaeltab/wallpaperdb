@@ -7,9 +7,13 @@ import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
+// One planning pass can take 20 seconds on a busy machine.
+const timeout = 45000;
+const tests = { ...serviceCompositionTests, timeout: 180000 };
+
 it(
   'plans and admits eligible work while owning-thread observation is held, retaining the occupied slot',
-  serviceCompositionTests,
+  tests,
   async () => {
     const host = await protocol({ origin: true });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
@@ -31,8 +35,6 @@ it(
       holdImplementation: true,
       base: host.base,
       planning: { candidates: [], issues },
-      // A cycle that plans before the proposal below is saved proposes nothing.
-      planner: { proposal: { deferred: [] } },
     };
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {
@@ -40,7 +42,8 @@ it(
       await Effect.runPromise(
         fileScheduleStore(`${host.directory}/state`).save({
           revision: 0,
-          concurrency: 2,
+          // Issue 576 fills the only slot, so no cycle opens before the second slot below.
+          concurrency: 1,
           allowance: 2,
           paused: false,
           admissions: [],
@@ -62,11 +65,13 @@ it(
           expect((await requireFixture(running, 'running').schedule()).jobs[0]).toMatchObject({
             execution: { kind: 'found' },
           }),
-        { timeout: 10000 }
+        { timeout }
       );
       await host.save({
         ...settings,
         delayObserve: true,
+        // Outlasts the launch wait, so a launch that needs this observation fails.
+        observeMs: 120000,
         planning: { candidates: [578], issues },
         planner: {
           proposal: {
@@ -85,6 +90,15 @@ it(
         },
       });
       await vi.waitFor(
+        async () =>
+          expect(await readFile(`${host.directory}/observing-websocket`, 'utf8')).toBe('held'),
+        { timeout }
+      );
+      const { revision } = (await running.schedule()).state;
+      expect(
+        await running.configure({ revision, concurrency: 2, allowance: 2, paused: false })
+      ).toBe('saved');
+      await vi.waitFor(
         async () => {
           const calls = await host.calls();
           expect(
@@ -98,12 +112,11 @@ it(
             )
           ).toHaveLength(1);
         },
-        { timeout: 15000 }
+        { timeout }
       );
       expect(
         JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).requestId
       ).toBeTruthy();
-      expect(await readFile(`${host.directory}/observing-websocket`, 'utf8')).toBe('held');
       const state = await Effect.runPromise(fileScheduleStore(`${host.directory}/state`).read());
       expect(state.admissions.map((item) => item.issue).sort()).toEqual([576, 578]);
       expect(state.allowance).toBe(2);

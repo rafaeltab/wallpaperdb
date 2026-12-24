@@ -2008,8 +2008,8 @@ export async function runProtocol(
           environment.FACTORY_WS_FIXTURE ? 'held' : String(process.pid)
         );
         const { setTimeout: delay } = await import('node:timers/promises');
-        // biome-ignore lint/plugin/noTestSetTimeout: abortable observation hold stimulus in standalone child CLI fixture
-        await delay(30000, undefined, { signal });
+        // biome-ignore lint/plugin/noTestSetTimeout: abortable hold in standalone child CLI fixture
+        await delay(config.observeMs ?? 30000, undefined, { signal });
       }
       const parallelResources = config.parallel
         ? readdirSync(config.directory)

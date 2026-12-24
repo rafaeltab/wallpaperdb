@@ -122,18 +122,20 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
           eq(assetCommands.commandId, input.correlation.commandId)
         )
       );
+    const conflicting =
+      recorded !== undefined &&
+      (recorded.canonical !== input.canonical ||
+        (recorded.ownerSubject !== null && recorded.ownerSubject !== input.ownerSubject));
     let outcome: CommandResult;
     if (recorded)
-      outcome =
-        recorded.canonical === input.canonical &&
-        (recorded.ownerSubject === null || recorded.ownerSubject === input.ownerSubject)
-          ? result(recorded.result)
-          : {
-              ...input.correlation,
-              outcome: 'rejected',
-              assetId: null,
-              reason: 'idempotency-conflict',
-            };
+      outcome = !conflicting
+        ? result(recorded.result)
+        : {
+            ...input.correlation,
+            outcome: 'rejected',
+            assetId: null,
+            reason: 'idempotency-conflict',
+          };
     else {
       if (input.decision.kind === 'create') {
         const id = `asset_${randomUUID()}`;
@@ -163,18 +165,17 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
       });
     }
     const digest = createHash('sha256')
-      .update(
-        JSON.stringify([
-          input.applicationId,
-          input.correlation.commandId,
-          input.canonical,
-          input.ownerSubject,
-        ])
-      )
+      .update(JSON.stringify([input.applicationId, input.correlation.commandId, input.canonical]))
       .digest('hex');
     const publicationId = createHash('sha256')
       .update(
-        JSON.stringify([digest, input.context.occurrence.source, input.context.occurrence.id])
+        JSON.stringify([
+          digest,
+          input.context.occurrence.source,
+          input.context.occurrence.id,
+          // The digest omits the owner, so reuse under another owner needs its own identity.
+          ...(conflicting ? ['idempotency-conflict'] : []),
+        ])
       )
       .digest('hex');
     await tx

@@ -181,3 +181,60 @@ it(
     }
   }
 );
+
+it(
+  'forgets the owner of a deleted Asset without changing what its creation command returns',
+  capabilityTests,
+  async () => {
+    const controlled = controlledLifecycle();
+    await controlled.activate('policy-1');
+    const runtime = ManagedRuntime.make(
+      lifecycleLayer({
+        assetTypes: { picture: { retention: { evidenceMs: 1000 } } },
+        revision: 'policy-1',
+        applications: {
+          user: {
+            ownerNamespace: 'clerk',
+            allowedOperations: ['create', 'delete'],
+            allowedTypes: ['picture'],
+          },
+        },
+      }).pipe(Layer.provide(Layer.succeed(LifecycleStore, controlled.port)))
+    );
+    const send = (command: import('../src/capabilities/lifecycle/index.js').Command) =>
+      runtime.runPromise(
+        Lifecycle.use((service) =>
+          service.command('user', command, {
+            occurrence: { source: 'https://test/app', id: 'occurrence-1' },
+          })
+        )
+      );
+    const creation = {
+      operation: 'create' as const,
+      commandId: 'create-1',
+      applicationReference: 'attachment-1',
+      assetType: 'picture',
+      ownerSubject: 'user_forgotten',
+    };
+    try {
+      const created = await send(creation);
+      if (created.outcome !== 'created') throw new Error('Expected creation');
+      expect(controlled.recorded()).toContain('user_forgotten');
+      expect(await send({ ...creation, ownerSubject: 'user_other' })).toMatchObject({
+        outcome: 'rejected',
+        reason: 'idempotency-conflict',
+      });
+      await send({
+        operation: 'delete',
+        commandId: 'delete-1',
+        applicationReference: 'attachment-1',
+        assetId: created.assetId,
+      });
+      expect(controlled.recorded()).not.toContain('user_forgotten');
+      expect(await send(creation)).toEqual(created);
+      expect(controlled.recorded()).not.toContain('user_forgotten');
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);

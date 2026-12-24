@@ -357,10 +357,13 @@ export function attachmentPostgresLayer(options: {
             return yield* query('transition', (db) =>
               db.transaction(async (tx) => {
                 const { profileId, selectedId } = await resolveIntentSelection(tx, selector);
-                const [profile] = profileId
-                  ? await tx.select().from(profiles).where(eq(profiles.id, profileId)).for('update')
-                  : [];
-                if (!profileId || !profile) return changeErasedAttachment(tx, selectedId, decide);
+                if (!profileId) return changeErasedAttachment(tx, selectedId, decide);
+                const [profile] = await tx
+                  .select()
+                  .from(profiles)
+                  .where(eq(profiles.id, profileId))
+                  .for('update');
+                if (!profile) return changeErasedAttachment(tx, selectedId, decide);
                 const { snapshot, slotIntentId, creationId } = await loadLockedSnapshot(
                   tx,
                   selector,

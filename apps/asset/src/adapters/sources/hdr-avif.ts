@@ -21,7 +21,7 @@ class HdrAvifError extends Error {
 
 /** Settings of the same-transfer HDR AVIF path. Any change needs new qualification evidence
  * and a new revision. */
-export const hdrAvifProfile = {
+const hdrAvifProfile = {
   revision: 'hdr-avif-1',
   encoder: 'aom',
   speed: 6,
@@ -33,7 +33,7 @@ export const hdrAvifProfile = {
 /** Matrix coefficients the encoder writes back unchanged at 4:4:4. */
 const keptMatrices: ReadonlySet<number> = new Set([0, 1, 6, 9]);
 
-export interface AvifInfo {
+interface AvifInfo {
   readonly width: number;
   readonly height: number;
   readonly bits: number;
@@ -60,7 +60,7 @@ function alphaOf(value: string | undefined): AvifInfo['alpha'] | undefined {
 
 /** Reads the container facts `avifdec --info` prints. Anything it does not state is unknown,
  * which no caller treats as a default. */
-export function parseAvifInfo(info: string): AvifInfo | undefined {
+function parseAvifInfo(info: string): AvifInfo | undefined {
   const resolution = /^(\d+)x(\d+)$/.exec(field(info, 'Resolution') ?? '');
   const number = (name: string) => {
     const value = Number.parseInt(field(info, name) ?? '', 10);
@@ -102,7 +102,7 @@ const transferByCode = new Map<number, HdrTransfer>(
   (['pq', 'hlg'] as const).map((transfer) => [cicpTransfers[transfer], transfer])
 );
 
-export interface HdrAvifRun {
+interface HdrAvifRun {
   readonly job: RenditionProcessingJob;
   readonly bits: 8 | 10 | 12;
   readonly dir: string;

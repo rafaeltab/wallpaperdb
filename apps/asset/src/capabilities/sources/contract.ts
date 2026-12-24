@@ -7,8 +7,14 @@ import type {
   StoredProfile,
 } from './contract/materialized.js';
 export * from './contract/materialized.js';
-import type { QualifiedOutput } from './contract/qualified-output.js';
-export type { QualifiedOutput };
+import type {
+  RenditionAlpha,
+  RenditionGamut,
+  RenditionGamutOperation,
+  RenditionMotion,
+  RenditionRange,
+} from './contract/characteristics.js';
+export * from './contract/characteristics.js';
 export type { RenditionLimits, ReuseQualityGate, SourceOperations } from './contract/limits.js';
 /** Author policy values are admission limits, never measured native processing budgets. */
 export interface SourcePolicy {
@@ -105,13 +111,14 @@ export interface ResolvedRenditionGeometry {
   readonly contentWidth: number;
   readonly contentHeight: number;
 }
-export type RenditionMotion = 'static' | 'animated';
-export type RenditionRange = 'sdr' | 'hdr';
-export type RenditionGamut = 'srgb' | 'p3' | 'rec2020';
-export type RenditionAlpha = 'opaque' | 'binary' | 'fractional';
-/** How a qualified path keeps the Source's primaries: `keep` retains the Source encoding and
- * profile, `convert` transforms the pixels into the output gamut's profile. */
-export type RenditionGamutOperation = 'keep' | 'convert';
+export interface QualifiedOutput {
+  readonly format: RenditionFormat;
+  readonly motion: RenditionMotion;
+  readonly range: RenditionRange;
+  readonly gamut: RenditionGamut;
+  readonly depth: SourceDepth;
+  readonly alpha: RenditionAlpha;
+}
 /** How a qualified path treats Source alpha: `keep` retains it, `drop` removes it while
  * retaining the underlying color channels, `threshold` makes it binary at 50 percent and
  * `composite` places the Source over an opaque sRGB color. */

@@ -10,10 +10,8 @@ export {
   nativeWorkerPath,
   runNativeChild,
   type ActiveNative,
-  type NativeChild,
 } from './child.js';
 export {
-  hdrToolchainRevision,
   openHdrToolchain,
   runNativeTool,
   type HdrToolchain,

@@ -4,9 +4,11 @@ import { context, propagation, trace } from '@opentelemetry/api';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import type { ServiceAuthenticator } from '@wallpaperdb/auth/service';
 import {
   Creation,
   WorkflowHealth,
+  type Creator,
   type Wallpaper,
   CreatorAuthentication,
   type WallpaperOutcome,
@@ -18,6 +20,25 @@ const problem = (status: number, reason: string) => ({
 });
 const identity = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const sourceIntent = z.object({ candidateId: identity, intentId: identity }).strict();
+const pageCursor = z
+  .string()
+  .max(160)
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[A-Za-z0-9_-]{1,128}$/)
+  .refine((value) => {
+    const date = value.split('~')[0];
+    return (
+      date !== undefined &&
+      Number.isFinite(Date.parse(date)) &&
+      new Date(date).toISOString() === date
+    );
+  });
+const contributorPage = z
+  .object({ contributorId: z.string().min(1).max(256), cursor: pageCursor.optional() })
+  .strict();
+function pagePosition(cursor: string | undefined) {
+  const [createdAt, id] = cursor?.split('~') ?? [];
+  return createdAt && id ? { createdAt, id } : undefined;
+}
 function schemaOptions(schema: z.ZodTypeAny) {
   return {
     schema: { body: zodToJsonSchema(schema, { $refStrategy: 'none' }) },
@@ -81,10 +102,22 @@ function publicWallpaper(w: Wallpaper) {
     ...(w.attentionRequired ? { attentionRequired: true } : {}),
   };
 }
+function wallpaperPage(wallpapers: readonly Wallpaper[]) {
+  const last = wallpapers.at(-1);
+  return {
+    wallpapers: wallpapers.map(publicWallpaper),
+    ...(wallpapers.length === 100 && last ? { nextCursor: `${last.createdAt}~${last.id}` } : {}),
+  };
+}
+/** User reads a contributor's Wallpapers for a data export; see ADR 0018. */
+export interface ContributorReads {
+  readonly authenticate: ServiceAuthenticator<'user'>;
+  readonly contributorNamespace: string;
+}
 export async function registerCreationHttp<E>(
   app: FastifyInstance,
   services: Layer.Layer<Creation | CreatorAuthentication | WorkflowHealth, E>,
-  options: { readonly monitorWorkflow?: boolean } = {}
+  options: { readonly monitorWorkflow?: boolean; readonly contributorReads?: ContributorReads } = {}
 ) {
   const runtime = ManagedRuntime.make(services);
   app.addHook('onRoute', (route) => {
@@ -118,15 +151,11 @@ export async function registerCreationHttp<E>(
     for (const controller of controllers) controller.abort();
     await runtime.dispose();
   });
-  const run = async (
+  const execute = async <A>(
     request: FastifyRequest,
     reply: FastifyReply,
-    call: (
-      creation: Creation['Service'],
-      owner: { namespace: string; subject: string }
-    ) => Effect.Effect<WallpaperOutcome, unknown>,
-    accepted = false,
-    uploadOp?: UploadOperation
+    operation: Effect.Effect<A, unknown, Creation | CreatorAuthentication | WorkflowHealth>,
+    send: (value: A) => unknown
   ) => {
     reply.header('Cache-Control', 'no-store');
     const controller = new AbortController();
@@ -138,14 +167,63 @@ export async function registerCreationHttp<E>(
       const parent = trace
         .getSpan(propagation.extract(context.active(), request.headers))
         ?.spanContext();
-      const operation = Effect.gen(function* () {
+      const settled = operation.pipe(
+        Effect.map((value) => ({ ok: true as const, value })),
+        Effect.catch(() => Effect.succeed({ ok: false as const }))
+      );
+      const result = await runtime.runPromise(
+        parent ? OtelTracer.withSpanContext(settled, parent) : settled,
+        { signal: controller.signal }
+      );
+      if (result.ok) return send(result.value);
+      return reply
+        .code(503)
+        .type('application/problem+json')
+        .send(problem(503, 'service-unavailable'));
+    } finally {
+      controllers.delete(controller);
+      request.raw.off('aborted', abort);
+      reply.raw.off('close', abort);
+    }
+  };
+  const unauthorized = (reply: FastifyReply) =>
+    reply.code(401).type('application/problem+json').send(problem(401, 'unauthorized'));
+  const executeAsCreator = <A>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    call: (creation: Creation['Service'], owner: Creator) => Effect.Effect<A, unknown>,
+    send: (value: A) => unknown
+  ) =>
+    execute(
+      request,
+      reply,
+      Effect.gen(function* () {
+        const auth = yield* CreatorAuthentication;
+        const owner = yield* auth.verify(request.headers.authorization);
+        return owner ? { value: yield* call(yield* Creation, owner) } : null;
+      }),
+      (result) => (result ? send(result.value) : unauthorized(reply))
+    );
+  const run = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    call: (
+      creation: Creation['Service'],
+      owner: Creator
+    ) => Effect.Effect<WallpaperOutcome, unknown>,
+    accepted = false,
+    uploadOp?: UploadOperation
+  ) =>
+    execute(
+      request,
+      reply,
+      Effect.gen(function* () {
         const started = yield* Clock.currentTimeMillis;
         const outcome = yield* Effect.gen(function* () {
           const auth = yield* CreatorAuthentication;
           const owner = yield* auth.verify(request.headers.authorization);
           if (!owner) return { kind: 'unauthorized' as const };
-          const c = yield* Creation;
-          return { kind: 'result' as const, value: yield* call(c, owner) };
+          return { kind: 'result' as const, value: yield* call(yield* Creation, owner) };
         }).pipe(Effect.catch(() => Effect.succeed({ kind: 'failure' as const })));
         if (uploadOp)
           yield* recordUpload(
@@ -154,82 +232,29 @@ export async function registerCreationHttp<E>(
             (yield* Clock.currentTimeMillis) - started
           );
         return outcome;
-      });
-      const result = await runtime.runPromise(
-        parent ? OtelTracer.withSpanContext(operation, parent) : operation,
-        { signal: controller.signal }
-      );
-      if (result.kind === 'result') return respond(reply, result.value, accepted);
-      const status = result.kind === 'unauthorized' ? 401 : 503;
-      return reply
-        .code(status)
-        .type('application/problem+json')
-        .send(problem(status, status === 401 ? 'unauthorized' : 'service-unavailable'));
-    } finally {
-      controllers.delete(controller);
-      request.raw.off('aborted', abort);
-      reply.raw.off('close', abort);
-    }
-  };
+      }),
+      (result) =>
+        result.kind === 'result'
+          ? respond(reply, result.value, accepted)
+          : result.kind === 'unauthorized'
+            ? unauthorized(reply)
+            : reply
+                .code(503)
+                .type('application/problem+json')
+                .send(problem(503, 'service-unavailable'))
+    );
   app.get('/wallpapers', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = z
       .object({
-        cursor: z
-          .string()
-          .max(160)
-          .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[A-Za-z0-9_-]{1,128}$/)
-          .refine((value) => {
-            const date = value.split('~')[0];
-            return (
-              date !== undefined &&
-              Number.isFinite(Date.parse(date)) &&
-              new Date(date).toISOString() === date
-            );
-          })
-          .optional(),
+        cursor: pageCursor.optional(),
       })
       .strict()
       .safeParse(request.query);
     if (!parsed.success)
       return reply.code(400).type('application/problem+json').send(problem(400, 'invalid-request'));
-    const [createdAt, id] = parsed.data.cursor?.split('~') ?? [];
-    const before = createdAt && id ? { createdAt, id } : undefined;
-    const controller = new AbortController();
-    controllers.add(controller);
-    const abort = () => controller.abort();
-    request.raw.once('aborted', abort);
-    reply.raw.once('close', abort);
-    try {
-      const result = await runtime.runPromise(
-        Effect.gen(function* () {
-          const auth = yield* CreatorAuthentication;
-          const owner = yield* auth.verify(request.headers.authorization);
-          if (!owner) return { kind: 'unauthorized' as const };
-          const c = yield* Creation;
-          return { kind: 'list' as const, wallpapers: yield* c.list(owner, before) };
-        }).pipe(Effect.catch(() => Effect.succeed({ kind: 'failure' as const }))),
-        { signal: controller.signal }
-      );
-      if (result.kind === 'list') {
-        const last = result.wallpapers.at(-1);
-        return {
-          wallpapers: result.wallpapers.map(publicWallpaper),
-          ...(result.wallpapers.length === 100 && last
-            ? { nextCursor: `${last.createdAt}~${last.id}` }
-            : {}),
-        };
-      }
-      const status = result.kind === 'unauthorized' ? 401 : 503;
-      return reply
-        .code(status)
-        .type('application/problem+json')
-        .send(problem(status, status === 401 ? 'unauthorized' : 'service-unavailable'));
-    } finally {
-      controllers.delete(controller);
-      request.raw.off('aborted', abort);
-      reply.raw.off('close', abort);
-    }
+    const before = pagePosition(parsed.data.cursor);
+    return executeAsCreator(request, reply, (c, owner) => c.list(owner, before), wallpaperPage);
   });
   app.post('/wallpapers', schemaOptions(z.object({}).strict()), (request, reply) => {
     const key = z
@@ -271,6 +296,31 @@ export async function registerCreationHttp<E>(
         (c, owner) => c.expectSource(owner, request.params.wallpaperId, parsed.data),
         true,
         'first_source'
+      );
+    }
+  );
+  const reads = options.contributorReads;
+  if (!reads) return;
+  // The contributor travels in the body: request URLs reach logs and traces.
+  app.post(
+    '/internal/contributor-wallpapers',
+    { schema: { hide: true } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      if (!reads.authenticate(request.headers.authorization)) return unauthorized(reply);
+      const parsed = contributorPage.safeParse(request.body);
+      if (!parsed.success)
+        return reply
+          .code(400)
+          .type('application/problem+json')
+          .send(problem(400, 'invalid-request'));
+      const { contributorId, cursor } = parsed.data;
+      const owner = { namespace: reads.contributorNamespace, subject: contributorId };
+      return execute(
+        request,
+        reply,
+        Creation.use((creation) => creation.list(owner, pagePosition(cursor))),
+        wallpaperPage
       );
     }
   );

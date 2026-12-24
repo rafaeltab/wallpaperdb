@@ -11,6 +11,11 @@
       "types": "./src/index.ts",
       "workspace-source": "./src/index.ts",
       "import": "./dist/src/index.js"
+    },
+    "./service": {
+      "types": "./src/service-auth.ts",
+      "workspace-source": "./src/service-auth.ts",
+      "import": "./dist/src/service-auth.js"
     }
   },
   "scripts": {

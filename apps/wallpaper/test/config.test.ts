@@ -19,6 +19,14 @@ describe('wallpaper configuration', functionalDetailTests, () => {
     });
   });
 
+  it('accepts a User export token, treats a blank one as absent and rejects a short one', () => {
+    const load = (token: string) =>
+      loadConfig({ ...requiredEnvironment, USER_EXPORT_SERVICE_TOKEN: token });
+    expect(load('t'.repeat(32)).userExportServiceToken).toBe('t'.repeat(32));
+    expect(load('').userExportServiceToken).toBeUndefined();
+    expect(() => load('t'.repeat(31))).toThrow();
+  });
+
   it.each(['3010oops', '3010.5', '1e3', '', ' ', 'Infinity', 'NaN', '-1', '0', '65536'])(
     'rejects invalid listen port %j before startup',
     (port) => {

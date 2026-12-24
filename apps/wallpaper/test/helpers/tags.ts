@@ -29,10 +29,6 @@ export const functionalDetailTests = {
   tags: ['scope/detail', 'boundary/unit', 'type/functional', examples],
 };
 
-export const flakyAdapterTests = {
-  tags: [...drivenAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'],
-};
-
 export const quarantinedServiceCompositionTests = {
   tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
 };

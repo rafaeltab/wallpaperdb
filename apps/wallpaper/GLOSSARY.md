@@ -17,3 +17,11 @@ The committed fact that the Wallpaper has its confirmed Asset and first accepted
 
 **Contributor**:
 The authenticated creator recorded by Wallpaper, distinct from Asset's configured Owner authority.
+
+**Wallpaper deletion**:
+The permanent end of one Wallpaper, for a takedown or a Contributor erasure. It asks Asset to delete the Asset and keeps a small record without the contributor, so that late events cannot bring the Wallpaper back.
+_Avoid_: Unpublish, hide
+
+**Contributor erasure**:
+The deletion of every Wallpaper of one contributor, requested by User. Creation by that contributor stays refused until late requests can no longer arrive.
+_Avoid_: User erasure, account deletion

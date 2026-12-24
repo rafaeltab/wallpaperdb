@@ -135,6 +135,7 @@ export async function startAttachmentStack(options: {
       assetFirstSourceServiceToken: descriptor.firstSourceToken,
       attachmentWorkflow: {
         credential: descriptor.application,
+        contributorErasure: { credential: { user: 'unused', password: 'unused' } },
         operatorNotification: options.operatorNotification,
         ...descriptor.delivery,
       },

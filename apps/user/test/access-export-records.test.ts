@@ -8,6 +8,7 @@ import { databaseLayer } from '../src/adapters/database/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { ProfileRecordStore } from '../src/capabilities/access-export/index.js';
 import { type ProfileMutation, ProfileStore } from '../src/capabilities/profile/index.js';
+import { profileRecordStoreContract } from './contracts/access-export-records.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 import { profilePolicy } from './helpers/profiles.js';
 
@@ -43,10 +44,10 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
     await database?.stop();
   });
 
-  const create = (profileId: string, handle: string) =>
+  const create = (profileId: string, handle: string, now = at(0)) =>
     runtime.runPromise(
       ProfileStore.use((store) =>
-        store.create({ profileId, handle, displayName: 'Ada', imageUrl: null, now: at(0) })
+        store.create({ profileId, handle, displayName: 'Ada', imageUrl: null, now })
       )
     );
   const change = (profileId: string, now: Date, mutation: ProfileMutation) =>
@@ -57,6 +58,19 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
     );
   const read = (profileId: string, eventsAfter = beforeEverything) =>
     runtime.runPromise(ProfileRecordStore.use((store) => store.read(profileId, eventsAfter)));
+
+  profileRecordStoreContract(() => ({
+    store: { read: (profileId, eventsAfter) => Effect.promise(() => read(profileId, eventsAfter)) },
+    create: async (profileId, handle, now) => {
+      await create(profileId, handle, now);
+    },
+    own: async (profileId, wallpaperId) => {
+      await sql`insert into wallpaper_ownership (wallpaper_id, profile_id) values (${wallpaperId}, ${profileId})`;
+    },
+    rename: async (profileId, displayName, now) => {
+      await change(profileId, now, { type: 'details', displayName, biographyMarkdown: '' });
+    },
+  }));
 
   it('reads the current Profile, its aliases and its event history in occurrence order', async () => {
     await create('user_ada', 'ada');
@@ -106,19 +120,6 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
     expect(records.events.at(-1)?.profile).toMatchObject({ version: 3, handle: 'grace' });
   });
 
-  it('leaves out events at or before the cutoff', async () => {
-    await create('user_ada', 'ada');
-    await change('user_ada', at(1), {
-      type: 'details',
-      displayName: 'Grace',
-      biographyMarkdown: '',
-    });
-    expect((await read('user_ada', at(0))).events.map((event) => event.occurredAt)).toEqual([
-      at(1).toISOString(),
-    ]);
-    expect((await read('user_ada', at(1))).events).toEqual([]);
-  });
-
   it('references the picture and strips retired storage fields from pre-upgrade picture events', async () => {
     await create('user_ada', 'ada');
     await sql`update profiles set picture_asset_id = 'picture-1', version = 2 where id = 'user_ada'`;
@@ -166,16 +167,6 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
       asset: null,
     });
     expect(JSON.stringify(records)).not.toMatch(/private-bucket|private-key/);
-  });
-
-  it('reports a User without a Profile as empty records', async () => {
-    await create('user_eve', 'eve');
-    expect(await read('user_new')).toEqual({
-      profile: null,
-      aliases: [],
-      pictureAssetId: null,
-      events: [],
-    });
   });
 
   it('fails instead of dropping an event it cannot interpret', async () => {

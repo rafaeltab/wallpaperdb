@@ -30,6 +30,9 @@ export interface ProfileRecords {
   readonly aliases: readonly ExportedAlias[];
   readonly pictureAssetId: string | null;
   readonly events: readonly ExportedProfileEvent[];
+  /** User's own ownership records, in ID order. They overlap with the Wallpapers their owner
+   * returns, and are the only trace here of ones the Wallpaper application does not hold. */
+  readonly ownedWallpaperIds: readonly string[];
 }
 export interface ContributedWallpaper {
   readonly wallpaperId: string;

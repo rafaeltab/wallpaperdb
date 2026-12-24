@@ -39,7 +39,7 @@ A Profile's self-authored, freely editable Markdown description.
 _Avoid_: Description, bio
 
 **Access export**:
-A User's own copy of the personal data WallpaperDB currently holds: their Profile, active Handle aliases, Profile picture reference, contributed Wallpapers, owned Assets and still-retained Profile events. It is complete or it is not produced.
+A User's own copy of the personal data WallpaperDB currently holds: their Profile, active Handle aliases, Profile picture reference, contributed Wallpapers, recorded Wallpaper ownership, owned Assets and Profile events inside the evidence retention window. It is complete or it is not produced.
 _Avoid_: Backup, data dump
 
 **Profile event**:

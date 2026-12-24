@@ -33,6 +33,7 @@ const data: AccessExport = {
       profile: { version: 3 },
     },
   ],
+  ownedWallpaperIds: ['wlp_1', 'wlp_legacy'],
   wallpapers: [
     {
       wallpaperId: 'wlp_1',
@@ -93,6 +94,10 @@ describe('access export HTTP adapter', drivingAdapterUnitTests, () => {
         ],
         profilePicture: { assetId: 'asset_picture' },
         wallpapers: data.wallpapers,
+        wallpaperOwnership: {
+          description: expect.stringContaining('is the same Wallpaper'),
+          wallpaperIds: ['wlp_1', 'wlp_legacy'],
+        },
         assets: data.assets,
         profileEvents: data.events,
       });

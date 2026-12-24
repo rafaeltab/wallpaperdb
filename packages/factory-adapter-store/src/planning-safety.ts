@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNull, like, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNull } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { Effect } from 'effect';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import {
 } from '@wallpaperdb/factory-capabilities/plan';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { StoreAdapterError } from './errors.js';
+import { newestRecord } from './revisions.js';
 import {
   stateConnection,
   records,
@@ -67,16 +68,8 @@ const readState = (db: Reader) => {
     }
   );
 };
-const readSchedule = (db: Reader, namespace: string) => {
-  const row = db
-    .select()
-    .from(records)
-    .where(and(eq(records.namespace, namespace), like(records.name, 'schedule-%.json')))
-    .orderBy(desc(sql`json_extract(${records.value}, '$.revision')`))
-    .limit(1)
-    .get();
-  return row ? scheduleSchema.parse(row.value) : initialScheduleState;
-};
+const readSchedule = (db: Reader, namespace: string) =>
+  newestRecord(db, namespace, 'schedule', scheduleSchema) ?? initialScheduleState;
 const readNotice = (
   db: Reader,
   row: typeof notices.$inferSelect | undefined

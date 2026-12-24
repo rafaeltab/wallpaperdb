@@ -1,14 +1,13 @@
 import { saveStageControl } from './control.js';
 import { saveHandback } from './handback.js';
+import { newestRecord, newestRevision } from './revisions.js';
 import { createHash } from 'node:crypto';
 import {
   publisher,
   requiredRecord,
   acquireCycle,
-  records,
   stateConnection,
 } from '@wallpaperdb/factory-platform';
-import { and, eq, like, sql } from 'drizzle-orm';
 import { Effect, Option } from 'effect';
 import { z } from 'zod';
 import {
@@ -36,32 +35,21 @@ export function fileStore(directory: string): JobStore {
       Effect.withSpan(`factory.store.${operation}`)
     );
   const publish = publisher(directory);
-  const readWait = async () => {
-    let latest = null;
-    for (let revision = 0; ; revision++) {
-      try {
-        latest = waitSchema.parse(await requiredRecord(directory, `wait-${revision}.json`));
-      } catch (cause) {
-        if (code(cause, 'ENOENT')) return latest;
-        throw cause;
-      }
-    }
-  };
-  const readControl = async () => {
-    let latest: import('@wallpaperdb/factory-capabilities/job').Control = {
-      revision: -1,
-      cancelled: false,
-      claimed: [],
-    };
-    for (let revision = 0; ; revision++) {
-      try {
-        latest = controlSchema.parse(await requiredRecord(directory, `control-${revision}.json`));
-      } catch (cause) {
-        if (code(cause, 'ENOENT')) return latest;
-        throw cause;
-      }
-    }
-  };
+  const readWait = async () =>
+    stateConnection(
+      directory,
+      (db, namespace) => newestRecord(db, namespace, 'wait', waitSchema) ?? null
+    );
+  const readControl = async (): Promise<import('@wallpaperdb/factory-capabilities/job').Control> =>
+    stateConnection(
+      directory,
+      (db, namespace) =>
+        newestRecord(db, namespace, 'control', controlSchema) ?? {
+          revision: -1,
+          cancelled: false,
+          claimed: [],
+        }
+    );
   const saveControl = async (
     state: import('@wallpaperdb/factory-capabilities/job').Control,
     stage?: StageRequest
@@ -173,32 +161,19 @@ export function fileScheduleStore(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.store.schedule')
     );
-  const read = async () => {
-    let latest = initialScheduleState;
-    for (let revision = 0; ; revision++) {
-      try {
-        latest = scheduleSchema.parse(await requiredRecord(directory, `schedule-${revision}.json`));
-      } catch (cause) {
-        if (code(cause, 'ENOENT')) return latest;
-        throw cause;
-      }
-    }
-  };
+  const read = async () =>
+    stateConnection(
+      directory,
+      (db, namespace) =>
+        newestRecord(db, namespace, 'schedule', scheduleSchema) ?? initialScheduleState
+    );
   return {
     revision: Effect.try({
       try: () =>
         stateConnection(
           directory,
           (db, namespace) =>
-            db
-              .select({
-                value: sql<
-                  number | null
-                >`max(cast(substr(${records.name}, ${'schedule-'.length + 1}) as integer))`,
-              })
-              .from(records)
-              .where(and(eq(records.namespace, namespace), like(records.name, 'schedule-%.json')))
-              .get()?.value ?? initialScheduleState.revision
+            newestRevision(db, namespace, 'schedule') ?? initialScheduleState.revision
         ),
       catch: (cause) => new Unavailable({ operation: 'read-schedule-revision', cause }),
     }).pipe(Effect.withSpan('factory.store.read-schedule-revision')),

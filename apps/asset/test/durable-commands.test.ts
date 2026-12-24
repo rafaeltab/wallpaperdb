@@ -4,11 +4,9 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GenericContainer, Wait } from 'testcontainers';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, type NatsConnection } from 'nats';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
@@ -30,6 +28,7 @@ import {
 } from '../src/capabilities/lifecycle/index.js';
 import { activateAs, authorityFixture } from './fixtures/authority.js';
 import { runOperator } from '../scripts/operator.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 function deleteAuthority() {
@@ -42,6 +41,7 @@ const authority = parseAuthority(deleteAuthority());
 let postgres: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let broker: Awaited<ReturnType<GenericContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 let url: string;
 let operator: NatsConnection;
 let application: NatsConnection;
@@ -70,8 +70,8 @@ function start() {
 }
 beforeAll(async () => {
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: postgres.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(postgres.getConnectionUri()));
+  await migrateAsset(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   broker = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([
@@ -163,7 +163,7 @@ afterAll(async () => {
   await runtime?.dispose();
   await application?.close();
   await operator?.close();
-  await pool?.end();
+  await closePool?.();
   await broker?.stop();
   await postgres?.stop();
 });

@@ -3,10 +3,8 @@ import { mkdtemp, cp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Cause, Effect, Exit, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
@@ -17,18 +15,20 @@ import {
   SourceAcceptanceOutbox,
   type SourceConfirmation,
 } from '../src/capabilities/sources/index.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 import { activateAs } from './fixtures/authority.js';
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
   await activateAs(container, 'revision-1');
 });
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 it(
@@ -1223,7 +1223,7 @@ it(
     await pool.query('CREATE DATABASE source_upgrade');
     const url = new URL(container.getConnectionUri());
     url.pathname = '/source_upgrade';
-    const upgrade = new Pool({ connectionString: url.toString() });
+    const { pool: upgrade, close: closeUpgrade } = openPool(url.toString());
     const directory = await mkdtemp(join(tmpdir(), 'source-upgrade-'));
     const sources = ManagedRuntime.make(
       sourcePostgresLayer({
@@ -1252,7 +1252,7 @@ it(
       const journal = JSON.parse(await readFile(journalPath, 'utf8'));
       journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= 17);
       await writeFile(journalPath, JSON.stringify(journal));
-      await migrate(drizzle(upgrade), { migrationsFolder: directory });
+      await migrateAsset(upgrade, directory);
       await upgrade.query(`INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
       VALUES ('upgrade-asset', 'wallpaper', 'wallpaper', 'clerk', 'owner')`);
       await upgrade.query('INSERT INTO asset_source_state (asset_id, state) VALUES ($1, $2)', [
@@ -1273,7 +1273,7 @@ it(
           nonterminalCandidateCount: 0,
         },
       ]);
-      await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
+      await migrateAsset(upgrade);
       for (const selection of [
         { candidateId: candidate.candidateId },
         { idempotencyKey: candidate.idempotencyKey },
@@ -1292,7 +1292,7 @@ it(
       }
     } finally {
       await sources.dispose();
-      await upgrade.end();
+      await closeUpgrade();
       await rm(directory, { recursive: true, force: true });
     }
   }

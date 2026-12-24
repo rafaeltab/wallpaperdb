@@ -5,11 +5,9 @@ import {
   DockerTesterBuilder,
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Cause, Clock, Effect, Exit, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
@@ -30,6 +28,7 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { activateAs } from './fixtures/authority.js';
 import { limitedSourceStorage } from './fixtures/native.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from './helpers/tags.js';
 
 const bucket = 'cleanup-materialized';
@@ -37,15 +36,16 @@ const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3Tes
 const tester = new Tester().withS3().withS3Bucket(bucket);
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   await tester.setup();
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
   await activateAs(container, 'materialized-1');
 }, 120000);
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
   await tester.destroy();
 });

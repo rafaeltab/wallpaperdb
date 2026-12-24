@@ -5,11 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect } from 'nats';
-import { Pool } from 'pg';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { createOperatorInbox } from '@wallpaperdb/scripts/operator-inbox';
@@ -29,6 +26,7 @@ import {
 } from '../src/capabilities/lifecycle/index.js';
 import { withOperatorNotificationFixture } from './fixtures/operator-notification.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const exec = promisify(execFile);
@@ -123,9 +121,9 @@ it(
               });
               return outcome;
             };
-            const pool = new Pool({ connectionString: postgres.getConnectionUri() });
-            owned.push(() => pool.end());
-            await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+            const { pool, close } = openPool(postgres.getConnectionUri());
+            owned.push(close);
+            await migrateAsset(pool);
             await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
             const persistence = lifecyclePostgresLayer({
               databaseUrl: postgres.getConnectionUri(),

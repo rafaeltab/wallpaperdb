@@ -10,10 +10,8 @@ import {
   DockerTesterBuilder,
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -37,6 +35,7 @@ import { sourcesLayer } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { animatedWebp } from './fixtures/animation.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const authority = parseAuthority(authorityFixture());
@@ -46,6 +45,7 @@ const owner = { namespace: 'clerk-test', subject: 'owner' };
 const headers = { authorization: 'Bearer owner' };
 let postgres: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 let lifecycle: ManagedRuntime.ManagedRuntime<LifecycleStore, unknown>;
 let inspectionRunner: ManagedRuntime.ManagedRuntime<Inspection, unknown>;
 let stagingDir: string;
@@ -77,8 +77,8 @@ function setStorage(online: boolean) {
 beforeAll(async () => {
   await tester.setup();
   postgres = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: postgres.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(postgres.getConnectionUri()));
+  await migrateAsset(pool);
   await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   const address = proxy.address();
@@ -168,7 +168,7 @@ afterAll(async () => {
   await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   await new Promise<void>((resolve) => proxy.close(() => resolve()));
   for (const socket of sockets) socket.destroy();
-  await pool?.end();
+  await closePool?.();
   await postgres?.stop();
   await tester.destroy();
 });

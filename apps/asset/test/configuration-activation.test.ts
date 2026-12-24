@@ -1,24 +1,24 @@
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { activateLifecycle, initializeLifecycle } from '../src/adapters/lifecycle/index.js';
 import { materializationPostgresLayer } from '../src/adapters/materialization/index.js';
 import { MaterializationStore } from '../src/capabilities/materialization/index.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 // No port reads the activated configuration yet, so these tests read its row directly.
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
 }, 60000);
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 beforeEach(async () => {

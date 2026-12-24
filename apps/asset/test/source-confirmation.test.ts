@@ -7,11 +7,8 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect } from 'nats';
-import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -39,6 +36,7 @@ import {
   type SourcePublication,
 } from '../src/capabilities/sources/index.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const exec = promisify(execFile);
@@ -182,8 +180,8 @@ it(
         });
         return outcome;
       };
-      const pool = new Pool({ connectionString: postgres.getConnectionUri() });
-      cleanups.push(() => pool.end());
+      const { pool, close } = openPool(postgres.getConnectionUri());
+      cleanups.push(close);
       const broker = await new GenericContainer('nats:2.10-alpine')
         .withCopyContentToContainer([
           { content: renderBrokerConfiguration(authority), target: '/etc/nats/asset.conf' },
@@ -241,7 +239,7 @@ it(
         return notifications;
       };
       let notifications = startNotifications();
-      await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+      await migrateAsset(pool);
       await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), authority));
       await provisionAssetBroker(operator, authority, 'wallpaper');
       const manager = await operator.jetstreamManager();

@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { bulkGenerationPostgresLayer } from '../src/adapters/bulk-generation/index.js';
 import { activateLifecycle } from '../src/adapters/lifecycle/index.js';
@@ -22,22 +20,24 @@ import {
   bulkGenerationStoreContract,
 } from './contracts/bulk-generation-store.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const revision = 'a'.repeat(64);
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
+let closePool: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
+  await migrateAsset(pool);
   await pool.query(
     'INSERT INTO asset_configuration (id, revision, materialization_revision) VALUES (1, $1, $2)',
     ['configuration', revision]
   );
 }, 60000);
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 

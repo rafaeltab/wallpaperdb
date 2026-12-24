@@ -27,3 +27,14 @@ test(
 		}
 	},
 );
+
+test(
+	"concurrent callers never share a fixture port",
+	packageInterfaceTests,
+	async () => {
+		const calls = await Promise.all(
+			Array.from({ length: 6 }, () => freePorts(100)),
+		);
+		expect(new Set(calls.flat()).size).toBe(600);
+	},
+);

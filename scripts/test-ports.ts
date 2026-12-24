@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
@@ -27,6 +28,24 @@ function isFree(port: number) {
 }
 
 /**
+ * Holds the UDP port of the same number until this process exits, so no other
+ * caller on this host gets the TCP port before the code under test binds it.
+ */
+function claim(port: number) {
+	return new Promise<boolean>((resolve) => {
+		const socket = createSocket("udp4");
+		socket.once("error", () => {
+			socket.close();
+			resolve(false);
+		});
+		socket.bind({ port, address: "127.0.0.1", exclusive: true }, () => {
+			socket.unref();
+			resolve(true);
+		});
+	});
+}
+
+/**
  * A port from `listen(0)` is released before the code under test binds it,
  * and in that gap Docker or any outbound socket on the host can take it.
  */
@@ -39,7 +58,7 @@ export async function freePorts(count: number) {
 		if (attempt > count * 100)
 			throw new Error(`Found only ${ports.size} of ${count} free ports`);
 		const port = randomInt(lowestPort, highest);
-		if (!ports.has(port) && (await isFree(port))) ports.add(port);
+		if ((await claim(port)) && (await isFree(port))) ports.add(port);
 	}
 	return [...ports];
 }

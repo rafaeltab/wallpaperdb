@@ -116,11 +116,17 @@ export const pngFile = async (color: Color) => ({
   buffer: await solid(color).png().toBuffer(),
 });
 
-export function colorName([red, green, blue]: number[]) {
+function colorName([red, green, blue]: number[]) {
   if (red > 200 && green < 60 && blue < 60) return "red";
   if (green > 200 && red < 60 && blue < 60) return "green";
   if (blue > 200 && red < 60 && green < 60) return "blue";
   return `rgb(${red},${green},${blue})`;
+}
+
+/** The color of the picture that Asset keeps, whatever a page shows. */
+export async function savedColor(page: Page, assetId: unknown) {
+  const { channels } = await sharp(await savedPicture(page, assetId)).stats();
+  return colorName(channels.map(({ mean }) => mean));
 }
 
 /** What the page shows in the Profile's own slot: the Asset and the color it paints. */

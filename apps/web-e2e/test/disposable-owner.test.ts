@@ -68,6 +68,28 @@ it(
   },
 );
 
+it("gives the owner a Clerk picture", drivenAdapterUnitTests, async () => {
+  const clerk = clerkFixture();
+  await withDisposableOwner(
+    env,
+    (owner) => owner.setPicture(Buffer.from("png bytes")),
+    clerk.fetchImpl,
+  );
+  const uploaded = clerk.requests.find(
+    (request) =>
+      request.url ===
+      "https://api.clerk.com/v1/users/user_disposable/profile_image",
+  );
+  expect(uploaded?.method).toBe("POST");
+  expect(uploaded?.headers.get("authorization")).toBe(
+    `Bearer ${env.CLERK_SECRET_KEY}`,
+  );
+  const file = (await uploaded?.formData())?.get("file");
+  if (!(file instanceof File)) throw new Error("Clerk received no picture");
+  expect(file.type).toBe("image/png");
+  expect(await file.text()).toBe("png bytes");
+});
+
 it(
   "rejects a production secret before making any Clerk request",
   drivenAdapterUnitTests,

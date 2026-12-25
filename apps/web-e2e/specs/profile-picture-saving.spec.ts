@@ -8,7 +8,6 @@ import {
   acceptance,
   applyPicture,
   choosePicture,
-  colorName,
   expectShown,
   hold,
   isPost,
@@ -19,6 +18,7 @@ import {
   pngFile,
   profilePicture,
   save,
+  savedColor,
   savedNotice,
   savedPicture,
   settings,
@@ -27,11 +27,6 @@ import {
 import { journeyTests } from "./tags.ts";
 
 test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
-
-async function savedColor(page: Page, assetId: unknown) {
-  const { channels } = await sharp(await savedPicture(page, assetId)).stats();
-  return colorName(channels.map(({ mean }) => mean));
-}
 
 const bytes = /\/source-candidates\/[^/]+\/bytes$/;
 const isPut = (route: Route) => route.request().method() === "PUT";

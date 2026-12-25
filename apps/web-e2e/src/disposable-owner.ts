@@ -6,6 +6,8 @@ type DisposableOwner = {
   readonly id: string;
   readonly email: string;
   readonly password: string;
+  /** Gives the account a Clerk picture. */
+  readonly setPicture: (png: Buffer) => Promise<void>;
 };
 
 /** A private owner for one browser journey; only its returned Clerk ID is deleted. */
@@ -34,9 +36,13 @@ export async function withDisposableOwner<T>(
         method,
         headers: {
           Authorization: `Bearer ${secret}`,
-          "Content-Type": "application/json",
+          ...(body instanceof FormData
+            ? {}
+            : { "Content-Type": "application/json" }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined
+          ? {}
+          : { body: body instanceof FormData ? body : JSON.stringify(body) }),
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
@@ -67,12 +73,24 @@ export async function withDisposableOwner<T>(
     throw failure("POST response identity");
   }
   const id = owner.id;
+  const setPicture = async (png: Buffer) => {
+    const form = new FormData();
+    form.set(
+      "file",
+      new Blob([Uint8Array.from(png)], { type: "image/png" }),
+      "picture.png",
+    );
+    await request("POST", `/${id}/profile_image`, form);
+  };
   let outcome:
     | { readonly ok: true; readonly value: T }
     | { readonly ok: false; readonly error: unknown };
   try {
     await request("PATCH", `/${id}`, { bypass_client_trust: true });
-    outcome = { ok: true, value: await run({ id, email, password }) };
+    outcome = {
+      ok: true,
+      value: await run({ id, email, password, setPicture }),
+    };
   } catch (error) {
     outcome = { ok: false, error };
   }

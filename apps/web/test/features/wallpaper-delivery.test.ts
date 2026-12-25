@@ -48,6 +48,14 @@ it('keeps the gamut that Asset can deliver, and prefers sRGB', capabilityTests, 
   expect(image(wide, webp).src).toBe(rendition(480, 270));
 });
 
+it('uses the largest Source that any matching capability covers', capabilityTests, () => {
+  const small: AssetCapability = { ...webp, coverage: [{ width: 640, height: 360 }] };
+  const wide: AssetCapability = { ...webp, gamut: 'P3', coverage: [{ width: 7680, height: 4320 }] };
+  expect(image(small, wide, webp).srcSet).toBe(image(webp).srcSet);
+  expect(image(small, wide).srcSet).toContain(' 640w');
+  expect(image(small, wide).srcSet).not.toContain(' 960w');
+});
+
 it.each([
   ['nothing can be transformed', original],
   ['the original happens to be SDR WebP', { ...webp, kind: 'ORIGINAL_ONLY' as const }],

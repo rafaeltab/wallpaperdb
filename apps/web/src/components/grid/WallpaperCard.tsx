@@ -1,11 +1,11 @@
 import { useWallpaperActions } from '@/features/wallpaper-details/adapters/react';
-import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Eye, Download, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
+import { CardImage } from './CardImage';
 import type { GridItemRendererProps } from './types';
 
 /**
@@ -29,13 +29,6 @@ export function WallpaperCard({
   onMouseEnter,
   onMouseLeave,
 }: GridItemRendererProps) {
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [failedSrc, setFailedSrc] = useState<string>();
-  const image =
-    item.fallbackSrc && failedSrc === item.src
-      ? { src: item.fallbackSrc }
-      : { src: item.src, srcSet: item.srcSet };
-
   // Extract wallpaper from metadata
   const wallpaper = item.metadata?.wallpaper;
   const { share, download } = useWallpaperActions(wallpaper?.wallpaperId);
@@ -86,22 +79,7 @@ export function WallpaperCard({
         aria-expanded={isExpanded}
         aria-label={`Wallpaper ${item.id}`}
       >
-        {/* Skeleton shown while image is loading */}
-        {!isLoaded && <Skeleton className="absolute inset-0 rounded-lg" />}
-        <img
-          {...image}
-          sizes={image.srcSet && `${Math.ceil(displayWidth)}px`}
-          alt={`Wallpaper ${item.id}`}
-          className={`
-            w-full h-full object-cover
-            transition-opacity duration-300
-            ${isLoaded ? 'opacity-100' : 'opacity-0'}
-          `}
-          loading="lazy"
-          draggable={false}
-          onLoad={() => setIsLoaded(true)}
-          onError={() => setFailedSrc(item.src)}
-        />
+        <CardImage key={item.src} item={item} displayWidth={displayWidth} />
       </button>
 
       {/* Overlay menu - only show when expanded and not skeleton */}

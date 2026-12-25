@@ -58,7 +58,8 @@ export const qualified: typeof originalOnly = {
 export function announced(
   assetId: string,
   revision: string,
-  delivery: typeof originalOnly | 'terminal' = originalOnly
+  delivery: typeof originalOnly | 'terminal' = originalOnly,
+  occurredAt = time
 ): Extract<ProjectionChange, { _tag: 'AssetCapabilitiesAnnounced' }> {
   const terminal = delivery === 'terminal';
   return {
@@ -67,7 +68,7 @@ export function announced(
     occurrence: {
       source: 'https://wallpaperdb/asset',
       id: `announced-${assetId}-${revision}`,
-      occurredAt: time,
+      occurredAt,
     },
   };
 }

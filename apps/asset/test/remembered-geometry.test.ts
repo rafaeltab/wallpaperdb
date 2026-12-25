@@ -28,14 +28,16 @@ const small = { width: 640, height: 360, fit: 'contain' } as const;
 const offline = (operation: string) =>
   new DeliveryUnavailable({ operation, cause: new Error('offline') });
 
-/** One wallpaper with a 640x360 variant. `inspectWith` replaces the inspection of its bytes. */
+/** One wallpaper with one variant, 640x360 unless `variantSize` catalogs another size. `inspectWith` replaces the inspection of its bytes. */
 function fixture({
   original = { width: 3840, height: 2160, requiresOrientation: false },
   variant = { width: 640, height: 360, requiresOrientation: false },
+  variantSize = { width: 640, height: 360 },
   geometryWritesFail = false,
 }: {
   original?: ImageGeometry;
   variant?: ImageGeometry;
+  variantSize?: { width: number; height: number };
   geometryWritesFail?: boolean;
 } = {}) {
   const catalog = controlledDeliveryCatalog(
@@ -46,8 +48,7 @@ function fixture({
         wallpaperId: 'wall',
         storageBucket: 'assets',
         storageKey: 'variant',
-        width: 640,
-        height: 360,
+        ...variantSize,
       },
     ]
   );
@@ -275,5 +276,21 @@ describe('delivery from remembered geometry', capabilityTests, () => {
     expect(await app.get()).toBe('resized original');
     f.lose('original');
     expect(await app.get()).toBe('resized variant');
+  });
+  it('stops judging a request by the geometry of an original that is gone', async () => {
+    const f = fixture({
+      original: { width: 4000, height: 6000, requiresOrientation: true },
+      variant: { width: 3840, height: 2560, requiresOrientation: false },
+      variantSize: { width: 3840, height: 2560 },
+    });
+    const app = f.start();
+    const tooTallForTheOriginal = { width: 3000, fit: 'contain' } as const;
+    expect(await app.get(tooTallForTheOriginal)).toBe('Rejected');
+    expect(await app.get(tooTallForTheOriginal)).toBe('Rejected');
+    expect(f.inspections).toEqual(['original']);
+    f.lose('original');
+    expect(await app.get(tooTallForTheOriginal)).toBe('resized variant');
+    f.lose('variant');
+    expect(await app.get(tooTallForTheOriginal)).toBe('NotFound');
   });
 });

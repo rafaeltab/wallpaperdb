@@ -329,10 +329,12 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
               : undefined;
           const geometry = resize && (yield* inspectedGeometry('original', wallpaper));
           const outcome = yield* deliver(wallpaper, geometry, resize);
-          // Remembered geometry can outlive the original's bytes. Decide again as for any
-          // missing original, so its retained variants stay deliverable.
-          if (outcome._tag === 'NotFound' && resize && wallpaper.inspectedGeometry)
-            return yield* deliver(wallpaper, undefined, resize);
+          if (outcome._tag === 'Found' || !resize || !wallpaper.inspectedGeometry) return outcome;
+          // Remembered geometry can outlive the original's bytes. Without them, decide again
+          // as for any missing original, so its retained variants stay deliverable.
+          const original = yield* assets.read(wallpaper, { source: 'original' });
+          if (!original) return yield* deliver(wallpaper, undefined, resize);
+          original.close();
           return outcome;
         }),
         picture: Effect.fn('asset.get_picture')(function* (id: string) {

@@ -221,6 +221,12 @@ describe('temporary pictures', capabilityTests, () => {
       expect(await f.crop(unencodable)).toMatchObject({
         candidate: { status: 'rejected', reason: 'encoded-size-limit' },
       });
+      const demanding = await f.propose('demanding');
+      await f.send(demanding);
+      f.behavior.crop = () => Effect.succeed({ kind: 'processing-limit-exceeded' });
+      expect(await f.crop(demanding)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
     } finally {
       await f.dispose();
     }

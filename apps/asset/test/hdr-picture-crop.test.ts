@@ -293,7 +293,7 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
     }
   });
 
-  it('reports a result beyond the byte limit and a full scratch budget', async () => {
+  it('reports a result beyond the byte limit and a picture beyond the scratch budget', async () => {
     const capped = await cropper();
     const full = await cropper(hdrToolchainDir, 60000, 1024);
     try {
@@ -303,27 +303,17 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
         kind: 'output-limit-exceeded',
       });
       expect(await readdir(capped.stagingDir)).toEqual([]);
-      const failed = await full.runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield body;
-            })(),
-            facts: source,
-            region: quarter,
-            size: 512,
-            maxOutputBytes: 5242880,
-          })
-        ).pipe(Effect.flip)
-      );
-      expect(failed).toMatchObject({ operation: 'crop-picture', bound: 'capacity' });
+      // More than the whole budget never fits, however long a client waits.
+      expect(await crop(full.runtime, body, source, quarter, 5242880)).toEqual({
+        kind: 'processing-limit-exceeded',
+      });
     } finally {
       await capped.runtime.dispose();
       await full.runtime.dispose();
     }
   });
 
-  it('ends a crop at its deadline, reaps the tool and removes its scratch', async () => {
+  it('ends a crop at its deadline, reaps the tool and removes its scratch, and calls one that never started busy', async () => {
     const stalled = await mkdtemp(join(tmpdir(), 'hdr-crop-stalled-'));
     scratch.push(stalled);
     await mkdir(join(stalled, 'bin'));
@@ -335,20 +325,27 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
     const { runtime, stagingDir, stagedBudget } = await cropper(stalled, 400);
     try {
       const body = await chartSource(pq10);
-      const failed = await runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield body;
-            })(),
-            facts: facts(body, pq10, { width: 96, height: 64 }),
-            region: quarter,
-            size: 512,
-            maxOutputBytes: 5242880,
-          })
-        ).pipe(Effect.flip)
-      );
-      expect(failed).toMatchObject({ operation: 'crop-picture', bound: 'deadline' });
+      const crop = () =>
+        runtime.runPromise(
+          PictureCrop.use((port) =>
+            port.crop({
+              bytes: (async function* () {
+                yield body;
+              })(),
+              facts: facts(body, pq10, { width: 96, height: 64 }),
+              region: quarter,
+              size: 512,
+              maxOutputBytes: 5242880,
+            })
+          ).pipe(Effect.flip)
+        );
+      // Two crops take both native slots, so the third only waits.
+      const ended = await Promise.all([crop(), crop(), crop()]);
+      expect(ended.map(({ operation, bound }) => [operation, bound])).toEqual([
+        ['crop-picture', 'deadline'],
+        ['crop-picture', 'deadline'],
+        ['crop-picture', 'capacity'],
+      ]);
       expect(await readdir(stagingDir)).toEqual([]);
       expect(stagedBudget.usedBytes()).toBe(0);
     } finally {

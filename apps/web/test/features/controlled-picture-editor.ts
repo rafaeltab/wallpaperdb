@@ -23,10 +23,11 @@ export function deferred<T>() {
 
 export const policy: PicturePolicy = {
   temporaryInput: {
-    models: ['pq-avif', 'hlg-avif'],
+    models: ['pq-avif', 'hlg-avif', 'animated-pq-avif'],
     formats: ['image/avif'],
     maxBytes: 1000,
     maxPixels: 16777216,
+    animation: { maxFrames: 10000, maxPixels: 50000000 },
   },
   acceptedSourceFormats: ['image/png', 'image/gif'],
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },

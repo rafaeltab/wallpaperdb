@@ -155,7 +155,7 @@ describe('temporary picture routes', drivingAdapterUnitTests, () => {
 
   it.each([
     { bound: 'capacity', reason: 'processing-busy', retryAfter: '5' },
-    { bound: 'deadline', reason: 'processing-busy', retryAfter: '5' },
+    { bound: 'deadline', reason: 'processing-timeout', retryAfter: undefined },
     { bound: 'shutdown', reason: 'service-unavailable', retryAfter: undefined },
     { bound: undefined, reason: 'service-unavailable', retryAfter: undefined },
   ] as const)(

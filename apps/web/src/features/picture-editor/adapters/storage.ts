@@ -28,6 +28,7 @@ const localEditor = {
 const framedModels: Record<string, { model: HdrPictureModel; format: string }> = {
   'hdr-pq-avif': { model: 'pq-avif', format: 'image/avif' },
   'hdr-hlg-avif': { model: 'hlg-avif', format: 'image/avif' },
+  'animated-hdr-pq-avif': { model: 'animated-pq-avif', format: 'image/avif' },
 };
 
 const attachmentStates: readonly PictureAttachment['state'][] = [
@@ -98,7 +99,8 @@ function candidate(value: unknown): PictureCandidate {
 function picturePolicy(value: unknown): PicturePolicy {
   const { policy, animation, temporaryInput: temporaryLimits } = object(value);
   const { admission, temporaryInput } = object(policy);
-  const { maxFrames, maxPixels } = object(animation);
+  const maxFrames = positive(object(animation).maxFrames);
+  const maxPixels = positive(object(animation).maxPixels);
   const { squareSize, maxBytes, sourceModels } = object(admission);
   if (!Array.isArray(sourceModels) || !sourceModels.includes('sdr-webp')) throw malformed();
   const size = positive(squareSize);
@@ -114,10 +116,11 @@ function picturePolicy(value: unknown): PicturePolicy {
       formats: [...new Set(framed.map(({ format }) => format))],
       maxBytes: positive(object(temporaryInput).maxBytes),
       maxPixels: positive(object(temporaryLimits).maxPixels),
+      animation: { maxFrames, maxPixels },
     },
     animation: {
       available: sourceModels.includes('animated-sdr-webp'),
-      maxFrames: Math.min(positive(maxFrames), Math.floor(positive(maxPixels) / (size * size))),
+      maxFrames: Math.min(maxFrames, Math.floor(maxPixels / (size * size))),
     },
   };
 }
@@ -127,6 +130,8 @@ const stopped = 'Saving stopped before it finished. Your edit is still here. Try
 const interruptions: Record<string, string> = {
   'processing-busy':
     'Other pictures are being processed right now. Your edit is still here. Try again in a moment.',
+  'processing-timeout':
+    'This picture took too long to process. Your edit is still here. Choose a smaller picture or a shorter animation, or try again.',
   'candidate-not-ready': stopped,
   'candidate-expired': stopped,
 };

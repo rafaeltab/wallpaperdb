@@ -225,6 +225,13 @@ describe('HDR recognition of PNG and WebP', drivenAdapterUnitTests, () => {
     expect(await recognize(withChunks(await png(), damaged, later))).toEqual(unclear);
   });
 
+  it('refuses an animated HDR PNG', async () => {
+    const animation = pngChunk('acTL', Buffer.from([0, 0, 0, 2, 0, 0, 0, 0]));
+    expect(await recognize(withChunks(await fixture('profile-pq.png'), animation))).toEqual(
+      unsupported
+    );
+  });
+
   it('leaves an ordinary damaged PNG to the local editor', async () => {
     expect(await recognize((await png()).subarray(0, 30))).toEqual(sdr);
   });

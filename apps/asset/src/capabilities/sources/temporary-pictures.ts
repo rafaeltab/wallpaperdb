@@ -60,6 +60,8 @@ type UsableCrop =
 function checkCrop(crop: PictureCropResult, policy: SourcePolicy): UsableCrop {
   if (crop.kind === 'output-limit-exceeded')
     return { kind: 'unusable', reason: 'encoded-size-limit' };
+  if (crop.kind === 'processing-limit-exceeded')
+    return { kind: 'unusable', reason: 'geometry-limit' };
   if (crop.kind !== 'cropped') return { kind: 'unusable', reason: crop.kind };
   const reason = policyRejection(crop.facts, policy);
   return reason

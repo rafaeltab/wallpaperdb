@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { configureDevelopment, developmentIssuer } from '../scripts/development-authority.js';
 import { readAuthority } from '../src/authority.js';
 import { drivingAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
+
 // classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
 it(
   'preserves configured identities and credentials across setup and keeps generated secrets private',
@@ -270,7 +271,12 @@ it.each([
   {
     name: 'adds HDR to pictures that accept the former SDR list',
     before: ['sdr-webp', 'animated-sdr-webp'],
-    after: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
+    after: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif', 'animated-hdr-pq-avif'],
+  },
+  {
+    name: 'adds animated HDR to pictures that accept the former HDR list',
+    before: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
+    after: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif', 'animated-hdr-pq-avif'],
   },
   {
     name: 'leaves a list the developer chose alone',

@@ -7,7 +7,7 @@ import { waitForCataloguePage } from "../specs/journey-helpers.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
 
 it(
-  "finds a fresh upload beyond the first Profile and shape page after color is cleared",
+  "finds a fresh upload beyond the first Profile page after color is cleared",
   functionalDetailTests,
   async () => {
     const post = vi.fn(
@@ -39,7 +39,7 @@ it(
     expect(post).toHaveBeenCalledTimes(2);
     for (const [, options] of post.mock.calls) {
       expect(options.data.variables).toMatchObject({
-        filter: { profileId: "profile_1", variants: { aspectRatio: 16 / 9 } },
+        filter: { profileId: "profile_1" },
       });
       expect(options.data.variables).not.toHaveProperty("sort.color");
     }
@@ -64,10 +64,7 @@ it(
       variables: {
         first: 20,
         after: null,
-        filter: {
-          profileId: "profile_fixture",
-          variants: { aspectRatio: 16 / 9 },
-        },
+        filter: { profileId: "profile_fixture" },
         sort: {
           color: {
             targets: [

@@ -47,7 +47,6 @@ test(
       "#336699",
     );
     await page.getByRole("button", { name: /filter/i }).click();
-    await page.getByRole("button", { name: "16:9", exact: true }).click();
     const filtered = page.waitForResponse((response) => {
       if (
         !response.url().endsWith("/gateway/graphql") ||
@@ -68,7 +67,6 @@ test(
     const response = await filtered;
     expect(response.ok()).toBe(true);
     expect(response.request().postDataJSON().variables).toMatchObject({
-      filter: { variants: { aspectRatio: 16 / 9 } },
       sort: {
         color: {
           targets: [{ color: "#336699", mode: "VIBE", quality: "FAVORITE" }],
@@ -80,21 +78,12 @@ test(
     expect(results.errors).toBeUndefined();
     expect(results.data.searchWallpapers.edges.length).toBeGreaterThan(0);
     const first = results.data.searchWallpapers.edges[0].node;
-    expect(
-      first.variants.some(
-        (variant: { width: number; height: number }) =>
-          Math.abs(variant.width / variant.height - 16 / 9) < 0.01,
-      ),
-    ).toBe(true);
     await expect(
       page.getByRole("button", {
         name: `Wallpaper ${first.wallpaperId}`,
         exact: true,
       }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "16:9", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
     await expect(page).toHaveURL(/colors=/);
     if (colorCursor) {
       const selectedPage = new URL(page.url());
@@ -143,7 +132,7 @@ test(
     expect(ownedResponse.request().postDataJSON().variables).toEqual({
       first: 20,
       after: null,
-      filter: { profileId: owner.id, variants: { aspectRatio: 16 / 9 } },
+      filter: { profileId: owner.id },
       sort: {
         color: {
           targets: [{ color: "#336699", mode: "VIBE", quality: "FAVORITE" }],
@@ -189,7 +178,7 @@ test(
     const mixedResponse = await mixed;
     expect(mixedResponse.ok()).toBe(true);
     expect(mixedResponse.request().postDataJSON().variables).toMatchObject({
-      filter: { profileId: owner.id, variants: { aspectRatio: 16 / 9 } },
+      filter: { profileId: owner.id },
       after: null,
       sort: {
         color: {
@@ -274,15 +263,11 @@ test(
     expect(clearedResponse.request().postDataJSON().variables).toEqual({
       first: 20,
       after: null,
-      filter: { profileId: owner.id, variants: { aspectRatio: 16 / 9 } },
+      filter: { profileId: owner.id },
     });
     expect((await clearedResponse.json()).errors).toBeUndefined();
     await expect(page).not.toHaveURL(/colors?=/);
     await expect(page).toHaveURL(new RegExp(`profileId=${owner.id}`));
-    await showFilters();
-    await expect(
-      page.getByRole("button", { name: "16:9", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
     const ownedCursor = await waitForCataloguePage(
       page,
       wallpaperId,

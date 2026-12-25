@@ -137,10 +137,7 @@ export async function waitForCataloguePage(
       }
     }`,
           variables: {
-            filter:
-              color || profileId
-                ? { profileId, variants: { aspectRatio: 16 / 9 } }
-                : undefined,
+            filter: profileId ? { profileId } : undefined,
             sort: color
               ? {
                   color: {

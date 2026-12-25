@@ -506,8 +506,8 @@ describe('Profile picture settings', componentTests, () => {
     async ({ route, format }) => {
       let finish: ((value: Blob) => void) | undefined;
       let signal: AbortSignal | undefined;
-      processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => {
-        signal = capturedSignal;
+      processPicture.mockImplementationOnce((_crop, _policy, abort) => {
+        signal = abort;
         return new Promise((resolve) => {
           finish = resolve;
         });
@@ -535,7 +535,7 @@ describe('Profile picture settings', componentTests, () => {
             items: [{ kind: 'file', type: replacement.type, getAsFile: () => replacement }],
           },
         });
-      expect(signal?.aborted).toBe(true);
+      await expect.poll(() => signal?.aborted).toBe(true);
       expect(await screen.findByRole('slider', { name: 'Zoom' })).toHaveValue('1');
       await act(async () => finish?.(canonical));
       expect(pictureStorage.save).not.toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import { expect } from 'vitest';
 import {
   createPictureEditor,
   type PictureAsset,
@@ -5,6 +6,7 @@ import {
   type PictureCrop,
   type PictureSaveResult,
   type PictureSource,
+  type RecognizedPicture,
 } from '@/features/picture-editor';
 
 export function deferred<T>() {
@@ -32,6 +34,11 @@ export const profile = {
 };
 
 export function setup() {
+  /** Recognitions a test wants to settle itself, by file name. */
+  const recognitions = new Map<
+    string,
+    { signal?: AbortSignal; result: ReturnType<typeof deferred<RecognizedPicture>> }
+  >();
   const decodes: {
     file: File;
     signal: AbortSignal;
@@ -96,6 +103,12 @@ export function setup() {
         .then(({ version, asset }) => ({ version, asset: Promise.resolve(asset) }))
         .finally(() => setBusy(false));
     },
+    recognize(file, signal) {
+      const held = recognitions.get(file.name);
+      if (!held) return Promise.resolve({ kind: 'sdr' });
+      held.signal = signal;
+      return held.result.promise;
+    },
     openSource(file, signal) {
       const result = deferred<PictureSource<Blob>>();
       decodes.push({ file, signal, result });
@@ -115,6 +128,12 @@ export function setup() {
   const deactivate = editor.activate();
   editor.open();
   return {
+    holdRecognition(name: string) {
+      const held: { signal?: AbortSignal; result: ReturnType<typeof deferred<RecognizedPicture>> } =
+        { result: deferred<RecognizedPicture>() };
+      recognitions.set(name, held);
+      return held;
+    },
     editor,
     decodes,
     previews,
@@ -162,6 +181,7 @@ export async function selectReady(context: ReturnType<typeof setup>) {
     policy
   );
   const decoded = source();
+  await expect.poll(() => context.decodes.at(-1)?.signal.aborted).toBe(false);
   required(context.decodes.at(-1)).result.resolve(decoded.picture);
   await selected;
   return decoded;

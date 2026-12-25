@@ -170,6 +170,41 @@ export function cropCenter(raster: Raster, width: number, height: number): Raste
   return { width, height, data };
 }
 
+/** Turns a raster anticlockwise by quarter turns, then mirrors it: `top-bottom` exchanges rows,
+ * `left-right` exchanges columns. This is how an AVIF container's `irot` and `imir` display. */
+export function turnAndMirror(
+  raster: Raster,
+  quarterTurns: 0 | 1 | 2 | 3,
+  mirror: 'none' | 'top-bottom' | 'left-right'
+): Raster {
+  let current = raster;
+  for (let turn = 0; turn < quarterTurns; turn++) {
+    const { width, height } = current;
+    const data = new Float64Array(current.data.length);
+    // A point at (x, y) lands at (y, width - 1 - x) in the height x width result.
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        data.set(
+          current.data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4),
+          ((width - 1 - x) * height + y) * 4
+        );
+    current = { width: height, height: width, data };
+  }
+  if (mirror === 'none') return current;
+  const { width, height } = current;
+  const data = new Float64Array(current.data.length);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const toX = mirror === 'left-right' ? width - 1 - x : x;
+      const toY = mirror === 'top-bottom' ? height - 1 - y : y;
+      data.set(
+        current.data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4),
+        (toY * width + toX) * 4
+      );
+    }
+  return { width, height, data };
+}
+
 // BT.2124 Delta E ITP, from display light in BT.2020 primaries.
 type Matrix = readonly [Triple, Triple, Triple];
 // D65 RGB to CIE XYZ from each gamut's chromaticities (CSS Color 4 conversion matrices).

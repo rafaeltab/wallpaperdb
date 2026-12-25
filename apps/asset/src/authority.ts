@@ -57,9 +57,18 @@ const sourcePolicy = z
         maxPixels: positive,
         maxAxis: positive,
         squareSize: positive.optional(),
-        // HDR classes remain disabled until an exact mandatory-inspection adapter is qualified.
+        // Gain-map and animated HDR classes stay disabled until their inspection is qualified.
         sourceModels: z
-          .array(z.enum(['sdr-jpeg', 'sdr-png', 'sdr-webp', 'animated-sdr-webp']))
+          .array(
+            z.enum([
+              'sdr-jpeg',
+              'sdr-png',
+              'sdr-webp',
+              'animated-sdr-webp',
+              'hdr-pq-avif',
+              'hdr-hlg-avif',
+            ])
+          )
           .min(1),
       })
       .strict(),
@@ -206,10 +215,12 @@ export function parseAuthority(input: unknown) {
       picture.operations.some((operation) => !['add', 'replace-set'].includes(operation)) ||
       picture.admission.squareSize === undefined ||
       picture.admission.sourceModels.some(
-        (model) => !['sdr-webp', 'animated-sdr-webp'].includes(model)
+        (model) => !['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'].includes(model)
       ))
   )
-    throw new Error('Picture policy requires one canonical WebP Source and full-set replacement');
+    throw new Error(
+      'Picture policy requires one canonical WebP or HDR AVIF Source and full-set replacement'
+    );
   const users = validateAuthorityRelationships(parsed);
   const materialization = resolveMaterialization({
     types: Object.fromEntries(

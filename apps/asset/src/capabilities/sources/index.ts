@@ -62,6 +62,7 @@ export {
   combinedQualification,
   processorQualification,
   hdrAvifQualification,
+  maxHdrSourcePixels,
   qualifiedHdrJobDepthBits,
 } from './hdr-qualification.js';
 export {

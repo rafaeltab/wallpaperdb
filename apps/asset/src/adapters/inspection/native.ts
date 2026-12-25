@@ -6,7 +6,8 @@ import {
   SupplementaryInspector,
 } from '../../capabilities/inspection/index.js';
 import { SourceBytes } from '../../capabilities/sources/index.js';
-import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
+import { NativeWork, nativeWorkerPath, openHdrToolchain, runNativeChild } from '../native/index.js';
+import { inspectHdrAvifSource } from './hdr-avif.js';
 
 const outcomeSchema = z.union([
   z.object({ uninspectable: z.literal(true) }).strict(),
@@ -39,6 +40,11 @@ class SupplementaryInspectionError extends Data.TaggedError('SupplementaryInspec
 interface Options {
   /** Complete per-file deadline, including reading the immutable bytes. */
   readonly timeoutMs: number;
+  /** The pinned HDR toolchain bundle. Without the qualified build, AVIF stays uninspectable. */
+  readonly hdrToolchainDir?: string;
+  /** Scratch bytes of HDR inspection count against this shared budget. */
+  readonly stagedBudget?: { readonly reserve: (bytes: number) => (() => void) | null };
+  readonly stagingDir?: string;
 }
 /** Whether the current fiber already holds this inspector's background slot. */
 const Reserved = Context.Reference<boolean>('wallpaperdb.asset.inspection.NativeSlotReserved', {
@@ -57,6 +63,7 @@ export function supplementaryInspectorLayer(options: Options) {
       const native = yield* NativeWork;
       const storage = yield* SourceBytes;
       const path = nativeWorkerPath('supplementary-worker', import.meta.url);
+      const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
       const execute = (input: AsyncIterable<Uint8Array>, argument: string) =>
         runNativeChild({
           path,
@@ -84,10 +91,19 @@ export function supplementaryInspectorLayer(options: Options) {
             const reserved = yield* Reserved;
             const inspection = Effect.gen(function* () {
               const format = formats[work.facts.mimeType];
-              if (!format) return { kind: 'uninspectable' } as const;
+              const hdr = work.facts.mimeType === 'image/avif' ? hdrToolchain : undefined;
+              if (!format && !hdr) return { kind: 'uninspectable' } as const;
               const opened = yield* storage
                 .read(work.sourceId, work.assetId, options.timeoutMs)
                 .pipe(Effect.mapError((error) => failure('read-source')(error.cause)));
+              if (hdr)
+                return yield* inspectHdrAvifSource({
+                  toolchain: hdr,
+                  facts: work.facts,
+                  input: opened.bytes,
+                  reserve: options.stagedBudget?.reserve ?? (() => () => undefined),
+                  stagingDir: options.stagingDir,
+                }).pipe(Effect.ensuring(opened.close()));
               const result = yield* execute(
                 opened.bytes,
                 JSON.stringify({

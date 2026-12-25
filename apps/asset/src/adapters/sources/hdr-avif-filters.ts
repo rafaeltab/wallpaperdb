@@ -1,9 +1,4 @@
-export type HdrTransfer = 'pq' | 'hlg';
-export type HdrGamut = 'p3' | 'rec2020';
-
-/** CICP code points of the HDR encodings the same-transfer path keeps. */
-export const cicpPrimaries: Readonly<Record<HdrGamut, number>> = { p3: 12, rec2020: 9 };
-export const cicpTransfers: Readonly<Record<HdrTransfer, number>> = { pq: 16, hlg: 18 };
+import { cicpPrimaries, cicpTransfers, type HdrGamut, type HdrTransfer } from '../native/index.js';
 
 /** Luminance weights of each gamut's red, green and blue primaries. */
 const luma: Readonly<Record<HdrGamut, readonly [number, number, number]>> = {

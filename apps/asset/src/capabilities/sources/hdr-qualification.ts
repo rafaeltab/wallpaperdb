@@ -31,8 +31,15 @@ interface HdrAvifSource {
   readonly alpha: RenditionAlpha;
 }
 
+/** The largest Source the HDR tools decode. A decoded 16-bit picture takes eight bytes per
+ * pixel of scratch space and more in memory, so this bounds both until they are measured. */
+export const maxHdrSourcePixels = 16777216;
+
+/** Container rotation and mirroring are applied once by the decoder, so any orientation runs. */
 const staticAvif = (facts: SourceFacts) =>
-  facts.mimeType === 'image/avif' && !animated(facts) && (facts.orientation ?? 1) === 1;
+  facts.mimeType === 'image/avif' &&
+  !animated(facts) &&
+  facts.width * facts.height <= maxHdrSourcePixels;
 
 /** A static single-layer PQ or HLG AVIF with complete facts. */
 function hdrAvifSource(

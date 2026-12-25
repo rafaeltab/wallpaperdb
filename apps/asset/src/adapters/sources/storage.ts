@@ -15,6 +15,7 @@ import {
   createStagedByteBudget,
   createTransferBudget,
   materializedKey,
+  maxMandatoryFactsBytes,
   parseMandatoryInspection,
   reclaimedBytes,
   sourceKey,
@@ -29,6 +30,7 @@ import {
 } from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../telemetry/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
+import { hdrAvifInspection } from './hdr-inspection.js';
 import {
   SourceBytes,
   MaterializedBytes,
@@ -55,6 +57,7 @@ interface Options {
   readonly stagedBudget?: StagedByteBudget;
   readonly inspectionTimeoutMs?: number;
   readonly stagingDir?: string;
+  readonly hdrToolchainDir?: string;
 }
 export function sourceStorageLayer(options: Options) {
   const operations = resolveSourceOperations(options);
@@ -318,6 +321,12 @@ export function sourceStorageLayer(options: Options) {
           ),
       };
       const inspectionWorker = nativeWorkerPath('inspect-worker', import.meta.url);
+      const inspectAvif = yield* hdrAvifInspection({
+        ...options,
+        stagedBudget,
+        claim: claimTransfer,
+        get,
+      });
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
           Effect.suspend(() => {
@@ -328,13 +337,6 @@ export function sourceStorageLayer(options: Options) {
                 Effect.uninterruptibleMask((restore) =>
                   Effect.gen(function* () {
                     const { admission } = policy;
-                    // A WebP frame uses at least 24 encoded bytes (ANMF chunk and frame headers).
-                    // Its 24-bit delay uses at most eight JSON digits plus a separator.
-                    const timingBytes =
-                      admission.squareSize === undefined
-                        ? 0
-                        : Math.floor(admission.maxBytes / 24) * 9;
-                    const maxFactsBytes = 1024 + timingBytes;
                     let opened: { body: Readable; release: () => void } | undefined;
                     const closeOpened = Effect.sync(() => {
                       opened?.body.destroy();
@@ -360,17 +362,20 @@ export function sourceStorageLayer(options: Options) {
                           }
                         })
                       );
-                      return yield* restore(
+                      const inspected = yield* restore(
                         runNativeChild({
                           path: inspectionWorker,
                           argument: JSON.stringify(admission),
                           input: candidate.body,
-                          maxStdoutBytes: maxFactsBytes,
+                          maxStdoutBytes: maxMandatoryFactsBytes(admission),
                           parse: parseMandatoryInspection,
                           onError: (cause) =>
                             new SourceFailure({ operation: 'inspect-mandatory', cause }),
                         })
                       );
+                      if (inspected.kind !== 'avif') return inspected;
+                      yield* closeOpened;
+                      return yield* restore(inspectAvif(admission, candidateKey(id)));
                     }).pipe(Effect.ensuring(closeOpened));
                   })
                 )

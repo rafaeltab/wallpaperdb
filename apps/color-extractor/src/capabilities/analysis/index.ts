@@ -1,6 +1,7 @@
 export {
   AnalysisInputs,
   AnalyzeSource,
+  DeletedAssets,
   MeasurementRecords,
   SourceColorEvents,
   SourceMeasurements,
@@ -9,4 +10,4 @@ export {
   type MeasuredSource,
   type RecordedMeasurement,
 } from './contract.js';
-export { analysisLayer } from './implementation.js';
+export { analysisLayer, deletedAssetsLayer } from './implementation.js';

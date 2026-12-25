@@ -15,7 +15,7 @@ export interface AnalysisRequest {
   readonly correlationId?: string;
   readonly causationId?: string;
 }
-/** `Denied` ends the analysis of a deleted Asset. `InputUnavailable` is a terminal failure: the
+/** `Denied` ends the analysis of a deleted Asset and forgets its measurements. `InputUnavailable` is a terminal failure: the
  * bytes are gone and nothing may replace them. */
 export type AnalysisOutcome = {
   readonly _tag: 'Analyzed' | 'Denied' | 'InputUnavailable';
@@ -60,12 +60,18 @@ export interface RecordedMeasurement extends MeasuredImage {
 export interface MeasurementRecords {
   find(
     source: MeasuredSource
-  ): Effect.Effect<RecordedMeasurement | undefined, ExtractionUnavailable>;
-  /** Keeps the first record of a Source and returns whichever one is kept. */
+  ): Effect.Effect<RecordedMeasurement | 'deleted' | undefined, ExtractionUnavailable>;
+  /** Keeps the first record of a Source and returns whichever one is kept. A deleted Asset keeps
+   * none. */
   record(
     source: MeasuredSource,
     measured: MeasuredImage
-  ): Effect.Effect<RecordedMeasurement, ExtractionUnavailable>;
+  ): Effect.Effect<RecordedMeasurement | 'deleted', ExtractionUnavailable>;
+  /** Removes every measurement of these Assets and refuses new ones, in one transaction. Assets
+   * without measurements are refused too. Returns how many Assets had measurements. */
+  forget(assetIds: readonly string[], now: Date): Effect.Effect<number, ExtractionUnavailable>;
+  /** The Assets that have measurements. */
+  assets(): Effect.Effect<readonly string[], ExtractionUnavailable>;
 }
 export const MeasurementRecords = Context.Service<MeasurementRecords>(
   'wallpaperdb.color-extractor.analysis.MeasurementRecords'
@@ -87,4 +93,16 @@ export interface AnalyzeSource {
 }
 export const AnalyzeSource = Context.Service<AnalyzeSource>(
   'wallpaperdb.color-extractor.analysis.AnalyzeSource'
+);
+
+/** Color Extractor doesn't own Assets, so it learns from their owners that they were deleted. */
+export interface DeletedAssets {
+  /** The analyses of these Assets are over: their measurements go, and none come back. Repeating it
+   * is safe, also for an Asset that was never measured. Returns how many Assets had measurements. */
+  forget(assetIds: readonly string[]): Effect.Effect<number, ExtractionUnavailable>;
+  /** The Assets whose owners a restored database has to ask. */
+  measured(): Effect.Effect<readonly string[], ExtractionUnavailable>;
+}
+export const DeletedAssets = Context.Service<DeletedAssets>(
+  'wallpaperdb.color-extractor.analysis.DeletedAssets'
 );

@@ -14,7 +14,7 @@ import {
   colorAlgorithmRevision,
   ExtractionUnavailable,
 } from '../../capabilities/extraction/index.js';
-import { colorMeasurements } from '../../db/schema.js';
+import { colorMeasurements, deletedAssets } from '../../db/schema.js';
 
 const recordSchema = z.object({
   algorithmRevision: z.literal(colorAlgorithmRevision),
@@ -29,7 +29,12 @@ type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 async function stored(
   db: Database | Transaction,
   source: MeasuredSource
-): Promise<RecordedMeasurement | undefined> {
+): Promise<RecordedMeasurement | 'deleted' | undefined> {
+  const [deleted] = await db
+    .select({ assetId: deletedAssets.assetId })
+    .from(deletedAssets)
+    .where(eq(deletedAssets.assetId, source.assetId));
+  if (deleted) return 'deleted';
   const [row] = await db
     .select()
     .from(colorMeasurements)
@@ -46,9 +51,12 @@ async function stored(
 }
 
 /** Every change of an Asset's records takes this lock in a statement of its own, so that the next
- * statement sees what the previous holder committed. */
-const lockAsset = (tx: Transaction, assetId: string) =>
-  tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${assetId}, 0))`);
+ * statement sees what the previous holder committed. The order prevents deadlocks. */
+const lockAssets = (tx: Transaction, assetIds: readonly string[]) =>
+  tx.execute(sql`SELECT pg_advisory_xact_lock(key) FROM (
+    SELECT DISTINCT hashtextextended(id, 0) AS key FROM unnest(${sql.param(assetIds)}::text[]) AS id
+    ORDER BY key
+  ) AS keys`);
 
 export interface MeasurementsHealth {
   check(): Effect.Effect<boolean>;
@@ -98,7 +106,7 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
         record: (source, { originalSha256, measurements }) =>
           run('record', () =>
             db.transaction(async (tx) => {
-              await lockAsset(tx, source.assetId);
+              await lockAssets(tx, [source.assetId]);
               const first = await stored(tx, source);
               if (first) return first;
               const [latest] = await tx
@@ -112,6 +120,28 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
               return { originalSha256, measurements, revision };
             })
           ),
+        forget: (assetIds, now) =>
+          run('forget', () =>
+            db.transaction(async (tx) => {
+              await lockAssets(tx, assetIds);
+              await tx.execute(
+                sql`INSERT INTO ${deletedAssets} SELECT id, ${now.toISOString()}::timestamptz
+                  FROM unnest(${sql.param(assetIds)}::text[]) AS id ON CONFLICT DO NOTHING`
+              );
+              const removed = await tx
+                .delete(colorMeasurements)
+                .where(sql`${colorMeasurements.assetId} = ANY(${sql.param(assetIds)}::text[])`)
+                .returning({ assetId: colorMeasurements.assetId });
+              return new Set(removed.map(({ assetId }) => assetId)).size;
+            })
+          ),
+        assets: () =>
+          run('assets', async () => {
+            const rows = await db
+              .selectDistinct({ assetId: colorMeasurements.assetId })
+              .from(colorMeasurements);
+            return rows.map(({ assetId }) => assetId);
+          }),
       };
       const health: MeasurementsHealth = {
         check: () =>

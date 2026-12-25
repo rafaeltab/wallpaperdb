@@ -53,6 +53,48 @@ describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => 
       ).toMatchObject({ _tag: 'ExtractionUnavailable', operation: 'find' });
   });
 
+  it('removes the measurements of every algorithm, and remembers only the ID and a time', async () => {
+    await records((store) => store.record(measuredSource('algorithms'), measuredImage('red')));
+    await tester.postgres.query(
+      `INSERT INTO color_measurements SELECT asset_id, source_id, 'an-older-algorithm', original_sha256,
+        measurements, measured_at, revision + 1 FROM color_measurements WHERE asset_id = 'algorithms'`
+    );
+    const deletedAt = new Date('2026-12-24T10:00:00.000Z');
+    expect(await records((store) => store.forget(['algorithms'], deletedAt))).toBe(1);
+    expect(
+      await tester.postgres.query(`SELECT 1 FROM color_measurements WHERE asset_id = 'algorithms'`)
+    ).toEqual([]);
+    expect(
+      await tester.postgres.query(`SELECT * FROM deleted_assets WHERE asset_id = 'algorithms'`)
+    ).toEqual([{ asset_id: 'algorithms', deleted_at: deletedAt }]);
+  });
+
+  it('waits for a deletion in progress before it records', async () => {
+    const pool = new Pool({ connectionString: databaseUrl });
+    const deletion = await pool.connect();
+    try {
+      await deletion.query('BEGIN');
+      await deletion.query(`SELECT pg_advisory_xact_lock(hashtextextended('in-progress', 0))`);
+      await deletion.query(`INSERT INTO deleted_assets VALUES ('in-progress', now())`);
+      const recording = records((store) =>
+        store.record(measuredSource('in-progress'), measuredImage('red'))
+      );
+      await expect
+        .poll(async () => {
+          const { rows } = await pool.query(
+            `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+          );
+          return rows.length;
+        })
+        .toBe(1);
+      await deletion.query('COMMIT');
+      expect(await recording).toBe('deleted');
+    } finally {
+      deletion.release();
+      await pool.end();
+    }
+  });
+
   it('numbers measurements from before revisions in the order they were made', async () => {
     await tester.postgres.query('CREATE DATABASE before_revisions');
     const url = new URL(databaseUrl);
@@ -78,6 +120,7 @@ describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => 
         ]);
 
       await migrate('0001_measurement-revisions.sql');
+      await migrate('0002_deleted-assets.sql');
     } finally {
       await pool.end();
     }

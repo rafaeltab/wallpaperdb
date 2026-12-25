@@ -15,6 +15,13 @@
       "when": 1798202898780,
       "tag": "0001_measurement-revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798203353271,
+      "tag": "0002_deleted-assets",
+      "breakpoints": true
     }
   ]
 }

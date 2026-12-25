@@ -17,6 +17,7 @@ export const measuredSource = (assetId: string, sourceId = 'first'): MeasuredSou
 /** Behavior that every measurement store shares. */
 export function measurementRecordsContract(classification: TestOptions, records: UseRecords) {
   const red = measuredImage('red');
+  const deletedAt = new Date('2026-12-24T10:00:00.000Z');
   const other = { ...red, originalSha256: 'b'.repeat(64) };
 
   describe('Measurement records contract', classification, () => {
@@ -48,7 +49,7 @@ export function measurementRecordsContract(classification: TestOptions, records:
       const raced = await Promise.all(
         sources.map((source) => records((store) => store.record(source, red)))
       );
-      expect(raced.map(({ revision }) => revision).sort()).toEqual([1, 2, 3, 4]);
+      expect(raced.map((kept) => kept !== 'deleted' && kept.revision).sort()).toEqual([1, 2, 3, 4]);
       const repeated = await Promise.all(
         sources.map((source) => records((store) => store.record(source, other)))
       );
@@ -64,6 +65,37 @@ export function measurementRecordsContract(classification: TestOptions, records:
         await records((store) => store.find(measuredSource('scoped', 'second')))
       ).toBeUndefined();
       expect(await records((store) => store.find(measuredSource('neighbor')))).toBeUndefined();
+    });
+
+    it('removes every measurement of a deleted Asset and only those, and keeps new ones out', async () => {
+      const [first, second] = [measuredSource('ended', 'one'), measuredSource('ended', 'two')];
+      const neighbor = measuredSource('not-ended');
+      for (const source of [first, second, neighbor])
+        await records((store) => store.record(source, red));
+      const ending = ['ended', 'never-measured'];
+      expect(await records((store) => store.forget(ending, deletedAt))).toBe(1);
+      for (const source of [first, second, measuredSource('never-measured')]) {
+        expect(await records((store) => store.find(source))).toBe('deleted');
+        expect(await records((store) => store.record(source, other))).toBe('deleted');
+      }
+      expect(await records((store) => store.forget(ending, deletedAt))).toBe(0);
+      const measured = await records((store) => store.assets());
+      expect(measured).toContain('not-ended');
+      expect(measured).not.toContain('ended');
+      expect(await records((store) => store.find(neighbor))).toEqual({ ...red, revision: 1 });
+    });
+
+    it('keeps no measurement that races with the deletion of its Asset', async () => {
+      const ids = Array.from({ length: 20 }, (_, index) => `ending-${index}`);
+      await Promise.all(
+        ids.flatMap((id) => [
+          records((store) => store.record(measuredSource(id), red)),
+          records((store) => store.forget([id], deletedAt)),
+          records((store) => store.record(measuredSource(id, 'second'), red)),
+        ])
+      );
+      const measured = await records((store) => store.assets());
+      expect(measured.filter((id) => id.startsWith('ending-'))).toEqual([]);
     });
   });
 }

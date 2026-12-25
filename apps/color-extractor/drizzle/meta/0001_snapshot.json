@@ -79,11 +79,7 @@
       "compositePrimaryKeys": {
         "color_measurements_asset_id_source_id_algorithm_revision_pk": {
           "name": "color_measurements_asset_id_source_id_algorithm_revision_pk",
-          "columns": [
-            "asset_id",
-            "source_id",
-            "algorithm_revision"
-          ]
+          "columns": ["asset_id", "source_id", "algorithm_revision"]
         }
       },
       "uniqueConstraints": {},

@@ -195,13 +195,4 @@ describe('uploading through an outage', capabilityTests, () => {
       state: { isStopped: true },
     });
   });
-
-  it('reports only the unfinished files of a cleared queue as discarded', async () => {
-    const { queue, uploads, discarded } = setup(1);
-    queue.addFiles(['a', 'b']);
-    await complete(uploads[0]);
-    queue.clearCompleted();
-    queue.cancelAll();
-    expect(discarded).toEqual(['b']);
-  });
 });

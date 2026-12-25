@@ -68,8 +68,6 @@ export interface UploadQueueDependencies<TFile> {
     /** Until then the file can return to the queue without repeating its transfer. */
     hasStartedSending: () => boolean;
   };
-  /** The user removed this unfinished file from the queue. */
-  discard: (file: TFile) => void;
   isOnline: () => boolean;
   clock: {
     now: () => number;

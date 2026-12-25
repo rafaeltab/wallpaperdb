@@ -1,68 +1,118 @@
 import { browserUuid } from '@/lib/browser-uuid';
 import { uploadWallpaperWithDetails } from '@/lib/api/wallpaper';
 import { browserCreationBatch } from '@/features/wallpaper-creation/adapters/http';
-import { createUploadQueue } from '../index';
+import { createUploadQueue, type UploadResult } from '../index';
 
 /** Most of an upload is waiting for the services, so files overlap that wait. */
 const MAX_ACTIVE_UPLOADS = 12;
 /** Asset lets an unused creation expire after a day. */
-const SPARE_KEY_LIFETIME_MS = 60 * 60 * 1000;
+const UNUSED_LIFETIME_MS = 60 * 60 * 1000;
+
+interface Creation {
+  readonly key: string;
+  readonly order: number;
+  readonly expiresAt: number;
+  readonly reused: boolean;
+}
+
+/** Creations that ended without sending an image. Any next file continues one of these before it
+ * asks for a new Wallpaper, so interrupted and cleared files do not leave more and more behind. */
+function unusedCreations() {
+  let unused: Creation[] = [];
+  let created = 0;
+  let newestSent = 0;
+  return {
+    take(): Creation {
+      const now = Date.now();
+      unused = unused.filter(({ expiresAt }) => expiresAt > now);
+      const creation = unused.shift();
+      if (creation) return { ...creation, reused: true };
+      return {
+        key: browserUuid(),
+        order: ++created,
+        expiresAt: now + UNUSED_LIFETIME_MS,
+        reused: false,
+      };
+    },
+    giveBack(creation: Creation) {
+      unused.push(creation);
+    },
+    sent({ order }: Creation) {
+      newestSent = Math.max(newestSent, order);
+    },
+    /** Asset was ready for a later Wallpaper, so it is not just slow. */
+    isStuck: ({ order }: Creation) => order < newestSent,
+  };
+}
+
+/** Asset did not prepare the Wallpaper in time. No image was sent, so there is nothing to confirm. */
+const isNotReady = (result: UploadResult) =>
+  result.pending === true && result.response?.assetId === null;
+const NOT_READY: UploadResult = {
+  success: false,
+  isDuplicate: false,
+  error: {
+    type: 'unavailable',
+    message: 'The upload service is not ready for this image yet. Try again with the same file.',
+  },
+};
 
 export function createBrowserUploadQueue() {
-  const keys = new WeakMap<File, string>();
-  /** Until when another file can take over a creation, or 0 once its image may have been sent.
-   * Clearing the queue again and again then does not leave more and more empty Wallpapers. */
-  const reusableUntil = new Map<string, number>();
-  let spareKeys: string[] = [];
-  const isReusable = (key: string) => (reusableUntil.get(key) ?? 0) > Date.now();
-  const takenOver = new Set<string>();
-  function takeSpareKey() {
-    const key = spareKeys.shift();
-    if (key) takenOver.add(key);
-    return key;
-  }
+  /** The Wallpaper that a file's image may have reached, or that failed for good. */
+  const ownKeys = new WeakMap<File, string>();
+  const creations = unusedCreations();
   let batch = browserCreationBatch();
   let active = 0;
   return createUploadQueue<File>({
     maxActiveUploads: MAX_ACTIVE_UPLOADS,
     upload(file) {
       const controller = new AbortController();
-      spareKeys = spareKeys.filter(isReusable);
-      let key = keys.get(file) ?? takeSpareKey() ?? browserUuid();
-      keys.set(file, key);
       // A new batch reads the current upload policy.
       if (active === 0) batch = browserCreationBatch();
       active++;
       let sending = false;
+      let unsent: Creation | undefined;
+      const keep = ({ key }: Creation) => {
+        ownKeys.set(file, key);
+        unsent = undefined;
+      };
       const api = batch({
-        onCreate: () => {
-          if (!reusableUntil.has(key)) reusableUntil.set(key, Date.now() + SPARE_KEY_LIFETIME_MS);
+        creationKey() {
+          const ownKey = ownKeys.get(file);
+          if (ownKey) return ownKey;
+          unsent = creations.take();
+          return unsent.key;
         },
-        onTransfer: () => {
+        onTransfer() {
           sending = true;
-          reusableUntil.set(key, 0);
+          if (!unsent) return;
+          creations.sent(unsent);
+          keep(unsent);
         },
       });
-      const begin: typeof api.begin = async (_key, signal) => {
+      const begin: typeof api.begin = async (key, signal) => {
         const wallpaper = await api.begin(key, signal);
         const isFinal = wallpaper.state === 'failed' || wallpaper.state === 'published';
-        if (!isFinal || !takenOver.has(key) || !isReusable(key)) return wallpaper;
         // Something else ended this creation before this file's image was sent.
-        key = browserUuid();
-        keys.set(file, key);
-        return api.begin(key, signal);
+        return isFinal && unsent?.reused ? begin(key, signal) : wallpaper;
+      };
+      const settle = (result: UploadResult) => {
+        const notReady = isNotReady(result);
+        if (unsent) {
+          // Only an interrupted creation is known to accept another file.
+          const interrupted =
+            controller.signal.aborted ||
+            result.error?.type === 'unavailable' ||
+            result.error?.type === 'rate_limit';
+          if (interrupted || (notReady && !creations.isStuck(unsent))) creations.giveBack(unsent);
+          else if (!notReady) keep(unsent);
+        }
+        return notReady ? NOT_READY : result;
       };
       return {
-        result: uploadWallpaperWithDetails(file, key, controller.signal, { ...api, begin })
-          .then((result) => {
-            // Only an interrupted creation is known to accept another file.
-            const interrupted =
-              controller.signal.aborted ||
-              result.error?.type === 'unavailable' ||
-              result.error?.type === 'rate_limit';
-            if (!interrupted) reusableUntil.set(key, 0);
-            return result;
-          })
+        // The batch asks for the key once this file may create its Wallpaper.
+        result: uploadWallpaperWithDetails(file, '', controller.signal, { ...api, begin })
+          .then(settle)
           .finally(() => {
             api.finish();
             active--;
@@ -70,12 +120,6 @@ export function createBrowserUploadQueue() {
         cancel: () => controller.abort(),
         hasStartedSending: () => sending,
       };
-    },
-    discard(file) {
-      const key = keys.get(file);
-      if (!key || !isReusable(key)) return;
-      keys.delete(file);
-      spareKeys.push(key);
     },
     isOnline: () => navigator.onLine !== false,
     clock: {

@@ -41,12 +41,8 @@ export function setupUploadQueue(maxActiveUploads = 1) {
     sending: boolean;
   }[] = [];
   const network = { online: true };
-  const discarded: string[] = [];
   const queue = createUploadQueue<string>({
     maxActiveUploads,
-    discard: (file) => {
-      discarded.push(file);
-    },
     isOnline: () => network.online,
     upload(file) {
       let resolve!: (result: UploadResult) => void;
@@ -68,7 +64,7 @@ export function setupUploadQueue(maxActiveUploads = 1) {
     clock,
   });
   const deactivate = queue.activate();
-  return { queue, uploads, advance, timers, deactivate, network, discarded };
+  return { queue, uploads, advance, timers, deactivate, network };
 }
 
 export async function complete(

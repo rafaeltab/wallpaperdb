@@ -58,4 +58,30 @@ describe('User database lifetime', drivenAdapterIntegrationTests, () => {
       await runtime.dispose();
     }
   });
+  it('fails only the current operation when its connection is lost between queries', async () => {
+    const runtime = ManagedRuntime.make(
+      databaseLayer({ databaseUrl: container.getConnectionUri() })
+    );
+    const database = await runtime.runPromise(Database);
+    try {
+      const operation = database.run(async (db) => {
+        const backend = await db.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+        const pid = backend.rows[0]?.pid;
+        await observer.query('select pg_terminate_backend($1)', [pid]);
+        await expect
+          .poll(async () => {
+            const result = await observer.query('select 1 from pg_stat_activity where pid=$1', [
+              pid,
+            ]);
+            return result.rowCount;
+          })
+          .toBe(0);
+        await db.execute(sql`select 1`);
+      }, new AbortController().signal);
+      await expect(operation).rejects.toThrow();
+      expect(await runtime.runPromise(Database.use((db) => db.check))).toBe(true);
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });

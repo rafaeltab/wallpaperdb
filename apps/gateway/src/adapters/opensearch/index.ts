@@ -14,7 +14,13 @@ import {
   ProjectionUnavailable,
   type ProjectionWrite,
 } from '../../capabilities/projection/index.js';
-import { assetCapabilitiesIndexMapping, assetEnded, joinAsset } from './asset-capabilities.js';
+import {
+  assetCapabilitiesIndexMapping,
+  assetEnded,
+  joinAsset,
+  readPictureHdrs,
+  withPictureHdr,
+} from './asset-capabilities.js';
 import { assetColorsIndexMapping, joinAssetColors } from './asset-colors.js';
 import {
   getDocument,
@@ -61,6 +67,7 @@ function samePageCursors(
   );
 }
 
+export { profilePictureHdr } from './asset-capabilities.js';
 export interface OpenSearchGatewayOptions {
   readonly url: string;
   readonly username?: string;
@@ -123,7 +130,12 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       'get',
       Effect.gen({ self: this }, function* () {
         const result = yield* getDocument(this, this.profilesIndex, id);
-        return result === null ? null : (yield* profileResponse(result))._source;
+        if (result === null) return null;
+        const found = (yield* profileResponse(result))._source;
+        const hdrs = found.pictureAssetId
+          ? yield* readPictureHdrs(this, this.assetCapabilities, [found.pictureAssetId])
+          : new Map();
+        return withPictureHdr(found, hdrs);
       })
     )
   );
@@ -156,9 +168,15 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
         );
         const current = (yield* profileSearchResponse(currentResult.body)).hits.hits[0];
         const alias = (yield* profileSearchResponse(aliasResult.body)).hits.hits[0];
-        return alias && (!current || alias.sort[0] > current.sort[0])
-          ? alias._source
-          : (current?._source ?? null);
+        const found =
+          alias && (!current || alias.sort[0] > current.sort[0])
+            ? alias._source
+            : (current?._source ?? null);
+        if (!found) return null;
+        const hdrs = found.pictureAssetId
+          ? yield* readPictureHdrs(this, this.assetCapabilities, [found.pictureAssetId])
+          : new Map();
+        return withPictureHdr(found, hdrs);
       })
     )
   );
@@ -175,13 +193,23 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
             })
           );
           const { hits } = yield* profileDiscoveryResponse(result.body);
+          const hdrs = yield* readPictureHdrs(
+            this,
+            this.assetCapabilities,
+            hits.hits.flatMap((hit) =>
+              hit._source.pictureAssetId ? [hit._source.pictureAssetId] : []
+            )
+          );
           yield* recordTelemetry(() =>
             recordHistogram('opensearch.search.results', hits.hits.length, {
               'opensearch.index': this.profilesIndex,
             })
           );
           return {
-            entries: hits.hits.map((hit) => ({ profile: hit._source, cursor: [...hit.sort] })),
+            entries: hits.hits.map((hit) => ({
+              profile: withPictureHdr(hit._source, hdrs),
+              cursor: [...hit.sort],
+            })),
           };
         })
       )
@@ -199,7 +227,16 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
           return yield* new SearchRequestError({
             cause: new SearchProtocolError({ message: 'Invalid profile batch response' }),
           });
-        return docs.map((document) => (document.found ? document._source : null));
+        const hdrs = yield* readPictureHdrs(
+          this,
+          this.assetCapabilities,
+          docs.flatMap((doc) =>
+            doc.found && doc._source.pictureAssetId ? [doc._source.pictureAssetId] : []
+          )
+        );
+        return docs.map((document) =>
+          document.found ? withPictureHdr(document._source, hdrs) : null
+        );
       })
     )
   );

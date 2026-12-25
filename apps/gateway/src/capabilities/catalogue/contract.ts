@@ -67,6 +67,13 @@ export interface Wallpaper {
   updatedAt: string;
 }
 
+/** Compact qualified HDR delivery facts for a Profile picture Asset. */
+export interface ProfilePictureHdr {
+  readonly format: 'avif' | 'jpg' | 'png' | 'webp';
+  readonly motion: 'static' | 'animated';
+  readonly gamut: 'srgb' | 'p3' | 'rec2020';
+}
+
 /** Gateway-owned interpretation of a public Profile snapshot. */
 export interface Profile {
   id: string;
@@ -74,6 +81,7 @@ export interface Profile {
   displayName: string;
   biographyMarkdown: string;
   pictureAssetId: string | null;
+  pictureHdr?: ProfilePictureHdr | null;
   version: number;
   claimGeneration: number;
   readonly aliases?: ReadonlyArray<{

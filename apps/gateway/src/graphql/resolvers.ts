@@ -44,6 +44,7 @@ interface ProfileView {
   displayName: string;
   biographyMarkdown: string;
   pictureAssetId: string | null;
+  pictureHdr?: Profile['pictureHdr'];
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -248,6 +249,7 @@ function profileView(profile: Profile): ProfileView {
     displayName: profile.displayName,
     biographyMarkdown: profile.biographyMarkdown,
     pictureAssetId: profile.pictureAssetId,
+    pictureHdr: profile.pictureHdr,
     version: profile.version,
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,
@@ -360,6 +362,13 @@ export class GraphqlAdapter {
             ? {
                 id: profile.pictureAssetId,
                 url: `${this.assetBase(context)}/profile-pictures/${profile.pictureAssetId}`,
+                hdr: profile.pictureHdr
+                  ? {
+                      format: enumName(profile.pictureHdr.format),
+                      motion: enumName(profile.pictureHdr.motion),
+                      gamut: enumName(profile.pictureHdr.gamut),
+                    }
+                  : null,
               }
             : null,
         wallpapers: async (profile: ProfileView, args: unknown, context: GraphqlContext) =>

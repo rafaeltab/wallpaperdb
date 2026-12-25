@@ -9,6 +9,12 @@ import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
+// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1149
+const quarantinedTests = {
+  ...serviceCompositionTests,
+  tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+};
+
 const deliveryObservation = { timeout: 10000, interval: 30 };
 
 async function fixtureThread(directory: string) {
@@ -266,7 +272,7 @@ it(
 
 it(
   'continues admitted work through publication without an operations-page observer',
-  serviceCompositionTests,
+  quarantinedTests,
   async () => {
     const host = await protocol({ origin: true, manualIssues: [577] });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };

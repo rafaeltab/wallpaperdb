@@ -7,7 +7,6 @@ import { controlledBytes } from './fixtures/controlled-bytes.js';
 import { createHttpApp } from '../src/http/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Clock, Effect, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
@@ -1664,15 +1663,10 @@ it.each(['rejected', 'cancelled'] as const)(
     const f = fixture();
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           f.services,

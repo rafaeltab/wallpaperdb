@@ -20,7 +20,6 @@ it(
           s3Endpoint: 'http://127.0.0.1:1',
           s3Region: 'us-east-1',
           s3Bucket: 'wallpapers',
-          profilePictureBucket: 'profile-pictures',
           s3AccessKeyId: 'unused',
           s3SecretAccessKey: 'unused',
           natsUrl: 'nats://127.0.0.1:1',

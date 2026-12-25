@@ -232,6 +232,13 @@
       "when": 1798201467959,
       "tag": "0032_retire-legacy-wallpaper-catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798206413140,
+      "tag": "0033_retire-legacy-profile-picture-catalog",
+      "breakpoints": true
     }
   ]
 }

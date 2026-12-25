@@ -17,7 +17,6 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js';
 import { serviceCompositionTests } from './helpers/tags.js';
@@ -129,15 +128,10 @@ it.each(['hung', 'failed'] as const)(
     );
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           sourceServices,
@@ -254,15 +248,10 @@ it(
     );
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           sourceServices,

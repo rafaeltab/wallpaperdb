@@ -3,7 +3,6 @@ import { expect, it } from 'vitest';
 import { createHttpApp } from '../src/http/index.js';
 import { Sources, SourceFailure } from '../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
 import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './helpers/tags.js';
@@ -15,15 +14,10 @@ it(
     const discoveryCursors: (string | undefined)[] = [];
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           Layer.succeed(AuthorAuthentication, {
@@ -364,15 +358,10 @@ it(
     })();
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           Layer.succeed(AuthorAuthentication, {

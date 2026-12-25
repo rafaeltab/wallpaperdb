@@ -6,8 +6,6 @@ import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Context, Effect, FiberSet, Layer, ManagedRuntime, Schema } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Availability } from '../capabilities/availability/index.js';
-import { AssetDelivery } from '../capabilities/delivery/index.js';
-import { registerDeliveryRoutes } from './delivery.js';
 import { registerAuthorRoutes, type AuthorExecution as AuthorExecutionPort } from './authors.js';
 import { AuthorAuthentication } from '../adapters/authors/index.js';
 import { Lifecycle } from '../capabilities/lifecycle/index.js';
@@ -73,7 +71,7 @@ function problem(status: number, name: string, title: string) {
 }
 interface HttpExecution {
   run<A, E>(
-    effect: Effect.Effect<A, E, Availability | AssetDelivery>,
+    effect: Effect.Effect<A, E, Availability>,
     headers: IncomingHttpHeaders,
     signal?: AbortSignal
   ): Promise<A>;
@@ -83,12 +81,11 @@ const executionLayer = Layer.effect(
   HttpExecution,
   Effect.gen(function* () {
     yield* Availability;
-    yield* AssetDelivery;
     const fibers = yield* FiberSet.make();
-    const run = yield* FiberSet.runtimePromise(fibers)<Availability | AssetDelivery>();
+    const run = yield* FiberSet.runtimePromise(fibers)<Availability>();
     return {
       run: <A, E>(
-        effect: Effect.Effect<A, E, Availability | AssetDelivery>,
+        effect: Effect.Effect<A, E, Availability>,
         headers: IncomingHttpHeaders,
         signal?: AbortSignal
       ) => {
@@ -263,7 +260,7 @@ export async function createHttpApp<
   ETemporary = never,
 >(
   config: HttpConfig,
-  services: Layer.Layer<Availability | AssetDelivery, E>,
+  services: Layer.Layer<Availability, E>,
   options: {
     readonly logger?: boolean;
     readonly signal?: AbortSignal;
@@ -357,7 +354,7 @@ export async function createHttpApp<
         firstSourceService: { type: 'http', scheme: 'bearer' },
       },
       version: '1.0.0',
-      description: 'Manages Assets, delivers Renditions, and serves current Profile pictures.',
+      description: 'Manages Assets and delivers Renditions.',
       servers:
         config.nodeEnv === 'production'
           ? undefined
@@ -464,7 +461,6 @@ export async function createHttpApp<
           .send({ ...problem(503, 'service-unavailable', 'Service unavailable'), ...result });
       }
     );
-    registerDeliveryRoutes(app, run);
     if (options.inspectionServices)
       registerInspectionRoutes(app, await runtime.runPromise(InspectionExecution));
     if (options.bulkGenerationServices)

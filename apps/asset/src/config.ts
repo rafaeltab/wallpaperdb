@@ -20,15 +20,12 @@ const configSchema = z.object({
   ...ServerConfigSchema.shape,
   // Database config
   ...DatabaseConfigSchema.shape,
-  // S3 config (read-only access)
+  // S3 config
   ...S3ConfigSchema.shape,
-  profilePictureBucket: z.string().min(1).default('profile-pictures'),
   // NATS config
   natsUrl: NatsConfigSchema.shape.natsUrl,
   // OTEL config
   ...OtelConfigSchema.shape,
-  userServiceUrl: z.string().url().optional(),
-  userAssetServiceToken: z.string().min(1).optional(),
   hdrToolchainDir: z.string().min(1).optional(),
   // Set by the build
   capabilityCode: z.string().min(1).optional(),
@@ -52,13 +49,12 @@ export function loadConfig(): Config {
     // Database
     databaseUrl: process.env.DATABASE_URL,
 
-    // S3 (read-only access)
+    // S3
     s3Endpoint: process.env.S3_ENDPOINT,
     s3AccessKeyId: process.env.S3_ACCESS_KEY_ID,
     s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
     s3Bucket: getEnv('S3_BUCKET', 'wallpapers'),
     s3Region: getEnv('S3_REGION', 'us-east-1'),
-    profilePictureBucket: getEnv('PROFILE_PICTURE_BUCKET', 'profile-pictures'),
 
     // NATS
     natsUrl: process.env.NATS_URL,
@@ -68,8 +64,6 @@ export function loadConfig(): Config {
     otelServiceName: getEnv('OTEL_SERVICE_NAME', 'asset'),
 
     // Asset-specific
-    userServiceUrl: process.env.USER_SERVICE_URL,
-    userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
     hdrToolchainDir: process.env.ASSET_HDR_TOOLCHAIN_DIR,
     capabilityCode: process.env.ASSET_CAPABILITY_CODE,
     analysisServiceToken: process.env.ASSET_ANALYSIS_SERVICE_TOKEN,

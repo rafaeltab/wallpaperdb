@@ -3,7 +3,7 @@
   "info": {
     "title": "WallpaperDB Asset API",
     "version": "1.0.0",
-    "description": "Manages Assets, delivers Renditions, and serves current Profile pictures."
+    "description": "Manages Assets and delivers Renditions."
   },
   "components": {
     "securitySchemes": {
@@ -269,25 +269,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/profile-pictures/{pictureId}": {
-      "get": {
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "pictureId",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response"
           }
         }
       }

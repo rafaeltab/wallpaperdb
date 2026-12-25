@@ -35,7 +35,6 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
       withInProcessApp() {
         if (this._appInitialized) return this;
         this._appInitialized = true;
-        this.withStream('PROFILE');
         this.withStream('ASSET');
         this.addSetupHook(async () => {
           const postgres = this.getPostgres();
@@ -50,12 +49,9 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
             s3SecretAccessKey: s3.options.secretKey,
             s3Bucket: s3.buckets[0] ?? 'wallpapers',
             s3Region: 'us-east-1',
-            profilePictureBucket: 'profile-pictures',
             natsUrl: nats.endpoints.fromHost,
             assetStream: 'ASSET',
             otelServiceName: 'asset-test',
-            userServiceUrl: process.env.USER_SERVICE_URL,
-            userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
             ...options.configOverrides,
           };
           this.fixtureDatabase = openPool(config.databaseUrl);

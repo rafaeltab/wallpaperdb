@@ -2,7 +2,6 @@ import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createHttpApp } from '../src/http/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import {
   Inspection,
@@ -59,15 +58,10 @@ let app: FastifyInstance;
 beforeAll(async () => {
   app = await createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      }),
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      })
-    ),
+    Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    }),
     {
       inspectionServices: Layer.succeed(Inspection, {
         run: () => Effect.die('HTTP reads never run inspection'),

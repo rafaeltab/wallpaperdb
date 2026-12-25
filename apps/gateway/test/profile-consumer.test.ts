@@ -3,8 +3,9 @@ import {
   DockerTesterBuilder,
   NatsTesterBuilder,
 } from '@wallpaperdb/test-utils';
+import { DOMAIN_EVENT_RETENTION_MS } from '@wallpaperdb/events';
 import { Effect, Layer, Logger, ManagedRuntime } from 'effect';
-import { AckPolicy } from 'nats';
+import { AckPolicy, nanos } from 'nats';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NatsProjectionConsumer, natsProjectionLayer } from '../src/adapters/events/index.js';
 import { ProjectCatalogue, type ProjectionChange } from '../src/capabilities/projection/index.js';
@@ -57,9 +58,12 @@ describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
   afterAll(() => tester.destroy());
   beforeEach(async () => {
     const { streams } = await manager();
-    await streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
-    await streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] });
-    await streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
+    for (const [name, subject] of [
+      ['WALLPAPER', 'wallpaper.>'],
+      ['ASSET', 'asset.capabilities'],
+      ['PROFILE', 'profile.>'],
+    ])
+      await streams.add({ name, subjects: [subject], max_age: nanos(DOMAIN_EVENT_RETENTION_MS) });
   });
   afterEach(async () => {
     await Promise.all(running.splice(0).map((runtime) => runtime.dispose()));

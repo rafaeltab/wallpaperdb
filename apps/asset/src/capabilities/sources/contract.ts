@@ -209,9 +209,9 @@ export type RenditionProcessingResult =
     }
   | { readonly kind: 'output-limit-exceeded' };
 export interface RenditionProcessorPort {
-  /** Identifies everything that decides the output of a job: the job itself and the code,
-   * libraries and settings that run it. Equal keys mean equivalent output, in any process. */
-  readonly outputKey: (job: PlannedRenditionJob) => string;
+  /** Identifies a job and what runs it: equal keys mean equal bytes in any process. Absent when
+   * the output may differ between runs. */
+  readonly outputKey: (job: PlannedRenditionJob) => string | undefined;
   readonly qualification: RenditionQualification;
   readonly process: (
     job: RenditionProcessingJob

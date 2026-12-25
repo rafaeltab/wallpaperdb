@@ -76,6 +76,32 @@ describe('rechecking generated output', capabilityTests, () => {
     expect({ jobs, reads }).toEqual({ jobs: 0, reads: 0 });
   });
 
+  it('processes output that may not repeat and compares its bytes', async () => {
+    const validator = await delivered(state, { repeats: false });
+    expect(validator).toMatch(/^7\.d\.480x270\.[a-f0-9]{64}$/);
+    const other = `${validator.slice(0, -64)}${'0'.repeat(64)}`;
+    expect(await recheck(state, [validator], { repeats: false })).toMatchObject({
+      outcome: { kind: 'not-modified', rendition: { validator } },
+      jobs: 1,
+    });
+    expect(await recheck(state, [other], { repeats: false })).toMatchObject({
+      outcome: { kind: 'rendition', rendition: { validator } },
+      jobs: 1,
+    });
+  });
+
+  it('delivers what each build makes while a client alternates between two', async () => {
+    const builds = ['old', 'new'].map((name) => ({ processorRevision: name }));
+    let held = await delivered(state, builds[0]);
+    for (const build of [builds[1], builds[0], builds[1]]) {
+      const { outcome, jobs } = await recheck(state, [held], build);
+      expect({ kind: outcome.kind, jobs }).toEqual({ kind: 'rendition', jobs: 1 });
+      if (outcome.kind !== 'rendition') return;
+      held = outcome.rendition.validator ?? '';
+      expect((await recheck(state, [held], build)).outcome.kind).toBe('not-modified');
+    }
+  });
+
   const replaced = jpeg('replacement');
   const changedBytes = { ...source, facts: { ...source.facts, digest: 'e'.repeat(64) } };
   const changes: readonly (readonly [string, State, Options, Record<string, unknown>])[] = [

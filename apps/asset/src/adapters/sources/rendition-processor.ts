@@ -1,18 +1,14 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer, Semaphore } from 'effect';
-import sharp from 'sharp';
 import {
-  canonicalJson,
   MaterializedBytes,
   processorQualification,
   qualifiedGainMapBaseJob,
   qualifiedHdrJobDepthBits,
   qualifiedHdrToSdrJob,
   qualifiedJobDepthBits,
-  type PlannedRenditionJob,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   RenditionProcessor,
@@ -30,6 +26,7 @@ import {
 } from '../native/index.js';
 import { gainMapBaseArgument } from './gain-map-base.js';
 import { type HdrJobOutput, hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
+import { outputKeys } from './output-key.js';
 import { parseOutcome, type WorkerOutcome } from './rendition-protocol.js';
 import { renditionSession, type SessionJob } from './rendition-session.js';
 import { stagedFile } from './staged-file.js';
@@ -72,20 +69,6 @@ interface Options {
   readonly hdrThreads?: number;
   /** Identifies the code of this build. Without it, no other process shares its output keys. */
   readonly renditionCode?: string;
-}
-
-/** Hashes a job with the code, libraries, tools and settings that decide what it encodes to. */
-function outputKeys(options: Options, toolchain: HdrToolchain | undefined) {
-  const processor = {
-    code: options.renditionCode ?? randomUUID(),
-    libraries: { ...sharp.versions },
-    node: process.versions.node,
-    machine: `${process.platform}-${process.arch}`,
-    hdrToolchain: toolchain?.revision ?? null,
-    hdrThreads: options.hdrThreads ?? 1,
-  };
-  return (job: PlannedRenditionJob) =>
-    createHash('sha256').update(canonicalJson({ processor, job })).digest('hex');
 }
 
 /** The native path a job runs on, with the coded depth it writes. */
@@ -189,6 +172,14 @@ export function renditionProcessorLayer(options: Options) {
       const hdrStillWorkerPath = nativeWorkerPath('hdr-sdr-still-worker', import.meta.url);
       const gainMapBaseWorkerPath = nativeWorkerPath('gain-map-base-worker', import.meta.url);
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
+      const hdrThreads = options.hdrThreads ?? 1;
+      const outputKey = yield* Effect.promise(() =>
+        outputKeys({
+          ...(options.renditionCode ? { renditionCode: options.renditionCode } : {}),
+          ...(hdrToolchain ? { toolchain: hdrToolchain } : {}),
+          hdrThreads,
+        })
+      );
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
         const depthBits = qualifiedJobDepthBits(job);
         if (depthBits) return { kind: 'sdr', depthBits };
@@ -272,7 +263,7 @@ export function renditionProcessorLayer(options: Options) {
               input,
               maxOutputBytes,
               toolchain: path.toolchain,
-              threads: options.hdrThreads ?? 1,
+              threads: hdrThreads,
               active: activeChildren,
               reserveExtra: (bytes) => stagedBudget.reserve(bytes),
             })
@@ -481,7 +472,7 @@ export function renditionProcessorLayer(options: Options) {
         );
 
       return RenditionProcessor.of({
-        outputKey: outputKeys(options, hdrToolchain),
+        outputKey,
         qualification: processorQualification(hdrToolchain !== undefined),
         process: (job) => process(job),
         forAsset: (assetId) =>

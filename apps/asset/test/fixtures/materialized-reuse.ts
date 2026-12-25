@@ -114,6 +114,7 @@ export function harness(
       job: RenditionProcessingJob
     ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
     readonly processorRevision?: string;
+    readonly repeats?: boolean;
     readonly maxOutputBytes?: number;
   } = {}
 ) {
@@ -180,6 +181,7 @@ export function harness(
             controlledRenditionProcessor({
               onJob: (job) => jobs.push(job),
               ...(options.processorRevision ? { revision: options.processorRevision } : {}),
+              ...(options.repeats === undefined ? {} : { repeats: options.repeats }),
               ...(options.processing ? { onProcess: options.processing } : {}),
               ...(failStored
                 ? {

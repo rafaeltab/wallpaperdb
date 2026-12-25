@@ -35,25 +35,29 @@ export const plannedJob = (
   maxOutputBytes,
 });
 
-/** The part of a generated output's validator known before processing. */
-const selection = (deliveryRevision: string, job: PlannedRenditionJob, outputKey: string) =>
-  [
-    deliveryRevision,
-    job.sourceId,
-    ...(job.input ? [job.input.materializedId] : []),
-    `${job.width}x${job.height}`,
-    outputKey,
-  ].join('.');
+const validatorParts = (deliveryRevision: string, job: PlannedRenditionJob) => [
+  deliveryRevision,
+  job.sourceId,
+  ...(job.input ? [job.input.materializedId] : []),
+  `${job.width}x${job.height}`,
+];
 
+/** Names the actual bytes, after the key of the job that made them when equal jobs repeat them. */
 export const generatedValidator = (
   deliveryRevision: string,
   job: PlannedRenditionJob,
-  outputKey: string,
+  outputKey: string | undefined,
   digest: string
-) => `${selection(deliveryRevision, job, outputKey)}.${digest}`;
+) =>
+  [
+    ...validatorParts(deliveryRevision, job),
+    ...(outputKey === undefined ? [] : [outputKey]),
+    digest,
+  ].join('.');
 
-/** Confirms generated output the caller holds when this request would run an equal job now.
- * `*` names no output, so it cannot show that the job succeeds. */
+/** Confirms generated output the caller holds when this request would make the same bytes now,
+ * which takes an equal job whose output repeats. `*` names no output, so it cannot show that the
+ * job succeeds. */
 export function confirmHeld(
   assetId: string,
   read: RenditionRead,
@@ -66,7 +70,9 @@ export function confirmHeld(
     return decision;
   const { plan } = decision;
   const job = plannedJob(assetId, plan, maxOutputBytes);
-  const prefix = `${selection(plan.deliveryRevision, job, processor.outputKey(job))}.`;
+  const outputKey = processor.outputKey(job);
+  if (outputKey === undefined) return decision;
+  const prefix = `${[...validatorParts(plan.deliveryRevision, job), outputKey].join('.')}.`;
   const validator = known.find(
     (tag) => tag.startsWith(prefix) && /^[a-f0-9]{64}$/.test(tag.slice(prefix.length))
   );

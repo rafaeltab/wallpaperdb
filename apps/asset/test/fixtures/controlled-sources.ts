@@ -88,6 +88,8 @@ export function controlledMaterializedBytes(
 export function controlledRenditionProcessor(
   options: {
     readonly revision?: string;
+    /** Whether equal jobs repeat their bytes, as they do by default. */
+    readonly repeats?: boolean;
     readonly qualification?: RenditionQualification;
     readonly onJob?: (job: RenditionProcessingJob) => void;
     readonly onProcess?: (
@@ -101,7 +103,9 @@ export function controlledRenditionProcessor(
   const qualification = options.qualification ?? defaultRenditionQualification;
   const port: RenditionProcessorPort = {
     outputKey: (job) =>
-      sha256(new TextEncoder().encode(canonicalJson([options.revision ?? 'processor-1', job]))),
+      options.repeats === false
+        ? undefined
+        : sha256(new TextEncoder().encode(canonicalJson([options.revision ?? 'processor-1', job]))),
     qualification,
     forAsset: (assetId) =>
       Effect.acquireRelease(

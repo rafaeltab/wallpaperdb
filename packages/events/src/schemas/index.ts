@@ -68,6 +68,11 @@ export {
   ErasureLedgerEntrySchema,
 } from "./erasure-ledger.js";
 export {
+  DOMAIN_EVENT_RETENTION_MS,
+  domainEventRetention,
+  type EventRetention,
+} from "./event-retention.js";
+export {
   PROFILE_CREATED_SUBJECT,
   type ProfileCreatedEvent,
   ProfileCreatedEventSchema,

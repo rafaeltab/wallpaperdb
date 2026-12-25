@@ -34,6 +34,7 @@ import { ProjectCatalogue, type ProjectionOutcome } from '../../capabilities/pro
 import { LiveProjection, LiveProjectionUnavailable } from '../../capabilities/backfill/index.js';
 import { broker, brokerError, notFound } from './broker.js';
 import { catchUp } from './catch-up.js';
+import { checkEventRetention } from './event-retention.js';
 import { deliveryLimit, subjectId } from './changes.js';
 import { ensureMessageBudgets, quarantineMessageBytes } from './message-budget.js';
 import { type Subscription, subscriptions } from './subscriptions.js';
@@ -445,11 +446,13 @@ export function natsProjectionLayer(
         connection.jetstreamManager({ timeout: 5000 })
       );
       yield* ensureQuarantine(manager, options);
+      const sourceStreams = [options.wallpaperStream ?? 'WALLPAPER', 'ASSET', 'PROFILE'];
+      for (const stream of sourceStreams) yield* checkEventRetention(manager, stream);
       yield* ensureMessageBudgets(
         connection,
         manager,
         connection.info?.max_payload,
-        [options.wallpaperStream ?? 'WALLPAPER', 'ASSET', 'PROFILE'],
+        sourceStreams,
         options.quarantineStream ?? 'GATEWAY_QUARANTINE'
       );
       const js = connection.jetstream({ timeout: 5000 });

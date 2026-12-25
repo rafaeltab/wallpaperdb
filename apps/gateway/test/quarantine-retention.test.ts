@@ -61,3 +61,23 @@ it(
     }
   }
 );
+
+it.each(['WALLPAPER', 'ASSET', 'PROFILE'])(
+  'refuses to start on a %s stream that keeps events for less than seven days',
+  drivingAdapterIntegrationTests,
+  async (stream) => {
+    const day = 24 * 60 * 60 * 1_000_000_000;
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    try {
+      await manager.streams.update(stream, { max_age: 6 * day });
+      await expect(start()).rejects.toMatchObject({
+        _tag: 'NatsProjectionStartupError',
+        cause: { diagnostic: { code: 'EVENT_RETENTION_TOO_SHORT', stream } },
+      });
+      await manager.streams.update(stream, { max_age: 7 * day });
+      await start();
+    } finally {
+      await manager.streams.update(stream, { max_age: 0 });
+    }
+  }
+);

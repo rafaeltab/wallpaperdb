@@ -1,12 +1,12 @@
 import { once } from 'node:events';
-import { ManagedRuntime } from 'effect';
+import { Effect, Layer } from 'effect';
 import Fastify from 'fastify';
 import { connect } from 'nats';
-import {
-  announcedCapabilitiesPostgresLayer,
-} from '../../src/adapters/announcements/index.js';
+import { announcedCapabilitiesPostgresLayer } from '../../src/adapters/announcements/index.js';
 import { encodeCapabilities } from '../../src/adapters/capability-message/index.js';
-import { registerWallpaperAssetBackfill } from '../../src/http/backfill.js';
+import { Availability } from '../../src/capabilities/availability/index.js';
+import { AssetDelivery } from '../../src/capabilities/delivery/index.js';
+import { createHttpApp } from '../../src/http/index.js';
 import { migrateAsset, openPool } from '../helpers/postgres.js';
 import { announcingAssets } from './announcements.js';
 import { activateAs } from './authority.js';
@@ -21,7 +21,6 @@ const { pool, close: closePool } = openPool(databaseUrl);
 await migrateAsset(pool);
 await activateAs({ getConnectionUri: () => databaseUrl }, 'revision-1');
 const assets = await announcingAssets(pool, databaseUrl);
-const announced = ManagedRuntime.make(announcedCapabilitiesPostgresLayer({ databaseUrl }));
 const broker = await connect({ servers: natsUrl });
 
 async function sendAnnouncements() {
@@ -36,14 +35,21 @@ async function sendAnnouncements() {
     }
   }
 }
-const app = Fastify();
+const unexpected = () => Effect.die('Unexpected operation');
+const app = await createHttpApp(
+  { nodeEnv: 'test', port: 0 },
+  Layer.merge(
+    Layer.succeed(AssetDelivery, { wallpaper: unexpected, picture: unexpected }),
+    Layer.succeed(Availability, { health: unexpected, ready: unexpected })
+  ),
+  {
+    backfillServices: announcedCapabilitiesPostgresLayer({ databaseUrl }),
+    gatewayBackfillServiceToken: token,
+  }
+);
+const control = Fastify();
 try {
-  registerWallpaperAssetBackfill(
-    app,
-    { run: (effect, signal) => announced.runPromise(effect, { signal }) },
-    token
-  );
-  app.post<{ Body: { assetIds: string[] } }>('/test/accept', async ({ body }) => {
+  control.post<{ Body: { assetIds: string[] } }>('/test/accept', async ({ body }) => {
     for (const assetId of body.assetIds) {
       await assets.create(assetId);
       await assets.sources.accept(assetId, `first ${assetId}`, { operation: 'add' }, '0');
@@ -51,23 +57,24 @@ try {
     await sendAnnouncements();
     return {};
   });
-  app.post('/test/inspect', async () => {
+  control.post('/test/inspect', async () => {
     await assets.inspect();
     await sendAnnouncements();
     return {};
   });
-  app.post<{ Body: { assetId: string } }>('/test/delete', async ({ body }) => {
+  control.post<{ Body: { assetId: string } }>('/test/delete', async ({ body }) => {
     await assets.delete(body.assetId);
     await sendAnnouncements();
     return {};
   });
-  const url = await app.listen({ host: '127.0.0.1', port: 0 });
-  process.stdout.write(`OWNER_FIXTURE ${JSON.stringify({ url })}\n`);
+  const listen = { host: '127.0.0.1', port: 0 };
+  const urls = { url: await app.listen(listen), controlUrl: await control.listen(listen) };
+  process.stdout.write(`OWNER_FIXTURE ${JSON.stringify(urls)}\n`);
   process.stdin.resume();
   await once(process.stdin, 'end');
 } finally {
+  await control.close();
   await app.close();
-  await announced.dispose();
   await assets.close();
   await broker.close();
   await closePool();

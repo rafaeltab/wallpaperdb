@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { Client } from '@opensearch-project/opensearch';
 import { metrics } from '@opentelemetry/api';
-import { Effect, Layer } from 'effect';
+import { Effect, Fiber, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type OpenSearchGateway, openSearchLayer } from '../../src/adapters/opensearch/index.js';
 import type {
@@ -437,11 +437,10 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await publish(id);
     const fault = await faultyProjection(id, 'stall');
     try {
-      const pending = Effect.runPromise(
-        fault.project.record(measured(id)).pipe(Effect.timeout('200 millis'), Effect.result)
-      );
+      const write = Effect.runFork(fault.project.record(measured(id)));
       await expect.poll(fault.writes).toBe(1);
-      expect((await pending)._tag).toBe('Failure');
+      await Effect.runPromise(Fiber.interrupt(write));
+      expect(write.pollUnsafe()?._tag).toBe('Failure');
       const stored = await client.get({ index: searchFixture.options.wallpaperIndex, id });
       expect(stored.body._source.colorReady).toBeUndefined();
       await addColors(id);

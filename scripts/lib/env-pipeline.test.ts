@@ -66,16 +66,16 @@ describe("Profile picture service credentials", functionalDetailTests, () => {
 	});
 });
 
-it(
-	"generates a separate credential for reading analysis inputs",
+it.each(["ASSET_ANALYSIS_SERVICE_TOKEN", "ASSET_FIRST_SOURCE_SERVICE_TOKEN"])(
+	"generates a separate credential for %s",
 	functionalDetailTests,
-	() => {
+	(name) => {
 		const secrets = parseEnvValues(
 			syncKnownSecretsToContent("", knownUserSecrets),
 		);
-		expect(secrets.ASSET_ANALYSIS_SERVICE_TOKEN).toMatch(/^[a-f0-9]{64}$/);
-		expect(secrets.ASSET_ANALYSIS_SERVICE_TOKEN).not.toBe(
-			secrets.USER_MEDIA_SERVICE_TOKEN,
-		);
+		expect(secrets[name]).toMatch(/^[a-f0-9]{64}$/);
+		expect(
+			Object.values(secrets).filter((secret) => secret === secrets[name]),
+		).toHaveLength(1);
 	},
 );

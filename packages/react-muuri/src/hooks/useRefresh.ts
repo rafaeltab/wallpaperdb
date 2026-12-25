@@ -4,6 +4,7 @@ import { useCallback, useContext, useMemo } from 'react';
 import { ItemContext } from '../context/ItemContext.js';
 import { MuuriContext } from '../context/MuuriContext.js';
 import type { UseRefreshReturn } from '../types/index.js';
+import { scheduleLayout } from '../utils/schedule-layout.js';
 
 /**
  * Hook to refresh the current item's dimensions in the Muuri grid.
@@ -45,7 +46,7 @@ export function useRefresh(): UseRefreshReturn {
       }
 
       // Trigger layout after refresh
-      grid.layout();
+      scheduleLayout(grid);
     },
     [grid, item]
   );

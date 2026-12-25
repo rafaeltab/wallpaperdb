@@ -108,13 +108,21 @@ describe('Download sizes', capabilityTests, () => {
   });
 
   it.each([
-    ['width', { maxWidth: 1600 }],
-    ['height', { maxHeight: 1000 }],
-    ['pixel', { maxPixels: 1620 * 1080 - 1 }],
-    ['fit', { fits: ['COVER' as const] }],
-  ])('refuses sizes beyond the announced %s limit', (_name, limits) => {
+    ['width', { maxWidth: 1600 }, { maxWidth: 1600, maxHeight: 8192, maxPixels: 33554432 }],
+    ['height', { maxHeight: 1000 }, { maxWidth: 8192, maxHeight: 1000, maxPixels: 33554432 }],
+    [
+      'pixel',
+      { maxPixels: 1620 * 1080 - 1 },
+      { maxWidth: 8192, maxHeight: 8192, maxPixels: 1620 * 1080 - 1 },
+    ],
+  ])('refuses sizes beyond the announced %s limit and reports the limits', (_name, limits, expected) => {
     const { outcome } = options([qualified('JPG', [photo], {}, limits)]);
-    expect(outcome(fullHd)).toEqual({ kind: 'unsupported' });
+    expect(outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'limits', limits: expected });
+  });
+
+  it('refuses fits not in the announced limits', () => {
+    const { outcome } = options([qualified('JPG', [photo], {}, { fits: ['COVER'] })]);
+    expect(outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'fit' });
   });
 });
 
@@ -179,7 +187,7 @@ describe('Download colors and formats', capabilityTests, () => {
     const only = options([originalOnly('PNG', [photo])]);
     expect(only.color).toBeUndefined();
     expect(only.formats).toEqual([]);
-    expect(only.outcome(fullHd)).toEqual({ kind: 'unsupported' });
+    expect(only.outcome(fullHd)).toMatchObject({ kind: 'unsupported' });
   });
 
   it('names an original whose colors are unknown', () => {

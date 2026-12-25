@@ -1,15 +1,25 @@
 import type { DeviceSize } from '@/features/device-sizes';
 import type { DetailedAssetCapability } from '@/lib/graphql/types';
-import { fitOffer, renditionUrl } from './fitting';
+import { fitOffer, renditionUrl, type SizeLimits, type SizeSpec } from './fitting';
 import { describeLosses } from './losses';
 import {
+  alphaPreserved,
   type Choice,
   colorChoices,
+  depthChoices,
+  depthKey,
+  fitChoices,
+  type FitMode,
   formatChoices,
+  gamutChoices,
+  isHexColor,
   matchingOffers,
+  motionChoices,
   type Offer,
   type Original,
   offersFor,
+  transparencyChoices,
+  type TransparencyMode,
 } from './offers';
 
 interface AnnouncedAsset {
@@ -17,11 +27,28 @@ interface AnnouncedAsset {
   readonly capabilities: readonly DetailedAssetCapability[];
 }
 
-/** What the visitor asked for. Anything left out follows the original. */
+/** What the visitor asked for. Anything left out follows the original or automatic defaults. */
 export interface EncodingRequest {
   readonly color?: string;
   readonly format?: string;
+  readonly fit?: FitMode;
+  readonly padding?: string;
+  readonly depth?: string;
+  readonly motion?: 'animated' | 'static';
+  readonly transparency?: TransparencyMode;
+  readonly background?: string;
 }
+
+export type RefusalReason =
+  | 'limits'
+  | 'fit'
+  | 'depth'
+  | 'motion'
+  | 'transparency'
+  | 'padding'
+  | 'background-color'
+  | 'padding-color'
+  | 'capabilities';
 
 /** What a download of one size becomes. */
 export type SizeOutcome =
@@ -33,20 +60,38 @@ export type SizeOutcome =
       readonly losses: readonly string[];
       /** The original has another shape than the chosen size. */
       readonly reshaped: boolean;
+      /** Fit applied when both axes were given; undefined for single-axis derivation. */
+      readonly fit?: FitMode;
     }
-  | { readonly kind: 'enlarges' | 'unsupported' };
+  | { readonly kind: 'enlarges' }
+  | {
+      readonly kind: 'unsupported';
+      readonly reason?: RefusalReason;
+      readonly limits?: SizeLimits;
+    };
 
 export interface DownloadOptions {
   readonly colors: readonly Choice[];
+  readonly gamuts: readonly Choice[];
   readonly formats: readonly Choice[];
+  readonly fits: readonly Choice[];
+  readonly depths: readonly Choice[];
+  readonly motions: readonly Choice[];
+  readonly transparencies: readonly Choice[];
+  readonly transparentPaddingAvailable: boolean;
   /** The choices in use. Undefined when Asset can't transform the original. */
   readonly color?: Choice;
+  readonly gamut?: Choice;
   readonly format?: Choice;
+  readonly fit: FitMode;
+  readonly depth: string;
+  readonly motion?: 'animated' | 'static';
+  readonly transparency?: TransparencyMode;
   /** What was asked for, but isn't available together with the choices in use. */
   readonly replaced: readonly Choice[];
   /** The largest picture that this color and format are made from. */
   readonly largest?: DeviceSize;
-  outcome(size: DeviceSize): SizeOutcome;
+  outcome(size: SizeSpec): SizeOutcome;
 }
 
 /** Uses the first available choice, the closest to the original, when the asked one isn't. */
@@ -57,23 +102,137 @@ function choose(choices: readonly Choice[], asked: string | undefined) {
   return { used, value: used?.value, replaced: wanted && wanted !== used ? [wanted] : [] };
 }
 
-function outcomeOf(
+type NarrowedOffers =
+  | { readonly kind: 'ok'; readonly offers: readonly Offer[] }
+  | { readonly kind: 'refused'; readonly reason: RefusalReason };
+
+function narrowByTransparency(
   offers: readonly Offer[],
-  { url, original }: { readonly url: string; readonly original: Original },
-  size: DeviceSize
+  original: Original,
+  request: EncodingRequest
+): NarrowedOffers {
+  if (!request.transparency) return { kind: 'ok', offers };
+  if (request.transparency === 'background') {
+    if (!isHexColor(request.background ?? '#ffffff'))
+      return { kind: 'refused', reason: 'background-color' };
+    const opaque = offers.filter(({ alpha }) => alpha === 'opaque');
+    return opaque.length > 0
+      ? { kind: 'ok', offers: opaque }
+      : { kind: 'refused', reason: 'transparency' };
+  }
+  if (request.transparency === 'preserve') {
+    const kept = offers.filter(({ alpha }) => alphaPreserved(alpha, original.alpha));
+    return kept.length > 0
+      ? { kind: 'ok', offers: kept }
+      : { kind: 'refused', reason: 'transparency' };
+  }
+  const hasPreserve = offers.some(({ alpha }) => alphaPreserved(alpha, original.alpha));
+  const coerced = hasPreserve
+    ? []
+    : offers.filter(({ alpha }) => alpha === 'binary' || alpha === 'opaque');
+  return coerced.length > 0
+    ? { kind: 'ok', offers: coerced }
+    : { kind: 'refused', reason: 'transparency' };
+}
+
+function narrowOffers(
+  chosen: readonly Offer[],
+  original: Original,
+  request: EncodingRequest
+): NarrowedOffers {
+  if (chosen.length === 0) return { kind: 'refused', reason: 'capabilities' };
+  const byDepth =
+    request.depth && request.depth !== 'auto'
+      ? chosen.filter(({ depth }) => depthKey(depth) === request.depth)
+      : chosen;
+  if (byDepth.length === 0) return { kind: 'refused', reason: 'depth' };
+  const byMotion = request.motion
+    ? byDepth.filter(({ motion }) => motion === request.motion)
+    : byDepth;
+  if (byMotion.length === 0) return { kind: 'refused', reason: 'motion' };
+  return narrowByTransparency(byMotion, original, request);
+}
+
+function validatePadding(
+  fit: FitMode,
+  padding: string | undefined,
+  transparentPaddingAvailable: boolean,
+  bothAxes: boolean
+): RefusalReason | undefined {
+  if (!bothAxes || fit !== 'contain') return undefined;
+  const value = padding ?? '#000000';
+  if (value === 'transparent') return transparentPaddingAvailable ? undefined : 'padding';
+  return isHexColor(value) ? undefined : 'padding-color';
+}
+
+function outcomeOf(
+  narrowed: NarrowedOffers,
+  context: {
+    readonly url: string;
+    readonly original: Original;
+    readonly fit: FitMode;
+    readonly request: EncodingRequest;
+    readonly transparentPaddingAvailable: boolean;
+  },
+  size: SizeSpec
 ): SizeOutcome {
-  const fits = offers.map((offer) => ({ offer, fit: fitOffer(offer, size) }));
+  if (narrowed.kind === 'refused') return { kind: 'unsupported', reason: narrowed.reason };
+  const bothAxes = size.width !== undefined && size.height !== undefined;
+  const paddingError = validatePadding(
+    context.fit,
+    context.request.padding,
+    context.transparentPaddingAvailable,
+    bothAxes
+  );
+  if (paddingError) return { kind: 'unsupported', reason: paddingError };
+
+  const fits = narrowed.offers.map((offer) => ({
+    offer,
+    fit: fitOffer(offer, size, context.fit),
+  }));
   for (const { offer, fit } of fits)
     if (fit.kind === 'fits')
       return {
         kind: 'available',
         width: fit.width,
         height: fit.height,
-        url: renditionUrl({ url, alpha: original.alpha }, offer, size),
-        losses: describeLosses(original, offer),
-        reshaped: fit.width !== size.width || fit.height !== size.height,
+        url: renditionUrl({ url: context.url, alpha: context.original.alpha }, offer, size, {
+          fit: context.fit,
+          padding: context.request.padding,
+          transparency: context.request.transparency,
+          background: context.request.background,
+        }),
+        losses: describeLosses(context.original, offer),
+        reshaped: fit.reshaped,
+        ...(bothAxes ? { fit: context.fit } : {}),
       };
-  return { kind: fits.some(({ fit }) => fit.kind === 'enlarges') ? 'enlarges' : 'unsupported' };
+  const limit = fits.find(({ fit }) => fit.kind === 'limit');
+  if (limit?.fit.kind === 'limit')
+    return { kind: 'unsupported', reason: 'limits', limits: limit.fit.limits };
+  if (fits.some(({ fit }) => fit.kind === 'fit')) return { kind: 'unsupported', reason: 'fit' };
+  if (fits.some(({ fit }) => fit.kind === 'enlarges')) return { kind: 'enlarges' };
+  return { kind: 'unsupported', reason: 'capabilities' };
+}
+
+function effectiveTransparency(
+  transparencies: readonly Choice[],
+  chosen: readonly Offer[],
+  original: Original,
+  asked: TransparencyMode | undefined
+): TransparencyMode | undefined {
+  if (transparencies.length === 0) return undefined;
+  if (asked) return asked;
+  return chosen.some(({ alpha }) => alphaPreserved(alpha, original.alpha)) ? 'preserve' : 'coerce';
+}
+
+function effectiveMotion(
+  motions: readonly Choice[],
+  chosen: readonly Offer[],
+  asked: EncodingRequest['motion']
+): 'animated' | 'static' | undefined {
+  if (motions.length === 0) return undefined;
+  if (asked) return asked;
+  return chosen[0]?.motion === 'animated' ? 'animated' : 'static';
 }
 
 /** Everything a visitor can choose, from what Asset announces. The format follows the color, and
@@ -86,19 +245,45 @@ export function downloadOptions(
   const offers = offersFor(asset.capabilities, original);
   const colors = colorChoices(offers, original);
   const color = choose(colors, request.color);
+  const [activeRange, activeGamut] = color.value?.split(':') ?? [];
+  const gamuts = gamutChoices(offers, original, activeRange);
   const formats = formatChoices(offers, color.value);
   const format = choose(formats, request.format);
   const chosen = matchingOffers(offers, color.value, format.value);
-  const [largest] = chosen
+  const fit = request.fit ?? 'inside';
+  const depths = depthChoices(offers, chosen, original);
+  const motions = motionChoices(offers, chosen, original);
+  const transparencies = transparencyChoices(offers, chosen, original);
+  const transparentPaddingAvailable = chosen.some(({ alpha }) => alpha !== 'opaque');
+  const narrowed = narrowOffers(chosen, original, request);
+  const activeOffers = narrowed.kind === 'ok' ? narrowed.offers : chosen;
+  const [largest] = activeOffers
     .flatMap(({ coverage }) => coverage)
     .sort((a, b) => b.width * b.height - a.width * a.height);
+
   return {
     colors,
+    gamuts,
     formats,
+    fits: fitChoices(offers, chosen),
+    depths,
+    motions,
+    transparencies,
+    transparentPaddingAvailable,
     color: color.used,
+    gamut: gamuts.find(({ value }) => value === activeGamut),
     format: format.used,
+    fit,
+    depth: request.depth ?? 'auto',
+    motion: effectiveMotion(motions, chosen, request.motion),
+    transparency: effectiveTransparency(transparencies, chosen, original, request.transparency),
     replaced: [...color.replaced, ...format.replaced],
     largest,
-    outcome: (size) => outcomeOf(chosen, { url: asset.url, original }, size),
+    outcome: (size) =>
+      outcomeOf(
+        narrowed,
+        { url: asset.url, original, fit, request, transparentPaddingAvailable },
+        size
+      ),
   };
 }

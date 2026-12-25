@@ -108,7 +108,7 @@ function confirmationAttributes(
   }
 }
 
-export function attachmentBrokerLayer(options: Options) {
+export function attachmentBrokerLayer(options: Options, connectToBroker = connect) {
   return Layer.effect(
     AttachmentHealth,
     Effect.gen(function* () {
@@ -133,7 +133,7 @@ export function attachmentBrokerLayer(options: Options) {
           const url = new URL(options.natsUrl);
           url.username = '';
           url.password = '';
-          return connect({
+          return connectToBroker({
             servers: url.toString(),
             user: options.credential.user,
             pass: options.credential.password,
@@ -159,22 +159,22 @@ export function attachmentBrokerLayer(options: Options) {
       const alive = yield* Ref.make(2);
       const worker = (
         name: string,
-        work: Effect.Effect<void, AttachmentFailure | ErasureFailure>,
+        work: Effect.Effect<boolean, AttachmentFailure | ErasureFailure>,
         healthy: Ref.Ref<boolean>
       ) =>
         Effect.gen(function* () {
           while (yield* Ref.get(accepting)) {
-            yield* work.pipe(
+            const handled = yield* work.pipe(
               Effect.tap(() => Ref.set(healthy, true)),
               Effect.catch((error) =>
                 Effect.logError('Picture attachment workflow iteration failed', {
                   worker: name,
                   operation: error.operation,
                   cause: error.cause,
-                }).pipe(Effect.andThen(Ref.set(healthy, false)))
+                }).pipe(Effect.andThen(Ref.set(healthy, false)), Effect.as(false))
               )
             );
-            yield* Effect.sleep(options.pollMs);
+            if (!handled) yield* Effect.sleep(options.pollMs);
           }
         }).pipe(
           Effect.catchCause((cause) =>
@@ -188,13 +188,15 @@ export function attachmentBrokerLayer(options: Options) {
       const sending = yield* worker(
         'outbox',
         Effect.gen(function* () {
-          for (const p of yield* delivery.claim()) {
+          const publications = yield* delivery.claim();
+          let succeeded = true;
+          for (const p of publications) {
             const connection: NatsConnection = protectedConnection;
             const subject =
               p.destination === 'asset-create'
                 ? 'asset.commands.user.create'
                 : 'asset.commands.user.delete';
-            yield* observeWorkflow(
+            const outcome = yield* observeWorkflow(
               'user.workflow.publish',
               p.event,
               {
@@ -218,8 +220,10 @@ export function attachmentBrokerLayer(options: Options) {
                 return stored ? 'published' : 'retry-recorded';
               })
             );
+            succeeded = succeeded && outcome === 'published';
           }
-          for (const alert of yield* delivery.alerts()) {
+          const alerts = yield* delivery.alerts();
+          for (const alert of alerts) {
             const occurrence = alert.scope === 'outbox' ? `:${alert.quarantineId}` : '';
             const id = createHash('sha256')
               .update(`user:${alert.scope}:${alert.id}${occurrence}`)
@@ -250,6 +254,7 @@ export function attachmentBrokerLayer(options: Options) {
             });
             yield* delivery.alerted(alert.id, alert.scope, alert.quarantineId);
           }
+          return succeeded && (publications.length > 0 || alerts.length > 0);
         }),
         sendingHealthy
       );
@@ -257,7 +262,7 @@ export function attachmentBrokerLayer(options: Options) {
         'confirmations',
         Effect.gen(function* () {
           const message = yield* attempt('fetch', () => consumer.next({ expires: 1000 }));
-          if (!message) return;
+          if (!message) return false;
           const identity = createHash('sha256').update(message.data).digest('hex');
           const decoded =
             message.subject === 'asset.results.user'
@@ -300,6 +305,7 @@ export function attachmentBrokerLayer(options: Options) {
             Effect.tap(() => Effect.sync(() => message.ack())),
             Effect.tapError(() => Effect.sync(() => message.nak(options.retryDelayMs)))
           );
+          return true;
         }),
         receivingHealthy
       );

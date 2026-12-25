@@ -1,10 +1,4 @@
-export {
-  type CustomSizeInput,
-  type ParsedCustomSize,
-  parseCustomSize,
-  type SizeLimits,
-  type SizeSpec,
-} from './fitting';
+export { type CustomSizeInput, parseCustomSize, type SizeSpec } from './fitting';
 export {
   colorName,
   type FitMode,
@@ -13,7 +7,6 @@ export {
   isFitMode,
   isTransparencyMode,
   type Original,
-  type TransparencyMode,
 } from './offers';
 export {
   type DownloadOptions,

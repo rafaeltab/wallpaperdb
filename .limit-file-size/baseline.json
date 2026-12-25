@@ -58,7 +58,7 @@
     "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [51271],
     "apps/web/test/components/profile/profile-settings-page.dom.test.tsx": [48614],
     "apps/web/test/features/wallpaper-sources.test.ts": [34629],
-    "docs/factory-interface-v2.md": [39054],
+    "docs/factory-interface-v2.md": [39053],
     "docs/research/color-querying/METHOD.md": [22416],
     "docs/research/hdr-conversion.md": [30702],
     "packages/biome-test-rules/src/ported/valid-vitest-fn-call-chains.ts": [39703],

@@ -9,7 +9,7 @@ import {
   pullObservation,
 } from '@wallpaperdb/factory-test-fixtures';
 import { Effect } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { factoryServer, liveV2Data } from '../src/http/index.js';
 
 const initial: ScheduleSnapshot = {
@@ -159,6 +159,7 @@ it(
   drivingAdapterUnitTests,
   async () => {
     const board = await liveBoard({ scopeId: 'idle-stream', initial: controlled(1, 1000) });
+    const subscribe = vi.spyOn(board, 'subscribe');
     const app = factoryServer(board);
     const from = board.snapshot().cursor;
     const query = `after=${encodeURIComponent(from)}`;
@@ -166,6 +167,7 @@ it(
       const origin = await app.listen({ host: '127.0.0.1', port: 0 });
       const stream = await fetch(`${origin}/api/v2/board/events?${query}`);
       const longPoll = fetch(`${origin}/api/v2/board/changes?${query}&waitMs=20000`);
+      await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2));
       for (const at of [2000, 3000, 4000]) await board.publish(controlled(1, at));
       await board.publish(controlled(2, 5000));
 

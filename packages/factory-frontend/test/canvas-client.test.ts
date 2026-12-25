@@ -32,7 +32,7 @@ it(
       const board = await client.board();
       expect(board?.meta.dataMode).toBe('fake');
       if (!board) throw new Error('Expected initial snapshot');
-      expect(await client.board()).toBeNull();
+      expect(await client.board(undefined, board)).toBeNull();
       const hits = await client.search('');
       expect(hits.hits.length).toBeGreaterThan(0);
       const item = Object.values(board.entities.items)[0];

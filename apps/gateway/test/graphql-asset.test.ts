@@ -86,6 +86,12 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       },
     });
   });
+  it.each(['wlp_a', 'wlpr_a'])('looks a Wallpaper up by its ID %s', async (id) => {
+    const { query, inbound } = await setup();
+    const response = await query(`{getWallpaper(wallpaperId:"${id}"){wallpaperId}}`);
+    expect(response.body.errors).toBeUndefined();
+    expect(inbound.calls).toEqual([{ operation: 'wallpaper', input: id }]);
+  });
   // Limits are one level deeper than the default depth of 7 reaches in a list.
   const limits = `limits {
     maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits

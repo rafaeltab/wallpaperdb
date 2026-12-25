@@ -277,8 +277,8 @@ export class GraphqlAdapter {
             throw new GraphQLError('wallpaperId cannot be empty', {
               extensions: { code: 'BAD_USER_INPUT' },
             });
-          if (!wallpaperId.startsWith('wlpr_'))
-            throw new GraphQLError('wallpaperId must start with "wlpr_"', {
+          if (!/^wlpr?_/.test(wallpaperId))
+            throw new GraphQLError('wallpaperId must start with "wlp_" or "wlpr_"', {
               extensions: { code: 'BAD_USER_INPUT' },
             });
           return this.run(wallpaperQuery(wallpaperId), context);

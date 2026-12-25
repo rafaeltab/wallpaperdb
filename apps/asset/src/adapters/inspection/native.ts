@@ -18,8 +18,18 @@ const outcomeSchema = z.union([
           range: z.enum(['sdr', 'hdr']).nullable(),
           gamut: z.enum(['srgb', 'p3', 'rec2020']).nullable(),
           depth: z
-            .object({ kind: z.literal('single'), bits: z.number().int().min(1).max(32) })
-            .strict()
+            .union([
+              z
+                .object({ kind: z.literal('single'), bits: z.number().int().min(1).max(32) })
+                .strict(),
+              z
+                .object({
+                  kind: z.literal('gain-map'),
+                  baseBits: z.literal(8),
+                  mapBits: z.literal(8),
+                })
+                .strict(),
+            ])
             .nullable(),
           alpha: z.enum(['opaque', 'binary', 'fractional']),
         })

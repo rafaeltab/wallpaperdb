@@ -21,7 +21,7 @@ import {
   SourceStore,
   temporaryInputExpiry,
 } from './contract.js';
-import { hdrPictureCropAnimationLimits, maxHdrSourcePixels } from './hdr-qualification.js';
+import { maxHdrSourcePixels, resolveHdrCropAnimationLimits } from './hdr-qualification.js';
 import { resolvePictureCrop } from './picture-crop.js';
 import { animationWithinLimits } from './rendition-motion.js';
 
@@ -76,7 +76,7 @@ export function temporaryPicturesLayer(configuration: {
   readonly animationLimits?: AnimationLimits;
 }) {
   const { types } = configuration;
-  const animationLimits = configuration.animationLimits ?? hdrPictureCropAnimationLimits;
+  const animationLimits = resolveHdrCropAnimationLimits(configuration.animationLimits);
   return Layer.effect(
     TemporaryPictures,
     Effect.gen(function* () {
@@ -129,7 +129,11 @@ export function temporaryPicturesLayer(configuration: {
                 animationLimits,
                 admits: temporaryPolicy,
                 settle: (found, facts) => {
-                  if (facts.animation && !animationWithinLimits(facts, animationLimits))
+                  if (
+                    facts.model === 'animated-hdr-pq-avif' &&
+                    facts.animation &&
+                    !animationWithinLimits(facts, animationLimits)
+                  )
                     return 'geometry-limit';
                   if (!crops.supports(facts)) return 'unsupported-source-model';
                   found.temporary = { facts };

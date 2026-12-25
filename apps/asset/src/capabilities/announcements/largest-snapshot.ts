@@ -1,4 +1,9 @@
-import { type CapabilitySnapshot, describeCapabilities } from '../inspection/index.js';
+import {
+  type CapabilitySnapshot,
+  compareRowLimits,
+  describeCapabilities,
+  limitsKey,
+} from '../inspection/index.js';
 import type { RenditionLimits, SourceFacts, SupplementaryFacts } from '../sources/index.js';
 
 const mimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
@@ -56,11 +61,7 @@ function possibleRows(limits: Partial<RenditionLimits>) {
         { sourceId: 'any', facts, inspection: { status: 'inspected', facts: supplementary } },
       ],
     });
-    for (const entry of snapshot.limits)
-      distinctLimits.set(
-        `${entry.fits.join(',')}|${entry.maxAnimationFrames}|${entry.maxAnimationPixels}`,
-        entry
-      );
+    for (const entry of snapshot.limits) distinctLimits.set(limitsKey(entry), entry);
     const qualified = new Set<string>();
     for (const row of snapshot.capabilities) {
       const key = rowIdentity(row);
@@ -70,13 +71,7 @@ function possibleRows(limits: Partial<RenditionLimits>) {
     if (qualified.size > richest.size) richest = qualified;
   }
   const all = [...rows.entries()].sort(([a], [b]) => b.length - a.length).map(([, row]) => row);
-  const sharedLimits = [...distinctLimits.values()].sort(
-    (a, b) =>
-      b.fits.length - a.fits.length ||
-      b.maxAnimationFrames - a.maxAnimationFrames ||
-      b.maxAnimationPixels - a.maxAnimationPixels ||
-      a.fits.join(',').localeCompare(b.fits.join(','))
-  );
+  const sharedLimits = [...distinctLimits.values()].sort(compareRowLimits);
   return {
     limits: sharedLimits,
     qualified: all.filter((row) => row.kind === 'qualified'),

@@ -7,9 +7,9 @@ import type { AssetCapabilities } from '@wallpaperdb/events';
 import { Redacted } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { wallpaperCollection } from '../../src/adapters/backfill-sources/index.js';
 import { createApp } from '../../src/app.js';
 import { nothing, originalOnly } from '../helpers/capabilities.js';
+import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
@@ -94,17 +94,16 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
     for (const { assetId } of [removed, assetRemoved, ...kept]) await announce(assetId, '1');
 
     const network = await slowNetwork(owner.url);
+    const user = await serveEmptyOwners();
     const gateway = await createApp(
       {
         ...tester.getGatewayConfig(),
         projectionVersion: 2,
+        userServiceUrl: user.origin,
+        wallpaperServiceUrl: network.origin,
         backfillServiceToken: Redacted.make(token),
       },
-      {
-        logger: false,
-        enableOtel: false,
-        backfills: [{ index: 'wallpapers', ...wallpaperCollection(network.origin) }],
-      }
+      { logger: false, enableOtel: false }
     );
     try {
       await expect.poll(network.answers, waiting).toBe(1);
@@ -132,18 +131,20 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
         .toBe(200);
 
       expect(network.answers(), 'pages').toBe(2);
-      const ids = (wallpapers: ReadonlyArray<{ wallpaperId: string }>) =>
-        wallpapers.map(({ wallpaperId }) => wallpaperId).sort();
-      expect(ids(await listed(gateway))).toEqual(ids([...kept, appeared]));
+      const expected = (wallpapers: typeof existing) =>
+        wallpapers
+          .map(({ wallpaperId, publishedAt }) => ({ wallpaperId, uploadedAt: publishedAt }))
+          .sort(byId);
+      expect((await listed(gateway)).sort(byId)).toEqual(expected([...kept, appeared]));
 
       await announce(undelivered.assetId, '1');
       await expect
-        .poll(async () => ids(await listed(gateway)), waiting)
-        .toEqual(ids([...kept, appeared, undelivered]));
+        .poll(async () => (await listed(gateway)).sort(byId), waiting)
+        .toEqual(expected([...kept, appeared, undelivered]));
     } finally {
       network.deliver();
       await gateway.close();
-      await network.close();
+      await Promise.all([network.close(), user.close()]);
     }
   });
 });

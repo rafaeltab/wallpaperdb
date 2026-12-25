@@ -13,6 +13,7 @@ import { MuuriContext } from './context/MuuriContext.js';
 import type Muuri from 'muuri';
 import type { Item, GridOptions } from 'muuri';
 import type { MuuriContextValue, MuuriGridProps } from './types/index.js';
+import { scheduleLayout } from './utils/schedule-layout.js';
 
 const loadMuuri = async () => (await import('muuri')).default;
 
@@ -366,8 +367,9 @@ export const MuuriGrid = forwardRef<Muuri | null, MuuriGridProps>(function Muuri
         }
 
         // Grid is ready, add directly
-        const items = grid.add(element, { layout: true });
+        const items = grid.add(element, { layout: false });
         if (items.length > 0) {
+          scheduleLayout(grid, true);
           const registration = itemsMapRef.current.get(key);
           if (registration) {
             registration.item = items[0];
@@ -391,11 +393,11 @@ export const MuuriGrid = forwardRef<Muuri | null, MuuriGridProps>(function Muuri
     if (registration) {
       if (registration.item && grid) {
         const itemToRemove = registration.item;
+        // Remaining items reposition to fill the gap, unless the item was already filtered out
+        if (itemToRemove.isActive()) scheduleLayout(grid);
         // Hide the item instantly (no animation since React is unmounting)
-        grid.hide([itemToRemove], { instant: true });
-        // Remove the item from Muuri's tracking and trigger layout
-        // so remaining items reposition to fill the gap
-        grid.remove([itemToRemove], { removeElements: false, layout: true });
+        grid.hide([itemToRemove], { instant: true, layout: false, syncWithLayout: false });
+        grid.remove([itemToRemove], { removeElements: false, layout: false });
       } else {
         // Remove from pending if not yet added
         const index = pendingItemsRef.current.indexOf(registration.element);

@@ -1,7 +1,16 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { type LayoutFunction, MuuriGrid, MuuriItem } from '../../src/index.js';
 import { componentTests } from '../helpers/tags.js';
+
+// Muuri checks for the Web Animations API once, when it loads; these animations never finish.
+beforeAll(() => {
+  Object.defineProperty(Element.prototype, 'animate', {
+    configurable: true,
+    value: () => ({ onfinish: null, cancel() {} }),
+  });
+  return () => Reflect.deleteProperty(Element.prototype, 'animate');
+});
 
 afterEach(cleanup);
 
@@ -51,6 +60,33 @@ describe('item reveal', componentTests, () => {
     });
     expect(screen.getByTestId('existing')).toHaveStyle({
       transform: 'translateX(0px) translateY(80px)',
+    });
+  });
+
+  it('reveals new items at once while a removal still moves the existing ones', async () => {
+    const layout: LayoutFunction = (_grid, id, items, _width, _height, callback) =>
+      callback({
+        id,
+        items,
+        slots: items.flatMap((_, index) => [index * 120, 0]),
+        styles: { height: '100px' },
+      });
+    const gallery = (ids: string[]) => (
+      <MuuriGrid layout={layout} layoutDuration={300}>
+        {ids.map((id) => (
+          <MuuriItem key={id} data-testid={id} />
+        ))}
+      </MuuriGrid>
+    );
+    const { rerender } = render(gallery(['removed', 'moving']));
+    await waitFor(() => expect(screen.getByTestId('moving')).toBeVisible());
+
+    await act(async () => rerender(gallery(['moving', 'new'])));
+
+    expect(screen.getByTestId('new')).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId('moving')).toHaveClass('muuri-item-positioning'));
+    expect(screen.getByTestId('new')).toHaveStyle({
+      transform: 'translateX(120px) translateY(0px)',
     });
   });
 });

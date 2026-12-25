@@ -3,6 +3,7 @@ import type { Effect } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
 import { serveAssets } from './assets.js';
+import { compressResponses } from './compression.js';
 import { requestOperation } from './tracing.js';
 import {
   type ReconciliationResetHttp,
@@ -48,6 +49,7 @@ export function factoryServer(
   health: FactoryHealth = {}
 ) {
   const app = Fastify({ bodyLimit: 20000 });
+  compressResponses(app);
   app.addHook('onRequest', async (request, reply) => {
     if (!request.url.startsWith('/api/v2/')) return;
     const release = clientActivity?.();

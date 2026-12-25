@@ -36,11 +36,11 @@ const rowsOf = (hdrTools: boolean, asset = hdrAsset()) =>
 const avif = { format: 'avif', motion: 'static', alpha: 'opaque' } as const;
 
 it(
-  'announces the same-transfer output and 12-bit sRGB AVIF as the only SDR output of an HDR Source',
+  'announces the same-transfer output, 12-bit sRGB AVIF and 8-bit sRGB WebP of an HDR Source',
   capabilityTests,
   () => {
     const rows = rowsOf(true);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(rows).toEqual(
       expect.arrayContaining([
         { kind: 'qualified', ...avif, range: 'hdr', gamut: 'rec2020', depth: pq10.depth },
@@ -50,6 +50,14 @@ it(
           range: 'sdr',
           gamut: 'srgb',
           depth: { kind: 'single', bits: 12 },
+        },
+        {
+          kind: 'qualified',
+          ...avif,
+          format: 'webp',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
         },
       ])
     );

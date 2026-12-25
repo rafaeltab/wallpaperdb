@@ -32,6 +32,29 @@ function frameData(still: Buffer) {
   return Buffer.concat(chunks);
 }
 
+/** A still WebP in the extended layout that carries the ICC profile its samples are encoded
+ * in. The image data is kept byte for byte. */
+export function webpStillWithProfile(
+  still: Buffer,
+  canvas: { readonly width: number; readonly height: number; readonly alpha: boolean },
+  icc: Buffer
+): Buffer {
+  const extended = Buffer.alloc(10);
+  extended[0] = canvas.alpha ? 0x30 : 0x20; // ICC profile, and alpha when the picture has it.
+  extended.writeUIntLE(canvas.width - 1, 4, 3);
+  extended.writeUIntLE(canvas.height - 1, 7, 3);
+  const body = Buffer.concat([
+    Buffer.from('WEBP', 'ascii'),
+    chunk('VP8X', extended),
+    chunk('ICCP', icc),
+    frameData(still),
+  ]);
+  const header = Buffer.alloc(8);
+  header.write('RIFF', 'ascii');
+  header.writeUInt32LE(body.length, 4);
+  return Buffer.concat([header, body]);
+}
+
 export interface WebpAnimationWriter {
   /** Appends a full-canvas still that replaces the previous frame for `delayMs`. */
   readonly add: (still: Buffer, delayMs: number) => Promise<void>;

@@ -5,7 +5,8 @@ import {
   defaultRenditionQualification,
   hdrAvifQualification,
   hdrToSdrAvifQualification,
-  qualifiedHdrToSdrJobDepthBits,
+  hdrToSdrWebpQualification,
+  qualifiedHdrToSdrJob,
   type RenditionProcessingJob,
   type RenditionRequest,
   type SupplementaryFacts,
@@ -82,6 +83,34 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
       });
     expect(qualify(exact(12))?.depth).toEqual({ kind: 'single', bits: 12 });
     expect(qualify({}, { ...pq10, gamut: 'p3', alpha: 'opaque' })?.alpha).toBe('opaque');
+  });
+
+  it('maps an HDR AVIF Source to 8-bit sRGB-gamut WebP with its alpha', () => {
+    const webp = { format: 'webp', mimeType: 'image/webp' } as const;
+    const qualified = (changes: Partial<QualifiedRenditionTarget> = {}) =>
+      hdrToSdrWebpQualification.qualify({
+        source: source(),
+        supplementary: pq10,
+        target: target({ ...webp, ...changes }),
+      });
+    expect(qualified()).toEqual({
+      path: 'hdr-to-sdr',
+      ...webp,
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'fractional',
+      gamutOperation: 'convert',
+      alphaOperation: { kind: 'keep' },
+    });
+    expect(qualified(exact(8))?.depth).toEqual({ kind: 'single', bits: 8 });
+    expect(qualified(exact(12))).toBeUndefined();
+    expect(qualified({ range: 'hdr' })).toBeUndefined();
+    expect(qualified({ gamut: 'p3' })).toBeUndefined();
+    expect(qualified({ motion: 'animated' })).toBeUndefined();
+    expect(qualified({ format: 'avif', mimeType: 'image/avif' })).toBeUndefined();
+    expect(qualified({ transparency: { kind: 'background', color: '#000000' } })).toBeUndefined();
   });
 
   it('declines depths that cannot hold near-black tones within the tone policy', () => {
@@ -186,6 +215,26 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     expect(may({}, pq10, pq10, 'contain')).toBe(false);
   });
 
+  it('offers 8-bit WebP to a request that names WebP without a depth', () => {
+    const webp = (changes: Partial<RenditionRequest> = {}) =>
+      hdrToSdrWebpQualification.mayQualify({
+        source: source(),
+        reference: source(),
+        request: request({ format: 'webp', ...changes }),
+        target: { width: 1920, height: 1080, exact: false, framing: 'proportional' },
+        sourceSup: pq10,
+        refSup: pq10,
+      });
+    expect(webp()).toBe(true);
+    expect(webp({ depth: 8 })).toBe(true);
+    expect(webp({ depth: 12 })).toBe(false);
+    expect(webp({ format: 'inherit' })).toBe(false);
+    expect(webp({ gamut: 'p3' })).toBe(false);
+    expect(webp({ range: 'hdr' })).toBe(false);
+    // The AVIF path leaves a WebP request to this one.
+    expect(may({ format: 'webp' })).toBe(false);
+  });
+
   const job = (changes: Partial<RenditionProcessingJob> = {}): RenditionProcessingJob => ({
     assetId: 'asset_hdr',
     sourceId: 'source_hdr',
@@ -210,7 +259,7 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     ...changes,
   });
   const runs = (changes: Partial<RenditionProcessingJob> = {}) =>
-    qualifiedHdrToSdrJobDepthBits(job(changes));
+    qualifiedHdrToSdrJob(job(changes))?.bits;
 
   it('runs only jobs of the qualified path', () => {
     expect(runs()).toBe(12);
@@ -220,6 +269,10 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     expect(runs({ gamutOperation: 'keep' })).toBeUndefined();
     expect(runs({ depth: { kind: 'single', bits: 8 } })).toBeUndefined();
     expect(runs({ format: 'webp' })).toBeUndefined();
+    expect(runs({ format: 'webp', depth: { kind: 'single', bits: 12 } })).toBeUndefined();
+    expect(
+      qualifiedHdrToSdrJob(job({ format: 'webp', depth: { kind: 'single', bits: 8 } }))
+    ).toEqual({ format: 'webp', bits: 8 });
     expect(runs({ motion: 'animated' })).toBeUndefined();
     expect(runs({ alphaOperation: { kind: 'drop' } })).toBeUndefined();
     expect(runs({ storedProfile: 'sdr-hq-2' })).toBeUndefined();

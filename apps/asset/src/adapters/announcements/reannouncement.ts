@@ -18,6 +18,7 @@ import {
   contentDigest,
   type DescribedSupport,
   describeSupport,
+  insertAnnouncements,
 } from '../announcement-rows/index.js';
 import { inspectedAssets } from '../inspection-rows/index.js';
 
@@ -152,14 +153,7 @@ const advance = (db: Database, support: DescribedSupport, limit: number) =>
     if (page.length === 0 || (await announcedSupport(tx)) !== support.revision) return 0;
     const changed = await changedSnapshots(tx, page, support);
     if (changed.length > 0) {
-      await tx.insert(capabilityAnnouncements).values(
-        changed.map(({ snapshot, applicationId }) => ({
-          assetId: snapshot.assetId,
-          applicationId,
-          revision: snapshot.revision,
-          snapshot,
-        }))
-      );
+      await insertAnnouncements(tx, changed);
       const column = (values: readonly string[]) => sql`${sql.param(values)}::text[]`;
       await tx.execute(sql`
         UPDATE ${assetSourceState} source SET announced_content = changed.content,

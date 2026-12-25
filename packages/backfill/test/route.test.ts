@@ -62,6 +62,16 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
     expect(last).toEqual({ entities: [{ id: "e", revision: 5, snapshot: { name: "Profile e" } }] });
   });
 
+  it("carries a decimal revision beyond the safe integers of JavaScript unchanged", async () => {
+    const entities = [
+      { id: "a", revision: "900719925474099301", snapshot: {} },
+      { id: "b", revision: "900719925474099302", snapshot: {} },
+    ];
+    const response = await owner({ read: async () => ({ entities }) })({ limit: 2 });
+    expect(response.statusCode).toBe(200);
+    expect(backfillPageSchema.parse(response.json())).toEqual({ entities });
+  });
+
   it("continues after a short or empty page until the owner ends the collection", async () => {
     // The owner leaves out `b`, `c` and `d` after it read them.
     const request = owner({
@@ -131,6 +141,7 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
   it.each([
     ["more entities than requested", profiles],
     ["a revision that is not a positive integer", [{ id: "a", revision: 0, snapshot: {} }]],
+    ["a decimal revision of zero", [{ id: "a", revision: "0", snapshot: {} }]],
     ["the entity it should continue after", [{ id: "0", revision: 1, snapshot: {} }]],
     [
       "one entity twice",
@@ -190,7 +201,10 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
 describe("Backfill page", drivingAdapterUnitTests, () => {
   it.each([
     { entities: [{ id: "", revision: 1, snapshot: {} }] },
-    { entities: [{ id: "a", revision: "1", snapshot: {} }] },
+    { entities: [{ id: "a", revision: 9007199254740992, snapshot: {} }] },
+    { entities: [{ id: "a", revision: "01", snapshot: {} }] },
+    { entities: [{ id: "a", revision: "1.5", snapshot: {} }] },
+    { entities: [{ id: "a", revision: "1000000000000000000", snapshot: {} }] },
     { entities: [{ id: "a", revision: 1 }] },
     { entities: [], nextCursor: "" },
     { nextCursor: "a" },

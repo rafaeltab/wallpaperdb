@@ -5,6 +5,7 @@ export {
   AssetAnalysisInputAcceptedSchema,
 } from "./asset-analysis-input.js";
 export {
+  AnnouncedAssetCapabilitiesSchema,
   ASSET_CAPABILITIES_MAX_BYTES,
   ASSET_CAPABILITIES_SUBJECT,
   type AssetCapabilities,

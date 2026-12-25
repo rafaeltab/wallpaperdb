@@ -319,11 +319,13 @@ export function sourceStorageLayer(options: Options) {
         inspect: (id, policy) =>
           Effect.suspend(() => {
             const deadlineAt = Date.now() + inspectionTimeoutMs;
+            let started = false;
             return native
               .run(
                 'foreground',
                 Effect.uninterruptibleMask((restore) =>
                   Effect.gen(function* () {
+                    started = true;
                     const { admission } = policy;
                     let opened: { body: Readable; release: () => void } | undefined;
                     const closeOpened = Effect.sync(() => {
@@ -385,7 +387,8 @@ export function sourceStorageLayer(options: Options) {
                       new SourceFailure({
                         operation: 'inspect-mandatory',
                         cause: 'timeout',
-                        bound: 'deadline',
+                        // Bytes that never got a slot are not at fault.
+                        bound: started ? 'deadline' : 'capacity',
                       })
                     ),
                 }),

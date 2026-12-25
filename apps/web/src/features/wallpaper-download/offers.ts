@@ -57,6 +57,10 @@ export const colorName = ({ range, gamut }: Color) =>
 
 export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
 
+const neutralHex = new Set(['#000000', '#ffffff']);
+export const isColorEncodableInGamut = (hex: string, gamut: string | undefined) =>
+  neutralHex.has(hex.toLowerCase()) || gamut === 'srgb' || gamut === 'p3';
+
 /** An output with an unknown fact is only delivered unchanged. */
 function transformableTo(capability: DetailedAssetCapability): Offer[] {
   const { kind, format, motion, range, gamut, depth, alpha, coverage } = capability;
@@ -175,21 +179,27 @@ export function formatChoices(offers: readonly Offer[], color: string | undefine
   }));
 }
 
-/** Announced fits across all offers, marked by availability for the active color and format. */
-export function fitChoices(offers: readonly Offer[], chosen: readonly Offer[]): Choice[] {
+export function fitChoices(
+  offers: readonly Offer[],
+  chosen: readonly Offer[],
+  activeFit: FitMode
+): Choice[] {
   const announced = new Set(
     offers.flatMap(({ coverage }) => coverage.flatMap(({ limits }) => limits?.fits ?? []))
   );
   const supported = new Set(
     chosen.flatMap(({ coverage }) => coverage.flatMap(({ limits }) => limits?.fits ?? []))
   );
-  return fitOrder
+  const list = fitOrder
     .filter((fit) => announced.has(fitEnum[fit]))
     .map((fit) => ({
       value: fit,
       label: fitName(fit),
       available: supported.has(fitEnum[fit]),
     }));
+  if (list.length > 0 && !list.some(({ value }) => value === activeFit))
+    return [{ value: activeFit, label: fitName(activeFit), available: false }, ...list];
+  return list;
 }
 
 /** Announced depths when more than one exists, led by Automatic. */
@@ -232,7 +242,8 @@ export function motionChoices(
   ];
 }
 
-/** Transparency choices when the original has alpha or Asset announces transparent outputs. */
+const colorFormatKey = (offer: Offer) => `${colorValue(offer)}|${offer.format}`;
+
 export function transparencyChoices(
   offers: readonly Offer[],
   chosen: readonly Offer[],
@@ -243,21 +254,15 @@ export function transparencyChoices(
   const hasPreserve = chosen.some(({ alpha }) => alphaPreserved(alpha, original.alpha));
   const hasOpaque = chosen.some(({ alpha }) => alpha === 'opaque');
   const hasBinary = chosen.some(({ alpha }) => alpha === 'binary');
-  const anyNeedsCoerce = new Set(
-    offers
-      .map(({ format }) => format)
-      .filter(
-        (format) =>
-          !offers.some(
-            (offer) => offer.format === format && alphaPreserved(offer.alpha, original.alpha)
-          )
-      )
+  const pairsWithPreserve = new Set(
+    offers.filter(({ alpha }) => alphaPreserved(alpha, original.alpha)).map(colorFormatKey)
   );
+  const anyNeedsCoerce = offers.some((offer) => !pairsWithPreserve.has(colorFormatKey(offer)));
   const list: Choice[] = [
     { value: 'preserve', label: 'Preserve (original)', available: hasPreserve },
     { value: 'background', label: 'Background color', available: hasOpaque },
   ];
-  if (anyNeedsCoerce.size > 0) {
+  if (anyNeedsCoerce) {
     const label = !hasPreserve && hasBinary ? 'Reduce to binary' : 'Discard';
     list.push({
       value: 'coerce',

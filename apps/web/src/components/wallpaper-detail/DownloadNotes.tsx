@@ -60,7 +60,9 @@ function refusalNote(
     padding:
       "Transparent padding isn't available in this format. Choose a padding color or another format.",
     'background-color': 'Use a 6-digit hex color, such as #ffffff.',
+    'background-gamut': 'Only #000000 and #ffffff are supported in this color gamut.',
     'padding-color': 'Use a 6-digit hex color, such as #000000.',
+    'padding-gamut': 'Only #000000 and #ffffff are supported in this color gamut.',
   };
   return (
     (outcome.reason && byReason[outcome.reason]) ??

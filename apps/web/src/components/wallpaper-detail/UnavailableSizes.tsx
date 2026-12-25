@@ -62,7 +62,7 @@ export function UnavailableSizes({ original, options, expanded, retry }: Unavail
     currentDeviceSize(),
     ...deviceSizes.flatMap((group) => (expanded ? [...group.sizes, ...group.more] : group.sizes)),
   ];
-  const kinds = new Set(sizes.map((size) => options.outcome(size).kind));
+  const kinds = new Set(sizes.map((size) => options.sizeAvailability(size)));
   return (
     <div className="space-y-1 text-xs text-muted-foreground empty:hidden">
       {options.largest && kinds.has('enlarges') && (

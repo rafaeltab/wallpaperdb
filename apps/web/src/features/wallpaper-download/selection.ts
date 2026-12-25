@@ -12,6 +12,7 @@ import {
   fitChoices,
   formatChoices,
   gamutChoices,
+  isColorEncodableInGamut,
   isHexColor,
   matchingOffers,
   motionChoices,
@@ -47,8 +48,12 @@ export type RefusalReason =
   | 'transparency'
   | 'padding'
   | 'background-color'
+  | 'background-gamut'
   | 'padding-color'
+  | 'padding-gamut'
   | 'capabilities';
+
+export type PresetAvailability = 'available' | 'enlarges' | 'unsupported';
 
 /** What a download of one size becomes. */
 export type SizeOutcome =
@@ -91,6 +96,8 @@ export interface DownloadOptions {
   readonly replaced: readonly Choice[];
   /** The largest picture that this color and format are made from. */
   readonly largest?: DeviceSize;
+  /** Whether a preset size fits within the active color, format, and limits. */
+  sizeAvailability(size: DeviceSize): PresetAvailability;
   outcome(size: SizeSpec): SizeOutcome;
 }
 
@@ -118,20 +125,30 @@ function filterCoerce(offers: readonly Offer[], original: Original): NarrowedOff
   );
 }
 
+function filterBackground(
+  offers: readonly Offer[],
+  background: string | undefined,
+  gamut: string | undefined
+): NarrowedOffers {
+  const color = background ?? '#ffffff';
+  if (!isHexColor(color)) return { kind: 'refused', reason: 'background-color' };
+  if (!isColorEncodableInGamut(color, gamut))
+    return { kind: 'refused', reason: 'background-gamut' };
+  return orRefused(
+    offers.filter(({ alpha }) => alpha === 'opaque'),
+    'transparency'
+  );
+}
+
 function narrowByTransparency(
   offers: readonly Offer[],
   original: Original,
-  request: EncodingRequest
+  request: EncodingRequest,
+  gamut: string | undefined
 ): NarrowedOffers {
   if (!request.transparency) return { kind: 'ok', offers };
-  if (request.transparency === 'background') {
-    if (!isHexColor(request.background ?? '#ffffff'))
-      return { kind: 'refused', reason: 'background-color' };
-    return orRefused(
-      offers.filter(({ alpha }) => alpha === 'opaque'),
-      'transparency'
-    );
-  }
+  if (request.transparency === 'background')
+    return filterBackground(offers, request.background, gamut);
   if (request.transparency === 'preserve')
     return orRefused(
       offers.filter(({ alpha }) => alphaPreserved(alpha, original.alpha)),
@@ -143,7 +160,8 @@ function narrowByTransparency(
 function narrowOffers(
   chosen: readonly Offer[],
   original: Original,
-  request: EncodingRequest
+  request: EncodingRequest,
+  gamut: string | undefined
 ): NarrowedOffers {
   if (chosen.length === 0) return { kind: 'refused', reason: 'capabilities' };
   const byDepth =
@@ -155,19 +173,33 @@ function narrowOffers(
     ? byDepth.filter(({ motion }) => motion === request.motion)
     : byDepth;
   if (byMotion.length === 0) return { kind: 'refused', reason: 'motion' };
-  return narrowByTransparency(byMotion, original, request);
+  return narrowByTransparency(byMotion, original, request, gamut);
 }
 
 function validatePadding(
   fit: FitMode,
   padding: string | undefined,
   transparentPaddingAvailable: boolean,
-  bothAxes: boolean
+  bothAxes: boolean,
+  gamut: string | undefined
 ): RefusalReason | undefined {
   if (!bothAxes || fit !== 'contain') return undefined;
   const value = padding ?? '#000000';
   if (value === 'transparent') return transparentPaddingAvailable ? undefined : 'padding';
-  return isHexColor(value) ? undefined : 'padding-color';
+  if (!isHexColor(value)) return 'padding-color';
+  return isColorEncodableInGamut(value, gamut) ? undefined : 'padding-gamut';
+}
+
+function presetAvailability(
+  offers: readonly Offer[],
+  size: DeviceSize,
+  fit: FitMode
+): PresetAvailability {
+  if (offers.length === 0) return 'unsupported';
+  const fits = offers.map((offer) => fitOffer(offer, size, fit));
+  if (fits.some(({ kind }) => kind === 'fits')) return 'available';
+  if (fits.some(({ kind }) => kind === 'limit' || kind === 'fit')) return 'unsupported';
+  return fits.some(({ kind }) => kind === 'enlarges') ? 'enlarges' : 'unsupported';
 }
 
 function outcomeOf(
@@ -178,6 +210,7 @@ function outcomeOf(
     readonly fit: FitMode;
     readonly request: EncodingRequest;
     readonly transparentPaddingAvailable: boolean;
+    readonly gamut: string | undefined;
   },
   size: SizeSpec
 ): SizeOutcome {
@@ -187,7 +220,8 @@ function outcomeOf(
     context.fit,
     context.request.padding,
     context.transparentPaddingAvailable,
-    bothAxes
+    bothAxes,
+    context.gamut
   );
   if (paddingError) return { kind: 'unsupported', reason: paddingError };
 
@@ -260,7 +294,7 @@ export function downloadOptions(
   const motions = motionChoices(offers, chosen, original);
   const transparencies = transparencyChoices(offers, chosen, original);
   const transparentPaddingAvailable = chosen.some(({ alpha }) => alpha !== 'opaque');
-  const narrowed = narrowOffers(chosen, original, request);
+  const narrowed = narrowOffers(chosen, original, request, activeGamut);
   const activeOffers = narrowed.kind === 'ok' ? narrowed.offers : chosen;
   const [largest] = activeOffers
     .flatMap(({ coverage }) => coverage)
@@ -270,7 +304,7 @@ export function downloadOptions(
     colors,
     gamuts,
     formats,
-    fits: fitChoices(offers, chosen),
+    fits: fitChoices(offers, chosen, fit),
     depths,
     motions,
     transparencies,
@@ -284,10 +318,11 @@ export function downloadOptions(
     transparency: effectiveTransparency(transparencies, chosen, original, request.transparency),
     replaced: [...color.replaced, ...format.replaced],
     largest,
+    sizeAvailability: (size) => presetAvailability(activeOffers, size, fit),
     outcome: (size) =>
       outcomeOf(
         narrowed,
-        { url: asset.url, original, fit, request, transparentPaddingAvailable },
+        { url: asset.url, original, fit, request, transparentPaddingAvailable, gamut: activeGamut },
         size
       ),
   };

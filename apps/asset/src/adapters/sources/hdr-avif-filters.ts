@@ -21,13 +21,13 @@ const luminance = (gamut: HdrGamut) =>
 
 /** zimg applies the HLG system gamma to each channel. BT.2100 couples it to luminance, so the
  * display transform runs as explicit float expressions instead. */
-function hlgToLinear(gamut: HdrGamut, alpha: boolean) {
+function hlgToLinear(gamut: HdrGamut, alpha: boolean, unitNits: number) {
   const inverse = geq(
     (c) =>
       `if(lte(${c}(X,Y),0.5),${c}(X,Y)*${c}(X,Y)/3,(exp((${c}(X,Y)-0.55991073)/0.17883277)+0.28466892)/12)`,
     alpha
   );
-  const scale = hlgPeakNits / normalizationNits;
+  const scale = hlgPeakNits / unitNits;
   const ootf = geq((c) => `${c}(X,Y)*pow(max(${luminance(gamut)},0),0.2)*${scale}`, alpha);
   return `${inverse},${ootf}`;
 }
@@ -75,30 +75,22 @@ interface HdrResizeFilter extends HdrResizeGeometry {
   readonly alpha: boolean;
 }
 
-/** The FFmpeg filter graph of the same-transfer HDR path: decode the transfer to display-linear
- * float light, resample premultiplied color with a non-negative triangle filter that cannot ring
- * around highlights, and encode the same transfer again. Labels: `[0:v]` in and `[out]`
- * out. */
-export function hdrResizeFilterGraph(filter: HdrResizeFilter): string {
+/** The steps both HDR paths share. Straight samples are declared premultiplied wherever zimg
+ * would otherwise associate color with alpha while it is still nonlinear; the association
+ * happens explicitly in linear light. */
+function linearLightSteps(filter: HdrResizeFilter, unitNits: number) {
   const { transfer, gamut, alpha } = filter;
   const primaries = cicpPrimaries[gamut];
   const code = cicpTransfers[transfer];
   const planar = alpha ? 'gbrap' : 'gbrp';
-  // zimg would otherwise associate color with alpha while it is still nonlinear. Declaring the
-  // straight samples premultiplied bypasses that; the association happens explicitly in linear
-  // light below.
   const declare = (mode: 'premultiplied' | 'straight') =>
     alpha ? `,setparams=alpha_mode=${mode}` : '';
   const float = `format=${planar}f32le${alpha ? ':alpha_modes=premultiplied' : ''}`;
-  const base = `primariesin=${primaries}:primaries=${primaries}:matrixin=0:matrix=0:rangein=full:range=full:npl=${normalizationNits}:agamma=0`;
+  const base = `primariesin=${primaries}:primaries=${primaries}:matrixin=0:matrix=0:rangein=full:range=full:npl=${unitNits}:agamma=0`;
   const linearize =
     transfer === 'hlg'
-      ? `zscale=${base}:transferin=${code}:transfer=${code},${float}${declare('straight')},${hlgToLinear(gamut, alpha)},setparams=color_trc=linear`
+      ? `zscale=${base}:transferin=${code}:transfer=${code},${float}${declare('straight')},${hlgToLinear(gamut, alpha, unitNits)},setparams=color_trc=linear`
       : `zscale=${base}:transferin=${code}:transfer=linear,${float}${declare('straight')}`;
-  const encode =
-    transfer === 'hlg'
-      ? `${linearToHlg(gamut, alpha)},setparams=color_trc=${code},zscale=${base}:transferin=${code}:transfer=${code}`
-      : `zscale=${base}:transferin=linear:transfer=${code}`;
   const scaled = scaledSize(filter);
   const crop =
     filter.framing === 'cover' ? `,crop=${filter.width}:${filter.height}:(iw-ow)/2:(ih-oh)/2` : '';
@@ -107,16 +99,59 @@ export function hdrResizeFilterGraph(filter: HdrResizeFilter): string {
   const keep = region
     ? `,crop=${filter.sourceWidth}:${filter.sourceHeight}:${region.left}:${region.top}`
     : '';
-  const steps = [
-    `[0:v]format=${planar}16le${keep}${declare('premultiplied')}`,
-    linearize,
-    ...(alpha ? ['premultiply=inplace=1,setparams=alpha_mode=premultiplied'] : []),
-    resample,
-    ...(alpha ? ['unpremultiply=inplace=1,setparams=alpha_mode=premultiplied'] : []),
-    encode,
-    alpha
+  return {
+    base,
+    code,
+    /** From the decoded picture to resampled straight float light, one unit per `unitNits`. */
+    resampled: [
+      `[0:v]format=${planar}16le${keep}${declare('premultiplied')}`,
+      linearize,
+      ...(alpha ? ['premultiply=inplace=1,setparams=alpha_mode=premultiplied'] : []),
+      resample,
+      ...(alpha ? ['unpremultiply=inplace=1,setparams=alpha_mode=premultiplied'] : []),
+    ],
+    /** From an encoded float signal to the 16-bit picture the encoder reads. */
+    output: alpha
       ? 'format=gbrap16le:alpha_modes=premultiplied,setparams=alpha_mode=straight,format=rgba64be:alpha_modes=straight[out]'
       : 'format=gbrp16le,format=rgb48be[out]',
-  ];
-  return steps.join(',');
+  };
+}
+
+/** The FFmpeg filter graph of the same-transfer HDR path: decode the transfer to display-linear
+ * float light, resample premultiplied color with a non-negative triangle filter that cannot ring
+ * around highlights, and encode the same transfer again. Labels: `[0:v]` in and `[out]`
+ * out. */
+export function hdrResizeFilterGraph(filter: HdrResizeFilter): string {
+  const { transfer, gamut, alpha } = filter;
+  const { base, code, resampled, output } = linearLightSteps(filter, normalizationNits);
+  const encode =
+    transfer === 'hlg'
+      ? `${linearToHlg(gamut, alpha)},setparams=color_trc=${code},zscale=${base}:transferin=${code}:transfer=${code}`
+      : `zscale=${base}:transferin=linear:transfer=${code}`;
+  return [...resampled, encode, output].join(',');
+}
+
+/** The one fixed SDR grade: how far ordinary white is lifted, where the Mobius shoulder starts,
+ * the light that reaches encoded white, and the headroom kept for rounding. Brighter light
+ * clips. */
+const sdrGrade = { exposure: 1.1, knee: 0.6, peakNits: 1000, outputScale: 0.99 } as const;
+/** Linear light of the 0.90 sRGB signal that 203 cd/m2 reference white is anchored to. */
+const sdrWhiteLinear = ((0.9 + 0.055) / 1.055) ** 2.4;
+
+/** The FFmpeg filter graph of the HDR to SDR path: resample as the same-transfer path does, map
+ * tones with a Mobius curve that is linear below its knee, convert the primaries to sRGB and
+ * clip what falls outside it, then encode the sRGB transfer. Every picture gets the same grade;
+ * nothing adapts to its content. */
+export function hdrToSdrFilterGraph(filter: HdrResizeFilter): string {
+  const { exposure, knee, peakNits, outputScale } = sdrGrade;
+  const unitNits = 203 / (sdrWhiteLinear * exposure);
+  const { resampled, output } = linearLightSteps(filter, unitNits);
+  const scale = ['rr', 'gg', 'bb'].map((channel) => `${channel}=${outputScale}`).join(':');
+  return [
+    ...resampled,
+    `tonemap=mobius:param=${knee}:desat=0:peak=${peakNits / unitNits}`,
+    `colorchannelmixer=${scale}`,
+    `zscale=primariesin=${cicpPrimaries[filter.gamut]}:primaries=1:transferin=linear:transfer=13:matrixin=0:matrix=0:rangein=full:range=full:agamma=0`,
+    output,
+  ].join(',');
 }

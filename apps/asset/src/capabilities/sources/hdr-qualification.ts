@@ -88,6 +88,46 @@ function qualifyHdrAvif({
   };
 }
 
+/** Coded depths of the SDR output; a request without a depth gets the first. Near-black tones
+ * measured outside the tone policy at 8 and 10 bits. */
+const sdrBits: readonly HdrBits[] = [12];
+
+function sdrDepth(target: QualifiedRenditionTarget): HdrBits | undefined {
+  if (target.depth.kind === 'auto') return sdrBits[0];
+  const requested = target.depth.depth;
+  return requested.kind === 'single' ? sdrBits.find((bits) => bits === requested.bits) : undefined;
+}
+
+const sdrOutput = (bits: HdrBits, alpha: RenditionAlpha) =>
+  ({
+    format: 'avif',
+    motion: 'static',
+    range: 'sdr',
+    gamut: 'srgb',
+    depth: { kind: 'single', bits },
+    alpha,
+  }) as const;
+
+function qualifyHdrToSdrAvif({
+  source,
+  supplementary,
+  target,
+}: RenditionQualificationInput): QualifiedRenditionPath | undefined {
+  const src = hdrAvifSource(source.facts, supplementary);
+  if (!src || target.exactGeometry || !hdrFramings.has(target.framing)) return undefined;
+  if (target.format !== 'avif' || target.motion !== 'static') return undefined;
+  if (target.range !== 'sdr' || target.gamut !== 'srgb' || !keepsAlpha(target)) return undefined;
+  const bits = sdrDepth(target);
+  if (!bits) return undefined;
+  return {
+    path: 'hdr-to-sdr',
+    mimeType: 'image/avif',
+    ...sdrOutput(bits, src.alpha),
+    gamutOperation: 'convert',
+    alphaOperation: { kind: 'keep' },
+  };
+}
+
 function mayKeepRange(input: RenditionPotentialInput) {
   const { request, sourceSup, refSup } = input;
   if (sourceSup && sourceSup.range !== 'hdr') return false;
@@ -126,15 +166,33 @@ function mayKeepEncoding({ request, reference }: RenditionPotentialInput) {
   return keptTransparency.has(request.transparency);
 }
 
-function mayQualifyHdrAvif(input: RenditionPotentialInput): boolean {
+/** Whether the Source, geometry and container could suit either HDR path. */
+function mayRunHdrAvif(input: RenditionPotentialInput): boolean {
   const { source, sourceSup, target } = input;
   if (!staticAvif(source.facts) || target.exact) return false;
   if (sourceSup && !hdrAvifSource(source.facts, sourceSup)) return false;
   if (target.framing === 'exact' || !hdrFramings.has(target.framing)) return false;
-  return (
-    mayKeepEncoding(input) && mayKeepRange(input) && mayKeepGamut(input) && mayKeepDepth(input)
-  );
+  return mayKeepEncoding(input);
 }
+
+const mayQualifyHdrAvif = (input: RenditionPotentialInput) =>
+  mayRunHdrAvif(input) && mayKeepRange(input) && mayKeepGamut(input) && mayKeepDepth(input);
+
+function mayMapToSdr({ request, refSup }: RenditionPotentialInput) {
+  if (request.range === 'sdr') return true;
+  return request.range === 'preserve' && refSup?.range !== 'hdr';
+}
+
+function mayMapToSrgb(input: RenditionPotentialInput) {
+  const gamut = requestedGamut(input);
+  return !gamut || gamut === 'srgb';
+}
+
+const mayWriteSdrDepth = ({ request }: RenditionPotentialInput) =>
+  typeof request.depth !== 'number' || sdrBits.some((bits) => bits === request.depth);
+
+const mayQualifyHdrToSdrAvif = (input: RenditionPotentialInput) =>
+  mayRunHdrAvif(input) && mayMapToSdr(input) && mayMapToSrgb(input) && mayWriteSdrDepth(input);
 
 function hdrAvifOutputs(
   facts: SourceFacts,
@@ -162,6 +220,17 @@ export const hdrAvifQualification: RenditionQualification = {
   outputs: hdrAvifOutputs,
 };
 
+/** Qualification of the native HDR to SDR path: a static PQ or HLG AVIF Source tone mapped into
+ * an sRGB AVIF with the same alpha, at the same geometry the same-transfer path offers. */
+export const hdrToSdrAvifQualification: RenditionQualification = {
+  qualify: qualifyHdrToSdrAvif,
+  mayQualify: mayQualifyHdrToSdrAvif,
+  outputs: (facts, supplementary) => {
+    const src = hdrAvifSource(facts, supplementary);
+    return src ? sdrBits.map((bits) => sdrOutput(bits, src.alpha)) : [];
+  },
+};
+
 /** One processor's qualification from the paths it runs, earlier paths first. */
 export function combinedQualification(
   ...paths: readonly RenditionQualification[]
@@ -184,17 +253,30 @@ export function combinedQualification(
  * must both come from here. */
 export const processorQualification = (hdrTools: boolean): RenditionQualification =>
   hdrTools
-    ? combinedQualification(defaultRenditionQualification, hdrAvifQualification)
+    ? combinedQualification(
+        defaultRenditionQualification,
+        hdrAvifQualification,
+        hdrToSdrAvifQualification
+      )
     : defaultRenditionQualification;
 
-const keepsJobEncoding = (job: RenditionProcessingJob) =>
+const writesStaticAvif = (job: RenditionProcessingJob) =>
   job.format === 'avif' &&
   job.motion === 'static' &&
-  job.range === 'hdr' &&
-  hdrGamuts.has(job.gamut) &&
-  job.gamutOperation === 'keep' &&
   job.alphaOperation.kind === 'keep' &&
   !job.storedProfile;
+
+const keepsJobEncoding = (job: RenditionProcessingJob) =>
+  writesStaticAvif(job) &&
+  job.range === 'hdr' &&
+  hdrGamuts.has(job.gamut) &&
+  job.gamutOperation === 'keep';
+
+const mapsJobToSdr = (job: RenditionProcessingJob) =>
+  writesStaticAvif(job) &&
+  job.range === 'sdr' &&
+  job.gamut === 'srgb' &&
+  job.gamutOperation === 'convert';
 
 /** Whole-frame output no larger than the Source: nothing is padded or enlarged. */
 const keepsJobGeometry = (job: RenditionProcessingJob) =>
@@ -211,4 +293,12 @@ export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits |
   if (!keepsJobEncoding(job) || !keepsJobGeometry(job)) return undefined;
   const depth = job.depth;
   return depth.kind === 'single' ? hdrBits.find((bits) => bits === depth.bits) : undefined;
+}
+
+/** The coded depth of a job the HDR to SDR path runs, or nothing for any other job. */
+export function qualifiedHdrToSdrJobDepthBits(job: RenditionProcessingJob): HdrBits | undefined {
+  if (job.path !== 'hdr-to-sdr' || job.input || !staticAvif(job.sourceFacts)) return undefined;
+  if (!mapsJobToSdr(job) || !keepsJobGeometry(job)) return undefined;
+  const depth = job.depth;
+  return depth.kind === 'single' ? sdrBits.find((bits) => bits === depth.bits) : undefined;
 }

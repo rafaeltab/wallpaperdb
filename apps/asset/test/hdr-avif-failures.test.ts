@@ -321,8 +321,10 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
     try {
       const processor = await runtime.runPromise(RenditionProcessor.use((p) => Effect.succeed(p)));
       expect(
-        processor.qualification.outputs(hdrJob.sourceFacts, supplementary, limits)
-      ).toHaveLength(1);
+        processor.qualification
+          .outputs(hdrJob.sourceFacts, supplementary, limits)
+          .map((output) => output.range)
+      ).toEqual(['hdr', 'sdr']);
     } finally {
       await runtime.dispose();
     }

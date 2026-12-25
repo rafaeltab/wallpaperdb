@@ -170,7 +170,7 @@ groups:
           severity: critical
 
       - uid: reconciliation-errors
-        title: Durable Workflow Transition Errors
+        title: Durable Workflow Transition Failures
         condition: B
         data:
           - refId: A
@@ -179,7 +179,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum(increase({__name__=~"(wallpaper|asset)_workflow_transitions_total",outcome="failed"}[5m])) by (transition)
+              expr: sum(increase({__name__=~"(wallpaper|asset)_workflow_transitions_total",outcome=~"failed|retry|retry-recorded|quarantined.*"}[5m])) by (transition)
               intervalMs: 1000
               maxDataPoints: 43200
               refId: A
@@ -216,7 +216,7 @@ groups:
         for: 5m
         annotations:
           summary: Wallpaper or Asset durable workflow transitions are failing
-          description: "Wallpaper/Asset durable workflow transition failures have exceeded threshold. Count: {{ $values.A }}"
+          description: "Wallpaper/Asset durable workflow transitions that failed, were retried or were quarantined have exceeded the threshold. Count: {{ $values.A }}"
         labels:
           severity: warning
 

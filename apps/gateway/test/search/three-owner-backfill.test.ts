@@ -1,19 +1,18 @@
-import { registerBackfillRoute } from '@wallpaperdb/backfill';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
-import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  assetColorsCollection,
   wallpaperAssetCollection,
   wallpaperCollection,
 } from '../../src/adapters/backfill-sources/index.js';
 import { type CatalogueBackfill, createApp } from '../../src/app.js';
 import { startAssetApplication } from '../helpers/asset-application.js';
-import { measuredAsset } from '../helpers/colors.js';
+import { startColorExtractor } from '../helpers/color-extractor-application.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
@@ -24,7 +23,7 @@ const token = 'gateway-backfill-token-of-more-than-32-characters';
 const operatorToken = 'gateway-operator-token-of-more-than-32-characters';
 const contributor = 'user_contributor';
 const waiting = { timeout: 60_000, interval: 100 };
-const sources = ['wallpapers', 'wallpaper-assets', 'colors'] as const;
+const sources = ['wallpapers', 'wallpaper-assets', 'asset-colors'] as const;
 /** Every order of the writes is covered against the store itself. */
 const orders = [sources, [...sources].reverse()];
 const PostgresTester = createDefaultTesterBuilder()
@@ -37,40 +36,26 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
   const databases = [
     new PostgresTester().withPostgres(),
     new PostgresTester().withPostgres(),
+    new PostgresTester().withPostgres(),
   ] as const;
-  const measured = new Map<string, string>();
   const closing: Array<() => Promise<unknown>> = [];
   let wallpapers: Awaited<ReturnType<typeof startWallpaperApplication>>;
   let assets: Awaited<ReturnType<typeof startAssetApplication>>;
-  let colorsUrl: string;
+  let colors: Awaited<ReturnType<typeof startColorExtractor>>;
   beforeAll(async () => {
     await Promise.all([tester.setup(), ...databases.map((database) => database.setup())]);
-    const [forWallpapers, forAssets] = databases.map((database) => ({
+    const [forWallpapers, forAssets, forColors] = databases.map((database) => ({
       databaseUrl: database.postgres.config.connectionStrings.fromHost,
       natsUrl: tester.nats.config.endpoints.fromHost,
       token,
     }));
-    if (!forWallpapers || !forAssets) throw new Error('Expected both databases');
+    if (!forWallpapers || !forAssets || !forColors) throw new Error('Expected every database');
     wallpapers = await startWallpaperApplication(forWallpapers);
     closing.push(wallpapers.stop);
     assets = await startAssetApplication(forAssets);
     closing.push(assets.stop);
-    // Color Extractor, reduced to a backfill route over the measurements below.
-    const colors = Fastify();
-    registerBackfillRoute(colors, {
-      collection: 'colors',
-      token,
-      read: async ({ after = '', limit }) => {
-        const left = [...measured.keys()].filter((assetId) => assetId > after).sort();
-        const page = left.slice(0, limit);
-        return {
-          entities: page.map((id) => ({ id, revision: 1, snapshot: measured.get(id) })),
-          nextCursor: left.length > limit ? page.at(-1) : undefined,
-        };
-      },
-    });
-    colorsUrl = await colors.listen({ port: 0, host: '127.0.0.1' });
-    closing.push(() => colors.close());
+    colors = await startColorExtractor(forColors);
+    closing.push(colors.stop);
   }, searchSetupTimeout);
   afterAll(async () => {
     for (const close of closing.reverse()) await close();
@@ -81,30 +66,13 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
   async function contribute(count: number) {
     const published = await wallpapers.publish(contributor, count);
     await assets.accept(published.map(({ assetId }) => assetId));
-    const js = await tester.nats.getJsClient();
-    for (const { assetId, initialAnalysisSourceId: sourceId } of published) {
-      measured.set(assetId, sourceId);
-      const { occurrence, descriptor, provenance, revision } = measuredAsset(assetId, sourceId);
-      await js.publish(
-        'wallpaper.colors.extracted',
-        JSON.stringify({
-          specversion: '1.0',
-          source: 'https://wallpaperdb/color-extractor',
-          id: `colors-${assetId}`,
-          type: 'wallpaper.colors.extracted',
-          time: occurrence.occurredAt,
-          datacontenttype: 'application/json',
-          data: {
-            schemaVersion: 2,
-            assetId,
-            sourceId,
-            revision,
-            measurements: descriptor,
-            provenance,
-          },
-        })
-      );
-    }
+    await colors.measure(
+      published.map(({ assetId, initialAnalysisSourceId: sourceId }) => ({
+        assetId,
+        sourceId,
+        image: 'red',
+      }))
+    );
     return published;
   }
   /** Every consumer handled every event. */
@@ -195,7 +163,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     const networks = {
       wallpapers: await slowNetwork(wallpapers.url),
       'wallpaper-assets': await slowNetwork(assets.url),
-      colors: await slowNetwork(colorsUrl),
+      'asset-colors': await slowNetwork(colors.url),
     };
     for (const network of Object.values(networks)) {
       closing.push(network.close);
@@ -204,12 +172,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     const gateway = await start(projectionVersion, [
       { index: 'wallpapers', ...wallpaperCollection(networks.wallpapers.origin) },
       { index: 'wallpapers', ...wallpaperAssetCollection(networks['wallpaper-assets'].origin) },
-      {
-        index: 'wallpapers',
-        collection: 'colors',
-        origin: networks.colors.origin,
-        toChange: ({ id, snapshot }) => measuredAsset(id, String(snapshot)),
-      },
+      { index: 'wallpapers', ...assetColorsCollection(networks['asset-colors'].origin) },
     ]);
     return { ...gateway, networks };
   }

@@ -15,6 +15,31 @@ const explanations: Record<DeliveryProblem['kind'], string> = {
   missing: 'The original is no longer available.',
 };
 
+interface FactsProblemProps {
+  kind: DeliveryProblem['kind'];
+  retrying: boolean;
+  retry: () => void;
+}
+
+function FactsProblem({ kind, retrying, retry }: FactsProblemProps) {
+  return (
+    <div role="status" className="flex items-center justify-between gap-3">
+      <p className="text-muted-foreground">{explanations[kind]}</p>
+      {(kind === 'pending' || kind === 'unavailable') && (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label="Try details again"
+          disabled={retrying}
+          onClick={retry}
+        >
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function OriginalCard({ asset }: { asset: IdentifiedWallpaperAsset }) {
   const { outcome, retrying, retry } = useOriginalFacts(asset.id);
   const facts = outcome?.facts;
@@ -48,22 +73,7 @@ export function OriginalCard({ asset }: { asset: IdentifiedWallpaperAsset }) {
             Some details are unknown, so this original can't be converted.
           </p>
         )}
-        {problem && (
-          <div role="status" className="flex items-center justify-between gap-3">
-            <p className="text-muted-foreground">{explanations[problem]}</p>
-            {(problem === 'pending' || problem === 'unavailable') && (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label="Try details again"
-                disabled={retrying}
-                onClick={retry}
-              >
-                Try again
-              </Button>
-            )}
-          </div>
-        )}
+        {problem && <FactsProblem kind={problem} retrying={retrying} retry={retry} />}
       </CardContent>
     </Card>
   );

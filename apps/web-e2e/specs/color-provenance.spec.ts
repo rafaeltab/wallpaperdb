@@ -100,12 +100,12 @@ test(
   async ({ page }) => {
     test.setTimeout(240000);
     await withDisposableOwner(process.env, (owner) =>
-      withLegacyCatalogueEntries(async (catalogue) => {
+      withLegacyCatalogueEntries(page, async (catalogue) => {
         await signIn(page, owner);
         const first = await upload(page, "red.png", await picture(red));
         const control = await upload(page, "blue.png", await picture(blue));
         for (const wallpaper of [first, control])
-          await catalogue.show(page, { ...wallpaper, ownerId: owner.id });
+          await catalogue.show({ ...wallpaper, ownerId: owner.id });
         const byRed = [first.wallpaperId, control.wallpaperId];
         const byBlue = [control.wallpaperId, first.wallpaperId];
         await expect

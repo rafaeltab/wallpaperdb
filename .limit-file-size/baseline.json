@@ -29,7 +29,7 @@
     "apps/color-extractor/test/events-consumer.test.ts": [30924],
     "apps/factory/README.md": [20821],
     "apps/factory/src/composition/implementation.ts": [38187],
-    "apps/factory/test/composition.test.ts": [28389],
+    "apps/factory/test/composition.test.ts": [28593],
     "apps/factory/test/restack-reconciliation.test.ts": [66701],
     "apps/factory/test/v2-commands-composition.test.ts": [73991],
     "apps/factory/test/v2-live.test.ts": [270499],

@@ -1,5 +1,5 @@
 import { build, type Plugin } from 'esbuild';
-import { capabilityCode } from './scripts/capability-code.ts';
+import { capabilityCode, renditionCode } from './scripts/capability-code.ts';
 
 function externalizeExceptWorkspaces() {
   return {
@@ -45,6 +45,7 @@ await build({
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
     'process.env.ASSET_CAPABILITY_CODE': JSON.stringify(await capabilityCode(process.cwd())),
+    'process.env.ASSET_RENDITION_CODE': JSON.stringify(await renditionCode(process.cwd())),
   },
 
   loader: {

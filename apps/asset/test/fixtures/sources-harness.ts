@@ -49,6 +49,7 @@ export function sourcesHarness(
           Layer.succeed(SourceStore, store),
           Layer.succeed(SourceBytes, recording),
           Layer.succeed(RenditionProcessor, {
+            outputKey: () => 'unused',
             qualification: support.qualification ?? defaultRenditionQualification,
             process: () => Effect.die('unused'),
             forAsset: () => Effect.die('unused'),

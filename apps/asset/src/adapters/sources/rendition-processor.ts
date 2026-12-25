@@ -1,9 +1,12 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer, Semaphore } from 'effect';
+import sharp from 'sharp';
 import {
   animationWithinLimits,
+  canonicalJson,
   type ConfiguredAnimationLimits,
   MaterializedBytes,
   processorQualification,
@@ -11,6 +14,7 @@ import {
   qualifiedHdrJobDepthBits,
   qualifiedHdrToSdrJob,
   qualifiedJobDepthBits,
+  type PlannedRenditionJob,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   RenditionProcessor,
@@ -70,6 +74,22 @@ interface Options {
   readonly hdrToolchainDir?: string;
   readonly hdrThreads?: number;
   readonly animationLimits?: ConfiguredAnimationLimits;
+  /** Identifies the code of this build. Without it, no other process shares its output keys. */
+  readonly renditionCode?: string;
+}
+
+/** Hashes a job with the code, libraries, tools and settings that decide what it encodes to. */
+function outputKeys(options: Options, toolchain: HdrToolchain | undefined) {
+  const processor = {
+    code: options.renditionCode ?? randomUUID(),
+    libraries: { ...sharp.versions },
+    node: process.versions.node,
+    machine: `${process.platform}-${process.arch}`,
+    hdrToolchain: toolchain?.revision ?? null,
+    hdrThreads: options.hdrThreads ?? 1,
+  };
+  return (job: PlannedRenditionJob) =>
+    createHash('sha256').update(canonicalJson({ processor, job })).digest('hex');
 }
 
 /** The native path a job runs on, with the coded depth it writes. */
@@ -468,6 +488,7 @@ export function renditionProcessorLayer(options: Options) {
         );
 
       return RenditionProcessor.of({
+        outputKey: outputKeys(options, hdrToolchain),
         qualification: processorQualification(hdrToolchain !== undefined, options.animationLimits),
         process: (job) => process(job),
         forAsset: (assetId) =>

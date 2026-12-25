@@ -1062,8 +1062,8 @@ export const validatorKnown = (
   validator: string | undefined
 ) => known === 'any' || (validator !== undefined && known?.includes(validator) === true);
 
-/** Stored validators name the immutable stored rendition as well as its bytes. Like generated
- * output, the validator holds only once delivery has verified the stored bytes. */
+/** Stored validators name the immutable stored rendition as well as its bytes. The
+ * validator holds only once delivery has verified the stored bytes. */
 function storedDecision(
   deliveryRevision: string,
   chosen: Extract<RankedCandidate, { readonly kind: 'stored' }>

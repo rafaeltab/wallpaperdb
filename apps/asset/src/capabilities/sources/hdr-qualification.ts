@@ -44,12 +44,13 @@ export const maxHdrSourcePixels = 16777216;
  * 222.3 MiB of the 256 MiB staged budget and finished in 37.6 s worst case (10 fps 1% grain)
  * within the 60 s deadline. Capping frames at 95 = floor(25 MP / 512^2) refuses sub-512x512
  * high-frame-count uploads early before staging. */
-export const hdrPictureCropAnimationLimits: AnimationLimits = {
+const hdrPictureCropAnimationLimits: AnimationLimits = {
   maxAnimationFrames: 95,
   maxAnimationPixels: 25000000,
 };
 
-export function resolveHdrCropAnimationLimits(limits: AnimationLimits): AnimationLimits {
+export function resolveHdrCropAnimationLimits(limits?: AnimationLimits): AnimationLimits {
+  if (!limits) return hdrPictureCropAnimationLimits;
   return {
     maxAnimationFrames: Math.min(
       limits.maxAnimationFrames,

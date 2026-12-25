@@ -71,7 +71,6 @@ export {
 export {
   combinedQualification,
   hdrAvifQualification,
-  hdrPictureCropAnimationLimits,
   hdrToSdrAvifQualification,
   hdrToSdrJpegQualification,
   hdrToSdrPngQualification,

@@ -1,7 +1,11 @@
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import {
+  openHdrPictureSource,
+  openPictureSource,
+} from '@/features/picture-editor/adapters/browser';
+import { avif, box, nclx } from '../fixtures/picture-containers';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
 // jsdom's Blob lacks arrayBuffer(); use the native Blob API for real header bytes.
@@ -154,5 +158,101 @@ it(
     await expect(
       openPictureSource(new Blob([bytes], { type: 'image/png' }), new AbortController().signal)
     ).rejects.toThrow('Animated PNG pictures are not supported as an editor source.');
+  }
+);
+
+function animatedAvifHeader(width: number, height: number, frames: number) {
+  const ispe = Buffer.alloc(12);
+  ispe.writeUInt32BE(width, 4);
+  ispe.writeUInt32BE(height, 8);
+  const stsz = Buffer.alloc(12);
+  stsz.writeUInt32BE(frames, 8);
+  const stsd = Buffer.concat([Buffer.alloc(8), box('av01', Buffer.alloc(78), nclx(16))]);
+  const hdlr = Buffer.concat([Buffer.alloc(8), Buffer.from('pict'), Buffer.alloc(12)]);
+  return Buffer.concat([
+    avif([box('ispe', ispe), nclx(16)]),
+    box(
+      'moov',
+      box(
+        'trak',
+        box(
+          'mdia',
+          box('hdlr', hdlr),
+          box('minf', box('stbl', box('stsd', stsd), box('stsz', stsz)))
+        )
+      )
+    ),
+  ]);
+}
+
+const hdrLimits = {
+  models: ['pq-avif', 'animated-pq-avif'] as const,
+  formats: ['image/avif'] as const,
+  maxBytes: 52428800,
+  maxPixels: 16777216,
+  animation: { maxFrames: 95, maxPixels: 25000000 },
+};
+
+it(
+  'accepts an animated HDR AVIF at the 95-frame / 25 MP boundary',
+  drivenAdapterUnitTests,
+  async () => {
+    const preview = new Blob(['preview'], { type: 'image/png' });
+    vi.stubGlobal('OffscreenCanvas', class {});
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        terminate() {}
+        postMessage() {
+          queueMicrotask(() =>
+            this.onmessage?.(
+              new MessageEvent('message', {
+                data: { ok: true, blob: preview, width: 512, height: 512 },
+              })
+            )
+          );
+        }
+      }
+    );
+    const original = new Blob([animatedAvifHeader(512, 512, 95)], { type: 'image/avif' });
+    const opened = await openHdrPictureSource(original, new AbortController().signal, hdrLimits);
+    expect(opened).toMatchObject({ width: 512, height: 512, preview, original });
+    opened.dispose();
+  }
+);
+
+it.each([
+  { name: 'frame count over 95 at 128x128 (96 frames)', width: 128, height: 128, frames: 96 },
+  {
+    name: 'sub-512 high frame count (400 frames at 128x128)',
+    width: 128,
+    height: 128,
+    frames: 400,
+  },
+  {
+    name: 'total animated pixels over 25 MP within 95 frames (90 x 540x540)',
+    width: 540,
+    height: 540,
+    frames: 90,
+  },
+])(
+  'refuses an animated HDR AVIF with $name before starting preview decoding',
+  drivenAdapterUnitTests,
+  async ({ width, height, frames }) => {
+    const worker = vi.fn(
+      class {
+        constructor() {
+          throw new Error('Source reached the worker.');
+        }
+      }
+    );
+    vi.stubGlobal('OffscreenCanvas', class {});
+    vi.stubGlobal('Worker', worker);
+    const original = new Blob([animatedAvifHeader(width, height, frames)], { type: 'image/avif' });
+    await expect(
+      openHdrPictureSource(original, new AbortController().signal, hdrLimits)
+    ).rejects.toThrow('This HDR animation is too long or too large');
+    expect(worker).not.toHaveBeenCalled();
   }
 );

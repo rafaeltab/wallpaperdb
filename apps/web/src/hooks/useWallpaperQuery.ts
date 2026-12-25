@@ -11,7 +11,7 @@ interface GetWallpaperResponse {
 /**
  * TanStack Query hook to fetch a single wallpaper by ID.
  *
- * @param wallpaperId - Wallpaper ID (format: wlpr_<ulid>)
+ * @param wallpaperId - Wallpaper ID (starts with wlp_, or wlpr_ from the old pipeline)
  * @returns Query result with wallpaper data, loading state, and error
  */
 export function useWallpaperQuery(wallpaperId: string, options: { staleTime?: number } = {}) {

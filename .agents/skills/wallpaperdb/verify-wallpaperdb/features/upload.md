@@ -28,4 +28,4 @@ Preconditions:
 
 ## Gotchas
 
-- Wallpapers uploaded here don't reach the gallery or the details page yet. Public pages need a `wlpr_` ID, and the `wlp_` creation ID fails there with `Error loading wallpaper`.
+- Wallpapers uploaded here reach the gallery, but the details page still says `Wallpaper not found`.

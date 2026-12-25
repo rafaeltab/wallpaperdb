@@ -19,7 +19,8 @@ Anyone can browse the masonry gallery, filter it by contributor, format, aspect 
 
 Preconditions:
 
-- A public wallpaper with a known `wlpr_` `wallpaperId`. The upload page doesn't create one yet. Arrange it like `arrangeLegacyCatalogueWallpaper` in [the E2E journey helpers](../../../../../apps/web-e2e/specs/journey-helpers.ts): post a PNG to `/ingestor/upload` with the signed-in session's token from `page.evaluate`, then reload the gallery until the card appears. Report this setup in the evidence; it is not a user path.
+- A public wallpaper with a known `wallpaperId`. Create it as in [Upload wallpapers](upload.md).
+- For the format filter, a wallpaper with variants, whose ID starts with `wlpr_`. The upload page doesn't create one. Arrange it like `arrangeLegacyCatalogueWallpaper` in [the E2E journey helpers](../../../../../apps/web-e2e/specs/journey-helpers.ts): post a PNG to `/ingestor/upload` with the signed-in session's token from `page.evaluate`, then reload the gallery until the card appears. Report this setup in the evidence; it is not a user path.
 
 - **Find the card.** `await page.goto("/web/")`. The button named `Wallpaper <wallpaperId>` is visible with an image inside.
 - **Expand it.** Focus the card and press `Enter`. It has `aria-expanded="true"`, and the links and buttons `View details`, `Download original`, and `Share` are visible.

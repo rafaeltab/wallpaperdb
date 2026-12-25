@@ -255,6 +255,19 @@ interface DownloadEncodingProps {
   onSelect: (selection: DownloadSelection) => void;
 }
 
+function encodingHint(
+  unchanged: boolean,
+  expanded: boolean,
+  singleAxis: boolean,
+  hasFits: boolean
+) {
+  if (unchanged)
+    return 'The original stays unchanged. Choose a size to change its color or format.';
+  return expanded && singleAxis && hasFits
+    ? 'Fit applies when both width and height are set.'
+    : undefined;
+}
+
 export function DownloadEncoding({
   facts,
   options,
@@ -264,7 +277,7 @@ export function DownloadEncoding({
   onSelect,
 }: DownloadEncodingProps) {
   const unchanged = selection.target.id === 'original';
-  const showSingleAxisHint = expanded && !unchanged && singleAxis && options.fits.length > 0;
+  const hint = encodingHint(unchanged, expanded, singleAxis, options.fits.length > 0);
 
   return (
     <fieldset disabled={unchanged} className="space-y-2">
@@ -303,16 +316,7 @@ export function DownloadEncoding({
           </>
         )}
       </div>
-      {unchanged && (
-        <p className="text-xs text-muted-foreground">
-          The original stays unchanged. Choose a size to change its color or format.
-        </p>
-      )}
-      {showSingleAxisHint && (
-        <p className="text-xs text-muted-foreground">
-          Fit applies when both width and height are set.
-        </p>
-      )}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </fieldset>
   );
 }

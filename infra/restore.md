@@ -18,7 +18,7 @@ These steps use the local stack. A deployment runs the same operator scripts in 
 
 1. Stop the ingress and all applications: `make apps-stop`.
 2. Restore the databases and buckets. They may come from different moments.
-3. Start only the owners, without the ingress: `make apps-start SERVICE='asset user wallpaper color-extractor'`.
+3. Start only the services that the replay needs, without the ingress: `make apps-start SERVICE='asset user wallpaper color-extractor'`.
 4. Run the replay with the time of the oldest backup you restored:
 
    ```sh
@@ -36,8 +36,7 @@ These steps use the local stack. A deployment runs the same operator scripts in 
 - `ledger-too-new`: The ledger was created after the backup was made, so it can miss erasures. Use a newer backup. There is no override, also not when the ledger is lost.
 - `Unfinished` with `openCommands`: Wallpaper or Asset hasn't confirmed every erasure. Check that both are running.
 - `Unfinished` with `quarantined`: Some cleanup gave up. [Recover it](../apps/asset/README.md#authority-and-recovery) first.
-
-- `operator action failed`: One of the owners' answers is missing or incomplete, or a database can't be reached. No measurement was removed. Check that Asset, Wallpaper and Color Extractor are running.
+- `operator action failed`: An owner's answer is missing or incomplete, or a database can't be reached. Check that Asset, Wallpaper and Color Extractor are running.
 
 ## Removed color measurements
 

@@ -74,6 +74,10 @@ export async function runOperator(args: readonly string[], config: Config) {
   });
 }
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url))
-  process.stdout.write(
-    `${JSON.stringify(await runOperator(process.argv.slice(2), loadConfig()))}\n`
+  runOperator(process.argv.slice(2), loadConfig()).then(
+    (result) => process.stdout.write(`${JSON.stringify(result)}\n`),
+    (error: unknown) => {
+      process.stderr.write(`Color Extractor operator action failed: ${String(error)}\n`);
+      process.exitCode = 1;
+    }
   );

@@ -125,6 +125,3 @@ The SDR image embedded in a gain-map image, distinct from an SDR rendition made 
 
 **HDR-only image**:
 An HDR-encoded image without an embedded authored SDR base. A separately authored SDR Source rendition is a different source, not part of this image.
-
-**Availability announcement (legacy)**:
-The earlier complete snapshot of a producer-owned Source Asset's availability, Inspection readiness and public Source facts. The target discovery contract uses the Available renditions announcement instead.

@@ -1,3 +1,6 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import {
@@ -315,5 +318,85 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
         });
       })
     );
+  });
+
+  it('migrates a populated pre-0032 database cleanly while preserving retained tables', async () => {
+    const upgradeDb = 'migration_0032_upgrade_test';
+    await observer.query(`CREATE DATABASE ${upgradeDb}`);
+    const url = new URL(container.getConnectionUri());
+    url.pathname = `/${upgradeDb}`;
+    const upgradeClient = new Client({ connectionString: url.toString() });
+    const pre0032Dir = await mkdtemp(join(tmpdir(), 'asset-pre-0032-'));
+    try {
+      await cp('./drizzle', pre0032Dir, { recursive: true });
+      const journalPath = join(pre0032Dir, 'meta', '_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8'));
+      journal.entries = journal.entries.filter(
+        (entry: { tag: string }) => !entry.tag.startsWith('0032_')
+      );
+      await writeFile(journalPath, JSON.stringify(journal, null, 2));
+
+      await upgradeClient.connect();
+      await migrate(drizzle(upgradeClient), { migrationsFolder: pre0032Dir });
+      await upgradeClient.query(
+        `INSERT INTO wallpapers (id, storage_bucket, storage_key, mime_type, width, height, file_size_bytes)
+         VALUES ('wlpr-1', 'wallpapers', 'wlpr-1/original.png', 'image/png', 1920, 1080, 1000)`
+      );
+      await upgradeClient.query(
+        `INSERT INTO variants (id, wallpaper_id, storage_bucket, storage_key, width, height, file_size_bytes)
+         VALUES ('var-1', 'wlpr-1', 'wallpapers', 'wlpr-1/variant_1280x720.webp', 1280, 720, 400)`
+      );
+      await upgradeClient.query(
+        `INSERT INTO catalog_outbox (id, wallpaper_id, notification)
+         VALUES ('outbox-1', 'wlpr-1', '{"kind":"available"}'::jsonb)`
+      );
+      await upgradeClient.query(`INSERT INTO catalog_targets (id) VALUES ('target-1')`);
+      await upgradeClient.query(
+        `INSERT INTO profile_picture_assets (id, profile_id, storage_bucket, storage_key, mime_type, width, height, file_size_bytes)
+         VALUES ('pic-1', 'profile-1', 'pictures', 'profile-1/pic-1.webp', 'image/webp', 256, 256, 512)`
+      );
+      await upgradeClient.query(
+        `INSERT INTO profile_picture_heads (profile_id, version, picture_id)
+         VALUES ('profile-1', 2, 'pic-1')`
+      );
+      await upgradeClient.query(
+        `INSERT INTO catalog_processed (source, occurrence_id) VALUES ('users', 'occ-1')`
+      );
+      await upgradeClient.query(
+        `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
+         VALUES ('ast-1', 'wallpaper', 'wallpaper', 'clerk', 'user-1')`
+      );
+
+      await migrate(drizzle(upgradeClient), { migrationsFolder: './drizzle' });
+
+      const dropped = await upgradeClient.query(
+        `SELECT to_regclass('public.wallpapers') AS wallpapers,
+                to_regclass('public.variants') AS variants,
+                to_regclass('public.catalog_outbox') AS catalog_outbox,
+                to_regclass('public.catalog_targets') AS catalog_targets`
+      );
+      expect(dropped.rows[0]).toEqual({
+        wallpapers: null,
+        variants: null,
+        catalog_outbox: null,
+        catalog_targets: null,
+      });
+      expect((await upgradeClient.query('SELECT id FROM profile_picture_assets')).rows).toEqual([
+        { id: 'pic-1' },
+      ]);
+      expect(
+        (await upgradeClient.query('SELECT profile_id, picture_id FROM profile_picture_heads')).rows
+      ).toEqual([{ profile_id: 'profile-1', picture_id: 'pic-1' }]);
+      expect(
+        (await upgradeClient.query('SELECT occurrence_id FROM catalog_processed')).rows
+      ).toEqual([{ occurrence_id: 'occ-1' }]);
+      expect((await upgradeClient.query('SELECT id FROM owned_assets')).rows).toEqual([
+        { id: 'ast-1' },
+      ]);
+    } finally {
+      await upgradeClient.end().catch(() => undefined);
+      await rm(pre0032Dir, { recursive: true, force: true });
+      await observer.query(`DROP DATABASE IF EXISTS ${upgradeDb}`);
+    }
   });
 });

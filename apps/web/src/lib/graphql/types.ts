@@ -52,7 +52,6 @@ export interface IdentifiedWallpaperAsset extends WallpaperAsset {
   capabilities: DetailedAssetCapability[];
 }
 
-/** A Wallpaper as search results list it. */
 export interface ListedWallpaper extends Pick<Wallpaper, 'wallpaperId' | 'profileId'> {
   asset: WallpaperAsset;
 }

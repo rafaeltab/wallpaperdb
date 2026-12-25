@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { expect, type Page, type Request, test } from "@playwright/test";
+import { connect } from "nats";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
 import {
@@ -108,59 +109,54 @@ test(
         contentType: "image/png",
       });
 
-      const jszResponse = await page.request.get(
-        "/nats/jsz?streams=true&consumers=true&config=true&subjects_filter=>",
-      );
-      expect(jszResponse.ok()).toBe(true);
-      const jsz: {
-        account_details?: Array<{
-          stream_detail?: Array<{
-            name?: string;
-            state?: { subjects?: Record<string, number> };
-            consumer_detail?: Array<{
-              name?: string;
-              config?: { filter_subject?: string; filter_subjects?: string[] };
-            }>;
-          }>;
-        }>;
-      } = await jszResponse.json();
-      const streams = (jsz.account_details ?? []).flatMap(
-        (account) => account.stream_detail ?? [],
-      );
-      expect(streams.length).toBeGreaterThan(0);
-      const activeSubjects = streams.flatMap((stream) =>
-        Object.keys(stream.state?.subjects ?? {}),
-      );
-      const consumers = streams.flatMap(
-        (stream) => stream.consumer_detail ?? [],
-      );
-      const consumerFilters = consumers.flatMap((consumer) => [
-        ...(consumer.config?.filter_subject
-          ? [consumer.config.filter_subject]
-          : []),
-        ...(consumer.config?.filter_subjects ?? []),
-      ]);
-      expect(
-        activeSubjects.filter((subject) =>
-          subject.startsWith("wallpaper.variant."),
-        ),
-      ).toEqual([]);
-      expect(
-        consumerFilters.filter((filter) =>
-          filter.startsWith("wallpaper.variant."),
-        ),
-      ).toEqual([]);
-      expect(
-        consumers
-          .map((consumer) => consumer.name ?? "")
-          .filter(
+      const nats = await connect({
+        servers: `localhost:${process.env.NATS_HOST_PORT ?? "4222"}`,
+      });
+      try {
+        const manager = await nats.jetstreamManager();
+        const streams = await manager.streams.list().next();
+        expect(streams.length).toBeGreaterThan(0);
+        const activeSubjects: string[] = [];
+        const consumerNames: string[] = [];
+        const consumerFilters: string[] = [];
+        for (const stream of streams) {
+          const info = await manager.streams.info(stream.config.name, {
+            subjects_filter: ">",
+          });
+          activeSubjects.push(...Object.keys(info.state.subjects ?? {}));
+          const consumers = await manager.consumers
+            .list(stream.config.name)
+            .next();
+          for (const consumer of consumers) {
+            consumerNames.push(consumer.name);
+            if (consumer.config.filter_subject)
+              consumerFilters.push(consumer.config.filter_subject);
+            if (consumer.config.filter_subjects)
+              consumerFilters.push(...consumer.config.filter_subjects);
+          }
+        }
+        expect(
+          activeSubjects.filter((subject) =>
+            subject.startsWith("wallpaper.variant."),
+          ),
+        ).toEqual([]);
+        expect(
+          consumerFilters.filter((filter) =>
+            filter.startsWith("wallpaper.variant."),
+          ),
+        ).toEqual([]);
+        expect(
+          consumerNames.filter(
             (name) =>
               name === "media-wallpaper-uploaded-consumer" ||
               /variant/i.test(name),
           ),
-      ).toEqual([]);
-      expect(activeSubjects).toContain("asset.capabilities");
-      expect(activeSubjects).toContain("wallpaper.published");
+        ).toEqual([]);
+        expect(activeSubjects).toContain("asset.capabilities");
+        expect(activeSubjects).toContain("wallpaper.published");
+      } finally {
+        await nats.close();
+      }
     });
   },
 );

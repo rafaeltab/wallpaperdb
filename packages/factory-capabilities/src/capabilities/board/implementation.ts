@@ -1,4 +1,5 @@
 import { cursorPayload } from './cursors.js';
+import { shown, stable } from './identity.js';
 import { Effect, Option, Semaphore } from 'effect';
 import { Time } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
@@ -26,7 +27,7 @@ import type {
 import { includePlan, planDetails } from './plans.js';
 import { project } from './projection.js';
 import { issueSearch } from './search.js';
-import { failure, version } from './values.js';
+import { failure, timestamp, version } from './values.js';
 import * as messages from './messages.js';
 
 const isPlanId = (id: string): id is EntityId<'plan'> => id.startsWith('plan:');
@@ -103,13 +104,14 @@ export function makeBoard(config: {
       at
     );
     let lastPlan: BoardPlan | undefined = config.initialPlan;
-    const publish = (nextInput: ScheduleSnapshot, plan?: BoardPlan) =>
+    let observedAt: string | null = null;
+    /** Only a board that reflects its input may take the input's date. */
+    const confirm = () => {
+      observedAt = timestamp(input.observations.jobsObservedAt);
+    };
+    /** Projects the current input; unchanged facts keep their dates. */
+    const projectAfter = (before: typeof current.snapshot) =>
       Effect.gen(function* () {
-        lastPlan = plan ?? lastPlan;
-        const nextIdentity = version({ input: stable(nextInput), plan: lastPlan });
-        input = nextInput;
-        if (identity === nextIdentity) return;
-        const before = current.snapshot;
         const next = project(
           input,
           new Date(yield* time.now()).toISOString(),
@@ -132,9 +134,24 @@ export function makeBoard(config: {
           );
           next.snapshot = includePlan(next.snapshot, detail, input.observations.facts);
         }
+        finalizeProjection(next, input);
+        return next;
+      });
+    const publish = (nextInput: ScheduleSnapshot, plan?: BoardPlan) =>
+      Effect.gen(function* () {
+        lastPlan = plan ?? lastPlan;
+        const nextIdentity = version({ input: stable(nextInput), plan: lastPlan });
+        input = nextInput;
+        if (identity === nextIdentity) return confirm();
+        const before = current.snapshot;
+        const next = yield* projectAfter(before);
+        // Compared after projection because the clock alone can change a decision.
+        if (identity !== '' && version(shown(next)) === version(shown(current))) {
+          identity = nextIdentity;
+          return confirm();
+        }
         revision++;
         next.snapshot = { ...next.snapshot, cursor: cursor() };
-        finalizeProjection(next, input);
         const delta: BoardDelta = {
           scopeId: config.scopeId,
           fromCursor: before.cursor,
@@ -162,6 +179,7 @@ export function makeBoard(config: {
         current = next;
         identity = nextIdentity;
         history = nextHistory;
+        confirm();
         for (const listener of listeners) listener();
       }).pipe(lock.withPermits(1), Effect.withSpan('factory.board.publish'));
     const replayCommand = (request: BoardCommand, prior: CommandRecord) => {
@@ -376,6 +394,7 @@ export function makeBoard(config: {
     yield* publish(config.initial, config.initialPlan);
     const board: Board = {
       snapshot: () => current.snapshot,
+      observedAt: () => observedAt,
       publish,
       submit,
       processPending,
@@ -491,14 +510,4 @@ function validate(request: BoardCommand, action: Action | undefined): BoardFailu
       request.commandId
     );
   return undefined;
-}
-function stable(input: ScheduleSnapshot) {
-  return {
-    ...input,
-    jobs: input.jobs.map((j) => (j.kind === 'job' ? { ...j, elapsedMs: undefined } : j)),
-    observations: { ...input.observations, ageMs: undefined, state: undefined },
-    threads: input.threads
-      ? { ...input.threads, ageMs: undefined, stale: undefined, state: undefined }
-      : undefined,
-  };
 }

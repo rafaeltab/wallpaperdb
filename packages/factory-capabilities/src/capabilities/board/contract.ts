@@ -113,6 +113,8 @@ export const ReconciliationReset = Context.Service<ReconciliationReset>(
 
 export interface Board {
   readonly snapshot: () => BoardSnapshot;
+  /** When the factory last confirmed its jobs. Advances without a new revision. */
+  readonly observedAt: () => import('./contract/model.js').Timestamp | null;
   readonly publish: (
     nextInput: ScheduleSnapshot,
     plan?: BoardPlan

@@ -819,16 +819,9 @@ it(
     });
 
     await Effect.runPromise(board.publish(readySnapshot(firstHead, 3000)));
-    const reconfirmed = board.snapshot();
-    expect(reconfirmed.entities.sources['source:factory'].observedAt).toBe(
-      new Date(3000).toISOString()
-    );
-    expect(reconfirmed.entities.pullRequests[id]).toEqual(before.entities.pullRequests[id]);
-    const changes = board.changes(before.cursor);
-    if (!('kind' in changes) || changes.kind !== 'changes') throw new Error('Missing changes');
-    expect(changes.batches.flatMap((batch) => batch.changes)).not.toContainEqual(
-      expect.objectContaining({ table: 'pullRequests' })
-    );
+    expect(board.observedAt()).toBe(new Date(3000).toISOString());
+    expect(board.snapshot()).toEqual(before);
+    expect(board.changes(before.cursor)).toEqual({ kind: 'unchanged', cursor: before.cursor });
 
     const nextHead = 'c'.repeat(40);
     await Effect.runPromise(board.publish(readySnapshot(nextHead, 4000)));

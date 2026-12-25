@@ -86,7 +86,16 @@ export function AttentionControl({
   );
 }
 
-export function SourceCoverage({ board, refresh }: { board: Board; refresh: () => void }) {
+export function SourceCoverage({
+  board,
+  observedAt,
+  refresh,
+}: {
+  board: Board;
+  /** The factory's last confirmation, which can be newer than the board revision. */
+  observedAt: string | null;
+  refresh: () => void;
+}) {
   const now = useSourceTime();
   return (
     <details className="fc-sources">
@@ -95,7 +104,8 @@ export function SourceCoverage({ board, refresh }: { board: Board; refresh: () =
         <p key={source.id}>
           {source.kind}: {source.refresh}
           {source.staleAt && Date.parse(source.staleAt) <= now ? ' · stale' : ''} ·{' '}
-          {source.observedAt ?? 'unobserved'} {source.failure?.message}
+          {(source.kind === 'factory' && observedAt) || (source.observedAt ?? 'unobserved')}{' '}
+          {source.failure?.message}
         </p>
       ))}
       {board.meta.coverage.reasons.map((reason) => (

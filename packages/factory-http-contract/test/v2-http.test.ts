@@ -610,21 +610,19 @@ it(
   drivingAdapterUnitTests,
   async () => {
     class LocalUnavailable extends Error {}
+    const unexpected = () => {
+      throw new Error('unexpected call');
+    };
     const stubData: V2Data = {
-      snapshot: () => {
-        throw new Error('unexpected snapshot');
-      },
+      snapshot: unexpected,
+      observedAt: () => null,
       changes: () => ({ kind: 'unchanged', cursor: 'unused' }),
       details: () => undefined,
-      search: () => {
-        throw new Error('unexpected search');
-      },
+      search: unexpected,
       subscribe: () => () => {},
       receipt: () => undefined,
       plan: () => undefined,
-      submit: () => {
-        throw new Error('unexpected submit');
-      },
+      submit: unexpected,
       close: () => {},
     };
     const app = Fastify();

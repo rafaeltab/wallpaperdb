@@ -11,6 +11,7 @@ import type {
   FactoryV2PlanDetails,
   FactoryV2Problem,
   FactoryV2Snapshot,
+  Timestamp,
 } from './contract.js';
 import { fakeState } from './fake-state.js';
 import {
@@ -69,6 +70,10 @@ export type V2SubmittedCommand =
 
 export interface V2Data {
   snapshot(headers?: RequestHeaders): FactoryV2Snapshot;
+  /** When the factory last confirmed its jobs, or null before its first pass. It advances
+   * between revisions, so it is a header: the snapshot's `factory` source is dated by the
+   * confirmation its revision was committed with. The event stream does not carry it. */
+  observedAt(): Timestamp | null;
   changes(after: string, headers?: RequestHeaders): FactoryV2Changes | FactoryV2Problem;
   details(id: string, headers?: RequestHeaders): FactoryV2ItemDetails | undefined;
   search(
@@ -109,10 +114,16 @@ export function registerV2Routes(
   let closing = false;
   const sendProblem = (reply: FastifyReply, value: FactoryV2Problem) =>
     reply.code(value.status).type('application/problem+json').send(value);
+  const dated = (reply: FastifyReply) => {
+    const observedAt = data.observedAt();
+    return observedAt ? reply.header('x-factory-observed-at', observedAt) : reply;
+  };
   const sendChanges = (reply: FastifyReply, value: FactoryV2Changes | FactoryV2Problem) =>
     'code' in value
       ? sendProblem(reply, value)
-      : reply.code(value.kind === 'resync-required' ? 409 : 200).send(value);
+      : dated(reply)
+          .code(value.kind === 'resync-required' ? 409 : 200)
+          .send(value);
   const invalid = (reply: FastifyReply, detail = 'Invalid request.') =>
     sendProblem(reply, problem(400, 'invalid-request', detail));
   app.addHook('onRequest', async (request, reply) => {
@@ -163,7 +174,7 @@ export function registerV2Routes(
   app.get('/api/v2/board', (request, reply) => {
     const snapshot = data.snapshot(request.headers);
     const etag = `"${snapshot.cursor}"`;
-    reply.header('etag', etag);
+    dated(reply).header('etag', etag);
     return matches(request.headers['if-none-match'], etag, true)
       ? reply.code(304).send()
       : snapshot;

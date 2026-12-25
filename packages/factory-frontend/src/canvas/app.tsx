@@ -119,7 +119,7 @@ export function FactoryApp({ client: provided }: { client?: FactoryClient }) {
             <option value="native">Native app</option>
           </select>
         </label>
-        <SourceCoverage board={board} refresh={factory.refresh} />
+        <SourceCoverage board={board} observedAt={factory.observedAt} refresh={factory.refresh} />
       </Controls>
     );
   }

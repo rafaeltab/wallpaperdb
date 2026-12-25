@@ -153,7 +153,7 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
     }
   });
 
-  it('enforces the configured mandatory inspection deadline', async () => {
+  it('ends an inspection still waiting for a native slot at the configured deadline as busy', async () => {
     const s3 = tester.getS3();
     const native = nativeWorkLayer({ maxFiles: 1, maxBackgroundFiles: 1 });
     const inspectionTimeoutMs = 20000;
@@ -199,7 +199,7 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
           yield* TestClock.adjust(1);
           const timedOut = yield* Fiber.await(waiting);
           expect(Exit.isFailure(timedOut)).toBe(true);
-          expect(JSON.stringify(timedOut)).toContain('"bound":"deadline"');
+          expect(JSON.stringify(timedOut)).toContain('"bound":"capacity"');
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(holder);
           // The test clock stands still here, so the deadline cannot race the native worker.

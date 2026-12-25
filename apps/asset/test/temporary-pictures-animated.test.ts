@@ -66,6 +66,16 @@ const animate = (
 const pqSignals = (lights: readonly Raster[]) =>
   lights.map((light) => mapColor(light, (rgb) => encodeTransfer('pq', 'rec2020', rgb)));
 
+/** Fitting 5 MiB may cost quality, so a reduced crop is held to the `avif-8` class of
+ * hdr-avif-processor.test.ts instead of the 10-bit one. */
+const reducedThresholds = {
+  deltaEMean: 1.5,
+  deltaEP95: 3,
+  deltaEMax: 8,
+  luminanceRelativeP95: 0.08,
+  luminanceFloorNits: 0.1,
+};
+
 /** A 512 x 512 signal with film grain and a horizontal transparency ramp. */
 function grain(seed: number): Raster {
   const size = 512;
@@ -121,9 +131,14 @@ describe('animated temporary pictures in the composed service', serviceCompositi
         const original = frames[index];
         if (!original) throw new Error('Expected as many original frames');
         const reference = resample(cropSquare(toLight(original, animatedPq), 24, 8, 48), 512, 512);
-        expect(
-          compareAppearance(reference, toLight(frame, animatedPq), 'rec2020', thresholds).failures
-        ).toEqual([]);
+        const appearance = compareAppearance(
+          reference,
+          toLight(frame, animatedPq),
+          'rec2020',
+          thresholds
+        );
+        expect(appearance.failures).toEqual([]);
+        expect(appearance.maxAlphaError).toBeLessThanOrEqual(2 / 1023);
       }
       await asset.reclaim();
       await expectReclaimed(candidateId);
@@ -158,7 +173,23 @@ describe('animated temporary pictures in the composed service', serviceCompositi
         hasAlpha: true,
         animation: { frames: 12, loop: 3, delaysMs },
       });
-      expect((await decodeAnimatedAvif(bytes)).frames).toHaveLength(12);
+      const originals = (await decodeAnimatedAvif(body)).frames;
+      const saved = await decodeAnimatedAvif(bytes);
+      expect(saved.info).toContain('Color Primaries: 9');
+      expect(saved.info).toContain('Bit Depth      : 10');
+      expect(saved.frames).toHaveLength(12);
+      for (const index of [0, 5, 11]) {
+        const [original, frame] = [originals[index], saved.frames[index]];
+        if (!original || !frame) throw new Error('Expected every frame');
+        const appearance = compareAppearance(
+          toLight(original, animatedPq),
+          toLight(frame, animatedPq),
+          'rec2020',
+          reducedThresholds
+        );
+        expect(appearance.failures).toEqual([]);
+        expect(appearance.maxAlphaError).toBeLessThanOrEqual(2 / 255);
+      }
     } finally {
       await asset.dispose();
     }

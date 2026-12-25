@@ -69,7 +69,7 @@ unpack zimg.tar.gz zimg
     && make -j"$jobs" install)
 
 unpack libavif.tar.gz libavif
-# Animated orientation: sequence properties must reach the actual output stream.
+# Animated light levels and orientation: sequence properties must reach the actual output stream.
 patch -d libavif -p1 < /src/libavif-sequence-transform.patch
 # avifdec exits with 3 when the file is at fault, so callers need not read its messages.
 patch -d libavif -p1 < /src/libavif-avifdec-exit.patch

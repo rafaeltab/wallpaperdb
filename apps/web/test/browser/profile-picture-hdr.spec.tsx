@@ -98,6 +98,14 @@ it('keeps an open edit when an HDR picture is dropped on it', uiCompositionTests
   expect(pictureStorage.save).not.toHaveBeenCalled();
 });
 
+it('scrolls to the refusal when the open edit fills the dialog', uiCompositionTests, async () => {
+  await page.viewport(1280, 720);
+  await drop('../../../web-e2e/fixtures/profile-small.png');
+  await expect.element(selected()).toBeVisible();
+  await drop('../fixtures/profile-hdr/pq.avif');
+  await expect.element(page.getByRole('alert')).toBeInViewport({ ratio: 1 });
+});
+
 it.each([
   '../fixtures/profile-jpeg-colors/profile-sdr.jpg',
   '../../../web-e2e/fixtures/profile-transparent-p3.png',

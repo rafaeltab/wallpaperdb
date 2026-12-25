@@ -173,39 +173,43 @@ describe('Wallpaper detail dialog', uiCompositionTests, () => {
     }
   });
 
-  it.each(['button', 'shortcut'] as const)('downloads the original by %s', async (by) => {
-    const download = stubPage(
-      async () =>
-        new Response('image bytes', {
-          headers: { 'Content-Disposition': 'inline; filename="asset_dialog.png"' },
-        })
+  it.each(['button', 'shortcut'] as const)('opens the download panel by %s', async (by) => {
+    stubPage(async () =>
+      Response.json({
+        readiness: 'ready',
+        width: 1920,
+        height: 1080,
+        format: 'png',
+        motion: 'static',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+      })
     );
-    vi.stubGlobal(
-      'URL',
-      class extends URL {
-        static createObjectURL = () => 'blob:original';
-        static revokeObjectURL = () => {};
-      }
-    );
-    const saved: string[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement
-    ) {
-      saved.push(this.download);
-    });
     const client = new QueryClient();
     client.setQueryData(['wallpaper', wallpaper.wallpaperId], wallpaper);
     const { view } = openDetails(client, wallpaper.wallpaperId);
     try {
-      const button = await screen.findByRole('button', { name: 'Download original' });
+      const button = await screen.findByRole('button', { name: 'Download' });
       const search = screen.getByRole('textbox', { name: 'Search' });
       expect(fireEvent.keyDown(search, { key: 'D' })).toBe(true);
-      expect(download).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
       if (by === 'button') fireEvent.click(button);
       else expect(fireEvent.keyDown(button, { key: 'D' })).toBe(false);
-      await waitFor(() => expect(saved).toEqual(['asset_dialog.png']));
-      expect(download).toHaveBeenCalledExactlyOnceWith('https://asset.example/assets/asset_dialog');
+      const panel = await screen.findByRole('dialog', { name: 'Download' });
+
+      // The page's shortcuts would act behind the panel.
+      expect(fireEvent.keyDown(panel, { key: 'i' })).toBe(true);
+      expect(screen.queryByRole('dialog', { name: 'Wallpaper Details' })).not.toBeInTheDocument();
+      fireEvent.keyDown(panel, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      fireEvent.keyDown(button, { key: 'i' });
+      expect(await screen.findByRole('dialog', { name: 'Wallpaper Details' })).toBeInTheDocument();
+      fireEvent.keyDown(button, { key: 'd' });
+      expect(await screen.findByRole('dialog', { name: 'Download' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Wallpaper Details' })).not.toBeInTheDocument();
     } finally {
       view.unmount();
       client.clear();
@@ -224,7 +228,7 @@ describe('Wallpaper detail dialog', uiCompositionTests, () => {
       expect(within(dialog).getAllByText('Mar 1, 2026, 12:00 AM')).toHaveLength(2);
       expect(within(dialog).queryByText('Original')).not.toBeInTheDocument();
       expect(screen.getByText("This image isn't available here.")).toBeInTheDocument();
-      expect(screen.queryByText('Download original')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
     } finally {
       view.unmount();
       client.clear();
@@ -356,8 +360,7 @@ describe('Wallpaper detail admission errors', uiCompositionTests, () => {
         );
         expect(screen.queryByText('Wallpaper not found')).not.toBeInTheDocument();
         expect(screen.queryByText('private error')).not.toBeInTheDocument();
-        if (cached)
-          expect(screen.getByRole('button', { name: 'Download original' })).toBeInTheDocument();
+        if (cached) expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
         await vi.waitFor(() =>
           expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
         );

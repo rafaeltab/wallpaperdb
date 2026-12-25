@@ -119,6 +119,20 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       })),
     })),
   };
+  it('answers the details page about an Asset with every capability at the default limits', async () => {
+    const { query, inbound } = await setup();
+    inbound.wallpaperOutcome = { ...wallpaper, variants: [], asset: largestAsset };
+    const response = await query(`{getWallpaper(wallpaperId:"wlp_a"){
+      wallpaperId profileId uploadedAt updatedAt
+      profile{id version handle displayName picture{id} canonicalPath}
+      asset{id url capabilities{
+        kind format motion range gamut depth{kind bits baseBits mapBits} alpha
+        coverage{width height limits{maxWidth maxHeight maxPixels fits}}
+      }}
+    }}`);
+    expect(response.body.errors).toBeUndefined();
+    expect(response.body.data.getWallpaper.asset.capabilities).toHaveLength(86);
+  });
   // Limits are one level deeper than the default depth of 7 reaches in a list.
   const limits = `limits {
     maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits

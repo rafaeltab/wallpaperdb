@@ -176,20 +176,16 @@ export function source() {
 }
 
 export async function selectReady(context: ReturnType<typeof setup>) {
+  const earlier = context.decodes.length;
   const selected = context.editor.select(
     new File(['source'], 'portrait.png', { type: 'image/png' }),
     policy
   );
   const decoded = source();
-  await expect.poll(() => context.decodes.at(-1)?.signal.aborted).toBe(false);
-  required(context.decodes.at(-1)).result.resolve(decoded.picture);
+  await expect.poll(() => context.decodes.length).toBe(earlier + 1);
+  context.decodes[earlier].result.resolve(decoded.picture);
   await selected;
   return decoded;
 }
 
 export const canonical = new Blob(['processed'], { type: 'image/webp' });
-
-function required<T>(value: T): NonNullable<T> {
-  if (value === null || value === undefined) throw new Error('Expected a required test value');
-  return value;
-}

@@ -15,7 +15,7 @@ export interface UploadError {
   retryAfter?: number;
 }
 
-export interface UploadResponse {
+interface UploadResponse {
   wallpaperId: string;
   userId?: string;
   assetId?: string | null;

@@ -659,7 +659,6 @@ describe('Profiles capability', capabilityTests, () => {
     'graphql',
     'health',
     'help',
-    'ingestor',
     'login',
     'openapi',
     'profile',

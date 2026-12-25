@@ -1,5 +1,5 @@
 import { planQuarantine, decodeQuarantineReplay } from '@wallpaperdb/asset-core/quarantine';
-import { uploadEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
+import { publicationEnvelopeConformance as envelopeCases } from '@wallpaperdb/test-utils/event-contracts';
 import { AckPolicy, DeliverPolicy, headers } from 'nats';
 import {
   createDefaultTesterBuilder,
@@ -992,7 +992,7 @@ it.each(['single', 'chunked'])(
   'preserves repeated CloudEvent values through %s quarantine and replay',
   drivingAdapterIntegrationTests,
   async (mode) => {
-    const fixture = uploadEnvelopeConformance().find(
+    const fixture = envelopeCases().find(
       (entry) => entry.name === 'repeated binary source'
     );
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
@@ -1079,7 +1079,7 @@ it(
   'repairs a deduplicated legacy quarantine receipt that lost repeated headers',
   drivingAdapterIntegrationTests,
   async () => {
-    const fixture = uploadEnvelopeConformance().find(
+    const fixture = envelopeCases().find(
       (entry) => entry.name === 'repeated binary source'
     );
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
@@ -1158,7 +1158,7 @@ it(
   'durably quarantines an accepted input whose original headers nearly fill the broker header limit',
   drivingAdapterIntegrationTests,
   async () => {
-    const fixture = uploadEnvelopeConformance().find(
+    const fixture = envelopeCases().find(
       (entry) => entry.name === 'repeated binary source'
     );
     if (!fixture?.metadata) throw new Error('Missing ambiguous-envelope fixture');

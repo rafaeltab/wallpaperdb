@@ -2,7 +2,7 @@ import type { PictureDimensions } from '../index';
 
 function checkDimensions({ width, height }: PictureDimensions) {
   if (!width || !height) throw new Error('Choose a picture with valid dimensions.');
-  // Match Ingestor's validationLimits without coupling the browser to a backend workspace.
+  // Bound static browser decoding to 20,000 px per side and 100 MP before canonical reduction.
   if (width > 20000 || height > 20000)
     throw new Error('Picture exceeds 20,000 pixels per side. Choose a smaller picture.');
   if (width * height > 100_000_000)

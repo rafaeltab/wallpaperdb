@@ -50,22 +50,18 @@ function profileEvent(id: string) {
 }
 function wallpaperEvent(id: string) {
   return {
-    eventId: id,
-    eventType: 'wallpaper.uploaded',
-    timestamp: occurred,
-    wallpaper: {
-      id: `wp_${id}`,
-      userId: 'owner-before-profile',
-      fileType: 'image',
-      mimeType: 'image/png',
-      fileSizeBytes: 8,
-      width: 2,
-      height: 2,
-      aspectRatio: 1,
-      storageBucket: 'wallpapers',
-      storageKey: 'private-key',
-      originalFilename: 'wallpaper.png',
-      uploadedAt: occurred,
+    specversion: '1.0',
+    source: 'https://wallpaperdb/wallpaper',
+    id,
+    type: 'wallpaper.published',
+    time: occurred,
+    datacontenttype: 'application/json',
+    data: {
+      wallpaperId: `wp_${id}`,
+      contributorId: 'owner-before-profile',
+      assetId: `ast_${id}`,
+      firstSourceId: `src_${id}`,
+      initialAnalysisSourceId: `src_${id}`,
     },
   };
 }
@@ -356,7 +352,7 @@ it(
     await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at, trace_parent, trace_state) values
     ('legacy', 'profile.created', 'user_1', ${sql.json(legacy)}, ${occurred}, null, null),
     ('updated', 'profile.updated', 'user_1', ${sql.json(updated)}, ${occurred}, ${traceparent}, 'vendor=state'),
-    ('unrelated', 'wallpaper.uploaded', 'user_1', '{}'::jsonb, ${occurred}, null, null)`;
+    ('unrelated', 'wallpaper.published', 'user_1', '{}'::jsonb, ${occurred}, null, null)`;
     const runtime = ManagedRuntime.make(adapters());
     try {
       expect(
@@ -423,7 +419,7 @@ it(
     ('old-acknowledged', 'profile.created', 'user_1', '{}'::jsonb, '2030-01-01', '2030-01-01'),
     ('old-pending', 'profile.updated', 'user_1', '{}'::jsonb, '2030-01-01', null),
     ('new-acknowledged', 'profile.created', 'user_1', '{}'::jsonb, '2030-01-02', '2030-01-02'),
-    ('unrelated', 'wallpaper.uploaded', 'user_1', '{}'::jsonb, '2030-01-01', '2030-01-01')`;
+    ('unrelated', 'wallpaper.published', 'user_1', '{}'::jsonb, '2030-01-01', '2030-01-01')`;
     const runtime = ManagedRuntime.make(adapters());
     try {
       expect(
@@ -517,20 +513,22 @@ it(
       ).toBe(true);
       await connection
         .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('first')));
+        .publish('wallpaper.published', JSON.stringify(wallpaperEvent('first')));
       await expect.poll(() => accepted).toEqual(['wp_first']);
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
+            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership'))
+              .num_ack_pending
         )
         .toBe(0);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).config.max_deliver
+        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership')).config
+          .max_deliver
       ).toBe(-1);
     } finally {
       await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
     }
   }
@@ -570,8 +568,8 @@ it(
       await runtime.runPromise(ConsumerHealth);
       await connection
         .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('exhausted')));
-      await connection.jetstream().publish('wallpaper.uploaded', 'malformed-json');
+        .publish('wallpaper.published', JSON.stringify(wallpaperEvent('exhausted')));
+      await connection.jetstream().publish('wallpaper.published', 'malformed-json');
       await expect
         .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages, {
           timeout: 3000,
@@ -582,21 +580,22 @@ it(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
+            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership'))
+              .num_ack_pending
         )
         .toBe(0);
       const recorded = await manager.streams.getMessage('USER_QUARANTINE', {
         last_by_subj: 'user.quarantine',
       });
       const evidence = JSON.parse(new TextDecoder().decode(recorded.data));
-      expect(evidence.subject).toBe('wallpaper.uploaded');
+      expect(evidence.subject).toBe('wallpaper.published');
       expect(evidence.reason).toBe('exhausted');
       expect(JSON.parse(Buffer.from(evidence.data, 'base64').toString())).toEqual(
         wallpaperEvent('exhausted')
       );
     } finally {
       await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
     }
   }
@@ -657,12 +656,12 @@ it(
       await first.runPromise(ConsumerHealth);
       await connection
         .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('replica-retry')));
+        .publish('wallpaper.published', JSON.stringify(wallpaperEvent('replica-retry')));
       await expect.poll(() => healthy(first)).toBe(false);
       // Keep replica A occupied so replica B receives the delayed retry.
       await connection
         .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('replica-blocker')));
+        .publish('wallpaper.published', JSON.stringify(wallpaperEvent('replica-blocker')));
       await Effect.runPromise(Deferred.await(blockerStarted));
       await second.runPromise(ConsumerHealth);
       await expect
@@ -680,7 +679,7 @@ it(
       await Effect.runPromise(Deferred.succeed(releaseBlocker, undefined));
       await first.dispose();
       await second.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
     }
   }
@@ -719,7 +718,7 @@ it.each([20, 200])(
       metadata.set('ce-source', 'https://original.example');
       const input = await connection
         .jetstream()
-        .publish('wallpaper.uploaded', original, { headers: metadata });
+        .publish('wallpaper.published', original, { headers: metadata });
       await expect
         .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages)
         .toBe(1);
@@ -727,22 +726,26 @@ it.each([20, 200])(
         .poll(() => runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check())))
         .toBe(false);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
+        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership'))
+          .num_ack_pending
       ).toBe(1);
       // Stop in-flight retries before purging, or a retry can verify a chunk that the purge then deletes.
       await runtime.dispose();
-      const stopped = await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership');
+      const stopped = await manager.consumers.info(
+        'WALLPAPER',
+        'user-wallpaper-publication-ownership'
+      );
       expect(stopped.ack_floor.stream_seq).toBeLessThan(input.seq);
       // Force a fetched, unacknowledged delivery independently of the old worker's shutdown timing.
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.consumers.add('WALLPAPER', stopped.config);
       const stoppedConsumer = await connection
         .jetstream()
-        .consumers.get('WALLPAPER', 'user-wallpaper-ownership');
+        .consumers.get('WALLPAPER', 'user-wallpaper-publication-ownership');
       const strandedRetry = await stoppedConsumer.next({ expires: 5000 });
       expect(strandedRetry?.info.streamSequence).toBe(input.seq);
       // Recreate the stopped durable so a fetched retry cannot hold recovery until its ACK deadline.
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       // Purge leaves deduplication IDs alive. A repeated PubAck must be verified against actual evidence.
       await manager.streams.purge('USER_QUARANTINE');
       await manager.streams.update('USER_QUARANTINE', { max_msgs: -1 });
@@ -782,8 +785,8 @@ it.each([20, 200])(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor
-              .stream_seq,
+            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership'))
+              .ack_floor.stream_seq,
           { timeout: 5000 }
         )
         .toBe(input.seq);
@@ -792,7 +795,7 @@ it.each([20, 200])(
       ).toBe(true);
     } finally {
       await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
       await manager.streams.update('USER_QUARANTINE', { max_msgs: -1, max_msg_size: -1 });
     }
@@ -836,7 +839,7 @@ it(
       await runtime.runPromise(ConsumerHealth);
       await connection
         .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('drain')));
+        .publish('wallpaper.published', JSON.stringify(wallpaperEvent('drain')));
       await Effect.runPromise(Deferred.await(started).pipe(Effect.timeout(2000)));
       const closing = runtime.dispose();
       await Effect.runPromise(Deferred.succeed(finish, undefined));
@@ -845,12 +848,13 @@ it(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
+            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership'))
+              .num_ack_pending
         )
         .toBe(0);
     } finally {
       await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
     }
   }
@@ -893,203 +897,19 @@ it(
       await runtime.runPromise(ConsumerHealth);
       await connection
         .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('interrupted')));
+        .publish('wallpaper.published', JSON.stringify(wallpaperEvent('interrupted')));
       await Effect.runPromise(Deferred.await(started).pipe(Effect.timeout(2000)));
       await runtime.dispose();
       expect(interrupted).toBe(true);
       const consumer = await connection
         .jetstream()
-        .consumers.get('WALLPAPER', 'user-wallpaper-ownership');
+        .consumers.get('WALLPAPER', 'user-wallpaper-publication-ownership');
       const replay = await consumer.next({ expires: 1000 });
       expect(replay?.json()).toEqual(wallpaperEvent('interrupted'));
       replay?.ack();
     } finally {
       await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
-      await manager.streams.purge('WALLPAPER');
-    }
-  }
-);
-
-it(
-  'accepts structured and binary CloudEvents while quarantining contradictory or malformed envelopes',
-  drivingAdapterIntegrationTests,
-  async () => {
-    const options = {
-      url: nats.getConnectionUrl(),
-      stream: 'WALLPAPER',
-      serviceName: 'user-envelope-contract',
-      retryDelayMs: 10,
-      shutdownTimeoutMs: 200,
-    };
-    const accepted: string[] = [];
-    const runtime = ManagedRuntime.make(
-      ownershipConsumerLayer(options).pipe(
-        Layer.provide(brokerLayer(options)),
-        Layer.provide(
-          Layer.succeed(Maintenance, {
-            ...maintenanceStub(),
-            recordWallpaperOwnership: (ownership) =>
-              Effect.sync(() => {
-                accepted.push(ownership.wallpaperId);
-              }),
-          })
-        )
-      )
-    );
-    const manager = await connection.jetstreamManager();
-    const metadata = headers();
-    for (const [key, value] of Object.entries({
-      specversion: '1.0',
-      source: 'https://wallpaperdb/ingestor',
-      id: 'binary',
-      type: 'wallpaper.uploaded',
-      time: occurred,
-    }))
-      metadata.set(`ce-${key}`, value);
-    try {
-      await runtime.runPromise(ConsumerHealth);
-      const js = connection.jetstream();
-      await js.publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('binary')), {
-        headers: metadata,
-      });
-      await js.publish(
-        'wallpaper.uploaded',
-        JSON.stringify({
-          specversion: '1.0',
-          source: 'https://wallpaperdb/ingestor',
-          id: 'structured',
-          type: 'wallpaper.uploaded',
-          time: occurred,
-          datacontenttype: 'application/json',
-          data: { wallpaper: wallpaperEvent('structured').wallpaper },
-        })
-      );
-      await js.publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('contradiction')), {
-        headers: metadata,
-      });
-      await js.publish(
-        'wallpaper.uploaded',
-        JSON.stringify({
-          ...wallpaperEvent('malformed-structured'),
-          specversion: '1.0',
-          source: 'https://wallpaperdb/ingestor',
-          id: 'malformed-structured',
-          type: 'wallpaper.uploaded',
-          time: occurred,
-          datacontenttype: 'text/html',
-        })
-      );
-      await expect.poll(() => accepted).toEqual(['wp_binary', 'wp_structured']);
-      await expect
-        .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages)
-        .toBe(2);
-    } finally {
-      await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
-      await manager.streams.purge('WALLPAPER');
-    }
-  }
-);
-
-it(
-  'requires envelope agreement on identity and extensions before ownership projection',
-  drivingAdapterIntegrationTests,
-  async () => {
-    const options = {
-      url: nats.getConnectionUrl(),
-      stream: 'WALLPAPER',
-      serviceName: 'user-envelope-agreement',
-      retryDelayMs: 10,
-      shutdownTimeoutMs: 200,
-    };
-    const accepted: Array<{ wallpaperId: string; profileId: string }> = [];
-    const runtime = ManagedRuntime.make(
-      ownershipConsumerLayer(options).pipe(
-        Layer.provide(brokerLayer(options)),
-        Layer.provide(
-          Layer.succeed(Maintenance, {
-            ...maintenanceStub(),
-            recordWallpaperOwnership: (ownership) =>
-              Effect.sync(() => {
-                accepted.push(ownership);
-              }),
-          })
-        )
-      )
-    );
-    const manager = await connection.jetstreamManager();
-    const structured = {
-      specversion: '1.0',
-      source: 'https://wallpaperdb/ingestor',
-      id: 'agreed',
-      type: 'wallpaper.uploaded',
-      time: occurred,
-      datacontenttype: 'application/json',
-      correlationid: 'upload-command',
-      causationid: 'upload-accepted',
-      causationsource: 'https://wallpaperdb/uploader',
-      data: { wallpaper: wallpaperEvent('agreed').wallpaper },
-    };
-    const metadata = headers();
-    for (const [key, value] of Object.entries({
-      specversion: '1.0',
-      source: structured.source,
-      id: 'agreed',
-      type: 'wallpaper.uploaded',
-      time: occurred,
-      correlationid: 'upload-command',
-      causationid: 'upload-accepted',
-      causationsource: 'https://wallpaperdb/uploader',
-    }))
-      metadata.set(`ce-${key}`, value);
-    try {
-      await runtime.runPromise(ConsumerHealth);
-      const js = connection.jetstream();
-      await js.publish('wallpaper.uploaded', JSON.stringify(structured), { headers: metadata });
-      metadata.set('ce-source', 'https://another-producer.example');
-      await js.publish('wallpaper.uploaded', JSON.stringify(structured), { headers: metadata });
-      metadata.set('ce-source', structured.source);
-      metadata.set('ce-time', '2030-01-01T00:00:01.000Z');
-      await js.publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('agreed')), {
-        headers: metadata,
-      });
-      metadata.set('ce-time', occurred);
-      metadata.set('ce-source', 'not-a-uri');
-      await js.publish('wallpaper.uploaded', JSON.stringify(wallpaperEvent('agreed')), {
-        headers: metadata,
-      });
-      const invalidOwner = {
-        ...wallpaperEvent('missing-owner'),
-        wallpaper: { ...wallpaperEvent('missing-owner').wallpaper, userId: null },
-      };
-      await js.publish('wallpaper.uploaded', JSON.stringify(invalidOwner));
-      metadata.set('ce-source', structured.source);
-      for (const extension of ['correlationid', 'causationid', 'causationsource'] as const) {
-        metadata.set(`ce-${extension}`, 'contradiction');
-        await js.publish('wallpaper.uploaded', JSON.stringify(structured), { headers: metadata });
-        metadata.delete(`ce-${extension}`);
-        await js.publish('wallpaper.uploaded', JSON.stringify(structured), { headers: metadata });
-        metadata.set(`ce-${extension}`, structured[extension]);
-        await js.publish(
-          'wallpaper.uploaded',
-          JSON.stringify({ ...structured, [extension]: undefined }),
-          { headers: metadata }
-        );
-      }
-      await expect
-        .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages)
-        .toBe(13);
-      await expect
-        .poll(
-          async () =>
-            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
-        )
-        .toBe(0);
-      expect(accepted).toEqual([{ wallpaperId: 'wp_agreed', profileId: 'owner-before-profile' }]);
-    } finally {
-      await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
     }
   }
@@ -1172,7 +992,7 @@ it(
         { payload: JSON.stringify({ ...event, specversion: undefined }) },
         { payload: JSON.stringify({ ...event, source: 'invalid-uri' }) },
         { payload: JSON.stringify({ ...event, time: 'invalid-time' }) },
-        { payload: JSON.stringify({ ...event, type: 'wallpaper.uploaded' }) },
+        { payload: JSON.stringify({ ...event, type: 'wallpaper.other' }) },
         { payload: JSON.stringify({ ...event, datacontenttype: 'text/plain' }) },
         { payload: JSON.stringify(event.data) },
       ];
@@ -1218,13 +1038,8 @@ it(
         (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership')).config
           .filter_subject
       ).toBe('wallpaper.published');
-      expect(
-        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).config
-          .filter_subject
-      ).toBe('wallpaper.uploaded');
     } finally {
       await runtime.dispose();
-      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
       await manager.consumers.delete('WALLPAPER', 'user-wallpaper-publication-ownership');
       await manager.streams.purge('WALLPAPER');
     }

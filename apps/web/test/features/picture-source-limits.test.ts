@@ -95,7 +95,7 @@ const formats = [
 ];
 
 it.each(formats)(
-  'rejects $name over Ingestor’s 100MP limit before decoding',
+  'rejects $name over the 100MP limit before decoding',
   drivenAdapterUnitTests,
   async ({ source }) => {
     const decode = vi.fn(() => {
@@ -118,7 +118,7 @@ it.each([
   { name: 'WebP canvas width', source: webp(20001, 1, 'VP8X') },
   { name: 'WebP canvas height', source: webp(1, 20001, 'VP8X') },
 ])(
-  'rejects $name over Ingestor’s axis limit before starting a worker',
+  'rejects $name over the 20,000-pixel axis limit before starting a worker',
   drivenAdapterUnitTests,
   async ({ source }) => {
     const worker = vi.fn(
@@ -138,7 +138,7 @@ it.each([
 );
 
 it.each(formats)(
-  'accepts $name at Ingestor’s 100MP boundary',
+  'accepts $name at the 100MP boundary',
   drivenAdapterUnitTests,
   async ({ source }) => {
     vi.stubGlobal('OffscreenCanvas', vi.fn());
@@ -165,7 +165,7 @@ it.each(formats)(
 );
 
 it.each([png, jpeg])(
-  'accepts Ingestor’s exact 20,000-pixel axis boundary',
+  'accepts the exact 20,000-pixel axis boundary',
   drivenAdapterUnitTests,
   async (source) => {
     vi.stubGlobal('OffscreenCanvas', vi.fn());

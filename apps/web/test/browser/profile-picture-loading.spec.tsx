@@ -207,6 +207,13 @@ describe('an Asset picture that is replaced at the same URL', componentTests, ()
         return Array.from(context.getImageData(1, 1, 1, 1).data.slice(0, 3)).join();
       });
   }
+  /** Every request that asked whether a picture is still current. */
+  const checks = (base: string) =>
+    performance
+      .getEntriesByType('resource')
+      .filter((entry) => entry instanceof PerformanceResourceTiming)
+      .filter(({ initiatorType, name }) => initiatorType === 'fetch' && name.includes(`${base}/`))
+      .map(({ name }) => name);
   const red = '255,0,0';
   const blue = '0,0,255';
 
@@ -231,7 +238,10 @@ describe('an Asset picture that is replaced at the same URL', componentTests, ()
     act(() => {
       client.setQueryData(profileQueryKey(owner.id), { ...owner }, { updatedAt: 2000 });
     });
+    // Rerender while the pictures are being checked.
+    view.rerender(pictures('page'));
     await expect.poll(colors).toEqual([blue, blue]);
+    expect(checks(base)).toEqual([...new Set(checks(base))]);
     view.rerender(pictures('page', 'preview'));
     await expect.poll(colors).toEqual([blue, blue, blue]);
   });

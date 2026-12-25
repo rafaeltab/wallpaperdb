@@ -12,7 +12,6 @@ const templatePaths = [
 	"infra/.env.example",
 	"apps/asset/.env.example",
 	"apps/user/.env.example",
-	"apps/color-extractor/.env.example",
 ];
 
 for (const path of templatePaths) {

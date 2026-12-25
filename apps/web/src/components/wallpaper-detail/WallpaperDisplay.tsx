@@ -3,7 +3,7 @@ import { WallpaperImage, WallpaperImageNotice } from '@/components/wallpaper-ima
 import { useWallpaperImage } from '@/features/wallpaper-delivery/adapters/react';
 import type { WallpaperAsset } from '@/lib/graphql/types';
 
-/** The page is at most as wide as this, in the pixels of a sharp 4K screen. */
+/** Enough for a Wallpaper that fills a 4K screen. */
 const largestWidth = 3840;
 
 /**

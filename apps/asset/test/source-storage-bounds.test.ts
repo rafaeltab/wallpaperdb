@@ -358,7 +358,10 @@ describe('source storage operational bounds', drivenAdapterIntegrationTests, () 
         )
       );
       expect(Exit.isFailure(stalledInspect)).toBe(true);
-      expect(JSON.stringify(stalledInspect)).toContain('"bound":"deadline"');
+      // The open's own deadline and the inspection's end together; neither blames the picture.
+      expect(JSON.stringify(stalledInspect)).toMatch(
+        /"operation":"open-candidate".*"bound":"deadline"|"bound":"capacity"/
+      );
       stall = false;
       await vi.waitFor(
         async () => {

@@ -67,6 +67,18 @@ function ownReservations(budget: StagedByteBudget) {
   };
 }
 
+/** Passes a picture through, and tells whether all of it arrived. */
+function arrivals(bytes: AsyncIterable<Uint8Array>) {
+  let complete = false;
+  return {
+    complete: () => complete,
+    bytes: (async function* () {
+      yield* bytes;
+      complete = true;
+    })(),
+  };
+}
+
 const staticHdrModels: ReadonlySet<string> = new Set(['hdr-pq-avif', 'hdr-hlg-avif']);
 
 const croppable = (facts: SourceFacts, limits: AnimationLimits) => {
@@ -228,25 +240,23 @@ export function pictureCropLayer(options: Options) {
             if (!pixels) return Effect.succeed({ kind: 'invalid-crop' });
             if (disposed) return Effect.fail(bounded('shutdown', 'shutting-down'));
             const scratch = ownReservations(options.stagedBudget);
-            let started = false;
-            const work = Effect.suspend(() => {
-              started = true;
-              return run(job, pixels, scratch).pipe(
-                Effect.catchTag('SourceFailure', (failure) =>
-                  failure.bound === 'capacity' && scratch.exceeded()
-                    ? Effect.succeed({ kind: 'processing-limit-exceeded' } as const)
-                    : Effect.fail(failure)
-                )
-              );
-            });
+            const input = arrivals(job.bytes);
+            const work = run({ ...job, bytes: input.bytes }, pixels, scratch).pipe(
+              Effect.catchTag('SourceFailure', (failure) =>
+                failure.bound === 'capacity' && scratch.exceeded()
+                  ? Effect.succeed({ kind: 'processing-limit-exceeded' } as const)
+                  : Effect.fail(failure)
+              )
+            );
             return native.run('foreground', work).pipe(
               Effect.catchTag('NativeCapacityExceeded', (cause) =>
                 Effect.fail(bounded('capacity', cause))
               ),
               Effect.timeoutOrElse({
                 duration: options.timeoutMs,
-                // A crop that never got a slot says nothing about the picture.
-                orElse: () => Effect.fail(bounded(started ? 'deadline' : 'capacity', 'timeout')),
+                // Until all of the picture arrived, the wait was for a slot or for storage.
+                orElse: () =>
+                  Effect.fail(bounded(input.complete() ? 'deadline' : 'capacity', 'timeout')),
               }),
               Effect.mapError((error) =>
                 disposed && !error.bound ? bounded('shutdown', error.cause) : error

@@ -1,8 +1,8 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { type DeliveryProblem, wallpaperImage } from '@/features/wallpaper-delivery';
+import type { DeliveryProblem } from '@/features/wallpaper-delivery';
 import { useOriginalFacts } from '@/features/wallpaper-delivery/adapters/react';
-import { describeOriginal } from '@/features/wallpaper-details';
+import { describeOriginal, onlyNativeSize } from '@/features/wallpaper-details';
 import type { IdentifiedWallpaperAsset } from '@/lib/graphql/types';
 import { formatAspectRatio } from '@/lib/utils/wallpaper';
 
@@ -17,10 +17,13 @@ const explanations: Record<DeliveryProblem['kind'], string> = {
 
 export function OriginalCard({ asset }: { asset: IdentifiedWallpaperAsset }) {
   const { facts, problem, retrying, retry } = useOriginalFacts(asset.id);
-  const { width, height } = facts ?? wallpaperImage(asset);
+  const size = facts ?? onlyNativeSize(asset.capabilities);
   const rows = [
-    { label: 'Size', value: `${width}×${height}` },
-    { label: 'Aspect ratio', value: formatAspectRatio(width / height) },
+    { label: 'Size', value: size ? `${size.width}×${size.height}` : 'Unknown' },
+    {
+      label: 'Aspect ratio',
+      value: size ? formatAspectRatio(size.width / size.height) : 'Unknown',
+    },
     ...(facts ? describeOriginal(facts) : []),
   ];
 

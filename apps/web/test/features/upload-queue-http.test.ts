@@ -203,6 +203,32 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
     expect(new Set(keys).size).toBe(5 + 3 - 1);
   });
 
+  it.each(['failed', 'published'])(
+    'starts over when a taken-over Wallpaper turns out to be %s',
+    async (state) => {
+      const { keys, held } = services();
+      const queue = createBrowserUploadQueue();
+      queue.activate();
+      queue.addFiles(images(2));
+      await vi.advanceTimersByTimeAsync(0);
+      const [, unused] = keys;
+      queue.cancelAll();
+      const respond = fetch;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const response = await respond(url, init);
+        const key = new Headers(init.headers).get('Idempotency-Key');
+        return key === unused ? Response.json({ ...(await response.json()), state }) : response;
+      });
+      queue.addFiles(images(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(keys).toHaveLength(4);
+      expect(held.at(-1)?.asset).toBe(keys[3]);
+      held.at(-1)?.release();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(queue.getSnapshot().counts).toMatchObject({ total: 1, success: 1 });
+    }
+  );
+
   it('never gives a Wallpaper to another file once an image may have reached it', async () => {
     const { keys } = services();
     const respond = fetch;

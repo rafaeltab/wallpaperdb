@@ -15,6 +15,12 @@ export function createBrowserUploadQueue() {
   const reusableUntil = new Map<string, number>();
   let spareKeys: string[] = [];
   const isReusable = (key: string) => (reusableUntil.get(key) ?? 0) > Date.now();
+  const takenOver = new Set<string>();
+  function takeSpareKey() {
+    const key = spareKeys.shift();
+    if (key) takenOver.add(key);
+    return key;
+  }
   let batch = browserCreationBatch();
   let active = 0;
   return createUploadQueue<File>({
@@ -22,7 +28,7 @@ export function createBrowserUploadQueue() {
     upload(file) {
       const controller = new AbortController();
       spareKeys = spareKeys.filter(isReusable);
-      const key = keys.get(file) ?? spareKeys.shift() ?? browserUuid();
+      let key = keys.get(file) ?? takeSpareKey() ?? browserUuid();
       keys.set(file, key);
       // A new batch reads the current upload policy.
       if (active === 0) batch = browserCreationBatch();
@@ -37,8 +43,17 @@ export function createBrowserUploadQueue() {
           reusableUntil.set(key, 0);
         },
       });
+      const begin: typeof api.begin = async (_key, signal) => {
+        const wallpaper = await api.begin(key, signal);
+        const isFinal = wallpaper.state === 'failed' || wallpaper.state === 'published';
+        if (!isFinal || !takenOver.has(key) || !isReusable(key)) return wallpaper;
+        // Something else ended this creation before this file's image was sent.
+        key = browserUuid();
+        keys.set(file, key);
+        return api.begin(key, signal);
+      };
       return {
-        result: uploadWallpaperWithDetails(file, key, controller.signal, api)
+        result: uploadWallpaperWithDetails(file, key, controller.signal, { ...api, begin })
           .then((result) => {
             // Only an interrupted creation is known to accept another file.
             const interrupted =

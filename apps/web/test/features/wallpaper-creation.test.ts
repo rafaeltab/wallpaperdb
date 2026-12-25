@@ -324,3 +324,36 @@ it(
     expect(waits).toEqual([false]);
   }
 );
+
+it.each([
+  ['published', 'published'],
+  ['accepting-source', 'Sources changed'],
+] as const)(
+  'reads a refused intent for an accepted Source from a Wallpaper that is %s',
+  capabilityTests,
+  async (state, outcome) => {
+    const upload = uploadFirstSource(
+      {
+        ...readySourceApi,
+        status: async () => ({ ...awaitingWallpaper, state }),
+        candidate: async () => ({ ...readyCandidate, status: 'accepted' }),
+        expectSource: async () => {
+          throw new Error('Sources changed');
+        },
+        accept: async () => {
+          throw new Error('Already accepted');
+        },
+        wait: async () => {},
+      },
+      { value: 'image', size: 80 },
+      'key',
+      new AbortController().signal
+    );
+    await expect(
+      upload.then(
+        ({ kind }) => kind,
+        ({ message }) => message
+      )
+    ).resolves.toBe(outcome);
+  }
+);

@@ -17,6 +17,8 @@ const LONGEST_OUTAGE_COOLDOWN = 16;
 
 interface Attempt {
   readonly id: string;
+  /** The pause after which it started. */
+  readonly round: number;
   cancel: () => void;
   hasStartedSending: () => boolean;
 }
@@ -65,6 +67,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
   const outageFailures = new Map<string, number>();
   /** Consecutive pauses without any answer from the services. */
   let outagePauses = 0;
+  let round = 0;
   const listeners = new Set<() => void>();
 
   function publish() {
@@ -102,6 +105,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       if (enabled) cancelTimer = dependencies.clock.schedule(remaining, resumeQueue);
     } else {
       state = { ...state, pausedUntil: null };
+      round++;
       retryInterruptedFiles();
     }
     publish();
@@ -111,6 +115,10 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
   function resetRetries() {
     forgetInterruptedFiles();
     automaticRetries.clear();
+    resetOutage();
+  }
+
+  function resetOutage() {
     outageFailures.clear();
     outagePauses = 0;
   }
@@ -136,26 +144,29 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     pause(retryDelay(retryAfter, DEFAULT_COOLDOWN.rate_limit * 2 ** retries));
   }
 
-  function pauseForOutage(id: string, error: UploadError) {
-    let retry = true;
+  function pauseForOutage(id: string, error: UploadError, startedIn: number) {
     // An offline browser explains the failure, and a stopped queue keeps its files for later.
-    if (dependencies.isOnline() && !state.isStopped) {
-      const failures = (outageFailures.get(id) ?? 0) + 1;
-      outageFailures.set(id, failures);
-      if (!cooldownCharged) outagePauses++;
+    const online = dependencies.isOnline();
+    if (!online) resetOutage();
+    const failures = online && !state.isStopped ? (outageFailures.get(id) ?? 0) + 1 : 0;
+    outageFailures.set(id, failures);
+    // An upload from before the last pause says nothing about the service after it.
+    const startsPause = !cooldownCharged && startedIn === round;
+    if (startsPause) {
       cooldownCharged = true;
-      if (outagePauses > MAX_OUTAGE_RETRIES) {
+      if (failures > 0) outagePauses++;
+      if (outagePauses > MAX_OUTAGE_RETRIES && !state.isStopped) {
         failPendingFiles(error);
         return;
       }
-      retry = failures <= MAX_OUTAGE_RETRIES;
     }
-    if (retry) {
+    if (failures <= MAX_OUTAGE_RETRIES) {
       interruptedIds.add(id);
       updateFile(id, { status: 'pending' });
     }
     const seconds = DEFAULT_COOLDOWN.unavailable * 2 ** Math.max(0, outagePauses - 1);
-    pause(retryDelay(error.retryAfter, Math.min(seconds, LONGEST_OUTAGE_COOLDOWN)));
+    if (startsPause || error.retryAfter)
+      pause(retryDelay(error.retryAfter, Math.min(seconds, LONGEST_OUTAGE_COOLDOWN)));
   }
 
   /** Testing every file against a dead service would take minutes, so they all wait for the user. */
@@ -177,7 +188,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     if (enabled && !state.isStopped) cancelTimer = dependencies.clock.schedule(delay, resumeQueue);
   }
 
-  function settle(id: string, result: UploadResult) {
+  function settle({ id, round: startedIn }: Attempt, result: UploadResult) {
     if (result.error?.type !== 'unavailable') outagePauses = 0;
     if (result.pending && result.response) {
       updateFile(id, { status: 'confirming', response: result.response, error: undefined });
@@ -192,7 +203,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       const error = result.error ?? { type: 'server', message: 'Upload returned no result' };
       updateFile(id, { status: 'failed', error });
       if (error.type === 'rate_limit') pauseForRateLimit(id, error.retryAfter);
-      if (error.type === 'unavailable') pauseForOutage(id, error);
+      if (error.type === 'unavailable') pauseForOutage(id, error, startedIn);
     }
     state = { ...state, isProcessing: active.size > 0 };
     if (
@@ -226,7 +237,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     // Cancelled requests may settle even when their transport ignores cancellation.
     if (active.get(attempt.id) !== attempt) return;
     active.delete(attempt.id);
-    settle(attempt.id, result);
+    settle(attempt, result);
   }
 
   function nextFile() {
@@ -237,14 +248,19 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     return pending.sort((a, b) => failures(a) - failures(b))[0];
   }
 
-  function processNext() {
+  function hasFreeSlot() {
+    if (active.size >= dependencies.maxActiveUploads) return false;
     // After a failed retry one file tests the service, and the others wait for its result.
-    const limit = outagePauses < 2 ? dependencies.maxActiveUploads : 1;
-    while (enabled && !state.isPaused && !state.isStopped && active.size < limit) {
+    return outagePauses < 2 || ![...active.values()].some((attempt) => attempt.round === round);
+  }
+
+  function processNext() {
+    while (enabled && !state.isPaused && !state.isStopped && hasFreeSlot()) {
       const next = nextFile();
       if (!next) return;
       const attempt: Attempt = {
         id: next.id,
+        round,
         cancel: () => {},
         hasStartedSending: () => false,
       };
@@ -332,8 +348,9 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     },
     retryFailed() {
       for (const file of state.files) {
-        if (file.status === 'failed') forgetFileRetries(file.id);
+        if (file.status === 'failed') automaticRetries.delete(file.id);
       }
+      resetOutage();
       state = {
         ...state,
         files: state.files.map((file) =>
@@ -357,6 +374,9 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       state = { ...state, isStopped: true, isPaused: false };
       publish();
     },
-    resumeQueue,
+    resumeQueue() {
+      resetOutage();
+      resumeQueue();
+    },
   };
 }

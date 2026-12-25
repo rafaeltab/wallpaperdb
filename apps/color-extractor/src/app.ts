@@ -1,6 +1,7 @@
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { assetAnalysisInputsLayer } from './adapters/analysis-inputs/index.js';
+import { deletionSweepLayer } from './adapters/deletion-sweep/index.js';
 import {
   AnalysisConsumerHealth,
   DeletionConsumerHealth,
@@ -57,11 +58,14 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
         )
       )
     ),
-    natsDeletionConsumerLayer({
-      ...eventOptions,
-      wallpaperStream: config.natsStream,
-      assetStream: config.assetStream,
-    }).pipe(Layer.provide(deletedAssetsLayer.pipe(Layer.provide(measurements)))),
+    Layer.merge(
+      natsDeletionConsumerLayer({
+        ...eventOptions,
+        wallpaperStream: config.natsStream,
+        assetStream: config.assetStream,
+      }),
+      deletionSweepLayer
+    ).pipe(Layer.provide(deletedAssetsLayer.pipe(Layer.provide(measurements)))),
     operatorNotificationLayer({
       ...config.analysis.operatorNotification,
       retryDelayMs: options.operatorRetryDelayMs,

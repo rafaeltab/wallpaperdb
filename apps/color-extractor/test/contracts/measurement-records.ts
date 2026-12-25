@@ -117,6 +117,20 @@ export function measurementRecordsContract(classification: TestOptions, records:
       expect(await records((store) => store.find(neighbor))).toEqual({ ...red, revision: 1 });
     });
 
+    it('refuses an Asset until its first deletion is old enough to remove', async () => {
+      const day = (date: number) => new Date(Date.UTC(2020, 0, date));
+      const source = measuredSource('expiring');
+      await records((store) => store.forget(['expiring'], day(1)));
+      await records((store) => store.forget(['expiring', 'expiring-later'], day(3)));
+      expect(await records((store) => store.removeDeletionsUntil(new Date(+day(1) - 1)))).toBe(0);
+      expect(await records((store) => store.find(source))).toBe('deleted');
+      expect(await records((store) => store.removeDeletionsUntil(day(1)))).toBe(1);
+      expect(await records((store) => store.find(source))).toBeUndefined();
+      expect(await records((store) => store.find(measuredSource('expiring-later')))).toBe(
+        'deleted'
+      );
+    });
+
     it('keeps no measurement that races with the deletion of its Asset', async () => {
       const ids = Array.from({ length: 20 }, (_, index) => `ending-${index}`);
       await Promise.all(

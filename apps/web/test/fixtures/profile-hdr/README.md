@@ -1,0 +1,1 @@
+These small synthetic gradients contain no photo and no private metadata. The Android gain-map JPEGs were encoded with [Google libultrahdr](https://github.com/google/libultrahdr/tree/66821e0a261aa3a06c0e7c889f52eced52850be1) (`UHDR_WRITE_XMP` or `UHDR_WRITE_ISO` only), the AVIFs with `avifenc`, and the HEIC with `heif-enc`, both from Alpine 3.22.

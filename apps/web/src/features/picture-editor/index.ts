@@ -9,8 +9,10 @@ export type {
   PictureEditorSnapshot,
   PictureCommand,
   PictureSaveResult,
+  RecognizedPicture,
 } from './contract';
 export { createPictureEditor } from './workflow';
+export { unclearPictureMessage } from './refusal';
 export { PictureSaveError, savePicture } from './saving';
 export type { PictureAttachment, PictureCandidate, PictureSavingApi } from './saving';
 export {

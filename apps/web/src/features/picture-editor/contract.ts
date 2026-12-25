@@ -58,6 +58,23 @@ export interface PictureSource<Bytes> extends PictureDimensions {
   dispose: () => void;
 }
 
+/** An HDR picture that Asset can learn to crop without losing its HDR. */
+export type HdrPictureModel =
+  | 'pq-avif'
+  | 'hlg-avif'
+  | 'animated-pq-avif'
+  | 'android-gain-map-jpeg'
+  | 'old-apple-gain-map-jpeg'
+  | 'new-apple-gain-map-jpeg';
+
+/** What a chosen file says about itself, read without decoding it. */
+export type RecognizedPicture =
+  /** Nothing in the file signals HDR. */
+  | { readonly kind: 'sdr' }
+  | { readonly kind: 'hdr'; readonly model: HdrPictureModel }
+  /** `unclear` means that its HDR signals are damaged or contradict each other. */
+  | { readonly kind: 'refused'; readonly reason: 'unsupported-hdr' | 'heic' | 'unclear' };
+
 export interface PictureSelection<Input, Bytes> {
   file: Input;
   expectedVersion: number | null;
@@ -86,6 +103,8 @@ export interface PictureEditorDependencies<Input, Bytes> {
   /** Only an edit needs `asset`, which can fail or hang while Asset is down. */
   refresh: () => Promise<{ version: number; asset: Promise<PictureAsset | null> }>;
   notify: (message: string) => void;
+  recognize: (file: Input, signal: AbortSignal) => Promise<RecognizedPicture>;
+  /** Reads an SDR picture. It would turn an HDR one into SDR. */
   openSource: (
     file: Input,
     signal: AbortSignal,
@@ -111,6 +130,8 @@ export interface PictureEditorSnapshot<Input, Bytes> {
   /** Whether `cancel` still stops the save in progress. */
   saveCancellable: boolean;
   error: string | null;
+  /** Why the last chosen file was not opened. An open edit is unaffected. */
+  refusal: string | null;
   recovery: 'required' | 'review' | null;
 }
 

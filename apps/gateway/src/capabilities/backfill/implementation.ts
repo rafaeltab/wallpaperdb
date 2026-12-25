@@ -5,12 +5,12 @@ import {
   type BackfillPage,
   type BackfillProgress,
   type BackfillRecord,
-  Backfills,
   type BackfillSource,
   BackfillSources,
   type BackfillStart,
   type BackfillStatus,
   BackfillStore,
+  Backfills,
   type CatalogueState,
   LiveProjection,
 } from './contract.js';
@@ -199,7 +199,15 @@ export const backfillLayer: Layer.Layer<
 
     return Backfills.of({
       catalogue: () => Ref.get(state),
-      start,
+      start: Effect.fnUntraced(function* ({ operator }, source) {
+        const started = yield* start(source);
+        yield* Effect.logInfo('An operator asked for a backfill', {
+          operator,
+          source,
+          outcome: started._tag,
+        });
+        return started;
+      }),
       advance,
       status: Effect.fn('catalogue.backfill.status')(function* () {
         const records = yield* store.records(names);

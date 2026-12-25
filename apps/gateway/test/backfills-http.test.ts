@@ -67,18 +67,18 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
     ['AlreadyRunning', 409, { title: 'Backfill already running' }],
     ['UnknownSource', 404, { title: 'Not found' }],
   ] as const)('answers a start that is %s with %i', async (_tag, status, body) => {
-    const started: string[] = [];
+    const started: [string, string][] = [];
     const response = await respond(
       { method: 'POST', url: '/internal/backfills/profiles' },
       {
-        start: (source) =>
+        start: ({ operator }, source) =>
           Effect.sync(() => {
-            started.push(source);
+            started.push([operator, source]);
             return { _tag };
           }),
       }
     );
-    expect(started).toEqual(['profiles']);
+    expect(started).toEqual([['operator', 'profiles']]);
     expect(response.statusCode).toBe(status);
     expect(response.json()).toMatchObject(body);
   });

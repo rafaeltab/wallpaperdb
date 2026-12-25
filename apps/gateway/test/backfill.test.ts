@@ -8,12 +8,12 @@ import {
   type BackfillSource,
   BackfillSources,
   BackfillSourceUnavailable,
-  type BackfillStore as Store,
   BackfillStore,
   Backfills,
   backfillLayer,
   LiveProjection,
   LiveProjectionUnavailable,
+  type BackfillStore as Store,
 } from '../src/capabilities/backfill/index.js';
 import {
   type ProjectionChange,
@@ -43,6 +43,8 @@ function pagesOf(profiles: Map<string, number>, size: number): Read {
       };
     });
 }
+
+const operator = { operator: 'operator' };
 
 const setup = Effect.fnUntraced(function* (options: {
   readonly read: Read;
@@ -78,7 +80,7 @@ const setup = Effect.fnUntraced(function* (options: {
     backfills,
     catalogue,
     services,
-    status: backfills.status().pipe(Effect.map(([status]) => status)),
+    status: backfills.status(operator).pipe(Effect.map(([status]) => status)),
   };
 });
 
@@ -412,14 +414,14 @@ describe('Catalogue backfill', capabilityTests, () => {
         required: [],
         read: () => Effect.sleep('1 minute').pipe(Effect.as({ changes: [] })),
       });
-      expect(yield* backfills.start('unknown')).toEqual({ _tag: 'UnknownSource' });
-      expect(yield* backfills.start('profiles')).toEqual({ _tag: 'Started' });
+      expect(yield* backfills.start(operator, 'unknown')).toEqual({ _tag: 'UnknownSource' });
+      expect(yield* backfills.start(operator, 'profiles')).toEqual({ _tag: 'Started' });
       yield* TestClock.adjust('50 seconds');
-      expect(yield* backfills.start('profiles')).toEqual({ _tag: 'AlreadyRunning' });
+      expect(yield* backfills.start(operator, 'profiles')).toEqual({ _tag: 'AlreadyRunning' });
       expect(yield* backfills.catalogue()).toBe('complete');
       yield* TestClock.adjust('10 seconds');
       expect((yield* status).run?.state).toBe('completed');
-      expect(yield* backfills.start('profiles')).toEqual({ _tag: 'Started' });
+      expect(yield* backfills.start(operator, 'profiles')).toEqual({ _tag: 'Started' });
     })
   );
 

@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { httpBackfillSource } from '../src/adapters/backfill-sources/index.js';
-import { published, profile } from './helpers/profile-tombstone-contract.js';
+import { profile, published } from './helpers/profile-tombstone-contract.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 const token = 'gateway-backfill-token-of-more-than-32-characters';
@@ -84,6 +84,36 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
       owner.post('/internal/backfill/profiles', async () => ({ entities: [{ id: 'private-id' }] }));
     });
     expect((await failure(origin)).cause).toEqual({ category: 'invalid-page' });
+  });
+
+  it('refuses a response that is not JSON', async () => {
+    const origin = await serve((owner) => {
+      owner.post('/internal/backfill/profiles', async () => 'private text');
+    });
+    expect((await failure(origin)).cause).toEqual({ category: 'invalid-page' });
+  });
+
+  it('reports why an owner cannot be reached', async () => {
+    const origin = await profilesOwner(async () => []);
+    await Promise.all(owners.splice(0).map((owner) => owner.close()));
+    expect((await failure(origin)).cause).toEqual({ category: 'transport', code: 'ECONNREFUSED' });
+  });
+
+  it('does not hide a defect in the translation', async () => {
+    const origin = await profilesOwner(async () => [{ id: 'user', revision: 1, snapshot: {} }]);
+    const defect = new Error('broken translation');
+    const { read } = httpBackfillSource(
+      {
+        collection: 'profiles',
+        origin,
+        toChange: () => {
+          throw defect;
+        },
+      },
+      token
+    );
+    // `Effect.result` captures declared failures, so only a defect rejects.
+    await expect(Effect.runPromise(Effect.result(read(undefined)))).rejects.toThrow(defect);
   });
 
   it('does not follow redirects with its credential', async () => {

@@ -2,9 +2,10 @@ import { serviceAuthenticator } from '@wallpaperdb/auth/service';
 import { Effect, Redacted } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  type BackfillOperator,
   type BackfillStart,
-  Backfills,
   type BackfillStatus,
+  Backfills,
 } from '../capabilities/backfill/index.js';
 import type { HttpExecution } from '../runtime.js';
 import { problem } from './problems.js';
@@ -52,12 +53,16 @@ export function installBackfills(
   const answer = async (
     request: FastifyRequest,
     reply: FastifyReply,
-    operation: (backfills: Backfills) => Effect.Effect<Response, unknown>
+    operation: (
+      backfills: Backfills,
+      operator: BackfillOperator
+    ) => Effect.Effect<Response, unknown>
   ) => {
     reply.header('Cache-Control', 'no-store');
-    const { status, body } = authenticate(request.headers.authorization)
+    const operator = authenticate(request.headers.authorization);
+    const { status, body } = operator
       ? await execution.run(
-          Backfills.use(operation).pipe(
+          Backfills.use((backfills) => operation(backfills, { operator })).pipe(
             Effect.tapError((error) => Effect.logError('Backfill operation failed', error)),
             Effect.catch(() => Effect.succeed(unavailable))
           ),
@@ -70,10 +75,10 @@ export function installBackfills(
       .send(body);
   };
   app.get('/internal/backfills', { schema: { hide: true } }, (request, reply) =>
-    answer(request, reply, (backfills) =>
+    answer(request, reply, (backfills, operator) =>
       Effect.gen(function* () {
         const catalogue = yield* backfills.catalogue();
-        const sources = yield* backfills.status();
+        const sources = yield* backfills.status(operator);
         return {
           status: 200,
           body: { projectionVersion, catalogue, backfills: sources.map(backfill) },
@@ -85,9 +90,9 @@ export function installBackfills(
     '/internal/backfills/:source',
     { schema: { hide: true } },
     (request, reply) =>
-      answer(request, reply, (backfills) =>
+      answer(request, reply, (backfills, operator) =>
         backfills
-          .start(request.params.source)
+          .start(operator, request.params.source)
           .pipe(Effect.map(({ _tag }) => startResponse(_tag, request.params.source)))
       )
   );

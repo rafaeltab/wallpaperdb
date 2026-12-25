@@ -19,7 +19,7 @@ const original = () => {
   metadata.set("ce-source", "https://wallpaperdb/original");
   metadata.set("traceparent", "trace");
   return {
-    subject: "wallpaper.uploaded",
+    subject: "wallpaper.published",
     data: new TextEncoder().encode("original bytes"),
     headers: metadata,
     info: {

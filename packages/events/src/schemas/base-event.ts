@@ -7,7 +7,7 @@ import { z } from "zod";
 export const BaseEventSchema = z.object({
   /** Unique event identifier (ULID) */
   eventId: z.string().min(1),
-  /** Event type/subject (e.g., "wallpaper.uploaded") */
+  /** Event type/subject (e.g., "wallpaper.published") */
   eventType: z.string().min(1),
   /** ISO 8601 timestamp when the event was created */
   timestamp: z.string().datetime(),

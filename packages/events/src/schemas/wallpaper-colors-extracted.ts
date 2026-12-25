@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { AssetReferenceSchema } from "./asset-reference.js";
 import {
   COLOR_ANCHORS_SHA256,
   COLOR_REFERENCE_COMMIT,
@@ -15,18 +14,6 @@ const measured = {
     .strict(),
   measurements: ColorMeasurementsSchema,
 };
-/** Colors of an original accepted by Ingestor. */
-const upload = z
-  .object({
-    schemaVersion: z.literal(1),
-    wallpaperId: z.string().min(1).max(255),
-    original: AssetReferenceSchema.extend({
-      owner: z.literal("ingestor"),
-      id: z.string().min(1).max(255),
-    }),
-    ...measured,
-  })
-  .strict();
 /** Colors of an Asset's first Default Source. `measurements.version` is the algorithm revision. */
 const asset = z
   .object({
@@ -41,14 +28,8 @@ const eventFields = {
   eventType: z.literal("wallpaper.colors.extracted"),
   timestamp: z.string().datetime(),
 };
-const identityMatches = (
-  event: Pick<z.infer<typeof upload>, "wallpaperId" | "original"> | { readonly assetId: string }
-) => !("wallpaperId" in event) || event.wallpaperId === event.original.id;
-const identityMismatch = "Original identity must match wallpaper";
 /** Consumer interpretation of the structurally validated measurement fact. */
-export const WallpaperColorsExtractedEventSchema = z
-  .discriminatedUnion("schemaVersion", [upload.extend(eventFields), asset.extend(eventFields)])
-  .refine(identityMatches, identityMismatch);
+export const WallpaperColorsExtractedEventSchema = asset.extend(eventFields).strict();
 export const WallpaperColorsExtractedCloudEventSchema = z
   .object({
     specversion: z.literal("1.0"),
@@ -60,9 +41,7 @@ export const WallpaperColorsExtractedCloudEventSchema = z
     correlationid: z.string().max(1024).optional(),
     causationid: z.string().max(1024).optional(),
     causationsource: z.string().max(1024).optional(),
-    data: z
-      .discriminatedUnion("schemaVersion", [upload, asset])
-      .refine(identityMatches, identityMismatch),
+    data: asset,
   })
   .strict();
 export type WallpaperColorsExtractedEvent = z.infer<typeof WallpaperColorsExtractedEventSchema>;

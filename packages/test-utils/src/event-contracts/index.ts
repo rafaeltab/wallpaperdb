@@ -15,32 +15,26 @@ export interface EnvelopeConformanceCase {
 }
 
 /** Transport invariants shared by consumers; domain interpretation remains application-owned. */
-export function uploadEnvelopeConformance(): readonly EnvelopeConformanceCase[] {
+export function publicationEnvelopeConformance(): readonly EnvelopeConformanceCase[] {
   const time = '2026-01-01T00:00:00.000Z';
-  const wallpaper = {
-    id: 'contract-wallpaper',
-    userId: 'contract-profile',
-    fileType: 'image',
-    mimeType: 'image/png',
-    width: 2,
-    height: 2,
-    aspectRatio: 1,
-    fileSizeBytes: 20,
-    uploadedAt: time,
-    asset: { owner: 'ingestor', id: 'contract-wallpaper' },
+  const data = {
+    wallpaperId: 'contract-wallpaper',
+    contributorId: 'contract-profile',
+    assetId: 'contract-asset',
+    firstSourceId: 'contract-source',
+    initialAnalysisSourceId: 'contract-source',
   };
   const attributes = {
     specversion: '1.0',
-    source: 'https://wallpaperdb/ingestor',
+    source: 'https://wallpaperdb/wallpaper',
     id: 'contract-occurrence',
-    type: 'wallpaper.uploaded',
+    type: 'wallpaper.published',
     time,
     correlationid: 'workflow',
     causationid: 'command',
-    causationsource: 'https://wallpaperdb/upload',
+    causationsource: 'https://wallpaperdb/wallpaper/creation',
   };
-  const structured = { ...attributes, datacontenttype: 'application/json', data: { wallpaper } };
-  const legacy = { eventId: attributes.id, eventType: attributes.type, timestamp: time, wallpaper };
+  const structured = { ...attributes, datacontenttype: 'application/json', data };
   const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
   const binary = (values: Record<string, string> = attributes) => {
     const result = headers();
@@ -48,9 +42,7 @@ export function uploadEnvelopeConformance(): readonly EnvelopeConformanceCase[] 
     return result;
   };
   const cases: EnvelopeConformanceCase[] = [
-    { name: 'retained legacy', payload: encode(legacy), accepted: true },
     { name: 'structured', payload: encode(structured), accepted: true },
-    { name: 'binary', payload: encode(legacy), metadata: binary(), accepted: true },
     {
       name: 'matching dual envelopes',
       payload: encode(structured),
@@ -86,7 +78,7 @@ export function uploadEnvelopeConformance(): readonly EnvelopeConformanceCase[] 
     repeated.append(`ce-${key}`, 'conflicting');
     cases.push({
       name: `repeated binary ${key}`,
-      payload: encode(legacy),
+      payload: encode(structured),
       metadata: repeated,
       accepted: false,
     });
@@ -96,15 +88,11 @@ export function uploadEnvelopeConformance(): readonly EnvelopeConformanceCase[] 
       ? {
           ...value,
           expected: {
-            source: value.name === 'retained legacy' ? 'wallpaperdb/ingestor' : attributes.source,
+            source: attributes.source,
             id: attributes.id,
-            ...(value.name === 'retained legacy'
-              ? {}
-              : {
-                  correlationId: attributes.correlationid,
-                  causationId: attributes.causationid,
-                  causationSource: attributes.causationsource,
-                }),
+            correlationId: attributes.correlationid,
+            causationId: attributes.causationid,
+            causationSource: attributes.causationsource,
           },
         }
       : value

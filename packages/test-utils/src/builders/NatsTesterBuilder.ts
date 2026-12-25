@@ -124,7 +124,7 @@ class NatsHelpers {
    * @example
    * ```typescript
    * const js = await tester.nats.getJsClient();
-   * await js.publish('wallpaper.uploaded', JSON.stringify({ id: 'wlpr_123' }));
+   * await js.publish('wallpaper.published', JSON.stringify({ wallpaperId: 'wlpr_123' }));
    * ```
    */
   async getJsClient(): Promise<JetStreamClient> {
@@ -144,7 +144,7 @@ class NatsHelpers {
    *
    * @example
    * ```typescript
-   * await tester.nats.publishEvent('wallpaper.uploaded', { id: 'wlpr_123', userId: 'user_456' });
+   * await tester.nats.publishEvent('wallpaper.published', { wallpaperId: 'wlpr_123', contributorId: 'user_456' });
    * ```
    */
   async publishEvent(subject: string, data: unknown): Promise<void> {

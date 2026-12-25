@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Immutable producer-owned identity. Only object-storage adapters resolve its address. */
 export const AssetReferenceSchema = z
   .object({
-    owner: z.enum(["ingestor", "user"]),
+    owner: z.literal("user"),
     id: z.string().min(1).max(1024),
   })
   .strict();

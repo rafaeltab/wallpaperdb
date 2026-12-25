@@ -59,9 +59,3 @@ export {
   WallpaperColorsExtractedEventSchema,
 } from "./wallpaper-colors-extracted.js";
 export { type WallpaperPublished, WallpaperPublishedSchema } from "./wallpaper-published.js";
-export {
-  WALLPAPER_UPLOADED_SUBJECT,
-  WallpaperUploadedCloudEventSchema,
-  type WallpaperUploadedEvent,
-  WallpaperUploadedEventSchema,
-} from "./wallpaper-uploaded.js";

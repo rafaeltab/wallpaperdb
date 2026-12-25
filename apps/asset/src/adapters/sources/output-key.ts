@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, cpus } from 'node:os';
 import sharp from 'sharp';
 import { canonicalJson, type PlannedRenditionJob } from '../../capabilities/sources/index.js';
 import type { HdrToolchain } from '../native/index.js';
@@ -43,6 +43,14 @@ async function allowedCpus() {
   return bits.replaceAll('0', '').length;
 }
 
+/** What the CPUs are and which instructions they have. The HDR tools choose their code by it, and
+ * their arithmetic rounds differently on a CPU without AVX2. */
+async function cpuModels() {
+  const facts = /^(?:vendor_id|cpu family|model|flags|CPU implementer|CPU part|Features)\s*:.*$/gm;
+  const known = (await readFile('/proc/cpuinfo', 'utf8').catch(() => '')).match(facts);
+  return [...new Set(known ?? cpus().map(({ model }) => model))].sort();
+}
+
 /** The native libraries this process has loaded, which its workers load too. */
 function loadedLibraries(): readonly string[] {
   const { report } = process;
@@ -82,6 +90,7 @@ export async function outputKeys(options: {
     sharp: { ...sharp.versions },
     node: { ...process.versions },
     machine: `${process.platform}-${process.arch}`,
+    cpuModels: await cpuModels(),
     // The workers inherit all three, and an encoder may split its work by them.
     cpus: await allowedCpus(),
     threads: sharp.concurrency(),

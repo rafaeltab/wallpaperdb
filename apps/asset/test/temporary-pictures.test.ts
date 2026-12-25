@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   initialSourcePolicies,
   MandatoryInspection,
@@ -323,17 +323,33 @@ describe('temporary pictures', capabilityTests, () => {
   });
 
   it('refuses to crop an expired temporary picture', async () => {
+    const { abandonedMs } = initialSourcePolicies.picture.temporaryInput;
+    const f = fixture();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const id = await f.propose();
+      await f.send(id);
+      vi.setSystemTime(Date.now() + abandonedMs);
+      expect(await f.crop(id)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'temporary-input-expired' },
+      });
+      expect(f.crops).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      await f.dispose();
+    }
+  });
+
+  it('refuses a temporary picture that arrives after its own expiry', async () => {
     const { picture } = initialSourcePolicies;
     const f = fixture({
       policy: { ...picture, temporaryInput: { ...picture.temporaryInput, abandonedMs: 0 } },
     });
     try {
-      const id = await f.propose();
-      await f.send(id);
-      expect(await f.crop(id)).toMatchObject({
+      expect(await f.send(await f.propose())).toMatchObject({
         candidate: { status: 'rejected', reason: 'temporary-input-expired' },
       });
-      expect(f.crops).toEqual([]);
+      expect(f.inspected).toEqual([]);
     } finally {
       await f.dispose();
     }
@@ -356,6 +372,19 @@ describe('temporary pictures', capabilityTests, () => {
       });
     } finally {
       await Promise.all([f.dispose(), excluded.dispose(), wallpaper.dispose()]);
+    }
+  });
+
+  it('refuses an HDR picture that is sent as the Source without a crop', async () => {
+    const f = fixture();
+    try {
+      f.behavior.facts = { ...original, width: 512, height: 512, orientation: 1 };
+      const id = await f.propose();
+      expect(
+        await f.sources((s) => s.upload(owner, 'asset_1', id, upload(text('an HDR square'))))
+      ).toMatchObject({ candidate: { status: 'rejected', reason: 'unsupported-source-model' } });
+    } finally {
+      await f.dispose();
     }
   });
 

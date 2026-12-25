@@ -57,5 +57,9 @@ export interface Candidate extends CandidateIntent {
   sourceSetRevision?: string;
 }
 
+/** When the bytes an Owner sent stop being usable and are reclaimed. */
+export const temporaryInputExpiry = ({ temporaryExpiresAt, expiresAt }: Candidate) =>
+  Math.min(Date.parse(temporaryExpiresAt ?? expiresAt), Date.parse(expiresAt));
+
 /** The stored bytes of a candidate: what its Owner sent, or Asset's crop of that. */
 export type CandidatePart = 'input' | 'crop';

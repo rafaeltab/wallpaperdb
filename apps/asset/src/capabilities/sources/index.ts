@@ -51,6 +51,7 @@ export {
   type SourcePolicy,
   type RenditionLimits,
   type ReuseQualityGate,
+  temporaryInputExpiry,
 } from './contract.js';
 export {
   PictureCrop,
@@ -94,6 +95,7 @@ export {
   initialSourcePolicies,
   resolveRenditionLimits,
   resolveSourceOperations,
+  withoutHdrModels,
 } from './policy.js';
 export { resolvePictureCrop } from './picture-crop.js';
 export { temporaryPicturesLayer } from './temporary-pictures.js';

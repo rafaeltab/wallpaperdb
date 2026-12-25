@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
+import { initialSourcePolicies, withoutHdrModels } from '../src/capabilities/sources/index.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
@@ -50,6 +51,14 @@ it(
     }
   }
 );
+
+it('offers no HDR pictures without the HDR tools', functionalDetailTests, () => {
+  const { picture } = initialSourcePolicies;
+  expect(withoutHdrModels(picture)).toEqual({
+    ...picture,
+    admission: { ...picture.admission, sourceModels: ['sdr-webp', 'animated-sdr-webp'] },
+  });
+});
 
 it(
   'keeps picture configuration canonical while allowing configured square dimensions and limits',

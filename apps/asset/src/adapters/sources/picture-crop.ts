@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Layer } from 'effect';
+import { Cause, Effect, Layer } from 'effect';
 import {
   maxHdrSourcePixels,
   PictureCrop,
@@ -139,6 +139,13 @@ export function pictureCropLayer(options: Options) {
               }),
               Effect.mapError((error) =>
                 disposed && !error.bound ? bounded('shutdown', error.cause) : error
+              ),
+              Effect.tapError((error) =>
+                Effect.logWarning(
+                  'Picture crop failed',
+                  { operation, bound: error.bound ?? 'unbounded', model: job.facts.model },
+                  Cause.fail(error)
+                )
               )
             );
           }).pipe(Effect.withSpan('asset.sources.crop-picture')),

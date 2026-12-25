@@ -7,13 +7,13 @@ import { attachProfilePicture, call, signIn } from "./owner-asset.ts";
 import {
   applyPicture,
   choosePicture,
-  expectShown,
   hold,
   isPost,
   openPictureEditor,
   ownerProfile,
   type PictureEditor,
   profilePicture,
+  savedColor,
   savedPicture,
   settings,
   webp,
@@ -126,9 +126,9 @@ for (const [first, next] of [
         editor = await openPictureEditor(page);
         await choosePicture(editor, await formats[next].file());
         const crop = editor.getByRole("group", { name: "Picture crop" });
-        // Each key moves the crop by a tenth of its size, until it reaches the left edge.
-        for (let presses = 0; presses < 4; presses++)
-          await crop.press("ArrowLeft");
+        // Each key moves the picture a tenth of the crop to the right, which shows more red.
+        await crop.press("ArrowRight");
+        await crop.press("ArrowRight");
         await saved(editor);
         expect((await ownerProfile(page)).pictureAssetId).toBe(pictureAssetId);
         await expectPainted(page, pictureAssetId, ["rrrrgg", "bbbb--"]);
@@ -206,7 +206,7 @@ test(
       await expect
         .poll(candidates)
         .toEqual(["accepted", "cancelled", "cancelled"]);
-      await expectShown(page, assetId, "red");
+      expect(await savedColor(page, assetId)).toBe("red");
       await page.unroute(crops);
 
       await saved(editor);

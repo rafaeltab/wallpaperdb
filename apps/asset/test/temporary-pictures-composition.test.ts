@@ -335,7 +335,7 @@ describe('temporary pictures in the composed service', serviceCompositionTests, 
     });
     const impatient = service({
       ...picture,
-      temporaryInput: { ...picture.temporaryInput, abandonedMs: 1 },
+      temporaryInput: { ...picture.temporaryInput, abandonedMs: 3600000 },
     });
     try {
       const body = await chartSource(pq10);
@@ -346,6 +346,10 @@ describe('temporary pictures in the composed service', serviceCompositionTests, 
       });
       const abandoned = await createPicture(impatient);
       const abandonedId = await sendOriginal(impatient, abandoned, body);
+      await pool.query(
+        "UPDATE source_cleanup SET due_at = due_at - interval '1 hour' WHERE id = $1",
+        [`candidate:${abandonedId}`]
+      );
       await impatient.dispose();
       const restarted = service();
       try {

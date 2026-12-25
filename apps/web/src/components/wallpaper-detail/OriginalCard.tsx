@@ -16,7 +16,9 @@ const explanations: Record<DeliveryProblem['kind'], string> = {
 };
 
 export function OriginalCard({ asset }: { asset: IdentifiedWallpaperAsset }) {
-  const { facts, problem, retrying, retry } = useOriginalFacts(asset.id);
+  const { outcome, retrying, retry } = useOriginalFacts(asset.id);
+  const facts = outcome?.facts;
+  const problem = outcome?.problem?.kind;
   const size = facts ?? onlyNativeSize(asset.capabilities);
   const rows = [
     { label: 'Size', value: size ? `${size.width}×${size.height}` : 'Unknown' },

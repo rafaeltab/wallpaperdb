@@ -6,7 +6,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, headers, type NatsConnection } from 'nats';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { databaseLayer } from '../src/adapters/database/index.js';
+import { Database, databaseLayer, eraseProfile } from '../src/adapters/database/index.js';
 import {
   brokerLayer,
   ConsumerHealth,
@@ -108,7 +108,7 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
   let sql: postgres.Sql;
   let connection: NatsConnection;
   let runtime: ManagedRuntime.ManagedRuntime<
-    ProfileStore | MaintenanceStore | ConsumerHealth,
+    Database | ProfileStore | MaintenanceStore | ConsumerHealth,
     unknown
   >;
 
@@ -154,14 +154,14 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
     const consumer = ownershipConsumerLayer(options).pipe(
       Layer.provide(Layer.merge(maintenance, broker))
     );
-    runtime = ManagedRuntime.make(Layer.mergeAll(profiles, store, consumer));
+    runtime = ManagedRuntime.make(Layer.mergeAll(db, profiles, store, consumer));
     expect(
       await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))
     ).toBe(true);
   });
 
   beforeEach(async () => {
-    await sql`truncate picture_asset_capabilities, outbox_events, wallpaper_ownership, handle_claims, profiles cascade`;
+    await sql`truncate picture_asset_capabilities, profile_erasures, outbox_events, wallpaper_ownership, handle_claims, profiles cascade`;
     const manager = await connection.jetstreamManager();
     await manager.streams.purge('USER_QUARANTINE').catch((error) => {
       if (error.code !== '404') throw error;
@@ -319,6 +319,118 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
       )
     );
     expect((await readOwner('owner_3'))?.pictureHdr).toBeUndefined();
+  });
+
+  it('clears HDR on a terminal snapshot even when its revision is not higher', async () => {
+    await sql`
+      INSERT INTO profiles (id, display_name, handle, picture_asset_id)
+      VALUES ('owner_4', 'Ada', 'ada', 'asset_term_low')
+    `;
+    await runtime.runPromise(
+      Effect.flatMap(MaintenanceStore, (store) =>
+        store.recordAssetCapabilities({
+          assetId: 'asset_term_low',
+          revision: 5n,
+          terminal: false,
+          hdr: { format: 'avif', motion: 'static', gamut: 'p3' },
+        })
+      )
+    );
+    await runtime.runPromise(
+      Effect.flatMap(MaintenanceStore, (store) =>
+        store.recordAssetCapabilities({
+          assetId: 'asset_term_low',
+          revision: 2n,
+          terminal: true,
+          hdr: null,
+        })
+      )
+    );
+    expect((await readOwner('owner_4'))?.pictureHdr).toBeUndefined();
+    const rows =
+      await sql`SELECT revision, terminal, hdr_format, hdr_motion, hdr_gamut FROM picture_asset_capabilities WHERE asset_id = 'asset_term_low'`;
+    expect(rows).toEqual([
+      { revision: '5', terminal: true, hdr_format: null, hdr_motion: null, hdr_gamut: null },
+    ]);
+  });
+
+  it('clears HDR capabilities for a Profile and its pending attachment on erasure', async () => {
+    await sql`
+      INSERT INTO profiles (id, display_name, handle, picture_asset_id)
+      VALUES ('owner_erase', 'Lina', 'lina', 'asset_owner_pic'),
+             ('owner_keep', 'Grace', 'grace', 'asset_keep_pic')
+    `;
+    const intent = {
+      id: 'att_owner_pending',
+      profileId: 'owner_erase',
+      key: 'k1',
+      expectedVersion: 1,
+      commandId: 'cmd_create_pending',
+      creationEventId: 'evt_create_pending',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      deleteCommandId: 'cmd_delete_pending',
+      deletionEventId: 'evt_delete_pending',
+      state: 'awaiting-source',
+      assetId: 'asset_owner_pending',
+      sourceIntent: null,
+      sourceId: null,
+      deletion: 'none',
+    };
+    await sql`
+      INSERT INTO picture_attachment_intents (id, profile_id, request_key, asset_id, state)
+      VALUES ('att_owner_pending', 'owner_erase', 'k1', 'asset_owner_pending', ${sql.json(intent)})
+    `;
+    for (const assetId of ['asset_owner_pic', 'asset_owner_pending', 'asset_keep_pic'])
+      await runtime.runPromise(
+        Effect.flatMap(MaintenanceStore, (store) =>
+          store.recordAssetCapabilities({
+            assetId,
+            revision: 1n,
+            terminal: false,
+            hdr: { format: 'avif', motion: 'static', gamut: 'p3' },
+          })
+        )
+      );
+
+    await runtime.runPromise(
+      Database.use((database) =>
+        Effect.promise((signal) =>
+          database.run(
+            (client) =>
+              client.transaction((tx) =>
+                eraseProfile(tx, 'owner_erase', new Date(), { traceParent: null, traceState: null })
+              ),
+            signal
+          )
+        )
+      )
+    );
+
+    const rows =
+      await sql`SELECT asset_id, terminal, hdr_format, hdr_motion, hdr_gamut FROM picture_asset_capabilities ORDER BY asset_id`;
+    expect(rows).toEqual([
+      {
+        asset_id: 'asset_keep_pic',
+        terminal: false,
+        hdr_format: 'avif',
+        hdr_motion: 'static',
+        hdr_gamut: 'p3',
+      },
+      {
+        asset_id: 'asset_owner_pending',
+        terminal: true,
+        hdr_format: null,
+        hdr_motion: null,
+        hdr_gamut: null,
+      },
+      {
+        asset_id: 'asset_owner_pic',
+        terminal: true,
+        hdr_format: null,
+        hdr_motion: null,
+        hdr_gamut: null,
+      },
+    ]);
   });
 
   it('quarantines malformed, schema-invalid, and header-mismatched capability messages', async () => {

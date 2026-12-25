@@ -14,7 +14,7 @@ export interface PictureDecodedLimits {
   readonly maxDecodedBytes: number;
 }
 
-// Match Ingestor's image source limit, independently of User's processed upload limit.
+// Match Ingestor's image source limit, independently of the saved picture's limit.
 export const pictureGifSourceByteLimit = 50 * 1024 * 1024;
 
 /** Coordinates are in the oriented source, independent of preview/display size. */

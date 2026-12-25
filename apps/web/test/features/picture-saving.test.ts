@@ -124,6 +124,15 @@ describe('replacing a picture', capabilityTests, () => {
     }
   );
 
+  it('keeps the old picture when another save withdraws this one before acceptance', async () => {
+    const services = withPicture();
+    services.before('accept', () => services.withdrawElsewhere());
+    await expect(save(services, { replaces: asset })).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    expect(services.shown()).toEqual(oldPicture);
+  });
+
   it.each(['propose', 'upload', 'candidate'] as const)(
     'keeps the old picture when cancelled during %s',
     async (step) => {

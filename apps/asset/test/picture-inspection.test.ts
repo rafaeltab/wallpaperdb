@@ -27,22 +27,25 @@ async function inspect(picture: Buffer): Promise<unknown> {
   return JSON.parse(output);
 }
 
-describe('inspecting the longest displayable picture', drivenAdapterIntegrationTests, () => {
-  let picture: Buffer;
+describe('inspecting a long picture', drivenAdapterIntegrationTests, () => {
+  let displayable: Buffer;
+  let longer: Buffer;
   beforeAll(async () => {
-    picture = await noisyAnimation(512, 190, 40);
+    displayable = await noisyAnimation(512, 190, 40);
+    longer = await noisyAnimation(512, 191, 40);
   });
 
   // The HTTP server closes an upload that stays silent for 10 seconds.
   it('finishes before the upload connection times out', { timeout: 10000 }, async () => {
-    expect(await inspect(picture)).toMatchObject({
+    expect(await inspect(displayable)).toMatchObject({
       model: 'animated-sdr-webp',
       animation: { frames: 190 },
     });
   });
 
-  it('still refuses a damaged last frame', async () => {
-    const damaged = Buffer.from(picture);
+  it('still refuses a damaged frame after the longest displayable part', async () => {
+    expect(await inspect(longer)).toMatchObject({ animation: { frames: 191 } });
+    const damaged = Buffer.from(longer);
     const image = damaged.lastIndexOf('VP8 ') + 8;
     // Keep the frame header, so only decoding the frame can notice.
     damaged.fill(0xff, image + 10);

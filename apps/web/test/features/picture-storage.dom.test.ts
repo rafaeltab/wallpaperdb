@@ -242,6 +242,17 @@ describe('saving a picture', drivenAdapterUnitTests, () => {
     expect(server.routes().at(-1)).toBe(`DELETE ${candidates}/candidate%2F1`);
   });
 
+  it.each(['candidate-not-ready', 'candidate-expired'])(
+    'does not blame the picture when its save ended before acceptance (%s)',
+    async (reason) => {
+      serve({
+        ...replacing,
+        [`POST ${candidates}/candidate%2F1/accept`]: problem(422, reason),
+      });
+      await expect(save()).rejects.toMatchObject({ kind: 'unavailable' });
+    }
+  );
+
   it('withdraws unfinished uploads when Asset allows no more', async () => {
     const server = serve({
       ...replacing,

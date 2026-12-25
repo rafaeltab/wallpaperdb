@@ -143,6 +143,7 @@ it(
 
 describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
   const policy = { policy: { admission: { maxBytes: 100, maxPixels: 100, maxAxis: 10 } } };
+  const quiet = { onCreate: () => {}, onTransfer: () => {} };
   const image = () => new File(['image'], 'wallpaper.png');
 
   /** Answers each request only when the test releases it. */
@@ -171,14 +172,14 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
     const requests = heldRequests();
     const batch = browserCreationBatch();
     const cancelled = new AbortController();
-    const first = Promise.allSettled([batch(() => {}).policy(cancelled.signal)]);
-    const second = batch(() => {}).policy(new AbortController().signal);
+    const first = Promise.allSettled([batch(quiet).policy(cancelled.signal)]);
+    const second = batch(quiet).policy(new AbortController().signal);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     cancelled.abort();
     await expect(first).resolves.toMatchObject([{ reason: { name: 'AbortError' } }]);
     await requests[0].answer(Response.json(policy));
     await expect(second).resolves.toMatchObject({ maxBytes: 100 });
-    await expect(batch(() => {}).policy(new AbortController().signal)).resolves.toMatchObject({
+    await expect(batch(quiet).policy(new AbortController().signal)).resolves.toMatchObject({
       maxBytes: 100,
     });
     expect(requests).toHaveLength(1);
@@ -187,7 +188,7 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
   it('asks for the upload policy again after a failed request', async () => {
     const answers = [new Response(null, { status: 503 }), Response.json(policy)];
     vi.stubGlobal('fetch', async () => answers.shift());
-    const api = browserCreationBatch()(() => {});
+    const api = browserCreationBatch()(quiet);
     const signal = new AbortController().signal;
     await expect(api.policy(signal)).rejects.toThrow('temporarily unavailable');
     await expect(api.policy(signal)).resolves.toMatchObject({ maxBytes: 100 });
@@ -198,7 +199,7 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
     const batch = browserCreationBatch();
     const started: string[] = [];
     const send = (id: string, signal: AbortSignal) =>
-      batch(() => started.push(id)).upload('asset', id, image(), signal);
+      batch({ ...quiet, onTransfer: () => started.push(id) }).upload('asset', id, image(), signal);
     const signal = new AbortController().signal;
     const waiting = new AbortController();
     const first = send('first', signal);

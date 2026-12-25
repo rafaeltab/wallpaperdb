@@ -162,7 +162,109 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
     expect(queue.getSnapshot().counts).toMatchObject({ pending: 20, failed: 0 });
     setTokenProvider(async () => 'owner-token');
     await vi.advanceTimersByTimeAsync(1);
-    expect(keys).toHaveLength(12);
+    expect(keys).toHaveLength(5);
+  });
+
+  it('creates at most five Wallpapers ahead of the images it sends', async () => {
+    const { keys, held } = services();
+    const queue = createBrowserUploadQueue();
+    const deactivate = queue.activate();
+    queue.addFiles(images(20));
+    for (let sent = 0; sent < 7; sent++) {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(keys).toHaveLength(sent + 5);
+      expect(held).toHaveLength(sent + 1);
+      held[sent].release();
+    }
+    deactivate();
+  });
+
+  it('gives the unused Wallpapers of a cleared queue to the next files', async () => {
+    const { keys, held } = services();
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(20));
+    await vi.advanceTimersByTimeAsync(0);
+    queue.stopQueue();
+    held[0].release();
+    await vi.advanceTimersByTimeAsync(1000);
+    for (let round = 0; round < 3; round++) {
+      queue.cancelAll();
+      await vi.advanceTimersByTimeAsync(0);
+      queue.addFiles(images(4));
+      await vi.advanceTimersByTimeAsync(0);
+      queue.stopQueue();
+      await vi.advanceTimersByTimeAsync(0);
+      // Cleared again before any of these files asks for its Wallpaper.
+      queue.cancelAll();
+      queue.addFiles(images(4));
+    }
+    // The first image of each round was being sent, so its Wallpaper is not reused.
+    expect(new Set(keys).size).toBe(5 + 3 - 1);
+  });
+
+  it('never gives a Wallpaper to another file once an image may have reached it', async () => {
+    const { keys } = services();
+    const respond = fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/bytes')) throw new TypeError('Failed to fetch');
+      return respond(url, init);
+    });
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(0);
+    // The retry asks for the same Wallpaper, but is cleared before it sends the image again.
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) =>
+      url.endsWith('/source-candidates') ? new Promise(() => {}) : respond(url, init)
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(keys).toEqual([keys[0], keys[0]]);
+    queue.cancelAll();
+    vi.stubGlobal('fetch', respond);
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('does not reuse the Wallpaper of a file that failed for good', async () => {
+    const { keys } = services();
+    const respond = fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) =>
+      url.endsWith('/source-candidates')
+        ? Response.json({ candidateId: 'c', status: 'rejected' })
+        : respond(url, init)
+    );
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.getSnapshot().counts.failed).toBe(1);
+    queue.cancelAll();
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it('waits a minute after a rate limit that does not say how long', async () => {
+    const { keys } = services();
+    const respond = fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const response = await respond(url, init);
+      return url === '/wallpaper/wallpapers' ? new Response(null, { status: 429 }) : response;
+    });
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(keys).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(keys).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(keys).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(keys).toHaveLength(3);
   });
 
   it('does not retry by itself when the user is signed out', async () => {

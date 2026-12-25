@@ -94,7 +94,11 @@ function responseError({ status, headers }: Response, sourceManagement: boolean)
   if (status === 401) return new Error('Your session expired. Sign in again.');
   const message = 'The upload service is temporarily unavailable. Try again with the same file.';
   return [429, 502, 503, 504].includes(status)
-    ? new ServiceUnavailableError(message, Number(headers.get('Retry-After')) || undefined)
+    ? new ServiceUnavailableError(
+        message,
+        Number(headers.get('Retry-After')) || undefined,
+        status === 429
+      )
     : new Error(message);
 }
 const json = (body: unknown) => ({
@@ -220,33 +224,86 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
+/** Enough to always have an image ready to send. A cleared queue leaves at most this many
+ * Wallpapers without an image. */
+const MAX_UNSENT_CREATIONS = 5;
+
+function slots(count: number) {
+  const waiting: (() => void)[] = [];
+  return {
+    async take(signal: AbortSignal) {
+      signal.throwIfAborted();
+      if (count > 0) {
+        count--;
+        return;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal.removeEventListener('abort', abort);
+          resolve();
+        };
+        const abort = () => {
+          waiting.splice(waiting.indexOf(start), 1);
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        waiting.push(start);
+      });
+    },
+    free() {
+      const next = waiting.shift();
+      if (next) next();
+      else count++;
+    },
+  };
+}
+
 /** Files that are created at the same time share one policy request and send their images in turn.
  * Asset closes a connection that stays silent for 10 seconds, which images that queue for its
- * inspection reach. `onTransfer` runs when a file's own turn to send starts. */
-export function browserCreationBatch(): (onTransfer: () => void) => CreationApi<File> {
+ * inspection reach. `onCreate` runs before a file's Wallpaper is requested and `onTransfer` when
+ * its own turn to send starts. Call `finish` when the upload settles. */
+export function browserCreationBatch(): (events: {
+  onCreate: () => void;
+  onTransfer: () => void;
+}) => CreationApi<File> & { finish: () => void } {
   const api = browserCreationApi();
   let policy: ReturnType<typeof api.policy> | undefined;
   let lastTransfer: Promise<unknown> = Promise.resolve();
-  return (onTransfer) => ({
-    ...api,
-    policy(signal) {
-      // One file's cancellation must not end the request that the other files wait for.
-      policy ??= api.policy(new AbortController().signal).catch((error) => {
-        policy = undefined;
-        throw error;
-      });
-      return untilAborted(policy, signal);
-    },
-    upload(asset, id, file, signal) {
-      const transfer = lastTransfer.then(() => {
-        signal.throwIfAborted();
-        onTransfer();
-        return api.upload(asset, id, file, signal);
-      });
-      lastTransfer = transfer.catch(() => undefined);
-      return transfer;
-    },
-  });
+  const creations = slots(MAX_UNSENT_CREATIONS);
+  return ({ onCreate, onTransfer }) => {
+    let creating = false;
+    const finish = () => {
+      if (creating) creations.free();
+      creating = false;
+    };
+    return {
+      ...api,
+      finish,
+      async begin(key, signal) {
+        await creations.take(signal);
+        creating = true;
+        onCreate();
+        return api.begin(key, signal);
+      },
+      policy(signal) {
+        // One file's cancellation must not end the request that the other files wait for.
+        policy ??= api.policy(new AbortController().signal).catch((error) => {
+          policy = undefined;
+          throw error;
+        });
+        return untilAborted(policy, signal);
+      },
+      upload(asset, id, file, signal) {
+        const transfer = lastTransfer.then(() => {
+          signal.throwIfAborted();
+          onTransfer();
+          return api.upload(asset, id, file, signal);
+        });
+        lastTransfer = transfer.catch(() => undefined);
+        return transfer.finally(finish);
+      },
+    };
+  };
 }
 export async function selectSourceDefault(
   assetId: string,

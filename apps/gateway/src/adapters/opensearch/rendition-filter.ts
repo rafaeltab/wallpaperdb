@@ -22,7 +22,7 @@ export const outputsMapping = {
     alpha: { type: 'keyword' },
     width: { type: 'integer' },
     height: { type: 'integer' },
-    // A float would move sizes across the edge of a shape.
+    // A float would round some sizes onto the edge of a shape.
     aspectRatio: { type: 'double' },
   },
 };

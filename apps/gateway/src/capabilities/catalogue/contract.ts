@@ -117,11 +117,20 @@ export interface VariantSelection {
   width?: number;
   height?: number;
   aspectRatio?: number;
-  format?: string;
+}
+
+/** Characteristics that one deliverable output must have together. Unknown ones never match. */
+export interface RenditionFilter {
+  readonly format?: AssetCapability['format'];
+  readonly motion?: NonNullable<AssetCapability['motion']>;
+  readonly range?: NonNullable<AssetCapability['range']>;
+  /** Transparent accepts binary and fractional alpha. */
+  readonly transparency?: 'opaque' | 'transparent';
 }
 
 export interface SearchWallpapers {
   profileId?: string;
+  rendition?: RenditionFilter;
   variants?: VariantSelection;
   /** Color ranking accepts one through ten independently scored targets. */
   color?: ColorQuery;
@@ -177,6 +186,7 @@ export type ProfileSearchOutcome =
 
 export interface SearchSelection {
   profileId?: string;
+  rendition?: RenditionFilter;
   variantFilters?: VariantSelection;
   color?: ColorRanking;
   searchAfter?: CursorValue[];
@@ -201,7 +211,8 @@ export interface ProfileSearchBatch {
 
 /**
  * Read-only projected catalogue. Search entries are ordered by the requested order,
- * with stable cursor values for every entry. Variant predicates match one variant.
+ * with stable cursor values for every entry. Variant predicates match one variant, and a
+ * Rendition filter matches one output that the Asset's newest snapshot announces.
  * Missing records are null; batches preserve input order, duplicates and null slots.
  * Unavailability includes malformed persisted data and never exposes vendor errors.
  * Color search ranks every compatible complete bank after metadata eligibility,

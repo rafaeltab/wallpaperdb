@@ -224,9 +224,33 @@ export const schema = `#graphql
 		userId: String @deprecated(reason: "Use profileId")
 
 		"""
+		Filter by what the Asset can deliver
+		"""
+		rendition: RenditionFilter
+
+		"""
 		Filter by variant properties
 		"""
 		variants: VariantFilter
+	}
+
+	"""
+	Characteristics that the Asset must be able to deliver together in one output.
+	Unknown characteristics never match. Whether the output is stored doesn't matter.
+	"""
+	input RenditionFilter {
+		format: AssetFormat
+		motion: AssetMotion
+		range: AssetRange
+		transparency: AssetTransparency
+	}
+
+	enum AssetTransparency {
+		OPAQUE
+		"""
+		Binary or fractional alpha
+		"""
+		TRANSPARENT
 	}
 
 	"""
@@ -247,11 +271,6 @@ export const schema = `#graphql
 		Filter by aspect ratio
 		"""
 		aspectRatio: Float
-
-		"""
-		Filter by format (jpeg, png, webp)
-		"""
-		format: String
 	}
 
 	"""

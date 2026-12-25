@@ -339,7 +339,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     expect((await get('variant-replace'))?.variants).toEqual([current]);
   });
 
-  it('preserves and independently filters different formats at the same dimensions', async () => {
+  it('preserves different formats at the same dimensions', async () => {
     await upload('same-dimensions');
     const png = { ...variant, format: 'image/png' };
     await Promise.all([addVariant('same-dimensions'), addVariant('same-dimensions', png)]);
@@ -347,22 +347,6 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       expect.arrayContaining([variant, png])
     );
     expect((await get('same-dimensions'))?.variants).toHaveLength(2);
-    expect(
-      (
-        await search({
-          profileId: 'same-dimensions',
-          variantFilters: { width: variant.width, height: variant.height, format: 'image/jpeg' },
-        })
-      ).entries
-    ).toHaveLength(1);
-    expect(
-      (
-        await search({
-          profileId: 'same-dimensions',
-          variantFilters: { width: variant.width, height: variant.height, format: 'image/png' },
-        })
-      ).entries
-    ).toHaveLength(1);
   });
 
   it('retains the newer color snapshot when older extraction is replayed', async () => {
@@ -428,22 +412,16 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await upload('nested-match', 'nested');
     await upload('nested-mismatch', 'nested');
     await upload('other-owner');
-    await addVariant('nested-match', {
-      ...variant,
-      width: 2560,
-      height: 1440,
-      format: 'image/png',
-    });
-    await addVariant('nested-mismatch', { ...variant, width: 2560, height: 1440 });
-    await addVariant('nested-mismatch', { ...variant, format: 'image/png' });
-    await addVariant('other-owner', { ...variant, width: 2560, height: 1440, format: 'image/png' });
+    await addVariant('nested-match', { ...variant, width: 2560, height: 1440 });
+    await addVariant('nested-mismatch', { ...variant, width: 2560 });
+    await addVariant('nested-mismatch', { ...variant, height: 1440 });
+    await addVariant('other-owner', { ...variant, width: 2560, height: 1440 });
     const result = await search({
       profileId: 'nested',
       variantFilters: {
         width: 2560,
         height: 1440,
         aspectRatio: variant.aspectRatio,
-        format: 'image/png',
       },
     });
     expect(result.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual(['nested-match']);

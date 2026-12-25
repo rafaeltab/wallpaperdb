@@ -1,4 +1,5 @@
 import { colorUtilityFields } from '../../capabilities/catalogue/index.js';
+import { outputsMapping } from './rendition-filter.js';
 
 /**
  * OpenSearch index mappings for the Gateway service
@@ -11,6 +12,7 @@ const assetProperties = {
       deliverable: { type: 'boolean' },
       revision: { type: 'long' },
       snapshot: { type: 'object', enabled: false },
+      outputs: outputsMapping,
     },
   },
   deleted: { type: 'boolean' },

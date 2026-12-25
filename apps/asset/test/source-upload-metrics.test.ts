@@ -2,7 +2,6 @@ import { Effect, Layer, Metric } from 'effect';
 import { expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { SourceFailure, Sources } from '../src/capabilities/sources/index.js';
 import { observeSourceStorage } from '../src/adapters/telemetry/index.js';
 import { createHttpApp } from '../src/http/index.js';
@@ -34,13 +33,10 @@ it(
     };
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, { picture: () => Effect.die('unused') })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.mergeAll(
           Layer.succeed(Metric.MetricRegistry, registry),

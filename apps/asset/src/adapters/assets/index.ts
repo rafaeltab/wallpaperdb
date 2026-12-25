@@ -89,34 +89,7 @@ export function databaseHealthLayer(config: { readonly databaseUrl: string }) {
         (pool) => Effect.promise(() => pool.end())
       );
       const ping = Effect.tryPromise({
-        try: async (signal) => {
-          const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-          const client = await pool.connect();
-          let released = false;
-          const abort = () => {
-            if (!released) {
-              released = true;
-              client.release(true);
-            }
-          };
-          deadline.addEventListener('abort', abort, { once: true });
-          try {
-            if (deadline.aborted) {
-              abort();
-              throw new HealthProbeFailure({
-                operation: 'database_health',
-                cause: 'aborted',
-              });
-            }
-            await client.query('SELECT 1');
-          } finally {
-            deadline.removeEventListener('abort', abort);
-            if (!released) {
-              released = true;
-              client.release();
-            }
-          }
-        },
+        try: () => pool.query('SELECT 1'),
         catch: (cause) => new HealthProbeFailure({ operation: 'database_health', cause }),
       });
       yield* ping;

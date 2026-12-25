@@ -42,8 +42,8 @@ export function ReplacedNote({ options }: { options: DownloadOptions }) {
   if (replaced.length === 0 || !color || !format) return null;
   return (
     <Warning>
-      {replaced.map(({ label }) => label).join(' and ')} isn't available with this choice. The
-      download is now {color.label} as {format.label}.
+      {replaced.map(({ label }) => label).join(' and ')} isn't available with this choice. Color and
+      format are now {color.label} as {format.label}.
     </Warning>
   );
 }

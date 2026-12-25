@@ -24,13 +24,16 @@ interface DownloadSizesProps {
   onSelect: (target: DownloadTarget) => void;
   /** Undefined while its size is unknown. */
   original?: DeviceSize;
-  outcome: (size: DeviceSize) => SizeOutcome;
+  /** Undefined while there is only the original. */
+  outcome?: (size: DeviceSize) => SizeOutcome;
 }
+
+const refusals = { available: undefined, enlarges: 'Too large', unsupported: 'Unavailable' };
 
 export function DownloadSizes({ selected, onSelect, original, outcome }: DownloadSizesProps) {
   const name = useId();
   const option = (target: DownloadTarget, children: ReactNode) => {
-    const kind = target.size ? outcome(target.size).kind : 'available';
+    const kind = target.size ? outcome?.(target.size).kind : 'available';
     return (
       <label
         key={target.id}
@@ -45,7 +48,7 @@ export function DownloadSizes({ selected, onSelect, original, outcome }: Downloa
           onChange={() => onSelect(target)}
         />
         {children}
-        {kind === 'enlarges' && <span className="text-[11px]">Too large</span>}
+        {kind && refusals[kind] && <span className="text-[11px]">{refusals[kind]}</span>}
       </label>
     );
   };

@@ -70,7 +70,7 @@ export function DownloadForm(props: DownloadFormProps) {
           selected={selection.target}
           onSelect={(target) => onSelect({ ...selection, target })}
           original={facts ?? onlyNativeSize(asset.capabilities)}
-          outcome={(size) => options?.outcome(size) ?? { kind: 'unsupported' }}
+          outcome={options?.color && options.outcome}
         />
         <UnavailableSizes
           original={original}
@@ -92,7 +92,7 @@ export function DownloadForm(props: DownloadFormProps) {
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t px-4 py-3 sm:px-5">
         <div role="status" className="min-w-48 flex-1 space-y-1 text-xs">
           <p className="font-medium tabular-nums">{chosen.summary}</p>
-          {options && <ReplacedNote options={options} />}
+          {options && selection.target.size && <ReplacedNote options={options} />}
           <OutcomeNotes target={selection.target} outcome={chosen.outcome} />
           {progress.phase === 'saved' && <p className="text-muted-foreground">Saved.</p>}
         </div>

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,7 +8,7 @@ import {
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { supplementaryInspectorLayer } from '../src/adapters/inspection/index.js';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
@@ -61,6 +61,39 @@ async function storage(toolchainDir: string | undefined = hdrToolchainDir) {
     return runtime.runPromise(MandatoryInspection.use((port) => port.inspect(id, policy)));
   };
   return { runtime, stagingDir, inspect };
+}
+
+/** A toolchain of the qualified revision whose tools record their process and then run
+ * `script` instead of reading anything. */
+async function stubToolchain(script: string) {
+  const dir = await mkdtemp(join(tmpdir(), 'hdr-inspection-stub-'));
+  scratch.push(dir);
+  await mkdir(join(dir, 'bin'));
+  await writeFile(join(dir, 'revision'), 'hdr-toolchain-1\n');
+  for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
+    const path = join(dir, 'bin', tool);
+    await writeFile(path, `#!/bin/sh\necho $$ > '${join(dir, 'pid')}'\n${script}\n`);
+    await chmod(path, 0o755);
+  }
+  const toolProcess = () =>
+    vi.waitFor(
+      async () => {
+        const pid = Number.parseInt(await readFile(join(dir, 'pid'), 'utf8'), 10);
+        expect(pid).toBeGreaterThan(0);
+        return pid;
+      },
+      { timeout: 5000, interval: 10 }
+    );
+  return { dir, toolProcess };
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A 512 x 512 PQ picture without embedded metadata, as the picture crop writes it. */
@@ -162,6 +195,48 @@ describe('mandatory inspection of HDR AVIF candidates', drivenAdapterIntegration
     } finally {
       await runtime.dispose();
     }
+  });
+
+  it('rejects a long image sequence instead of decoding its frames', async () => {
+    const { runtime, stagingDir, inspect } = await storage();
+    try {
+      const sequence = await chartSource(pq10, 0, true, { frames: 300 });
+      expect(await inspect('cand-long-sequence', sequence)).toEqual({
+        kind: 'rejected',
+        reason: 'unsupported-source-model',
+      });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('fails without rejecting the candidate when the decoder runs out of memory', async () => {
+    const starved = await stubToolchain(
+      "echo 'ERROR: Failed to decode image: Out of memory' >&2\nexit 1"
+    );
+    const { runtime, stagingDir, inspect } = await storage(starved.dir);
+    try {
+      const failed = await inspect('cand-starved', await chartSource(pq10)).then(
+        () => undefined,
+        (error: unknown) => String(error)
+      );
+      expect(failed).toContain('SourceFailure');
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('kills the running tool and removes the staged candidate on shutdown', async () => {
+    const stalled = await stubToolchain('exec /bin/sleep 1000');
+    const { runtime, stagingDir, inspect } = await storage(stalled.dir);
+    const pending = inspect('cand-stalled', await chartSource(pq10)).catch(() => undefined);
+    const pid = await stalled.toolProcess();
+    await runtime.dispose();
+    await pending;
+    expect(alive(pid)).toBe(false);
+    expect(await readdir(stagingDir)).toEqual([]);
   });
 
   it('admits only a canonical square without embedded metadata as a picture', async () => {

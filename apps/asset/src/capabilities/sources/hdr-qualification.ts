@@ -114,7 +114,8 @@ function qualifyHdrToSdrAvif({
   target,
 }: RenditionQualificationInput): QualifiedRenditionPath | undefined {
   const src = hdrAvifSource(source.facts, supplementary);
-  if (!src || target.exactGeometry || !hdrFramings.has(target.framing)) return undefined;
+  // Tone mapping changes the picture at any size, so the Source's own geometry runs too.
+  if (!src || !hdrFramings.has(target.framing)) return undefined;
   if (target.format !== 'avif' || target.motion !== 'static') return undefined;
   if (target.range !== 'sdr' || target.gamut !== 'srgb' || !keepsAlpha(target)) return undefined;
   const bits = sdrDepth(target);
@@ -166,17 +167,23 @@ function mayKeepEncoding({ request, reference }: RenditionPotentialInput) {
   return keptTransparency.has(request.transparency);
 }
 
-/** Whether the Source, geometry and container could suit either HDR path. */
+/** Whether the Source, geometry and container could suit either HDR path. Exact geometry is
+ * resolved as the whole proportional frame. */
 function mayRunHdrAvif(input: RenditionPotentialInput): boolean {
   const { source, sourceSup, target } = input;
-  if (!staticAvif(source.facts) || target.exact) return false;
+  if (!staticAvif(source.facts)) return false;
   if (sourceSup && !hdrAvifSource(source.facts, sourceSup)) return false;
-  if (target.framing === 'exact' || !hdrFramings.has(target.framing)) return false;
+  if (target.framing !== 'exact' && !hdrFramings.has(target.framing)) return false;
   return mayKeepEncoding(input);
 }
 
+/** Exact geometry with the same encoding is the Source itself. */
 const mayQualifyHdrAvif = (input: RenditionPotentialInput) =>
-  mayRunHdrAvif(input) && mayKeepRange(input) && mayKeepGamut(input) && mayKeepDepth(input);
+  !input.target.exact &&
+  mayRunHdrAvif(input) &&
+  mayKeepRange(input) &&
+  mayKeepGamut(input) &&
+  mayKeepDepth(input);
 
 function mayMapToSdr({ request, refSup }: RenditionPotentialInput) {
   if (request.range === 'sdr') return true;

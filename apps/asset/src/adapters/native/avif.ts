@@ -199,16 +199,19 @@ const ownExit = (cause: unknown) =>
     ? cause.exit
     : undefined;
 
-/** Reading container facts writes nothing, so a tool that exits on its own there rejects the
- * bytes, and does so again on every retry. A killed tool does not. */
-const avifUnreadable = (cause: unknown) => ownExit(cause) !== undefined;
+const blamesBytes = (cause: unknown, ...stated: readonly string[]) => {
+  const diagnostics = ownExit(cause)?.diagnostics ?? '';
+  return stated.some((error) => diagnostics.includes(error)) && !diagnostics.includes('memory');
+};
+
+/** Reading container facts also decodes the first frame, so only a stated parse or decode
+ * error blames the bytes; a failed allocation or a killed tool is a host fault. */
+const avifUnreadable = (cause: unknown) =>
+  blamesBytes(cause, 'Failed to parse', 'Failed to decode');
 
 /** The decode also writes an intermediate, so only its stated decode error blames the bytes;
  * a full disk or failed allocation is a host fault. */
-function avifUndecodable(cause: unknown) {
-  const diagnostics = ownExit(cause)?.diagnostics ?? '';
-  return diagnostics.includes('Failed to decode') && !diagnostics.includes('memory');
-}
+const avifUndecodable = (cause: unknown) => blamesBytes(cause, 'Failed to decode');
 
 /** Writes at most `maxBytes` of a stream to a new file and reports what arrived. */
 export async function stageBounded(
@@ -249,11 +252,24 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
   const active = options.active ? { active: options.active } : {};
   const host = (cause: unknown) => options.onError(cause, false);
   return {
-    /** Container facts of a file. A file avifdec cannot parse fails as rejected. */
+    /** Container facts of a file. avifdec decodes what it describes: without these bounds it
+     * would decode every frame of a sequence at any size on every core. A file it cannot
+     * parse, or one above the pixel limit, fails as rejected. */
     info: (path: string, source: boolean) =>
       runNativeTool({
         path: toolchain.avifdec,
-        args: ['--info', path],
+        args: [
+          '-j',
+          threads,
+          '-c',
+          'dav1d',
+          '--size-limit',
+          String(options.maxPixels),
+          '--index',
+          '0',
+          '--info',
+          path,
+        ],
         maxStdoutBytes: 16384,
         onError: (cause) => options.onError(cause, source && avifUnreadable(cause)),
         ...active,

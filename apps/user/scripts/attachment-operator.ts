@@ -18,6 +18,7 @@ export async function runAttachmentOperator(
     readonly databaseUrl: string;
     readonly maxAttempts: number;
     readonly retryDelayMs: number;
+    readonly profileEvidenceRetentionDays: number;
   }
 ) {
   const [command, id, ...extra] = args;
@@ -51,6 +52,7 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
     `${JSON.stringify(
       await runAttachmentOperator(process.argv.slice(2), {
         databaseUrl: config.databaseUrl,
+        profileEvidenceRetentionDays: config.profileEvidenceRetentionDays,
         ...config.attachmentWorkflow,
       })
     )}\n`

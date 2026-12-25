@@ -5,6 +5,7 @@ import {
   AttachmentStore,
   AttachmentDelivery,
   AttachmentFailure,
+  type AttachmentProfile,
   type PictureAttachment,
   type AttachmentStore as Store,
   type AttachmentSnapshot,
@@ -22,7 +23,9 @@ import {
   Database,
   appendProfileEvent,
   databaseDiagnostic,
+  hasStoredPicture,
   persistAttachment,
+  retireStoredPicture,
 } from '../database/index.js';
 import { makeDelivery } from './delivery.js';
 import type { AttachmentDatabase, AttachmentQuery } from './types.js';
@@ -101,12 +104,13 @@ async function persistIntentTransition(
 }
 
 function assertLockedAttachment(
-  profile: typeof profiles.$inferSelect,
+  profile: AttachmentProfile | null,
   slotIntentId: string | undefined,
   intent: AttachmentTransition<unknown>['intent'],
   attachment: NonNullable<AttachmentTransition<unknown>['attach']>
 ): void {
   if (
+    !profile ||
     !intent ||
     slotIntentId !== intent.id ||
     profile.version !== intent.expectedVersion ||
@@ -120,12 +124,11 @@ async function attachToLockedProfile(
   tx: AttachmentTransaction,
   profileId: string,
   profile: typeof profiles.$inferSelect,
-  slotIntentId: string | undefined,
-  intent: AttachmentTransition<unknown>['intent'],
-  attachment: NonNullable<AttachmentTransition<unknown>['attach']>
+  attachment: NonNullable<AttachmentTransition<unknown>['attach']>,
+  evidenceRetentionDays: number
 ) {
-  assertLockedAttachment(profile, slotIntentId, intent, attachment);
   const now = new Date();
+  await retireStoredPicture(tx, profile, now, evidenceRetentionDays);
   const [updated] = await tx
     .update(profiles)
     .set({
@@ -145,7 +148,7 @@ async function attachToLockedProfile(
     updated,
     {
       type: 'picture-changed',
-      before: null,
+      before: profile.pictureAssetId,
       after: attachment.assetId,
       source: 'upload',
       asset: null,
@@ -254,7 +257,7 @@ async function loadLockedSnapshot(
     profile: {
       id: profile.id,
       version: profile.version,
-      pictureAssetId: profile.pictureAssetId,
+      pictureAssetId: (await hasStoredPicture(tx, profile)) ? null : profile.pictureAssetId,
       pictureIntentId: slotIntentId ?? null,
     },
     existing: !!before,
@@ -267,6 +270,7 @@ export function attachmentPostgresLayer(options: {
   readonly maxAttempts: number;
   readonly retryDelayMs: number;
   readonly leaseMs: number;
+  readonly profileEvidenceRetentionDays: number;
 }) {
   return Layer.effectContext(
     Effect.gen(function* () {
@@ -318,15 +322,21 @@ export function attachmentPostgresLayer(options: {
               );
               const changed = decideAttachment(decide, snapshot);
               await persistIntentTransition(tx, profileId, changed, creationId);
-              if (changed.attach)
-                await attachToLockedProfile(
-                  tx,
-                  profileId,
-                  profile,
+              if (changed.attach) {
+                assertLockedAttachment(
+                  snapshot.profile,
                   slotIntentId,
                   changed.intent,
                   changed.attach
                 );
+                await attachToLockedProfile(
+                  tx,
+                  profileId,
+                  profile,
+                  changed.attach,
+                  options.profileEvidenceRetentionDays
+                );
+              }
               return changed.result;
             })
           ),

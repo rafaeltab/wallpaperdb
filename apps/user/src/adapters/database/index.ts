@@ -146,4 +146,5 @@ export {
   type ProfileEventTraceMetadata,
   ProfileInvariant,
 } from './profile-events.js';
+export { hasStoredPicture, retireStoredPicture } from './stored-pictures.js';
 export type { DatabaseTransaction } from './types.js';

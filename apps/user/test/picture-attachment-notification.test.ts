@@ -145,9 +145,12 @@ it(
       const services = () =>
         pictureAttachmentsLayer.pipe(
           Layer.provideMerge(
-            attachmentPostgresLayer({ maxAttempts: 2, retryDelayMs: 0, leaseMs: 60000 }).pipe(
-              Layer.provide(databaseLayer({ databaseUrl }))
-            )
+            attachmentPostgresLayer({
+              maxAttempts: 2,
+              retryDelayMs: 0,
+              leaseMs: 60000,
+              profileEvidenceRetentionDays: 30,
+            }).pipe(Layer.provide(databaseLayer({ databaseUrl })))
           )
         );
       let storage = ManagedRuntime.make(services());
@@ -241,6 +244,7 @@ it(
           databaseUrl,
           maxAttempts: 2,
           retryDelayMs: 1,
+          profileEvidenceRetentionDays: 30,
         })
       ).toEqual({ recovered: true });
       expect(await storage.runPromise(delivery.recover(intent.creationEventId))).toBe(false);
@@ -293,6 +297,7 @@ it(
           databaseUrl,
           maxAttempts: 2,
           retryDelayMs: 1,
+          profileEvidenceRetentionDays: 30,
         })
       ).toEqual({ recovered: true });
       worker = start();

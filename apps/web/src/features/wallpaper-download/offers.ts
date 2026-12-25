@@ -36,8 +36,17 @@ const fitNames: Readonly<Record<FitMode, string>> = {
   cover: 'Cover (crop)',
   fill: 'Fill (stretch)',
 };
+export const fitEnum: Readonly<Record<FitMode, 'INSIDE' | 'CONTAIN' | 'COVER' | 'FILL'>> = {
+  inside: 'INSIDE',
+  contain: 'CONTAIN',
+  cover: 'COVER',
+  fill: 'FILL',
+};
 export const fitName = (fit: FitMode) => fitNames[fit];
 const fitOrder: readonly FitMode[] = ['inside', 'contain', 'cover', 'fill'];
+export const isFitMode = (value: string): value is FitMode => fitOrder.some((fit) => fit === value);
+export const isTransparencyMode = (value: string): value is TransparencyMode =>
+  value === 'preserve' || value === 'background' || value === 'coerce';
 
 type Color = { readonly range: string | null; readonly gamut: string | null };
 export const colorValue = ({ range, gamut }: Color) => `${range}:${gamut}`;
@@ -176,11 +185,11 @@ export function fitChoices(offers: readonly Offer[], chosen: readonly Offer[]): 
     chosen.flatMap(({ coverage }) => coverage.flatMap(({ limits }) => limits?.fits ?? []))
   );
   return fitOrder
-    .filter((fit) => announced.has(fit.toUpperCase() as Uppercase<FitMode>))
+    .filter((fit) => announced.has(fitEnum[fit]))
     .map((fit) => ({
       value: fit,
       label: fitName(fit),
-      available: supported.has(fit.toUpperCase() as Uppercase<FitMode>),
+      available: supported.has(fitEnum[fit]),
     }));
 }
 

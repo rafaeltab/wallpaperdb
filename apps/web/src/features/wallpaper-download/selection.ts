@@ -8,8 +8,8 @@ import {
   colorChoices,
   depthChoices,
   depthKey,
-  fitChoices,
   type FitMode,
+  fitChoices,
   formatChoices,
   gamutChoices,
   isHexColor,
@@ -18,8 +18,8 @@ import {
   type Offer,
   type Original,
   offersFor,
-  transparencyChoices,
   type TransparencyMode,
+  transparencyChoices,
 } from './offers';
 
 interface AnnouncedAsset {

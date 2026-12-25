@@ -31,10 +31,11 @@ function onlyOriginal({ outcome }: OriginalRead) {
 interface UnavailableSizesProps {
   original: OriginalRead;
   options?: DownloadOptions;
+  expanded: boolean;
   retry: () => void;
 }
 
-export function UnavailableSizes({ original, options, retry }: UnavailableSizesProps) {
+export function UnavailableSizes({ original, options, expanded, retry }: UnavailableSizesProps) {
   if (!options?.color) {
     const { text, temporary } = onlyOriginal(original);
     return (
@@ -57,7 +58,10 @@ export function UnavailableSizes({ original, options, retry }: UnavailableSizesP
       </div>
     );
   }
-  const sizes = [currentDeviceSize(), ...deviceSizes.flatMap((group) => group.sizes)];
+  const sizes = [
+    currentDeviceSize(),
+    ...deviceSizes.flatMap((group) => (expanded ? [...group.sizes, ...group.more] : group.sizes)),
+  ];
   const kinds = new Set(sizes.map((size) => options.outcome(size).kind));
   return (
     <div className="space-y-1 text-xs text-muted-foreground empty:hidden">

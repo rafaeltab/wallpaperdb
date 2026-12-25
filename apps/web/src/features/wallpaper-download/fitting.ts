@@ -1,10 +1,5 @@
 import type { DeviceSize } from '@/features/device-sizes';
-import {
-  type FitMode,
-  type Offer,
-  offeredBits,
-  type TransparencyMode,
-} from './offers';
+import { fitEnum, type FitMode, type Offer, offeredBits, type TransparencyMode } from './offers';
 
 /** A requested size: fixed width and height, or one axis derived from the original's shape. */
 export type SizeSpec =
@@ -44,8 +39,8 @@ export function parseCustomSize({ width, height }: CustomSizeInput): ParsedCusto
   const w = parseAxis(width);
   const h = parseAxis(height);
   if (w === 'invalid' || h === 'invalid') return { kind: 'invalid' };
-  if (w === 'empty' && h === 'empty') return { kind: 'empty' };
-  if (w === 'empty') return { kind: 'valid', size: { height: h as number } };
+  if (w === 'empty')
+    return h === 'empty' ? { kind: 'empty' } : { kind: 'valid', size: { height: h } };
   if (h === 'empty') return { kind: 'valid', size: { width: w } };
   return { kind: 'valid', size: { width: w, height: h } };
 }
@@ -89,25 +84,32 @@ function toSizeLimits(limits: NonNullable<Coverage['limits']>): SizeLimits {
   };
 }
 
+function deriveSingleAxis(native: DeviceSize, size: SizeSpec): DeviceSize | undefined {
+  if (size.width !== undefined) {
+    return {
+      width: size.width,
+      height:
+        size.width === native.width
+          ? native.height
+          : scaled(native.height, size.width, native.width),
+    };
+  }
+  if (size.height !== undefined) {
+    return {
+      width:
+        size.height === native.height
+          ? native.width
+          : scaled(native.width, size.height, native.height),
+      height: size.height,
+    };
+  }
+  return undefined;
+}
+
 function fitSingleAxis(native: Coverage, size: SizeSpec): FitResult {
   const limits = native.limits;
-  if (!limits) return { kind: 'unsupported' };
-  const derived: DeviceSize =
-    size.width !== undefined
-      ? {
-          width: size.width,
-          height:
-            size.width === native.width
-              ? native.height
-              : scaled(native.height, size.width, native.width),
-        }
-      : {
-          width:
-            size.height === native.height
-              ? native.width
-              : scaled(native.width, size.height as number, native.height),
-          height: size.height as number,
-        };
+  const derived = limits && deriveSingleAxis(native, size);
+  if (!limits || !derived) return { kind: 'unsupported' };
   if (exceedsLimits(derived, limits)) return { kind: 'limit', limits: toSizeLimits(limits) };
   if (derived.width > native.width || derived.height > native.height) return { kind: 'enlarges' };
   if (Math.min(derived.width, derived.height) < 1) return { kind: 'unsupported' };
@@ -127,8 +129,9 @@ function fitBothAxes(native: Coverage, box: DeviceSize, fit: FitMode): FitResult
   if (out.width > native.width || out.height > native.height) return { kind: 'enlarges' };
   if (Math.min(out.width, out.height) < 1 || Math.min(inside.width, inside.height) < 1)
     return { kind: 'unsupported' };
-  if (!limits.fits.includes(fit.toUpperCase() as Uppercase<FitMode>)) return { kind: 'fit' };
-  const reshaped = fit === 'inside' ? out.width !== box.width || out.height !== box.height : !proportional;
+  if (!limits.fits.includes(fitEnum[fit])) return { kind: 'fit' };
+  const reshaped =
+    fit === 'inside' ? out.width !== box.width || out.height !== box.height : !proportional;
   return { kind: 'fits', ...out, reshaped };
 }
 

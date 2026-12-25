@@ -154,6 +154,8 @@ describe('Download panel', componentTests, () => {
     expect(panel.getByRole('combobox', { name: 'Color' })).toHaveFocus();
     await user.tab();
     await user.tab();
+    expect(panel.getByRole('button', { name: 'Show more' })).toHaveFocus();
+    await user.tab();
     expect(submit(panel)).toHaveFocus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(saved).toHaveLength(1));

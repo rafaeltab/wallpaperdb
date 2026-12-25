@@ -76,15 +76,22 @@ export async function replaceFirstSource(
 }
 
 /** The grid shows exactly these Wallpapers, in this order, with their pictures. */
-export async function expectCards(page: Page, wallpaperIds: readonly string[]) {
+export async function expectListed(
+  page: Page,
+  wallpaperIds: readonly string[],
+) {
   const cards = page.getByRole("button", { name: /^Wallpaper / });
   await expect(cards).toHaveCount(wallpaperIds.length);
-  for (const [position, id] of wallpaperIds.entries()) {
-    const card = cards.nth(position);
-    await expect(card).toHaveAccessibleName(`Wallpaper ${id}`);
-    // The card fades its picture in once it has loaded.
-    await expect(card.locator("img")).toHaveCSS("opacity", "1", {
+  for (const [position, id] of wallpaperIds.entries())
+    await expect(cards.nth(position)).toHaveAccessibleName(`Wallpaper ${id}`);
+}
+
+export async function expectCards(page: Page, wallpaperIds: readonly string[]) {
+  await expectListed(page, wallpaperIds);
+  const cards = page.getByRole("button", { name: /^Wallpaper / });
+  // The card fades its picture in once it has loaded.
+  for (const position of wallpaperIds.keys())
+    await expect(cards.nth(position).locator("img")).toHaveCSS("opacity", "1", {
       timeout: 30000,
     });
-  }
 }

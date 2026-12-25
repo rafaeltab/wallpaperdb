@@ -2,8 +2,10 @@ import { expect, type Page, test } from "@playwright/test";
 import sharp from "sharp";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
+import { withAssetServiceStopped } from "./asset-service.ts";
 import {
   expectCards,
+  expectListed,
   plainPicture,
   uploadWallpaper,
 } from "./catalogue-wallpaper.ts";
@@ -61,7 +63,7 @@ test(
   "filters by what can be delivered, combines with color, resets and survives a reload",
   journeyTests,
   async ({ page }) => {
-    test.setTimeout(240000);
+    test.setTimeout(480000);
     await withDisposableOwner(process.env, async (owner) => {
       await signIn(page, owner);
       const upload = async (name: string, picture: Buffer, type: string) =>
@@ -172,14 +174,28 @@ test(
       await expectCards(page, [animated]);
       await choose("Motion", "Any");
       await expectCards(page, everything);
-      await expect(choice("Format", "GIF")).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      await expect(choice("Dynamic range", "SDR")).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      const selected = (group: string, name: string) =>
+        expect(choice(group, name)).toHaveAttribute("aria-pressed", "true");
+      await selected("Format", "GIF");
+      await selected("Dynamic range", "SDR");
+      await choose("Format", "Any");
+      await selected("Dynamic range", "SDR");
+      await choose("Format", "PNG");
+      await choose("Dynamic range", "Any");
+      await selected("Format", "PNG");
+
+      // A reload empties the browser's results, so these come from Gateway.
+      await withAssetServiceStopped(async () => {
+        await page.reload();
+        await expectListed(page, everything);
+        await openFilters();
+        await choose("Transparency", "Transparent");
+        await expectListed(page, [transparent]);
+        await choose("Format", "GIF");
+        await choose("Transparency", "Any");
+        await choose("Motion", "Animated");
+        await expectListed(page, [animated]);
+      });
 
       const clear = page.getByRole("button", {
         name: "Clear all filters",

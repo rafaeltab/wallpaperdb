@@ -197,7 +197,11 @@ function presetAvailability(
 ): PresetAvailability {
   if (offers.length === 0) return 'unsupported';
   const fits = offers.map((offer) => fitOffer(offer, size, fit));
-  if (fits.some(({ kind }) => kind === 'fits')) return 'available';
+  const anyFitSupported = offers.some(({ coverage }) =>
+    coverage.some(({ limits }) => (limits?.fits.length ?? 0) > 0)
+  );
+  if (fits.some(({ kind }) => kind === 'fits' || (kind === 'fit' && anyFitSupported)))
+    return 'available';
   if (fits.some(({ kind }) => kind === 'limit' || kind === 'fit')) return 'unsupported';
   return fits.some(({ kind }) => kind === 'enlarges') ? 'enlarges' : 'unsupported';
 }

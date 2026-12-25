@@ -294,15 +294,16 @@ describe('Download panel customization', componentTests, () => {
     expect(submit(panel)).toBeDisabled();
   });
 
-  it('lets the visitor switch to an announced fit when fit inside is unannounced', async () => {
+  it('lets the visitor pick a preset and switch to an announced fit when fit inside is unannounced', async () => {
     const { user, panel } = await openExpanded([
       qualified('JPG', [photo], {}, { fits: ['COVER'] }),
     ]);
-    await user.type(panel.getByRole('textbox', { name: 'Width' }), '1200');
-    await user.type(panel.getByRole('textbox', { name: 'Height' }), '900');
+    await user.click(panel.getByRole('radio', { name: '1920 × 1080' }));
     const fitSelect = panel.getByRole('combobox', { name: 'Fit' });
+    expect(fitSelect).toBeEnabled();
     expect(fitSelect).toHaveValue('inside');
     expect(submit(panel)).toBeDisabled();
+    expect(summary(panel)).toHaveTextContent("Fit inside isn't available");
 
     await user.selectOptions(fitSelect, 'cover');
     expect(fitSelect).toHaveValue('cover');

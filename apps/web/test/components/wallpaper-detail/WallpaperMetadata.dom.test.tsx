@@ -19,7 +19,7 @@ const wallpaper: Wallpaper = {
     displayName: 'Ada Lovelace',
     handle: 'ada-lovelace',
     biographyMarkdown: '',
-    picture: { id: 'pic_ada' },
+    picture: { id: 'asset_ada' },
     canonicalPath: '/profiles/@ada-lovelace',
   },
   asset: {
@@ -85,7 +85,7 @@ describe('WallpaperMetadata contributor', componentTests, () => {
 
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/pic_ada'
+      '/asset/assets/asset_ada?w=48&h=48&format=webp&range=sdr&gamut=srgb'
     );
     expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
     expect(screen.getByText('@ada-lovelace')).toBeInTheDocument();

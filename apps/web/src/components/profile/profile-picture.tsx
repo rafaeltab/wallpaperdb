@@ -5,7 +5,6 @@ import {
 import { pictureGeneration, showsCurrentPicture } from '@/components/profile/reused-picture';
 import {
   acceptsHdrProfilePicture,
-  isPictureAsset,
   profileInitials,
   profileFallbackColor,
   projectionRetryDelay,
@@ -180,10 +179,7 @@ function ProfilePictureLoad({
           const loaded = () => {
             void image
               .decode()
-              .then(
-                () =>
-                  !isPictureAsset(pictureId) || showsCurrentPicture(image.currentSrc, refreshedAt)
-              )
+              .then(() => showsCurrentPicture(image.currentSrc, refreshedAt))
               .then(
                 (current) => {
                   if (!active) return;

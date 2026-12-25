@@ -970,7 +970,7 @@ test(
 		);
 		expect(tsconfig.include.includes("test/**/*")).toBeTruthy();
 		expect(
-			Object.hasOwn(task.inputs, "test/catalog-postgres.test.ts"),
+			Object.hasOwn(task.inputs, "test/http.test.ts"),
 			"test-only TypeScript errors must invalidate a cached successful typecheck",
 		).toBeTruthy();
 	},

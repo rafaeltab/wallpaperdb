@@ -108,7 +108,7 @@ describe('ProfileBootstrap', componentTests, () => {
       rendered.rerender(view());
       expect(await screen.findByAltText("Wallpaper Fan's profile picture")).toHaveAttribute(
         'src',
-        expect.stringContaining('/profile-pictures/owner_picture')
+        expect.stringContaining('/assets/owner_picture')
       );
       expect(consoleError.mock.calls.flat().join(' ')).not.toContain('Cannot update a component');
     } finally {
@@ -140,7 +140,7 @@ describe('ProfileBootstrap', componentTests, () => {
     try {
       expect(await screen.findByAltText("Wallpaper Fan's profile picture")).toHaveAttribute(
         'src',
-        expect.stringContaining('/profile-pictures/private_owner_picture')
+        expect.stringContaining('/assets/private_owner_picture')
       );
       auth(overrides);
       rendered.rerender(view());

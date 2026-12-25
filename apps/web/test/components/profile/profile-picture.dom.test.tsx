@@ -10,9 +10,9 @@ import { componentTests } from '../../helpers/tags';
 const profile = {
   id: 'user_123',
   displayName: 'Ada Lovelace',
-  picture: { id: 'pic_1' },
+  picture: { id: 'asset_1' },
 };
-const pictureUrl = '/asset/profile-pictures/pic_1';
+const pictureUrl = '/asset/assets/asset_1?w=88&h=88&format=webp&range=sdr&gamut=srgb';
 
 describe('ProfilePicture', componentTests, () => {
   const originalDecode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'decode');
@@ -199,7 +199,7 @@ describe('ProfilePicture', componentTests, () => {
     const rendered = render(view(1));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/owner_picture'
+      '/asset/assets/owner_picture?w=88&h=88&format=webp&range=sdr&gamut=srgb'
     );
     await act(() =>
       client.setQueryData(profileQueryKey(profile.id), {
@@ -223,13 +223,13 @@ describe('ProfilePicture', componentTests, () => {
       expect(query).toMatch(/\bversion\b/);
   });
 
-  it.each(['pic_1', 'asset_1'])('shows many %s pictures without a metadata request', (id) => {
+  it('shows many pictures without a metadata request', () => {
     const fetched = vi.spyOn(globalThis, 'fetch');
     render(
       Array.from({ length: 30 }, (_, index) => `user_${index}`).map((user) => (
         <ProfilePicture
           key={user}
-          profile={{ ...profile, id: user, picture: { id } }}
+          profile={{ ...profile, id: user, picture: { id: 'asset_1' } }}
           slot="filter"
         />
       ))
@@ -285,18 +285,18 @@ describe('ProfilePicture', componentTests, () => {
       <ProfilePicture
         profile={{
           ...profile,
-          picture: { id: 'pic_2' },
+          picture: { id: 'asset_2' },
         }}
       />
     );
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/pic_2'
+      '/asset/assets/asset_2?w=88&h=88&format=webp&range=sdr&gamut=srgb'
     );
     fireEvent.load(screen.getByAltText("Ada Lovelace's profile picture"));
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/pic_2'
+      '/asset/assets/asset_2?w=88&h=88&format=webp&range=sdr&gamut=srgb'
     );
   });
 
@@ -369,7 +369,7 @@ describe('ProfilePicture', componentTests, () => {
     });
     fireEvent.load(original);
     await act(async () => vi.advanceTimersByTimeAsync(10000));
-    const replacement = { ...profile, picture: { id: 'pic_new' } };
+    const replacement = { ...profile, picture: { id: 'asset_new' } };
     view.rerender(<ProfilePicture profile={replacement} />);
     await act(async () => finishDecoding());
     fireEvent.load(original);

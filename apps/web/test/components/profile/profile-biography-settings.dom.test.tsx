@@ -78,6 +78,9 @@ describe('Biography settings', componentTests, () => {
     vi.mocked(userApi.updateProfile).mockReset();
     vi.mocked(userApi.removePicture).mockReset();
     vi.mocked(pictureStorage.policy).mockReset().mockResolvedValue(picturePolicy);
+    vi.mocked(pictureStorage.asset)
+      .mockReset()
+      .mockResolvedValue({ assetId: 'asset_saved', sourceSetRevision: '1' });
   });
 
   it('refreshes an exhausted same-Markdown wallpaper embed when the owner returns to the Biography preview', async () => {

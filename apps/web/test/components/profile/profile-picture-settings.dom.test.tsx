@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProfilePictureSettings } from '@/components/profile/profile-picture-settings';
 import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { PictureSaveError } from '@/features/picture-editor';
@@ -37,6 +36,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 const canonical = new Blob(['canonical-webp'], { type: 'image/webp' });
+const savedAsset = { assetId: 'saved', sourceSetRevision: '1' };
 const processPicture = vi.fn();
 const disposePicture = vi.fn();
 
@@ -84,16 +84,7 @@ describe('Profile picture settings', componentTests, () => {
       version: 2,
       pictureAssetId: 'saved',
     });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    client.setQueryData(profileQueryKey(profile.id), profile);
-    render(
-      <QueryClientProvider client={client}>
-        <ProfilePictureSettings profile={profile} tokenProvider={async () => 'token'} />
-      </QueryClientProvider>
-    );
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Edit profile picture' }));
+    await renderPage();
     const user = userEvent.setup();
     await user.upload(
       screen.getByLabelText('Choose picture'),
@@ -404,6 +395,7 @@ describe('Profile picture settings', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(pictureStorage.policy).mockReset().mockResolvedValue(picturePolicy);
+    vi.mocked(pictureStorage.asset).mockResolvedValue(savedAsset);
     vi.mocked(useAuth, { partial: true }).mockReturnValue({
       getToken: vi.fn().mockResolvedValue('token'),
       isLoaded: true,
@@ -867,7 +859,7 @@ describe('Profile picture settings', componentTests, () => {
     const latest = screen.getByRole('group', { name: 'Latest saved picture' });
     expect(within(latest).getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/remote_picture'
+      expect.stringContaining('/assets/remote_picture?')
     );
     expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveValue('2');
@@ -1153,7 +1145,7 @@ describe('Profile picture settings', componentTests, () => {
     );
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/picture_new'
+      expect.stringContaining('/assets/picture_new?')
     );
     expect(toast.success).toHaveBeenLastCalledWith('Profile picture saved');
   });

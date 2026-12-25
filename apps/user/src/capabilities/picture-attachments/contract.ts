@@ -43,7 +43,6 @@ export interface PictureAttachment {
 export interface AttachmentProfile {
   readonly id: string;
   readonly version: number;
-  /** Null also while User's old storage holds the picture, which an attachment may replace. */
   readonly pictureAssetId: string | null;
   readonly pictureIntentId: string | null;
 }
@@ -165,7 +164,7 @@ export interface AttachmentTransition<A> {
  * Every intent write reconciles attention against retained confirmations, publication
  * duties and rejected deletion under those locks, without blocking valid attachment.
  * Attachment is permitted only for the selected intent at its expected Profile version
- * with no current Asset. It retires a picture in User's old storage.
+ * with no current Asset.
  * Intent, Asset and command identities are never reused.
  * No external resource participates in this transaction. */
 export interface AttachmentStore {

@@ -103,11 +103,6 @@ it.each([
     expect(image.src).toBe(url(widths[0]));
   }
 );
-it('loads a picture from the old storage as one file at its old URL', capabilityTests, () => {
-  expect(profilePictureImage('pic_1', 'menu', '/asset')).toEqual({
-    src: '/asset/profile-pictures/pic_1',
-  });
-});
 it('renders deterministic initials and fallback colors', capabilityTests, () => {
   expect(profileInitials('  Ada  Byron ')).toBe('AB');
   expect(profileInitials('')).toBe('?');

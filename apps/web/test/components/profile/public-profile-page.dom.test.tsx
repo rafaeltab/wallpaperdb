@@ -203,7 +203,7 @@ describe('PublicProfilePage', componentTests, () => {
           handle: 'grace-hopper',
           displayName: 'Grace Hopper',
           biographyMarkdown: 'Compiler pioneer',
-          picture: { id: 'pic_1' },
+          picture: { id: 'asset_1' },
           canonicalPath: '/profiles/@grace-hopper',
         }}
       />
@@ -211,7 +211,7 @@ describe('PublicProfilePage', componentTests, () => {
 
     expect(screen.getByAltText("Grace Hopper's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/pic_1'
+      '/asset/assets/asset_1?w=88&h=88&format=webp&range=sdr&gamut=srgb'
     );
     expect(screen.getByText('Compiler pioneer')).toBeInTheDocument();
   });

@@ -189,9 +189,6 @@ describe('Profile picture HDR support policy', capabilityTests, () => {
       expect(animated.src).toBe(
         `/asset/assets/asset_hdr?w=${widths[0]}&h=${widths[0]}&format=avif&motion=animated&range=hdr&gamut=p3#2`
       );
-      expect(profilePictureImage('pic_1', slot, '/asset', 0, hdr)).toEqual({
-        src: '/asset/profile-pictures/pic_1',
-      });
     }
   );
 

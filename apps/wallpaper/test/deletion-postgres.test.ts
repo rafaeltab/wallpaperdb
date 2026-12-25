@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { ManagedRuntime } from 'effect';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runOperator } from '../scripts/operator.js';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
 import { publishedOutboxLayer } from '../src/adapters/retention/index.js';
 import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
@@ -103,6 +104,58 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
         },
       },
     ]);
+  });
+
+  it('tells an operator which Assets lost their Wallpaper, and takes no other arguments', async () => {
+    await using s = setup();
+    const { id, assetId } = await s.publish('pg-operator', 'deleted');
+    const kept = await s.publish('pg-operator', 'kept');
+    await s.deletion((d) => d.deleteWallpaper(id));
+    const directory = await mkdtemp(join(tmpdir(), 'wallpaper-operator-'));
+    try {
+      const workflow = join(directory, 'workflow.json');
+      const credential = { user: 'test', password: 'test' };
+      await writeFile(
+        workflow,
+        JSON.stringify({
+          ownerNamespace: 'authors',
+          credential,
+          contributorErasure: { credential },
+          identityProviders: [
+            {
+              issuer: 'https://identity.example.test',
+              jwksUrl: 'https://identity.example.test/jwks.json',
+              ownerNamespace: 'authors',
+              audience: [],
+              authorizedParties: [],
+              requireAuthorizedParty: false,
+            },
+          ],
+          operatorNotification: { url: 'http://127.0.0.1:1/events', token: 'test' },
+          maxAttempts: 3,
+          retryDelayMs: 1,
+          pollMs: 1,
+          shutdownTimeoutMs: 1000,
+        })
+      );
+      vi.stubEnv('DATABASE_URL', databaseUrl());
+      vi.stubEnv('NATS_URL', 'nats://127.0.0.1:1');
+      vi.stubEnv('WALLPAPER_WORKFLOW_FILE', workflow);
+      const answer = await runOperator(['deleted-assets']);
+      expect(answer).toEqual({ owner: 'wallpaper', ended: expect.arrayContaining([assetId]) });
+      expect(JSON.stringify(answer)).not.toContain(kept.assetId);
+      for (const args of [
+        [],
+        ['unknown'],
+        ['recover-outbox'],
+        ['deleted-assets', '--id', 'x'],
+        ['deleted-assets', 'extra'],
+      ])
+        await expect(runOperator(args)).rejects.toThrow('Select');
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('names an erased contributor only in the fence, until it expires', async () => {

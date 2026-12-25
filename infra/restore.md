@@ -44,8 +44,6 @@ The replay prints the number of Assets whose color measurements it removed, as `
 
 This differs from files without an Asset, which wait for your decision. A file may be the only copy of an upload. Measurements can't be used without their Asset.
 
-If Color Extractor's backup is older than the others, live Wallpapers measured after it have no measurements in its database. The replay doesn't measure them again.
-
 ## Reported files
 
 The replay writes `.restore/unowned-files.json`. It deletes none of the files in it.

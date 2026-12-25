@@ -16,7 +16,7 @@ export interface Subscription<Input> {
   readonly subject: string;
   /** Prefix of the CloudEvent types its quarantine records carry. */
   readonly quarantineType: string;
-  /** Attempts before the message is quarantined. Default 3. */
+  /** Attempts before the message is quarantined. */
   readonly attempts?: number;
   readonly translate: (message: JsMsg) => Input | undefined;
   readonly describe: (input: Input) => Readonly<Record<string, string>>;

@@ -66,14 +66,12 @@ export interface AssetNotice {
   readonly causationId?: string;
 }
 
-/** Wallpaper sends this only for published Wallpapers. */
 export function translateWallpaperDeletion(payload: Uint8Array): AssetNotice | undefined {
   const raw = decode(payload);
   if (Option.isNone(raw)) return undefined;
   return notice(wallpaperDeletedSchema.safeParse(raw.value).data, () => true);
 }
 
-/** Asset announces the end of every Asset, and also everything it can deliver until then. */
 export function translateCapabilities(payload: Uint8Array): AssetNotice | undefined {
   const raw = decode(payload);
   if (Option.isNone(raw)) return undefined;

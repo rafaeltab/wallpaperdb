@@ -19,6 +19,7 @@ interface SessionOptions<Outcome> {
   readonly onError: (cause: unknown) => SourceFailure;
   /** Fails once the service is shutting down, when no further worker may start. */
   readonly running: Effect.Effect<void, SourceFailure>;
+  readonly isRunning: () => boolean;
 }
 
 export interface SessionJob {
@@ -36,10 +37,18 @@ export interface SessionJob {
 
 interface HeldWorker<Outcome> {
   readonly sourceId: string;
+  readonly digest: string;
+  readonly byteLength: number;
   readonly scope: Scope.Closeable;
   readonly input: string;
   readonly native: NativeSession<Outcome, SourceFailure>;
 }
+
+const matchesHeld = <Outcome>(worker: HeldWorker<Outcome>, job: RenditionProcessingJob) =>
+  worker.sourceId === job.sourceId &&
+  worker.digest === job.sourceFacts.digest &&
+  worker.byteLength === job.sourceFacts.byteLength &&
+  worker.native.alive();
 
 /** One worker and one staged Source for consecutive jobs. A job that fails, is cancelled or
  * exceeds its limit ends both, so the next one starts as if it were alone. A failure in a worker
@@ -48,13 +57,25 @@ interface HeldWorker<Outcome> {
 export const renditionSession = <Outcome extends object>(options: SessionOptions<Outcome>) =>
   Effect.gen(function* () {
     let held: HeldWorker<Outcome> | undefined;
+    let closed = false;
+    const canKeep = () => !closed && options.isRunning();
+    const active = Effect.suspend(() =>
+      closed
+        ? new SourceFailure({ operation: 'resize-rendition', cause: 'session-closed' })
+        : options.running
+    );
     const release = Effect.suspend(() => {
       const worker = held;
       held = undefined;
       return worker ? Scope.close(worker.scope, Exit.void) : Effect.void;
       // An interrupted close would skip the finalizers it had not reached.
     }).pipe(Effect.uninterruptible);
-    yield* Effect.addFinalizer(() => release);
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() => {
+        closed = true;
+        return release;
+      }).pipe(Effect.uninterruptible)
+    );
 
     const stage = ({ job, source }: SessionJob, path: string) =>
       Effect.scoped(
@@ -75,6 +96,7 @@ export const renditionSession = <Outcome extends object>(options: SessionOptions
       );
 
     const start = Effect.fnUntraced(function* (request: SessionJob) {
+      yield* active;
       const dir = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => mkdtemp(join(options.stagingDir, 'wallpaperdb-rendition-')),
@@ -82,8 +104,8 @@ export const renditionSession = <Outcome extends object>(options: SessionOptions
         }).pipe(Effect.tap((created) => Effect.sync(() => options.recordDir(created)))),
         (created) => Effect.promise(() => options.removeDir(created))
       );
-      yield* options.running;
       const native = yield* nativeSession({ ...options, path: options.workerPath });
+      yield* active;
       const input = join(dir, 'source');
       // A dead worker ends the read, so slow storage cannot hold the slot after it.
       yield* Effect.raceFirst(stage(request, input), native.ended);
@@ -107,11 +129,12 @@ export const renditionSession = <Outcome extends object>(options: SessionOptions
 
     return (request: SessionJob): Effect.Effect<Outcome, SourceFailure> =>
       Effect.gen(function* () {
-        if (held?.sourceId === request.job.sourceId) {
+        yield* active;
+        if (held && matchesHeld(held, request.job)) {
           const reused = yield* Effect.exit(render(held, request));
           if (Exit.isSuccess(reused)) return reused.value;
           if (Cause.hasInterrupts(reused.cause)) return yield* Effect.failCause(reused.cause);
-          yield* options.running;
+          yield* active;
           yield* Effect.logWarning(
             'Reused rendition worker failed; rendering again in a new one',
             { sourceId: request.job.sourceId },
@@ -120,23 +143,34 @@ export const renditionSession = <Outcome extends object>(options: SessionOptions
           yield* clear(request.dir);
         }
         yield* release;
+        yield* active;
         const scope = yield* Scope.make();
-        // Recorded as it starts, so no interruption can leave a worker that nothing releases.
+        // Recorded as it starts, so no interruption or scope close can leave a worker behind.
         const started = yield* start(request).pipe(
-          Effect.map((parts) => ({ sourceId: request.job.sourceId, scope, ...parts })),
+          Effect.map((parts) => ({
+            sourceId: request.job.sourceId,
+            digest: request.job.sourceFacts.digest,
+            byteLength: request.job.sourceFacts.byteLength,
+            scope,
+            ...parts,
+          })),
           Scope.provide(scope),
           Effect.onExit((exit) =>
-            Exit.isFailure(exit)
+            Exit.isFailure(exit) || !canKeep()
               ? Scope.close(scope, exit)
               : Effect.sync(() => {
                   held = exit.value;
                 })
           )
         );
+        yield* active;
+        if (!started.native.alive()) return yield* started.native.ended;
         return yield* render(started, request);
       }).pipe(
         Effect.onExit((exit) =>
-          Exit.isSuccess(exit) && !('limitExceeded' in exit.value) ? Effect.void : release
+          Exit.isSuccess(exit) && !('limitExceeded' in exit.value) && canKeep()
+            ? Effect.void
+            : release
         )
       );
   });

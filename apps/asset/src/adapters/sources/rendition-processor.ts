@@ -278,6 +278,7 @@ export function renditionProcessorLayer(options: Options) {
         parse: parseOutcome,
         onError: workerFailure,
         running: Effect.suspend(() => (disposed ? shuttingDown() : Effect.void)),
+        isRunning: () => !disposed,
       });
       type Session = Effect.Success<typeof openSession>;
       /** Opens the input, unless the session may already hold it, and returns the job's worker run. */

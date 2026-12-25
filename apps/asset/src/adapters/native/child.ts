@@ -113,6 +113,8 @@ export function runNativeChild<A, E>(options: RunNativeChildOptions<A, E>): Effe
 }
 
 export interface NativeSession<A, E> {
+  /** Whether the worker process has not yet exited. */
+  readonly alive: () => boolean;
   /** Sends one job and waits for its reply. Interrupting it kills the worker. */
   readonly run: (job: string, maxReplyBytes: number) => Effect.Effect<A, E>;
   /** Fails once the worker has exited. */
@@ -129,6 +131,7 @@ export function nativeSession<A, E>(
       const { stdin, stdout } = child.process;
       // A dead worker is reported through its exit.
       stdin.on('error', () => undefined);
+      const alive = () => child.process.exitCode === null && child.process.signalCode === null;
       const unfinished = (details: { readonly aborted: boolean; readonly oversize: boolean }) =>
         child.exited.then((code) => {
           throw new NativeWorkerError('Native worker did not finish', {
@@ -138,9 +141,11 @@ export function nativeSession<A, E>(
       const attempt = <T>(body: (signal: AbortSignal) => Promise<T>) =>
         Effect.tryPromise({ try: body, catch: options.onError });
       return {
+        alive,
         ended: attempt((signal) => unfinished({ aborted: signal.aborted, oversize: false })),
         run: (job, maxReplyBytes) =>
           attempt(async (signal) => {
+            if (!alive()) return await unfinished({ aborted: signal.aborted, oversize: false });
             signal.addEventListener('abort', child.kill, { once: true });
             if (signal.aborted) child.kill();
             const output: Buffer[] = [];

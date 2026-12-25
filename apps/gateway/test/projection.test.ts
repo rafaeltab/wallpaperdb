@@ -229,10 +229,9 @@ describe('Catalogue projection', capabilityTests, () => {
   it('propagates typed persistence unavailability', async () => {
     const unavailable = new ProjectionUnavailable({ cause: 'controlled outage' });
     const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) => projection.record(measuredAsset('asset', 'source'))).pipe(
-        Effect.flip,
-        Effect.provide(layer(new ControlledProjection(unavailable)))
-      )
+      ProjectCatalogue.use((projection) =>
+        projection.record(measuredAsset('asset', 'source'))
+      ).pipe(Effect.flip, Effect.provide(layer(new ControlledProjection(unavailable))))
     );
     expect(outcome).toBe(unavailable);
   });

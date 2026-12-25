@@ -531,9 +531,9 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     { _tag: 'Ignored' },
     { _tag: 'Rejected', reason: 'invalid-projection' },
   ])('preserves application outcome classification for broker acknowledgement', async (outcome) => {
-    expect(await deliver(published.eventType, published, new ControlledProjection(outcome))).toEqual(
-      outcome
-    );
+    expect(
+      await deliver(published.eventType, published, new ControlledProjection(outcome))
+    ).toEqual(outcome);
   });
 
   it('translates a technical projection failure into a broker retry', async () => {

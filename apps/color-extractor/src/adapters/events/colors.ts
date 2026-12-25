@@ -40,7 +40,12 @@ export function colorEvents(
     // The measured Source names the event, so any redelivery repeats the same occurrence.
     const id = createHash('sha256')
       .update(
-        JSON.stringify(['colors-extracted', measurements.version, request.assetId, request.sourceId])
+        JSON.stringify([
+          'colors-extracted',
+          measurements.version,
+          request.assetId,
+          request.sourceId,
+        ])
       )
       .digest('hex');
     const parsed = WallpaperColorsExtractedCloudEventSchema.safeParse({

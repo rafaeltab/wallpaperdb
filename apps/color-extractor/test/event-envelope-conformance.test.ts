@@ -32,7 +32,12 @@ const binary = () => {
 
 const cases = [
   { name: 'structured', payload: encode(structured), accepted: true },
-  { name: 'matching dual envelopes', payload: encode(structured), metadata: binary(), accepted: true },
+  {
+    name: 'matching dual envelopes',
+    payload: encode(structured),
+    metadata: binary(),
+    accepted: true,
+  },
   { name: 'invalid UTF-8', payload: new Uint8Array([255]), accepted: false },
   { name: 'invalid JSON', payload: new TextEncoder().encode('{'), accepted: false },
   {
@@ -48,9 +53,24 @@ const cases = [
     const repeated = binary();
     repeated.append(`ce-${key}`, 'conflicting');
     return [
-      { name: `dual disagreement ${key}`, payload: encode(structured), metadata: changed, accepted: false },
-      { name: `dual missing ${key}`, payload: encode(structured), metadata: missing, accepted: false },
-      { name: `repeated binary ${key}`, payload: encode(structured), metadata: repeated, accepted: false },
+      {
+        name: `dual disagreement ${key}`,
+        payload: encode(structured),
+        metadata: changed,
+        accepted: false,
+      },
+      {
+        name: `dual missing ${key}`,
+        payload: encode(structured),
+        metadata: missing,
+        accepted: false,
+      },
+      {
+        name: `repeated binary ${key}`,
+        payload: encode(structured),
+        metadata: repeated,
+        accepted: false,
+      },
     ];
   }),
 ];

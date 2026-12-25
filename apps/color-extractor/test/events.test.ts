@@ -146,39 +146,35 @@ it(
   }
 );
 
-it(
-  'rejects invalid measurements before publishing',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const runtime = ManagedRuntime.make(
-      natsEventsLayer({
-        url: tester.nats.config.endpoints.fromHost,
-        stream: 'WALLPAPER',
-        serviceName: 'validation-contract',
-      })
-    );
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    const before = (await manager.streams.info('WALLPAPER')).state.messages;
-    try {
-      expect(
-        await runtime.runPromise(
-          Effect.flatMap(SourceColorEvents, (events) =>
-            events.publish(request, {
-              ...measuredImage(),
-              measurements: { ...measuredImage().measurements, layers: [] },
-            })
-          ).pipe(Effect.result)
-        )
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { _tag: 'ExtractionUnavailable', operation: 'validate-colors' },
-      });
-      expect((await manager.streams.info('WALLPAPER')).state.messages).toBe(before);
-    } finally {
-      await runtime.dispose();
-    }
+it('rejects invalid measurements before publishing', drivenAdapterIntegrationTests, async () => {
+  const runtime = ManagedRuntime.make(
+    natsEventsLayer({
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'validation-contract',
+    })
+  );
+  const manager = await (await tester.nats.getConnection()).jetstreamManager();
+  const before = (await manager.streams.info('WALLPAPER')).state.messages;
+  try {
+    expect(
+      await runtime.runPromise(
+        Effect.flatMap(SourceColorEvents, (events) =>
+          events.publish(request, {
+            ...measuredImage(),
+            measurements: { ...measuredImage().measurements, layers: [] },
+          })
+        ).pipe(Effect.result)
+      )
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { _tag: 'ExtractionUnavailable', operation: 'validate-colors' },
+    });
+    expect((await manager.streams.info('WALLPAPER')).state.messages).toBe(before);
+  } finally {
+    await runtime.dispose();
   }
-);
+});
 
 it(
   'reports rejected publication as a typed failure without claiming completion',
@@ -198,10 +194,7 @@ it(
       await manager.streams.update('WALLPAPER', { max_msg_size: 1 });
       const result = await runtime.runPromise(
         Effect.flatMap(SourceColorEvents, (events) =>
-          events.publish(
-            { ...request, sourceId: 'rejected-source' },
-            measuredImage()
-          )
+          events.publish({ ...request, sourceId: 'rejected-source' }, measuredImage())
         ).pipe(Effect.result)
       );
       expect(result._tag).toBe('Failure');

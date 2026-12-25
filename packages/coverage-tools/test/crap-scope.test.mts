@@ -34,7 +34,7 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 		JSON.stringify({ name: "@wallpaperdb/fixture", type: "module" }),
 	);
 	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
-	const workspace = path.join(root, "apps/ingestor");
+	const workspace = path.join(root, "apps/wallpaper");
 	const report = path.join(workspace, "coverage/unit/coverage-final.json");
 	fs.mkdirSync(path.dirname(report), { recursive: true });
 	fs.writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages: []\n");
@@ -43,7 +43,7 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 		path.join(root, "packages/dependency/src/index.ts"),
 		"export const value = 1;\n",
 	);
-	const sourcePath = `apps/ingestor/src/index.${extension}`;
+	const sourcePath = `apps/wallpaper/src/index.${extension}`;
 	fs.mkdirSync(path.dirname(path.join(root, sourcePath)), { recursive: true });
 	const span = { start: { line: 1, column: 0 }, end: { line: 1, column: 40 } };
 	const coverage = (
@@ -129,7 +129,7 @@ test(
 				"utf8",
 			),
 		);
-		expect(combined["apps/ingestor/src/index.ts"].s).toEqual({ 0: 2 });
+		expect(combined["apps/wallpaper/src/index.ts"].s).toEqual({ 0: 2 });
 		fs.rmSync(integration);
 		const missing = merge(report, integration);
 		expect(missing.status).toBe(1);
@@ -228,7 +228,7 @@ test(
 		const output: {
 			fnMap: Record<string, { decl: { start: { line: number } } }>;
 			f: Record<string, number>;
-		} = combined["apps/ingestor/src/index.ts"];
+		} = combined["apps/wallpaper/src/index.ts"];
 		const hitsOnLine = (line: number) =>
 			Object.entries(output.fnMap)
 				.filter(([, fn]) => fn.decl.start.line === line)
@@ -247,7 +247,7 @@ test(
 		const project = fixture(t);
 		const result = project.run();
 		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toMatch(/apps\/ingestor\/src\/index.ts/);
+		expect(result.stdout).toMatch(/apps\/wallpaper\/src\/index.ts/);
 		expect(result.stdout).not.toMatch(/packages\/dependency/);
 		const merged = JSON.parse(
 			fs.readFileSync(
@@ -426,7 +426,7 @@ test(
 		const failure = project.run("check", 30);
 		expect(failure.status, failure.stderr).toBe(1);
 		expect(failure.stdout).toMatch(
-			/56\.000\t7\t0\.00%\tapps\/ingestor\/src\/index.ts:1\t/,
+			/56\.000\t7\t0\.00%\tapps\/wallpaper\/src\/index.ts:1\t/,
 		);
 		expect(failure.stderr).toMatch(/1 of 1 functions exceed 30/);
 		expect(failure.stderr).not.toMatch(/rounding/);
@@ -584,7 +584,7 @@ test(
 		});
 		const result = project.run();
 		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toMatch(/apps\/ingestor\/src\/index\.mts:1/);
+		expect(result.stdout).toMatch(/apps\/wallpaper\/src\/index\.mts:1/);
 		expect(result.stdout).toMatch(/100\.00%/);
 	},
 );

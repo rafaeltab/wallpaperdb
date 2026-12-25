@@ -46,7 +46,6 @@ ensure_stream() {
 }
 
 # Create WALLPAPER stream. Keep publication history for ownership projection rebuilds.
-# Handles: wallpaper.uploaded, wallpaper.processed, wallpaper.deleted, etc.
 ensure_stream "WALLPAPER" "wallpaper.>" "0"
 
 # Profile state changes are retained independently for read-model rebuilds.

@@ -332,7 +332,7 @@ const exempt: Record<Rule, Scope> = {
 			"vite.config.ts",
 		],
 		["playwright config", "apps/web-e2e", "playwright.config.ts"],
-		["vitest config", "apps/ingestor", "vitest.config.ts"],
+		["vitest config", "apps/wallpaper", "vitest.config.ts"],
 		["vitest-config package", "packages/vitest-config", "src/index.ts"],
 		["test-logger package", "packages/test-logger", "src/index.ts"],
 		[

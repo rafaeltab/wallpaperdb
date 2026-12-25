@@ -443,7 +443,6 @@ async function preflightBrowser() {
 	await run("docker", ["buildx", "version"], { capture: true });
 	// Compose can include values in parse errors. Load generated secrets before invoking it.
 	for (const service of [
-		"ingestor",
 		"asset",
 		"gateway",
 		"user",
@@ -472,7 +471,6 @@ async function preflightBrowser() {
 		"ASSET_FIRST_SOURCE_SERVICE_TOKEN",
 	];
 	const requirements = {
-		ingestor: ["CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY", "CLERK_DOMAIN"],
 		user: ["CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY", ...sharedTokens],
 		asset: sharedTokens,
 		gateway: ["CURSOR_SECRET"],
@@ -498,15 +496,14 @@ async function preflightBrowser() {
 				);
 		}
 	}
-	const { ingestor, user, asset, web } = config.services;
+	const { user, asset, web } = config.services;
 	const publishableKeys = [
-		ingestor.environment.CLERK_PUBLISHABLE_KEY,
 		user.environment.CLERK_PUBLISHABLE_KEY,
 		web.environment.VITE_CLERK_PUBLISHABLE_KEY,
 	];
 	if (new Set(publishableKeys).size !== 1)
 		throw new Error(
-			"Clerk publishable keys must match across Ingestor, User, and Web. Configure one development instance and run make install.",
+			"Clerk publishable keys must match between User and Web. Configure one development instance and run make install.",
 		);
 	for (const key of sharedTokens)
 		if (user.environment[key] !== asset.environment[key])

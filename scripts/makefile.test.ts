@@ -150,14 +150,14 @@ test("workspace actions support optional package scoping", commandTests, () => {
 	expect(output("build", "PACKAGE=web")).toMatch(
 		/run build .*--filter=@wallpaperdb\/web/,
 	);
-	expect(output("check-types", "PACKAGE=ingestor")).toMatch(
-		/run check-types .*--filter=@wallpaperdb\/ingestor/,
+	expect(output("check-types", "PACKAGE=wallpaper")).toMatch(
+		/run check-types .*--filter=@wallpaperdb\/wallpaper/,
 	);
-	expect(output("check-types", "PACKAGE=ingestor")).not.toMatch(
+	expect(output("check-types", "PACKAGE=wallpaper")).not.toMatch(
 		/crap:check-types/,
 	);
 	expect(output("check-types")).not.toMatch(/crap:check-types/);
-	for (const invalid of ["typo", "web*", "%", "web ingestor"]) {
+	for (const invalid of ["typo", "web*", "%", "web user"]) {
 		expect(make("build", `PACKAGE=${invalid}`).status).not.toBe(0);
 	}
 });
@@ -182,7 +182,7 @@ test(
 );
 
 test.each([
-	["ingestor", "coverage/all/**"],
+	["wallpaper", "coverage/all/**"],
 	["factory", "coverage/all/**"],
 	["web", "coverage/all/**"],
 	["profile-markdown", "coverage/all/**"],
@@ -255,7 +255,7 @@ test(
 test.each([
 	["asset", "apps/asset"],
 	["gateway", "apps/gateway"],
-	["ingestor", "apps/ingestor"],
+	["wallpaper", "apps/wallpaper"],
 	["factory", "apps/factory"],
 	["web-e2e", "apps/web-e2e"],
 	["config", "packages/config"],
@@ -327,11 +327,11 @@ test.each([
 	["test", "test"],
 	["test-integration", "test:integration"],
 ])(
-	"Ingestor %s builds its own workspace without cross-app build dependencies",
+	"Wallpaper %s builds its own workspace without cross-app build dependencies",
 	commandTests,
 	(target, taskName) => {
-		const task = plannedTask(target, "ingestor", taskName);
-		expect(task.dependencies).toContain("@wallpaperdb/ingestor#build");
+		const task = plannedTask(target, "wallpaper", taskName);
+		expect(task.dependencies).toContain("@wallpaperdb/wallpaper#build");
 		for (const crossAppBuild of [
 			"@wallpaperdb/gateway#build",
 			"@wallpaperdb/asset#build",
@@ -345,7 +345,7 @@ test.each([
 );
 
 test(
-	"Ingestor caches retain identity regardless of GITHUB_ACTIONS",
+	"Wallpaper caches retain identity regardless of GITHUB_ACTIONS",
 	commandTests,
 	() => {
 		const plans = [undefined, "true"].map((hosted) => {
@@ -357,8 +357,8 @@ test(
 				[
 					"--no-print-directory",
 					"test",
-					"PACKAGE=ingestor",
-					"TURBO_FLAGS=build test:integration test:unit --filter=@wallpaperdb/ingestor --dry=json",
+					"PACKAGE=wallpaper",
+					"TURBO_FLAGS=build test:integration test:unit --filter=@wallpaperdb/wallpaper --dry=json",
 				],
 				{ encoding: "utf8", env: childEnv },
 			);
@@ -370,7 +370,7 @@ test(
 			);
 		});
 		for (const task of ["test", "test:integration", "test:unit", "build"]) {
-			const id = `@wallpaperdb/ingestor#${task}`;
+			const id = `@wallpaperdb/wallpaper#${task}`;
 			expect(
 				plans[0].has(id) && plans[1].has(id),
 				`${id} must be planned`,
@@ -1028,8 +1028,8 @@ test(
 
 test("CRAP commands select workspace Turbo tasks", commandTests, () => {
 	for (const target of ["crap", "check-crap"]) {
-		expect(output(target, "PACKAGE=ingestor")).toMatch(
-			new RegExp(`run ${target} --filter=@wallpaperdb/ingestor`),
+		expect(output(target, "PACKAGE=wallpaper")).toMatch(
+			new RegExp(`run ${target} --filter=@wallpaperdb/wallpaper`),
 		);
 		expect(output(target)).toMatch(
 			new RegExp(`run ${target} .*--concurrency=1`),
@@ -1112,10 +1112,10 @@ test(
 		expect(output("psql")).toMatch(/psql -U wallpaperdb\s/);
 		expect(output("psql", "DB=asset")).toMatch(/-d wallpaperdb_media/);
 		expect(
-			output("apps-start", "SERVICE=ingestor", "COMPOSE_PROJECT_NAME=isolated"),
-		).toMatch(/-p isolated .*up -d --build ingestor/);
-		expect(output("apps-stop", "SERVICE=ingestor")).toMatch(/stop ingestor/);
-		expect(output("apps-stop", "SERVICE=ingestor")).not.toMatch(/ down/);
+			output("apps-start", "SERVICE=user", "COMPOSE_PROJECT_NAME=isolated"),
+		).toMatch(/-p isolated .*up -d --build user/);
+		expect(output("apps-stop", "SERVICE=user")).toMatch(/stop user/);
+		expect(output("apps-stop", "SERVICE=user")).not.toMatch(/ down/);
 		expect(output("apps-stop", "SERVICE=tags")).toMatch(/stop tags/);
 		expect(output("apps-stop")).toMatch(/--profile '\*' down/);
 		expect(output("apps-stop")).toMatch(/ down/);
@@ -1288,7 +1288,7 @@ test(
 		});
 		expect(result.status, result.stderr).toBe(0);
 		expect(result.stdout).toMatch(/PACKAGE=web/);
-		expect(result.stdout).not.toMatch(/ingestor-build/);
+		expect(result.stdout).not.toMatch(/wallpaper-build/);
 	},
 );
 

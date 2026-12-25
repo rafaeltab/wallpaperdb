@@ -10,7 +10,6 @@ import {
 
 const templatePaths = [
 	"infra/.env.example",
-	"apps/ingestor/.env.example",
 	"apps/asset/.env.example",
 	"apps/user/.env.example",
 	"apps/color-extractor/.env.example",
@@ -97,26 +96,6 @@ test(
 
 		expect(generated.S3_ACCESS_KEY_ID).toBe("storageadmin");
 		expect(generated.S3_SECRET_ACCESS_KEY).toBe("storageadmin");
-	},
-);
-
-test(
-	"ingestor environment generation preserves a custom S3 cleanup interval",
-	functionalDetailTests,
-	() => {
-		const template = readFileSync(
-			new URL("../../apps/ingestor/.env.example", import.meta.url),
-			"utf8",
-		);
-		const applicable = filterApplicableSecrets(
-			{ S3_CLEANUP_INTERVAL_MS: "60000" },
-			extractKeys(template),
-			"apps/ingestor",
-			() => {},
-		);
-		const generated = parseEnvValues(applyOverrides(template, applicable, {}));
-
-		expect(generated.S3_CLEANUP_INTERVAL_MS).toBe("60000");
 	},
 );
 

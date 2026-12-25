@@ -114,7 +114,6 @@ test(
 			"caddy",
 			"color-extractor",
 			"gateway",
-			"ingestor",
 			"user",
 			"wallpaper",
 			"web",

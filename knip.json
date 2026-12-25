@@ -55,9 +55,6 @@
 				"test/search-global-setup.ts"
 			]
 		},
-		"apps/ingestor": {
-			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
-		},
 		"apps/tags": {
 			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
 		},

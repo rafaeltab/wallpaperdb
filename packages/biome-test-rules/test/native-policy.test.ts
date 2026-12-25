@@ -546,7 +546,7 @@ test.each([
 	[
 		"Effect.runPromiseExit in capability",
 		staticMember(identifier("Effect"), "runPromiseExit"),
-		"apps/ingestor/src/capabilities/ingestion/implementation.ts",
+		"apps/wallpaper/src/capabilities/creation/implementation.ts",
 		true,
 	],
 	[
@@ -940,7 +940,7 @@ test.each([
 			stringLiteral("Recovery failed"),
 			objectExpr([propMember("operation", identifier("name"))]),
 		]),
-		"apps/ingestor/src/workers.ts",
+		"apps/asset/src/workers.ts",
 		true,
 	],
 	[
@@ -949,7 +949,7 @@ test.each([
 			stringLiteral("Recovery failed"),
 			objectExpr([propMember("cause", identifier("undefined"))]),
 		]),
-		"apps/ingestor/src/workers.ts",
+		"apps/asset/src/workers.ts",
 		true,
 	],
 	[
@@ -958,7 +958,7 @@ test.each([
 			stringLiteral("Recovery failed"),
 			objectExpr([propMember("cause", { kind: "JS_NULL_LITERAL_EXPRESSION" })]),
 		]),
-		"apps/ingestor/src/workers.ts",
+		"apps/asset/src/workers.ts",
 		true,
 	],
 	[
@@ -967,7 +967,7 @@ test.each([
 			stringLiteral("Recovery failed"),
 			objectExpr([propMember("cause", stringLiteral(""))]),
 		]),
-		"apps/ingestor/src/workers.ts",
+		"apps/asset/src/workers.ts",
 		true,
 	],
 	[
@@ -1439,7 +1439,7 @@ test.each([
 		callExpr(computedMember(identifier("globalThis"), stringLiteral("Error")), [
 			stringLiteral("boom"),
 		]),
-		"apps/ingestor/src/capabilities/ingestion/implementation.ts",
+		"apps/wallpaper/src/capabilities/creation/implementation.ts",
 		true,
 	],
 	[

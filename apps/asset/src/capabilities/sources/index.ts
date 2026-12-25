@@ -50,6 +50,14 @@ export {
   type RenditionLimits,
   type ReuseQualityGate,
 } from './contract.js';
+export {
+  PictureCrop,
+  type PictureCropJob,
+  type PictureCropPixels,
+  type PictureCropPort,
+  type PictureCropRegion,
+  type PictureCropResult,
+} from './contract/picture-crop.js';
 export { sourcesLayer } from './implementation.js';
 export { protectedReads } from './protected-read.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
@@ -78,12 +86,4 @@ export {
   resolveRenditionLimits,
   resolveSourceOperations,
 } from './policy.js';
-export {
-  PictureCrop,
-  resolvePictureCrop,
-  type PictureCropJob,
-  type PictureCropPixels,
-  type PictureCropPort,
-  type PictureCropRegion,
-  type PictureCropResult,
-} from './picture-crop.js';
+export { resolvePictureCrop } from './picture-crop.js';

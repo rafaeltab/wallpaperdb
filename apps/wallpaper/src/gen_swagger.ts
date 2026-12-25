@@ -17,6 +17,7 @@ const app = await createHttpApp(
           Layer.succeed(CreatorAuthentication, { verify: () => Effect.succeed(null) }),
           Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) }),
           Layer.succeed(Creation, {
+            listPublished: () => Effect.die('Documentation only'),
             list: () => Effect.die('Documentation only'),
             begin: () => Effect.die('Documentation only'),
             get: () => Effect.die('Documentation only'),

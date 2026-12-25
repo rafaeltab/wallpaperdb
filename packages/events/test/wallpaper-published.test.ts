@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { WallpaperPublishedSchema } from "../src/schemas/index.js";
+import { WallpaperPublishedSchema, WallpaperSnapshotSchema } from "../src/schemas/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
 
 it(
@@ -32,4 +32,24 @@ it("reads a publication from before versions as the first version", contractDeta
   };
   expect(WallpaperPublishedSchema.parse(data)).toEqual({ ...data, version: 1 });
   expect(WallpaperPublishedSchema.safeParse({ ...data, version: 0 }).success).toBe(false);
+});
+
+it("requires the version and the publication time of a snapshot", contractDetailTests, () => {
+  const snapshot = {
+    wallpaperId: "wallpaper-1",
+    contributorId: "creator-1",
+    assetId: "asset-1",
+    firstSourceId: "source-1",
+    initialAnalysisSourceId: "source-1",
+    version: 1,
+    publishedAt: "2026-12-25T00:00:00.000Z",
+  };
+  expect(WallpaperSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+  for (const change of [
+    { version: undefined },
+    { publishedAt: undefined },
+    { publishedAt: "yesterday" },
+    { requestKey: "private" },
+  ])
+    expect(WallpaperSnapshotSchema.safeParse({ ...snapshot, ...change }).success).toBe(false);
 });

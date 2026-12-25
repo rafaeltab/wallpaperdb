@@ -66,10 +66,11 @@ it(
           id: `published:${w.id}`,
           wallpaperId: w.id,
           assetId: 'asset-1',
-          sourceId: 'source-1',
+          firstSourceId: 'source-1',
           initialAnalysisSourceId: 'source-1',
           contributorId: 'creator-1',
           version: 1,
+          publishedAt: expect.any(String),
           causationId: 'acceptance-1',
         },
       ]);

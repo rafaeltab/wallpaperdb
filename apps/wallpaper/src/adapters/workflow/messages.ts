@@ -3,6 +3,8 @@ import {
   WALLPAPER_DELETED_SUBJECT,
   WallpaperDeletedSchema,
   WallpaperPublishedSchema,
+  type WallpaperSnapshot,
+  WallpaperSnapshotSchema,
 } from '@wallpaperdb/events/schemas';
 import type {
   AssetDeletion,
@@ -57,25 +59,36 @@ export const assetDeletionMessage = ({ commandId, wallpaperId, assetId }: AssetD
   };
 };
 
-export const publicationMessage = ({ id, causationId, trace, ...publication }: Publication) => ({
+export const publicationMessage = ({
+  id,
+  causationId,
+  trace,
+  publishedAt,
+  ...publication
+}: Publication) => ({
   id,
   wallpaperId: publication.wallpaperId,
   destination: 'publication',
   event: {
-    ...envelope(id, 'wallpaper.published', publication.wallpaperId, new Date().toISOString()),
+    ...envelope(id, 'wallpaper.published', publication.wallpaperId, publishedAt),
     causationid: causationId,
     causationsource: 'https://wallpaperdb/asset',
     ...trace,
-    data: WallpaperPublishedSchema.parse({
-      wallpaperId: publication.wallpaperId,
-      contributorId: publication.contributorId,
-      assetId: publication.assetId,
-      firstSourceId: publication.sourceId,
-      initialAnalysisSourceId: publication.initialAnalysisSourceId,
-      version: publication.version,
-    }),
+    data: WallpaperPublishedSchema.parse(publication),
   },
 });
+
+/** Throws for a published Wallpaper that lacks one of the published facts. */
+export const publishedWallpaper = (wallpaper: LiveWallpaper): WallpaperSnapshot =>
+  WallpaperSnapshotSchema.parse({
+    wallpaperId: wallpaper.id,
+    contributorId: wallpaper.owner.subject,
+    assetId: wallpaper.assetId,
+    firstSourceId: wallpaper.sourceId,
+    initialAnalysisSourceId: wallpaper.initialAnalysisSourceId,
+    version: wallpaper.version,
+    publishedAt: wallpaper.publishedAt,
+  });
 
 export const wallpaperDeletedMessage = (
   announcement: NonNullable<Removal['announcement']>,

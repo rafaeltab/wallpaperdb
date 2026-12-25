@@ -248,11 +248,13 @@ it(
         retainedConfirmation: () => Effect.succeed(null),
         confirmationRecovered: () => Effect.void,
       });
+      const unexpected = () => Effect.die('Unexpected creation operation');
       const creation = Layer.succeed(Creation, {
-        list: () => Effect.succeed([]),
-        begin: () => Effect.succeed({ kind: 'unavailable' }),
-        get: () => Effect.succeed({ kind: 'unavailable' }),
-        expectSource: () => Effect.succeed({ kind: 'unavailable' }),
+        listPublished: unexpected,
+        list: unexpected,
+        begin: unexpected,
+        get: unexpected,
+        expectSource: unexpected,
         assetResult: (result) =>
           Effect.sync(() => {
             calls.push(result);

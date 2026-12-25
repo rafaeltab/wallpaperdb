@@ -106,6 +106,56 @@ export function deletionStoreContract(tags: { readonly tags: string[] }, setup: 
       ]);
     })
   );
+  it(
+    'lists every published Wallpaper once in a stable order, without unpublished and deleted ones',
+    tags,
+    () =>
+      using(async ({ attach, publish, creation, deletion }) => {
+        const subject = 'contract-listing';
+        await attach(subject, 'unpublished');
+        const ids: string[] = [];
+        for (const key of ['a', 'b', 'c', 'd', 'e']) ids.push((await publish(subject, key)).id);
+        const list = (after: string | undefined, limit: number) =>
+          creation((c) => c.listPublished({ after, limit })).then((page) =>
+            page.map(({ wallpaperId }) => wallpaperId)
+          );
+        const order = await list(undefined, 1000);
+        expect(order, 'complete').toEqual(expect.arrayContaining(ids));
+        expect(new Set(order).size, 'without duplicates').toBe(order.length);
+        expect(await list(undefined, 2), 'first page').toEqual(order.slice(0, 2));
+        expect(await list(order[1], 2), 'second page').toEqual(order.slice(2, 4));
+        expect(await list(order.at(-1), 2), 'after the last Wallpaper').toEqual([]);
+        const mine = (page: readonly string[]) => page.filter((id) => ids.includes(id));
+        const [first, second, ...rest] = mine(order);
+        if (!first || !second) throw new Error('Expected the published Wallpapers');
+        expect(mine(order), 'without the unpublished one').toHaveLength(5);
+        await deletion((d) => d.deleteWallpaper(second));
+        expect(mine(await list(undefined, 1000)), 'without the deleted one').toEqual([
+          first,
+          ...rest,
+        ]);
+        expect(mine(await list(second, 1000)), 'continues after a deleted one').toEqual(rest);
+      })
+  );
+  it('lists the facts and the time that the publication announced', tags, () =>
+    using(async ({ publish, creation }) => {
+      const before = new Date().toISOString();
+      const { id, assetId } = await publish('contract-facts', 'key');
+      const listed = (
+        await creation((c) => c.listPublished({ after: undefined, limit: 1000 }))
+      ).find(({ wallpaperId }) => wallpaperId === id);
+      expect(listed, 'all public facts and no private ones').toEqual({
+        wallpaperId: id,
+        contributorId: 'contract-facts',
+        assetId,
+        firstSourceId: 'source',
+        initialAnalysisSourceId: 'source',
+        version: 1,
+        publishedAt: expect.any(String),
+      });
+      expect((listed?.publishedAt ?? '') >= before).toBe(true);
+    })
+  );
   it('forgets the request key of a deleted Wallpaper', tags, () =>
     using(async ({ begin, deletion }) => {
       const wallpaper = await begin('contract-key', 'repeated');

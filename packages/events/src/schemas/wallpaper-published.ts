@@ -14,3 +14,11 @@ export const WallpaperPublishedSchema = z
   })
   .strict();
 export type WallpaperPublished = z.infer<typeof WallpaperPublishedSchema>;
+
+/** A published Wallpaper as Wallpaper currently holds it. `publishedAt` is the time that its
+ * `wallpaper.published` event carries. */
+export const WallpaperSnapshotSchema = WallpaperPublishedSchema.extend({
+  version: z.number().int().positive(),
+  publishedAt: z.string().datetime(),
+});
+export type WallpaperSnapshot = z.infer<typeof WallpaperSnapshotSchema>;

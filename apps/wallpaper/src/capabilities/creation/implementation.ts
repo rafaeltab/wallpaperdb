@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect';
+import { DateTime, Effect, Layer } from 'effect';
 import {
   Creation,
   WorkflowStore,
@@ -52,6 +52,7 @@ export function creationLayer(ownerNamespace: string) {
     Effect.gen(function* () {
       const store = yield* WorkflowStore;
       return Creation.of({
+        listPublished: (page) => store.listPublished(page),
         list: (owner, before) =>
           owner.namespace === ownerNamespace ? store.list(owner, before) : Effect.succeed([]),
         begin: (owner, key, trace) =>
@@ -109,52 +110,54 @@ export function creationLayer(ownerNamespace: string) {
               }
             )
             .pipe(Effect.withSpan('wallpaper.creation.asset-result')),
-        sourceAccepted: (confirmation) =>
-          store
-            .change<'applied' | 'ignored'>(
-              {
-                kind: 'asset',
-                id: confirmation.assetId,
-                sourceIntent: {
-                  candidateId: confirmation.candidateId,
-                  intentId: confirmation.intentId,
-                },
+        sourceAccepted: Effect.fn('wallpaper.creation.source-accepted')(function* (confirmation) {
+          const publishedAt = DateTime.formatIso(yield* DateTime.now);
+          return yield* store.change<'applied' | 'ignored'>(
+            {
+              kind: 'asset',
+              id: confirmation.assetId,
+              sourceIntent: {
+                candidateId: confirmation.candidateId,
+                intentId: confirmation.intentId,
               },
-              (wallpaper, registered) => {
-                if (
-                  wallpaper?.state !== 'accepting-source' ||
-                  !registered ||
-                  confirmation.sourceId !== confirmation.defaultSourceId ||
-                  confirmation.sourceId !== confirmation.initialAnalysisSourceId
-                )
-                  return { wallpaper, result: 'ignored' };
-                wallpaper.attentionRequired = false;
-                wallpaper.state = 'published';
-                wallpaper.version = publishedVersion;
-                wallpaper.intent = {
-                  candidateId: confirmation.candidateId,
-                  intentId: confirmation.intentId,
-                };
-                wallpaper.sourceId = confirmation.sourceId;
-                wallpaper.initialAnalysisSourceId = confirmation.initialAnalysisSourceId;
-                return {
-                  wallpaper,
-                  result: 'applied',
-                  publication: {
-                    id: `published:${wallpaper.id}`,
-                    wallpaperId: wallpaper.id,
-                    contributorId: wallpaper.owner.subject,
-                    version: wallpaper.version,
-                    assetId: confirmation.assetId,
-                    sourceId: confirmation.sourceId,
-                    initialAnalysisSourceId: confirmation.initialAnalysisSourceId,
-                    causationId: confirmation.occurrenceId,
-                    ...(confirmation.trace ? { trace: confirmation.trace } : {}),
-                  },
-                };
-              }
-            )
-            .pipe(Effect.withSpan('wallpaper.creation.source-accepted')),
+            },
+            (wallpaper, registered) => {
+              if (
+                wallpaper?.state !== 'accepting-source' ||
+                !registered ||
+                confirmation.sourceId !== confirmation.defaultSourceId ||
+                confirmation.sourceId !== confirmation.initialAnalysisSourceId
+              )
+                return { wallpaper, result: 'ignored' };
+              wallpaper.attentionRequired = false;
+              wallpaper.state = 'published';
+              wallpaper.version = publishedVersion;
+              wallpaper.publishedAt = publishedAt;
+              wallpaper.intent = {
+                candidateId: confirmation.candidateId,
+                intentId: confirmation.intentId,
+              };
+              wallpaper.sourceId = confirmation.sourceId;
+              wallpaper.initialAnalysisSourceId = confirmation.initialAnalysisSourceId;
+              return {
+                wallpaper,
+                result: 'applied',
+                publication: {
+                  id: `published:${wallpaper.id}`,
+                  wallpaperId: wallpaper.id,
+                  contributorId: wallpaper.owner.subject,
+                  version: wallpaper.version,
+                  publishedAt,
+                  assetId: confirmation.assetId,
+                  firstSourceId: confirmation.sourceId,
+                  initialAnalysisSourceId: confirmation.initialAnalysisSourceId,
+                  causationId: confirmation.occurrenceId,
+                  ...(confirmation.trace ? { trace: confirmation.trace } : {}),
+                },
+              };
+            }
+          );
+        }),
       });
     })
   );

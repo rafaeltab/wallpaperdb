@@ -94,6 +94,7 @@ export function createApp(config: Config, options: AppOptions = {}) {
                 authenticate: serviceAuthenticator({ user: config.userExportServiceToken }),
                 contributorNamespace: workflow.ownerNamespace,
               },
+              gatewayBackfill: { token: config.gatewayBackfillServiceToken },
             });
           }
         : undefined,

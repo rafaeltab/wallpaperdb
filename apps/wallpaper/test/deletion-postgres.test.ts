@@ -158,6 +158,19 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
     }
   });
 
+  it('lists a published Wallpaper exactly as its event announced it', async () => {
+    await using s = setup();
+    const { id } = await s.publish('pg-listed', 'key');
+    const publication = (await s.claimed(id)).find(
+      ({ destination }) => destination === 'publication'
+    );
+    const listed = await s.creation((c) => c.listPublished({ after: undefined, limit: 1000 }));
+    expect(listed.find(({ wallpaperId }) => wallpaperId === id)).toEqual({
+      ...Object(publication?.event.data),
+      publishedAt: publication?.event.time,
+    });
+  });
+
   it('names an erased contributor only in the fence, until it expires', async () => {
     await using s = setup();
     const names = ['pg-scrubbed-contributor', 'pg-scrubbed-key'] as const;
@@ -404,7 +417,7 @@ async function waitingSessions() {
 }
 
 it(
-  'gives existing published Wallpapers version 1 and unpublished ones version 0',
+  'gives existing published Wallpapers version 1 and the time of their publication',
   drivenAdapterIntegrationTests,
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'wallpaper-migrations-'));
@@ -417,17 +430,28 @@ it(
       journal.entries = journal.entries.filter(({ tag }: { tag: string }) => tag < '0006');
       await writeFile(journalPath, JSON.stringify(journal));
       await migrate(drizzle(upgrade), { migrationsFolder: directory });
-      for (const state of ['published', 'awaiting-source'])
+      const createdAt = '2026-10-22T00:00:00.000Z';
+      for (const [id, state] of [
+        ['a-unpublished', 'awaiting-source'],
+        ['b-announced', 'published'],
+        ['c-pruned', 'published'],
+      ])
         await upgrade.query(
           `INSERT INTO wallpaper_intents (id, owner_namespace, contributor_id, request_key, state)
-           VALUES ($1, 'authors', 'creator', $1, jsonb_build_object('id', $1::text, 'state', $1::text))`,
-          [state]
+           VALUES ($1::text, 'authors', 'creator', $1, jsonb_build_object('state', $2::text, 'createdAt', $3::text))`,
+          [id, state, createdAt]
         );
+      await upgrade.query(
+        `INSERT INTO wallpaper_workflow_outbox (id, wallpaper_id, destination, event)
+         VALUES ('published:b-announced', 'b-announced', 'publication', '{"time":"2026-10-23T00:00:00.000Z"}')`
+      );
       await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
       const { rows } = await upgrade.query('SELECT state FROM wallpaper_intents ORDER BY id');
-      expect(rows).toEqual([
-        { state: { id: 'awaiting-source', state: 'awaiting-source', version: 0 } },
-        { state: { id: 'published', state: 'published', version: 1 } },
+      const published = { state: 'published', createdAt, version: 1 };
+      expect(rows.map(({ state }) => state)).toEqual([
+        { state: 'awaiting-source', createdAt, version: 0 },
+        { ...published, publishedAt: '2026-10-23T00:00:00.000Z' },
+        { ...published, publishedAt: createdAt },
       ]);
     } finally {
       await upgrade.end();

@@ -16,6 +16,7 @@ export type {
   WorkflowTrace,
   WallpaperOutcome,
   Publication,
+  PublishedWallpaper,
   AssetResult,
   SourceAcceptance,
   WorkflowStorePort,

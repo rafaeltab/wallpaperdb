@@ -1,6 +1,12 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  expect,
+  type Locator,
+  type Page,
+  type Request,
+  test,
+} from "@playwright/test";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
 import {
@@ -53,12 +59,13 @@ async function shown(card: Locator) {
 const near = (color: number[], expected: number[]) =>
   color.every((value, channel) => Math.abs(value - expected[channel]) <= 6);
 
-/** Every request to Asset that a new load of the grid makes until it is quiet. */
-async function loadGrid(page: Page, address: string) {
+/** The paths a new load of the grid requests by these IDs until it is quiet. */
+async function loadGrid(page: Page, address: string, ids: string[]) {
   const requests: string[] = [];
-  const observe = (request: { url(): string }) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith("/asset/")) requests.push(pathname);
+  const observe = (request: Request) => {
+    const url = new URL(request.url());
+    const sent = url.href + (request.postData() ?? "");
+    if (ids.some((id) => sent.includes(id))) requests.push(url.pathname);
   };
   page.on("request", observe);
   try {
@@ -79,6 +86,7 @@ test(
       const picture = await plainPicture(hex(red));
       const wallpaper = await uploadWallpaper(page, "mountains.png", picture);
       const assetPath = `/asset/assets/${wallpaper.assetId}`;
+      const ids = [wallpaper.wallpaperId, wallpaper.assetId];
       const grid = `/web/?profileId=${owner.id}`;
       const card = page.getByRole("button", {
         name: `Wallpaper ${wallpaper.wallpaperId}`,
@@ -88,7 +96,7 @@ test(
       // Until Asset has inspected the upload, the grid shows the original.
       let first = { url: "" };
       await expect(async () => {
-        const requests = await loadGrid(page, grid);
+        const requests = await loadGrid(page, grid, ids);
         await expect(card).toBeVisible({ timeout: 1000 });
         const image = await shown(card);
         expect(image.path).toBe(assetPath);
@@ -122,7 +130,7 @@ test(
       await replaceFirstSource(page, wallpaper, await plainPicture(hex(blue)));
       await expect(async () => {
         const revalidated = page.waitForRequest(first.url, { timeout: 10000 });
-        await loadGrid(page, grid);
+        await loadGrid(page, grid, ids);
         const { "if-none-match": validator } = await (
           await revalidated
         ).allHeaders();

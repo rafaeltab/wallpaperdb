@@ -26,7 +26,7 @@ import {
   estimateFullSequenceBytes,
   type PlannedAvifFrame,
   type ResolvedLadderAttempt,
-  sampleCropPlan,
+  sampleAttempt,
   sampleExceedsLimit,
 } from './hdr-avif-crop-ladder.js';
 
@@ -345,8 +345,7 @@ function shouldSkipAttemptBySample(
   maxOutputBytes: number,
   outputPath: string
 ) {
-  if (attempt.lowestPlan) return Effect.succeed(false);
-  const sample = sampleCropPlan(attempt.plan);
+  const sample = sampleAttempt(attempt);
   if (!sample) return Effect.succeed(false);
   return Effect.gen(function* () {
     yield* encodeAvifPlan(

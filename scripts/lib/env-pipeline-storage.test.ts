@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { functionalDetailTests } from "../test-tags.ts";
 import {
 	applyOverrides,
 	extractKeys,
 	filterApplicableSecrets,
 	parseEnvValues,
 } from "./env-pipeline.ts";
-import { functionalDetailTests } from "../test-tags.ts";
 
 const templatePaths = [
 	"infra/.env.example",
@@ -14,7 +14,6 @@ const templatePaths = [
 	"apps/asset/.env.example",
 	"apps/user/.env.example",
 	"apps/color-extractor/.env.example",
-	"apps/variant-generator/.env.example",
 ];
 
 for (const path of templatePaths) {

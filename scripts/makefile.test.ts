@@ -162,14 +162,7 @@ test("workspace actions support optional package scoping", commandTests, () => {
 	}
 });
 
-test.each([
-	"asset",
-	"color-extractor",
-	"tags",
-	"user",
-	"variant-generator",
-	"wallpaper",
-])(
+test.each(["asset", "color-extractor", "tags", "user", "wallpaper"])(
 	"%s integration tests depend on the deployed build they exercise",
 	commandTests,
 	(workspace) => {
@@ -189,7 +182,6 @@ test(
 );
 
 test.each([
-	["variant-generator", "coverage/all/**"],
 	["ingestor", "coverage/all/**"],
 	["factory", "coverage/all/**"],
 	["web", "coverage/all/**"],
@@ -346,7 +338,6 @@ test.each([
 			"@wallpaperdb/user#build",
 			"@wallpaperdb/tags#build",
 			"@wallpaperdb/color-extractor#build",
-			"@wallpaperdb/variant-generator#build",
 		]) {
 			expect(task.dependencies).not.toContain(crossAppBuild);
 		}

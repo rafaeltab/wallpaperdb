@@ -19,7 +19,6 @@ const SERVICE_CONTRACTS: ServiceContract[] = [
   { name: "asset", routePrefix: "/asset" },
   { name: "wallpaper", routePrefix: "/wallpaper" },
   { name: "gateway", routePrefix: "/gateway" },
-  { name: "variant-generator", routePrefix: "/variant-generator" },
   { name: "color-extractor", routePrefix: "/color-extractor" },
   { name: "user", routePrefix: "/user" },
 ];

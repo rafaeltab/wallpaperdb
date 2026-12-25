@@ -1,34 +1,34 @@
 import assert from "node:assert/strict";
 import {
-	spawn,
-	spawnSync,
 	type ChildProcess,
 	type SpawnSyncReturns,
+	spawn,
+	spawnSync,
 } from "node:child_process";
-import { createServer } from "node:http";
 import {
-	copyFileSync,
 	chmodSync,
 	closeSync,
+	copyFileSync,
 	existsSync,
+	linkSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
-	symlinkSync,
-	linkSync,
-	readSync,
-	readFileSync,
 	readdirSync,
-	statSync,
+	readFileSync,
+	readSync,
 	rmSync,
+	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, test, type TestContext } from "vitest";
+import { expect, type TestContext, test } from "vitest";
+import { uncoveredNodeShebang } from "./test-fixtures/node-coverage.ts";
 import { freePorts } from "./test-ports.ts";
 import { commandTests } from "./test-tags.ts";
-import { uncoveredNodeShebang } from "./test-fixtures/node-coverage.ts";
 
 function diagnosticsDirectory(output: string) {
 	const match = output.match(/E2E diagnostics retained at (\S+)\./);
@@ -484,7 +484,6 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 					"gateway",
 					"asset",
 					"tags",
-					"variant-generator",
 					"color-extractor",
 				].map((name) => [name, { environment }]),
 			),

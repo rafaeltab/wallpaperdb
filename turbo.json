@@ -1,432 +1,351 @@
 {
-    "$schema": "https://turborepo.dev/schema.json",
-    "cacheDir": ".turbo/cache",
-    "futureFlags": {
-        "experimentalObservability": true,
-        "longerSignatureKey": true
-    },
-    "remoteCache": {
-        "apiUrl": "https://wallpaperdb-turbo-cache.up.railway.app",
-        "teamSlug": "wallpaperdb",
-        "signature": true
-    },
-    "experimentalObservability": {
-        "otel": {
-            "protocol": "http/protobuf",
-            "metrics": {
-                "runSummary": true,
-                "taskDetails": true
-            },
-            "useRemoteCacheToken": false
-        }
-    },
-    "globalPassThroughEnv": [
-        "GITHUB_ACTIONS",
-        "COMPOSE_PROJECT_NAME",
-        "CI_PERFORMANCE_TEST_CAPTURE_DIR",
-        "WALLPAPERDB_COVERAGE_SLOT_DIR",
-        "WALLPAPERDB_COVERAGE_SLOT_INHERITED",
-        "WALLPAPERDB_DOCKER_SLOTS",
-        "WALLPAPERDB_SUITE_SLOTS"
-    ],
-    "globalDependencies": [
-        "packages/vitest-config/src/**",
-        "packages/test-logger/src/**"
-    ],
-    "tasks": {
-        "coverage": {
-            "dependsOn": [
-                "test:unit",
-                "test:integration",
-                "@wallpaperdb/coverage-tools#build:tools"
-            ],
-            "outputs": [
-                "coverage/workspace/**"
-            ]
-        },
-        "crap": {
-            "dependsOn": [
-                "coverage"
-            ],
-            "outputs": [
-                "coverage/crap.tsv"
-            ]
-        },
-        "check-crap": {
-            "dependsOn": [
-                "coverage"
-            ],
-            "env": [
-                "CRAP_THRESHOLD"
-            ],
-            "outputs": []
-        },
-        "//#coverage": {
-            "dependsOn": [
-                "@wallpaperdb/coverage-tools#build:tools",
-                "//#test:integration",
-                "@wallpaperdb/infra-local#test:unit",
-                "@wallpaperdb/asset#coverage",
-                "@wallpaperdb/color-extractor#coverage",
-                "@wallpaperdb/gateway#coverage",
-                "@wallpaperdb/ingestor#coverage",
-                "@wallpaperdb/tags#coverage",
-                "@wallpaperdb/user#coverage",
-                "@wallpaperdb/variant-generator#coverage",
-                "@wallpaperdb/wallpaper#coverage",
-                "@wallpaperdb/web#coverage",
-                "@wallpaperdb/web-e2e#coverage",
-                "@wallpaperdb/architecture-checker#coverage",
-                "@wallpaperdb/asset-core#coverage",
-                "@wallpaperdb/auth#coverage",
-                "@wallpaperdb/biome-test-rules#coverage",
-                "@wallpaperdb/config#coverage",
-                "@wallpaperdb/connections#coverage",
-                "@wallpaperdb/coverage-tools#coverage",
-                "@wallpaperdb/crap-typescript-core#coverage",
-                "@wallpaperdb/events#coverage",
-                "@wallpaperdb/factory#coverage",
-                "@wallpaperdb/factory-adapter-git#coverage",
-                "@wallpaperdb/factory-adapter-github#coverage",
-                "@wallpaperdb/factory-adapter-store#coverage",
-                "@wallpaperdb/factory-adapter-t3#coverage",
-                "@wallpaperdb/factory-capabilities#coverage",
-                "@wallpaperdb/factory-frontend#coverage",
-                "@wallpaperdb/factory-http-contract#coverage",
-                "@wallpaperdb/factory-platform#coverage",
-                "@wallpaperdb/github-sdk#coverage",
-                "@wallpaperdb/github-tester#coverage",
-                "@wallpaperdb/istanbul-lib-coverage#test:unit",
-                "@wallpaperdb/limit-file-size#coverage",
-                "@wallpaperdb/mutation-testing#coverage",
-                "@wallpaperdb/openapi#coverage",
-                "@wallpaperdb/profile-markdown#coverage",
-                "@wallpaperdb/react-muuri#coverage",
-                "@wallpaperdb/telemetry#coverage",
-                "@wallpaperdb/url-ipv4-resolver#coverage",
-                "@wallpaperdb/scripts#coverage"
-            ],
-            "cache": false
-        },
-        "//#crap:validate": {
-            "dependsOn": [
-                "@wallpaperdb/coverage-tools#build:tools"
-            ],
-            "inputs": [
-                "package.json",
-                "pnpm-workspace.yaml",
-                "pnpm-lock.yaml"
-            ],
-            "env": [
-                "CRAP_THRESHOLD"
-            ],
-            "outputs": []
-        },
-        "//#format": {
-            "cache": false
-        },
-        "//#format:check": {
-            "cache": true,
-            "inputs": [
-                "test/integration/*.ts",
-                "vitest*.ts",
-                "limit-file-size.config.ts",
-                "tsconfig.tooling.json",
-                "biome.json",
-                "package.json"
-            ],
-            "outputs": []
-        },
-        "start": {
-            "cache": false,
-            "persistent": true
-        },
-        "stop": {
-            "cache": false
-        },
-        "reset": {
-            "cache": false
-        },
-        "logs": {
-            "cache": false,
-            "persistent": true
-        },
-        "build": {
-            "dependsOn": [
-                "^build"
-            ],
-            "outputs": [
-                "dist/**",
-                "!dist/mutation/**",
-                ".next/**",
-                "build/**"
-            ]
-        },
-        "build:docker": {
-            "dependsOn": [
-                "build"
-            ],
-            "cache": false,
-            "outputs": []
-        },
-        "dev": {
-            "cache": false,
-            "persistent": true
-        },
-        "lint": {
-            "dependsOn": [
-                "^build",
-                "//#lint"
-            ],
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/biome.json",
-                "$TURBO_ROOT$/packages/biome-test-rules/test-correctness.json",
-                "$TURBO_ROOT$/packages/biome-test-rules/src/**"
-            ]
-        },
-        "lint:architecture": {
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/packages/architecture-checker/bin/**",
-                "$TURBO_ROOT$/packages/architecture-checker/src/**"
-            ]
-        },
-        "//#architecture:workspaces": {
-            "inputs": [
-                "$TURBO_ROOT$/packages/architecture-checker/bin/**",
-                "$TURBO_ROOT$/packages/architecture-checker/src/**",
-                "$TURBO_ROOT$/apps/*/package.json",
-                "$TURBO_ROOT$/apps/*/Dockerfile",
-                "$TURBO_ROOT$/apps/*/quality.config.json",
-                "$TURBO_ROOT$/packages/*/package.json",
-                "$TURBO_ROOT$/packages/*/quality.config.json",
-                "$TURBO_ROOT$/apps/*/src/**",
-                "$TURBO_ROOT$/apps/*/test/**",
-                "$TURBO_ROOT$/apps/*/scripts/**",
-                "$TURBO_ROOT$/packages/*/src/**",
-                "$TURBO_ROOT$/packages/*/test/**",
-                "$TURBO_ROOT$/packages/*/scripts/**"
-            ]
-        },
-        "lint:fix": {
-            "dependsOn": [
-                "^build"
-            ],
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/biome.json",
-                "$TURBO_ROOT$/packages/biome-test-rules/test-correctness.json",
-                "$TURBO_ROOT$/packages/biome-test-rules/src/**"
-            ]
-        },
-        "format": {
-            "cache": false
-        },
-        "format:check": {
-            "cache": true,
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/biome.json"
-            ],
-            "outputs": []
-        },
-        "check": {
-            "cache": false
-        },
-        "test": {
-            "cache": true,
-            "outputs": ["coverage/all/**"],
-            "inputs": [
-                "src/**",
-                "test/**",
-                "tests/**",
-                "vitest.*.ts",
-                "package.json",
-                "package-lock.json"
-            ],
-            "dependsOn": [
-                "build",
-                "^build"
-            ]
-        },
-        "test:unit": {
-            "cache": true,
-            "inputs": [
-                "$TURBO_DEFAULT$"
-            ],
-            "outputs": [
-                "coverage/unit/**"
-            ],
-            "dependsOn": [
-                "^build"
-            ]
-        },
-        "test:mutation": {
-            "cache": true,
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "!**/*.md",
-                "!Dockerfile",
-                "$TURBO_ROOT$/packages/mutation-testing/src/**"
-            ],
-            "outputs": [
-                "reports/mutation/**"
-            ],
-            "dependsOn": [
-                "^build"
-            ]
-        },
-        "test:integration": {
-            "cache": true,
-            "inputs": [
-                "$TURBO_DEFAULT$"
-            ],
-            "outputs": [
-                "coverage/integration/**"
-            ],
-            "dependsOn": [
-                "build",
-                "^build"
-            ]
-        },
-        "test:e2e": {
-            "cache": false,
-            "inputs": [
-                "src/**",
-                "test/**",
-                "playwright.config.ts",
-                "vitest.*.ts",
-                "package.json"
-            ],
-            "outputs": [
-                "coverage/**",
-                "playwright-report/**",
-                "test-results/**"
-            ],
-            "dependsOn": [
-                "^build"
-            ]
-        },
-        "check-types": {
-            "dependsOn": [
-                "^build"
-            ],
-            "cache": true,
-            "inputs": [
-                "$TURBO_DEFAULT$"
-            ]
-        },
-        "gen:swagger": {
-            "cache": true,
-            "inputs": [
-                "src/**",
-                "package.json",
-                "package-lock.json",
-                "tsconfig.json"
-            ],
-            "outputs": [
-                "swagger.json"
-            ]
-        },
-        "db:migrate": {
-            "cache": false
-        },
-        "//#test:integration": {
-            "dependsOn": [
-                "@wallpaperdb/vitest-config#build",
-                "@wallpaperdb/asset#build",
-                "@wallpaperdb/color-extractor#build",
-                "@wallpaperdb/gateway#build",
-                "@wallpaperdb/ingestor#build",
-                "@wallpaperdb/tags#build",
-                "@wallpaperdb/user#build",
-                "@wallpaperdb/variant-generator#build",
-                "@wallpaperdb/wallpaper#build"
-            ],
-            "inputs": [
-                "Makefile",
-                "turbo.json",
-                "pnpm-workspace.yaml",
-                "package.json",
-                "pnpm-lock.yaml",
-                "vitest.integration.config.ts",
-                "test/integration/**",
-                "$TURBO_ROOT$/infra/package.json",
-                "$TURBO_ROOT$/infra/turbo.json*",
-                "$TURBO_ROOT$/infra/vitest.config.ts",
-                "$TURBO_ROOT$/scripts/package.json",
-                "$TURBO_ROOT$/scripts/turbo.json*",
-                "$TURBO_ROOT$/apps/*/package.json",
-                "$TURBO_ROOT$/apps/*/turbo.json*",
-                "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/vitest*.config.ts",
-                "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/src/**",
-                "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/test/**",
-                "$TURBO_ROOT$/packages/*/package.json",
-                "$TURBO_ROOT$/packages/*/turbo.json*",
-                "$TURBO_ROOT$/experiments/*/package.json",
-                "$TURBO_ROOT$/experiments/*/turbo.json*"
-            ],
-            "outputs": []
-        },
-        "//#check-types": {
-            "dependsOn": [
-                "@wallpaperdb/vitest-config#build"
-            ],
-            "inputs": [
-                "package.json",
-                "pnpm-lock.yaml",
-                "tsconfig.tooling.json",
-                "vitest.config.ts",
-                "limit-file-size.config.ts",
-                "packages/limit-file-size/src/**",
-                "apps/*/vitest*.ts",
-                "packages/*/vitest*.ts",
-                "apps/*/package.json",
-                "packages/*/package.json",
-                "test/integration/**",
-                "vitest.integration.config.ts",
-                "$TURBO_ROOT$/packages/mutation-testing/src/**"
-            ],
-            "outputs": []
-        },
-        "//#lint:file-size": {
-            "cache": false
-        },
-        "//#lint": {
-            "inputs": [
-                "test/**",
-                "vitest*.config*",
-                "limit-file-size.config.ts",
-                "turbo.json",
-                "turbo.jsonc",
-                "knip.json",
-                "biome.json",
-                "packages/biome-test-rules/test-correctness.json",
-                "packages/biome-test-rules/src/**",
-                "package.json",
-                "pnpm-lock.yaml"
-            ],
-            "outputs": []
-        },
-        "//#lint:markdown": {
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "!.claude/**",
-                "!.husky/_/**"
-            ],
-            "outputs": []
-        },
-        "//#lint:dead-code": {
-            "dependsOn": [
-                "@wallpaperdb/vitest-config#build"
-            ],
-            "inputs": [
-                "$TURBO_DEFAULT$",
-                "!.claude/**",
-                "!.husky/_/**"
-            ],
-            "outputs": []
-        }
-    }
+	"$schema": "https://turborepo.dev/schema.json",
+	"cacheDir": ".turbo/cache",
+	"futureFlags": {
+		"experimentalObservability": true,
+		"longerSignatureKey": true
+	},
+	"remoteCache": {
+		"apiUrl": "https://wallpaperdb-turbo-cache.up.railway.app",
+		"teamSlug": "wallpaperdb",
+		"signature": true
+	},
+	"experimentalObservability": {
+		"otel": {
+			"protocol": "http/protobuf",
+			"metrics": {
+				"runSummary": true,
+				"taskDetails": true
+			},
+			"useRemoteCacheToken": false
+		}
+	},
+	"globalPassThroughEnv": [
+		"GITHUB_ACTIONS",
+		"COMPOSE_PROJECT_NAME",
+		"CI_PERFORMANCE_TEST_CAPTURE_DIR",
+		"WALLPAPERDB_COVERAGE_SLOT_DIR",
+		"WALLPAPERDB_COVERAGE_SLOT_INHERITED",
+		"WALLPAPERDB_DOCKER_SLOTS",
+		"WALLPAPERDB_SUITE_SLOTS"
+	],
+	"globalDependencies": [
+		"packages/vitest-config/src/**",
+		"packages/test-logger/src/**"
+	],
+	"tasks": {
+		"coverage": {
+			"dependsOn": [
+				"test:unit",
+				"test:integration",
+				"@wallpaperdb/coverage-tools#build:tools"
+			],
+			"outputs": ["coverage/workspace/**"]
+		},
+		"crap": {
+			"dependsOn": ["coverage"],
+			"outputs": ["coverage/crap.tsv"]
+		},
+		"check-crap": {
+			"dependsOn": ["coverage"],
+			"env": ["CRAP_THRESHOLD"],
+			"outputs": []
+		},
+		"//#coverage": {
+			"dependsOn": [
+				"@wallpaperdb/coverage-tools#build:tools",
+				"//#test:integration",
+				"@wallpaperdb/infra-local#test:unit",
+				"@wallpaperdb/asset#coverage",
+				"@wallpaperdb/color-extractor#coverage",
+				"@wallpaperdb/gateway#coverage",
+				"@wallpaperdb/ingestor#coverage",
+				"@wallpaperdb/tags#coverage",
+				"@wallpaperdb/user#coverage",
+				"@wallpaperdb/wallpaper#coverage",
+				"@wallpaperdb/web#coverage",
+				"@wallpaperdb/web-e2e#coverage",
+				"@wallpaperdb/architecture-checker#coverage",
+				"@wallpaperdb/asset-core#coverage",
+				"@wallpaperdb/auth#coverage",
+				"@wallpaperdb/biome-test-rules#coverage",
+				"@wallpaperdb/config#coverage",
+				"@wallpaperdb/connections#coverage",
+				"@wallpaperdb/coverage-tools#coverage",
+				"@wallpaperdb/crap-typescript-core#coverage",
+				"@wallpaperdb/events#coverage",
+				"@wallpaperdb/factory#coverage",
+				"@wallpaperdb/factory-adapter-git#coverage",
+				"@wallpaperdb/factory-adapter-github#coverage",
+				"@wallpaperdb/factory-adapter-store#coverage",
+				"@wallpaperdb/factory-adapter-t3#coverage",
+				"@wallpaperdb/factory-capabilities#coverage",
+				"@wallpaperdb/factory-frontend#coverage",
+				"@wallpaperdb/factory-http-contract#coverage",
+				"@wallpaperdb/factory-platform#coverage",
+				"@wallpaperdb/github-sdk#coverage",
+				"@wallpaperdb/github-tester#coverage",
+				"@wallpaperdb/istanbul-lib-coverage#test:unit",
+				"@wallpaperdb/limit-file-size#coverage",
+				"@wallpaperdb/mutation-testing#coverage",
+				"@wallpaperdb/openapi#coverage",
+				"@wallpaperdb/profile-markdown#coverage",
+				"@wallpaperdb/react-muuri#coverage",
+				"@wallpaperdb/telemetry#coverage",
+				"@wallpaperdb/url-ipv4-resolver#coverage",
+				"@wallpaperdb/scripts#coverage"
+			],
+			"cache": false
+		},
+		"//#crap:validate": {
+			"dependsOn": ["@wallpaperdb/coverage-tools#build:tools"],
+			"inputs": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"],
+			"env": ["CRAP_THRESHOLD"],
+			"outputs": []
+		},
+		"//#format": {
+			"cache": false
+		},
+		"//#format:check": {
+			"cache": true,
+			"inputs": [
+				"test/integration/*.ts",
+				"vitest*.ts",
+				"limit-file-size.config.ts",
+				"tsconfig.tooling.json",
+				"biome.json",
+				"package.json"
+			],
+			"outputs": []
+		},
+		"start": {
+			"cache": false,
+			"persistent": true
+		},
+		"stop": {
+			"cache": false
+		},
+		"reset": {
+			"cache": false
+		},
+		"logs": {
+			"cache": false,
+			"persistent": true
+		},
+		"build": {
+			"dependsOn": ["^build"],
+			"outputs": ["dist/**", "!dist/mutation/**", ".next/**", "build/**"]
+		},
+		"build:docker": {
+			"dependsOn": ["build"],
+			"cache": false,
+			"outputs": []
+		},
+		"dev": {
+			"cache": false,
+			"persistent": true
+		},
+		"lint": {
+			"dependsOn": ["^build", "//#lint"],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/biome.json",
+				"$TURBO_ROOT$/packages/biome-test-rules/test-correctness.json",
+				"$TURBO_ROOT$/packages/biome-test-rules/src/**"
+			]
+		},
+		"lint:architecture": {
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/packages/architecture-checker/bin/**",
+				"$TURBO_ROOT$/packages/architecture-checker/src/**"
+			]
+		},
+		"//#architecture:workspaces": {
+			"inputs": [
+				"$TURBO_ROOT$/packages/architecture-checker/bin/**",
+				"$TURBO_ROOT$/packages/architecture-checker/src/**",
+				"$TURBO_ROOT$/apps/*/package.json",
+				"$TURBO_ROOT$/apps/*/Dockerfile",
+				"$TURBO_ROOT$/apps/*/quality.config.json",
+				"$TURBO_ROOT$/packages/*/package.json",
+				"$TURBO_ROOT$/packages/*/quality.config.json",
+				"$TURBO_ROOT$/apps/*/src/**",
+				"$TURBO_ROOT$/apps/*/test/**",
+				"$TURBO_ROOT$/apps/*/scripts/**",
+				"$TURBO_ROOT$/packages/*/src/**",
+				"$TURBO_ROOT$/packages/*/test/**",
+				"$TURBO_ROOT$/packages/*/scripts/**"
+			]
+		},
+		"lint:fix": {
+			"dependsOn": ["^build"],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/biome.json",
+				"$TURBO_ROOT$/packages/biome-test-rules/test-correctness.json",
+				"$TURBO_ROOT$/packages/biome-test-rules/src/**"
+			]
+		},
+		"format": {
+			"cache": false
+		},
+		"format:check": {
+			"cache": true,
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/biome.json"],
+			"outputs": []
+		},
+		"check": {
+			"cache": false
+		},
+		"test": {
+			"cache": true,
+			"outputs": ["coverage/all/**"],
+			"inputs": [
+				"src/**",
+				"test/**",
+				"tests/**",
+				"vitest.*.ts",
+				"package.json",
+				"package-lock.json"
+			],
+			"dependsOn": ["build", "^build"]
+		},
+		"test:unit": {
+			"cache": true,
+			"inputs": ["$TURBO_DEFAULT$"],
+			"outputs": ["coverage/unit/**"],
+			"dependsOn": ["^build"]
+		},
+		"test:mutation": {
+			"cache": true,
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"!**/*.md",
+				"!Dockerfile",
+				"$TURBO_ROOT$/packages/mutation-testing/src/**"
+			],
+			"outputs": ["reports/mutation/**"],
+			"dependsOn": ["^build"]
+		},
+		"test:integration": {
+			"cache": true,
+			"inputs": ["$TURBO_DEFAULT$"],
+			"outputs": ["coverage/integration/**"],
+			"dependsOn": ["build", "^build"]
+		},
+		"test:e2e": {
+			"cache": false,
+			"inputs": [
+				"src/**",
+				"test/**",
+				"playwright.config.ts",
+				"vitest.*.ts",
+				"package.json"
+			],
+			"outputs": ["coverage/**", "playwright-report/**", "test-results/**"],
+			"dependsOn": ["^build"]
+		},
+		"check-types": {
+			"dependsOn": ["^build"],
+			"cache": true,
+			"inputs": ["$TURBO_DEFAULT$"]
+		},
+		"gen:swagger": {
+			"cache": true,
+			"inputs": [
+				"src/**",
+				"package.json",
+				"package-lock.json",
+				"tsconfig.json"
+			],
+			"outputs": ["swagger.json"]
+		},
+		"db:migrate": {
+			"cache": false
+		},
+		"//#test:integration": {
+			"dependsOn": [
+				"@wallpaperdb/vitest-config#build",
+				"@wallpaperdb/asset#build",
+				"@wallpaperdb/color-extractor#build",
+				"@wallpaperdb/gateway#build",
+				"@wallpaperdb/ingestor#build",
+				"@wallpaperdb/tags#build",
+				"@wallpaperdb/user#build",
+				"@wallpaperdb/wallpaper#build"
+			],
+			"inputs": [
+				"Makefile",
+				"turbo.json",
+				"pnpm-workspace.yaml",
+				"package.json",
+				"pnpm-lock.yaml",
+				"vitest.integration.config.ts",
+				"test/integration/**",
+				"$TURBO_ROOT$/infra/package.json",
+				"$TURBO_ROOT$/infra/turbo.json*",
+				"$TURBO_ROOT$/infra/vitest.config.ts",
+				"$TURBO_ROOT$/scripts/package.json",
+				"$TURBO_ROOT$/scripts/turbo.json*",
+				"$TURBO_ROOT$/apps/*/package.json",
+				"$TURBO_ROOT$/apps/*/turbo.json*",
+				"$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,wallpaper}/vitest*.config.ts",
+				"$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,wallpaper}/src/**",
+				"$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,wallpaper}/test/**",
+				"$TURBO_ROOT$/packages/*/package.json",
+				"$TURBO_ROOT$/packages/*/turbo.json*",
+				"$TURBO_ROOT$/experiments/*/package.json",
+				"$TURBO_ROOT$/experiments/*/turbo.json*"
+			],
+			"outputs": []
+		},
+		"//#check-types": {
+			"dependsOn": ["@wallpaperdb/vitest-config#build"],
+			"inputs": [
+				"package.json",
+				"pnpm-lock.yaml",
+				"tsconfig.tooling.json",
+				"vitest.config.ts",
+				"limit-file-size.config.ts",
+				"packages/limit-file-size/src/**",
+				"apps/*/vitest*.ts",
+				"packages/*/vitest*.ts",
+				"apps/*/package.json",
+				"packages/*/package.json",
+				"test/integration/**",
+				"vitest.integration.config.ts",
+				"$TURBO_ROOT$/packages/mutation-testing/src/**"
+			],
+			"outputs": []
+		},
+		"//#lint:file-size": {
+			"cache": false
+		},
+		"//#lint": {
+			"inputs": [
+				"test/**",
+				"vitest*.config*",
+				"limit-file-size.config.ts",
+				"turbo.json",
+				"turbo.jsonc",
+				"knip.json",
+				"biome.json",
+				"packages/biome-test-rules/test-correctness.json",
+				"packages/biome-test-rules/src/**",
+				"package.json",
+				"pnpm-lock.yaml"
+			],
+			"outputs": []
+		},
+		"//#lint:markdown": {
+			"inputs": ["$TURBO_DEFAULT$", "!.claude/**", "!.husky/_/**"],
+			"outputs": []
+		},
+		"//#lint:dead-code": {
+			"dependsOn": ["@wallpaperdb/vitest-config#build"],
+			"inputs": ["$TURBO_DEFAULT$", "!.claude/**", "!.husky/_/**"],
+			"outputs": []
+		}
+	}
 }

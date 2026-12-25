@@ -153,8 +153,6 @@ jobs:
             asset.cache-to=type=gha,version=2,scope=browser-e2e-asset,mode=max,ignore-error=true,timeout=60s
             gateway.cache-from=type=gha,version=2,scope=browser-e2e-gateway,timeout=60s
             gateway.cache-to=type=gha,version=2,scope=browser-e2e-gateway,mode=max,ignore-error=true,timeout=60s
-            variant-generator.cache-from=type=gha,version=2,scope=browser-e2e-variant-generator,timeout=60s
-            variant-generator.cache-to=type=gha,version=2,scope=browser-e2e-variant-generator,mode=max,ignore-error=true,timeout=60s
             color-extractor.cache-from=type=gha,version=2,scope=browser-e2e-color-extractor,timeout=60s
             color-extractor.cache-to=type=gha,version=2,scope=browser-e2e-color-extractor,mode=max,ignore-error=true,timeout=60s
             wallpaper.cache-from=type=gha,version=2,scope=browser-e2e-wallpaper,timeout=60s
@@ -170,7 +168,7 @@ jobs:
           source: .
           files: ${{ runner.temp }}/app-images.json
           load: true
-          targets: variant-generator,color-extractor,wallpaper
+          targets: color-extractor,wallpaper
           set: *browser-image-cache
 
       - name: Build and load the user and web images

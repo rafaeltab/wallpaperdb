@@ -12,7 +12,6 @@
 #   /ingestor/*               → ingestor:3001          (prefix stripped)
 #   /asset/*                  → asset:3003             (prefix stripped)
 #   /gateway/*                → gateway:3004           (prefix stripped)
-#   /variant-generator/*      → variant-generator:3006 (prefix stripped)
 #   /color-extractor/*        → color-extractor:3007   (prefix stripped)
 #   /tagging/*                → tags:3008              (prefix stripped)
 #   /wallpaper/*              → wallpaper:3010         (prefix stripped)
@@ -56,10 +55,6 @@
 
     handle_path /gateway/* {
         reverse_proxy gateway:3004
-    }
-
-    handle_path /variant-generator/* {
-        reverse_proxy variant-generator:3006
     }
 
     handle_path /color-extractor/* {

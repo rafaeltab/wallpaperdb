@@ -139,47 +139,6 @@
 			"type": "stat"
 		},
 		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
-					},
-					"unit": "reqps"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 6, "x": 18, "y": 1 },
-			"id": 5,
-			"options": {
-				"colorMode": "value",
-				"graphMode": "area",
-				"justifyMode": "auto",
-				"orientation": "auto",
-				"reduceOptions": {
-					"calcs": ["lastNotNull"],
-					"fields": "",
-					"values": false
-				},
-				"textMode": "auto"
-			},
-			"pluginVersion": "10.0.0",
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",event_type=\"wallpaper.variant.available\",status=\"success\"}[$__rate_interval]))",
-					"legendFormat": "Variant Deliveries Handled",
-					"refId": "A"
-				}
-			],
-			"description": "Successfully handled variant deliveries, including applied projections and intentional no-ops such as replays or stale events. Excludes retries and quarantined deliveries; this is not a count of unique variants added.",
-			"title": "Variant Deliveries Handled Rate",
-			"type": "stat"
-		},
-		{
 			"collapsed": false,
 			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
 			"id": 6,
@@ -552,15 +511,9 @@
 					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",event_type=\"wallpaper.uploaded\",status=\"success\"}[$__rate_interval]))",
 					"legendFormat": "Upload Deliveries Handled",
 					"refId": "A"
-				},
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",event_type=\"wallpaper.variant.available\",status=\"success\"}[$__rate_interval]))",
-					"legendFormat": "Variant Deliveries Handled",
-					"refId": "B"
 				}
 			],
-			"description": "Gateway deliveries handled successfully: completed projections and intentional no-ops, including replayed or stale events. Retries and quarantined deliveries are excluded. Rates count deliveries, not unique documents or variants.",
+			"description": "Gateway deliveries handled successfully: completed projections and intentional no-ops, including replayed or stale events. Retries and quarantined deliveries are excluded. Rates count deliveries, not unique documents.",
 			"title": "Projection Deliveries Handled Rate",
 			"type": "timeseries"
 		},
@@ -614,12 +567,6 @@
 					"expr": "histogram_quantile(0.95, sum(rate(events_consume_duration_ms_bucket{service_name=\"gateway\",event_type=\"wallpaper.uploaded\"}[$__rate_interval])) by (le))",
 					"legendFormat": "Upload Delivery Attempt p95",
 					"refId": "A"
-				},
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(events_consume_duration_ms_bucket{service_name=\"gateway\",event_type=\"wallpaper.variant.available\"}[$__rate_interval])) by (le))",
-					"legendFormat": "Variant Delivery Attempt p95",
-					"refId": "B"
 				}
 			],
 			"description": "Gateway processing time per delivery attempt across all outcomes: completed, ignored, retrying, quarantined, and interrupted. Includes quarantine work when attempted; excludes time waiting for broker redelivery. This is not end-to-end event latency.",

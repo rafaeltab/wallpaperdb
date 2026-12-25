@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { expect, test, type TestContext } from "vitest";
+import { expect, type TestContext, test } from "vitest";
 import { commandTests } from "./test-tags.ts";
 
 function services(
@@ -116,7 +116,6 @@ test(
 			"gateway",
 			"ingestor",
 			"user",
-			"variant-generator",
 			"wallpaper",
 			"web",
 		]);

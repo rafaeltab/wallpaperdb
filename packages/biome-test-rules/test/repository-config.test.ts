@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { commandTests } from "./helpers/tags.ts";
 import {
 	type Diagnostic,
-	type RepositoryLint,
 	lintRepository,
+	type RepositoryLint,
 	repository,
 } from "./lint.ts";
 
@@ -271,7 +271,6 @@ const enforced: Record<Rule, Scope> = {
 		...(
 			[
 				["apps/web", "test"],
-				["apps/variant-generator", "test"],
 				["packages/crap-typescript-core", "test"],
 				["packages/test-utils", "tests"],
 				["packages/testcontainers", "test"],

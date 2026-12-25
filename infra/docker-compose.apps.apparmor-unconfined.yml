@@ -8,9 +8,6 @@ services:
   gateway:
     security_opt:
       - apparmor=unconfined
-  variant-generator:
-    security_opt:
-      - apparmor=unconfined
   color-extractor:
     security_opt:
       - apparmor=unconfined

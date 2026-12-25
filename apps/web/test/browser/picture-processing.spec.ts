@@ -15,7 +15,7 @@ afterEach(() => {
 const policy = {
   output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const },
   maxOutputBytes: 5242880,
-  animation: { available: true },
+  animation: { available: true, maxFrames: 10000 },
   encoding: { staticQuality: 85, animationQuality: 85 },
 };
 const resolvedLimits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };

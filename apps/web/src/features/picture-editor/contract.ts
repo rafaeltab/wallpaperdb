@@ -42,7 +42,8 @@ export interface PictureAsset {
 export interface PictureEncodingPolicy {
   output: PictureDimensions & { mimeType: 'image/webp'; colorSpace: 'srgb' };
   maxOutputBytes: number;
-  animation: { available: boolean };
+  /** Asset cannot display an animation with more frames. */
+  animation: { available: boolean; maxFrames: number };
   encoding: { staticQuality: number; animationQuality: number };
 }
 

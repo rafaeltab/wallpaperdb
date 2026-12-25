@@ -34,17 +34,16 @@ it(
   async () => {
     const f = fixture();
     try {
-      await expect(f.call((sources) => sources.policy(owner, 'wallpaper'))).resolves.toEqual({
+      const read = (type: string, subject = owner.subject) =>
+        f.call((s) => s.policy({ ...owner, subject }, type));
+      expect(await read('wallpaper')).toEqual({
         kind: 'policy',
         policy: initialSourcePolicies.wallpaper,
+        animation: { maxFrames: 10000, maxPixels: 50000000 },
         revision: 'one',
       });
-      await expect(f.call((sources) => sources.policy(owner, 'toString'))).resolves.toEqual({
-        kind: 'unavailable',
-      });
-      await expect(
-        f.call((sources) => sources.policy({ ...owner, subject: '' }, 'wallpaper'))
-      ).resolves.toEqual({ kind: 'unavailable' });
+      expect(await read('toString')).toEqual({ kind: 'unavailable' });
+      expect(await read('wallpaper', '')).toEqual({ kind: 'unavailable' });
     } finally {
       await f.close();
     }

@@ -1,4 +1,5 @@
 import type {
+  DescribedPolicy,
   RenditionLimits,
   ReuseQualityGate,
   SourceOperations,
@@ -46,6 +47,16 @@ export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): Re
     maxAnimationPixels: input.maxAnimationPixels ?? initialRenditionLimits.maxAnimationPixels,
   };
 }
+export const describePolicy = (
+  policy: SourcePolicy,
+  { revision }: { readonly revision: string },
+  limits: RenditionLimits
+): DescribedPolicy => ({
+  kind: 'policy',
+  policy,
+  animation: { maxFrames: limits.maxAnimationFrames, maxPixels: limits.maxAnimationPixels },
+  revision,
+});
 /** One owner for operational normalization, shared by trusted configuration and direct
  * capability/adapter consumers. Defaults bound single transfers to 30 s, simultaneous storage
  * transfers to 32 (covering 2 native reads, materialization put, inspection and concurrent

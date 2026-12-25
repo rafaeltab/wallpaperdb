@@ -20,7 +20,7 @@ export const policy = {
   acceptedSourceFormats: ['image/png', 'image/gif'],
   output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const },
   maxOutputBytes: 5242880,
-  animation: { available: true },
+  animation: { available: true, maxFrames: 10000 },
   encoding: { staticQuality: 85, animationQuality: 85 },
 };
 export const asset = { assetId: 'asset_picture', sourceSetRevision: '3' };

@@ -88,6 +88,7 @@ describe('picture policy', drivenAdapterUnitTests, () => {
       },
       temporaryInput: { maxBytes: 5678 },
     },
+    animation: { maxFrames: 10000, maxPixels: 50000000 },
     revision: '7',
   };
 
@@ -97,16 +98,28 @@ describe('picture policy', drivenAdapterUnitTests, () => {
       output: { width: 256, height: 256 },
       maxOutputBytes: 1234,
       maxTemporaryInputBytes: 5678,
-      animation: { available: true },
+      // 762 frames of 256x256 fit in 50 million pixels.
+      animation: { available: true, maxFrames: 762 },
     });
     expect(server.calls[0].headers.get('Authorization')).toBe('Bearer token');
+  });
+
+  it('takes the frame limit itself when it is the lower one', async () => {
+    serve({
+      'GET /asset/asset-types/picture/policy': {
+        body: { ...policy, animation: { maxFrames: 100, maxPixels: 50000000 } },
+      },
+    });
+    await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
+      animation: { maxFrames: 100 },
+    });
   });
 
   it('turns animation off when Asset does not admit it', async () => {
     const admission = { ...policy.policy.admission, sourceModels: ['sdr-webp'] };
     serve({
       'GET /asset/asset-types/picture/policy': {
-        body: { policy: { ...policy.policy, admission } },
+        body: { ...policy, policy: { ...policy.policy, admission } },
       },
     });
     await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
@@ -117,10 +130,21 @@ describe('picture policy', drivenAdapterUnitTests, () => {
   it.each([
     null,
     {},
-    { policy: { ...policy.policy, temporaryInput: undefined } },
-    { policy: { ...policy.policy, admission: { ...policy.policy.admission, maxBytes: 0 } } },
-    { policy: { ...policy.policy, admission: { ...policy.policy.admission, squareSize: '512' } } },
-    { policy: { ...policy.policy, admission: { ...policy.policy.admission, sourceModels: [] } } },
+    { ...policy, animation: undefined },
+    { ...policy, animation: { maxFrames: 10, maxPixels: 0 } },
+    { ...policy, policy: { ...policy.policy, temporaryInput: undefined } },
+    {
+      ...policy,
+      policy: { ...policy.policy, admission: { ...policy.policy.admission, maxBytes: 0 } },
+    },
+    {
+      ...policy,
+      policy: { ...policy.policy, admission: { ...policy.policy.admission, squareSize: '512' } },
+    },
+    {
+      ...policy,
+      policy: { ...policy.policy, admission: { ...policy.policy.admission, sourceModels: [] } },
+    },
   ])('refuses an incomplete policy instead of inventing limits: %j', async (body) => {
     serve({ 'GET /asset/asset-types/picture/policy': { body } });
     await expect(pictureStorage.policy({ tokenProvider })).rejects.toMatchObject({

@@ -73,7 +73,7 @@ it.each([
         {
           output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
           maxOutputBytes: 5242880,
-          animation: { available: true },
+          animation: { available: true, maxFrames: 10000 },
           encoding: { staticQuality: 85, animationQuality: 85 },
         },
         new AbortController().signal
@@ -111,7 +111,7 @@ it(
           {
             output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
             maxOutputBytes: 5242880,
-            animation: { available: true },
+            animation: { available: true, maxFrames: 10000 },
             encoding: { staticQuality: 85, animationQuality: 85 },
           },
           new AbortController().signal
@@ -162,7 +162,7 @@ it(
           {
             output: { width: 1, height: 1, mimeType: 'image/webp', colorSpace: 'srgb' },
             maxOutputBytes: 5242880,
-            animation: { available: true },
+            animation: { available: true, maxFrames: 10000 },
             encoding: { staticQuality: 85, animationQuality: 85 },
           },
           operation.signal
@@ -305,7 +305,7 @@ it.each([false, true])(
     const policy: PictureEncodingPolicy = {
       output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 5242880,
-      animation: { available: true },
+      animation: { available: true, maxFrames: 10000 },
       encoding: { staticQuality: 91, animationQuality: 63 },
     };
     const result = await picture.process(
@@ -380,7 +380,7 @@ it(
     const policy: PictureEncodingPolicy = {
       output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 4096,
-      animation: { available: true },
+      animation: { available: true, maxFrames: 10000 },
       encoding: { staticQuality: 85, animationQuality: 85 },
     };
     await expect(
@@ -435,7 +435,7 @@ it(
     const policy: PictureEncodingPolicy = {
       output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 5242880,
-      animation: { available: true },
+      animation: { available: true, maxFrames: 10000 },
       encoding: { staticQuality: 85, animationQuality: 85 },
     };
     await picture.process(initialPictureCrop(picture), policy, new AbortController().signal);

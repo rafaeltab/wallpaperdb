@@ -8,7 +8,7 @@ import { drivenAdapterUnitTests } from '../helpers/tags';
 const policy: PictureEncodingPolicy = {
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
   maxOutputBytes: 4096,
-  animation: { available: false },
+  animation: { available: false, maxFrames: 10000 },
   encoding: { staticQuality: 85, animationQuality: 85 },
 };
 let source: Blob;

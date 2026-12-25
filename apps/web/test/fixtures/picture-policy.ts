@@ -5,6 +5,6 @@ export const picturePolicy: PicturePolicy = {
   maxOutputBytes: 5242880,
   maxTemporaryInputBytes: 52428800,
   acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-  animation: { available: true },
+  animation: { available: true, maxFrames: 190 },
   encoding: { staticQuality: 85, animationQuality: 85 },
 };

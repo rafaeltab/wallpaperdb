@@ -161,7 +161,11 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
       (sources, owner) => sources.policy(owner, request.params.type),
       (result) =>
         result.kind === 'policy'
-          ? reply.send({ policy: result.policy, revision: result.revision })
+          ? reply.send({
+              policy: result.policy,
+              animation: result.animation,
+              revision: result.revision,
+            })
           : reply.code(404).type('application/problem+json').send(problem(404, 'not-found'))
     )
   );

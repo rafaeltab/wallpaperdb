@@ -47,6 +47,7 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
       USER_SERVICE_URL: 'http://127.0.0.1:3005',
       WALLPAPER_SERVICE_URL: 'http://127.0.0.1:3002',
       COLOR_EXTRACTOR_SERVICE_URL: 'http://127.0.0.1:3006',
+      ASSET_PRIVATE_URL: 'http://127.0.0.1:3003',
       CURSOR_SECRET: 'test-secret-000000000000000000000000',
     });
     const app = await createTestHttpApp(config, { catalogue });

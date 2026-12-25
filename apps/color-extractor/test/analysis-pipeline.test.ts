@@ -71,6 +71,10 @@ beforeAll(async () => {
     notices.push(notice);
     response.writeHead(200).end();
   });
+  await tester.postgres.query(
+    `INSERT INTO deleted_assets VALUES
+      ('asset_swept', now() - interval '28 days'), ('asset_recent', now() - interval '27 days')`
+  );
   app = await start();
 }, 60000);
 afterAll(async () => {
@@ -302,6 +306,11 @@ it(
     expect(notices).toHaveLength(seen);
   }
 );
+
+it('sweeps old deletions when it starts', serviceCompositionTests, async () => {
+  await expect.poll(() => isDeleted('asset_swept'), patience).toBe(false);
+  expect(await isDeleted('asset_recent')).toBe(true);
+});
 
 it(
   'measures nothing for an Asset whose deletion arrives first',

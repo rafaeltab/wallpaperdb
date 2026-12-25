@@ -1,4 +1,5 @@
-import { Effect, Layer } from 'effect';
+import { Duration, Effect, Layer } from 'effect';
+import { TestClock } from 'effect/testing';
 import { expect, it } from 'vitest';
 import {
   AnalysisInputs,
@@ -209,3 +210,35 @@ it('forgets any number of deleted Assets and leaves the others', capabilityTests
   expect(await run((assets) => assets.forget(ids))).toBe(0);
   expect(await run((assets) => assets.measured())).toEqual(['live']);
 });
+
+it(
+  'sweeps a deletion after 28 days, and an older input is still refused',
+  capabilityTests,
+  async () => {
+    const f = harness();
+    const removed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const assets = yield* DeletedAssets;
+        yield* assets.forget([request.assetId]);
+        yield* TestClock.adjust(Duration.millis(28 * 86_400_000 - 1));
+        const early = yield* assets.sweep();
+        yield* TestClock.adjust('1 millis');
+        return [early, yield* assets.sweep()];
+      }).pipe(
+        Effect.provide(
+          deletedAssetsLayer.pipe(
+            Layer.provide(Layer.succeed(MeasurementRecords, f.records)),
+            Layer.provideMerge(TestClock.layer())
+          )
+        )
+      )
+    );
+    expect(removed).toEqual([0, 1]);
+
+    f.input.state = 'deleted';
+    expect(await f.analyze()).toEqual({ _tag: 'Denied' });
+    expect(f.published).toEqual([]);
+    expect(await Effect.runPromise(f.records.newest({ after: undefined, limit: 10 }))).toEqual([]);
+    expect(await Effect.runPromise(f.records.find(source))).toBe('deleted');
+  }
+);

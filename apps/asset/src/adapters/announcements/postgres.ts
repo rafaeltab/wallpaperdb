@@ -1,5 +1,5 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { and, asc, eq, gt, isNull, lt, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, ne, notExists, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { alias } from 'drizzle-orm/pg-core';
 import { Effect, Layer } from 'effect';
@@ -9,7 +9,7 @@ import {
   AnnouncementOutbox,
   type AnnouncementOutboxPort,
 } from '../../capabilities/announcements/index.js';
-import { capabilityAnnouncements } from '../../db/schema.js';
+import { assetDeletions, capabilityAnnouncements } from '../../db/schema.js';
 
 type Database = ReturnType<typeof drizzle>;
 const table = capabilityAnnouncements;
@@ -115,6 +115,18 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
             and(
               eq(table.id, id),
               eq(table.status, 'quarantined'),
+              // Deletions outlive pruned announcements, so an ended Asset stays ended.
+              notExists(
+                db
+                  .select({ id: assetDeletions.assetId })
+                  .from(assetDeletions)
+                  .where(
+                    and(
+                      eq(assetDeletions.assetId, table.assetId),
+                      ne(assetDeletions.deliveryRevision, table.revision)
+                    )
+                  )
+              ),
               notExists(
                 db
                   .select({ id: other.id })

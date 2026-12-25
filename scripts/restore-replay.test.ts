@@ -73,7 +73,7 @@ test(
 		const result = stack.run(...replay);
 		expect(result.status, result.stderr).toBe(0);
 		expect(stack.calls()).toMatch(
-			/erasure:operator replay --restored-to 2026-01-31T04:00:00Z\n.* reconcile --report .*\n.*cat .*\n.* measured-assets\n[^]*maintain\.sh seaweedfs-maintenance vacuum\n$/,
+			/erasure:operator replay --restored-to 2026-01-31T04:00:00Z\n.* reconcile --report .*\n.*cat .*\n.* measured-assets\n[\s\S]*maintain\.sh seaweedfs-maintenance vacuum\n$/,
 		);
 		// Asset judges the measured Assets, and Color Extractor gets the answers of both owners.
 		expect(

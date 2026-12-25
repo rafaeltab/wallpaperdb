@@ -101,6 +101,8 @@ async function exercise(
       await Effect.runPromise(
         schedule.save({
           revision: 0,
+          // Unlike the revision, ticks leave this unchanged.
+          controlsRevision: 0,
           concurrency: clean ? 2 : 3,
           allowance: 3,
           paused: false,
@@ -262,6 +264,15 @@ async function exercise(
           },
           { ...options, timeout: 8000 }
         );
+        // Planning in the running tick could outlast the next hold.
+        expect(
+          await final.configure({
+            revision: (await readState()).controlsRevision ?? 0,
+            concurrency: 2,
+            allowance: 3,
+            paused: true,
+          })
+        ).toBe('saved');
         await writeFile(join(host.directory, 'release-group'), '');
         await vi.waitFor(async () => {
           expect(await readFile(join(host.directory, 'held-confirm-group'), 'utf8')).toBe(
@@ -293,6 +304,9 @@ async function exercise(
           expect(Option.isSome(stopped)).toBe(true);
         }, options);
         expect(await stackMembers()).toEqual([[101, 102, 103]]);
+        const held = await readState();
+        const resumed = { ...held, revision: held.revision + 1, paused: false };
+        expect(await Effect.runPromise(schedule.save(resumed))).toBe(true);
         running = await startFactory(configuration);
         final = running;
       } finally {

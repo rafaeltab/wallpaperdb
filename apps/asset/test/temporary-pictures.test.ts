@@ -341,12 +341,14 @@ describe('temporary pictures', capabilityTests, () => {
 
   it('refuses pictures Asset cannot crop and types without canonical pictures', async () => {
     const f = fixture({ supported: false });
-    const excluded = fixture();
+    const { picture } = initialSourcePolicies;
+    const excluded = fixture({
+      policy: { ...picture, admission: { ...picture.admission, sourceModels: ['sdr-webp'] } },
+    });
     const wallpaper = fixture({ assetType: 'wallpaper' });
     try {
       const unsupported = { candidate: { status: 'rejected', reason: 'unsupported-source-model' } };
       expect(await f.send(await f.propose())).toMatchObject(unsupported);
-      excluded.behavior.facts = { ...original, model: 'sdr-jpeg' };
       expect(await excluded.send(await excluded.propose())).toMatchObject(unsupported);
       expect(await wallpaper.send(await wallpaper.propose())).toEqual({
         kind: 'rejected',

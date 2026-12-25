@@ -105,10 +105,8 @@ export type ProjectionWrite =
  * returns the deleted Profile, and until its tombstone is swept only a later version
  * replaces it. Asset colors reach a Wallpaper once both name the same Asset and Source,
  * in either order. A published Wallpaper and its Asset's snapshot also meet in either
- * order. The publication, the snapshot, and the Asset colors each have a version from
- * their own owner. Only a higher version replaces one of them, as a whole and without
- * touching the others; an equal version changes nothing, but completes an interrupted
- * join. Facts stored without a version count as the first version.
+ * order. Each owner's version orders only its own facts; an equal version changes nothing,
+ * but completes an interrupted join.
  * A terminal snapshot removes the Wallpaper with its contributor, and no later change
  * restores it. A Wallpaper deletion and a terminal snapshot each end the Asset: they remove
  * its stored colors, and no later or concurrent change stores them again. Reads see completed

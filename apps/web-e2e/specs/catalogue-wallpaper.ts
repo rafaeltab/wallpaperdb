@@ -1,0 +1,63 @@
+import { expect, type Page } from "@playwright/test";
+import sharp from "sharp";
+
+import { call, propose } from "./owner-asset.ts";
+
+export interface PublishedWallpaper {
+  readonly wallpaperId: string;
+  readonly assetId: string;
+  readonly sourceId: string;
+}
+
+export const plainPicture = (background: string) =>
+  sharp({ create: { width: 1280, height: 720, channels: 3, background } })
+    .png()
+    .toBuffer();
+
+/** Uploads through the web app and returns the published Wallpaper. */
+export async function uploadWallpaper(
+  page: Page,
+  name: string,
+  buffer: Buffer,
+): Promise<PublishedWallpaper> {
+  await page.goto("/web/upload");
+  const published = page.waitForResponse(async (response) => {
+    if (
+      !new URL(response.url()).pathname.startsWith("/wallpaper/wallpapers/") ||
+      response.request().method() !== "GET" ||
+      !response.ok()
+    )
+      return false;
+    return (await response.json()).state === "published";
+  });
+  await page
+    .getByTestId("file-input")
+    .setInputFiles({ name, mimeType: "image/png", buffer });
+  const { wallpaperId, assetId, sourceId } = await (await published).json();
+  return {
+    wallpaperId: String(wallpaperId),
+    assetId: String(assetId),
+    sourceId: String(sourceId),
+  };
+}
+
+/** Replaces the first Source as its owner. */
+export async function replaceFirstSource(
+  page: Page,
+  { assetId, sourceId }: PublishedWallpaper,
+  picture: Buffer,
+) {
+  const { candidateId, intent } = await propose(
+    page,
+    assetId,
+    { replaces: sourceId },
+    "1",
+    picture,
+  );
+  const accepted = await call(
+    page,
+    `/asset/assets/${assetId}/source-candidates/${candidateId}/accept`,
+    { method: "POST", json: intent },
+  );
+  expect(accepted.body).toMatchObject({ status: "accepted" });
+}

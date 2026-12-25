@@ -19,7 +19,7 @@ import {
   replacePngIccTransform,
   stripPngMetadataTransform,
   wrapTiff16,
-} from '../native/index.js';
+} from '../image/index.js';
 import { workerExitFor, workerExits } from './worker-exits.js';
 
 class RenditionWorkerError extends Error {

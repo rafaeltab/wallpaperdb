@@ -18,7 +18,8 @@ import {
   supplementaryInspectorLayer,
 } from '../src/adapters/inspection/index.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
-import { encodeStored, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { encodeStored } from '../src/adapters/image/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import {
   renditionProcessorLayer,
   sourcePostgresLayer,

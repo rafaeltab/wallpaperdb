@@ -9,6 +9,7 @@ import {
   type SourceFacts,
   SourceFailure,
 } from '../../capabilities/sources/index.js';
+import { createWebpAnimationWriter, gamma22SrgbProfile } from '../image/index.js';
 import {
   type ActiveNative,
   type AvifAnimation,
@@ -16,10 +17,8 @@ import {
   avifRepetitionArg,
   avifTools,
   combineAlphaCoverage,
-  createWebpAnimationWriter,
   decodedPngBytes,
   durationsToDelaysMs,
-  gamma22SrgbProfile,
   type HdrAvifEncoding,
   type HdrToolchain,
   runNativeChild,

@@ -3,17 +3,14 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { crc32, deflateSync } from 'node:zlib';
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  encodingSignals,
-  NativeWork,
-  nativeWorkLayer,
-  wrapTiff16,
-} from '../src/adapters/native/index.js';
+import { encodingSignals, wrapTiff16 } from '../src/adapters/image/index.js';
+import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   MaterializedBytes,
@@ -44,9 +41,7 @@ const sourceBytes: SourceBytesPort = {
       const body = stored.get(sourceId);
       if (!body) return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
       return Effect.succeed({
-        bytes: (async function* () {
-          yield body;
-        })(),
+        bytes: Readable.from([body]),
         close: () => Effect.void,
         closed: Effect.void,
       });
@@ -625,11 +620,9 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
           readStarted();
           await waitRead;
           const body = stored.get(sourceId);
-          if (!body) throw new Error('missing fixture');
+          if (!body) throw new Error('missing');
           return {
-            bytes: (async function* () {
-              yield body;
-            })(),
+            bytes: Readable.from([body]),
             close: () =>
               Effect.sync(() => {
                 closedRead = true;

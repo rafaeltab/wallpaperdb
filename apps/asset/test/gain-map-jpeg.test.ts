@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { type GainMapRejection, readGainMapJpeg } from '../src/adapters/native/index.js';
+import { type GainMapRejection, readGainMapJpeg } from '../src/adapters/image/index.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
 const fixture = (name: string) => readFileSync(`./test/fixtures/gain-map/gainmap-${name}.jpg`);

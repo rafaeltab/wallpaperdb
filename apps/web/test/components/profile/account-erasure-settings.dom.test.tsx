@@ -27,6 +27,16 @@ const getToken = vi.fn<() => Promise<string | null>>();
 const fetcher = vi.fn<typeof fetch>();
 const accept = () => Response.json({ status: 'erasing', receiptToken }, { status: 202 });
 
+function holdResponse() {
+  let respond: (response: Response) => void = () => {};
+  fetcher.mockReturnValue(
+    new Promise((resolve) => {
+      respond = resolve;
+    })
+  );
+  return (response: Response) => respond(response);
+}
+
 function signIn(userId: string | null) {
   vi.mocked(useAuth, { partial: true }).mockReturnValue(
     userId
@@ -88,15 +98,14 @@ describe('Account deletion settings', componentTests, () => {
   });
 
   it('opens the receipt once for a double confirmation and still shows its link', async () => {
-    const response = Promise.withResolvers<Response>();
-    fetcher.mockReturnValue(response.promise);
+    const respond = holdResponse();
     const { user } = renderSettings();
     const dialog = await openConfirmation(user);
     await user.type(dialog.getByRole('textbox'), 'delete my account{Enter}{Enter}');
     expect(dialog.getByRole('button', { name: 'Starting deletion…' })).toBeDisabled();
     await user.keyboard('{Escape}');
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-    response.resolve(accept());
+    respond(accept());
     expect(
       await screen.findByRole('link', { name: new RegExp(`/erasure-status/${receiptToken}$`) })
     ).toBeInTheDocument();
@@ -105,13 +114,12 @@ describe('Account deletion settings', componentTests, () => {
   });
 
   it('opens the receipt when the session ends before the response arrives', async () => {
-    const response = Promise.withResolvers<Response>();
-    fetcher.mockReturnValue(response.promise);
+    const respond = holdResponse();
     const { user, update } = renderSettings();
     await confirm(user);
     signIn(null);
     update();
-    response.resolve(accept());
+    respond(accept());
     await waitFor(() => expect(openReceipt).toHaveBeenCalledWith(receiptToken));
   });
 

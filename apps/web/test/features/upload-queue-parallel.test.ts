@@ -154,4 +154,20 @@ describe('uploading several files at once', capabilityTests, () => {
     await complete(uploads[1]);
     expect(queue.getSnapshot().counts.total).toBe(0);
   });
+
+  it('stops cleanly if a subscriber stops the queue as an upload begins', () => {
+    const { queue, uploads } = setup(2);
+    const unsubscribe = queue.subscribe(() => {
+      if (queue.getSnapshot().counts.uploading > 0) queue.stopQueue();
+    });
+    queue.addFiles(['a']);
+    unsubscribe();
+    expect(uploads).toHaveLength(0);
+    expect(queue.getSnapshot()).toMatchObject({
+      counts: { total: 1, pending: 1, uploading: 0 },
+      state: { isStopped: true, isProcessing: false },
+    });
+    queue.resumeQueue();
+    expect(files(uploads)).toEqual(['a']);
+  });
 });

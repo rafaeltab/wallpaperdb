@@ -5,8 +5,8 @@ import { createUploadQueue, type UploadResult } from '../index';
 
 /** Most of an upload is waiting for the services, so files overlap that wait. */
 const MAX_ACTIVE_UPLOADS = 12;
-/** Asset lets an unused creation expire after a day. */
-const UNUSED_LIFETIME_MS = 60 * 60 * 1000;
+/** Asset keeps a source candidate for 24 hours. */
+const UNUSED_LIFETIME_MS = 24 * 60 * 60 * 1000;
 /** Asset can give up on a Wallpaper without reporting it. This is just longer than the queue keeps
  * retrying by itself, so usually only a later retry replaces Wallpapers that are still not ready. */
 const LONGEST_PREPARATION_MS = 5 * 60 * 1000;

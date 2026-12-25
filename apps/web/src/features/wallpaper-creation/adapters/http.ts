@@ -78,6 +78,14 @@ async function request(url: string, init: RequestInit = {}, sourceManagement = f
   if (!response.ok) throw responseError(response, sourceManagement);
   return response;
 }
+function retryAfterSeconds(header: string | null): number | undefined {
+  const trimmed = header?.trim();
+  if (!trimmed) return undefined;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) return seconds > 0 ? seconds : undefined;
+  const remaining = Math.ceil((Date.parse(trimmed) - Date.now()) / 1000);
+  return remaining > 0 ? remaining : undefined;
+}
 function responseError({ status, headers }: Response, sourceManagement: boolean): Error {
   if (sourceManagement && (status === 409 || status === 422))
     return new Error(
@@ -96,7 +104,7 @@ function responseError({ status, headers }: Response, sourceManagement: boolean)
   return [429, 502, 503, 504].includes(status)
     ? new ServiceUnavailableError(
         message,
-        Number(headers.get('Retry-After')) || undefined,
+        retryAfterSeconds(headers.get('Retry-After')),
         status === 429
       )
     : new Error(message);

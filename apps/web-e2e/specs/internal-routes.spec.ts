@@ -19,13 +19,21 @@ test(
       },
       { method: "POST", path: "/wallpaper/internal/contributor-wallpapers" },
       { method: "POST", path: "/asset/internal/owned-assets" },
+      {
+        method: "POST",
+        path: "/color-extractor/internal/backfill/asset-colors",
+      },
     ])
       expect(
         (await request.fetch(path, { method })).status(),
         `${method} ${path}`,
       ).toBe(404);
     // The same services stay reachable. Readiness, unlike /health, ignores background workers.
-    for (const path of ["/wallpaper/ready", "/asset/ready"])
+    for (const path of [
+      "/wallpaper/ready",
+      "/asset/ready",
+      "/color-extractor/ready",
+    ])
       expect((await request.get(path)).status(), path).toBe(200);
   },
 );

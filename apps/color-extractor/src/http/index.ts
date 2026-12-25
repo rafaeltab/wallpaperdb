@@ -6,7 +6,9 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Context, Effect, FiberSet, Layer, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { MeasuredAssets } from '../capabilities/analysis/index.js';
 import { Availability } from '../capabilities/availability/index.js';
+import { registerColorBackfill } from './backfill.js';
 
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -20,6 +22,7 @@ declare module 'fastify' {
 export interface HttpConfig {
   readonly nodeEnv: 'development' | 'production' | 'test';
   readonly port: number;
+  readonly gatewayBackfillServiceToken?: string;
 }
 const unavailableFields = {
   status: { type: 'integer', enum: [503] },
@@ -34,7 +37,11 @@ function problem(status: number, name: string, title: string) {
   };
 }
 interface HttpExecution {
-  run<A, E>(effect: Effect.Effect<A, E, Availability>, headers: IncomingHttpHeaders): Promise<A>;
+  run<A, E>(
+    effect: Effect.Effect<A, E, Availability | MeasuredAssets>,
+    headers: IncomingHttpHeaders,
+    signal?: AbortSignal
+  ): Promise<A>;
 }
 const HttpExecution = Context.Service<HttpExecution>('wallpaperdb.color-extractor.http.Execution');
 const executionLayer = Layer.effect(
@@ -42,21 +49,25 @@ const executionLayer = Layer.effect(
   Effect.gen(function* () {
     yield* Availability;
     const fibers = yield* FiberSet.make();
-    const run = yield* FiberSet.runtimePromise(fibers)<Availability>();
+    const run = yield* FiberSet.runtimePromise(fibers)<Availability | MeasuredAssets>();
     return {
-      run: <A, E>(effect: Effect.Effect<A, E, Availability>, headers: IncomingHttpHeaders) => {
+      run: <A, E>(
+        effect: Effect.Effect<A, E, Availability | MeasuredAssets>,
+        headers: IncomingHttpHeaders,
+        signal?: AbortSignal
+      ) => {
         const active = context.active();
         const parent = (
           trace.getSpan(active) ?? trace.getSpan(propagation.extract(active, headers))
         )?.spanContext();
-        return run(parent ? OtelTracer.withSpanContext(effect, parent) : effect);
+        return run(parent ? OtelTracer.withSpanContext(effect, parent) : effect, { signal });
       },
     };
   })
 );
 export async function createHttpApp<E>(
   config: HttpConfig,
-  services: Layer.Layer<Availability, E>,
+  services: Layer.Layer<Availability | MeasuredAssets, E>,
   options: { readonly logger?: boolean; readonly signal?: AbortSignal } = {}
 ): Promise<FastifyInstance> {
   const runtime = ManagedRuntime.make(executionLayer.pipe(Layer.provide(services)));
@@ -205,6 +216,7 @@ export async function createHttpApp<E>(
           .send({ ...problem(503, 'service-unavailable', 'Service unavailable'), ...result });
       }
     );
+    registerColorBackfill(app, config.gatewayBackfillServiceToken, run);
     await app.ready();
     app.connectionsState.connectionsInitialized = true;
     return app;

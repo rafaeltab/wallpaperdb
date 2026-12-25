@@ -1,6 +1,6 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { ColorMeasurementsSchema } from '@wallpaperdb/events';
-import { and, eq, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, max, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -141,6 +141,26 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
               .selectDistinct({ assetId: colorMeasurements.assetId })
               .from(colorMeasurements);
             return rows.map(({ assetId }) => assetId);
+          }),
+        newest: ({ after, limit }) =>
+          run('newest', async () => {
+            const rows = await db
+              .selectDistinctOn([colorMeasurements.assetId])
+              .from(colorMeasurements)
+              .where(after === undefined ? undefined : gt(colorMeasurements.assetId, after))
+              .orderBy(asc(colorMeasurements.assetId), desc(colorMeasurements.revision))
+              .limit(limit);
+            return rows.map((row) => {
+              const { originalSha256, measurements, revision } = recordSchema.parse(row);
+              return {
+                assetId: row.assetId,
+                sourceId: row.sourceId,
+                measuredAt: row.measuredAt.toISOString(),
+                originalSha256,
+                measurements,
+                revision,
+              };
+            });
           }),
       };
       const health: MeasurementsHealth = {

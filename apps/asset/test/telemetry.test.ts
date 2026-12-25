@@ -16,7 +16,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { initializeOtel } from '../src/otel-init.js';
 import { assetLayer } from '../src/app.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Lifecycle } from '../src/capabilities/lifecycle/index.js';
 import {
   AuthorAuthentication,
@@ -61,15 +60,10 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
     });
     sdk.start();
     trace.getTracer('contract').startSpan('telemetry.sdk.author.contract').end();
-    const services = Layer.merge(
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('Unused delivery route'),
-      }),
-      Layer.succeed(Availability, {
-        health: () => Effect.die('Unused health route'),
-        ready: () => Effect.die('Unused readiness route'),
-      })
-    ).pipe(Layer.provideMerge(tracingLayer));
+    const services = Layer.succeed(Availability, {
+      health: () => Effect.die('Unused health route'),
+      ready: () => Effect.die('Unused readiness route'),
+    }).pipe(Layer.provideMerge(tracingLayer));
     const authorServices = Layer.merge(
       Layer.succeed(AuthorAuthentication, {
         verify: () =>
@@ -140,8 +134,7 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
       .withS3()
       .withS3Bucket('wallpapers')
       .withNats((nats) => nats.withJetstream())
-      .withStream('ASSET')
-      .withStream('PROFILE');
+      .withStream('ASSET');
     const exported = new Map<string, string[]>();
     const collector = createServer((request, response) => {
       const chunks: Buffer[] = [];
@@ -179,7 +172,6 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
             s3Endpoint: s3.endpoints.fromHost,
             s3Region: 'us-east-1',
             s3Bucket: 'wallpapers',
-            profilePictureBucket: 'profile-pictures',
             s3AccessKeyId: s3.options.accessKey,
             s3SecretAccessKey: s3.options.secretKey,
             natsUrl: tester.getNats().endpoints.fromHost,

@@ -4,7 +4,6 @@ import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import {
   type Candidate,
   initialSourcePolicies,
@@ -47,10 +46,7 @@ const http = (
   });
   return createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, { health: unused, ready: unused }),
-      Layer.succeed(AssetDelivery, { picture: unused })
-    ),
+    Layer.succeed(Availability, { health: unused, ready: unused }),
     {
       temporaryPictureServices: Layer.merge(
         authentication,

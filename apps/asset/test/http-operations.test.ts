@@ -5,10 +5,9 @@ import {
   AvailabilityProbe,
   availabilityLayer,
 } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
-const health = availabilityLayer.pipe(
+const services = availabilityLayer.pipe(
   Layer.provide(
     Layer.succeed(AvailabilityProbe, {
       inspect: () =>
@@ -16,10 +15,6 @@ const health = availabilityLayer.pipe(
     })
   )
 );
-const delivery = Layer.succeed(AssetDelivery, {
-  picture: () => Effect.succeed({ _tag: 'NotFound' }),
-});
-const services = Layer.merge(health, delivery);
 it(
   'documents successful and unavailable health/readiness response bodies',
   drivingAdapterUnitTests,
@@ -144,7 +139,7 @@ it('hides defects and releases scoped services on close', drivingAdapterUnitTest
       });
     })
   );
-  const app = await createHttpApp({ nodeEnv: 'test', port: 3006 }, Layer.merge(layer, delivery));
+  const app = await createHttpApp({ nodeEnv: 'test', port: 3006 }, layer);
   const result = await app.inject('/health');
   expect(result.statusCode).toBe(500);
   expect(result.body).not.toContain('secret');
@@ -164,8 +159,6 @@ it('releases acquired services when graph startup fails', drivingAdapterUnitTest
       return yield* Effect.fail('startup-failed');
     })
   );
-  await expect(
-    createHttpApp({ nodeEnv: 'test', port: 3006 }, Layer.merge(layer, delivery))
-  ).rejects.toBeDefined();
+  await expect(createHttpApp({ nodeEnv: 'test', port: 3006 }, layer)).rejects.toBeDefined();
   expect(closed).toBe(true);
 });

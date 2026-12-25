@@ -3,24 +3,18 @@ import { AuthorAuthentication } from './adapters/authors/index.js';
 import { AnalysisInputs } from './capabilities/analysis-inputs/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { BulkGeneration } from './capabilities/bulk-generation/index.js';
-import { AssetDelivery } from './capabilities/delivery/index.js';
 import { FirstSources } from './capabilities/first-sources/index.js';
 import { Inspection } from './capabilities/inspection/index.js';
 import { Sources, TemporaryPictures } from './capabilities/sources/index.js';
 import { createHttpApp } from './http/index.js';
 
-const services = Layer.merge(
-  availabilityLayer.pipe(
-    Layer.provide(
-      Layer.succeed(AvailabilityProbe, {
-        inspect: () =>
-          Effect.succeed({ database: false, s3: false, nats: false, consumer: false, otel: false }),
-      })
-    )
-  ),
-  Layer.succeed(AssetDelivery, {
-    picture: () => Effect.succeed({ _tag: 'NotFound' }),
-  })
+const services = availabilityLayer.pipe(
+  Layer.provide(
+    Layer.succeed(AvailabilityProbe, {
+      inspect: () =>
+        Effect.succeed({ database: false, s3: false, nats: false, consumer: false, otel: false }),
+    })
+  )
 );
 
 const sourceServices = Layer.merge(

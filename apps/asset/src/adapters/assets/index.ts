@@ -1,104 +1,38 @@
-import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { Readable } from 'node:stream';
+import { HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { Context, Data, Effect, Layer } from 'effect';
-import {
-  type AssetBody,
-  AssetReader,
-  DeliveryUnavailable,
-  PictureAuthority,
-} from '../../capabilities/delivery/index.js';
+import { Pool } from 'pg';
 
-class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterError')<{
-  readonly message: string;
-  readonly cause?: unknown;
+class HealthProbeFailure extends Data.TaggedError('HealthProbeFailure')<{
+  readonly operation: string;
+  readonly cause: unknown;
 }> {}
 
-function byteStream(stream: Readable): AssetBody {
-  return {
-    close: () => {
-      stream.destroy();
-    },
-    [Symbol.asyncIterator]() {
-      const iterator = stream[Symbol.asyncIterator]();
-      return {
-        async next() {
-          const item = await iterator.next();
-          if (item.done) return { done: true, value: undefined };
-          if (!(item.value instanceof Uint8Array)) {
-            stream.destroy();
-            throw new AssetDeliveryAdapterError({ message: 'Invalid byte stream' });
-          }
-          return { done: false, value: item.value };
-        },
-        async return() {
-          stream.destroy();
-          return { done: true, value: undefined };
-        },
-      };
-    },
-  };
-}
-
-export const pictureAuthorityLayer = (config: {
-  origin?: string;
-  token?: string;
-  timeoutMs?: number;
-}) =>
-  Layer.succeed(
-    PictureAuthority,
-    PictureAuthority.of({
-      isAvailable: (id) =>
-        Effect.tryPromise({
-          try: async (signal) => {
-            if (!config.origin || !config.token)
-              throw new AssetDeliveryAdapterError({
-                message: 'Picture authority is not configured',
-              });
-            const response = await fetch(
-              `${config.origin.replace(/\/+$/, '')}/internal/profile-pictures/${encodeURIComponent(id)}/availability`,
-              {
-                headers: { Authorization: `Bearer ${config.token}`, 'Cache-Control': 'no-store' },
-                redirect: 'error',
-                signal: AbortSignal.any([signal, AbortSignal.timeout(config.timeoutMs ?? 3000)]),
-              }
-            );
-            await response.body?.cancel();
-            if (response.status === 404) return false;
-            if (response.status !== 204)
-              throw new AssetDeliveryAdapterError({
-                message: 'Picture availability could not be verified',
-              });
-            return true;
-          },
-          catch: (cause) => new DeliveryUnavailable({ operation: 'picture_authority', cause }),
-        }).pipe(
-          Effect.tapError((error) =>
-            Effect.logError('Profile picture authority failed', { cause: error.cause })
-          ),
-          Effect.withSpan('asset.picture_authority', { attributes: { 'picture.id': id } })
-        ),
-    })
-  );
-
 export interface AssetHealth {
-  check(): Effect.Effect<void, DeliveryUnavailable>;
+  check(): Effect.Effect<void, HealthProbeFailure>;
 }
 export const AssetHealth = Context.Service<AssetHealth>('wallpaperdb.asset.assets.AssetHealth');
-export interface S3AssetsConfig {
+
+export interface DatabaseHealth {
+  readonly check: Effect.Effect<boolean>;
+}
+export const DatabaseHealth = Context.Service<DatabaseHealth>(
+  'wallpaperdb.asset.assets.DatabaseHealth'
+);
+
+export interface S3HealthConfig {
   endpoint?: string;
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
   readTimeoutMs?: number;
-  maxConcurrentReads?: number;
 }
-export const s3AssetsLayer = (config: S3AssetsConfig) =>
-  Layer.effectContext(
+
+export const s3HealthLayer = (config: S3HealthConfig) =>
+  Layer.effect(
+    AssetHealth,
     Effect.gen(function* () {
-      const streams = new Set<Readable>();
-      const requests = new Set<AbortController>();
       const client = yield* Effect.acquireRelease(
         Effect.sync(
           () =>
@@ -113,105 +47,9 @@ export const s3AssetsLayer = (config: S3AssetsConfig) =>
               maxAttempts: 2,
             })
         ),
-        (client) =>
-          Effect.sync(() => {
-            for (const controller of requests) controller.abort();
-            for (const stream of streams) stream.destroy();
-            client.destroy();
-          })
+        (client) => Effect.sync(() => client.destroy())
       );
-      const reader: AssetReader = {
-        read: (asset) =>
-          Effect.suspend(() => {
-            if (requests.size >= (config.maxConcurrentReads ?? 128))
-              return Effect.fail(
-                new DeliveryUnavailable({
-                  operation: 'storage_capacity',
-                  cause: new AssetDeliveryAdapterError({
-                    message: 'Storage read capacity exhausted',
-                  }),
-                })
-              );
-            const controller = new AbortController();
-            requests.add(controller);
-            const start = Date.now();
-            const attributes = { 'operation.name': 'get_object' };
-            return Effect.tryPromise({
-              try: async (signal) => {
-                let body: Readable | undefined;
-                const abort = () => {
-                  controller.abort();
-                  body?.destroy(
-                    new AssetDeliveryAdapterError({ message: 'Storage read interrupted' })
-                  );
-                };
-                signal.addEventListener('abort', abort, { once: true });
-                const deadline = setTimeout(abort, config.readTimeoutMs ?? 30000);
-                deadline.unref();
-                const release = () => {
-                  clearTimeout(deadline);
-                  signal.removeEventListener('abort', abort);
-                  requests.delete(controller);
-                  if (body) streams.delete(body);
-                };
-                try {
-                  signal.throwIfAborted();
-                  const response = await client.send(
-                    new GetObjectCommand({ Bucket: asset.storageBucket, Key: asset.storageKey }),
-                    { abortSignal: controller.signal }
-                  );
-                  if (!(response.Body instanceof Readable))
-                    throw new AssetDeliveryAdapterError({
-                      message: 'Storage returned no readable body',
-                    });
-                  body = response.Body;
-                  if (controller.signal.aborted) {
-                    body.destroy();
-                    throw new AssetDeliveryAdapterError({ message: 'Storage read interrupted' });
-                  }
-                  streams.add(body);
-                  body.once('close', () => {
-                    // SDK checksum streams do not destroy their source when closed early.
-                    // Abort the HTTP request as well, or its socket stays occupied.
-                    if (!body?.readableEnded) controller.abort();
-                    release();
-                  });
-                  body.on('error', () => {});
-                  recordCounter('asset.s3.operations.total', 1, {
-                    ...attributes,
-                    'operation.success': 'true',
-                  });
-                  recordHistogram('asset.s3.get_duration_ms', Date.now() - start, attributes);
-                  return byteStream(body);
-                } catch (cause) {
-                  release();
-                  recordCounter('asset.s3.operations.total', 1, {
-                    ...attributes,
-                    'operation.success': 'false',
-                    'error.type': cause instanceof Error ? cause.name : 'UnknownError',
-                  });
-                  if (cause instanceof Error && cause.name === 'NoSuchKey') return null;
-                  throw cause;
-                }
-              },
-              catch: (cause) => new DeliveryUnavailable({ operation: 'read_asset', cause }),
-            });
-          }).pipe(
-            Effect.tapError((error) =>
-              Effect.logError('Asset asset read failed', {
-                operation: error.operation,
-                cause: error.cause,
-              })
-            ),
-            Effect.withSpan('asset.s3.get_object', {
-              attributes: {
-                'storage.bucket': asset.storageBucket,
-                'storage.key': asset.storageKey,
-              },
-            })
-          ),
-      };
-      const health: AssetHealth = {
+      return AssetHealth.of({
         check: () =>
           Effect.tryPromise({
             try: (signal) =>
@@ -221,9 +59,74 @@ export const s3AssetsLayer = (config: S3AssetsConfig) =>
                   AbortSignal.timeout(config.readTimeoutMs ?? 30000),
                 ]),
               }),
-            catch: (cause) => new DeliveryUnavailable({ operation: 'storage_health', cause }),
+            catch: (cause) => new HealthProbeFailure({ operation: 'storage_health', cause }),
           }).pipe(Effect.asVoid),
-      };
-      return Context.make(AssetReader, reader).pipe(Context.add(AssetHealth, health));
+      });
     })
   );
+
+export function databaseHealthLayer(config: { readonly databaseUrl: string }) {
+  return Layer.effect(
+    DatabaseHealth,
+    Effect.gen(function* () {
+      const pool = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const pool = new Pool({
+            connectionString: config.databaseUrl,
+            max: 2,
+            connectionTimeoutMillis: 5000,
+            statement_timeout: 5000,
+            query_timeout: 5000,
+          });
+          pool.on('error', (cause) =>
+            logs.getLogger('asset.database').emit({
+              severityNumber: SeverityNumber.ERROR,
+              body: 'Database health idle connection failed',
+              attributes: { 'error.type': cause.name, 'error.message': cause.message },
+            })
+          );
+          return pool;
+        }),
+        (pool) => Effect.promise(() => pool.end())
+      );
+      const ping = Effect.tryPromise({
+        try: async (signal) => {
+          const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+          const client = await pool.connect();
+          let released = false;
+          const abort = () => {
+            if (!released) {
+              released = true;
+              client.release(true);
+            }
+          };
+          deadline.addEventListener('abort', abort, { once: true });
+          try {
+            if (deadline.aborted) {
+              abort();
+              throw new HealthProbeFailure({
+                operation: 'database_health',
+                cause: 'aborted',
+              });
+            }
+            await client.query('SELECT 1');
+          } finally {
+            deadline.removeEventListener('abort', abort);
+            if (!released) {
+              released = true;
+              client.release();
+            }
+          }
+        },
+        catch: (cause) => new HealthProbeFailure({ operation: 'database_health', cause }),
+      });
+      yield* ping;
+      return DatabaseHealth.of({
+        check: ping.pipe(
+          Effect.as(true),
+          Effect.catch(() => Effect.succeed(false))
+        ),
+      });
+    })
+  );
+}

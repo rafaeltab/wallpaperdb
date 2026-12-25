@@ -1,21 +1,21 @@
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { AssetHealth, pictureAuthorityLayer, s3AssetsLayer } from './adapters/assets/index.js';
-import { CatalogPostgresLayer } from './adapters/catalog/index.js';
+import {
+  AssetHealth,
+  DatabaseHealth,
+  databaseHealthLayer,
+  s3HealthLayer,
+} from './adapters/assets/index.js';
 import {
   AnalysisInputPublisherHealth,
   analysisInputPublisherLayer,
   CapabilityPublisherHealth,
   capabilityPublisherLayer,
-  ConsumerHealth,
   EventsHealth,
-  natsConsumerLayer,
   natsEventsLayer,
 } from './adapters/events/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
-import { CatalogHealth } from './capabilities/catalog/index.js';
 import type { Config } from './config.js';
-import { deliveryLayer } from './capabilities/delivery/index.js';
 import { createHttpApp } from './http/index.js';
 import { tracingLayer } from './runtime.js';
 import { monitorLayer } from './monitor.js';
@@ -377,29 +377,14 @@ export function assetLayer(
   options: AppOptions = {},
   authority = authorityComposition(config)
 ) {
-  const catalog = CatalogPostgresLayer({
-    databaseUrl: config.databaseUrl,
-    assetBuckets: { profilePictures: config.profilePictureBucket },
-  });
-  const assets = s3AssetsLayer({
+  const databaseHealth = databaseHealthLayer({ databaseUrl: config.databaseUrl });
+  const storageHealth = s3HealthLayer({
     endpoint: config.s3Endpoint,
     region: config.s3Region,
     accessKeyId: config.s3AccessKeyId,
     secretAccessKey: config.s3SecretAccessKey,
     bucket: config.s3Bucket,
   });
-  const delivery = deliveryLayer().pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        catalog,
-        assets,
-        pictureAuthorityLayer({
-          origin: config.userServiceUrl,
-          token: config.userAssetServiceToken,
-        })
-      )
-    )
-  );
   const eventOptions = {
     url: config.natsUrl,
     stream: config.assetStream,
@@ -407,9 +392,6 @@ export function assetLayer(
     shutdownTimeoutMs: options.shutdownTimeoutMs,
   };
   const events = natsEventsLayer(eventOptions);
-  const consumers = natsConsumerLayer(eventOptions).pipe(
-    Layer.provide(Layer.merge(catalog, events))
-  );
   const analysisInputPublisher = authority.analysisInputs
     ? analysisInputPublisherLayer(eventOptions).pipe(
         Layer.provide(Layer.merge(authority.analysisInputs.persistence, events))
@@ -424,9 +406,8 @@ export function assetLayer(
     AvailabilityProbe,
     Effect.gen(function* () {
       const storage = yield* AssetHealth;
-      const database = yield* CatalogHealth;
+      const database = yield* DatabaseHealth;
       const broker = yield* EventsHealth;
-      const consumer = yield* ConsumerHealth;
       const analysisInputs = yield* AnalysisInputPublisherHealth;
       const capabilities = yield* CapabilityPublisherHealth;
       const protectedAuthority = yield* AuthorityHealth;
@@ -444,7 +425,6 @@ export function assetLayer(
                 ),
               nats: broker.check(),
               consumer: Effect.all([
-                consumer.check(),
                 analysisInputs.check(),
                 capabilities.check(),
                 protectedAuthority.check(),
@@ -458,19 +438,18 @@ export function assetLayer(
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
-        catalog,
-        assets,
+        databaseHealth,
+        storageHealth,
         events,
-        consumers,
         analysisInputPublisher,
         capabilityPublisher,
         authority.operations
       )
     )
   );
-  const services = Layer.merge(delivery, availabilityLayer.pipe(Layer.provide(probe))).pipe(
-    Layer.provideMerge(tracingLayer)
-  );
+  const services = availabilityLayer
+    .pipe(Layer.provide(probe))
+    .pipe(Layer.provideMerge(tracingLayer));
   return monitorLayer({ telemetryEnabled: Boolean(config.otelEndpoint) }).pipe(
     Layer.provideMerge(services)
   );

@@ -18,7 +18,6 @@ import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js'
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { pictureAnimation } from './fixtures/animation.js';
@@ -180,15 +179,10 @@ it(
     const sourceRuntime = ManagedRuntime.make(Layer.merge(services, bytes));
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           services,

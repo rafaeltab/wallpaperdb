@@ -25,7 +25,6 @@ import {
 import { firstSourcesLayer } from '../../src/capabilities/first-sources/index.js';
 import { initialRenditionLimits, sourcesLayer } from '../../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../../src/adapters/authors/index.js';
-import { AssetDelivery } from '../../src/capabilities/delivery/index.js';
 import { Availability } from '../../src/capabilities/availability/index.js';
 import { createHttpApp } from '../../src/http/index.js';
 import { firstSourceToken } from './first-source-http.js';
@@ -164,15 +163,10 @@ try {
         );
         app = await createHttpApp(
           { nodeEnv: 'test', port: 3003 },
-          Layer.merge(
-            Layer.succeed(Availability, {
-              health: () => Effect.die('unused'),
-              ready: () => Effect.die('unused'),
-            }),
-            Layer.succeed(AssetDelivery, {
-              picture: () => Effect.die('unused'),
-            })
-          ),
+          Layer.succeed(Availability, {
+            health: () => Effect.die('unused'),
+            ready: () => Effect.die('unused'),
+          }),
           {
             firstSourceServices: firstSourcesLayer({
               applicationId: 'user',

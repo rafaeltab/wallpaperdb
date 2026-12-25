@@ -26,7 +26,6 @@ import { unusedRenditionProcessorLayer } from './fixtures/controlled-sources.js'
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
@@ -113,15 +112,10 @@ function composedSources(
 function sourceHttp(sourceServices: ReturnType<typeof composedSources>) {
   return createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      }),
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      })
-    ),
+    Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    }),
     {
       sourceServices: Layer.merge(
         sourceServices,
@@ -1021,15 +1015,10 @@ it(
     );
     const app = await createHttpApp(
       { nodeEnv: 'test', port: 3003 },
-      Layer.merge(
-        Layer.succeed(Availability, {
-          health: () => Effect.die('unused'),
-          ready: () => Effect.die('unused'),
-        }),
-        Layer.succeed(AssetDelivery, {
-          picture: () => Effect.die('unused'),
-        })
-      ),
+      Layer.succeed(Availability, {
+        health: () => Effect.die('unused'),
+        ready: () => Effect.die('unused'),
+      }),
       {
         sourceServices: Layer.merge(
           composedSources(persistence, bytes),

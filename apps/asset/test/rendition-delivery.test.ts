@@ -28,7 +28,6 @@ import {
 } from '../src/adapters/sources/index.js';
 import { parseAuthority } from '../src/authority.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Inspection, makeInspectionLayer } from '../src/capabilities/inspection/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { sourcesLayer } from '../src/capabilities/sources/index.js';
@@ -140,15 +139,10 @@ beforeAll(async () => {
   );
   app = await createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      }),
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      })
-    ),
+    Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    }),
     {
       sourceServices: Layer.merge(
         services,
@@ -522,15 +516,10 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
   }).pipe(Layer.provide(cappedNative));
   const cappedApp = await createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      }),
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      })
-    ),
+    Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    }),
     {
       sourceServices: Layer.merge(
         sourcesLayer({

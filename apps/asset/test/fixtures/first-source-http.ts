@@ -1,7 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { AuthorAuthentication } from '../../src/adapters/authors/index.js';
 import { Availability } from '../../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../../src/capabilities/delivery/index.js';
 import type { FirstSources } from '../../src/capabilities/first-sources/index.js';
 import { Sources } from '../../src/capabilities/sources/index.js';
 import { createHttpApp } from '../../src/http/index.js';
@@ -15,10 +14,7 @@ export const firstSourceHttp = <E>(
 ) =>
   createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, { health: unused, ready: unused }),
-      Layer.succeed(AssetDelivery, { picture: unused })
-    ),
+    Layer.succeed(Availability, { health: unused, ready: unused }),
     {
       firstSourceServices,
       firstSourceServiceToken,

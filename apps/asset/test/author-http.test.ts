@@ -6,7 +6,6 @@ import {
   AuthorAuthenticationFailure,
 } from '../src/adapters/authors/index.js';
 import { Lifecycle, LifecycleFailure } from '../src/capabilities/lifecycle/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
@@ -42,15 +41,10 @@ it(
           }),
       })
     );
-    const services = Layer.merge(
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.succeed({ _tag: 'NotFound' }),
-      }),
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      })
-    );
+    const services = Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    });
     const app = await createHttpApp({ nodeEnv: 'test', port: 3003 }, services, { authorServices });
     try {
       expect((await app.inject('/assets/asset_one/sources')).statusCode).toBe(401);
@@ -95,15 +89,10 @@ it.each(['authentication', 'persistence'] as const)(
   drivingAdapterUnitTests,
   async (failure) => {
     const cause = new Error('private provider endpoint and database credentials');
-    const services = Layer.merge(
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      }),
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      })
-    );
+    const services = Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    });
     const authorServices = Layer.merge(
       Layer.succeed(AuthorAuthentication, {
         verify: () =>

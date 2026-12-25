@@ -13,7 +13,6 @@ import {
   type SummaryKey,
   type TargetSummary,
 } from '../src/capabilities/bulk-generation/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
@@ -66,15 +65,10 @@ let app: FastifyInstance;
 beforeAll(async () => {
   app = await createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      }),
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      })
-    ),
+    Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    }),
     {
       bulkGenerationServices: Layer.succeed(BulkGeneration, {
         configuration: () => Effect.sync(() => activated),

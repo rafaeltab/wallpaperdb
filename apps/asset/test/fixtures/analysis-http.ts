@@ -1,7 +1,6 @@
 import { Effect, Layer } from 'effect';
 import type { AnalysisInputs } from '../../src/capabilities/analysis-inputs/index.js';
 import { Availability } from '../../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../../src/capabilities/delivery/index.js';
 import { createHttpApp } from '../../src/http/index.js';
 
 export const analysisToken = 'analysis-service-token';
@@ -12,14 +11,9 @@ export const analysisHttp = <E>(
 ) =>
   createHttpApp(
     { nodeEnv: 'test', port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, {
-        health: () => Effect.die('unused'),
-        ready: () => Effect.die('unused'),
-      }),
-      Layer.succeed(AssetDelivery, {
-        picture: () => Effect.die('unused'),
-      })
-    ),
+    Layer.succeed(Availability, {
+      health: () => Effect.die('unused'),
+      ready: () => Effect.die('unused'),
+    }),
     { analysisInputServices, analysisServiceToken }
   );

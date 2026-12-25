@@ -3,7 +3,6 @@ import { Effect, Layer } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import {
   SourceFailure,
   Sources,
@@ -51,10 +50,7 @@ async function service(
   };
   const app = await createHttpApp(
     { nodeEnv, port: 3003 },
-    Layer.merge(
-      Layer.succeed(Availability, { health: unused, ready: unused }),
-      Layer.succeed(AssetDelivery, { picture: unused })
-    ),
+    Layer.succeed(Availability, { health: unused, ready: unused }),
     {
       sourceServices: Layer.merge(
         Layer.succeed(AuthorAuthentication, { verify: () => Effect.succeed(null) }),

@@ -10,7 +10,7 @@ const published = z.array(
   })
 );
 
-/** Wallpaper with its real capabilities, database and backfill route. */
+/** Wallpaper with its real capabilities, database, backfill route and contributor erasure. */
 export async function startWallpaperApplication(settings: {
   databaseUrl: string;
   natsUrl: string;
@@ -35,6 +35,8 @@ export async function startWallpaperApplication(settings: {
     stop,
     publish: async (contributorId: string, count: number) =>
       published.parse(await command('publish', { contributorId, count })),
+    /** Sends the events of what an EraseContributor command deleted. */
+    sendEvents: () => command('send-events', {}),
     delete: (wallpaperId: string) => command('delete', { wallpaperId }),
   };
 }

@@ -1,20 +1,15 @@
 import type { UploadResult } from '@/features/upload-queue';
-import { uploadFirstSource } from '@/features/wallpaper-creation';
-import { browserCreationApi } from '@/features/wallpaper-creation/adapters/http';
+import { type CreationApi, uploadFirstSource } from '@/features/wallpaper-creation';
 export type { UploadResult } from '@/features/upload-queue';
 /** The queue owns the stable request key and the originating session lifetime. */
 export async function uploadWallpaperWithDetails(
   file: File,
   key: string | { readonly wallpaperId: string },
-  signal: AbortSignal
+  signal: AbortSignal,
+  api: CreationApi<File>
 ): Promise<UploadResult> {
   try {
-    const result = await uploadFirstSource(
-      browserCreationApi(),
-      { value: file, size: file.size },
-      key,
-      signal
-    );
+    const result = await uploadFirstSource(api, { value: file, size: file.size }, key, signal);
     return {
       success: result.kind === 'published',
       pending: result.kind === 'pending',

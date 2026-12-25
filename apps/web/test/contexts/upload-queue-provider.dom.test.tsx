@@ -77,19 +77,20 @@ afterEach(() => {
 describe('upload queue React connection', componentTests, () => {
   it('connects selection, stop/resume, progress and clear controls to the real workflow', async () => {
     const { user, requests } = setup();
-    await user.upload(screen.getByTestId('file-input'), [
-      new File(['a'], 'a.jpg', { type: 'image/jpeg' }),
-      new File(['b'], 'b.jpg', { type: 'image/jpeg' }),
-    ]);
-    await waitFor(() => expect(requests).toHaveLength(1));
+    await user.upload(
+      screen.getByTestId('file-input'),
+      Array.from({ length: 24 }, (_, i) => new File(['a'], `${i}.jpg`, { type: 'image/jpeg' }))
+    );
+    await waitFor(() => expect(requests).toHaveLength(12));
     await user.click(screen.getByRole('button', { name: 'Stop uploading' }));
-    await finish(requests[0]);
+    for (const request of requests.slice(0, 12)) await finish(request);
+    expect(requests).toHaveLength(12);
     expect(screen.getByTestId('upload-progress-status')).toHaveTextContent('Stopped');
-    expect(screen.getByTestId('upload-success-count')).toHaveTextContent('1 uploaded');
+    expect(screen.getByTestId('upload-success-count')).toHaveTextContent('12 uploaded');
     expect(screen.getByTestId('upload-progress-percent')).toHaveTextContent('50%');
     await user.click(screen.getByRole('button', { name: 'Resume uploading' }));
-    await waitFor(() => expect(requests).toHaveLength(2));
-    await finish(requests[1]);
+    await waitFor(() => expect(requests).toHaveLength(24));
+    for (const request of requests.slice(12)) await finish(request);
     expect(screen.getByTestId('upload-progress-status')).toHaveTextContent('Upload complete');
     expect(screen.getByTestId('upload-progress-percent')).toHaveTextContent('100%');
     await user.click(screen.getByRole('button', { name: 'Clear completed' }));

@@ -206,6 +206,33 @@ export function browserCreationApi(): CreationApi<File> {
       }),
   };
 }
+/** Creations that run at the same time share one policy request and send their images in turn.
+ * Asset gives each request 10 seconds to arrive, so transfers that split a slow connection would
+ * all time out. */
+export function browserBatchCreationApi(): CreationApi<File> {
+  const api = browserCreationApi();
+  let policy: ReturnType<typeof api.policy> | undefined;
+  let lastTransfer: Promise<unknown> = Promise.resolve();
+  return {
+    ...api,
+    policy() {
+      // One file's cancellation must not end the request that the other files wait for.
+      policy ??= api.policy(new AbortController().signal).catch((error) => {
+        policy = undefined;
+        throw error;
+      });
+      return policy;
+    },
+    upload(asset, id, file, signal) {
+      const transfer = lastTransfer.then(() => {
+        signal.throwIfAborted();
+        return api.upload(asset, id, file, signal);
+      });
+      lastTransfer = transfer.catch(() => undefined);
+      return transfer;
+    },
+  };
+}
 export async function selectSourceDefault(
   assetId: string,
   sourceId: string,

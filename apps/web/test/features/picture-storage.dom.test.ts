@@ -390,7 +390,7 @@ describe('saving a picture that Asset crops', drivenAdapterUnitTests, () => {
         },
       },
       kind: 'rejected',
-      message: 'too large to save',
+      message: 'shorter or less detailed animation',
     },
     {
       name: 'an upload that is cut off',

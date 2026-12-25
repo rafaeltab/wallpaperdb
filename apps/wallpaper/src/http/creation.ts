@@ -312,8 +312,11 @@ export async function registerCreationHttp<E>(
     }
   );
   if (options.gatewayBackfill)
-    registerWallpaperBackfill(app, options.gatewayBackfill.token, (effect, signal) => {
-      const parent = trace.getSpan(context.active())?.spanContext();
+    registerWallpaperBackfill(app, options.gatewayBackfill.token, (effect, headers, signal) => {
+      const active = context.active();
+      const parent = (
+        trace.getSpan(active) ?? trace.getSpan(propagation.extract(active, headers))
+      )?.spanContext();
       return runtime.runPromise(parent ? OtelTracer.withSpanContext(effect, parent) : effect, {
         signal,
       });

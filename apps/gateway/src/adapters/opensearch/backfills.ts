@@ -6,6 +6,7 @@ import {
   BackfillStoreUnavailable,
 } from '../../capabilities/backfill/index.js';
 import { storageError, timestamp, updateResponse } from './documents.js';
+import { searchDiagnostic } from './failures.js';
 import { type IndexBuild, startupFailure } from './indices.js';
 import type { SearchRequest, SearchRequestError } from './conditional-write.js';
 import { measure } from './telemetry.js';
@@ -117,7 +118,13 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
   if (ids.size > 0 || catchUps.length > 0) yield* ensureRunsIndex(request, client);
   const access = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
     measure(operation, effect).pipe(
-      Effect.mapError((cause) => new BackfillStoreUnavailable({ cause }))
+      Effect.mapError((cause) => new BackfillStoreUnavailable({ cause })),
+      Effect.tapError((error) =>
+        Effect.logError('Backfill store operation failed', {
+          operation,
+          cause: searchDiagnostic(error.cause),
+        })
+      )
     );
   /** Returns whether the script changed the record. */
   const update = (

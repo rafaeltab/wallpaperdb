@@ -188,8 +188,8 @@ export function controlledStore(currentTime: () => Date = () => new Date()) {
         ),
       removeExpired: (now) =>
         Effect.sync(() => {
-          for (const [commandId, { expiresAt }] of erasures)
-            if (expiresAt && expiresAt <= now) erasures.delete(commandId);
+          for (const [commandId, { expiresAt, resultDueAt }] of erasures)
+            if (expiresAt && expiresAt <= now && resultDueAt === null) erasures.delete(commandId);
         }),
     })
   );

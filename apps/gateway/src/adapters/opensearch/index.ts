@@ -40,7 +40,7 @@ import {
   type IndexOptions,
   openIndices,
 } from './catalogue-indices.js';
-import { searchFailure } from './failures.js';
+import { searchDiagnostic, searchFailure } from './failures.js';
 import { type OpenSearchStartupError, startupFailure } from './indices.js';
 import { readProfile, readProfileByHandle, readProfiles, readSearchProfiles } from './profiles.js';
 import { searchBody } from './query.js';
@@ -247,7 +247,12 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           );
           return (yield* removalResponse(result.body)).deleted;
         })
-      ).pipe(Effect.mapError((cause) => new TombstonesUnavailable({ cause })))
+      ).pipe(
+        Effect.mapError((cause) => new TombstonesUnavailable({ cause })),
+        Effect.tapError((error) =>
+          Effect.logError('Tombstone sweep failed', { cause: searchDiagnostic(error.cause) })
+        )
+      )
   );
   private readonly applyWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,

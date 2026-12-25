@@ -33,6 +33,33 @@ class PageFailed extends Schema.TaggedError<PageFailed>()('PageFailed', {
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
+function pageFailureDetails(cause: unknown): Record<string, string | number> {
+  if (typeof cause === 'string') return { reason: cause };
+  let current: unknown = cause;
+  for (let depth = 0; depth < 6 && typeof current === 'object' && current !== null; depth++) {
+    const fields: Record<string, string | number> = {};
+    if ('name' in current && typeof current.name === 'string') fields.errorName = current.name;
+    if ('statusCode' in current && typeof current.statusCode === 'number')
+      fields.statusCode = current.statusCode;
+    if ('errorType' in current && typeof current.errorType === 'string')
+      fields.errorType = current.errorType;
+    if ('category' in current && typeof current.category === 'string')
+      fields.category = current.category;
+    if ('status' in current && typeof current.status === 'number') fields.status = current.status;
+    if ('code' in current && typeof current.code === 'string') fields.code = current.code;
+    if (
+      fields.statusCode !== undefined ||
+      fields.errorType !== undefined ||
+      fields.category !== undefined ||
+      (!('cause' in current) && Object.keys(fields).length > 0)
+    )
+      return fields;
+    if (!('cause' in current) || current.cause === undefined || current.cause === current) break;
+    current = current.cause;
+  }
+  return {};
+}
+
 export const backfillLayer: Layer.Layer<
   Backfills,
   never,
@@ -99,7 +126,7 @@ export const backfillLayer: Layer.Layer<
           Effect.tapError((error) =>
             Effect.logWarning('Backfill page failed', {
               failure: error.failure,
-              cause: error.cause,
+              ...pageFailureDetails(error.cause),
             })
           ),
           Effect.retry({ ...pageRetries, while: (error) => error.failure !== 'rejected-fact' })

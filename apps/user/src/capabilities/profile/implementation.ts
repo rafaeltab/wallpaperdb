@@ -304,7 +304,8 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         return result.outcome;
       });
       return Profiles.of({
-        listPublic: (page) => store.listPublic(page),
+        listPublic: (page) =>
+          store.listPublic({ ...page, limit: Math.min(Math.max(1, page.limit), 201) }),
         updateDetails,
         removePicture,
         changeHandle,

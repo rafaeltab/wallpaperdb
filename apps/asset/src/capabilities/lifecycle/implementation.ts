@@ -14,6 +14,7 @@ const ownerFenceMs = 14 * dayMs;
 /** Shorter than the owner fence and the 30-day command record, so a creation that waited in a
  * stream or quarantine can neither outlive an erasure nor run twice. */
 const creationAgeLimitMs = 10 * dayMs;
+const maxFutureSkewMs = 60 * 60 * 1000;
 
 function canonical(command: Command) {
   if ('invalid' in command)
@@ -66,7 +67,10 @@ export function lifecycleLayer(policy: LifecyclePolicy) {
             };
           else if (!creator.allowedTypes.includes(command.assetType))
             decision = { kind: 'reject', reason: 'unsupported-type' };
-          else if (now - command.issuedAt.getTime() > creationAgeLimitMs)
+          else if (
+            now - command.issuedAt.getTime() > creationAgeLimitMs ||
+            command.issuedAt.getTime() - now > maxFutureSkewMs
+          )
             decision = { kind: 'reject', reason: 'expired-command' };
           else
             decision = {

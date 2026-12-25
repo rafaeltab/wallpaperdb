@@ -388,5 +388,19 @@ it(
       expect(created).toMatchObject({ outcome: 'created' });
       // A replay creates nothing, so it still learns what the first delivery did.
       expect(await sendAt(now + day, 'user', inTime)).toEqual(created);
+      expect(
+        await sendAt(
+          now,
+          'user',
+          createFor('user_future', 'future', 'picture', now + 2 * 3_600_000)
+        )
+      ).toEqual({
+        commandId: 'future',
+        applicationReference: 'reference',
+        outcome: 'rejected',
+        assetId: null,
+        reason: 'expired-command',
+      });
+      expect(recorded()).not.toContain('user_future');
     })
 );

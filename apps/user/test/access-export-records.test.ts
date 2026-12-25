@@ -183,6 +183,39 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
     expect(JSON.stringify(records)).not.toMatch(/private-bucket|private-key/);
   });
 
+  it('orders same-millisecond Profile events by Profile version rather than event ID', async () => {
+    await create('user_ada', 'ada', at(0));
+    const event = (id: string, version: number, before: string, after: string) => ({
+      eventId: id,
+      eventType: 'profile.updated',
+      timestamp: at(1).toISOString(),
+      change: {
+        type: 'profile-details-changed',
+        before: { displayName: before, biographyMarkdown: '' },
+        after: { displayName: after, biographyMarkdown: '' },
+      },
+      profile: {
+        id: 'user_ada',
+        displayName: after,
+        handle: 'ada',
+        claimGeneration: 1,
+        aliases: [],
+        biographyMarkdown: '',
+        pictureAssetId: null,
+        version,
+        createdAt: at(0).toISOString(),
+        updatedAt: at(1).toISOString(),
+      },
+    });
+    // Deliberately give the later version a lexicographically smaller ID in the same millisecond.
+    await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at) values
+      ('evt_zzz_v2', 'profile.updated', 'user_ada', ${sql.json(event('evt_zzz_v2', 2, 'Ada', 'Grace'))}, ${at(1)}),
+      ('evt_aaa_v3', 'profile.updated', 'user_ada', ${sql.json(event('evt_aaa_v3', 3, 'Grace', 'Lina'))}, ${at(1)})`;
+
+    const records = await read('user_ada');
+    expect(records.events.map(({ id }) => id).slice(-2)).toEqual(['evt_zzz_v2', 'evt_aaa_v3']);
+  });
+
   it('fails instead of dropping an event it cannot interpret', async () => {
     await create('user_ada', 'ada');
     await sql`update outbox_events set payload = payload - 'profile'`;

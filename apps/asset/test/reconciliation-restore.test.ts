@@ -31,6 +31,7 @@ const sourceKey = (asset: string, source: string) =>
 const renditionKey = (asset: string, digit: string) =>
   `${layout}/assets/${asset}/materialized/${digit.repeat(64)}/output`;
 const uploadKey = (id: string) => `${layout}/private/candidates/${id}/input`;
+const cropKey = (id: string) => `${layout}/private/candidates/${id}/canonical`;
 
 /** PostgreSQL and SeaweedFS are real, and each is restored to a moment of its own. */
 describe('Asset after a restore', { ...serviceCompositionTests, timeout: 60_000 }, () => {
@@ -209,9 +210,10 @@ describe('Asset after a restore', { ...serviceCompositionTests, timeout: 60_000 
       sourceKey('asset_newer_than_database', 'source'),
       renditionKey('asset_newer_than_database', 'c'),
       uploadKey('upload_newer_than_database'),
+      cropKey('crop_newer_than_database'),
     ];
     for (const key of reported) await store(key);
-    expect(await reconcile()).toMatchObject({ _tag: 'Reconciled', unowned: 3 });
+    expect(await reconcile()).toMatchObject({ _tag: 'Reconciled', unowned: 4 });
     expect((await readReport()).unowned.sort()).toEqual([...reported].sort());
     expect(await withBytes(reported)).toEqual(reported);
 
@@ -223,7 +225,7 @@ describe('Asset after a restore', { ...serviceCompositionTests, timeout: 60_000 
       'asset_newer_than_database',
       known,
     ]);
-    expect(await purge()).toEqual({ purged: 1, skipped: 2 });
+    expect(await purge()).toEqual({ purged: 2, skipped: 2 });
     expect(await withBytes([...reported, appeared])).toEqual([...reported.slice(0, 2), appeared]);
   });
 

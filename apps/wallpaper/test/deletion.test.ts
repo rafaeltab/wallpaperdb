@@ -141,13 +141,20 @@ describe('Wallpaper deletion', capabilityTests, () => {
     await s.deletion((d) => d.removeExpiredErasures());
     expect(await s.creation((c) => c.begin(owner, 'key'))).toEqual({ kind: 'contributor-erased' });
     expect(await s.deletion((d) => d.eraseContributor(command))).toBe('erased');
-    expect(await s.store((d) => d.claimResult(new Date(), new Date()))).toMatchObject({
+    const claimed = await s.store((d) => d.claimResult(new Date(), new Date()));
+    expect(claimed).toMatchObject({
       deletedWallpapers: 1,
       completedAt: new Date(deletedAt),
     });
     vi.setSystemTime('2027-01-07T12:00:00.000Z');
     await s.deletion((d) => d.removeExpiredErasures());
     expect(await s.creation((c) => c.begin(owner, 'key'))).toMatchObject({ kind: 'wallpaper' });
+    // Queued result survives expiry until delivered.
+    const redelivered = await s.store((d) => d.claimResult(new Date(), new Date()));
+    expect(redelivered).toMatchObject({ deletedWallpapers: 1 });
+    if (!redelivered) throw new Error('Expected queued result');
+    await s.store((d) => d.resultSent(redelivered));
+    await s.deletion((d) => d.removeExpiredErasures());
     expect(await s.store((d) => d.claimResult(new Date(), new Date()))).toBeNull();
   });
 

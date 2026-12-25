@@ -1,6 +1,6 @@
 /**
- * Composition load tests of the process's native stack: real rendition and legacy delivery
- * children admitted through one shared limiter, under full queues, slow storage, native failure,
+ * Composition load tests of the process's native stack: real rendition children admitted
+ * through one shared limiter, under full queues, slow storage, native failure,
  * process death, memory pressure, deadlines and shutdown.
  */
 import { execFileSync } from 'node:child_process';
@@ -8,13 +8,11 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sharpTransformerLayer } from '../src/adapters/assets/index.js';
-import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
-import { ImageTransformer } from '../src/capabilities/delivery/index.js';
 import {
   MaterializedBytes,
   RenditionProcessor,
@@ -83,7 +81,6 @@ async function stack(
         stagingDir,
         ...(options.maxStagedBytes !== undefined ? { maxStagedBytes: options.maxStagedBytes } : {}),
       }),
-      sharpTransformerLayer({ maxInputPixels: 268402689, timeoutMs: options.timeoutMs ?? 60000 }),
       native
     ).pipe(Layer.provide(Layer.merge(native, storage)))
   );
@@ -163,28 +160,6 @@ const process1 =
       })
     );
 
-const legacyResize =
-  (runtime: ManagedRuntime.ManagedRuntime<ImageTransformer, never>) =>
-  async (body: Buffer, opened: Promise<void>) => {
-    const output = await runtime.runPromise(
-      ImageTransformer.use((transformer) =>
-        transformer.resize(
-          {
-            close() {},
-            async *[Symbol.asyncIterator]() {
-              await opened;
-              yield body;
-            },
-          },
-          { width: 100, fit: 'contain', mimeType: 'image/jpeg' }
-        )
-      )
-    );
-    const chunks: Uint8Array[] = [];
-    for await (const chunk of output) chunks.push(chunk);
-    return (await sharp(Buffer.concat(chunks)).metadata()).width;
-  };
-
 function nativeChildren() {
   let listing = '';
   try {
@@ -196,7 +171,7 @@ function nativeChildren() {
   }
   return listing
     .split('\n')
-    .filter((line) => /rendition-worker|resize-worker/.test(line))
+    .filter((line) => /rendition-worker/.test(line))
     .map((line) => ({
       pid: Number(line.trim().split(/\s+/)[0]),
       background: line.includes('"profile":"sdr-hq'),
@@ -222,14 +197,12 @@ async function childrenAtLeast(count: number) {
 }
 
 describe('native stack on one shared limiter', serviceCompositionTests, () => {
-  it('admits on-request, stored and legacy delivery files through one limit under full queues', {
+  it('admits on-request and stored delivery files through one limit under full queues', {
     timeout: 120000,
   }, async () => {
     const { runtime } = await stack();
     const storage = gate();
     const run = process1(runtime);
-    const resize = legacyResize(runtime);
-    const legacyBody = await photo(400, 200);
     const jobs = [
       ...(await Promise.all(
         [0, 1, 2, 3].map((index) => job(`foreground-${index}`, { gate: storage.opened }))
@@ -254,19 +227,14 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
       }
     })();
     try {
-      const outcomes = Promise.all([
-        ...jobs.map(run),
-        resize(legacyBody, storage.opened),
-        resize(legacyBody, storage.opened),
-      ]);
-      // Slow storage holds both files of the process while seven more wait.
+      const outcomes = Promise.all(jobs.map(run));
+      // Slow storage holds both files of the process while five more wait.
       await childrenAtLeast(2);
       await runtime.runPromise(Effect.yieldNow.pipe(Effect.repeat({ times: 50 })));
       expect(nativeChildren()).toHaveLength(2);
       storage.open();
       const settled = await outcomes;
-      for (const exit of settled.slice(0, 7)) expect(exit).toEqual(Exit.succeed('320x320'));
-      expect(settled.slice(7)).toEqual([100, 100]);
+      for (const exit of settled) expect(exit).toEqual(Exit.succeed('320x320'));
     } finally {
       sampling = false;
       await sampler;
@@ -423,95 +391,6 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
     await runtime.runPromise(held.close());
     expect(await readdir(stagingDir)).toEqual([]);
     expect(await run(await job('after-close'))).toEqual(Exit.succeed('320x320'));
-  });
-
-  it('cancels a queued legacy inspection without waiting for the admission deadline', {
-    timeout: 60000,
-  }, async () => {
-    const { runtime } = await stack({ maxFiles: 1, timeoutMs: 30000 });
-    const input = await photo(64, 64);
-    let closed = false;
-    let bodyRead = false;
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const work = yield* NativeWork;
-        const transformer = yield* ImageTransformer;
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const holder = yield* work
-          .run(
-            'foreground',
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
-          )
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(entered);
-        const queued = yield* transformer
-          .inspect({
-            close() {
-              closed = true;
-            },
-            async *[Symbol.asyncIterator]() {
-              bodyRead = true;
-              yield input;
-            },
-          })
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
-        const started = Date.now();
-        yield* Fiber.interrupt(queued);
-        expect(Date.now() - started).toBeLessThan(5000);
-        expect(closed).toBe(true);
-        expect(bodyRead).toBe(false);
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(holder);
-      })
-    );
-  });
-
-  it('fails legacy resize fast when the shared native pending queue is full', {
-    timeout: 60000,
-  }, async () => {
-    const { runtime } = await stack({ maxFiles: 1, maxPendingFiles: 1, timeoutMs: 30000 });
-    const input = await photo(64, 64);
-    let closed = false;
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const work = yield* NativeWork;
-        const transformer = yield* ImageTransformer;
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const holder = yield* work
-          .run(
-            'foreground',
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
-          )
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(entered);
-        const queued = yield* work.run('foreground', Effect.void).pipe(Effect.forkChild);
-        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
-        const started = Date.now();
-        const exit = yield* Effect.exit(
-          transformer.resize(
-            {
-              close() {
-                closed = true;
-              },
-              async *[Symbol.asyncIterator]() {
-                yield input;
-              },
-            },
-            { width: 32, fit: 'contain', mimeType: 'image/jpeg' }
-          )
-        );
-        expect(Date.now() - started).toBeLessThan(5000);
-        expect(Exit.isFailure(exit)).toBe(true);
-        expect(JSON.stringify(exit)).toContain('resize_capacity');
-        expect(closed).toBe(true);
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(holder);
-        yield* Fiber.join(queued);
-      })
-    );
   });
 
   it('kills and reaps every running child of every lane at shutdown', {

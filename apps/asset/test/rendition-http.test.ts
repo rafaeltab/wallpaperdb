@@ -53,7 +53,7 @@ async function service(
     { nodeEnv, port: 3003 },
     Layer.merge(
       Layer.succeed(Availability, { health: unused, ready: unused }),
-      Layer.succeed(AssetDelivery, { wallpaper: unused, picture: unused })
+      Layer.succeed(AssetDelivery, { picture: unused })
     ),
     {
       sourceServices: Layer.merge(

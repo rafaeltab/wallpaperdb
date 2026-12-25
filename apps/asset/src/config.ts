@@ -23,13 +23,10 @@ const configSchema = z.object({
   // S3 config (read-only access)
   ...S3ConfigSchema.shape,
   profilePictureBucket: z.string().min(1).default('profile-pictures'),
-  // NATS config (event consumer)
-  ...NatsConfigSchema.shape,
+  // NATS config
+  natsUrl: NatsConfigSchema.shape.natsUrl,
   // OTEL config
   ...OtelConfigSchema.shape,
-  // Asset-specific config (resize limits)
-  maxResizeWidth: z.number().int().positive().default(7680), // 8K width
-  maxResizeHeight: z.number().int().positive().default(4320), // 8K height
   userServiceUrl: z.string().url().optional(),
   userAssetServiceToken: z.string().min(1).optional(),
   hdrToolchainDir: z.string().min(1).optional(),
@@ -65,15 +62,12 @@ export function loadConfig(): Config {
 
     // NATS
     natsUrl: process.env.NATS_URL,
-    natsStream: getEnv('NATS_STREAM', 'WALLPAPER'),
 
     // OTEL
     otelEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
     otelServiceName: getEnv('OTEL_SERVICE_NAME', 'asset'),
 
     // Asset-specific
-    maxResizeWidth: parseIntEnv(process.env.MAX_RESIZE_WIDTH, 7680),
-    maxResizeHeight: parseIntEnv(process.env.MAX_RESIZE_HEIGHT, 4320),
     userServiceUrl: process.env.USER_SERVICE_URL,
     userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
     hdrToolchainDir: process.env.ASSET_HDR_TOOLCHAIN_DIR,

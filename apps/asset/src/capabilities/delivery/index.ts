@@ -1,16 +1,8 @@
-export type {
-  AssetBody,
-  DeliveryLimits,
-  AssetOutcome,
-  ResizeOptions,
-  Variant,
-  Wallpaper,
-} from './contract.js';
+export type { AssetBody, DeliveryLimits, AssetOutcome } from './contract.js';
 export {
   AssetReader,
   Catalog,
   DeliveryUnavailable,
-  ImageTransformer,
   AssetDelivery,
   PictureAuthority,
 } from './contract.js';

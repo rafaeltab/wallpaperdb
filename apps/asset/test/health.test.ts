@@ -28,7 +28,6 @@ describe('Asset Service - Health Endpoint', serviceCompositionTests, () => {
       .withS3()
       .withS3Bucket('wallpapers')
       .withNats((builder) => builder.withJetstream())
-      .withStream('WALLPAPER')
       .withMigrations()
       .withInProcessApp();
     return tester;

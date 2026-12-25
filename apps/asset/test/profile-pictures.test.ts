@@ -57,7 +57,6 @@ describe('Profile picture delivery', serviceCompositionTests, () => {
       .withS3()
       .withS3Bucket('profile-pictures')
       .withNats((builder) => builder.withJetstream())
-      .withStream('WALLPAPER')
       .withMigrations()
       .withInProcessApp();
   };

@@ -20,7 +20,7 @@ async function reapedChildCpuMs() {
   return ((Number(fields[13]) + Number(fields[14])) * 1000) / ticksPerSecond;
 }
 
-const nativeWorkerPattern = /rendition-worker|resize-worker|inspect-worker|supplementary-worker/;
+const nativeWorkerPattern = /rendition-worker|inspect-worker|supplementary-worker/;
 
 async function nativeChildPids() {
   const threads = await readdir(`/proc/${process.pid}/task`);

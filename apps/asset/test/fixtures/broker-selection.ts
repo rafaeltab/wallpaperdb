@@ -120,13 +120,13 @@ async function select(mode: string, url: string, path: string) {
     const connection = await connect({ ...assetBrokerTransport(url), timeout: 5000 });
     try {
       const manager = await connection.jetstreamManager();
-      await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
+      await manager.streams.add({ name: 'ASSET', subjects: ['asset.>'] });
     } finally {
       await connection.close();
     }
   } else if (mode === 'events') {
     const runtime = ManagedRuntime.make(
-      natsEventsLayer({ url, stream: 'WALLPAPER', serviceName: 'asset-test' })
+      natsEventsLayer({ url, stream: 'ASSET', serviceName: 'asset-test' })
     );
     try {
       await runtime.runPromise(EventsHealth);

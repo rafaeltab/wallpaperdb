@@ -16,8 +16,6 @@ it(
         createApp({
           nodeEnv: 'test',
           port: 0,
-          maxResizeWidth: 7680,
-          maxResizeHeight: 4320,
           databaseUrl: 'postgres://unused@127.0.0.1:1/unused',
           s3Endpoint: 'http://127.0.0.1:1',
           s3Region: 'us-east-1',
@@ -26,7 +24,6 @@ it(
           s3AccessKeyId: 'unused',
           s3SecretAccessKey: 'unused',
           natsUrl: 'nats://127.0.0.1:1',
-          natsStream: 'WALLPAPER',
           assetStream: 'ASSET',
           otelServiceName: 'hdr-toolchain-startup',
           hdrToolchainDir: directory,

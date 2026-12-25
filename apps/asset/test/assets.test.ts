@@ -1,23 +1,14 @@
 import { createServer } from 'node:http';
-import { Effect, Layer, Logger, ManagedRuntime, Tracer } from 'effect';
-import sharp from 'sharp';
+import { Effect, ManagedRuntime } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  AssetReader,
-  ImageTransformer,
-  PictureAuthority,
-} from '../src/capabilities/delivery/index.js';
+import { AssetReader, PictureAuthority } from '../src/capabilities/delivery/index.js';
 import { pictureAuthorityLayer, s3AssetsLayer } from '../src/adapters/assets/index.js';
-import { limitedTransformer } from './fixtures/native.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 async function bytes(body: AsyncIterable<Uint8Array>) {
   const chunks = [];
   for await (const chunk of body) chunks.push(chunk);
   return Buffer.concat(chunks);
-}
-async function* stream(value: Uint8Array) {
-  yield value;
 }
 
 describe('production asset adapters', drivenAdapterIntegrationTests, () => {
@@ -69,76 +60,6 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
       }
     }
   );
-
-  it('keeps the resize trace open until native work completes', async () => {
-    const spans: Tracer.Span[] = [];
-    const tracer = Tracer.make({
-      span(options) {
-        const span = Tracer.nativeTracer.span(options);
-        spans.push(span);
-        return span;
-      },
-    });
-    const runtime = ManagedRuntime.make(limitedTransformer({ maxInputPixels: 100000 }));
-    let release = () => {};
-    const ready = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const image = await sharp({
-      create: { width: 20, height: 10, channels: 3, background: 'blue' },
-    })
-      .png()
-      .toBuffer();
-    const input = {
-      close() {
-        release();
-      },
-      async *[Symbol.asyncIterator]() {
-        await ready;
-        yield image;
-      },
-    };
-    try {
-      const body = await runtime.runPromise(
-        Effect.flatMap(ImageTransformer, (transformer) =>
-          transformer.resize(input, { width: 10, fit: 'contain', mimeType: 'image/png' })
-        ).pipe(Effect.withTracer(tracer))
-      );
-      await vi.waitFor(() => expect(spans.length).toBeGreaterThan(0));
-      expect(spans.every((span) => span.status._tag === 'Started')).toBe(true);
-      release();
-      await bytes(body);
-      await vi.waitFor(() =>
-        expect(spans.every((span) => span.status._tag === 'Ended')).toBe(true)
-      );
-    } finally {
-      await runtime.dispose();
-    }
-  });
-
-  it('records a bounded actionable diagnostic for rejected native image input', async () => {
-    const entries: unknown[] = [];
-    const logger = Logger.make<unknown, void>((options) => {
-      entries.push(options.message);
-    });
-    const layer = limitedTransformer({ maxInputPixels: 100000 }).pipe(
-      Layer.provideMerge(Logger.layer([logger]))
-    );
-    const runtime = ManagedRuntime.make(layer);
-    try {
-      const input = Object.assign(stream(Buffer.from('private-upload-marker')), { close() {} });
-      const body = await runtime.runPromise(
-        Effect.flatMap(ImageTransformer, (transformer) =>
-          transformer.resize(input, { width: 20, fit: 'contain', mimeType: 'image/png' })
-        )
-      );
-      await expect(bytes(body)).rejects.toThrow('Image encoding failed');
-      await vi.waitFor(() => expect(JSON.stringify(entries)).toContain('unsupported_input'));
-      expect(JSON.stringify(entries)).not.toContain('private-upload-marker');
-    } finally {
-      await runtime.dispose();
-    }
-  });
 
   it('holds storage admission until an open body closes and interrupts stalled bodies', async () => {
     const server = createServer((_request, response) => {
@@ -209,93 +130,6 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
     }
   });
 
-  it.each([
-    { fit: 'cover' as const, width: 20, height: 20 },
-    { fit: 'fill' as const, width: 160, height: 100 },
-  ])('encodes $fit with the requested pixel dimensions', async (options) => {
-    const input = await sharp({ create: { width: 80, height: 40, channels: 3, background: 'red' } })
-      .webp()
-      .toBuffer();
-    const output = await Effect.runPromise(
-      Effect.flatMap(ImageTransformer, (t) =>
-        t.resize(Object.assign(stream(input), { close() {} }), {
-          ...options,
-          mimeType: 'image/webp',
-        })
-      ).pipe(
-        Effect.flatMap((body) => Effect.promise(() => bytes(body))),
-        Effect.provide(limitedTransformer({ maxInputPixels: 100000 }))
-      )
-    );
-    expect(await sharp(output).metadata()).toMatchObject({
-      width: options.width,
-      height: options.height,
-      format: 'webp',
-    });
-  });
-  it('propagates malformed image failures to stream consumers', async () => {
-    await expect(
-      Effect.runPromise(
-        Effect.flatMap(ImageTransformer, (t) =>
-          t.resize(Object.assign(stream(new Uint8Array([1, 2, 3])), { close() {} }), {
-            width: 20,
-            fit: 'contain',
-            mimeType: 'image/png',
-          })
-        ).pipe(
-          Effect.flatMap((body) => Effect.promise(() => bytes(body))),
-          Effect.provide(limitedTransformer({ maxInputPixels: 100000 }))
-        )
-      )
-    ).rejects.toThrow('Image encoding failed');
-  });
-  it('releases its only shared native slot and input on client cancellation', async () => {
-    const runtime = ManagedRuntime.make(
-      limitedTransformer({ maxInputPixels: 100000 }, { maxFiles: 1, maxBackgroundFiles: 1 })
-    );
-    let closed = false;
-    let release = () => {};
-    const waiting = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const input = {
-      close() {
-        closed = true;
-        release();
-      },
-      async *[Symbol.asyncIterator]() {
-        await waiting;
-        yield new Uint8Array();
-      },
-    };
-    try {
-      const first = await runtime.runPromise(
-        Effect.flatMap(ImageTransformer, (t) =>
-          t.resize(input, { width: 20, fit: 'contain', mimeType: 'image/png' })
-        )
-      );
-      first.close();
-      await vi.waitFor(() => expect(closed).toBe(true));
-      const image = await sharp({
-        create: { width: 20, height: 10, channels: 3, background: 'blue' },
-      })
-        .png()
-        .toBuffer();
-      // The queued resize starts once the cancelled child has exited and freed the slot.
-      const output = await runtime.runPromise(
-        Effect.flatMap(ImageTransformer, (t) =>
-          t.resize(Object.assign(stream(image), { close() {} }), {
-            width: 10,
-            fit: 'contain',
-            mimeType: 'image/png',
-          })
-        )
-      );
-      expect(await sharp(await bytes(output)).metadata()).toMatchObject({ width: 10, height: 5 });
-    } finally {
-      await runtime.dispose();
-    }
-  });
   it('uses authoritative availability and fails closed for unexpected responses', async () => {
     let status = 204;
     const seen: string[] = [];
@@ -328,24 +162,5 @@ describe('production asset adapters', drivenAdapterIntegrationTests, () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
-  it('resizes actual image bytes without enlarging contain images', async () => {
-    const input = await sharp({ create: { width: 80, height: 40, channels: 3, background: 'red' } })
-      .png()
-      .toBuffer();
-    const output = await Effect.runPromise(
-      Effect.flatMap(ImageTransformer, (t) =>
-        t.resize(Object.assign(stream(input), { close() {} }), {
-          width: 160,
-          height: 100,
-          fit: 'contain',
-          mimeType: 'image/png',
-        })
-      ).pipe(
-        Effect.flatMap((body) => Effect.promise(() => bytes(body))),
-        Effect.provide(limitedTransformer({ maxInputPixels: 100000 }))
-      )
-    );
-    expect(await sharp(output).metadata()).toMatchObject({ width: 80, height: 40, format: 'png' });
   });
 });

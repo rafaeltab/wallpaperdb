@@ -17,7 +17,6 @@ const health = availabilityLayer.pipe(
   )
 );
 const delivery = Layer.succeed(AssetDelivery, {
-  wallpaper: () => Effect.succeed({ _tag: 'NotFound' }),
   picture: () => Effect.succeed({ _tag: 'NotFound' }),
 });
 const services = Layer.merge(health, delivery);

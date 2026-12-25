@@ -32,7 +32,7 @@ const Tester = createDefaultTesterBuilder()
   .build();
 const tester = new Tester()
   .withNats((n) => n.withJetstream())
-  .withStream('WALLPAPER')
+  .withStream('ASSET')
   .withStream('PROFILE');
 beforeAll(() => tester.setup());
 afterAll(() => tester.destroy());
@@ -40,39 +40,49 @@ afterEach(async () => {
   await tester.nats.purgeAllStreams();
   const manager = await (await tester.nats.getConnection()).jetstreamManager();
   await manager.streams.purge('MEDIA_QUARANTINE');
-  await manager.consumers.delete('WALLPAPER', 'media-wallpaper-uploaded-consumer');
-  await manager.consumers.delete('WALLPAPER', 'media-wallpaper-variant-uploaded-consumer');
   await manager.consumers.delete('PROFILE', 'media-profile-picture-snapshots');
 });
-function upload(id: string, fileType: 'image' | 'video' = 'image') {
+function upload(id: string) {
   return {
     eventId: id,
-    eventType: 'wallpaper.uploaded',
+    eventType: 'profile.updated',
     timestamp: '2026-09-24T10:00:00.000Z',
-    wallpaper: {
-      id: 'wp',
-      userId: 'user',
-      fileType,
-      mimeType: fileType === 'video' ? 'video/mp4' : 'image/png',
-      fileSizeBytes: 20,
-      width: 2,
-      height: 2,
-      aspectRatio: 1,
-      storageBucket: 'wallpapers',
-      storageKey: 'wp.png',
-      originalFilename: 'wp.png',
-      uploadedAt: '2026-09-24T10:00:00.000Z',
+    profile: {
+      id: 'profile-1',
+      displayName: 'Name',
+      handle: 'handle',
+      claimGeneration: 1,
+      biographyMarkdown: '',
+      pictureAssetId: 'pic-1',
+      version: 2,
+      createdAt: '2026-09-24T10:00:00.000Z',
+      updatedAt: '2026-09-24T10:00:00.000Z',
+    },
+    change: {
+      type: 'picture-changed',
+      before: null,
+      after: 'pic-1',
+      source: 'upload',
+      asset: {
+        id: 'pic-1',
+        storageBucket: 'pictures',
+        storageKey: 'pic.webp',
+        mimeType: 'image/webp',
+        width: 128,
+        height: 128,
+        fileSizeBytes: 20,
+      },
     },
   };
 }
 it(
-  'projects image and video uploads, acknowledges acceptance, and closes idle workers',
+  'projects profile events, acknowledges acceptance, and closes idle workers',
   drivingAdapterIntegrationTests,
   async () => {
     const calls: ProjectionInput[] = [];
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'consumer-contract',
       retryDelayMs: 10,
       shutdownTimeoutMs: 200,
@@ -94,18 +104,18 @@ it(
     try {
       expect(await runtime.runPromise(Effect.flatMap(ConsumerHealth, (h) => h.check()))).toBe(true);
       const js = await tester.nats.getJsClient();
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('image')));
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('video', 'video')));
+      await js.publish('profile.updated', JSON.stringify(upload('first')));
+      await js.publish('profile.updated', JSON.stringify(upload('second')));
       await expect.poll(() => calls.length).toBe(2);
       expect(calls[0]).toMatchObject({
-        kind: 'wallpaper',
-        wallpaper: { storageBucket: 'wallpapers', storageKey: 'wp.png' },
+        kind: 'profile',
+        asset: { storageBucket: 'pictures', storageKey: 'pic.webp' },
       });
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots'))
               .num_ack_pending
         )
         .toBe(0);
@@ -121,7 +131,7 @@ it(
     const attempts: number[] = [];
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'consumer-contract',
       retryDelayMs: 30,
     };
@@ -144,8 +154,8 @@ it(
     try {
       await runtime.runPromise(ConsumerHealth);
       const js = await tester.nats.getJsClient();
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('failed')));
-      await js.publish('wallpaper.uploaded', 'invalid json');
+      await js.publish('profile.updated', JSON.stringify(upload('failed')));
+      await js.publish('profile.updated', 'invalid json');
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(async () => (await manager.streams.info('MEDIA_QUARANTINE')).state.messages, {
@@ -162,7 +172,7 @@ it(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots'))
               .num_ack_pending
         )
         .toBe(0);
@@ -179,7 +189,7 @@ it(
     let attempts = 0;
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'consumer-contract',
       retryDelayMs: 10,
     };
@@ -205,25 +215,24 @@ it(
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await manager.streams.update('MEDIA_QUARANTINE', { max_msgs: 1 });
       await js.publish('media.quarantine', 'full');
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('retry-quarantine')));
+      await js.publish('profile.updated', JSON.stringify(upload('retry-quarantine')));
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .delivered.consumer_seq,
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).delivered
+              .consumer_seq,
           { timeout: 5000 }
         )
         .toBeGreaterThanOrEqual(4);
       expect(attempts).toBe(3);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-          .num_ack_pending
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).num_ack_pending
       ).toBe(1);
       await manager.streams.purge('MEDIA_QUARANTINE');
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots'))
               .num_ack_pending,
           { timeout: 5000 }
         )
@@ -248,7 +257,7 @@ it(
     let interrupted = false;
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'consumer-contract',
       retryDelayMs: 10,
       shutdownTimeoutMs: 30,
@@ -276,7 +285,7 @@ it(
     try {
       await runtime.runPromise(ConsumerHealth);
       await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
+        'profile.updated',
         JSON.stringify(upload('shutdown'))
       );
       await expect.poll(() => started).toBe(true);
@@ -286,8 +295,7 @@ it(
       expect(interrupted).toBe(true);
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-          .num_ack_pending
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).num_ack_pending
       ).toBe(1);
     } finally {
       await runtime.dispose();
@@ -301,7 +309,7 @@ it(
     const calls: ProjectionInput[] = [];
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'consumer-contract',
       retryDelayMs: 10,
     };
@@ -321,7 +329,7 @@ it(
     try {
       await runtime.runPromise(ConsumerHealth);
       const payload = new Uint8Array(64 * 1024).fill(255);
-      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      await (await tester.nats.getJsClient()).publish('profile.updated', payload);
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(async () => (await manager.streams.info('MEDIA_QUARANTINE')).state.messages)
@@ -344,7 +352,7 @@ it(
   async () => {
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'quarantine-limit-contract',
       retryDelayMs: 10,
     };
@@ -365,12 +373,12 @@ it(
       if (!limit) throw new Error('Broker did not advertise its payload limit');
       const payload = new Uint8Array(limit).fill(255);
       const manager = await connection.jetstreamManager();
-      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      await (await tester.nats.getJsClient()).publish('profile.updated', payload);
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .ack_floor.consumer_seq,
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
+              .consumer_seq,
           { timeout: 3000 }
         )
         .toBe(1);
@@ -407,7 +415,7 @@ it.each([false, true])(
     });
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'quarantine-partial-contract',
       retryDelayMs: 20,
       shutdownTimeoutMs: 30,
@@ -449,35 +457,28 @@ it.each([false, true])(
       }
       await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: 2048, max_msgs: 1 });
       const event = upload('partial-quarantine');
-      event.wallpaper.originalFilename = 'x'.repeat(8192);
+      event.profile.biographyMarkdown = 'x'.repeat(8192);
       const payload = new TextEncoder().encode(JSON.stringify(event));
-      const inputAck = await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
-        payload
-      );
+      const inputAck = await (await tester.nats.getJsClient()).publish('profile.updated', payload);
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .delivered.consumer_seq,
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).delivered
+              .consumer_seq,
           { timeout: 5000 }
         )
         .toBeGreaterThanOrEqual(4);
       expect(attempts).toBe(3);
       expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(1);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-          .num_ack_pending
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).num_ack_pending
       ).toBe(1);
       if (purgePartial) {
         await expect.poll(() => verifiedChunk, { timeout: 5000 }).toBeGreaterThan(0);
         // Stop every writer before destructive maintenance, including an in-flight
         // retry which has already verified a chunk that the purge will remove.
         await runtime.dispose();
-        const stopped = await manager.consumers.info(
-          'WALLPAPER',
-          'media-wallpaper-uploaded-consumer'
-        );
+        const stopped = await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots');
         expect(stopped.num_ack_pending).toBe(1);
         expect(stopped.ack_floor.stream_seq).toBeLessThan(inputAck.seq);
         await manager.streams.purge('MEDIA_QUARANTINE');
@@ -491,13 +492,13 @@ it.each([false, true])(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots'))
               .num_ack_pending,
           { timeout: 5000 }
         )
         .toBe(0);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer')).ack_floor
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
           .stream_seq
       ).toBe(inputAck.seq);
       expect(attempts).toBe(3);
@@ -545,7 +546,7 @@ it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_sub
   async (override) => {
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'quarantine-config-contract',
     };
     const makeRuntime = () =>
@@ -592,7 +593,7 @@ it.each([128, 1024])(
   async (maxMessageSize) => {
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'quarantine-envelope-contract',
       retryDelayMs: 20,
     };
@@ -611,26 +612,25 @@ it.each([128, 1024])(
       await runtime.runPromise(ConsumerHealth);
       await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: maxMessageSize });
       await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
+        'profile.updated',
         new Uint8Array(64 * 1024).fill(255)
       );
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .delivered.consumer_seq
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).delivered
+              .consumer_seq
         )
         .toBeGreaterThanOrEqual(2);
       expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(0);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-          .num_ack_pending
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).num_ack_pending
       ).toBe(1);
       await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots'))
               .num_ack_pending
         )
         .toBe(0);
@@ -647,7 +647,7 @@ it.each(['single', 'manifest', 'chunk'] as const)(
   async (deletedRecord) => {
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'quarantine-repair-contract',
     };
     const makeRuntime = () =>
@@ -663,7 +663,7 @@ it.each(['single', 'manifest', 'chunk'] as const)(
       );
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const stream = 'MEDIA_QUARANTINE';
-    const durable = 'media-wallpaper-uploaded-consumer';
+    const durable = 'media-profile-picture-snapshots';
     const first = makeRuntime();
     const replay = makeRuntime();
     try {
@@ -672,11 +672,9 @@ it.each(['single', 'manifest', 'chunk'] as const)(
         max_msg_size: deletedRecord === 'single' ? -1 : 2048,
       });
       const payload = new Uint8Array(deletedRecord === 'single' ? 32 : 8192).fill(255);
-      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      await (await tester.nats.getJsClient()).publish('profile.updated', payload);
       await expect
-        .poll(
-          async () => (await manager.consumers.info('WALLPAPER', durable)).ack_floor.consumer_seq
-        )
+        .poll(async () => (await manager.consumers.info('PROFILE', durable)).ack_floor.consumer_seq)
         .toBe(1);
       await first.dispose();
       const stored = await manager.streams.getMessage(stream, { last_by_subj: 'media.quarantine' });
@@ -688,12 +686,10 @@ it.each(['single', 'manifest', 'chunk'] as const)(
         await manager.streams.deleteMessage(stream, sequence);
       }
       // Recreate the durable consumer to replay the retained input with its original identity.
-      await manager.consumers.delete('WALLPAPER', durable);
+      await manager.consumers.delete('PROFILE', durable);
       await replay.runPromise(ConsumerHealth);
       await expect
-        .poll(
-          async () => (await manager.consumers.info('WALLPAPER', durable)).ack_floor.consumer_seq
-        )
+        .poll(async () => (await manager.consumers.info('PROFILE', durable)).ack_floor.consumer_seq)
         .toBe(1);
       const repaired = await manager.streams.getMessage(stream, {
         last_by_subj: 'media.quarantine',
@@ -726,7 +722,7 @@ it(
     let interrupted = false;
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'graceful',
       shutdownTimeoutMs: 1000,
     };
@@ -755,7 +751,7 @@ it(
       const health = await runtime.runPromise(ConsumerHealth);
       const service = await runtime.runPromise(NatsBroker);
       await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
+        'profile.updated',
         JSON.stringify(upload('graceful'))
       );
       await expect.poll(() => started).toBe(true);
@@ -770,8 +766,7 @@ it(
       expect(service.connection.isClosed()).toBe(true);
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-          .num_ack_pending
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).num_ack_pending
       ).toBe(0);
     } finally {
       await Effect.runPromise(Deferred.succeed(release, undefined));
@@ -785,7 +780,7 @@ it(
   async () => {
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'identity',
       retryDelayMs: 10,
     };
@@ -807,13 +802,13 @@ it(
         'ce-specversion': '1.0',
         'ce-source': 'https://producer.example/events',
         'ce-id': 'original-1',
-        'ce-type': 'wallpaper.uploaded',
+        'ce-type': 'profile.updated',
         'ce-time': '2026-09-24T10:00:00.000Z',
         'ce-correlationid': 'flow-1',
       }))
         metadata.set(key, value);
       await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
+        'profile.updated',
         JSON.stringify(upload('original-1')),
         { headers: metadata }
       );
@@ -821,8 +816,8 @@ it(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .ack_floor.consumer_seq
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
+              .consumer_seq
         )
         .toBe(3);
       const stored = await manager.streams.getMessage('MEDIA_QUARANTINE', {
@@ -842,16 +837,16 @@ it(
   async () => {
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const client = await tester.nats.getJsClient();
-    const durable = 'media-wallpaper-uploaded-consumer';
-    await manager.consumers.add('WALLPAPER', {
+    const durable = 'media-profile-picture-snapshots';
+    await manager.consumers.add('PROFILE', {
       durable_name: durable,
       ack_policy: AckPolicy.Explicit,
       ack_wait: 50_000_000,
       max_deliver: 3,
-      filter_subject: 'wallpaper.uploaded',
+      filter_subject: 'profile.*',
     });
-    await client.publish('wallpaper.uploaded', JSON.stringify(upload('legacy-exhausted')));
-    const old = await client.consumers.get('WALLPAPER', durable);
+    await client.publish('profile.updated', JSON.stringify(upload('legacy-exhausted')));
+    const old = await client.consumers.get('PROFILE', durable);
     for (let attempt = 0; attempt < 3; attempt++) {
       const message = await old.next({ expires: 1000 });
       if (!message) throw new Error('Expected legacy delivery');
@@ -862,7 +857,7 @@ it(
     let projected = 0;
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'legacy-recovery',
       retryDelayMs: 10,
     };
@@ -888,17 +883,17 @@ it(
         _tag: 'BrokerFailure',
         operation: 'migrate-legacy-consumer',
       });
-      const retained = await manager.consumers.info('WALLPAPER', durable);
+      const retained = await manager.consumers.info('PROFILE', durable);
       expect(retained.config.max_deliver).toBe(3);
       await runtime.dispose();
       // Operator step with every asset replica stopped: retain the durable name and
       // replay from the first sequence not covered by its contiguous acknowledgement floor.
-      await manager.consumers.delete('WALLPAPER', durable);
-      await manager.consumers.add('WALLPAPER', {
+      await manager.consumers.delete('PROFILE', durable);
+      await manager.consumers.add('PROFILE', {
         durable_name: durable,
         ack_policy: AckPolicy.Explicit,
         max_deliver: -1,
-        filter_subject: 'wallpaper.uploaded',
+        filter_subject: 'profile.*',
         deliver_policy: DeliverPolicy.StartSequence,
         opt_start_seq: retained.ack_floor.stream_seq + 1,
       });
@@ -931,7 +926,7 @@ it(
         ).json()
       ).toEqual(upload('legacy-exhausted'));
       await expect
-        .poll(async () => (await manager.consumers.info('WALLPAPER', durable)).num_ack_pending)
+        .poll(async () => (await manager.consumers.info('PROFILE', durable)).num_ack_pending)
         .toBe(0);
     } finally {
       await runtime.dispose();
@@ -945,25 +940,25 @@ it(
   async () => {
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const client = await tester.nats.getJsClient();
-    const durable = 'media-wallpaper-uploaded-consumer';
-    await manager.consumers.add('WALLPAPER', {
+    const durable = 'media-profile-picture-snapshots';
+    await manager.consumers.add('PROFILE', {
       durable_name: durable,
       ack_policy: AckPolicy.Explicit,
       ack_wait: 30_000_000_000,
       max_deliver: 4,
-      filter_subject: 'wallpaper.uploaded',
+      filter_subject: 'profile.*',
     });
-    await client.publish('wallpaper.uploaded', JSON.stringify(upload('already-done')));
-    const message = await (await client.consumers.get('WALLPAPER', durable)).next({
+    await client.publish('profile.updated', JSON.stringify(upload('already-done')));
+    const message = await (await client.consumers.get('PROFILE', durable)).next({
       expires: 1000,
     });
     if (!message) throw new Error('Expected initial legacy delivery');
     await message.ackAck();
-    const before = await manager.consumers.info('WALLPAPER', durable);
+    const before = await manager.consumers.info('PROFILE', durable);
     let projected = 0;
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'legacy-clean',
     };
     const runtime = ManagedRuntime.make(
@@ -981,11 +976,11 @@ it(
     );
     try {
       await runtime.runPromise(ConsumerHealth);
-      const upgraded = await manager.consumers.info('WALLPAPER', durable);
+      const upgraded = await manager.consumers.info('PROFILE', durable);
       expect(upgraded.created).toBe(before.created);
       expect(upgraded.config.max_deliver).toBe(-1);
       expect(upgraded.ack_floor.stream_seq).toBe(before.ack_floor.stream_seq);
-      await client.publish('wallpaper.uploaded', JSON.stringify(upload('new-work')));
+      await client.publish('profile.updated', JSON.stringify(upload('new-work')));
       await expect.poll(() => projected).toBe(1);
     } finally {
       await runtime.dispose();
@@ -1005,7 +1000,7 @@ it.each(['single', 'chunked'])(
     const originalHeaders = fixture.metadata;
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'repeated-header-replay',
     };
     let calls = 0;
@@ -1040,14 +1035,14 @@ it.each(['single', 'chunked'])(
       const originalBytes = payload;
       let metadata = originalHeaders;
       for (let replay = 0; replay < 2; replay++) {
-        const ack = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload, {
+        const ack = await (await tester.nats.getJsClient()).publish('profile.updated', payload, {
           headers: metadata,
         });
         await expect
           .poll(
             async () =>
-              (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-                .ack_floor.stream_seq
+              (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
+                .stream_seq
           )
           .toBe(ack.seq);
         const stored = await manager.streams.getMessage('MEDIA_QUARANTINE', {
@@ -1090,7 +1085,7 @@ it(
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'quarantine-header-upgrade',
     };
     const makeRuntime = () =>
@@ -1111,10 +1106,10 @@ it(
     try {
       await initialize.runPromise(ConsumerHealth);
       await initialize.dispose();
-      const inputAck = await js.publish('wallpaper.uploaded', fixture.payload, {
+      const inputAck = await js.publish('profile.updated', fixture.payload, {
         headers: fixture.metadata,
       });
-      const consumer = await js.consumers.get('WALLPAPER', 'media-wallpaper-uploaded-consumer');
+      const consumer = await js.consumers.get('PROFILE', 'media-profile-picture-snapshots');
       const message = await consumer.next({ expires: 1000 });
       if (!message) throw new Error('Missing original delivery');
       const legacy = planQuarantine(
@@ -1139,8 +1134,8 @@ it(
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .ack_floor.stream_seq
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
+              .stream_seq
         )
         .toBe(inputAck.seq);
       const repaired = await manager.streams.getMessage('MEDIA_QUARANTINE', {
@@ -1177,7 +1172,7 @@ it(
     metadata.set('ce-customextension', 'x'.repeat(remaining));
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'header-budget-contract',
     };
     const runtime = ManagedRuntime.make(
@@ -1194,13 +1189,13 @@ it(
       await runtime.runPromise(ConsumerHealth);
       const ack = await connection
         .jetstream()
-        .publish('wallpaper.uploaded', fixture.payload, { headers: metadata });
+        .publish('profile.updated', fixture.payload, { headers: metadata });
       const manager = await connection.jetstreamManager();
       await expect
         .poll(
           async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .ack_floor.stream_seq,
+            (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
+              .stream_seq,
           { timeout: 5000 }
         )
         .toBe(ack.seq);

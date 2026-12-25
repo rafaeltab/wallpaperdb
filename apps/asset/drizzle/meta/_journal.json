@@ -225,6 +225,13 @@
       "when": 1798174991254,
       "tag": "0031_reannounce-capabilities",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798201467959,
+      "tag": "0032_retire-legacy-wallpaper-catalog",
+      "breakpoints": true
     }
   ]
 }

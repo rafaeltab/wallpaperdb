@@ -23,7 +23,7 @@ it.each(['timeout', 'cancel', 'dispose'] as const)(
       natsEventsLayer({
         url: `nats://127.0.0.1:${address.port}`,
         serviceName: 'asset-silent-peer',
-        stream: 'WALLPAPER',
+        stream: 'ASSET',
         shutdownTimeoutMs: 100,
       })
     );

@@ -11,7 +11,7 @@ const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
   .with(NatsTesterBuilder)
   .build();
-const tester = new Tester().withNats((n) => n.withJetstream()).withStream('WALLPAPER');
+const tester = new Tester().withNats((n) => n.withJetstream()).withStream('ASSET');
 beforeAll(() => tester.setup());
 afterAll(() => tester.destroy());
 it(
@@ -21,7 +21,7 @@ it(
     const runtime = ManagedRuntime.make(
       natsEventsLayer({
         url: tester.nats.config.endpoints.fromHost,
-        stream: 'WALLPAPER',
+        stream: 'ASSET',
         serviceName: 'asset-test',
       })
     );

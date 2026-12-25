@@ -3,7 +3,7 @@
   "info": {
     "title": "WallpaperDB Asset API",
     "version": "1.0.0",
-    "description": "Delivers original and resized wallpapers and current Profile pictures."
+    "description": "Manages Assets, delivers Renditions, and serves current Profile pictures."
   },
   "components": {
     "securitySchemes": {
@@ -269,25 +269,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/wallpapers/{id}": {
-      "get": {
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response"
           }
         }
       }

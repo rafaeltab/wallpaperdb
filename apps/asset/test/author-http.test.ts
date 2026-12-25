@@ -44,7 +44,6 @@ it(
     );
     const services = Layer.merge(
       Layer.succeed(AssetDelivery, {
-        wallpaper: () => Effect.succeed({ _tag: 'NotFound' }),
         picture: () => Effect.succeed({ _tag: 'NotFound' }),
       }),
       Layer.succeed(Availability, {
@@ -98,7 +97,6 @@ it.each(['authentication', 'persistence'] as const)(
     const cause = new Error('private provider endpoint and database credentials');
     const services = Layer.merge(
       Layer.succeed(AssetDelivery, {
-        wallpaper: () => Effect.die('unused'),
         picture: () => Effect.die('unused'),
       }),
       Layer.succeed(Availability, {

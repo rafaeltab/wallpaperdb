@@ -23,7 +23,7 @@ export interface ProjectionMetadata {
 export type AssetLocation =
   | {
       readonly reference: {
-        readonly owner: 'ingestor' | 'variant-generator' | 'user';
+        readonly owner: 'user';
         readonly id: string;
       };
     }
@@ -39,69 +39,24 @@ interface AssetMetadata {
 
 export type Asset = AssetMetadata & AssetLocation & { readonly id: string };
 
-export type ProjectionInput = ProjectionMetadata &
-  (
-    | { readonly kind: 'wallpaper'; readonly wallpaper: Asset }
-    | {
-        readonly kind: 'variant';
-        readonly variant: AssetMetadata & AssetLocation & { readonly wallpaperId: string };
-      }
-    | {
-        readonly kind: 'profile';
-        readonly profile: {
-          readonly id: string;
-          readonly version: number;
-          readonly pictureId: string | null;
-          readonly updatedAt: string;
-        };
-        readonly asset?: Asset;
-      }
-  );
-
-export type AvailableFormat = 'image/jpeg' | 'image/png' | 'image/webp';
-
-export interface AvailableNotification {
-  readonly id: string;
-  readonly timestamp: string;
-  readonly causationId: string;
-  readonly causationSource: string;
-  readonly correlationId?: string;
-  readonly traceparent?: string;
-  readonly tracestate?: string;
-  readonly variant: {
-    readonly wallpaperId: string;
-    readonly width: number;
-    readonly height: number;
-    readonly fileSizeBytes: number;
-    readonly format: AvailableFormat;
-    readonly createdAt: string;
+export type ProjectionInput = ProjectionMetadata & {
+  readonly kind: 'profile';
+  readonly profile: {
+    readonly id: string;
+    readonly version: number;
+    readonly pictureId: string | null;
+    readonly updatedAt: string;
   };
-}
+  readonly asset?: Asset;
+};
 
-/** Atomically accepts an occurrence, projects its facts and persists its notification.
- * Replays are no-ops; variants may precede parents; profile heads only advance.
- */
+/** Atomically accepts an occurrence and projects its facts. Replays are no-ops; profile heads only advance. */
 export interface CatalogProjectionPort {
   readonly accept: (input: ProjectionInput) => Effect.Effect<void, CatalogFailure>;
 }
 
 export class CatalogProjection extends Context.Service<CatalogProjection, CatalogProjectionPort>()(
   'wallpaperdb.asset.catalog.CatalogProjection'
-) {}
-
-/** Publications may repeat after an ambiguous broker response. Identity and payload
- * are immutable; acknowledgement deletes only the successfully published record.
- * Pending variants become visible only after the parent is available.
- */
-export interface CatalogOutboxPort {
-  readonly listPending: (
-    limit: number
-  ) => Effect.Effect<readonly AvailableNotification[], CatalogFailure>;
-  readonly markPublished: (id: string) => Effect.Effect<void, CatalogFailure>;
-}
-
-export class CatalogOutbox extends Context.Service<CatalogOutbox, CatalogOutboxPort>()(
-  'wallpaperdb.asset.catalog.CatalogOutbox'
 ) {}
 
 export interface CatalogHealthPort {

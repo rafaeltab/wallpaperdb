@@ -79,16 +79,6 @@ const processMessage = Effect.fn('asset.events.consume')(function* (
       message.ack();
       status = 'success';
       outcome = 'accepted';
-      if (input.kind !== 'profile')
-        yield* Metric.update(
-          Metric.histogram(
-            input.kind === 'wallpaper'
-              ? 'asset.consumer.upsert_duration_ms'
-              : 'asset.consumer.variant_insert_duration_ms',
-            { boundaries: [1, 10, 100, 1000, 5000], attributes: { 'event.type': message.subject } }
-          ),
-          (yield* Clock.currentTimeMillis) - started
-        );
       return;
     }
     if (message.info.deliveryCount >= 3) {
@@ -248,10 +238,8 @@ export function natsConsumerLayer(
       const projection = yield* CatalogProjection;
       yield* ensureQuarantine(service);
       const checks: Array<() => Effect.Effect<boolean>> = [];
-      // Retain durable identities so the rename resumes existing acknowledgement floors.
+      // Retain durable identity so the rename resumes existing acknowledgement floors.
       for (const [stream, durable, subject] of [
-        [options.stream, 'media-wallpaper-uploaded-consumer', 'wallpaper.uploaded'],
-        [options.stream, 'media-wallpaper-variant-uploaded-consumer', 'wallpaper.variant.uploaded'],
         ['PROFILE', 'media-profile-picture-snapshots', 'profile.*'],
       ]) {
         if (stream && durable && subject)

@@ -357,7 +357,7 @@ export async function createHttpApp<
         firstSourceService: { type: 'http', scheme: 'bearer' },
       },
       version: '1.0.0',
-      description: 'Delivers original and resized wallpapers and current Profile pictures.',
+      description: 'Manages Assets, delivers Renditions, and serves current Profile pictures.',
       servers:
         config.nodeEnv === 'production'
           ? undefined

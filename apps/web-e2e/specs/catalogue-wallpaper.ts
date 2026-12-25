@@ -55,6 +55,24 @@ export async function uploadWallpaper(
   };
 }
 
+/** How many of the owner's Wallpapers Gateway can rank by color among those delivered as AVIF. */
+export async function filterable(page: Page, profileId: string) {
+  const response = await page.request.post("/gateway/graphql", {
+    data: {
+      query: `query($filter:WallpaperFilter,$sort:WallpaperSort) {
+        searchWallpapers(filter:$filter,sort:$sort,first:20) { edges { node { wallpaperId } } }
+      }`,
+      variables: {
+        filter: { profileId, rendition: { format: "AVIF" } },
+        sort: { color: { targets: [{ color: "#cc2222" }] } },
+      },
+    },
+  });
+  const body = await response.json();
+  expect(body.errors).toBeUndefined();
+  return body.data.searchWallpapers.edges.length;
+}
+
 /** Replaces the first Source as its owner. */
 export async function replaceFirstSource(
   page: Page,

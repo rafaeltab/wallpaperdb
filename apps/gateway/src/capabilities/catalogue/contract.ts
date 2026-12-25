@@ -132,7 +132,6 @@ export interface RenditionFilter {
 export interface CoverageFilter {
   readonly minWidth?: number;
   readonly minHeight?: number;
-  /** Shapes up to and including 5% wider or narrower match. */
   readonly aspectRatio?: { readonly width: number; readonly height: number };
 }
 

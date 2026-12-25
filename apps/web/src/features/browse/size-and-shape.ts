@@ -2,7 +2,6 @@ import { type DeviceSize, type DeviceSizeGroup, deviceSizes } from '@/features/d
 import type { CoverageFilter } from '@/lib/graphql/types';
 
 interface SizeAndShapeOption extends DeviceSize {
-  /** Its value in the URL. */
   readonly value: string;
   readonly label: string;
 }
@@ -18,7 +17,6 @@ function ratioOption(label: string): SizeAndShapeOption {
   return { value: `${width}-${height}`, label, width, height };
 }
 
-/** A preset asks for a minimum size and its shape, a ratio only for the shape. */
 export const SIZE_AND_SHAPE_OPTIONS = deviceSizes.map(({ device, sizes }) => ({
   device,
   presets: sizes.map(
@@ -51,7 +49,6 @@ export function buildCoverageFilter(value: string | undefined): CoverageFilter |
   return ratio && { aspectRatio: { width: ratio.width, height: ratio.height } };
 }
 
-/** Undefined for any size and shape. */
 export function sizeAndShapeLabel(value: string | undefined): string | undefined {
   const preset = chosen(presets, value);
   if (preset) return `${preset.label} or larger`;

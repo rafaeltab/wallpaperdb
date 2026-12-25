@@ -59,9 +59,7 @@ describe('Size and shape chooser', componentTests, () => {
     await userEvent.keyboard('{Tab}');
     await expect.element(button('Any size and shape')).toHaveFocus();
     await userEvent.keyboard('{Enter}');
-    await expect
-      .element(chooser.getByRole('button', { name: 'Any size and shape' }))
-      .toHaveFocus();
+    await expect.element(chooser.getByRole('button', { name: 'Any size and shape' })).toHaveFocus();
     await userEvent.keyboard('{Tab}');
     await expect.element(chooser.getByRole('button', { name: '1920 × 1080' })).toHaveFocus();
     await userEvent.keyboard('{Enter}');

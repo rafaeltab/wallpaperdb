@@ -15,6 +15,7 @@ import {
   httpBackfillSource,
   type OwnerCollection,
   profileCollection,
+  wallpaperCollection,
 } from './adapters/backfill-sources/index.js';
 import { backfillLayer, Backfills, BackfillSources } from './capabilities/backfill/index.js';
 import { availabilityLayer } from './capabilities/availability/index.js';
@@ -33,7 +34,10 @@ export interface CatalogueBackfill extends OwnerCollection {
 
 /** A collection registered here becomes required for every index created from then on. */
 function catalogueBackfills(config: Config): readonly CatalogueBackfill[] {
-  return [{ index: 'profiles', ...profileCollection(config.userServiceUrl) }];
+  return [
+    { index: 'profiles', ...profileCollection(config.userServiceUrl) },
+    { index: 'wallpapers', ...wallpaperCollection(config.wallpaperServiceUrl) },
+  ];
 }
 
 interface AppOptions {

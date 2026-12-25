@@ -14,7 +14,7 @@ import { startGateway } from '../../src/server.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { createGatewayTester } from '../setup.js';
 import { searchSetupTimeout } from '../search-fixture.js';
-import { serveProfileOwner } from '../helpers/profile-owner.js';
+import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 
 async function availablePort(): Promise<number> {
@@ -48,9 +48,9 @@ const untilReady = (origin: string) =>
 
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
   const tester = createGatewayTester({ app: false });
-  let owner: Awaited<ReturnType<typeof serveProfileOwner>>;
+  let owner: Awaited<ReturnType<typeof serveEmptyOwners>>;
   beforeAll(async () => {
-    [owner] = await Promise.all([serveProfileOwner(), tester.setup()]);
+    [owner] = await Promise.all([serveEmptyOwners(), tester.setup()]);
   }, searchSetupTimeout);
   afterAll(async () => {
     await owner?.close();
@@ -62,8 +62,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       ...tester.getEnvironment(),
       OPENSEARCH_INDEX: tester.search.index('bootstrap_wallpapers'),
       RATE_LIMIT_ENABLED: 'false',
-      USER_SERVICE_URL: owner.origin,
-      GATEWAY_BACKFILL_SERVICE_TOKEN: owner.token,
+      ...owner.environment,
     };
   }
 

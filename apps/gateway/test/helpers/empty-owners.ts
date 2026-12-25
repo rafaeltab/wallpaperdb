@@ -1,0 +1,19 @@
+import { registerBackfillRoute } from '@wallpaperdb/backfill';
+import Fastify from 'fastify';
+
+/** User and Wallpaper, reduced to backfill routes on one origin. They own nothing. */
+export async function serveEmptyOwners() {
+  const token = 'gateway-backfill-token-of-more-than-32-characters';
+  const app = Fastify();
+  for (const collection of ['profiles', 'wallpapers'])
+    registerBackfillRoute(app, { collection, token, read: async () => ({ entities: [] }) });
+  const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+  return {
+    environment: {
+      USER_SERVICE_URL: origin,
+      WALLPAPER_SERVICE_URL: origin,
+      GATEWAY_BACKFILL_SERVICE_TOKEN: token,
+    },
+    close: () => app.close(),
+  };
+}

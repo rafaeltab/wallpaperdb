@@ -41,7 +41,7 @@ const app = await createApp(
 );
 try {
   const url = await app.listen({ host: '127.0.0.1', port: 0 });
-  process.stdout.write(`PROFILE_OWNER_FIXTURE ${JSON.stringify({ url })}\n`);
+  process.stdout.write(`OWNER_FIXTURE ${JSON.stringify({ url })}\n`);
   process.stdin.resume();
   await once(process.stdin, 'end');
 } finally {

@@ -11,6 +11,7 @@ import type { OwnerCollection } from './owner-collection.js';
 
 export type { OwnerCollection } from './owner-collection.js';
 export { profileCollection } from './profiles.js';
+export { wallpaperCollection } from './wallpapers.js';
 
 /** How `fetch` reports a system error such as ECONNREFUSED. */
 const transportCause = z.object({ cause: z.object({ code: z.string().regex(/^[A-Z0-9_]+$/) }) });

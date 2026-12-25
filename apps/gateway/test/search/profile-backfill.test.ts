@@ -4,9 +4,11 @@ import {
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
-import Fastify, { type FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { profileCollection } from '../../src/adapters/backfill-sources/index.js';
 import { createApp } from '../../src/app.js';
+import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startUserApplication } from '../helpers/user-application.js';
 import { searchSetupTimeout } from '../search-fixture.js';
@@ -36,31 +38,6 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
     await Promise.all([database.destroy(), tester.destroy()]);
   });
 
-  /** Holds User's answers back after User produced them, like a slow network. */
-  async function slowNetwork() {
-    const network = Fastify();
-    let deliver = () => {};
-    const delivered = new Promise<void>((resolve) => {
-      deliver = resolve;
-    });
-    let answers = 0;
-    network.post('/internal/backfill/profiles', async (request, reply) => {
-      const answer = await fetch(`${user.url}${request.url}`, {
-        method: 'POST',
-        headers: {
-          authorization: request.headers.authorization ?? '',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(request.body),
-      });
-      const body = await answer.text();
-      answers++;
-      await delivered;
-      return reply.code(answer.status).type('application/json').send(body);
-    });
-    const origin = await network.listen({ port: 0, host: '127.0.0.1' });
-    return { origin, deliver, answers: () => answers, close: () => network.close() };
-  }
   async function query(gateway: FastifyInstance, body: string) {
     const response = await gateway.inject({
       method: 'POST',
@@ -82,15 +59,18 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
     // The events have expired: only User still knows these Profiles.
     await manager.streams.purge('PROFILE');
 
-    const network = await slowNetwork();
+    const network = await slowNetwork(user.url);
     const gateway = await createApp(
       {
         ...tester.getGatewayConfig(),
         projectionVersion: 2,
-        userServiceUrl: network.origin,
         backfillServiceToken: Redacted.make(token),
       },
-      { logger: false, enableOtel: false }
+      {
+        logger: false,
+        enableOtel: false,
+        backfills: [{ index: 'profiles', ...profileCollection(network.origin) }],
+      }
     );
     try {
       await expect.poll(network.answers, waiting).toBe(1);

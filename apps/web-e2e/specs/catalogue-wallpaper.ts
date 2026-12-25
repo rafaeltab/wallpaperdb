@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import sharp from "sharp";
 
 import { call, propose } from "./owner-asset.ts";
@@ -118,3 +118,36 @@ export async function expectCards(page: Page, wallpaperIds: readonly string[]) {
       timeout: 30000,
     });
 }
+
+/** What the card shows once its picture has loaded. */
+export async function shown(card: Locator) {
+  await expect(card.locator("img")).toHaveCSS("opacity", "1", {
+    timeout: 5000,
+  });
+  return card.locator("img").evaluate((image: HTMLImageElement) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Missing canvas");
+    context.drawImage(image, 0, 0);
+    const url = new URL(image.currentSrc);
+    const [r, g, b] = context.getImageData(
+      canvas.width / 2,
+      canvas.height / 2,
+      1,
+      1,
+    ).data;
+    return {
+      path: url.pathname,
+      selectors: Object.fromEntries(url.searchParams),
+      url: url.href,
+      color: [r, g, b],
+      ratio: image.clientWidth / image.clientHeight,
+    };
+  });
+}
+
+/** Allows for what a lossy Rendition does to a flat color. */
+export const near = (color: number[], expected: number[]) =>
+  color.every((value, channel) => Math.abs(value - expected[channel]) <= 6);

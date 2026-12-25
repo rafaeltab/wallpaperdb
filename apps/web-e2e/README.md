@@ -24,5 +24,5 @@ GitHub Actions runs the suite on pull requests and on pushes to `main`. `make ci
 ## Constraints
 
 - The Profile picture journey creates a throwaway Clerk user for each attempt and deletes only that user. It refuses production keys and fails, rather than skips, when configuration is missing.
-- The catalogue journey uploads unique pixels each time, so existing images can't hide a broken processing path. Those wallpapers stay behind because the application has no deletion flow.
+- The catalogue journey uploads as the seeded user. Those wallpapers stay behind because the application has no deletion flow.
 - Results are never cached. Services, infrastructure, and credentials change independently of this workspace.

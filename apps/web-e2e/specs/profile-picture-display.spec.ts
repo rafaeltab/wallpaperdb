@@ -10,11 +10,8 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
-import {
-  arrangeLegacyCatalogueWallpaper,
-  uniquePng,
-  waitForWallpaper,
-} from "./journey-helpers.ts";
+import { plainPicture, uploadWallpaper } from "./catalogue-wallpaper.ts";
+import { waitForWallpaper } from "./journey-helpers.ts";
 import { attachProfilePicture } from "./owner-asset.ts";
 import { journeyTests } from "./tags.ts";
 
@@ -145,9 +142,10 @@ test(
         .webp()
         .toBuffer();
       const assetId = await attachProfilePicture(page, owner, picture);
-      const wallpaperId = await arrangeLegacyCatalogueWallpaper(
+      const { wallpaperId } = await uploadWallpaper(
         page,
-        await uniquePng(page),
+        "wallpaper.png",
+        await plainPicture("#336699"),
       );
       const handle = await publicHandle(page, owner.id, assetId);
       await waitForWallpaper(page, wallpaperId);

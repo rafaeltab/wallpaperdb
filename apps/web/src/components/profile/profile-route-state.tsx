@@ -49,8 +49,8 @@ export function ProfileRoutePending() {
   return <ProfileQueryStatus pending />;
 }
 
-// React keeps a visible fallback for at least 300 ms, so 200 ms bounds the wait at the 500 ms
-// that pendingMinMs would add, and Profiles that load sooner appear without a loading screen.
+// React can hold a newly shown fallback for up to 300 ms. Showing it after 200 ms keeps that wait
+// within the router's default 500 ms minimum, and faster Profiles appear without a loading screen.
 export const profilePendingOptions = {
   pendingComponent: ProfileRoutePending,
   pendingMs: 200,

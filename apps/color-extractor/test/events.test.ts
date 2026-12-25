@@ -41,7 +41,7 @@ it(
     );
     try {
       const publish = Effect.flatMap(SourceColorEvents, (events) =>
-        events.publish(request, measuredImage())
+        events.publish(request, { ...measuredImage(), revision: 1 })
       );
       await runtime.runPromise(publish);
       await runtime.runPromise(publish);
@@ -64,6 +64,7 @@ it(
           schemaVersion: 2,
           assetId: request.assetId,
           sourceId: request.sourceId,
+          revision: 1,
           measurements: measuredImage().measurements,
         },
       });
@@ -129,6 +130,7 @@ it(
             {
               originalSha256: image.originalSha256,
               measurements: dense,
+              revision: 1,
             }
           )
         )
@@ -162,6 +164,7 @@ it('rejects invalid measurements before publishing', drivenAdapterIntegrationTes
         Effect.flatMap(SourceColorEvents, (events) =>
           events.publish(request, {
             ...measuredImage(),
+            revision: 1,
             measurements: { ...measuredImage().measurements, layers: [] },
           })
         ).pipe(Effect.result)
@@ -194,7 +197,10 @@ it(
       await manager.streams.update('WALLPAPER', { max_msg_size: 1 });
       const result = await runtime.runPromise(
         Effect.flatMap(SourceColorEvents, (events) =>
-          events.publish({ ...request, sourceId: 'rejected-source' }, measuredImage())
+          events.publish(
+            { ...request, sourceId: 'rejected-source' },
+            { ...measuredImage(), revision: 1 }
+          )
         ).pipe(Effect.result)
       );
       expect(result._tag).toBe('Failure');

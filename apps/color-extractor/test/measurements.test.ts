@@ -1,9 +1,11 @@
+import { readFile } from 'node:fs/promises';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Effect } from 'effect';
+import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MeasurementsHealth, measurementRecordsLayer } from '../src/adapters/measurements/index.js';
 import { MeasurementRecords } from '../src/capabilities/analysis/index.js';
@@ -49,6 +51,47 @@ describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => 
       expect(
         await records((store) => store.find(measuredSource('corrupted')).pipe(Effect.flip), url)
       ).toMatchObject({ _tag: 'ExtractionUnavailable', operation: 'find' });
+  });
+
+  it('numbers measurements from before revisions in the order they were made', async () => {
+    await tester.postgres.query('CREATE DATABASE before_revisions');
+    const url = new URL(databaseUrl);
+    url.pathname = '/before_revisions';
+    const pool = new Pool({ connectionString: url.href });
+    try {
+      const migrate = async (name: string) => pool.query(await readFile(`drizzle/${name}`, 'utf8'));
+      await migrate('0000_color-measurements.sql');
+      const { originalSha256, measurements } = measuredImage('red');
+      const { algorithmRevision } = measuredSource('any');
+      for (const [assetId, sourceId, measuredAt] of [
+        ['upgraded', 'a-later', '2026-12-02'],
+        ['upgraded', 'b-earlier', '2026-12-01'],
+        ['alone', 'only', '2026-12-03'],
+      ])
+        await pool.query('INSERT INTO color_measurements VALUES ($1, $2, $3, $4, $5, $6)', [
+          assetId,
+          sourceId,
+          algorithmRevision,
+          originalSha256,
+          JSON.stringify(measurements),
+          measuredAt,
+        ]);
+
+      await migrate('0001_measurement-revisions.sql');
+    } finally {
+      await pool.end();
+    }
+    const found = (assetId: string, sourceId: string) =>
+      records((store) => store.find(measuredSource(assetId, sourceId)), url.href);
+    expect(await found('upgraded', 'b-earlier')).toEqual({ ...measuredImage('red'), revision: 1 });
+    expect(await found('upgraded', 'a-later')).toMatchObject({ revision: 2 });
+    expect(await found('alone', 'only')).toMatchObject({ revision: 1 });
+    expect(
+      await records(
+        (store) => store.record(measuredSource('upgraded', 'new'), measuredImage('red')),
+        url.href
+      )
+    ).toMatchObject({ revision: 3 });
   });
 
   it.each([

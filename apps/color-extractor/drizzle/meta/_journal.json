@@ -8,6 +8,13 @@
       "when": 1798153071258,
       "tag": "0000_color-measurements",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798202898780,
+      "tag": "0001_measurement-revisions",
+      "breakpoints": true
     }
   ]
 }

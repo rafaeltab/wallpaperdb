@@ -51,14 +51,21 @@ export const SourceMeasurements = Context.Service<SourceMeasurements>(
   'wallpaperdb.color-extractor.analysis.SourceMeasurements'
 );
 
+/** `revision` counts the measurements of one Asset from 1, across algorithms, and only rises. */
+export interface RecordedMeasurement extends MeasuredImage {
+  readonly revision: number;
+}
+
 /** Finished measurements outlive their input bytes, so a replay never has to read them again. */
 export interface MeasurementRecords {
-  find(source: MeasuredSource): Effect.Effect<MeasuredImage | undefined, ExtractionUnavailable>;
+  find(
+    source: MeasuredSource
+  ): Effect.Effect<RecordedMeasurement | undefined, ExtractionUnavailable>;
   /** Keeps the first record of a Source and returns whichever one is kept. */
   record(
     source: MeasuredSource,
     measured: MeasuredImage
-  ): Effect.Effect<MeasuredImage, ExtractionUnavailable>;
+  ): Effect.Effect<RecordedMeasurement, ExtractionUnavailable>;
 }
 export const MeasurementRecords = Context.Service<MeasurementRecords>(
   'wallpaperdb.color-extractor.analysis.MeasurementRecords'
@@ -68,7 +75,7 @@ export const MeasurementRecords = Context.Service<MeasurementRecords>(
 export interface SourceColorEvents {
   publish(
     request: AnalysisRequest,
-    measured: MeasuredImage
+    measured: RecordedMeasurement
   ): Effect.Effect<void, ExtractionUnavailable>;
 }
 export const SourceColorEvents = Context.Service<SourceColorEvents>(

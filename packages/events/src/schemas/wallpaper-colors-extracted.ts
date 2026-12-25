@@ -20,6 +20,9 @@ const asset = z
     schemaVersion: z.literal(2),
     assetId: z.string().min(1).max(256),
     sourceId: z.string().min(1).max(256),
+    /** Counts the Asset's measurements from 1 and only rises. Every replay of a measurement carries
+     * the same one. Events published before it existed announce the first one. */
+    revision: z.number().int().positive().default(1),
     ...measured,
   })
   .strict();

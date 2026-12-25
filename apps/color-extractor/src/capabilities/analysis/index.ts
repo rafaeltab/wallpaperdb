@@ -7,5 +7,6 @@ export {
   type AnalysisRequest,
   type InputState,
   type MeasuredSource,
+  type RecordedMeasurement,
 } from './contract.js';
 export { analysisLayer } from './implementation.js';

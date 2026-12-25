@@ -23,8 +23,11 @@ export function measurementRecordsContract(classification: TestOptions, records:
     it('returns the exact measurements once recorded', async () => {
       const source = measuredSource('kept');
       expect(await records((store) => store.find(source))).toBeUndefined();
-      expect(await records((store) => store.record(source, red))).toEqual(red);
-      expect(await records((store) => store.find(source))).toEqual(red);
+      expect(await records((store) => store.record(source, red))).toEqual({
+        ...red,
+        revision: 1,
+      });
+      expect(await records((store) => store.find(source))).toEqual({ ...red, revision: 1 });
     });
 
     it('keeps the first record of a Source through concurrent and later analyses', async () => {
@@ -38,6 +41,21 @@ export function measurementRecordsContract(classification: TestOptions, records:
       expect(results).toEqual(results.map(() => first));
       expect(await records((store) => store.record(source, other))).toEqual(first);
       expect(await records((store) => store.find(source))).toEqual(first);
+    });
+
+    it('numbers the measurements of each Asset from 1, also when they race', async () => {
+      const sources = ['one', 'two', 'three', 'four'].map((id) => measuredSource('numbered', id));
+      const raced = await Promise.all(
+        sources.map((source) => records((store) => store.record(source, red)))
+      );
+      expect(raced.map(({ revision }) => revision).sort()).toEqual([1, 2, 3, 4]);
+      const repeated = await Promise.all(
+        sources.map((source) => records((store) => store.record(source, other)))
+      );
+      expect(repeated).toEqual(raced);
+      expect(
+        await records((store) => store.record(measuredSource('numbered-apart'), red))
+      ).toMatchObject({ revision: 1 });
     });
 
     it('never answers for another Source or another Asset', async () => {

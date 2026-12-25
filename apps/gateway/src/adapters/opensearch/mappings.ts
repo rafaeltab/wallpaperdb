@@ -1,16 +1,9 @@
 import { colorUtilityFields } from '../../capabilities/catalogue/index.js';
+
 /**
  * OpenSearch index mappings for the Gateway service
  */
 
-/**
- * Mapping for the wallpapers index
- *
- * Key design decisions:
- * - variants is a nested type for independent querying
- * - aspectRatio is stored for efficient filtering
- * - format enum for easy filtering by image type
- */
 const assetProperties = {
   asset: {
     properties: {
@@ -24,6 +17,14 @@ const assetProperties = {
   deletedAt: { type: 'date' },
 };
 
+/**
+ * Mapping for the wallpapers index
+ *
+ * Key design decisions:
+ * - variants is a nested type for independent querying
+ * - aspectRatio is stored for efficient filtering
+ * - format enum for easy filtering by image type
+ */
 export const wallpapersIndexMapping = {
   addable: assetProperties,
   settings: { 'index.mapping.total_fields.limit': 10100 },

@@ -172,6 +172,15 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
       expect(await record(change)).toEqual({ _tag: 'Ignored' });
     expect(await document(id)).toBeUndefined();
     await expectHidden(id);
+    await record(terminal(id));
+    for (const change of [published(id), capabilities(id, '1'), colors])
+      expect(await record(change)).toEqual({ _tag: 'Ignored' });
+    expect(await document(id)).toEqual({
+      wallpaperId: id,
+      deleted: true,
+      deletedAt: expect.any(String),
+    });
+    await expectHidden(id);
   });
 
   it('completes a removal that stopped before the Wallpaper was replaced', async () => {

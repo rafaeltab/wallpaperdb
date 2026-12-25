@@ -52,11 +52,6 @@ const colors = (data: Record<string, unknown>) => ({
   },
 });
 const asset = { schemaVersion: 2, assetId: "asset_1", sourceId: "source_1" };
-const upload = {
-  schemaVersion: 1,
-  wallpaperId: "wallpaper_1",
-  original: { owner: "ingestor", id: "wallpaper_1" },
-};
 
 it("binds one analysis purpose to the exact first Default Source", contractDetailTests, () => {
   expect(AssetAnalysisInputAcceptedCloudEventSchema.parse(accepted)).toEqual(accepted);
@@ -76,11 +71,8 @@ it.each([
   ).toBe(false);
 });
 
-it.each([
-  ["an Asset's exact Source", asset],
-  ["an Ingestor upload", upload],
-])("accepts colors measured from %s", contractDetailTests, (_name, subject) => {
-  const event = colors(subject);
+it("accepts colors measured from an Asset's exact Source", contractDetailTests, () => {
+  const event = colors(asset);
   expect(WallpaperColorsExtractedCloudEventSchema.parse(event)).toEqual(event);
 });
 
@@ -88,7 +80,14 @@ it.each([
   ["no Source", { ...asset, sourceId: undefined }],
   ["an Owner", { ...asset, ownerSubject: "user_1" }],
   ["storage coordinates", { ...asset, storageKey: "private/path" }],
-  ["both identities", { ...upload, ...asset }],
+  [
+    "a retired schemaVersion 1 payload",
+    {
+      schemaVersion: 1,
+      wallpaperId: "wallpaper_1",
+      original: { owner: "legacy", id: "wallpaper_1" },
+    },
+  ],
 ])("rejects Asset colors carrying %s", contractDetailTests, (_name, subject) => {
   expect(WallpaperColorsExtractedCloudEventSchema.safeParse(colors(subject)).success).toBe(false);
 });

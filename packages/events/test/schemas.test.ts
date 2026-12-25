@@ -10,9 +10,7 @@ import {
   ProfileCreatedEventSchema,
   ProfileUpdatedEventSchema,
   WALLPAPER_COLORS_EXTRACTED_SUBJECT,
-  WALLPAPER_UPLOADED_SUBJECT,
   WallpaperColorsExtractedEventSchema,
-  WallpaperUploadedEventSchema,
 } from "../src/schemas/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
 
@@ -343,106 +341,14 @@ describe("Event Schemas", contractDetailTests, () => {
     });
   });
 
-  describe("WallpaperUploadedEventSchema", () => {
-    const validEvent = {
-      eventId: "evt_01HXYZ123456789",
-      eventType: "wallpaper.uploaded" as const,
-      timestamp: new Date().toISOString(),
-      wallpaper: {
-        id: "wlpr_01HXYZ123456789",
-        userId: "user_123",
-        fileType: "image" as const,
-        mimeType: "image/jpeg",
-        fileSizeBytes: 1024000,
-        width: 1920,
-        height: 1080,
-        aspectRatio: 1920 / 1080,
-        storageKey: "wlpr_01HXYZ123456789/original.jpg",
-        storageBucket: "wallpapers",
-        originalFilename: "my-wallpaper.jpg",
-        uploadedAt: new Date().toISOString(),
-      },
-    };
-
-    it("should validate a correct event", () => {
-      const result = WallpaperUploadedEventSchema.safeParse(validEvent);
-      expect(result.success).toBe(true);
-    });
-
-    it("normalizes CloudEvents upload occurrences for existing consumers", () => {
-      expect(
-        WallpaperUploadedEventSchema.parse({
-          specversion: "1.0",
-          id: validEvent.eventId,
-          source: "urn:wallpaperdb:ingestor",
-          type: validEvent.eventType,
-          time: validEvent.timestamp,
-          datacontenttype: "application/json",
-          data: { wallpaper: validEvent.wallpaper },
-        })
-      ).toEqual(validEvent);
-    });
-
-    it("should reject event with wrong eventType", () => {
-      const invalid = { ...validEvent, eventType: "wrong.type" };
-      const result = WallpaperUploadedEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event with missing eventId", () => {
-      const { eventId: _eventId, ...invalid } = validEvent;
-      const result = WallpaperUploadedEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event with invalid fileType", () => {
-      const invalid = {
-        ...validEvent,
-        wallpaper: { ...validEvent.wallpaper, fileType: "audio" },
-      };
-      const result = WallpaperUploadedEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event with negative dimensions", () => {
-      const invalid = {
-        ...validEvent,
-        wallpaper: { ...validEvent.wallpaper, width: -100 },
-      };
-      const result = WallpaperUploadedEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event with invalid timestamp", () => {
-      const invalid = { ...validEvent, timestamp: "not-a-date" };
-      const result = WallpaperUploadedEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should accept video fileType", () => {
-      const videoEvent = {
-        ...validEvent,
-        wallpaper: { ...validEvent.wallpaper, fileType: "video" as const },
-      };
-      const result = WallpaperUploadedEventSchema.safeParse(videoEvent);
-      expect(result.success).toBe(true);
-    });
-  });
-
-  describe("WALLPAPER_UPLOADED_SUBJECT", () => {
-    it("should have the correct subject name", () => {
-      expect(WALLPAPER_UPLOADED_SUBJECT).toBe("wallpaper.uploaded");
-    });
-  });
-
   describe("WallpaperColorsExtractedEventSchema", () => {
     const validEvent = {
       eventId: "evt_01HXYZ123456789",
       eventType: "wallpaper.colors.extracted" as const,
       timestamp: new Date().toISOString(),
-      wallpaperId: "wlpr_01HXYZ123456789",
-      schemaVersion: 1,
-      original: { owner: "ingestor", id: "wlpr_01HXYZ123456789" },
+      schemaVersion: 2 as const,
+      assetId: "ast_01HXYZ123456789",
+      sourceId: "src_01HXYZ123456789",
       provenance: {
         referenceCommit: COLOR_REFERENCE_COMMIT,
         anchorsSha256: COLOR_ANCHORS_SHA256,
@@ -473,8 +379,8 @@ describe("Event Schemas", contractDetailTests, () => {
       expect(result.success).toBe(false);
     });
 
-    it("should reject event with missing wallpaperId", () => {
-      const { wallpaperId: _id, ...invalid } = validEvent;
+    it("should reject event with missing assetId", () => {
+      const { assetId: _id, ...invalid } = validEvent;
       const result = WallpaperColorsExtractedEventSchema.safeParse(invalid);
       expect(result.success).toBe(false);
     });

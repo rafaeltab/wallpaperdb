@@ -1,15 +1,13 @@
 import { z } from "zod";
 
 export interface AssetReference {
-  readonly owner: "ingestor" | "user";
+  readonly owner: "user";
   readonly id: string;
 }
 export interface AssetLocation {
   readonly bucket: string;
   readonly key: string;
 }
-const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-const imageMimeType = z.enum(["image/jpeg", "image/png", "image/webp"]);
 const pathComponent = z
   .string()
   .min(1)
@@ -23,18 +21,6 @@ function assertOwner(reference: AssetReference, owner: AssetReference["owner"]):
 function ownedId(reference: AssetReference, owner: AssetReference["owner"]): string {
   assertOwner(reference, owner);
   return pathComponent.parse(reference.id);
-}
-
-export function resolveOriginalAsset(
-  reference: AssetReference,
-  mimeType: string,
-  bucket: string
-): AssetLocation {
-  const id = ownedId(reference, "ingestor");
-  return {
-    bucket: bucketName.parse(bucket),
-    key: `${id}/original.${extensions[imageMimeType.parse(mimeType)]}`,
-  };
 }
 
 export function resolveProfilePictureAsset(

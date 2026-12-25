@@ -1,6 +1,8 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
@@ -9,14 +11,19 @@ import {
   SourceBytes,
 } from '../src/capabilities/sources/index.js';
 import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
-import { half, job, pq10 } from './fixtures/hdr-processing.js';
+import { half, hdrScratchDir, job, pq10, removeHdrScratch } from './fixtures/hdr-processing.js';
+import { markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const { readExpiresAt: _, ...planned } = job('source', Buffer.from('source'), pq10, half);
 
 /** The output key of one job in a new process with these options. */
 async function outputKey(
-  options: { readonly renditionCode?: string; readonly hdrThreads?: number },
+  options: {
+    readonly renditionCode?: string;
+    readonly hdrThreads?: number;
+    readonly hdrToolchainDir?: string;
+  },
   changes: Partial<typeof planned> = {}
 ) {
   const unused = () => Effect.die('unused');
@@ -42,6 +49,7 @@ async function outputKey(
 
 describe('the output key of a rendition job', drivenAdapterIntegrationTests, () => {
   const build = { renditionCode: 'build-1' };
+  afterEach(removeHdrScratch);
 
   it('is equal in every process of one build', async () => {
     expect(await outputKey(build)).toBe(await outputKey(build));
@@ -64,6 +72,59 @@ describe('the output key of a rendition job', drivenAdapterIntegrationTests, () 
       libraries.vips = vips;
     }
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('differs with the threads and vector instructions encoders may use', async () => {
+    const threads = sharp.concurrency();
+    const simd = sharp.simd();
+    const keys = [await outputKey(build)];
+    try {
+      sharp.concurrency(threads + 1);
+      keys.push(await outputKey(build));
+      sharp.concurrency(threads);
+      sharp.simd(!simd);
+      keys.push(await outputKey(build));
+    } finally {
+      sharp.concurrency(threads);
+      sharp.simd(simd);
+    }
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('differs with the bytes of a loaded library, wherever it is', async () => {
+    const dir = await hdrScratchDir('libraries-');
+    const loaded = async (name: string, bytes: string) => {
+      const path = join(dir, name);
+      await writeFile(path, bytes);
+      const report = vi
+        .spyOn(process.report, 'getReport')
+        .mockReturnValue({ sharedObjects: ['linux-vdso.so.1', path] });
+      try {
+        return await outputKey(build);
+      } finally {
+        report.mockRestore();
+      }
+    };
+    const key = await loaded('libvips.so', 'first build');
+    expect(await loaded('moved.so', 'first build')).toBe(key);
+    expect(await loaded('libvips.so', 'second build')).not.toBe(key);
+  });
+
+  it('differs with the bytes of the HDR tools', async () => {
+    const withEncoder = async (bytes: string) => {
+      const hdrToolchainDir = await hdrScratchDir('tools-');
+      await markQualifiedBuild(hdrToolchainDir);
+      await mkdir(join(hdrToolchainDir, 'bin'));
+      for (const tool of ['avifdec', 'avifenc', 'ffmpeg'])
+        await writeFile(
+          join(hdrToolchainDir, 'bin', tool),
+          tool === 'avifenc' ? bytes : 'unchanged'
+        );
+      return outputKey({ ...build, hdrToolchainDir });
+    };
+    const key = await withEncoder('first build');
+    expect(await withEncoder('first build')).toBe(key);
+    expect(await withEncoder('second build')).not.toBe(key);
   });
 
   it('is shared with no other process when the build is unknown', async () => {

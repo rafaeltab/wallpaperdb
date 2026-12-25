@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { config as loadEnv } from 'dotenv';
-import { Effect, ManagedRuntime } from 'effect';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import { AssetCommandResultSchema, CreateAssetSchema } from '@wallpaperdb/events/schemas';
-import { readAuthority } from '../src/authority.js';
+import { type Authority, readAuthority } from '../src/authority.js';
 import {
   activateLifecycle,
   initializeLifecycle,
@@ -19,16 +19,22 @@ import {
   provisionErasureLedger,
   recoverQuarantine,
 } from '../src/adapters/commands/index.js';
-import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
+import { sourcePostgresLayer, sourceStorageLayer } from '../src/adapters/sources/index.js';
+import { nativeWorkLayer, openHdrToolchain } from '../src/adapters/native/index.js';
+import {
+  reconciliationPostgresLayer,
+  storedFilesLayer,
+} from '../src/adapters/reconciliation/index.js';
+import { Reconciliation, reconciliationLayer } from '../src/capabilities/reconciliation/index.js';
+import { reconciliationReport } from './reconciliation-report.js';
 import { SourceAcceptanceOutbox } from '../src/capabilities/sources/index.js';
 import { ResultOutbox } from '../src/capabilities/lifecycle/index.js';
-import { CleanupStore } from '../src/capabilities/cleanup/index.js';
+import { cleanupLayer, CleanupStore } from '../src/capabilities/cleanup/index.js';
 import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { AnnouncementOutbox } from '../src/capabilities/announcements/index.js';
 import { announcementPostgresLayer } from '../src/adapters/announcements/index.js';
 import { InspectionStore } from '../src/capabilities/inspection/index.js';
 import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
-import { openHdrToolchain } from '../src/adapters/native/index.js';
 
 async function usingConnection<A>(
   url: string,
@@ -50,6 +56,51 @@ async function usingConnection<A>(
     await connection.close();
   }
 }
+/** Reads the same storage settings as the service. */
+async function usingReconciliation<A>(
+  databaseUrl: string,
+  authority: Authority,
+  use: (reconciliation: Reconciliation['Service']) => Effect.Effect<A, unknown>
+) {
+  const {
+    S3_ENDPOINT: endpoint,
+    S3_ACCESS_KEY_ID: accessKeyId,
+    S3_SECRET_ACCESS_KEY: secretAccessKey,
+    S3_BUCKET: bucket = 'wallpapers',
+    S3_REGION: region = 'us-east-1',
+  } = process.env;
+  if (!endpoint || !accessKeyId || !secretAccessKey) throw new Error('S3 settings required');
+  const storage = { endpoint, accessKeyId, secretAccessKey, bucket, region };
+  const bytes = sourceStorageLayer({ ...storage, ...authority.sourceOperations }).pipe(
+    Layer.provide(nativeWorkLayer())
+  );
+  const cleanup = cleanupLayer.pipe(
+    Layer.provide(
+      cleanupPostgresLayer({
+        databaseUrl,
+        ...authority.delivery,
+        leaseMs: authority.sourceOperations.reclamationTimeoutMs + 30000,
+      })
+    )
+  );
+  const runtime = ManagedRuntime.make(
+    reconciliationLayer.pipe(
+      Layer.provide(cleanup),
+      Layer.provide(
+        Layer.mergeAll(
+          bytes,
+          storedFilesLayer(storage),
+          reconciliationPostgresLayer({ databaseUrl })
+        )
+      )
+    )
+  );
+  try {
+    return await runtime.runPromise(Reconciliation.use(use));
+  } finally {
+    await runtime.dispose();
+  }
+}
 export async function runOperator(args: readonly string[]) {
   loadEnv();
   const { values, positionals } = parseArgs({
@@ -66,6 +117,7 @@ export async function runOperator(args: readonly string[]) {
       'asset-type': { type: 'string' },
       'authority-file': { type: 'string' },
       invalidate: { type: 'boolean' },
+      report: { type: 'string' },
     },
   });
   const mode = positionals[0];
@@ -83,16 +135,42 @@ export async function runOperator(args: readonly string[]) {
       'recover-cleanup',
       'recover-inspection',
       'recover-capabilities',
+      'reconcile',
+      'purge-unowned',
     ].includes(mode ?? '')
   )
     throw new Error(
-      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup, recover-inspection or recover-capabilities'
+      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup, recover-inspection, recover-capabilities, reconcile or purge-unowned'
     );
   const authority = readAuthority(
     values['authority-file'] ?? process.env.ASSET_AUTHORITY_FILE ?? './.authority.json'
   );
   const url = values.url ?? process.env.NATS_URL;
   const databaseUrl = process.env.DATABASE_URL;
+  if (mode === 'reconcile') {
+    if (!databaseUrl || !values.report)
+      throw new Error('DATABASE_URL and a path for the report required');
+    const outcome = await usingReconciliation(databaseUrl, authority, (service) => service.run());
+    if (outcome._tag !== 'Reconciled') {
+      process.exitCode = 1;
+      return outcome;
+    }
+    const { _tag, reclaimed, waiting, ...files } = outcome;
+    await reconciliationReport.write(values.report, files);
+    return {
+      _tag,
+      reclaimed,
+      waiting,
+      unowned: files.unowned.length,
+      unrecorded: files.unrecorded.length,
+    };
+  }
+  if (mode === 'purge-unowned') {
+    if (!databaseUrl || !values.report)
+      throw new Error('DATABASE_URL and the report of a reconciliation required');
+    const { unowned } = await reconciliationReport.read(values.report);
+    return usingReconciliation(databaseUrl, authority, (service) => service.purgeUnowned(unowned));
+  }
   if (mode === 'recover-cleanup') {
     if (!databaseUrl || !values.id || !/^(candidate|source):[A-Za-z0-9_-]{1,128}$/.test(values.id))
       throw new Error('DATABASE_URL and exact cleanup responsibility ID required');

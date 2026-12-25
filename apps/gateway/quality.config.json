@@ -12,6 +12,8 @@
     "adapters/redis",
     "adapters/availability",
     "adapters/admission-telemetry",
-    "adapters/tombstone-sweep"
+    "adapters/tombstone-sweep",
+    "adapters/backfill-sources",
+    "adapters/backfill-supervisor"
   ]
 }

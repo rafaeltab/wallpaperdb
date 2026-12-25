@@ -6,7 +6,10 @@ export interface DependencyChecks {
   nats(): Effect.Effect<boolean, unknown>;
   otel(): Effect.Effect<boolean, unknown>;
 }
-export function availabilityProbeLayer(checks: DependencyChecks): Layer.Layer<AvailabilityProbe> {
+export function availabilityProbeLayer(
+  checks: DependencyChecks,
+  catalogue: AvailabilityProbe['catalogue']
+): Layer.Layer<AvailabilityProbe> {
   return Layer.effect(
     AvailabilityProbe,
     Effect.sync(() => {
@@ -27,7 +30,7 @@ export function availabilityProbeLayer(checks: DependencyChecks): Layer.Layer<Av
           );
         }
       );
-      return AvailabilityProbe.of({ inspect });
+      return AvailabilityProbe.of({ inspect, catalogue });
     })
   );
 }

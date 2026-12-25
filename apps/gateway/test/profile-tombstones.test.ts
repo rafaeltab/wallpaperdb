@@ -1,14 +1,11 @@
 import { it } from '@effect/vitest';
-import { DateTime, Effect, Layer } from 'effect';
+import { Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
 import { tombstoneSweepLayer } from '../src/adapters/tombstone-sweep/index.js';
-import type { Profile } from '../src/capabilities/catalogue/index.js';
 import {
   ProjectCatalogue,
-  type ProjectionChange,
   ProjectionStore,
-  type ProjectionWrite,
   projectionLayer,
 } from '../src/capabilities/projection/index.js';
 import {
@@ -17,51 +14,14 @@ import {
   TombstonesUnavailable,
   tombstoneRetentionLayer,
 } from '../src/capabilities/tombstones/index.js';
+import { ControlledProfiles } from './helpers/controlled-profiles.js';
 import { profileTombstoneContract } from './helpers/profile-tombstone-contract.js';
 import { capabilityTests, drivingAdapterUnitTests } from './helpers/tags.js';
-
-type Tombstone = { readonly version: number; readonly storedAt: string };
-
-class ControlledStore implements ProjectionStore, TombstoneStore {
-  private readonly documents = new Map<string, Profile | Tombstone>();
-  apply = Effect.fn('test.profiles.apply')(function* (
-    this: ControlledStore,
-    change: ProjectionChange
-  ): Effect.fn.Return<ProjectionWrite> {
-    if (change._tag !== 'ProfilePublished' && change._tag !== 'ProfileDeleted')
-      return { _tag: 'Rejected' };
-    const [id, document] =
-      change._tag === 'ProfilePublished'
-        ? [change.profile.id, change.profile]
-        : [
-            change.profileId,
-            { version: change.version, storedAt: DateTime.formatIso(yield* DateTime.now) },
-          ];
-    if ((this.documents.get(id)?.version ?? 0) >= document.version) return { _tag: 'Unchanged' };
-    this.documents.set(id, document);
-    return { _tag: 'Applied' };
-  });
-  removeStoredUntil(instant: string) {
-    return Effect.sync(() => {
-      const expired = [...this.documents].filter(
-        ([, document]) => 'storedAt' in document && document.storedAt <= instant
-      );
-      for (const [id] of expired) this.documents.delete(id);
-      return expired.length;
-    });
-  }
-  read(id: string): Effect.Effect<Profile | null> {
-    return Effect.sync(() => {
-      const document = this.documents.get(id);
-      return document === undefined || 'storedAt' in document ? null : document;
-    });
-  }
-}
 
 describe('Profile tombstones', capabilityTests, () => {
   profileTombstoneContract(
     Effect.gen(function* () {
-      const store = new ControlledStore();
+      const store = new ControlledProfiles();
       const services = yield* Layer.build(
         Layer.merge(projectionLayer, tombstoneRetentionLayer).pipe(
           Layer.provide(

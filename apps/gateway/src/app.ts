@@ -10,6 +10,9 @@ import { OpenSearchGateway, openSearchLayer } from './adapters/opensearch/index.
 import { redisQuotaLayer } from './adapters/redis/index.js';
 import { tombstoneSweepLayer } from './adapters/tombstone-sweep/index.js';
 import { admissionLayer } from './capabilities/admission/index.js';
+import { backfillSupervisorLayer } from './adapters/backfill-supervisor/index.js';
+import { httpBackfillSource, type OwnerCollection } from './adapters/backfill-sources/index.js';
+import { backfillLayer, Backfills, BackfillSources } from './capabilities/backfill/index.js';
 import { availabilityLayer } from './capabilities/availability/index.js';
 import { catalogueLayer } from './capabilities/catalogue/index.js';
 import { tombstoneRetentionLayer } from './capabilities/tombstones/index.js';
@@ -19,7 +22,18 @@ import { createHttpApp } from './http/index.js';
 import { projectionLayer } from './capabilities/projection/index.js';
 import { gatewayTracingLayer } from './runtime.js';
 
+/** The collection of an owning service that fills one of the catalogue's indices. */
+export interface CatalogueBackfill extends OwnerCollection {
+  readonly index: 'wallpapers' | 'profiles';
+}
+
+/** A collection registered here becomes required for every index created from then on. */
+function catalogueBackfills(_config: Config): readonly CatalogueBackfill[] {
+  return [];
+}
+
 interface AppOptions {
+  readonly backfills?: readonly CatalogueBackfill[];
   readonly signal?: AbortSignal;
   readonly logger?: boolean;
   readonly enableOtel?: boolean;
@@ -29,6 +43,9 @@ interface AppOptions {
 
 /** The one production graph selects implementations and owns shared lifetimes. */
 function gatewayLayer(config: Config, options: AppOptions = {}) {
+  const collections = options.backfills ?? catalogueBackfills(config);
+  const filling = (index: CatalogueBackfill['index']) =>
+    collections.filter((entry) => entry.index === index).map(({ collection }) => collection);
   const search = openSearchLayer({
     url: config.opensearchUrl,
     username: config.opensearchUsername,
@@ -40,6 +57,8 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
     profileIndex: config.opensearchProfileIndex,
     assetColorsIndex: config.opensearchAssetColorsIndex,
     assetCapabilitiesIndex: config.opensearchAssetCapabilitiesIndex,
+    projectionVersion: config.projectionVersion,
+    backfills: { wallpapers: filling('wallpapers'), profiles: filling('profiles') },
   });
   const projection = projectionLayer.pipe(Layer.provide(search));
   const consumers = natsProjectionLayer({
@@ -48,6 +67,20 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
     wallpaperStream: config.natsStream,
     shutdownTimeoutMs: options.shutdownTimeoutMs,
   }).pipe(Layer.provide(projection));
+  const token = config.backfillServiceToken && Redacted.value(config.backfillServiceToken);
+  const backfills = backfillLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        search,
+        projection,
+        consumers,
+        Layer.succeed(
+          BackfillSources,
+          collections.map((collection) => httpBackfillSource(collection, token))
+        )
+      )
+    )
+  );
   const tombstoneSweep = tombstoneSweepLayer.pipe(
     Layer.provide(tombstoneRetentionLayer),
     Layer.provide(search)
@@ -84,20 +117,26 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
     Effect.gen(function* () {
       const search = yield* OpenSearchGateway;
       const consumers = yield* NatsProjectionConsumer;
-      return availabilityProbeLayer({
-        opensearch: () => search.check(),
-        nats: () => consumers.check(),
-        otel: () =>
-          Effect.succeed(
-            options.enableOtel === false || !config.otelEndpoint || options.otelHealthy === true
-          ),
-      });
+      const { catalogue } = yield* Backfills;
+      return availabilityProbeLayer(
+        {
+          opensearch: () => search.check(),
+          nats: () => consumers.check(),
+          otel: () =>
+            Effect.succeed(
+              options.enableOtel === false || !config.otelEndpoint || options.otelHealthy === true
+            ),
+        },
+        catalogue
+      );
     })
-  ).pipe(Layer.provide(Layer.mergeAll(search, consumers)));
+  ).pipe(Layer.provide(Layer.mergeAll(search, consumers, backfills)));
   return Layer.mergeAll(
     catalogue,
     admission,
     tombstoneSweep,
+    backfills,
+    backfillSupervisorLayer.pipe(Layer.provide(backfills)),
     quotaUsageTelemetryLayer.pipe(Layer.provide(quota)),
     availabilityLayer.pipe(Layer.provide(probe))
   ).pipe(Layer.provide(gatewayTracingLayer));

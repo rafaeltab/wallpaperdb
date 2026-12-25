@@ -44,6 +44,8 @@ export async function withSearchEndpoint<T>(
       response.end();
     } else if (request.method === 'GET' && request.url === '/wallpapers/_mapping') {
       json(response, { wallpapers: { mappings: mapping } });
+    } else if (request.method === 'GET' && request.url?.endsWith('/_mapping')) {
+      json(response, { [request.url.split('/')[1] ?? '']: { mappings: {} } });
     } else if (request.method === 'PUT' && request.url?.endsWith('/_mapping')) {
       json(response, { acknowledged: true });
     } else {

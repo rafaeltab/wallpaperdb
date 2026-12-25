@@ -8,11 +8,14 @@ import { drivenAdapterUnitTests } from './helpers/tags.js';
 describe('dependency health adapter', drivenAdapterUnitTests, () => {
   it.effect('translates technical dependency failures without failing the application read', () =>
     Effect.gen(function* () {
-      const layer = availabilityProbeLayer({
-        opensearch: () => Effect.succeed(true),
-        nats: () => Effect.fail(new Error('broker unavailable')),
-        otel: () => Effect.succeed(false),
-      });
+      const layer = availabilityProbeLayer(
+        {
+          opensearch: () => Effect.succeed(true),
+          nats: () => Effect.fail(new Error('broker unavailable')),
+          otel: () => Effect.succeed(false),
+        },
+        () => Effect.succeed('complete')
+      );
       expect(
         yield* AvailabilityProbe.use((probe) => probe.inspect()).pipe(Effect.provide(layer))
       ).toEqual({
@@ -25,25 +28,28 @@ describe('dependency health adapter', drivenAdapterUnitTests, () => {
   it.effect('bounds every dependency concurrently and interrupts overdue checks', () =>
     Effect.gen(function* () {
       const interrupted: string[] = [];
-      const layer = availabilityProbeLayer({
-        opensearch: () => Effect.succeed(true),
-        nats: () =>
-          Effect.never.pipe(
-            Effect.onInterrupt(() =>
-              Effect.sync(() => {
-                interrupted.push('nats');
-              })
-            )
-          ),
-        otel: () =>
-          Effect.never.pipe(
-            Effect.onInterrupt(() =>
-              Effect.sync(() => {
-                interrupted.push('otel');
-              })
-            )
-          ),
-      });
+      const layer = availabilityProbeLayer(
+        {
+          opensearch: () => Effect.succeed(true),
+          nats: () =>
+            Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  interrupted.push('nats');
+                })
+              )
+            ),
+          otel: () =>
+            Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  interrupted.push('otel');
+                })
+              )
+            ),
+        },
+        () => Effect.succeed('complete')
+      );
       yield* Effect.gen(function* () {
         const probe = yield* AvailabilityProbe;
         const pending = yield* Effect.forkChild(probe.inspect());

@@ -56,7 +56,9 @@
     "ioredis": "^5.4.1",
     "@opentelemetry/api-logs": "0.222.0",
     "@opentelemetry/semantic-conventions": "1.43.0",
-    "@effect/platform-node-shared": "4.0.0-rc.115"
+    "@effect/platform-node-shared": "4.0.0-rc.115",
+    "@wallpaperdb/auth": "workspace:*",
+    "@wallpaperdb/backfill": "workspace:*"
   },
   "peerDependencies": {
     "graphql": "^16.12.0"

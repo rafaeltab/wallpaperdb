@@ -105,15 +105,28 @@ describe('startup configuration', functionalDetailTests, () => {
       opensearchAssetCapabilitiesIndex: 'asset-capabilities_v2',
     });
   });
+  it('treats an empty internal credential as not configured', () => {
+    const config = loadConfig({
+      ...environment,
+      GATEWAY_OPERATOR_TOKEN: '',
+      GATEWAY_BACKFILL_SERVICE_TOKEN: '',
+    });
+    expect(config.operatorToken).toBeUndefined();
+    expect(config.backfillServiceToken).toBeUndefined();
+  });
   it('redacts successfully loaded credentials when configuration is inspected', () => {
     const config = loadConfig({
       ...environment,
       OPENSEARCH_PASSWORD: 'search-private',
       REDIS_PASSWORD: 'quota-private',
+      GATEWAY_OPERATOR_TOKEN: 'operator-private'.repeat(2),
+      GATEWAY_BACKFILL_SERVICE_TOKEN: 'backfill-private'.repeat(2),
     });
     const serialized = JSON.stringify(config);
     expect(serialized).not.toContain('search-private');
     expect(serialized).not.toContain('quota-private');
+    expect(serialized).not.toContain('operator-private');
+    expect(serialized).not.toContain('backfill-private');
     expect(serialized).not.toContain(environment.CURSOR_SECRET);
   });
   it('parses explicit values and production introspection defaults', () => {
@@ -176,6 +189,8 @@ describe('startup configuration', functionalDetailTests, () => {
     { PROJECTION_VERSION: '0' },
     { PROJECTION_VERSION: 'v2' },
     { CURSOR_SECRET: 'short' },
+    { GATEWAY_OPERATOR_TOKEN: 'short' },
+    { GATEWAY_BACKFILL_SERVICE_TOKEN: 'short' },
     { RATE_LIMIT_ENABLED: 'yes' },
     { GRAPHQL_MAX_DEPTH: '0' },
     { ASSET_PUBLIC_BASE_URL: 'invalid' },

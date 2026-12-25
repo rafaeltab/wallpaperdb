@@ -2,13 +2,15 @@ import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Admission } from '../src/capabilities/admission/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
+import { Backfills } from '../src/capabilities/backfill/index.js';
 import { Catalogue } from '../src/capabilities/catalogue/index.js';
 import { HttpExecution, httpExecutionLayer } from '../src/runtime.js';
-import { EmptyCatalogue } from './helpers/http-fixture.js';
+import { EmptyCatalogue, noBackfills } from './helpers/http-fixture.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
 const services = Layer.mergeAll(
   Layer.succeed(Catalogue, new EmptyCatalogue()),
+  Layer.succeed(Backfills, noBackfills),
   Layer.succeed(Admission, {
     admit: () => Effect.succeed({ _tag: 'Allowed', remaining: 1, reset: 1 }),
   }),

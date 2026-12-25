@@ -10,6 +10,8 @@ export interface DependencyHealth {
  * and timeouts become false. Telemetry failure does not throw across this port. */
 export interface AvailabilityProbe {
   inspect(): Effect.Effect<DependencyHealth>;
+  /** Whether visitors would see a complete catalogue. */
+  catalogue(): Effect.Effect<'complete' | 'backfilling' | 'catching-up'>;
 }
 
 export const AvailabilityProbe = Context.Service<AvailabilityProbe>(

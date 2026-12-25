@@ -68,3 +68,7 @@ _Avoid_: Color histogram, disjoint palette
 **Projection**:
 The catalogue's interpretation of a published fact from an owning context.
 _Avoid_: Authoritative record
+
+**Backfill**:
+Filling a new index of the catalogue with the current facts of an owning context, while events keep supplying the changes.
+_Avoid_: Event replay, migration

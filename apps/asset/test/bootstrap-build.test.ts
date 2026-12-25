@@ -24,15 +24,20 @@ async function importsFrom(
   );
   const dependencies: string[] = [];
   function inspect(node: ts.Node) {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
       const dependency = node.moduleSpecifier.text;
       if (dependency.startsWith('.')) dependencies.push(resolve(dirname(file), dependency));
       else external.add(dependency);
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const target = node.arguments[0];
-      if (target && ts.isStringLiteral(target) && target.text.startsWith('.')) {
-        deferred.add(resolve(dirname(file), target.text));
+      if (target && ts.isStringLiteral(target)) {
+        if (target.text.startsWith('.')) deferred.add(resolve(dirname(file), target.text));
+        else external.add(target.text);
       }
     }
     ts.forEachChild(node, inspect);
@@ -79,11 +84,25 @@ it('identifies its capability code in the built service', serviceCompositionTest
 });
 
 it('starts image workers without the service runtime', serviceCompositionTests, async () => {
-  const workers = (await readdir('dist')).filter((name) => name.endsWith('-worker.mjs'));
-  expect(workers.length).toBeGreaterThan(0);
+  const workers = (await readdir('dist')).filter((name) => name.endsWith('-worker.mjs')).sort();
+  expect(workers).toEqual([
+    'gain-map-base-worker.mjs',
+    'hdr-sdr-still-worker.mjs',
+    'hdr-webp-worker.mjs',
+    'inspect-worker.mjs',
+    'rendition-worker.mjs',
+    'supplementary-worker.mjs',
+  ]);
   const libraries = await Promise.all(
     workers.map(async (name) => {
-      const { external } = await importsFrom(resolve('dist', name));
+      const visited = new Set<string>();
+      const external = new Set<string>();
+      const pending = [resolve('dist', name)];
+      for (let next = pending.shift(); next; next = pending.shift()) {
+        const graph = await importsFrom(next, visited);
+        for (const item of graph.external) external.add(item);
+        for (const target of graph.deferred) if (!visited.has(target)) pending.push(target);
+      }
       return [name, [...external].filter((module) => !module.startsWith('node:')).sort()] as const;
     })
   );

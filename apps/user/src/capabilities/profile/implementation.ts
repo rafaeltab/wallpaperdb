@@ -6,6 +6,7 @@ import type {
   PictureAsset,
   Profile,
   ProfileDecision,
+  ProfilePictureHdr,
   ProfilePolicy,
   ProfilePrincipal,
   ProfileRejection,
@@ -476,7 +477,8 @@ export function describeOwnerProfile(
   history: Array<{ handle: string; eligibleUntil: string }>,
   claims: readonly { handle: string; profileId: string }[],
   pictureImportStatus: OwnerProfile['pictureImportStatus'],
-  policy: ProfilePolicy
+  policy: ProfilePolicy,
+  pictureHdr?: ProfilePictureHdr | null
 ): OwnerProfile {
   const retained = new Set(
     aliases.filter((alias) => alias.expiresAt === null).map((alias) => alias.handle)
@@ -486,6 +488,7 @@ export function describeOwnerProfile(
   );
   return {
     ...profile,
+    ...(pictureHdr ? { pictureHdr } : {}),
     aliases,
     pictureImportStatus,
     biographyMaxLength: policy.profileBiographyMaxLength,

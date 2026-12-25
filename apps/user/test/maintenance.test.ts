@@ -36,6 +36,7 @@ it(
             Layer.succeed(MaintenanceStore, {
               dueAliases: () => Effect.succeed([]),
               recordWallpaperOwnership: () => Effect.void,
+              recordAssetCapabilities: () => Effect.void,
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
               pendingEvents: () =>
@@ -94,6 +95,7 @@ it(
             Layer.succeed(MaintenanceStore, {
               dueAliases: () => Effect.succeed([]),
               recordWallpaperOwnership: () => Effect.void,
+              recordAssetCapabilities: () => Effect.void,
               pendingEvents: () => Effect.succeed([]),
               markPublished: () => Effect.void,
               expiredEvents: (cutoff, after) =>
@@ -155,6 +157,7 @@ it(
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
               recordWallpaperOwnership: () => Effect.void,
+              recordAssetCapabilities: () => Effect.void,
               dueAliases: () =>
                 Effect.succeed(
                   ['broken', 'completed', 'skipped'].map((handle) => ({
@@ -216,6 +219,7 @@ it(
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
               recordWallpaperOwnership: () => Effect.void,
+              recordAssetCapabilities: () => Effect.void,
               pendingEvents: (after) =>
                 Effect.succeed(
                   [...pending]

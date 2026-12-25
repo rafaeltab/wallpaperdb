@@ -1,5 +1,5 @@
 import { Context, Data, type Effect } from 'effect';
-import type { AliasClaimReference } from '../profile/index.js';
+import type { AliasClaimReference, ProfilePictureHdr } from '../profile/index.js';
 
 export class MaintenanceFailure extends Data.TaggedError('MaintenanceFailure')<{
   readonly operation: string;
@@ -25,6 +25,13 @@ export interface WallpaperOwnership {
   readonly profileId: string;
 }
 
+export interface AssetPictureCapabilities {
+  readonly assetId: string;
+  readonly revision: bigint;
+  readonly terminal: boolean;
+  readonly hdr: ProfilePictureHdr | null;
+}
+
 /** Reads only unpublished Profile events in stable creation/identity order, in pages of 100. */
 export interface MaintenanceStore {
   /** Due aliases in expiry/Handle order, at most 100. Expiry must recheck the claim before changing it. */
@@ -43,6 +50,10 @@ export interface MaintenanceStore {
   deleteExpiredEvent(id: string, cutoff: Date): Effect.Effect<boolean, MaintenanceFailure>;
   /** The first accepted owner remains immutable under concurrent duplicates and later conflicting facts. */
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
+  /** Records the latest revision of an Asset's compact HDR picture facts; terminal snapshots are final. */
+  recordAssetCapabilities(
+    capabilities: AssetPictureCapabilities
+  ): Effect.Effect<void, MaintenanceFailure>;
 }
 
 export const MaintenanceStore = Context.Service<MaintenanceStore>(
@@ -69,6 +80,9 @@ export interface Maintenance {
     isStopping?: () => boolean
   ): Effect.Effect<{ deleted: number; failed: number }, MaintenanceFailure>;
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
+  recordAssetCapabilities(
+    capabilities: AssetPictureCapabilities
+  ): Effect.Effect<void, MaintenanceFailure>;
 }
 
 export const Maintenance = Context.Service<Maintenance>('wallpaperdb.user.maintenance.Maintenance');

@@ -29,7 +29,15 @@ export interface Profile {
   updatedAt: Date;
 }
 
+/** Compact qualified HDR delivery facts for a Profile picture Asset. */
+export interface ProfilePictureHdr {
+  readonly format: 'avif' | 'jpg' | 'png' | 'webp';
+  readonly motion: 'static' | 'animated';
+  readonly gamut: 'srgb' | 'p3' | 'rec2020';
+}
+
 export interface OwnerProfile extends Profile {
+  pictureHdr?: ProfilePictureHdr | null;
   biographyMaxLength: number;
   pictureImportStatus: 'pending' | 'retrying' | 'complete';
   pictureUploadLimits: { maxBytes: number; maxPixels: number; maxDecodedBytes: number };

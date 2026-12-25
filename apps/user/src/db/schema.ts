@@ -2,7 +2,9 @@ import type { ProfileCreatedEvent, ProfileUpdatedEvent } from '@wallpaperdb/even
 import type { PictureAttachment } from '../capabilities/picture-attachments/index.js';
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   bigserial,
+  boolean,
   check,
   index,
   integer,
@@ -146,6 +148,15 @@ export const wallpaperOwnership = pgTable('wallpaper_ownership', {
 });
 export type WallpaperOwnership = typeof wallpaperOwnership.$inferSelect;
 export type NewWallpaperOwnership = typeof wallpaperOwnership.$inferInsert;
+
+export const pictureAssetCapabilities = pgTable('picture_asset_capabilities', {
+  assetId: text('asset_id').primaryKey(),
+  revision: bigint('revision', { mode: 'bigint' }).notNull(),
+  terminal: boolean('terminal').notNull().default(false),
+  hdrFormat: text('hdr_format'),
+  hdrMotion: text('hdr_motion'),
+  hdrGamut: text('hdr_gamut'),
+});
 
 export const pictureAttachmentIntents = pgTable(
   'picture_attachment_intents',

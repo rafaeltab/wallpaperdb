@@ -193,6 +193,7 @@ it(
       const protectedManager = await operator.jetstreamManager();
       await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
       await manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
+      await manager.streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] });
       await protectedManager.streams.add({
         name: 'ASSET_COMMANDS',
         subjects: ['asset.commands.wallpaper.create'],

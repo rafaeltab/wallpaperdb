@@ -1,6 +1,11 @@
 import { Clock, Effect, Layer } from 'effect';
 import { Profiles } from '../profile/index.js';
-import type { DueAlias, EventReference, WallpaperOwnership } from './contract.js';
+import type {
+  AssetPictureCapabilities,
+  DueAlias,
+  EventReference,
+  WallpaperOwnership,
+} from './contract.js';
 import {
   Maintenance,
   type MaintenanceFailure,
@@ -72,6 +77,9 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
         ),
         recordWallpaperOwnership: Effect.fn('profiles.record-wallpaper-ownership')(
           (ownership: WallpaperOwnership) => store.recordWallpaperOwnership(ownership)
+        ),
+        recordAssetCapabilities: Effect.fn('profiles.record-asset-capabilities')(
+          (capabilities: AssetPictureCapabilities) => store.recordAssetCapabilities(capabilities)
         ),
         cleanupEvents: Effect.fn('profiles.cleanup-events')((now, isStopping = () => false) =>
           cleanupEvents(

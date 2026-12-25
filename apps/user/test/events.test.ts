@@ -102,6 +102,7 @@ beforeAll(async () => {
   const manager = await connection.jetstreamManager();
   await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
   await manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
+  await manager.streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] });
 });
 beforeEach(async () => {
   await sql`truncate outbox_events, wallpaper_ownership, handle_claims, profiles cascade`;
@@ -117,6 +118,17 @@ afterAll(async () => {
   await nats?.stop();
   await database?.stop();
 });
+const unused = () => Effect.die('Unexpected maintenance task');
+const maintenanceStub = (
+  recordWallpaperOwnership: Maintenance['recordWallpaperOwnership'] = unused
+): Maintenance => ({
+  publishPending: unused,
+  cleanupEvents: unused,
+  expireAliases: unused,
+  recordAssetCapabilities: unused,
+  recordWallpaperOwnership,
+});
+
 function adapters(pictureBucket = 'profile-pictures') {
   const options = {
     url: nats.getConnectionUrl(),
@@ -484,15 +496,12 @@ it(
       shutdownTimeoutMs: 200,
     };
     const accepted: string[] = [];
-    const unused = () => Effect.die('Unexpected maintenance task');
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: (ownership) =>
               Effect.sync(() => {
                 accepted.push(ownership.wallpaperId);
@@ -539,15 +548,12 @@ it(
       shutdownTimeoutMs: 200,
     };
     const attempts: number[] = [];
-    const unused = () => Effect.die('Unexpected maintenance task');
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: () =>
               Effect.suspend(() => {
                 attempts.push(Date.now());
@@ -609,16 +615,13 @@ it(
     };
     const blockerStarted = await Effect.runPromise(Deferred.make<void>());
     const releaseBlocker = await Effect.runPromise(Deferred.make<void>());
-    const unused = () => Effect.die('Unexpected maintenance task');
     const replica = (failFirst: boolean) => {
       const maintenance = Layer.effect(
         Maintenance,
         Effect.gen(function* () {
           const store = yield* MaintenanceStore;
           return Maintenance.of({
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: (ownership) =>
               failFirst && ownership.wallpaperId === 'wp_replica-retry'
                 ? Effect.fail(new MaintenanceFailure({ operation: 'project', cause: 'offline' }))
@@ -694,19 +697,11 @@ it.each([20, 200])(
       retryDelayMs,
       shutdownTimeoutMs: 200,
     };
-    const unused = () => Effect.die('Invalid input must not enter the capability');
     const startConsumer = () =>
       ManagedRuntime.make(
         ownershipConsumerLayer(options).pipe(
           Layer.provide(brokerLayer(options)),
-          Layer.provide(
-            Layer.succeed(Maintenance, {
-              publishPending: unused,
-              cleanupEvents: unused,
-              expireAliases: unused,
-              recordWallpaperOwnership: unused,
-            })
-          )
+          Layer.provide(Layer.succeed(Maintenance, maintenanceStub()))
         )
       );
     let runtime = startConsumer();
@@ -816,16 +811,13 @@ it(
     };
     const started = Effect.runSync(Deferred.make<void>());
     const finish = Effect.runSync(Deferred.make<void>());
-    const unused = () => Effect.die('Unexpected maintenance task');
     let completed = 0;
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: () =>
               Deferred.succeed(started, undefined).pipe(
                 Effect.andThen(Deferred.await(finish)),
@@ -877,15 +869,12 @@ it(
     };
     const started = Effect.runSync(Deferred.make<void>());
     let interrupted = false;
-    const unused = () => Effect.die('Unexpected maintenance task');
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: () =>
               Deferred.succeed(started, undefined).pipe(
                 Effect.andThen(Effect.never),
@@ -934,15 +923,12 @@ it(
       shutdownTimeoutMs: 200,
     };
     const accepted: string[] = [];
-    const unused = () => Effect.die('Unexpected maintenance task');
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: (ownership) =>
               Effect.sync(() => {
                 accepted.push(ownership.wallpaperId);
@@ -1018,15 +1004,12 @@ it(
       shutdownTimeoutMs: 200,
     };
     const accepted: Array<{ wallpaperId: string; profileId: string }> = [];
-    const unused = () => Effect.die('Unexpected maintenance task');
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: (ownership) =>
               Effect.sync(() => {
                 accepted.push(ownership);
@@ -1123,15 +1106,12 @@ it(
       shutdownTimeoutMs: 200,
     };
     const accepted: Array<{ wallpaperId: string; profileId: string }> = [];
-    const unused = () => Effect.die('Unexpected maintenance task');
     const runtime = ManagedRuntime.make(
       ownershipConsumerLayer(options).pipe(
         Layer.provide(brokerLayer(options)),
         Layer.provide(
           Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
+            ...maintenanceStub(),
             recordWallpaperOwnership: (ownership) =>
               Effect.sync(() => {
                 accepted.push(ownership);

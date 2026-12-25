@@ -3,9 +3,10 @@ import { context, trace } from '@opentelemetry/api';
 import { Context, Effect, FiberSet, Layer } from 'effect';
 import type { Admission } from './capabilities/admission/index.js';
 import type { Availability } from './capabilities/availability/index.js';
+import type { Backfills } from './capabilities/backfill/index.js';
 import type { Catalogue } from './capabilities/catalogue/index.js';
 
-export type HttpServices = Catalogue | Admission | Availability;
+export type HttpServices = Catalogue | Admission | Availability | Backfills;
 
 /** Built once with the application, after the process has initialized the SDK. */
 export const gatewayTracingLayer = OtelTracer.layerWithoutOtelTracer.pipe(

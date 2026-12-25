@@ -10,11 +10,13 @@ export class SearchProtocolError extends Data.TaggedError('SearchProtocolError')
   readonly message: string;
 }> {}
 
+/** Sends one request that ends with the scope of the client. */
+export type SearchRequest = <T>(
+  send: () => Promise<T> & { abort(): void }
+) => Effect.Effect<T, SearchRequestError>;
 export interface SearchStorage {
   readonly client: Client;
-  readonly request: <T>(
-    send: () => Promise<T> & { abort(): void }
-  ) => Effect.Effect<T, SearchRequestError>;
+  readonly request: SearchRequest;
 }
 
 const protocolError = (message: string) =>

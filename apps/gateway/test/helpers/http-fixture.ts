@@ -9,6 +9,7 @@ import {
   availabilityLayer,
 } from '../../src/capabilities/availability/index.js';
 import { memoryQuotaLayer, quietAdmissionTelemetry } from './quota.js';
+import { Backfills } from '../../src/capabilities/backfill/index.js';
 import { Catalogue } from '../../src/capabilities/catalogue/index.js';
 import { createHttpApp, type HttpConfig } from '../../src/http/index.js';
 
@@ -16,6 +17,7 @@ export interface HttpTestServices {
   readonly catalogue: Catalogue;
   readonly admission: Admission;
   readonly availability: Availability;
+  readonly backfills: Backfills;
 }
 export const httpConfig: HttpConfig = {
   trustedProxies: [],
@@ -31,6 +33,13 @@ export const httpConfig: HttpConfig = {
   graphqlMaxBatchSize: 10,
   graphqlIntrospectionEnabled: true,
   quotaCapacity: 1000000,
+  projectionVersion: 1,
+};
+export const noBackfills: Backfills = {
+  catalogue: () => Effect.succeed('complete'),
+  start: () => Effect.succeed({ _tag: 'UnknownSource' }),
+  status: () => Effect.succeed([]),
+  advance: () => Effect.void,
 };
 export class EmptyCatalogue implements Catalogue {
   searchProfiles() {
@@ -81,6 +90,7 @@ export function httpTestLayer(
 ) {
   return Layer.mergeAll(
     Layer.succeed(Catalogue, ports.catalogue ?? new EmptyCatalogue()),
+    Layer.succeed(Backfills, ports.backfills ?? noBackfills),
     ports.admission
       ? Layer.succeed(Admission, ports.admission)
       : admissionLayer({
@@ -95,6 +105,7 @@ export function httpTestLayer(
           Layer.provide(
             Layer.succeed(AvailabilityProbe, {
               inspect: () => Effect.succeed({ nats: true, opensearch: true, otel: true }),
+              catalogue: () => Effect.succeed('complete'),
             })
           )
         )

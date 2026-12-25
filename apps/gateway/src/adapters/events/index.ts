@@ -20,7 +20,6 @@ import {
   AckPolicy,
   connect,
   DiscardPolicy,
-  ErrorCode,
   headers,
   StorageType,
   type ConsumerInfo,
@@ -32,7 +31,9 @@ import {
   type NatsConnection,
 } from 'nats';
 import { ProjectCatalogue, type ProjectionOutcome } from '../../capabilities/projection/index.js';
-import { StartupDiagnostic } from '../../startup-diagnostics.js';
+import { LiveProjection, LiveProjectionUnavailable } from '../../capabilities/backfill/index.js';
+import { broker, brokerError, notFound } from './broker.js';
+import { catchUp } from './catch-up.js';
 import { deliveryLimit, subjectId } from './changes.js';
 import { ensureMessageBudgets, quarantineMessageBytes } from './message-budget.js';
 import { type Subscription, subscriptions } from './subscriptions.js';
@@ -135,51 +136,6 @@ export class NatsProjectionStartupError extends Schema.TaggedError<NatsProjectio
   'NatsProjectionStartupError',
   { cause: Schema.Defect() }
 ) {}
-
-class BrokerError extends Schema.TaggedError<BrokerError>()('BrokerError', {
-  operation: Schema.String,
-  diagnostic: StartupDiagnostic,
-  cause: Schema.Defect(),
-}) {}
-
-const decodeBrokerCode = Schema.decodeUnknownOption(
-  Schema.Struct({
-    code: Schema.Union([
-      Schema.Enum(ErrorCode),
-      Schema.Literals([
-        'ECONNREFUSED',
-        'ECONNRESET',
-        'ETIMEDOUT',
-        'ENOTFOUND',
-        'EAI_AGAIN',
-        'EHOSTUNREACH',
-        'ENETUNREACH',
-        'EPIPE',
-      ]),
-    ]),
-  })
-);
-
-function brokerError(operation: string, cause: unknown): BrokerError {
-  return new BrokerError({
-    operation,
-    cause,
-    diagnostic: {
-      dependency: 'nats',
-      operation,
-      code: Option.match(decodeBrokerCode(cause), {
-        onNone: () => 'UnknownError',
-        onSome: ({ code }) => code,
-      }),
-    },
-  });
-}
-
-const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
-
-function broker<A>(operation: string, run: () => Promise<A>): Effect.Effect<A, BrokerError> {
-  return Effect.tryPromise({ try: run, catch: (cause) => brokerError(operation, cause) });
-}
 
 const quarantineMaxAge = 14 * 24 * 60 * 60 * 1_000_000_000;
 
@@ -471,9 +427,12 @@ const closeConnection = Effect.fn('catalogue.events.close')(function* (
 
 export function natsProjectionLayer(
   options: NatsProjectionOptions
-): Layer.Layer<NatsProjectionConsumer, NatsProjectionStartupError, ProjectCatalogue> {
-  return Layer.effect(
-    NatsProjectionConsumer,
+): Layer.Layer<
+  NatsProjectionConsumer | LiveProjection,
+  NatsProjectionStartupError,
+  ProjectCatalogue
+> {
+  return Layer.effectContext(
     Effect.gen(function* () {
       const timeout = options.shutdownTimeoutMs ?? 5000;
       const connection = yield* Effect.acquireRelease(
@@ -539,10 +498,21 @@ export function natsProjectionLayer(
           );
         })
       );
-      return NatsProjectionConsumer.of({
+      const consumer = NatsProjectionConsumer.of({
         check: () =>
           Ref.get(healthy).pipe(Effect.map((healthy) => healthy && !connection.isClosed())),
       });
+      const live = LiveProjection.of({
+        catchUp: () =>
+          catchUp(
+            manager,
+            current.map((subscription) => ({
+              stream: sourceStream(subscription, options),
+              durable: subscription.durable,
+            }))
+          ).pipe(Effect.mapError((cause) => new LiveProjectionUnavailable({ cause }))),
+      });
+      return Context.make(NatsProjectionConsumer, consumer).pipe(Context.add(LiveProjection, live));
     }).pipe(Effect.mapError((cause) => new NatsProjectionStartupError({ cause })))
   );
 }

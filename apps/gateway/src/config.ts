@@ -13,6 +13,7 @@ const urlString = Schema.String.check(
 );
 const positiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
 const boundedPort = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));
+const secret = Schema.Redacted(Schema.String.check(Schema.isMinLength(32)));
 const positive = (name: string, fallback: number) =>
   Configuration.schema(positiveInteger, name).pipe(Configuration.withDefault(fallback));
 const boolean = (name: string, fallback: boolean) =>
@@ -22,6 +23,11 @@ const boolean = (name: string, fallback: boolean) =>
   );
 const optional = <A>(config: Configuration.Config<A>) =>
   config.pipe(Configuration.option, Configuration.map(Option.getOrUndefined));
+/** The example environment leaves a credential empty until one is generated. */
+const optionalSecret = (name: string) =>
+  optional(Configuration.schema(Schema.Union([Schema.Literal(''), secret]), name)).pipe(
+    Configuration.map((value) => value || undefined)
+  );
 
 function proxyAddresses(value: string): string[] {
   return value.trim() === '' ? [] : value.split(',').map((address) => address.trim());
@@ -139,10 +145,9 @@ export const gatewayConfig = Effect.gen(function* () {
     quotaFallbackCapacity: positive('QUOTA_FALLBACK_CAPACITY', 100000),
     quotaFallbackRefillMs: positive('QUOTA_FALLBACK_REFILL_MS', 60000),
     quotaFallbackMaxVisitors: positive('QUOTA_FALLBACK_MAX_VISITORS', 10000),
-    cursorSecret: Configuration.schema(
-      Schema.Redacted(Schema.String.check(Schema.isMinLength(32))),
-      'CURSOR_SECRET'
-    ),
+    cursorSecret: Configuration.schema(secret, 'CURSOR_SECRET'),
+    backfillServiceToken: optionalSecret('GATEWAY_BACKFILL_SERVICE_TOKEN'),
+    operatorToken: optionalSecret('GATEWAY_OPERATOR_TOKEN'),
     cursorExpirationMs: positive('CURSOR_EXPIRATION_MS', 7 * 24 * 60 * 60 * 1000),
   });
 }).pipe(

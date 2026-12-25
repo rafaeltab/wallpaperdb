@@ -4,7 +4,17 @@ import type { Socket } from 'node:net';
 import cors from '@fastify/cors';
 import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { Cause, Effect, Exit, Latch, Layer, ManagedRuntime, Option, Schema } from 'effect';
+import {
+  Cause,
+  Effect,
+  Exit,
+  Latch,
+  Layer,
+  ManagedRuntime,
+  Option,
+  type Redacted,
+  Schema,
+} from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { GraphQLError, NoSchemaIntrospectionCustomRule } from 'graphql';
 import mercurius from 'mercurius';
@@ -12,6 +22,8 @@ import { Admission } from '../capabilities/admission/index.js';
 import { Availability } from '../capabilities/availability/index.js';
 import { createGraphql } from '../graphql/index.js';
 import { HttpExecution, httpExecutionLayer, type HttpServices } from '../runtime.js';
+import { installBackfills } from './backfills.js';
+import { problem, problems } from './problems.js';
 import { inspectOperation } from './security.js';
 import { installAdmissionSchema } from './admission-schema.js';
 
@@ -30,6 +42,8 @@ export interface HttpConfig {
   readonly graphqlMaxBatchSize: number;
   readonly graphqlIntrospectionEnabled: boolean;
   readonly quotaCapacity: number;
+  readonly projectionVersion: number;
+  readonly operatorToken?: Redacted.Redacted;
 }
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -42,10 +56,6 @@ declare module 'fastify' {
   interface FastifyRequest {
     gatewaySignal?: AbortSignal;
   }
-}
-const problems = 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/';
-function problem(status: number, type: string, title: string) {
-  return { type: `${problems}${type}.md`, title, status };
 }
 function isGraphql(url: string) {
   return url.split('?')[0] === '/graphql';
@@ -209,12 +219,14 @@ function installHealth(app: FastifyInstance, execution: HttpExecution['Service']
     {
       schema: {
         summary: 'Readiness check',
-        description: 'Reports whether the gateway has initialized and can accept traffic.',
+        description:
+          'Reports whether the gateway has initialized, has a complete catalogue and can accept traffic.',
         tags: ['Health'],
         response: {
           200: { description: 'Service is ready to accept traffic', $ref: 'ReadyResponse#' },
           503: {
-            description: 'Connections are not initialized or the service is shutting down',
+            description:
+              'Connections are not initialized, the catalogue is incomplete or the service is shutting down',
             content: {
               'application/problem+json': {
                 schema: {
@@ -400,6 +412,7 @@ export async function createHttpApp<E>(
       }
     });
     installHealth(app, execution);
+    installBackfills(app, execution, config);
     return app;
   } catch (error) {
     const cleanup = await Effect.runPromiseExit(

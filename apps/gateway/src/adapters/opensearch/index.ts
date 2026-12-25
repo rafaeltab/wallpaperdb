@@ -13,12 +13,14 @@ import {
   ProjectionUnavailable,
   type ProjectionWrite,
 } from '../../capabilities/projection/index.js';
+import { BackfillStore } from '../../capabilities/backfill/index.js';
 import { TombstonesUnavailable, TombstoneStore } from '../../capabilities/tombstones/index.js';
-import { assetCapabilitiesIndexMapping, assetEnded, joinAsset } from './asset-capabilities.js';
-import { assetColorsIndexMapping, joinAssetColors } from './asset-colors.js';
+import { assetEnded, joinAsset } from './asset-capabilities.js';
+import { joinAssetColors } from './asset-colors.js';
 import {
   getDocument,
   SearchProtocolError,
+  type SearchRequest,
   SearchRequestError,
   writeConditionally,
 } from './conditional-write.js';
@@ -32,9 +34,14 @@ import {
   wallpaperResponse,
   wallpaperSearchResponse,
 } from './documents.js';
+import {
+  type CatalogueIndices,
+  catalogueIndices,
+  type IndexOptions,
+  openIndices,
+} from './catalogue-indices.js';
 import { searchFailure } from './failures.js';
-import { ensureIndex, type OpenSearchStartupError, startupFailure } from './indices.js';
-import { profilesIndexMapping, wallpapersIndexMapping } from './mappings.js';
+import { type OpenSearchStartupError, startupFailure } from './indices.js';
 import { readProfile, readProfileByHandle, readProfiles, readSearchProfiles } from './profiles.js';
 import { searchBody } from './query.js';
 import { profileUpdate } from './scripts.js';
@@ -50,20 +57,17 @@ import {
 } from './wallpaper-projection.js';
 
 export { profilePictureHdr } from './asset-capabilities.js';
-export interface OpenSearchGatewayOptions {
+export interface OpenSearchGatewayOptions extends IndexOptions {
   readonly url: string;
   readonly username?: string;
   readonly password?: string;
-  readonly wallpaperIndex?: string;
-  readonly profileIndex?: string;
-  readonly assetColorsIndex?: string;
-  readonly assetCapabilitiesIndex?: string;
 }
 export interface OpenSearchGateway {
   readonly read: CatalogueRead;
   readonly projectionStore: ProjectionStore;
   check(): Effect.Effect<boolean>;
 }
+export { OpenSearchStartupError } from './indices.js';
 export const OpenSearchGateway = Context.Service<OpenSearchGateway>(
   'wallpaperdb.gateway.opensearch.OpenSearchGateway'
 );
@@ -71,13 +75,10 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
   constructor(
     readonly client: Client,
     private readonly active: Set<{ abort(): void }>,
-    private readonly wallpapers: string,
-    private readonly profilesIndex: string,
-    private readonly assetColors: string,
-    private readonly assetCapabilities: string
+    private readonly indices: CatalogueIndices
   ) {}
 
-  readonly request = <T>(send: () => Promise<T> & { abort(): void }) =>
+  readonly request: SearchRequest = (send) =>
     Effect.tryPromise({
       try: (signal) => {
         const request = send();
@@ -99,7 +100,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     read(
       'get',
       Effect.gen({ self: this }, function* () {
-        const result = yield* getDocument(this, this.wallpapers, id);
+        const result = yield* getDocument(this, this.indices.wallpapers, id);
         if (result === null) return null;
         const { userId, deleted, asset } = (yield* partialWallpaperResponse(result))._source;
         if (deleted === true || userId === undefined || asset?.deliverable !== true) return null;
@@ -107,30 +108,27 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       })
     )
   );
-  private get profileIndices() {
-    return { profiles: this.profilesIndex, assetCapabilities: this.assetCapabilities };
-  }
-
   readonly profile = Effect.fn('catalogue.storage.profile')((id: string) =>
-    read('get', readProfile(this, this.profileIndices, id))
+    read('get', readProfile(this, this.indices, id))
   );
   readonly profileByHandle = Effect.fn('catalogue.storage.profile-by-handle')((handle: string) =>
-    read('search', readProfileByHandle(this, this.profileIndices, handle))
+    read('search', readProfileByHandle(this, this.indices, handle))
   );
   readonly searchProfiles = Effect.fn('catalogue.storage.search-profiles')(
     (selection: ProfileSearchSelection) =>
-      read('search', readSearchProfiles(this, this.profileIndices, selection))
+      read('search', readSearchProfiles(this, this.indices, selection))
   );
   readonly profiles = Effect.fn('catalogue.storage.profiles')((ids: string[]) =>
-    read('mget', readProfiles(this, this.profileIndices, ids))
+    read('mget', readProfiles(this, this.indices, ids))
   );
   private readonly searchPage = Effect.fn('catalogue.storage.search-page')(
     (selection: SearchSelection) =>
       Effect.gen({ self: this }, function* () {
         const result = yield* this.request(() =>
-          this.client.search({ index: this.wallpapers, body: searchBody(selection) })
+          this.client.search({ index: this.indices.wallpapers, body: searchBody(selection) })
         );
-        return (yield* wallpaperSearchResponse(selection, this.wallpapers)(result.body)).hits;
+        return (yield* wallpaperSearchResponse(selection, this.indices.wallpapers)(result.body))
+          .hits;
       })
   );
   readonly search = Effect.fn('catalogue.storage.search')((selection: SearchSelection) =>
@@ -164,7 +162,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
         }
         yield* recordTelemetry(() =>
           recordHistogram('opensearch.search.results', hits.total.value, {
-            'opensearch.index': this.wallpapers,
+            'opensearch.index': this.indices.wallpapers,
           })
         );
         return {
@@ -211,7 +209,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
               };
         const result = yield* this.request(() =>
           this.client.update({
-            index: this.profilesIndex,
+            index: this.indices.profiles,
             id: document.id,
             body: profileUpdate(document),
             refresh: true,
@@ -239,7 +237,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
         const result = yield* this.request(() =>
           this.client.deleteByQuery({
             // Every index listed here stores when a tombstone was created as `deletedAt`.
-            index: [this.profilesIndex, this.wallpapers],
+            index: [this.indices.profiles, this.indices.wallpapers],
             body: expiredTombstones(instant),
             conflicts: 'proceed',
             refresh: true,
@@ -254,7 +252,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     change: WallpaperChange
   ) {
     const { written } = yield* writeConditionally(this, {
-      index: this.wallpapers,
+      index: this.indices.wallpapers,
       id: change.wallpaperId,
       decode: storedWallpaperResponse,
       identifies: (document) => document.wallpaperId === change.wallpaperId,
@@ -270,7 +268,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     onlyStored = false
   ) {
     const { written } = yield* writeConditionally(this, {
-      index: this.wallpapers,
+      index: this.indices.wallpapers,
       id: wallpaperId,
       decode: deletableWallpaperResponse,
       identifies: (document) => document.wallpaperId === wallpaperId,
@@ -293,7 +291,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     this: SearchProjection,
     change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' }>
   ) {
-    const { written, asset } = yield* joinAsset(this, this.assetCapabilities, change);
+    const { written, asset } = yield* joinAsset(this, this.indices.assetCapabilities, change);
     const { occurrence, wallpaperId, profileId, assetId } = change;
     if (asset.terminal)
       return projectionWrite(yield* this.endWallpaper(wallpaperId, asset.deletedAt, change));
@@ -312,7 +310,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     this: SearchProjection,
     change: Extract<ProjectionChange, { _tag: 'AssetCapabilitiesAnnounced' }>
   ) {
-    const { written, asset } = yield* joinAsset(this, this.assetCapabilities, change);
+    const { written, asset } = yield* joinAsset(this, this.indices.assetCapabilities, change);
     const { assetId, wallpaperId } = asset;
     if (wallpaperId === undefined) return projectionWrite(written);
     const joined = yield* asset.terminal
@@ -330,8 +328,11 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     this: SearchProjection,
     change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' | 'AssetColorsMeasured' }>
   ) {
-    const { written, joined } = yield* joinAssetColors(this, this.assetColors, change);
-    if (joined === null || (yield* assetEnded(this, this.assetCapabilities, change.assetId)))
+    const { written, joined } = yield* joinAssetColors(this, this.indices.assetColors, change);
+    if (
+      joined === null ||
+      (yield* assetEnded(this, this.indices.assetCapabilities, change.assetId))
+    )
       return written;
     return (yield* this.applyWallpaper(joined)) || written;
   });
@@ -350,7 +351,7 @@ function read<T, E>(
 export function openSearchLayer(
   options: OpenSearchGatewayOptions
 ): Layer.Layer<
-  OpenSearchGateway | CatalogueRead | ProjectionStore | TombstoneStore,
+  OpenSearchGateway | CatalogueRead | ProjectionStore | TombstoneStore | BackfillStore,
   OpenSearchStartupError
 > {
   return Layer.effectContext(
@@ -377,22 +378,9 @@ export function openSearchLayer(
             );
           })
       );
-      const wallpapers = options.wallpaperIndex ?? 'wallpapers';
-      const profiles = options.profileIndex ?? 'profiles';
-      const assetColors = options.assetColorsIndex ?? 'asset-colors';
-      const assetCapabilities = options.assetCapabilitiesIndex ?? 'asset-capabilities';
-      const adapter = new SearchProjection(
-        client,
-        active,
-        wallpapers,
-        profiles,
-        assetColors,
-        assetCapabilities
-      );
-      yield* ensureIndex(adapter, wallpapers, wallpapersIndexMapping);
-      yield* ensureIndex(adapter, profiles, profilesIndexMapping);
-      yield* ensureIndex(adapter, assetColors, assetColorsIndexMapping);
-      yield* ensureIndex(adapter, assetCapabilities, assetCapabilitiesIndexMapping);
+      const indices = catalogueIndices(options);
+      const adapter = new SearchProjection(client, active, indices);
+      const backfills = yield* openIndices(adapter.request, client, indices, options);
       const gateway: OpenSearchGateway = {
         read: adapter,
         projectionStore: adapter,
@@ -408,7 +396,8 @@ export function openSearchLayer(
       return Context.make(OpenSearchGateway, gateway).pipe(
         Context.add(CatalogueRead, adapter),
         Context.add(ProjectionStore, adapter),
-        Context.add(TombstoneStore, adapter)
+        Context.add(TombstoneStore, adapter),
+        Context.add(BackfillStore, backfills)
       );
     })
   );

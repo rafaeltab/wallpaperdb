@@ -27,16 +27,18 @@ export const availabilityLayer: Layer.Layer<Availability, never, AvailabilityPro
       shuttingDown: boolean,
       initialized: boolean
     ): Effect.fn.Return<Readiness> {
-      const now = yield* DateTime.now;
-      return {
-        ready: !shuttingDown && initialized,
-        timestamp: DateTime.formatIso(now),
-        ...(shuttingDown
-          ? { reason: messages.shuttingDown }
-          : !initialized
-            ? { reason: messages.notInitialized }
-            : {}),
-      };
+      const timestamp = DateTime.formatIso(yield* DateTime.now);
+      const unready = (reason: string) => ({ ready: false, timestamp, reason });
+      if (shuttingDown) return unready(messages.shuttingDown);
+      if (!initialized) return unready(messages.notInitialized);
+      switch (yield* probe.catalogue()) {
+        case 'backfilling':
+          return unready(messages.backfilling);
+        case 'catching-up':
+          return unready(messages.catchingUp);
+        case 'complete':
+          return { ready: true, timestamp };
+      }
     });
     return Availability.of({ health, ready });
   })

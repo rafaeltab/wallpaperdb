@@ -80,9 +80,6 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     await recordEntry();
     const [announcement] = await run(MaintenanceStore.use((store) => store.pendingEvents()));
     expect(announcement).toBeDefined();
-    await run(
-      MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
-    );
     const confirmDue = async () => {
       for (;;) {
         const command = await run(
@@ -106,6 +103,12 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, now)));
     await confirmDue();
     await recordEntry();
+    // An unpublished profile.deleted announcement keeps the fence row alive so pendingEvents sees it.
+    await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
+    expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
+    await run(
+      MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
+    );
     expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1 });
     await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
     expect(await rowsMentioning('owner')).toEqual({});
@@ -177,8 +180,10 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   it('announces a repeated erasure once and forgets the announcement after publication', async () => {
     await create('owner', 'ada');
     await erase();
+    await recordEntry();
     const pending = () => run(MaintenanceStore.use((store) => store.pendingEvents()));
     const [announcement] = await pending();
+    expect(announcement).toBeDefined();
     await erase();
     expect(await pending()).toEqual([announcement]);
     await run(

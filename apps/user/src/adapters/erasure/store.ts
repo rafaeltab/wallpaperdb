@@ -22,6 +22,7 @@ import {
   erasureCommands,
   erasureReceipts,
   erasureReceiptTokens,
+  outboxEvents,
   profileErasures,
 } from '../../db/schema.js';
 import {
@@ -371,27 +372,37 @@ export const erasureStoreLayer = Layer.effect(
         }),
       removeExpired: (now, completedBefore) =>
         query('remove-expired', async (db) => {
-          await db
-            .delete(profileErasures)
-            .where(
-              and(
-                lte(profileErasures.expiresAt, now),
-                isNull(profileErasures.ledgerDueAt),
-                inArray(
-                  profileErasures.receiptId,
-                  db
-                    .select({ id: erasureReceipts.id })
-                    .from(erasureReceipts)
-                    .where(eq(erasureReceipts.identityDeleted, true))
-                ),
-                notExists(
-                  db
-                    .select({ id: erasureCommands.id })
-                    .from(erasureCommands)
-                    .where(eq(erasureCommands.profileId, profileErasures.profileId))
-                )
+          await db.delete(profileErasures).where(
+            and(
+              lte(profileErasures.expiresAt, now),
+              isNull(profileErasures.ledgerDueAt),
+              inArray(
+                profileErasures.receiptId,
+                db
+                  .select({ id: erasureReceipts.id })
+                  .from(erasureReceipts)
+                  .where(eq(erasureReceipts.identityDeleted, true))
+              ),
+              notExists(
+                db
+                  .select({ id: erasureCommands.id })
+                  .from(erasureCommands)
+                  .where(eq(erasureCommands.profileId, profileErasures.profileId))
+              ),
+              notExists(
+                db
+                  .select({ id: outboxEvents.id })
+                  .from(outboxEvents)
+                  .where(
+                    and(
+                      eq(outboxEvents.aggregateId, profileErasures.profileId),
+                      eq(outboxEvents.subject, 'profile.deleted'),
+                      isNull(outboxEvents.publishedAt)
+                    )
+                  )
               )
-            );
+            )
+          );
           await db
             .delete(erasureReceipts)
             .where(

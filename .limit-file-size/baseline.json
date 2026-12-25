@@ -64,7 +64,7 @@
     "apps/web/src/components/profile/profile-inline-field.tsx": [20113],
     "apps/web/test/browser/profile-picture-editor.spec.tsx": [28299],
     "apps/web/test/components/profile/profile-inline-field.dom.test.tsx": [21062],
-    "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [51671],
+    "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [51651],
     "apps/web/test/components/profile/profile-settings-page.dom.test.tsx": [48614],
     "apps/web/test/features/wallpaper-sources.test.ts": [34629],
     "docs/factory-interface-v2.md": [39058],

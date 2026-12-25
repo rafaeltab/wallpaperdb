@@ -3,7 +3,9 @@ import {
   createPictureEditor,
   type PictureAsset,
   type PictureCommand,
+  type LocalPictureSource,
   type PictureCrop,
+  type PicturePolicy,
   type PictureSaveResult,
   type PictureSource,
   type RecognizedPicture,
@@ -19,9 +21,15 @@ export function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-export const policy = {
+export const policy: PicturePolicy = {
+  temporaryInput: {
+    models: ['pq-avif', 'hlg-avif'],
+    formats: ['image/avif'],
+    maxBytes: 1000,
+    maxPixels: 16777216,
+  },
   acceptedSourceFormats: ['image/png', 'image/gif'],
-  output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const },
+  output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
   maxOutputBytes: 5242880,
   animation: { available: true, maxFrames: 10000 },
   encoding: { staticQuality: 85, animationQuality: 85 },
@@ -44,6 +52,8 @@ export function setup() {
     signal: AbortSignal;
     result: ReturnType<typeof deferred<PictureSource<Blob>>>;
   }[] = [];
+  /** HDR pictures a test opens itself. */
+  const hdrDecodes: typeof decodes = [];
   const previews = new Set<string>();
   let previewId = 0;
   let busy = false;
@@ -114,6 +124,11 @@ export function setup() {
       decodes.push({ file, signal, result });
       return result.promise;
     },
+    openHdrSource(file, signal) {
+      const result = deferred<PictureSource<Blob>>();
+      hdrDecodes.push({ file, signal, result });
+      return result.promise;
+    },
     previews: {
       create() {
         const url = `preview:${++previewId}`;
@@ -136,6 +151,7 @@ export function setup() {
     },
     editor,
     decodes,
+    hdrDecodes,
     previews,
     deactivate,
     requests,
@@ -159,7 +175,7 @@ export function source() {
     signal: AbortSignal;
     result: ReturnType<typeof deferred<Blob>>;
   }[] = [];
-  const picture: PictureSource<Blob> = {
+  const picture: LocalPictureSource<Blob> = {
     width: 800,
     height: 400,
     preview: new Blob(['preview']),

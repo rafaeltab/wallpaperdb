@@ -267,6 +267,15 @@ export function ProfilePictureSettings({
   );
 }
 
+function formatNames({ acceptedSourceFormats, temporaryInput }: PicturePolicy): string[] {
+  const name = (format: string) =>
+    format === 'image/webp' ? 'WebP' : format.replace('image/', '').toUpperCase();
+  return [
+    ...acceptedSourceFormats.map(name),
+    ...temporaryInput.formats.map((format) => `HDR ${name(format)}`),
+  ];
+}
+
 function PictureSourceControls({
   inputRef,
   pickerRef,
@@ -309,13 +318,20 @@ function PictureSourceControls({
         tabIndex={-1}
         aria-hidden={showPicker ? undefined : true}
         aria-describedby={showPicker ? 'picture-formats' : undefined}
-        accept={policy?.acceptedSourceFormats.join(',')}
+        accept={
+          policy && [...policy.acceptedSourceFormats, ...policy.temporaryInput.formats].join(',')
+        }
         disabled={pickerDisabled}
         onChange={(event) => {
           onSelect(event.target.files?.[0]);
           event.target.value = '';
         }}
       />
+      {crop && 'original' in crop.source && (
+        <p className="text-sm text-muted-foreground">
+          This is an HDR picture. Its brightness can look different here than after saving.
+        </p>
+      )}
       {crop && (
         <ProfilePictureCrop
           {...crop}
@@ -329,7 +345,7 @@ function PictureSourceControls({
           buttonRef={pickerRef}
           dragging={dragging}
           disabled={pickerDisabled}
-          formats={policyReady ? policy?.acceptedSourceFormats : undefined}
+          formats={policyReady ? policy && formatNames(policy) : undefined}
           policyError={policyError}
           onChoose={() => inputRef.current?.click()}
         />
@@ -376,11 +392,7 @@ function PictureSourcePicker({
       <p className="text-xs text-muted-foreground">Or paste an image from your clipboard</p>
       <p id="picture-formats" className="text-xs text-muted-foreground">
         {formats
-          ? new Intl.ListFormat('en-GB', { type: 'disjunction', style: 'short' }).format(
-              formats.map((format) =>
-                format === 'image/webp' ? 'WebP' : format.replace('image/', '').toUpperCase()
-              )
-            )
+          ? new Intl.ListFormat('en-GB', { type: 'disjunction', style: 'short' }).format(formats)
           : policyError
             ? 'Picture rules unavailable'
             : 'Loading picture rules…'}

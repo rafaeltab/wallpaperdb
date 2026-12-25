@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { savePicture } from '@/features/picture-editor';
+import { type PictureRegion, savePicture } from '@/features/picture-editor';
 import { capabilityTests } from '../helpers/tags';
 import { controlledPictureServices } from './controlled-picture-services';
 
@@ -9,11 +9,17 @@ const withPicture = () => controlledPictureServices({ asset, picture: 'old' });
 
 function save(
   services: ReturnType<typeof controlledPictureServices>,
-  options: { replaces?: typeof asset; signal?: AbortSignal; onCommit?: () => void } = {}
+  options: {
+    replaces?: typeof asset;
+    region?: PictureRegion;
+    signal?: AbortSignal;
+    onCommit?: () => void;
+  } = {}
 ) {
+  const { region } = options;
   return savePicture(
     services.api,
-    { picture: 'new', expectedVersion: 1, asset: options.replaces ?? null },
+    { picture: 'new', region, expectedVersion: 1, asset: options.replaces ?? null },
     {
       signal: options.signal ?? new AbortController().signal,
       onCommit: options.onCommit ?? (() => undefined),
@@ -171,6 +177,80 @@ describe('replacing a picture', capabilityTests, () => {
     services.leaveCandidate();
     services.leaveCandidate();
     await expect(save(services, { replaces: asset })).resolves.toBe('asset_saved');
+    expect(services.pending()).toEqual([]);
+  });
+});
+
+describe('saving a picture that Asset has to crop', capabilityTests, () => {
+  const region = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const cropped = 'new at 0.25 0 0.5 1';
+
+  it('shows only the cropped picture, as the first one', async () => {
+    const services = controlledPictureServices();
+    await expect(save(services, { region })).resolves.toBe('asset_new');
+    expect(services.shown()).toEqual({ assetId: 'asset_new', picture: cropped });
+    expect(services.calls).not.toContain('upload');
+  });
+
+  it('replaces the saved picture with the cropped one', async () => {
+    const services = withPicture();
+    await expect(save(services, { replaces: asset, region })).resolves.toBe('asset_saved');
+    expect(services.shown()).toEqual({ assetId: 'asset_saved', picture: cropped });
+  });
+
+  it.each(['uploadOriginal', 'crop'] as const)(
+    'leaves nothing behind when cancelled during %s',
+    async (step) => {
+      const cancel = new AbortController();
+      const first = controlledPictureServices();
+      first.before(step, () => cancel.abort());
+      await expect(save(first, { region, signal: cancel.signal })).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect([first.shown(), first.assets()]).toEqual([null, []]);
+      const again = new AbortController();
+      const services = withPicture();
+      services.before(step, () => again.abort());
+      await expect(
+        save(services, { replaces: asset, region, signal: again.signal })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(services.shown()).toEqual(oldPicture);
+      expect(services.pending()).toEqual([]);
+    }
+  );
+
+  it('keeps the picture another session saved while this one was cropped', async () => {
+    const services = withPicture();
+    services.before('crop', () => services.replaceElsewhere('winner'));
+    await expect(save(services, { replaces: asset, region })).rejects.toMatchObject({
+      kind: 'conflict',
+    });
+    expect(services.shown()).toEqual({ assetId: 'asset_saved', picture: 'winner' });
+    expect(services.pending()).toEqual([]);
+  });
+
+  it.each([
+    { reason: 'encoded-size-limit', kind: 'rejected', message: 'too large to save' },
+    { reason: 'invalid-image', kind: 'rejected', message: 'damaged' },
+    { reason: 'temporary-input-expired', kind: 'unavailable', message: 'took too long' },
+    { reason: 'noncanonical-picture', kind: 'rejected', message: 'current picture rules' },
+  ])('explains a crop refused for $reason', async ({ reason, kind, message }) => {
+    const services = withPicture();
+    services.rejectCrop(reason);
+    await expect(save(services, { replaces: asset, region })).rejects.toMatchObject({
+      kind,
+      message: expect.stringContaining(message),
+    });
+    expect(services.shown()).toEqual(oldPicture);
+  });
+
+  it('withdraws the original when Asset refuses it before a crop', async () => {
+    const services = withPicture();
+    services.inspectAs('rejected');
+    await expect(save(services, { replaces: asset, region })).rejects.toMatchObject({
+      kind: 'rejected',
+    });
+    expect(services.calls).not.toContain('crop');
     expect(services.pending()).toEqual([]);
   });
 });

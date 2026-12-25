@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UploadQueueProvider } from '@/contexts/upload-queue-context';
 import { UploadPage } from '@/routes/upload';
 import { uploadWallpaperWithDetails, type UploadResult } from '@/lib/api/wallpaper';
+import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
 import { componentTests } from '../helpers/tags';
 vi.mock('@/lib/api/wallpaper', () => ({ uploadWallpaperWithDetails: vi.fn() }));
 
@@ -35,13 +36,17 @@ const response = {
 };
 
 function setup() {
+  setTokenProvider(() => new Promise(() => {}));
   const requests: {
     resolve: (response: UploadResult) => void;
     signal: AbortSignal | null | undefined;
   }[] = [];
   vi.mocked(uploadWallpaperWithDetails).mockImplementation(
-    (_file, _key, signal) =>
-      new Promise<UploadResult>((resolve) => {
+    (file, _key, signal, api) =>
+      new Promise<UploadResult>((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason));
+        // The first image stays in transfer, so the next one waits for its turn.
+        api.upload('asset', 'candidate', file, signal).catch(() => undefined);
         requests.push({ resolve, signal });
       })
   );
@@ -70,6 +75,7 @@ async function finish(
 
 afterEach(() => {
   cleanup();
+  clearTokenProvider();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -77,20 +83,20 @@ afterEach(() => {
 describe('upload queue React connection', componentTests, () => {
   it('connects selection, stop/resume, progress and clear controls to the real workflow', async () => {
     const { user, requests } = setup();
-    await user.upload(
-      screen.getByTestId('file-input'),
-      Array.from({ length: 24 }, (_, i) => new File(['a'], `${i}.jpg`, { type: 'image/jpeg' }))
-    );
-    await waitFor(() => expect(requests).toHaveLength(12));
+    await user.upload(screen.getByTestId('file-input'), [
+      new File(['a'], 'a.jpg', { type: 'image/jpeg' }),
+      new File(['b'], 'b.jpg', { type: 'image/jpeg' }),
+    ]);
+    await waitFor(() => expect(requests).toHaveLength(2));
     await user.click(screen.getByRole('button', { name: 'Stop uploading' }));
-    for (const request of requests.slice(0, 12)) await finish(request);
-    expect(requests).toHaveLength(12);
+    expect(requests.map(({ signal }) => signal?.aborted)).toEqual([false, true]);
+    await finish(requests[0]);
     expect(screen.getByTestId('upload-progress-status')).toHaveTextContent('Stopped');
-    expect(screen.getByTestId('upload-success-count')).toHaveTextContent('12 uploaded');
+    expect(screen.getByTestId('upload-success-count')).toHaveTextContent('1 uploaded');
     expect(screen.getByTestId('upload-progress-percent')).toHaveTextContent('50%');
     await user.click(screen.getByRole('button', { name: 'Resume uploading' }));
-    await waitFor(() => expect(requests).toHaveLength(24));
-    for (const request of requests.slice(12)) await finish(request);
+    await waitFor(() => expect(requests).toHaveLength(3));
+    await finish(requests[2]);
     expect(screen.getByTestId('upload-progress-status')).toHaveTextContent('Upload complete');
     expect(screen.getByTestId('upload-progress-percent')).toHaveTextContent('100%');
     await user.click(screen.getByRole('button', { name: 'Clear completed' }));

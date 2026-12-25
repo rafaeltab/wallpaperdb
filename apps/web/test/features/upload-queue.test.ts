@@ -40,6 +40,7 @@ function setup(maxActiveUploads = 1) {
     resolve: (result: UploadResult) => void;
     reject: (error: unknown) => void;
     cancelled: boolean;
+    sending: boolean;
   }[] = [];
   const queue = createUploadQueue<string>({
     maxActiveUploads,
@@ -50,13 +51,14 @@ function setup(maxActiveUploads = 1) {
         resolve = done;
         reject = fail;
       });
-      const request = { file, resolve, reject, cancelled: false };
+      const request = { file, resolve, reject, cancelled: false, sending: true };
       uploads.push(request);
       return {
         result,
         cancel: () => {
           request.cancelled = true;
         },
+        hasStartedSending: () => request.sending,
       };
     },
     clock,
@@ -500,7 +502,38 @@ describe('uploading several files at once', capabilityTests, () => {
     expect(files(uploads)).toEqual(['a', 'b', 'a', 'b']);
   });
 
-  it('finishes every active upload before clearing a stopped queue', async () => {
+  it('returns files that have not started sending to the queue when stopped', async () => {
+    const { queue, uploads } = setup(3);
+    queue.addFiles(['a', 'b', 'c']);
+    uploads[1].sending = false;
+    uploads[2].sending = false;
+    queue.stopQueue();
+    expect(uploads.map(({ cancelled }) => cancelled)).toEqual([false, true, true]);
+    await complete(uploads[0]);
+    await complete(uploads[1], failed);
+    expect(queue.getSnapshot().state.files.map(({ file, status }) => [file, status])).toEqual([
+      ['a', 'success'],
+      ['b', 'pending'],
+      ['c', 'pending'],
+    ]);
+    expect(queue.getSnapshot().state).toMatchObject({ isStopped: true, isProcessing: false });
+    queue.resumeQueue();
+    expect(files(uploads)).toEqual(['a', 'b', 'c', 'b', 'c']);
+  });
+
+  it('keeps a rate-limited file when the other uploads finish after a stop', async () => {
+    const { queue, uploads, advance } = setup(2);
+    queue.addFiles(['a', 'b']);
+    await complete(uploads[0], rateLimited);
+    queue.stopQueue();
+    await complete(uploads[1]);
+    expect(queue.getSnapshot().counts).toMatchObject({ total: 2, failed: 1, success: 1 });
+    advance(5000);
+    queue.resumeQueue();
+    expect(files(uploads)).toEqual(['a', 'b', 'a']);
+  });
+
+  it('finishes every sending upload before clearing a stopped queue', async () => {
     const { queue, uploads } = setup(2);
     queue.addFiles(['a', 'b']);
     queue.stopQueue();

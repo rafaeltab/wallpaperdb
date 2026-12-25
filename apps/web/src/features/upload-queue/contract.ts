@@ -62,7 +62,12 @@ export interface UploadQueueSnapshot<TFile> {
 
 export interface UploadQueueDependencies<TFile> {
   readonly maxActiveUploads: number;
-  upload: (file: TFile) => { result: Promise<UploadResult>; cancel: () => void };
+  upload: (file: TFile) => {
+    result: Promise<UploadResult>;
+    cancel: () => void;
+    /** Until then the file can return to the queue without repeating its transfer. */
+    hasStartedSending: () => boolean;
+  };
   clock: {
     now: () => number;
     schedule: (delayMs: number, callback: () => void) => () => void;

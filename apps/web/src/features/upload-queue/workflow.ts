@@ -12,6 +12,7 @@ const MAX_AUTOMATIC_RATE_LIMIT_RETRIES = 2;
 interface Attempt {
   readonly id: string;
   cancel: () => void;
+  hasStartedSending: () => boolean;
 }
 
 function initialState<TFile>(): UploadQueueState<TFile> {
@@ -135,6 +136,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     state = { ...state, isProcessing: active.size > 0 };
     if (
       state.isStopped &&
+      rateLimitedIds.size === 0 &&
       !state.files.some((file) => file.status === 'pending' || file.status === 'uploading')
     ) {
       state = initialState<TFile>();
@@ -150,6 +152,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     try {
       const task = dependencies.upload(file);
       attempt.cancel = task.cancel;
+      attempt.hasStartedSending = task.hasStartedSending;
       result = await task.result;
     } catch (error) {
       result = {
@@ -176,7 +179,11 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     ) {
       const next = state.files.find((file) => file.status === 'pending');
       if (!next) return;
-      const attempt: Attempt = { id: next.id, cancel: () => {} };
+      const attempt: Attempt = {
+        id: next.id,
+        cancel: () => {},
+        hasStartedSending: () => false,
+      };
       active.set(next.id, attempt);
       updateFile(next.id, { status: 'uploading' });
       state = { ...state, isProcessing: true };
@@ -185,11 +192,17 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     }
   }
 
-  function cancelActive() {
-    const requests = [...active.values()];
-    active.clear();
-    for (const request of requests) request.cancel();
-    return requests;
+  function cancelAttempts(attempts: readonly Attempt[]) {
+    for (const attempt of attempts) {
+      active.delete(attempt.id);
+      attempt.cancel();
+    }
+  }
+
+  function returnToQueue(attempts: readonly Attempt[]) {
+    cancelAttempts(attempts);
+    for (const attempt of attempts) updateFile(attempt.id, { status: 'pending' });
+    state = { ...state, isProcessing: active.size > 0 };
   }
 
   return {
@@ -208,10 +221,8 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       return () => {
         enabled = false;
         clearTimer();
-        const requests = cancelActive();
-        if (requests.length > 0) {
-          for (const request of requests) updateFile(request.id, { status: 'pending' });
-          state = { ...state, isProcessing: false };
+        if (active.size > 0) {
+          returnToQueue([...active.values()]);
           publish();
         }
       };
@@ -270,7 +281,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     },
     cancelAll() {
       clearTimer();
-      cancelActive();
+      cancelAttempts([...active.values()]);
       forgetRateLimitedFiles();
       rateLimitRetries.clear();
       state = initialState<TFile>();
@@ -278,6 +289,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     },
     stopQueue() {
       clearTimer();
+      returnToQueue([...active.values()].filter((attempt) => !attempt.hasStartedSending()));
       state = { ...state, isStopped: true, isPaused: false };
       publish();
     },

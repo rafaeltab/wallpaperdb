@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SourceIntakeError } from '@/features/wallpaper-creation';
 import {
-  browserBatchCreationApi,
   browserCreationApi,
+  browserCreationBatch,
   withdrawSource,
 } from '@/features/wallpaper-creation/adapters/http';
 import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
@@ -167,19 +167,18 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
   const candidateUrl = (id: string) => `/asset/assets/asset/source-candidates/${id}/bytes`;
   const ready = (candidateId: string) => Response.json({ candidateId, status: 'ready' });
 
-  it('asks for the upload policy once, even when the first file is cancelled', async () => {
+  it('shares one upload policy request that a cancelled file stops waiting for', async () => {
     const requests = heldRequests();
-    const api = browserBatchCreationApi();
+    const batch = browserCreationBatch();
     const cancelled = new AbortController();
-    const policies = [api.policy(cancelled.signal), api.policy(new AbortController().signal)];
+    const first = Promise.allSettled([batch(() => {}).policy(cancelled.signal)]);
+    const second = batch(() => {}).policy(new AbortController().signal);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     cancelled.abort();
+    await expect(first).resolves.toMatchObject([{ reason: { name: 'AbortError' } }]);
     await requests[0].answer(Response.json(policy));
-    await expect(Promise.all(policies)).resolves.toMatchObject([
-      { maxBytes: 100 },
-      { maxBytes: 100 },
-    ]);
-    await expect(api.policy(new AbortController().signal)).resolves.toMatchObject({
+    await expect(second).resolves.toMatchObject({ maxBytes: 100 });
+    await expect(batch(() => {}).policy(new AbortController().signal)).resolves.toMatchObject({
       maxBytes: 100,
     });
     expect(requests).toHaveLength(1);
@@ -188,7 +187,7 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
   it('asks for the upload policy again after a failed request', async () => {
     const answers = [new Response(null, { status: 503 }), Response.json(policy)];
     vi.stubGlobal('fetch', async () => answers.shift());
-    const api = browserBatchCreationApi();
+    const api = browserCreationBatch()(() => {});
     const signal = new AbortController().signal;
     await expect(api.policy(signal)).rejects.toThrow('temporarily unavailable');
     await expect(api.policy(signal)).resolves.toMatchObject({ maxBytes: 100 });
@@ -196,15 +195,19 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
 
   it('sends one image at a time, in order, and continues after a failed or cancelled one', async () => {
     const requests = heldRequests();
-    const api = browserBatchCreationApi();
+    const batch = browserCreationBatch();
+    const started: string[] = [];
+    const send = (id: string, signal: AbortSignal) =>
+      batch(() => started.push(id)).upload('asset', id, image(), signal);
     const signal = new AbortController().signal;
     const waiting = new AbortController();
-    const first = api.upload('asset', 'first', image(), signal);
-    const second = api.upload('asset', 'second', image(), waiting.signal);
-    const third = api.upload('asset', 'third', image(), signal);
+    const first = send('first', signal);
+    const second = send('second', waiting.signal);
+    const third = send('third', signal);
     const settled = Promise.allSettled([first, second]);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0].url).toBe(candidateUrl('first'));
+    expect(started).toEqual(['first']);
     waiting.abort();
     await requests[0].answer(new Response(null, { status: 502 }));
     await expect(settled).resolves.toMatchObject([
@@ -213,6 +216,7 @@ describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
     ]);
     await vi.waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[1].url).toBe(candidateUrl('third'));
+    expect(started).toEqual(['first', 'third']);
     await requests[1].answer(ready('third'));
     await expect(third).resolves.toEqual({ candidateId: 'third', status: 'ready' });
   });

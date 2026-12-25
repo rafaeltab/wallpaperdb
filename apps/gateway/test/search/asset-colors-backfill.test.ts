@@ -1,4 +1,5 @@
 import { Client } from '@opensearch-project/opensearch';
+import { backfillPageSchema } from '@wallpaperdb/backfill';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
@@ -170,7 +171,13 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
         .poll(async () => (await gateway.inject({ url: '/ready' })).statusCode, waiting)
         .toBe(200);
 
-      expect(network.answers(), 'pages').toBe(2);
+      // Gateway may read a page again, so the number of reads is not fixed.
+      const stale = backfillPageSchema.parse(JSON.parse(network.late() ?? 'null'));
+      expect(
+        stale.entities.map(({ id }) => id),
+        'the page read before the deletions'
+      ).toEqual(expect.arrayContaining(['asset-a-deleted', 'asset-a-unknown']));
+      expect(stale.nextCursor, 'another page follows').toBeDefined();
       expect(await byRed(gateway)).toEqual(['a-kept', 'b-appeared', 'z-kept', 'a-remeasured']);
       const { body } = await client.count({
         index: config.opensearchAssetColorsIndex,

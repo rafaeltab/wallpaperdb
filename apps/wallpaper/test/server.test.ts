@@ -1,7 +1,15 @@
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import {
+  CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER,
+  CONTRIBUTOR_ERASURE_STREAM,
+  ERASE_CONTRIBUTOR_SUBJECT,
+} from '@wallpaperdb/events/schemas';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Schema } from 'effect';
+import { AckPolicy, connect } from 'nats';
 import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -19,7 +27,7 @@ beforeAll(async () => {
     .withExposedPorts(5432)
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
-  nats = await createNatsContainer({ enableJetStream: false });
+  nats = await createNatsContainer({ enableJetStream: true });
   admin = new Pool({ connectionString: config(0).databaseUrl });
 });
 
@@ -29,11 +37,11 @@ afterAll(async () => {
   await postgres?.stop();
 });
 
-function config(port: number): Config {
+function config(port: number, database = 'wallpaper'): Config {
   return {
     nodeEnv: 'test',
     port,
-    databaseUrl: `postgresql://postgres:test@${postgres.getHost()}:${postgres.getMappedPort(5432)}/wallpaper`,
+    databaseUrl: `postgresql://postgres:test@${postgres.getHost()}:${postgres.getMappedPort(5432)}/${database}`,
     natsUrl: nats.getConnectionUrl(),
     otelServiceName: 'wallpaper-server-contract',
   };
@@ -120,4 +128,76 @@ it('releases acquired connections when the listener port is already occupied', {
       occupied.close((error) => (error ? reject(error) : resolve()))
     );
   }
+});
+
+async function createWorkflowDependencies(database: string) {
+  await admin.query(`CREATE DATABASE ${database}`);
+  const pool = new Pool({ connectionString: config(0, database).databaseUrl });
+  try {
+    await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  } finally {
+    await pool.end();
+  }
+  const broker = await connect({ servers: nats.getConnectionUrl() });
+  try {
+    const manager = await broker.jetstreamManager();
+    for (const [name, subject, durable_name] of [
+      ['ASSET_RESULTS', 'asset.results.wallpaper', 'results_wallpaper'],
+      [
+        CONTRIBUTOR_ERASURE_STREAM,
+        ERASE_CONTRIBUTOR_SUBJECT,
+        CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER,
+      ],
+    ] as const) {
+      await manager.streams.add({ name, subjects: [subject] });
+      await manager.consumers.add(name, { durable_name, ack_policy: AckPolicy.Explicit });
+    }
+  } finally {
+    await broker.close();
+  }
+}
+
+it('serves the backfill to the configured Gateway token only', {
+  ...serviceCompositionTests,
+  timeout: 20000,
+}, async () => {
+  const database = 'wallpaper_backfill';
+  await createWorkflowDependencies(database);
+  const token = 'gateway-backfill-token-of-more-than-32-characters';
+  const credential = { user: 'application', password: 'test' };
+  const requestPage = (address: string, authorization: string) =>
+    fetch(`${address}/internal/backfill/wallpapers`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ limit: 2 }),
+      signal: AbortSignal.timeout(3000),
+    });
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* startWallpaper({
+          ...config(0, database),
+          gatewayBackfillServiceToken: token,
+          workflow: {
+            ownerNamespace: 'authors',
+            identityProviders: [],
+            credential,
+            contributorErasure: { credential },
+            operatorNotification: { url: 'https://controlled.test/events', token: 'test' },
+            maxAttempts: 2,
+            retryDelayMs: 1,
+            pollMs: 100,
+            shutdownTimeoutMs: 1000,
+          },
+        });
+        const address = server.address.replace('0.0.0.0', '127.0.0.1');
+        yield* Effect.promise(async () => {
+          const page = await requestPage(address, `Bearer ${token}`);
+          expect(page.status).toBe(200);
+          expect(await page.json()).toEqual({ entities: [] });
+          expect((await requestPage(address, 'Bearer another')).status).toBe(401);
+        });
+      })
+    )
+  );
 });

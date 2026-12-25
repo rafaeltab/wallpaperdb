@@ -81,7 +81,7 @@ describe('Download sizes', capabilityTests, () => {
       gamut: 'srgb',
       motion: 'static',
       depth: '8',
-      transparency: 'preserve',
+      transparency: 'coerce',
     });
   });
 
@@ -237,6 +237,15 @@ describe('Download losses', capabilityTests, () => {
     expect(loss(original, removed)).toMatchObject({
       transparency: 'coerce',
       losses: ['Transparency removed'],
+    });
+  });
+
+  it('accepts a larger Source with transparency for an opaque original', () => {
+    const small = { width: 1500, height: 1000 };
+    // Asset refuses to preserve opacity from a Source that has transparency.
+    expect(loss({}, qualified('JPG', [small, photo]))).toMatchObject({
+      transparency: 'coerce',
+      losses: [],
     });
   });
 

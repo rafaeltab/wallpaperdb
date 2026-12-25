@@ -37,7 +37,7 @@ const hdr10Thresholds = {
   luminanceFloorNits: 0.025,
 };
 
-async function cropper(maxAnimationFrames = 10000) {
+async function cropper(maxAnimationFrames = 10000, maxAnimationPixels = 50000000) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'hdr-anim-crop-'));
   scratch.push(stagingDir);
   const stagedBudget = createStagedByteBudget(268435456);
@@ -47,7 +47,7 @@ async function cropper(maxAnimationFrames = 10000) {
       stagedBudget,
       stagingDir,
       hdrToolchainDir,
-      animationLimits: { maxAnimationFrames, maxAnimationPixels: 50000000 },
+      animationLimits: { maxAnimationFrames, maxAnimationPixels },
     }).pipe(Layer.provide(nativeWorkLayer()))
   );
   return { runtime, stagingDir, stagedBudget };
@@ -238,6 +238,82 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
+    }
+  });
+
+  it('thins frames on upscaled crops to stay within maxAnimationPixels while preserving total duration', async () => {
+    const frames = [1, 2, 3, 4].map((seed) => makeNoisyFrame(64, 64, seed));
+    const body = await encodeAnimatedAvif(frames, {
+      primaries: 9,
+      transfer: 16,
+      matrix: 0,
+      bits: 10,
+      alpha: true,
+      timescale: 1000,
+      durations: [100, 100, 100, 100],
+      repetitionCount: 1,
+    });
+    const sourceFacts: SourceFacts = {
+      model: 'animated-hdr-pq-avif',
+      mimeType: 'image/avif',
+      width: 64,
+      height: 64,
+      hasAlpha: true,
+      orientation: 1,
+      animation: { frames: 4, loop: 2, delaysMs: [100, 100, 100, 100] },
+      byteLength: body.length,
+      digest: createHash('sha256').update(body).digest('hex'),
+    };
+
+    // Input (4 * 64 * 64 = 16,384) fits, but 4 upscaled 512x512 frames exceed 2 * 512 * 512.
+    const { runtime, stagingDir, stagedBudget } = await cropper(10000, 2 * 512 * 512);
+    try {
+      const result = await runtime.runPromise(
+        PictureCrop.use((port) =>
+          port.crop({
+            bytes: (async function* () {
+              yield body;
+            })(),
+            facts: sourceFacts,
+            region: fullSquare,
+            size: 512,
+            maxOutputBytes: 5242880,
+          })
+        )
+      );
+      if (result.kind !== 'cropped') throw new Error(`Expected cropped, got ${result.kind}`);
+      expect(result.facts.animation).toEqual({
+        frames: 2,
+        loop: 2,
+        delaysMs: [200, 200],
+      });
+      expect(result.facts.animation!.frames * 512 * 512).toBeLessThanOrEqual(2 * 512 * 512);
+      expect(stagedBudget.usedBytes()).toBe(0);
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+
+    // When maxAnimationPixels cannot hold even 2 output frames, crop returns output-limit-exceeded.
+    const tooTight = await cropper(10000, 512 * 512);
+    try {
+      const result = await tooTight.runtime.runPromise(
+        PictureCrop.use((port) =>
+          port.crop({
+            bytes: (async function* () {
+              yield body;
+            })(),
+            facts: sourceFacts,
+            region: fullSquare,
+            size: 512,
+            maxOutputBytes: 5242880,
+          })
+        )
+      );
+      expect(result).toEqual({ kind: 'output-limit-exceeded' });
+      expect(tooTight.stagedBudget.usedBytes()).toBe(0);
+    } finally {
+      await tooTight.runtime.dispose();
     }
   });
 

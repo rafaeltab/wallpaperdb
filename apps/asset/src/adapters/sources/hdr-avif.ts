@@ -188,8 +188,6 @@ function hdrAvifSteps(run: Omit<HdrAvifTransform, 'encoding'>) {
   return { paths, tools, failed, persistent, filtered, coverage, removeIntermediates };
 }
 
-/** Turns one static PQ or HLG AVIF into an AVIF with the same alpha and, unless another
- * encoding is named, the same transfer, primaries, matrix, range and coded depth. */
 export function transformHdrAvif(run: HdrAvifTransform) {
   const steps = hdrAvifSteps(run);
   const { paths, tools, persistent } = steps;
@@ -252,9 +250,6 @@ const writtenWebp = z.union([
     .strict(),
 ]);
 
-/** Turns one static PQ or HLG AVIF into a lossless 8-bit WebP with the same alpha. The filter
- * graph writes the 8-bit samples; an isolated worker only encodes them and attaches the ICC
- * profile they are encoded in. */
 function transformHdrAvifToWebp(run: HdrWebpTransform) {
   const steps = hdrAvifSteps(run);
   return Effect.gen(function* () {
@@ -442,7 +437,7 @@ export function processHdrAvif(run: HdrAvifRun) {
     ...(toSdr ? { encoding: { bits: run.bits, cicp: srgbCicp, fullRange: true } } : {}),
   };
   if (job.motion === 'animated') {
-    return transformAnimatedHdrAvif(common).pipe(
+    return transformAnimatedHdrAvif({ ...common, width: job.width, height: job.height }).pipe(
       Effect.map((result) =>
         'limitExceeded' in result
           ? { limitExceeded: true as const }

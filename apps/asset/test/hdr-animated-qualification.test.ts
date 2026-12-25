@@ -7,8 +7,8 @@ import {
   parseAvifAnimationHeader,
   parseAvifSequenceTiming,
 } from '../src/adapters/native/index.js';
-import { sizeFitAttempts, thinSequenceFrames } from '../src/adapters/sources/hdr-avif-animation.js';
 import { parseAuthority } from '../src/authority.js';
+import { describeCapabilities } from '../src/capabilities/inspection/index.js';
 import {
   type AcceptedSource,
   hdrAvifQualification,
@@ -34,7 +34,7 @@ import {
   controlledSources,
   unusedMaterializedBytesLayer,
 } from './fixtures/controlled-sources.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests, drivenAdapterUnitTests } from './helpers/tags.js';
 
 const animatedPqSource: AcceptedSource = {
   sourceId: 'anim',
@@ -120,7 +120,7 @@ async function deliver(query: Record<string, unknown>, pending = false, hdrTools
   }
 }
 
-describe('animated PQ AVIF sequence helpers and qualification', capabilityTests, () => {
+describe('animated PQ AVIF sequence header and timing parser', drivenAdapterUnitTests, () => {
   it('parses avifdec repeat count, timescale, and exact cumulative millisecond delays', () => {
     const sample = [
       ' * Repeat Count   : 2',
@@ -145,15 +145,90 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
     expect(combineAlphaCoverage('binary', 'fractional')).toBe('fractional');
   });
 
-  it('thins frames while preserving total duration and keeping at least two frames', () => {
-    const thinned = thinSequenceFrames(['f0', 'f1', 'f2', 'f3', 'f4'], [10, 20, 30, 40, 50], 2);
-    expect(thinned).toEqual({ frames: ['f0', 'f2', 'f4'], durations: [30, 70, 50] });
-    expect(thinned.durations.reduce((a, b) => a + b, 0)).toBe(150);
+  it('rejects malformed or unrepresentable avifdec sequence metadata', () => {
+    expect(
+      parseAvifAnimationHeader(' * Repeat Count : Unknown\n * 10 timescales per second', 2)
+    ).toBeUndefined();
+    expect(
+      parseAvifAnimationHeader(' * Repeat Count : 65535\n * 10 timescales per second', 2)
+    ).toBeUndefined();
+    expect(
+      parseAvifAnimationHeader(' * Repeat Count : Infinite\n * 0 timescales per second', 2)
+    ).toBeUndefined();
+    expect(
+      parseAvifSequenceTiming(
+        [
+          ' * Repeat Count : Infinite',
+          ' * 10 timescales per second, 0.20 seconds (2 timescales), 2 frames',
+          '   * Decoded frame [0] [pts 0.00 (0 timescales)] [duration 0.10 (1 timescales)] [64x64]',
+          '   * Decoded frame [2] [pts 0.10 (1 timescales)] [duration 0.10 (1 timescales)] [64x64]',
+        ].join('\n'),
+        2,
+        64,
+        64
+      )
+    ).toBeUndefined();
+    expect(
+      parseAvifSequenceTiming(
+        [
+          ' * Repeat Count : Infinite',
+          ' * 10 timescales per second, 0.20 seconds (2 timescales), 2 frames',
+          '   * Decoded frame [0] [pts 0.00 (0 timescales)] [duration 0.10 (1 timescales)] [64x64]',
+          '   * Decoded frame [1] [pts 0.10 (1 timescales)] [duration 0.10 (1 timescales)] [32x32]',
+        ].join('\n'),
+        2,
+        64,
+        64
+      )
+    ).toBeUndefined();
+    expect(
+      parseAvifSequenceTiming(
+        [
+          ' * Repeat Count : Infinite',
+          ' * 10 timescales per second, 0.10 seconds (1 timescales), 2 frames',
+          '   * Decoded frame [0] [pts 0.00 (0 timescales)] [duration 0.00 (0 timescales)] [64x64]',
+          '   * Decoded frame [1] [pts 0.00 (0 timescales)] [duration 0.10 (1 timescales)] [64x64]',
+        ].join('\n'),
+        2,
+        64,
+        64
+      )
+    ).toBeUndefined();
+    expect(durationsToDelaysMs([16777216], 1000)).toBeUndefined();
+  });
+});
 
-    const twoFrame = sizeFitAttempts(2);
-    expect(twoFrame.every((attempt) => attempt.stride === 1)).toBe(true);
-    const manyFrame = sizeFitAttempts(8);
-    expect(manyFrame.some((attempt) => attempt.stride > 1)).toBe(true);
+describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
+  it('announces static qualified rows alongside an animated original-only row above animation limits', () => {
+    const sup = stateWith().inspections!.anim!.facts;
+    const snapshot = describeCapabilities({
+      hdrTools: true,
+      limits: { maxAnimationFrames: 1, maxAnimationPixels: 50000000 },
+    })({
+      assetId: 'asset_anim',
+      deliveryRevision: '1',
+      defaultSourceId: 'anim',
+      sources: [
+        {
+          sourceId: 'anim',
+          facts: animatedPqSource.facts,
+          inspection: { status: 'inspected', facts: sup },
+        },
+      ],
+    });
+    expect(snapshot.capabilities.filter((row) => row.kind === 'original-only')).toEqual([
+      expect.objectContaining({
+        kind: 'original-only',
+        format: 'avif',
+        motion: 'animated',
+        range: 'hdr',
+        gamut: 'rec2020',
+      }),
+    ]);
+    const qualified = snapshot.capabilities.filter((row) => row.kind === 'qualified');
+    expect(qualified).toHaveLength(3);
+    expect(qualified.every((row) => row.motion === 'static')).toBe(true);
+    expect(snapshot.limits.map((entry) => entry.fits)).toEqual([['inside', 'cover', 'fill']]);
   });
 
   it('allows animated-hdr-pq-avif in authority files and strips it when HDR tools are absent', () => {

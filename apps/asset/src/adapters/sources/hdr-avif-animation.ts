@@ -17,6 +17,8 @@ import {
   avifTools,
   combineAlphaCoverage,
   createWebpAnimationWriter,
+  decodedPngBytes,
+  durationsToDelaysMs,
   gamma22SrgbProfile,
   type HdrAvifEncoding,
   type HdrToolchain,
@@ -40,6 +42,8 @@ export interface AnimatedHdrAvifRun {
   readonly dir: string;
   readonly input: AsyncIterable<Uint8Array>;
   readonly expected: Pick<SourceFacts, 'byteLength' | 'digest' | 'width' | 'height' | 'animation'>;
+  readonly width: number;
+  readonly height: number;
   readonly maxOutputBytes: number;
   readonly toolchain: HdrToolchain;
   readonly threads: number;
@@ -47,18 +51,14 @@ export interface AnimatedHdrAvifRun {
   readonly accepts: (encoding: HdrAvifEncoding) => boolean;
   readonly graph: (encoding: HdrAvifEncoding) => string;
   readonly encoding?: AnimatedOutputEncoding;
-  /** Allows dropping encoder quality and excess frame rate (preserving total duration and speed)
-   * to fit `maxOutputBytes`, as required for canonical Profile pictures. */
   readonly sizeFit?: boolean;
-  /** Reserves additional staged PNG bytes for frames beyond the first. */
+  readonly maxOutputFrames?: number;
   readonly reserveExtra?: (bytes: number) => (() => void) | null;
 }
 
 export interface AnimatedHdrWebpRun
-  extends Omit<AnimatedHdrAvifRun, 'encoding' | 'sizeFit' | 'reserveExtra'> {
+  extends Omit<AnimatedHdrAvifRun, 'encoding' | 'sizeFit' | 'maxOutputFrames' | 'reserveExtra'> {
   readonly worker: string;
-  readonly width: number;
-  readonly height: number;
 }
 
 interface QualityAttempt {
@@ -69,25 +69,32 @@ interface QualityAttempt {
 
 const losslessAttempt: QualityAttempt = { quality: 100, alphaQuality: 100, stride: 1 };
 
-/** Deterministic size-fitting ladder: lossless first, then quality steps, then frame-rate
- * thinning that preserves total duration and playback speed without dropping below two frames. */
-export function sizeFitAttempts(frameCount: number): readonly QualityAttempt[] {
-  const attempts: QualityAttempt[] = [
-    losslessAttempt,
-    { quality: 90, alphaQuality: 95, stride: 1 },
-    { quality: 75, alphaQuality: 90, stride: 1 },
-    { quality: 60, alphaQuality: 85, stride: 1 },
-  ];
-  for (let stride = 2; Math.ceil(frameCount / stride) >= 2 && stride <= 8; stride++) {
+function sizeFitAttempts(frameCount: number, maxFrames?: number): readonly QualityAttempt[] {
+  const maxAllowed = maxFrames ?? frameCount;
+  if (maxAllowed < 2) return [];
+  const attempts: QualityAttempt[] = [];
+  if (frameCount <= maxAllowed) {
+    attempts.push(
+      losslessAttempt,
+      { quality: 90, alphaQuality: 95, stride: 1 },
+      { quality: 75, alphaQuality: 90, stride: 1 },
+      { quality: 60, alphaQuality: 85, stride: 1 }
+    );
+  }
+  const minStride = Math.max(2, Math.ceil(frameCount / maxAllowed));
+  const maxStride = Math.min(frameCount - 1, minStride + 6);
+  for (
+    let stride = minStride;
+    stride <= maxStride && Math.ceil(frameCount / stride) >= 2;
+    stride++
+  ) {
     attempts.push({ quality: 80, alphaQuality: 90, stride });
     attempts.push({ quality: 60, alphaQuality: 85, stride });
   }
   return attempts;
 }
 
-/** Keeps every `stride`-th frame and folds skipped frame durations into the kept frame so total
- * duration and playback speed remain exact. */
-export function thinSequenceFrames<T>(
+function thinSequenceFrames<T>(
   frames: readonly T[],
   durations: readonly number[],
   stride: number
@@ -181,7 +188,7 @@ function stageAndReadSequence(
     const header = animatedHdrPqAvifEncoding(yield* tools.info(sourcePath, true));
     if (!header || !run.expected.animation || header.info.frames !== run.expected.animation.frames)
       return yield* persistent(new HdrAnimationError('Input is not an animated PQ AVIF'));
-    const full = yield* tools.sequenceInfo(sourcePath, true);
+    const full = yield* tools.sequenceInfo(sourcePath, true, header.info.frames);
     const verified = plannedSequence(animatedHdrPqAvifEncoding(full), run);
     if (!verified) return yield* persistent(new HdrAnimationError('Sequence facts do not match'));
     return verified;
@@ -239,6 +246,8 @@ function encodeAvifAttempt(
     attempt.stride > 1
       ? thinSequenceFrames(framePaths, animation.durations, attempt.stride)
       : { frames: framePaths, durations: animation.durations };
+  if (!durationsToDelaysMs(thinned.durations, animation.timescale))
+    return Effect.succeed(undefined);
   const frameArgs: string[] = [];
   for (let index = 0; index < thinned.frames.length; index++) {
     const frame = thinned.frames[index];
@@ -275,8 +284,42 @@ function encodeAvifAttempt(
       ...frameArgs,
       outputPath,
     ]);
-    return (yield* Effect.tryPromise({ try: () => stat(outputPath), catch: staging })).size;
+    const size = (yield* Effect.tryPromise({ try: () => stat(outputPath), catch: staging })).size;
+    return { size, frames: thinned.frames.length };
   });
+}
+
+function adjustFrameReservation(
+  reserveExtra: (bytes: number) => (() => void) | null,
+  releases: (() => void)[],
+  reserved: () => void,
+  estimate: number,
+  actualSize: number
+) {
+  if (actualSize <= estimate) {
+    releases.pop();
+    reserved();
+    const actual = reserveExtra(actualSize);
+    if (actual) releases.push(actual);
+    return Effect.void;
+  }
+  const extra = reserveExtra(actualSize - estimate);
+  if (!extra) return Effect.fail(capacityExceeded());
+  releases.push(extra);
+  return Effect.void;
+}
+
+function claimFrameSpace(
+  index: number,
+  reserveExtra: AnimatedHdrAvifRun['reserveExtra'],
+  estimate: number,
+  releases: (() => void)[]
+): Effect.Effect<(() => void) | undefined, SourceFailure> {
+  if (index === 0 || !reserveExtra) return Effect.succeed(undefined);
+  const claimed = reserveExtra(estimate);
+  if (!claimed) return Effect.fail(capacityExceeded());
+  releases.push(claimed);
+  return Effect.succeed(claimed);
 }
 
 function filterAllFrames(
@@ -292,10 +335,12 @@ function filterAllFrames(
   return Effect.gen(function* () {
     const graph = run.graph(source);
     const threads = String(run.threads);
+    const estimate = decodedPngBytes(run.width, run.height);
     const framePaths: string[] = [];
     let alpha: 'opaque' | 'binary' | 'fractional' = 'opaque';
     for (let index = 0; index < source.info.frames; index++) {
       const filteredPath = join(run.dir, `filtered-${index}.png`);
+      const reserved = yield* claimFrameSpace(index, run.reserveExtra, estimate, releases);
       cleanupFiles.push(filteredPath);
       yield* filterOneFrame(
         tools,
@@ -307,12 +352,10 @@ function filterAllFrames(
         threads,
         '1'
       );
-      if (index > 0 && run.reserveExtra) {
+      if (reserved && run.reserveExtra) {
         const size = (yield* Effect.tryPromise({ try: () => stat(filteredPath), catch: staging }))
           .size;
-        const release = run.reserveExtra(size);
-        if (!release) return yield* capacityExceeded();
-        releases.push(release);
+        yield* adjustFrameReservation(run.reserveExtra, releases, reserved, estimate, size);
       }
       if (source.info.alpha !== 'absent' && alpha !== 'fractional') {
         const frameAlpha = yield* tools.alphaCoverage(filteredPath, targetBits);
@@ -324,8 +367,6 @@ function filterAllFrames(
   });
 }
 
-/** Transforms an animated PQ AVIF sequence into an animated AVIF, keeping every frame's
- * timeline, loop count, and alpha (or applying the size-fitting ladder when `sizeFit` is set). */
 export function transformAnimatedHdrAvif(run: AnimatedHdrAvifRun) {
   const { tools, persistent } = sequenceTooling(run);
   const sourcePath = join(run.dir, 'input.avif');
@@ -334,8 +375,8 @@ export function transformAnimatedHdrAvif(run: AnimatedHdrAvifRun) {
   const cleanupFiles = [sourcePath, decodedPath];
   const releases: (() => void)[] = [];
   const cleanup = Effect.promise(async () => {
+    await Promise.all(cleanupFiles.map((file) => rm(file, { force: true }).catch(() => undefined)));
     for (const release of releases) release();
-    await Promise.all(cleanupFiles.map((file) => rm(file, { force: true })));
   });
 
   return Effect.gen(function* () {
@@ -351,10 +392,12 @@ export function transformAnimatedHdrAvif(run: AnimatedHdrAvifRun) {
       cleanupFiles,
       releases
     );
-    const attempts = run.sizeFit ? sizeFitAttempts(framePaths.length) : [losslessAttempt];
-    let fittedBytes: number | undefined;
+    const attempts = run.sizeFit
+      ? sizeFitAttempts(framePaths.length, run.maxOutputFrames)
+      : [losslessAttempt];
+    let fitted: { readonly size: number; readonly frames: number } | undefined;
     for (const attempt of attempts) {
-      const bytes = yield* encodeAvifAttempt(
+      const outcome = yield* encodeAvifAttempt(
         tools,
         target,
         source.animation,
@@ -362,13 +405,13 @@ export function transformAnimatedHdrAvif(run: AnimatedHdrAvifRun) {
         attempt,
         outputPath
       );
-      if (bytes <= run.maxOutputBytes) {
-        fittedBytes = bytes;
+      if (outcome && outcome.size <= run.maxOutputBytes) {
+        fitted = outcome;
         break;
       }
     }
-    if (fittedBytes === undefined) return { limitExceeded: true as const };
-    const encoded = yield* tools.sequenceInfo(outputPath, false);
+    if (fitted === undefined) return { limitExceeded: true as const };
+    const encoded = yield* tools.sequenceInfo(outputPath, false, fitted.frames);
     if (!encoded?.animation)
       return yield* persistent(new HdrAnimationError('Output facts unreadable'));
     const outputDigest = yield* Effect.tryPromise({
@@ -379,7 +422,7 @@ export function transformAnimatedHdrAvif(run: AnimatedHdrAvifRun) {
       source,
       encoded,
       animation: encoded.animation,
-      byteLength: fittedBytes,
+      byteLength: fitted.size,
       digest: outputDigest,
       alpha,
       output: outputPath,
@@ -526,8 +569,7 @@ function writeAnimatedWebpFrames(
   );
 }
 
-/** Transforms an animated PQ AVIF into a lossless 8-bit gamma-2.2 animated WebP, streaming one
- * decoded and filtered frame at a time so disk scratch stays O(1). */
+/** Streams one decoded and filtered frame at a time so disk scratch stays O(1). */
 export function transformAnimatedHdrAvifToWebp(run: AnimatedHdrWebpRun) {
   const { tools, failed, persistent } = sequenceTooling(run);
   const paths = {
@@ -555,7 +597,7 @@ export function transformAnimatedHdrAvifToWebp(run: AnimatedHdrWebpRun) {
         maxOutputBytes: run.maxOutputBytes,
       }),
       input: (async function* () {})(),
-      maxStdoutBytes: 131072,
+      maxStdoutBytes: Math.max(131072, 4096 + 9 * source.info.frames),
       parse: (stdout) => verifiedAnimationOutcome.parse(JSON.parse(stdout.toString('utf8'))),
       onError: failed,
       active: run.active,

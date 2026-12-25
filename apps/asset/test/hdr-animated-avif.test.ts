@@ -1,20 +1,20 @@
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { supplementaryInspectorLayer } from '../src/adapters/inspection/index.js';
 import { gamma22SrgbProfile, nativeWorkLayer } from '../src/adapters/native/index.js';
-import { hdrAvifInspection } from '../src/adapters/sources/hdr-inspection.js';
-import { createStagedByteBudget } from '../src/adapters/sources/index.js';
+import { createStagedByteBudget, renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
 import {
-  initialSourcePolicies,
+  MaterializedBytes,
   RenditionProcessor,
   SourceBytes,
   type SourceBytesPort,
   type SourceFacts,
+  SourceFailure,
 } from '../src/capabilities/sources/index.js';
+import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
 import {
   compareAppearance,
   cropCenter,
@@ -24,12 +24,12 @@ import {
   mapColor,
   type Raster,
   resample,
-  turnAndMirror,
 } from './fixtures/hdr-color.js';
 import {
   type Chart,
   createRuntime,
   drain,
+  hdrScratchDir,
   job,
   removeHdrScratch,
 } from './fixtures/hdr-processing.js';
@@ -139,71 +139,7 @@ describe(
   'animated PQ AVIF inspection and rendition processing',
   drivenAdapterIntegrationTests,
   () => {
-    it('admits animated PQ AVIF at mandatory inspection, rejects animated HLG and over-limit sequences', async () => {
-      const { bytes: pqBytes } = await makeAnimatedPqFixture({ repetitionCount: 2 });
-      const { bytes: hlgBytes } = await makeAnimatedPqFixture({ transfer: 'hlg' });
-      const store = new Map([
-        ['pq', pqBytes],
-        ['hlg', hlgBytes],
-      ]);
-      const budget = createStagedByteBudget(64 * 1024 * 1024);
-      const inspect = await Effect.runPromise(
-        hdrAvifInspection({
-          hdrToolchainDir,
-          stagedBudget: budget,
-          claim: () => () => undefined,
-          get: async (key) => Readable.from([store.get(key) ?? Buffer.alloc(0)]),
-        })
-      );
-      const admission = {
-        ...initialSourcePolicies.wallpaper.admission,
-        sourceModels: [
-          ...initialSourcePolicies.wallpaper.admission.sourceModels,
-          'animated-hdr-pq-avif',
-        ],
-      };
-      expect(
-        await Effect.runPromise(inspect(initialSourcePolicies.wallpaper.admission, 'pq'))
-      ).toEqual({
-        kind: 'rejected',
-        reason: 'unsupported-source-model',
-      });
-      const admitted = await Effect.runPromise(inspect(admission, 'pq'));
-      expect(admitted).toEqual({
-        kind: 'verified',
-        facts: {
-          model: 'animated-hdr-pq-avif',
-          mimeType: 'image/avif',
-          width: 96,
-          height: 64,
-          hasAlpha: true,
-          orientation: 1,
-          animation: { frames: 2, loop: 3, delaysMs: [300, 700] },
-          digest: createHash('sha256').update(pqBytes).digest('hex'),
-          byteLength: pqBytes.length,
-        },
-      });
-      expect(await Effect.runPromise(inspect(admission, 'hlg'))).toEqual({
-        kind: 'rejected',
-        reason: 'unsupported-source-model',
-      });
-
-      const tightInspect = await Effect.runPromise(
-        hdrAvifInspection({
-          hdrToolchainDir,
-          animationLimits: { maxAnimationFrames: 1, maxAnimationPixels: 50000000 },
-          stagedBudget: budget,
-          claim: () => () => undefined,
-          get: async (key) => Readable.from([store.get(key) ?? Buffer.alloc(0)]),
-        })
-      );
-      expect(await Effect.runPromise(tightInspect(admission, 'pq'))).toEqual({
-        kind: 'rejected',
-        reason: 'geometry-limit',
-      });
-    });
-
-    it('scans alpha across every animated PQ AVIF frame at supplementary inspection', async () => {
+    it('scans alpha across every animated PQ AVIF frame and marks over-limit sequences uninspectable', async () => {
       // Frame 0 is fully opaque; only frame 1 introduces fractional alpha.
       const opaque0 = hdrChart(false);
       const fractional1 = hdrChart(true);
@@ -219,6 +155,17 @@ describe(
             close: () => Effect.void,
             closed: Effect.void,
           }),
+      };
+      const facts: SourceFacts = {
+        model: 'animated-hdr-pq-avif',
+        mimeType: 'image/avif',
+        width: 96,
+        height: 64,
+        hasAlpha: true,
+        orientation: 1,
+        animation: { frames: 2, loop: 0, delaysMs: [300, 700] },
+        byteLength: bytes.length,
+        digest: createHash('sha256').update(bytes).digest('hex'),
       };
       const native = nativeWorkLayer();
       const runtime = ManagedRuntime.make(
@@ -236,17 +183,7 @@ describe(
               sourceId: 'anim',
               leaseId: 'lease',
               attempts: 1,
-              facts: {
-                model: 'animated-hdr-pq-avif',
-                mimeType: 'image/avif',
-                width: 96,
-                height: 64,
-                hasAlpha: true,
-                orientation: 1,
-                animation: { frames: 2, loop: 0, delaysMs: [300, 700] },
-                byteLength: bytes.length,
-                digest: createHash('sha256').update(bytes).digest('hex'),
-              },
+              facts,
             })
           )
         );
@@ -262,9 +199,36 @@ describe(
       } finally {
         await runtime.dispose();
       }
+
+      const tightRuntime = ManagedRuntime.make(
+        supplementaryInspectorLayer({
+          timeoutMs: 60000,
+          hdrToolchainDir,
+          animationLimits: { maxAnimationFrames: 1, maxAnimationPixels: 50000000 },
+        }).pipe(
+          Layer.provide(Layer.merge(nativeWorkLayer(), Layer.succeed(SourceBytes, sourceBytes)))
+        )
+      );
+      try {
+        const overLimit = await tightRuntime.runPromise(
+          SupplementaryInspector.use((inspector) =>
+            inspector.inspect({
+              id: 'anim-sup-limit',
+              assetId: 'asset_anim',
+              sourceId: 'anim',
+              leaseId: 'lease',
+              attempts: 1,
+              facts,
+            })
+          )
+        );
+        expect(overLimit).toEqual({ kind: 'uninspectable' });
+      } finally {
+        await tightRuntime.dispose();
+      }
     });
 
-    it('resizes animated PQ AVIF, extracts a static frame, and writes animated SDR AVIF & WebP', async () => {
+    async function orientedAnimatedFixture() {
       const { bytes } = await makeAnimatedPqFixture({ irot: 1, repetitionCount: 2 });
       const decodedSource = await decodeAnimatedAvif(bytes);
       const sourceLights = decodedSource.frames.map((frame) =>
@@ -277,27 +241,38 @@ describe(
         orientation: 8,
         animation: { frames: 2, loop: 3, delaysMs: [300, 700] },
       };
+      return { bytes, sourceLights, sourceFacts };
+    }
 
+    async function runProcessed(
+      runtime: Awaited<ReturnType<typeof createRuntime>>['runtime'],
+      input: Parameters<Parameters<typeof RenditionProcessor.use>[0]>[0] extends {
+        process: (j: infer J) => unknown;
+      }
+        ? J
+        : never
+    ) {
+      const res = await runtime.runPromise(RenditionProcessor.use((p) => p.process(input)));
+      if (res.kind !== 'processed') throw new Error(res.kind);
+      const out = await drain(res.bytes);
+      await runtime.runPromise(res.close());
+      return { facts: res.facts, bytes: out };
+    }
+
+    it('crops and resizes an oriented animated PQ AVIF while keeping HDR fidelity and timing', async () => {
+      const { bytes, sourceLights, sourceFacts } = await orientedAnimatedFixture();
       const { runtime } = await createRuntime();
       try {
-        // 1. Animated HDR AVIF cover crop (40x40)
-        const hdrRes = await runtime.runPromise(
-          RenditionProcessor.use((p) =>
-            p.process({
-              ...job(
-                'anim-hdr',
-                bytes,
-                pqAlpha10,
-                { width: 40, height: 40, framing: 'cover' },
-                sourceFacts
-              ),
-              motion: 'animated',
-            })
-          )
-        );
-        if (hdrRes.kind !== 'processed') throw new Error(hdrRes.kind);
-        const hdrBytes = await drain(hdrRes.bytes);
-        await runtime.runPromise(hdrRes.close());
+        const hdrRes = await runProcessed(runtime, {
+          ...job(
+            'anim-hdr',
+            bytes,
+            pqAlpha10,
+            { width: 40, height: 40, framing: 'cover' },
+            sourceFacts
+          ),
+          motion: 'animated',
+        });
         expect(hdrRes.facts).toMatchObject({
           width: 40,
           height: 40,
@@ -310,8 +285,8 @@ describe(
           orientation: 1,
           animation: { frames: 2, loop: 3, delaysMs: [300, 700] },
         });
-        expect(hdrBytes.includes('HDR-FIXTURE-PRIVATE')).toBe(false);
-        const decodedHdr = await decodeAnimatedAvif(hdrBytes);
+        expect(hdrRes.bytes.includes('HDR-FIXTURE-PRIVATE')).toBe(false);
+        const decodedHdr = await decodeAnimatedAvif(hdrRes.bytes);
         expect(decodedHdr.frames).toHaveLength(2);
         for (let i = 0; i < 2; i++) {
           const ref = cropCenter(resample(sourceLights[i]!, 40, 60), 40, 40);
@@ -320,33 +295,33 @@ describe(
           );
           expect(compareAppearance(ref, actual, 'rec2020', hdr10Thresholds).failures).toEqual([]);
         }
+      } finally {
+        await runtime.dispose();
+      }
+    });
 
-        // 2. Static frame-0 extraction at exact displayed size
-        const staticRes = await runtime.runPromise(
-          RenditionProcessor.use((p) =>
-            p.process({
-              ...job(
-                'anim-static',
-                bytes,
-                pqAlpha10,
-                { width: 64, height: 96, framing: 'proportional' },
-                sourceFacts
-              ),
-              motion: 'static',
-            })
-          )
-        );
-        if (staticRes.kind !== 'processed') throw new Error(staticRes.kind);
-        const staticBytes = await drain(staticRes.bytes);
-        await runtime.runPromise(staticRes.close());
-        expect(staticRes.facts).toMatchObject({
+    it('extracts static frame 0 as HDR AVIF, 12-bit SDR AVIF, and 8-bit gamma-2.2 SDR WebP', async () => {
+      const { bytes, sourceLights, sourceFacts } = await orientedAnimatedFixture();
+      const { runtime } = await createRuntime();
+      try {
+        const staticHdr = await runProcessed(runtime, {
+          ...job(
+            'anim-static-hdr',
+            bytes,
+            pqAlpha10,
+            { width: 64, height: 96, framing: 'proportional' },
+            sourceFacts
+          ),
+          motion: 'static',
+        });
+        expect(staticHdr.facts).toMatchObject({
           width: 64,
           height: 96,
           motion: 'static',
           orientation: 1,
         });
-        expect(staticRes.facts.animation).toBeUndefined();
-        const decodedStatic = await decodeAvif(staticBytes);
+        expect(staticHdr.facts.animation).toBeUndefined();
+        const decodedStatic = await decodeAvif(staticHdr.bytes);
         expect(
           compareAppearance(
             sourceLights[0]!,
@@ -356,29 +331,103 @@ describe(
           ).failures
         ).toEqual([]);
 
-        // 3. Animated 12-bit SDR AVIF
-        const sdrAvifRes = await runtime.runPromise(
-          RenditionProcessor.use((p) =>
-            p.process({
-              ...job(
-                'anim-sdr-avif',
-                bytes,
-                pqAlpha10,
-                { width: 32, height: 48, framing: 'proportional' },
-                sourceFacts
-              ),
-              path: 'hdr-to-sdr',
-              motion: 'animated',
-              range: 'sdr',
-              gamut: 'srgb',
-              gamutOperation: 'convert',
-              depth: { kind: 'single', bits: 12 },
-            })
-          )
+        const refSdr = srgbToRec2020Light(
+          referenceSrgb(resample(sourceLights[0]!, 32, 48), 'rec2020')
         );
-        if (sdrAvifRes.kind !== 'processed') throw new Error(sdrAvifRes.kind);
-        const sdrAvifBytes = await drain(sdrAvifRes.bytes);
-        await runtime.runPromise(sdrAvifRes.close());
+        const staticSdrAvif = await runProcessed(runtime, {
+          ...job(
+            'anim-static-sdr-avif',
+            bytes,
+            pqAlpha10,
+            { width: 32, height: 48, framing: 'proportional' },
+            sourceFacts
+          ),
+          path: 'hdr-to-sdr',
+          motion: 'static',
+          range: 'sdr',
+          gamut: 'srgb',
+          gamutOperation: 'convert',
+          depth: { kind: 'single', bits: 12 },
+        });
+        expect(staticSdrAvif.facts).toMatchObject({
+          width: 32,
+          height: 48,
+          format: 'avif',
+          motion: 'static',
+          range: 'sdr',
+          depth: { kind: 'single', bits: 12 },
+        });
+        expect(staticSdrAvif.facts.animation).toBeUndefined();
+        const decodedSdrStatic = await decodeAvif(staticSdrAvif.bytes);
+        expect(
+          compareAppearance(
+            refSdr,
+            srgbToRec2020Light(decodedSdrStatic.signal),
+            'rec2020',
+            sdrThresholds
+          ).failures
+        ).toEqual([]);
+
+        const staticSdrWebp = await runProcessed(runtime, {
+          ...job(
+            'anim-static-sdr-webp',
+            bytes,
+            pqAlpha10,
+            { width: 32, height: 48, framing: 'proportional' },
+            sourceFacts
+          ),
+          path: 'hdr-to-sdr',
+          format: 'webp',
+          mimeType: 'image/webp',
+          motion: 'static',
+          range: 'sdr',
+          gamut: 'srgb',
+          gamutOperation: 'convert',
+          depth: { kind: 'single', bits: 8 },
+        });
+        expect(staticSdrWebp.facts).toMatchObject({
+          width: 32,
+          height: 48,
+          format: 'webp',
+          motion: 'static',
+          range: 'sdr',
+          depth: { kind: 'single', bits: 8 },
+        });
+        expect(staticSdrWebp.facts.animation).toBeUndefined();
+        const webpFrames = await decodeGamma22WebpFrames(staticSdrWebp.bytes);
+        expect(webpFrames).toHaveLength(1);
+        expect(
+          compareAppearance(
+            refSdr,
+            srgbToRec2020Light(linearSrgbFromGamma22(webpFrames[0]!)),
+            'rec2020',
+            sdrThresholds
+          ).failures
+        ).toEqual([]);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it('tone-maps animated PQ AVIF to animated 12-bit sRGB AVIF with frame fidelity', async () => {
+      const { bytes, sourceLights, sourceFacts } = await orientedAnimatedFixture();
+      const { runtime } = await createRuntime();
+      try {
+        const sdrAvifRes = await runProcessed(runtime, {
+          ...job(
+            'anim-sdr-avif',
+            bytes,
+            pqAlpha10,
+            { width: 32, height: 48, framing: 'proportional' },
+            sourceFacts
+          ),
+          path: 'hdr-to-sdr',
+          motion: 'animated',
+          range: 'sdr',
+          gamut: 'srgb',
+          gamutOperation: 'convert',
+          depth: { kind: 'single', bits: 12 },
+        });
         expect(sdrAvifRes.facts).toMatchObject({
           width: 32,
           height: 48,
@@ -390,7 +439,7 @@ describe(
           alpha: 'fractional',
           animation: { frames: 2, loop: 3, delaysMs: [300, 700] },
         });
-        const decodedSdrAvif = await decodeAnimatedAvif(sdrAvifBytes);
+        const decodedSdrAvif = await decodeAnimatedAvif(sdrAvifRes.bytes);
         for (let i = 0; i < 2; i++) {
           const refLight = srgbToRec2020Light(
             referenceSrgb(resample(sourceLights[i]!, 32, 48), 'rec2020')
@@ -400,32 +449,32 @@ describe(
             []
           );
         }
+      } finally {
+        await runtime.dispose();
+      }
+    });
 
-        // 4. Animated 8-bit SDR WebP (Profile picture display path)
-        const sdrWebpRes = await runtime.runPromise(
-          RenditionProcessor.use((p) =>
-            p.process({
-              ...job(
-                'anim-sdr-webp',
-                bytes,
-                pqAlpha10,
-                { width: 32, height: 48, framing: 'proportional' },
-                sourceFacts
-              ),
-              path: 'hdr-to-sdr',
-              format: 'webp',
-              mimeType: 'image/webp',
-              motion: 'animated',
-              range: 'sdr',
-              gamut: 'srgb',
-              gamutOperation: 'convert',
-              depth: { kind: 'single', bits: 8 },
-            })
-          )
-        );
-        if (sdrWebpRes.kind !== 'processed') throw new Error(sdrWebpRes.kind);
-        const sdrWebpBytes = await drain(sdrWebpRes.bytes);
-        await runtime.runPromise(sdrWebpRes.close());
+    it('tone-maps animated PQ AVIF to animated 8-bit gamma-2.2 WebP without cross-frame flicker', async () => {
+      const { bytes, sourceLights, sourceFacts } = await orientedAnimatedFixture();
+      const { runtime } = await createRuntime();
+      try {
+        const sdrWebpRes = await runProcessed(runtime, {
+          ...job(
+            'anim-sdr-webp',
+            bytes,
+            pqAlpha10,
+            { width: 32, height: 48, framing: 'proportional' },
+            sourceFacts
+          ),
+          path: 'hdr-to-sdr',
+          format: 'webp',
+          mimeType: 'image/webp',
+          motion: 'animated',
+          range: 'sdr',
+          gamut: 'srgb',
+          gamutOperation: 'convert',
+          depth: { kind: 'single', bits: 8 },
+        });
         expect(sdrWebpRes.facts).toMatchObject({
           width: 32,
           height: 48,
@@ -439,9 +488,9 @@ describe(
           orientation: 1,
           animation: { frames: 2, loop: 3, delaysMs: [300, 700] },
         });
-        const meta = await sharp(sdrWebpBytes, { animated: true }).metadata();
+        const meta = await sharp(sdrWebpRes.bytes, { animated: true }).metadata();
         expect(meta.icc?.equals(gamma22SrgbProfile())).toBe(true);
-        const webpFrames = await decodeGamma22WebpFrames(sdrWebpBytes);
+        const webpFrames = await decodeGamma22WebpFrames(sdrWebpRes.bytes);
         expect(webpFrames).toHaveLength(2);
         for (let i = 0; i < 2; i++) {
           const refLight = srgbToRec2020Light(
@@ -452,7 +501,6 @@ describe(
             []
           );
         }
-        // Unchanged pixels on the non-rolled side stay identical across frames (zero exposure flicker).
         for (let y = 0; y < 48; y++)
           for (let x = 0; x < 12; x++) {
             const idx = (y * 32 + x) * 4;
@@ -460,8 +508,65 @@ describe(
               webpFrames[1]!.data.subarray(idx, idx + 4)
             );
           }
-        // Verify orientation helper stays exercised: turned upright matches decoder orientation.
-        expect(turnAndMirror(animatedChartLights(true)[0], 1, 'none').width).toBe(64);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it('rejects animated HDR AVIF processing with capacity bound and zero leak when extra frame staging exceeds budget', async () => {
+      const { bytes, sourceFacts } = await orientedAnimatedFixture();
+      const stagingDir = await hdrScratchDir('hdr-anim-budget-');
+      // Large enough for initial hdrAvifScratchBytes + maxOutputBytes, too small for frame 1's PNG estimate.
+      const budget = createStagedByteBudget(bytes.length + 250_000);
+      const sourceBytes: SourceBytesPort = {
+        put: () => Effect.die('unused'),
+        prepare: () => Effect.die('unused'),
+        read: () =>
+          Effect.succeed({
+            bytes: (async function* () {
+              yield bytes;
+            })(),
+            close: () => Effect.void,
+            closed: Effect.void,
+          }),
+      };
+      const runtime = ManagedRuntime.make(
+        renditionProcessorLayer({
+          timeoutMs: 60000,
+          stagingDir,
+          stagedBudget: budget,
+          hdrToolchainDir,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              nativeWorkLayer(),
+              Layer.succeed(SourceBytes, sourceBytes),
+              Layer.succeed(MaterializedBytes, controlledMaterializedBytes(new Map()))
+            )
+          )
+        )
+      );
+      try {
+        const failed = await runtime.runPromise(
+          RenditionProcessor.use((p) =>
+            p
+              .process({
+                ...job(
+                  'anim-budget',
+                  bytes,
+                  pqAlpha10,
+                  { width: 40, height: 40, framing: 'cover' },
+                  sourceFacts
+                ),
+                motion: 'animated',
+                maxOutputBytes: 4096,
+              })
+              .pipe(Effect.flip)
+          )
+        );
+        expect(failed).toBeInstanceOf(SourceFailure);
+        expect(failed.bound).toBe('capacity');
+        expect(budget.usedBytes()).toBe(0);
       } finally {
         await runtime.dispose();
       }

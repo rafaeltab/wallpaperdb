@@ -32,6 +32,7 @@ describe('User service configuration', functionalDetailTests, () => {
       JSON.stringify({
         credential: { user: 'user', password: 'password' },
         contributorErasure: { credential: { user: 'erasure', password: 'password' } },
+        erasureLedger: { credential: { user: 'ledger', password: 'password' } },
         operatorNotification: { url: 'http://operator.example/events', token: 'token' },
         maxAttempts: 3,
         retryDelayMs: 1,

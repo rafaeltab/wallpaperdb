@@ -59,6 +59,14 @@ export {
   EraseContributorSchema,
 } from "./contributor-erasure.js";
 export {
+  ERASURE_LEDGER_RETENTION_MS,
+  ERASURE_LEDGER_STREAM,
+  ERASURE_LEDGER_SUBJECT,
+  ERASURE_LEDGER_USER_INBOX,
+  type ErasureLedgerEntry,
+  ErasureLedgerEntrySchema,
+} from "./erasure-ledger.js";
+export {
   PROFILE_CREATED_SUBJECT,
   type ProfileCreatedEvent,
   ProfileCreatedEventSchema,

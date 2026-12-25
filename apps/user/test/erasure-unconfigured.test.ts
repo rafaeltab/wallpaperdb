@@ -1,15 +1,21 @@
-import { Effect, Metric } from 'effect';
+import { Effect, Layer, Metric } from 'effect';
 import { expect, it } from 'vitest';
-import { unconfiguredErasureCommandsLayer } from '../src/adapters/erasure/index.js';
-import { ErasureCommands } from '../src/capabilities/erasure/index.js';
+import {
+  unconfiguredErasureCommandsLayer,
+  unconfiguredErasureLedgerLayer,
+} from '../src/adapters/erasure/index.js';
+import { ErasureCommands, ErasureLedger } from '../src/capabilities/erasure/index.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 it(
-  'reports both services unhealthy while erasures wait for their configuration',
+  'reports the ledger and both services unhealthy while erasures wait for their configuration',
   drivenAdapterUnitTests,
   async () => {
     const snapshots = await Effect.runPromise(
       Effect.gen(function* () {
+        yield* ErasureLedger.use((ledger) =>
+          ledger.record({ profileId: 'owner', startedAt: new Date(0) })
+        ).pipe(Effect.flip);
         for (const target of ['assets', 'wallpapers'] as const)
           yield* ErasureCommands.use((commands) =>
             commands.send({
@@ -22,9 +28,13 @@ it(
             })
           ).pipe(Effect.flip);
         return yield* Metric.snapshot;
-      }).pipe(Effect.provide(unconfiguredErasureCommandsLayer))
+      }).pipe(
+        Effect.provide(
+          Layer.merge(unconfiguredErasureCommandsLayer, unconfiguredErasureLedgerLayer)
+        )
+      )
     );
-    for (const dependency of ['erasure-assets', 'erasure-wallpapers'])
+    for (const dependency of ['erasure-ledger', 'erasure-assets', 'erasure-wallpapers'])
       expect(snapshots).toContainEqual(
         expect.objectContaining({
           id: 'user.dependency.last_operation_healthy',

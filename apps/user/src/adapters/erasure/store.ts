@@ -1,4 +1,17 @@
-import { and, asc, desc, eq, inArray, lte, notExists, notInArray, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  notExists,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
   ErasureFailure,
@@ -17,8 +30,9 @@ import {
   Database,
   type DatabaseTransaction,
   databaseDiagnostic,
-  erasureCommandId,
   eraseProfile,
+  erasureCommandId,
+  lockProfileIdentity,
 } from '../database/index.js';
 
 const receiptOfErasure = eq(erasureReceipts.id, profileErasures.receiptId);
@@ -39,6 +53,22 @@ async function addToken(tx: DatabaseTransaction, receiptId: string, hash: string
         notInArray(erasureReceiptTokens.hash, newest)
       )
     );
+}
+
+/** Nothing is left to erase. The caller holds the lock on the fence. */
+async function isSettled(tx: DatabaseTransaction, profileId: string): Promise<boolean> {
+  const [open] = await tx
+    .select({ id: erasureCommands.id })
+    .from(erasureCommands)
+    .where(eq(erasureCommands.profileId, profileId))
+    .limit(1);
+  if (open) return false;
+  const [receipt] = await tx
+    .select({ identityDeleted: erasureReceipts.identityDeleted })
+    .from(erasureReceipts)
+    .innerJoin(profileErasures, receiptOfErasure)
+    .where(eq(profileErasures.profileId, profileId));
+  return receipt?.identityDeleted === true;
 }
 
 export const erasureStoreLayer = Layer.effect(
@@ -70,6 +100,102 @@ export const erasureStoreLayer = Layer.effect(
             )
           )
         ),
+      claimLedgerEntry: (now, leaseUntil) =>
+        query('claim-ledger-entry', (db) =>
+          db.transaction(async (tx) => {
+            const [due] = await tx
+              .select({
+                profileId: profileErasures.profileId,
+                startedAt: profileErasures.startedAt,
+              })
+              .from(profileErasures)
+              .where(lte(profileErasures.ledgerDueAt, now))
+              .orderBy(asc(profileErasures.ledgerDueAt))
+              .limit(1)
+              .for('update', { skipLocked: true });
+            if (!due) return null;
+            await tx
+              .update(profileErasures)
+              .set({ ledgerDueAt: leaseUntil })
+              .where(eq(profileErasures.profileId, due.profileId));
+            return { ...due, closing: await isSettled(tx, due.profileId) };
+          })
+        ),
+      postponeLedgerEntry: (profileId, until) =>
+        query('postpone-ledger-entry', async (db) => {
+          await db
+            .update(profileErasures)
+            .set({ ledgerDueAt: until })
+            .where(
+              and(eq(profileErasures.profileId, profileId), isNotNull(profileErasures.ledgerDueAt))
+            );
+        }),
+      ledgerEntryStored: ({ profileId, closing }, now, nextAt) =>
+        query('ledger-entry-stored', (db) =>
+          db.transaction(async (tx) => {
+            const [fence] = await tx
+              .select({ receiptId: profileErasures.receiptId })
+              .from(profileErasures)
+              .where(eq(profileErasures.profileId, profileId))
+              .for('update');
+            if (!fence) return;
+            const settled = await isSettled(tx, profileId);
+            const closed = closing && settled;
+            await tx
+              .update(profileErasures)
+              .set({ recordedAt: now, ledgerDueAt: closed ? null : settled ? now : nextAt })
+              .where(eq(profileErasures.profileId, profileId));
+            if (closed)
+              await tx
+                .update(erasureReceipts)
+                .set({ completedAt: now })
+                .where(
+                  and(eq(erasureReceipts.id, fence.receiptId), isNull(erasureReceipts.completedAt))
+                );
+          })
+        ),
+      replay: (entry, now, fenceUntil) =>
+        currentTrace.pipe(
+          Effect.flatMap((metadata) =>
+            query('replay', (db) =>
+              db.transaction(async (tx) => {
+                const { profileId, startedAt } = entry;
+                await lockProfileIdentity(tx, profileId);
+                const [fence] = await tx
+                  .select({ expiresAt: profileErasures.expiresAt })
+                  .from(profileErasures)
+                  .where(eq(profileErasures.profileId, profileId))
+                  .for('update');
+                if (fence) {
+                  await tx
+                    .update(erasureCommands)
+                    .set({ nextAttemptAt: now })
+                    .where(eq(erasureCommands.profileId, profileId));
+                  await addErasureCommands(tx, profileId, now, metadata);
+                } else await eraseProfile(tx, profileId, now, metadata);
+                await tx
+                  .update(profileErasures)
+                  .set({
+                    startedAt,
+                    recordedAt: now,
+                    ledgerDueAt: now,
+                    ...(fence?.expiresAt && fence.expiresAt < fenceUntil
+                      ? { expiresAt: fenceUntil }
+                      : {}),
+                  })
+                  .where(eq(profileErasures.profileId, profileId));
+              })
+            )
+          )
+        ),
+      openCommands: (profileIds) =>
+        query('open-commands', async (db) => {
+          const [open] = await db
+            .select({ count: count() })
+            .from(erasureCommands)
+            .where(inArray(erasureCommands.profileId, [...profileIds]));
+          return open?.count ?? 0;
+        }),
       claimIdentityDeletion: (now, leaseUntil) =>
         query('claim-identity-deletion', (db) =>
           db.transaction(async (tx) => {
@@ -80,6 +206,7 @@ export const erasureStoreLayer = Layer.effect(
               .where(
                 and(
                   eq(erasureReceipts.identityDeleted, false),
+                  isNotNull(profileErasures.recordedAt),
                   lte(profileErasures.nextAttemptAt, now)
                 )
               )
@@ -149,7 +276,9 @@ export const erasureStoreLayer = Layer.effect(
               })
               .from(erasureCommands)
               .innerJoin(profileErasures, eq(profileErasures.profileId, erasureCommands.profileId))
-              .where(lte(erasureCommands.nextAttemptAt, now))
+              .where(
+                and(isNotNull(profileErasures.recordedAt), lte(erasureCommands.nextAttemptAt, now))
+              )
               .orderBy(asc(erasureCommands.nextAttemptAt))
               .limit(1)
               .for('update', { of: erasureCommands, skipLocked: true });
@@ -176,7 +305,7 @@ export const erasureStoreLayer = Layer.effect(
               eq(erasureCommands.target, confirmation.target)
             );
             // Confirmations of one erasure wait for each other here, or each would see the other's
-            // command as still open and neither would complete the receipt.
+            // command as still open and the closing ledger entry would never be due.
             const [erasure] = await tx
               .select({
                 profileId: profileErasures.profileId,
@@ -192,27 +321,25 @@ export const erasureStoreLayer = Layer.effect(
               .where(known)
               .returning({ id: erasureCommands.id });
             if (!confirmed.length) return false;
-            const open = await tx
-              .select({ id: erasureCommands.id })
-              .from(erasureCommands)
-              .where(eq(erasureCommands.profileId, erasure.profileId))
-              .limit(1);
-            const { deletedWallpapers, identityDeleted } = erasureReceipts;
+            const { deletedWallpapers, completedAt } = erasureReceipts;
             await tx
               .update(erasureReceipts)
-              .set({
-                ...(confirmation.target === 'wallpapers'
+              .set(
+                confirmation.target === 'wallpapers'
                   ? {
-                      deletedWallpapers: sql`coalesce(${deletedWallpapers}, 0) + ${confirmation.deletedWallpapers}`,
+                      // A replay deletes Wallpapers that a complete receipt already counted.
+                      deletedWallpapers: sql`case when ${completedAt} is null
+                        then coalesce(${deletedWallpapers}, 0) + ${confirmation.deletedWallpapers}
+                        else ${deletedWallpapers} end`,
                     }
-                  : { assetsWithdrawn: true }),
-                ...(open.length
-                  ? {}
-                  : {
-                      completedAt: sql`case when ${identityDeleted} then ${now.toISOString()}::timestamptz end`,
-                    }),
-              })
+                  : { assetsWithdrawn: true }
+              )
               .where(eq(erasureReceipts.id, erasure.receiptId));
+            if (await isSettled(tx, erasure.profileId))
+              await tx
+                .update(profileErasures)
+                .set({ ledgerDueAt: now })
+                .where(eq(profileErasures.profileId, erasure.profileId));
             return true;
           })
         ),
@@ -246,6 +373,7 @@ export const erasureStoreLayer = Layer.effect(
             .where(
               and(
                 lte(profileErasures.expiresAt, now),
+                isNull(profileErasures.ledgerDueAt),
                 inArray(
                   profileErasures.receiptId,
                   db

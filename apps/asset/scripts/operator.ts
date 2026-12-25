@@ -16,6 +16,7 @@ import {
 import {
   provisionAssetBroker,
   provisionContributorErasure,
+  provisionErasureLedger,
   recoverQuarantine,
 } from '../src/adapters/commands/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
@@ -170,6 +171,14 @@ export async function runOperator(args: readonly string[]) {
       operator.password,
       '_CONTRIBUTOR_ERASURE_INBOX.operator',
       (connection) => provisionContributorErasure(connection, authority)
+    );
+    const ledger = authority.erasureLedger;
+    await usingConnection(
+      ledger.natsUrl ?? url,
+      ledger.operator.user,
+      ledger.operator.password,
+      '_ERASURE_LEDGER_INBOX.operator',
+      provisionErasureLedger
     );
     if (mode === 'bootstrap') {
       if (!databaseUrl) throw new Error('DATABASE_URL required');

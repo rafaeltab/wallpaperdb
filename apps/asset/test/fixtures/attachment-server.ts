@@ -16,6 +16,7 @@ import {
   ProtectedCommandHealth,
   provisionAssetBroker,
   provisionContributorErasure,
+  provisionErasureLedger,
   renderBrokerConfiguration,
 } from '../../src/adapters/commands/index.js';
 import {
@@ -134,6 +135,7 @@ try {
           firstSourceToken,
           operator: { user: 'asset-operator_user', password: authority.broker.operator.password },
           contributorErasure: authority.contributorErasure,
+          erasureLedger: authority.erasureLedger,
         };
       if (parsed.operation === 'configure') {
         options = setup.parse(parsed.options);
@@ -165,6 +167,16 @@ try {
           await provisionContributorErasure(erasureOperator, authority);
         } finally {
           await erasureOperator.close();
+        }
+        const ledgerOperator = await connect({
+          servers: options.natsUrl,
+          user: authority.erasureLedger.operator.user,
+          pass: authority.erasureLedger.operator.password,
+        });
+        try {
+          await provisionErasureLedger(ledgerOperator);
+        } finally {
+          await ledgerOperator.close();
         }
         const bytes = limitedSourceStorage({ ...options.storage, region: 'us-east-1' });
         const sources = sourcesLayer({

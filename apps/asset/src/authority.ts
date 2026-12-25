@@ -118,6 +118,11 @@ const schema = z
     contributorErasure: z
       .object({ operator: credential, user: credential, wallpaper: credential })
       .strict(),
+    /** Broker credentials of User's erasure ledger, which can live on a NATS server of its own. Asset
+     * only provisions its account. */
+    erasureLedger: z
+      .object({ operator: credential, user: credential, natsUrl: z.string().url().optional() })
+      .strict(),
     applications: z.record(
       AssetIdentifierSchema,
       z
@@ -200,6 +205,8 @@ function validateAuthorityRelationships(parsed: z.infer<typeof schema>) {
     parsed.broker.service,
     parsed.broker.operator,
     ...Object.values(parsed.contributorErasure),
+    parsed.erasureLedger.operator,
+    parsed.erasureLedger.user,
     ...Object.values(parsed.applications).flatMap((entry) => entry.credentials),
   ];
   for (const entry of credentials) {
@@ -288,7 +295,7 @@ export function parseAuthority(input: unknown) {
       users.add(user);
     }
   }
-  const { contributorErasure: _contributorErasure, ...own } = parsed;
+  const { contributorErasure: _contributorErasure, erasureLedger: _erasureLedger, ...own } = parsed;
   const effective = {
     ...own,
     operatorNotification: {

@@ -47,6 +47,10 @@ const contributorErasure = () => ({
   user: credential('contributor-erasure-user'),
   wallpaper: credential('contributor-erasure-wallpaper'),
 });
+const erasureLedger = () => ({
+  operator: credential('erasure-ledger-operator'),
+  user: credential('erasure-ledger-user'),
+});
 const login = ({ user, password }: { user: string; password: string }) => ({ user, password });
 export async function configureDevelopment(
   root: string,
@@ -85,6 +89,7 @@ export async function configureDevelopment(
           },
         },
         contributorErasure: contributorErasure(),
+        erasureLedger: erasureLedger(),
         applications: {
           wallpaper: {
             ownerNamespace: 'clerk-development',
@@ -120,6 +125,10 @@ export async function configureDevelopment(
   let upgraded = false;
   if (raw.broker && !raw.contributorErasure) {
     raw.contributorErasure = contributorErasure();
+    upgraded = true;
+  }
+  if (raw.broker && !raw.erasureLedger) {
+    raw.erasureLedger = erasureLedger();
     upgraded = true;
   }
   for (const [type, policy] of Object.entries(initialSourcePolicies)) {
@@ -229,6 +238,7 @@ export async function configureDevelopment(
   await chmod(workflowPath, 0o600);
   const userCredential = authority.applications.user?.credentials[0];
   if (!userCredential) throw new Error('User application credential is required');
+  const ledger = authority.erasureLedger;
   const userWorkflow = join(root, 'apps/user/.workflow.json');
   await mkdir(join(root, 'apps/user'), { recursive: true });
   await writeFile(
@@ -237,6 +247,7 @@ export async function configureDevelopment(
       {
         credential: login(userCredential),
         contributorErasure: { credential: login(authority.contributorErasure.user) },
+        erasureLedger: { credential: login(ledger.user), natsUrl: ledger.natsUrl },
         operatorNotification: {
           url: authority.operatorNotification.url,
           token: authority.operatorNotification.token,

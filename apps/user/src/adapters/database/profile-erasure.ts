@@ -73,7 +73,9 @@ export async function eraseProfile(
   if (fence) return fence.receiptId;
   const receiptId = randomUUID();
   await tx.insert(erasureReceipts).values({ id: receiptId });
-  await tx.insert(profileErasures).values({ profileId, nextAttemptAt: now, receiptId });
+  await tx
+    .insert(profileErasures)
+    .values({ profileId, nextAttemptAt: now, startedAt: now, ledgerDueAt: now, receiptId });
   await addErasureCommands(tx, profileId, now, metadata);
   await tx.delete(wallpaperOwnership).where(eq(wallpaperOwnership.profileId, profileId));
   const [profile] = await tx

@@ -16,7 +16,9 @@ import {
   erasureBrokerLayer,
   erasureStoreLayer,
   receiptTokensLayer,
+  erasureLedgerLayer,
   unconfiguredErasureCommandsLayer,
+  unconfiguredErasureLedgerLayer,
 } from './adapters/erasure/index.js';
 import { ownedRecordsLayer, profileRecordStoreLayer } from './adapters/access-export/index.js';
 import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
@@ -31,6 +33,7 @@ import { Identities, profilesLayer } from './capabilities/profile/index.js';
 import {
   ErasureDispatch,
   erasureDispatchLayer,
+  ErasureLedger,
   erasureResultsLayer,
   Erasures,
   erasuresLayer,
@@ -56,6 +59,7 @@ export interface AppOptions {
   readonly otelHealthy?: boolean;
   readonly identities?: Identities;
   readonly identityDeletion?: IdentityDeletion;
+  readonly erasureLedger?: ErasureLedger;
   readonly workers?: boolean;
 }
 /** The attachment workflow's durable state; each caller names the database it runs on. */
@@ -66,6 +70,7 @@ const attachmentPersistence = (workflow: NonNullable<Config['attachmentWorkflow'
   });
 const idleErasureLayer = Layer.merge(
   Layer.succeed(ErasureDispatch, {
+    recordDue: () => Effect.succeed({ completed: 0, failed: 0 }),
     sendDue: () => Effect.succeed({ completed: 0, failed: 0 }),
   }),
   Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) })
@@ -76,10 +81,16 @@ const unconfiguredErasureLayer = erasureDispatchLayer.pipe(
   Layer.merge(Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) }))
 );
 
+function ledgerLayer({ attachmentWorkflow, natsUrl }: Config) {
+  if (!attachmentWorkflow) return unconfiguredErasureLedgerLayer;
+  const { credential, natsUrl: ledgerUrl = natsUrl } = attachmentWorkflow.erasureLedger;
+  return erasureLedgerLayer({ ...credential, natsUrl: ledgerUrl });
+}
+
 function erasureTransportLayer(config: Config) {
   const { attachmentWorkflow, natsUrl } = config;
   if (!attachmentWorkflow) return unconfiguredErasureLayer;
-  const { credential, contributorErasure, ...delivery } = attachmentWorkflow;
+  const { credential, contributorErasure, erasureLedger: _, ...delivery } = attachmentWorkflow;
   return erasureDispatchLayer.pipe(
     Layer.provideMerge(
       erasureBrokerLayer({
@@ -141,7 +152,17 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   const erasureTransport =
     options.workers === false
       ? idleErasureLayer
-      : erasureTransportLayer(config).pipe(Layer.provide(Layer.merge(erasureStore, database)));
+      : erasureTransportLayer(config).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              erasureStore,
+              database,
+              options.erasureLedger
+                ? Layer.succeed(ErasureLedger, options.erasureLedger)
+                : ledgerLayer(config)
+            )
+          )
+        );
   const pictures = picturesLayer({
     profilePictureMaxBytes: config.profilePictureMaxBytes,
   }).pipe(
@@ -246,6 +267,12 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                   intervalMs: 1000,
                   run: (stopping) =>
                     jobs.prunePublications(new Date(), stopping).pipe(Effect.as(true)),
+                },
+                {
+                  name: 'erasure-ledger',
+                  intervalMs: 1000,
+                  run: (stopping) =>
+                    dispatch.recordDue(stopping).pipe(Effect.map((result) => result.failed === 0)),
                 },
                 {
                   name: 'identity-deletion',

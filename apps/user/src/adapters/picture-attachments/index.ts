@@ -23,7 +23,7 @@ const alertSubjects = {
   confirmation: 'asset.results.user',
   erasure: CONTRIBUTOR_ERASED_SUBJECT,
 };
-interface Options extends Omit<AttachmentConfig, 'contributorErasure'> {
+interface Options extends Omit<AttachmentConfig, 'contributorErasure' | 'erasureLedger'> {
   readonly natsUrl: string;
 }
 function commandResultOperation(

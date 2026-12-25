@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { backfillPageSchema } from '@wallpaperdb/backfill';
 import { WallpaperColorsExtractedCloudEventSchema } from '@wallpaperdb/events';
 import {
   createDefaultTesterBuilder,
@@ -38,6 +39,7 @@ let refusals = 1;
 /** Containers start late and answer slowly on a busy machine. */
 const patience = { timeout: 15000 };
 const inboxToken = 'inbox-token';
+const backfillToken = 'gateway-backfill-token-of-more-than-32-characters';
 
 const configuration = (): Config => ({
   nodeEnv: 'test',
@@ -46,6 +48,7 @@ const configuration = (): Config => ({
   natsStream: 'WALLPAPER',
   assetStream: 'ASSET',
   otelServiceName: 'analysis-pipeline',
+  gatewayBackfillServiceToken: backfillToken,
   analysis: {
     assetServiceUrl: asset.origin,
     serviceToken: assetToken,
@@ -165,6 +168,25 @@ it(
     expect(JSON.stringify(data)).not.toMatch(/owner|bucket|storage/i);
   }
 );
+
+it('serves Gateway the same facts that it published', serviceCompositionTests, async () => {
+  const { assetId, sourceId } = await offer();
+  await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
+  const response = await app.inject({
+    method: 'POST',
+    url: '/internal/backfill/asset-colors',
+    headers: { authorization: `Bearer ${backfillToken}` },
+    payload: { limit: 200 },
+  });
+  expect(response.statusCode).toBe(200);
+  const { entities } = backfillPageSchema.parse(response.json());
+  const [published] = await colorsOf(sourceId);
+  expect(entities.find(({ id }) => id === assetId)).toEqual({
+    id: assetId,
+    revision: 1,
+    snapshot: { ...Object(published), measuredAt: expect.any(String) },
+  });
+});
 
 it(
   'replays recorded measurements after a restart and input expiry without reading bytes',

@@ -132,6 +132,27 @@ function acceptsColors(
   );
 }
 
+function advanceColors(
+  snapshot: LiveWallpaper,
+  change: Extract<WallpaperChange, { _tag: 'AssetColorsJoined' | 'ColorsMeasured' }>,
+  order: string
+): Partial<LiveWallpaper> | null {
+  if (!acceptsColors(snapshot, change, order)) return null;
+  const { descriptor, provenance } = change;
+  return {
+    colorOrder: order,
+    colorReady: COLOR_UTILITY_VERSION,
+    colorSnapshot: {
+      descriptor,
+      provenance,
+      original:
+        change._tag === 'ColorsMeasured'
+          ? change.original
+          : { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
+    },
+  };
+}
+
 function advanceVariant(
   snapshot: LiveWallpaper,
   { variant }: Extract<WallpaperChange, { _tag: 'VariantAvailable' }>,
@@ -208,22 +229,10 @@ export function nextWallpaper(
       return asset && { ...advanced, ...asset };
     }
     case 'AssetColorsJoined':
-    case 'ColorsMeasured':
-      return acceptsColors(snapshot, change, order)
-        ? {
-            ...advanced,
-            colorOrder: order,
-            colorReady: COLOR_UTILITY_VERSION,
-            colorSnapshot: {
-              descriptor: change.descriptor,
-              provenance: change.provenance,
-              original:
-                change._tag === 'ColorsMeasured'
-                  ? change.original
-                  : { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
-            },
-          }
-        : null;
+    case 'ColorsMeasured': {
+      const colors = advanceColors(snapshot, change, order);
+      return colors && { ...advanced, ...colors };
+    }
   }
 }
 

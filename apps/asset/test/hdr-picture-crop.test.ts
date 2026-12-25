@@ -22,7 +22,7 @@ import {
   turnAndMirror,
 } from './fixtures/hdr-color.js';
 import { type Chart, chartSource, pq10 } from './fixtures/hdr-processing.js';
-import { decodeAvif, hdrToolchainDir } from './fixtures/hdr-tools.js';
+import { decodeAvif, hdrToolchainDir, markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const scratch: string[] = [];
@@ -327,7 +327,7 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
     const stalled = await mkdtemp(join(tmpdir(), 'hdr-crop-stalled-'));
     scratch.push(stalled);
     await mkdir(join(stalled, 'bin'));
-    await writeFile(join(stalled, 'revision'), 'hdr-toolchain-1\n');
+    await markQualifiedBuild(stalled);
     for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
       await writeFile(join(stalled, 'bin', tool), '#!/bin/sh\nexec /bin/sleep 1000\n');
       await chmod(join(stalled, 'bin', tool), 0o755);

@@ -20,9 +20,12 @@ export class NativeToolError extends Error {
   }
 }
 
-/** The pinned build the HDR paths were qualified with. A bundle with another revision is a
- * different build, so its paths stay unqualified. */
-const hdrToolchainRevision = 'hdr-toolchain-1';
+/** The pinned build the HDR paths were qualified with, and the digest of what it was built
+ * from: its sources, patches, build script and the packages that decide the generated code.
+ * A bundle that records another revision or other inputs is a different build, so its paths
+ * stay unqualified. */
+const hdrToolchainRevision = 'hdr-toolchain-2';
+const hdrToolchainInputs = 'fa213cb27235226ea7a89ff5dcc49de16c61f6814ee020df3d499bb83650f48f';
 
 export interface HdrToolchain {
   readonly revision: typeof hdrToolchainRevision;
@@ -36,8 +39,13 @@ export async function openHdrToolchain(
   directory: string | undefined
 ): Promise<HdrToolchain | undefined> {
   if (!directory) return undefined;
-  const revision = await readFile(join(directory, 'revision'), 'utf8').catch(() => undefined);
-  if (revision?.trim() !== hdrToolchainRevision) return undefined;
+  const recorded = (name: string) =>
+    readFile(join(directory, name), 'utf8').then(
+      (text) => text.trim(),
+      () => undefined
+    );
+  if ((await recorded('revision')) !== hdrToolchainRevision) return undefined;
+  if ((await recorded('inputs.sha256')) !== hdrToolchainInputs) return undefined;
   const tool = (name: string) => join(directory, 'bin', name);
   return {
     revision: hdrToolchainRevision,

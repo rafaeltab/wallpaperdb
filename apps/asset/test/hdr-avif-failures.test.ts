@@ -15,7 +15,7 @@ import {
   pq10,
   removeHdrScratch,
 } from './fixtures/hdr-processing.js';
-import { encodeAvif, hdrToolchainDir } from './fixtures/hdr-tools.js';
+import { encodeAvif, hdrToolchainDir, markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 afterEach(removeHdrScratch);
@@ -25,7 +25,7 @@ afterEach(removeHdrScratch);
 async function stalledToolchain() {
   const dir = await hdrScratchDir('hdr-stalled-toolchain-');
   await mkdir(join(dir, 'bin'));
-  await writeFile(join(dir, 'revision'), 'hdr-toolchain-1\n');
+  await markQualifiedBuild(dir);
   for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
     const path = join(dir, 'bin', tool);
     await writeFile(path, `#!/bin/sh\necho $$ > '${join(dir, 'pid')}'\nexec /bin/sleep 1000\n`);
@@ -240,11 +240,11 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
     }
     const dir = await hdrScratchDir('hdr-failing-decode-');
     await mkdir(join(dir, 'bin'));
-    await writeFile(join(dir, 'revision'), 'hdr-toolchain-1\n');
+    await markQualifiedBuild(dir);
     const real = join(hdrToolchainDir, 'bin', 'avifdec');
     await writeFile(
       join(dir, 'bin', 'avifdec'),
-      `#!/bin/sh\n[ "$1" = --info ] && exec '${real}' "$@"\necho 'No space left on device' >&2\nexit 1\n`
+      `#!/bin/sh\ncase " $* " in *" --info "*) exec '${real}' "$@" ;; esac\necho 'No space left on device' >&2\nexit 1\n`
     );
     await chmod(join(dir, 'bin', 'avifdec'), 0o755);
     const host = await createRuntime(dir);
@@ -264,7 +264,7 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
   it('keeps a failure on generated intermediates retryable', async () => {
     const dir = await hdrScratchDir('hdr-failing-resize-');
     await mkdir(join(dir, 'bin'));
-    await writeFile(join(dir, 'revision'), 'hdr-toolchain-1\n');
+    await markQualifiedBuild(dir);
     for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
       const real = join(hdrToolchainDir, 'bin', tool);
       const path = join(dir, 'bin', tool);
@@ -293,6 +293,10 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
   it('leaves HDR unqualified and refuses its jobs without the qualified toolchain build', async () => {
     const otherBuild = await hdrScratchDir('hdr-other-toolchain-');
     await writeFile(join(otherBuild, 'revision'), 'hdr-toolchain-0\n');
+    // The qualified revision built from other compilers or sources is another build too.
+    const otherInputs = await hdrScratchDir('hdr-other-inputs-');
+    await markQualifiedBuild(otherInputs);
+    await writeFile(join(otherInputs, 'inputs.sha256'), `${'0'.repeat(64)}\n`);
     const body = await chartSource(pq10);
     const hdrJob = job('no-toolchain', body, pq10, half);
     const supplementary = {
@@ -302,7 +306,7 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
       alpha: 'opaque',
     } as const;
     const limits = { maxAnimationFrames: 100, maxAnimationPixels: 1_000_000 };
-    for (const dir of [undefined, otherBuild]) {
+    for (const dir of [undefined, otherBuild, otherInputs]) {
       const { runtime } = await createRuntime(dir ?? '');
       try {
         const processor = await runtime.runPromise(

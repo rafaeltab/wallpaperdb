@@ -1,12 +1,13 @@
 import {
   createPictureEditor,
+  type PictureAsset,
   type PictureCommand,
   type PictureCrop,
   type PictureSaveResult,
   type PictureSource,
 } from '@/features/picture-editor';
 
-function deferred<T>() {
+export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (cause: Error) => void;
   const promise = new Promise<T>((done, fail) => {
@@ -47,7 +48,9 @@ export function setup() {
     result: ReturnType<typeof deferred<PictureSaveResult>>;
   }[] = [];
   const notices: string[] = [];
-  const refreshes: ReturnType<typeof deferred<Pick<typeof profile, 'version' | 'asset'>>>[] = [];
+  const refreshes: ReturnType<
+    typeof deferred<{ version: number; asset: PictureAsset | Promise<PictureAsset> }>
+  >[] = [];
   let owner = {};
   const ownerListeners = new Set<() => void>();
   function setBusy(next: boolean, notify = true) {
@@ -87,10 +90,10 @@ export function setup() {
     refresh() {
       if (busy) throw new Error('Profile is busy');
       setBusy(true);
-      const result = deferred<Pick<typeof profile, 'version' | 'asset'>>();
+      const result = deferred<{ version: number; asset: PictureAsset | Promise<PictureAsset> }>();
       refreshes.push(result);
       return result.promise
-        .then(({ version, asset }) => ({ version, readAsset: async () => asset }))
+        .then(({ version, asset }) => ({ version, asset: Promise.resolve(asset) }))
         .finally(() => setBusy(false));
     },
     openSource(file, signal) {
@@ -119,6 +122,7 @@ export function setup() {
     requests,
     notices,
     setBusy,
+    isBusy: () => busy,
     availabilityListeners,
     refreshes,
     ownerListeners,

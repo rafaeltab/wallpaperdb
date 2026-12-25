@@ -65,13 +65,15 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   async function refresh(originatingSession = session) {
     if (!current(originatingSession) || dependencies.availability.isBusy()) return;
     try {
-      const { version, readAsset } = await dependencies.refresh();
+      const updated = await dependencies.refresh();
       if (!current(originatingSession)) return;
       if (state.selection) {
-        const asset = await readAsset();
+        const asset = await updated.asset;
         if (!current(originatingSession)) return;
         if (state.selection)
-          update({ selection: { ...state.selection, expectedVersion: version, asset } });
+          update({
+            selection: { ...state.selection, expectedVersion: updated.version, asset },
+          });
       }
       update({
         recovery: 'review',

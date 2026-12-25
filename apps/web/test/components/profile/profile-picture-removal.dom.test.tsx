@@ -6,10 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfilePictureSettings } from '@/components/profile/profile-picture-settings';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { PictureSaveError } from '@/features/picture-editor';
+import { openPictureSource } from '@/features/picture-editor/adapters/browser';
 import { pictureStorage } from '@/features/picture-editor/adapters/storage';
 import { type Profile, UserApiError, userApi } from '@/lib/api/user';
+import { picturePolicy } from '../../fixtures/picture-policy';
 import { componentTests } from '../../helpers/tags';
 
+vi.mock('@/features/picture-editor/adapters/browser', () => ({ openPictureSource: vi.fn() }));
 vi.mock('@/features/picture-editor/adapters/storage', () => ({
   pictureStorage: { policy: vi.fn(), asset: vi.fn(), save: vi.fn() },
 }));
@@ -59,6 +62,10 @@ async function openEditor() {
   return user;
 }
 
+const versionConflict = new UserApiError('Conflict', 409, {
+  type: 'https://wallpaperdb.test/problems/profile-version-conflict',
+});
+
 async function removePicture(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Reset' }));
   await user.click(screen.getByRole('button', { name: 'Use generated avatar' }));
@@ -90,11 +97,7 @@ describe('removing a Profile picture while Asset is unavailable', componentTests
 
   it('can be retried after it conflicts with a newer Profile change', async () => {
     vi.mocked(userApi.removePicture)
-      .mockRejectedValueOnce(
-        new UserApiError('Conflict', 409, {
-          type: 'https://wallpaperdb.test/problems/profile-version-conflict',
-        })
-      )
+      .mockRejectedValueOnce(versionConflict)
       .mockResolvedValueOnce({ ...profile, pictureAssetId: null, version: 8 });
     vi.mocked(userApi.ensureProfile).mockResolvedValue({ ...profile, version: 7 });
     const user = await openEditor();
@@ -110,5 +113,39 @@ describe('removing a Profile picture while Asset is unavailable', componentTests
       expect.objectContaining({ expectedVersion: 2 }),
       expect.objectContaining({ expectedVersion: 7 }),
     ]);
+  });
+});
+
+describe('a removal that conflicts with a newer Profile change', componentTests, () => {
+  it('lets a new picture replace the latest saved one', async () => {
+    const latest = { assetId: 'asset_saved', sourceSetRevision: '8' };
+    vi.clearAllMocks();
+    vi.mocked(pictureStorage.policy).mockResolvedValue(picturePolicy);
+    vi.mocked(pictureStorage.asset)
+      .mockResolvedValueOnce({ ...latest, sourceSetRevision: '7' })
+      .mockResolvedValue(latest);
+    vi.mocked(pictureStorage.save).mockResolvedValue({ ...profile, version: 7 });
+    vi.mocked(userApi.removePicture).mockRejectedValueOnce(versionConflict);
+    vi.mocked(userApi.ensureProfile).mockResolvedValue({ ...profile, version: 7 });
+    vi.mocked(openPictureSource).mockResolvedValue({
+      width: 800,
+      height: 400,
+      preview: new Blob(['preview']),
+      process: async () => new Blob(['webp'], { type: 'image/webp' }),
+      dispose: () => undefined,
+    });
+    const user = await openEditor();
+    await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());
+    await removePicture(user);
+    await screen.findByText(/Review the latest saved picture/);
+    await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'portrait.png', { type: 'image/png' })
+    );
+    await user.click(await screen.findByRole('button', { name: /^(Apply|Retry)$/ }));
+    await waitFor(() =>
+      expect(pictureStorage.save).toHaveBeenCalledWith(expect.objectContaining({ asset: latest }))
+    );
   });
 });

@@ -195,10 +195,9 @@ it('sees a main that moved since the previous read', drivenAdapterIntegrationTes
   })
 );
 
-it('verifies a selection against main as it is after the read', drivenAdapterIntegrationTests, () =>
-  withReadyIssues({ blocked: 1 }, async ({ source, networkCalls, advanceMain }) => {
+it('looks up main again to verify a selection after the read', drivenAdapterIntegrationTests, () =>
+  withReadyIssues({ blocked: 1 }, async ({ source, networkCalls }) => {
     await Effect.runPromise(source.read());
-    advanceMain();
     const selection = { issue: 1, reason: 'Ready', includeCodeFromIssues: [landed] };
     const action = {
       id: 'implement-1',

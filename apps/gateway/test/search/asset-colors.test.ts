@@ -128,6 +128,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
   });
 
   const colorRecords = async (id: string) => {
+    await client.indices.refresh({ index: search.options.assetColorsIndex });
     const { body } = await client.search({
       index: search.options.assetColorsIndex,
       body: { query: { term: { assetId: `asset-${id}` } } },
@@ -208,6 +209,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     async (_, name, change) => {
       const id = `left-behind-${name}`;
       await record(change(id));
+      await client.indices.refresh({ index: search.options.assetColorsIndex });
       const { body } = await client.search({
         index: search.options.assetColorsIndex,
         body: { query: { term: { assetId: `asset-${id}` } } },

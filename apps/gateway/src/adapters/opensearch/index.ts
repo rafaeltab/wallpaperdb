@@ -19,6 +19,7 @@ import { assetEnded, endAsset, joinAsset } from './asset-capabilities.js';
 import { joinAssetColors, removeAssetColors } from './asset-colors.js';
 import {
   getDocument,
+  refreshIndex,
   SearchProtocolError,
   type SearchRequest,
   SearchRequestError,
@@ -45,6 +46,7 @@ import { type OpenSearchStartupError, startupFailure } from './indices.js';
 import { readProfile, readProfileByHandle, readProfiles, readSearchProfiles } from './profiles.js';
 import { searchBody } from './query.js';
 import { profileUpdate } from './scripts.js';
+import { storageRecovery } from './recovery.js';
 import { measure, recordTelemetry } from './telemetry.js';
 import { expiredTombstones, removalResponse } from './tombstones.js';
 import {
@@ -55,6 +57,7 @@ import {
   storedWallpaperResponse,
   type WallpaperChange,
 } from './wallpaper-projection.js';
+import { wallpaperWrites } from './wallpaper-writes.js';
 
 export { profilePictureHdr } from './asset-capabilities.js';
 export interface OpenSearchGatewayOptions extends IndexOptions {
@@ -76,7 +79,12 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     readonly client: Client,
     private readonly active: Set<{ abort(): void }>,
     private readonly indices: CatalogueIndices
-  ) {}
+  ) {
+    this.writes = wallpaperWrites(refreshIndex(this, indices.wallpapers));
+    this.recovery = storageRecovery(getDocument(this, indices.wallpapers, 'availability'));
+  }
+  private readonly writes: ReturnType<typeof wallpaperWrites>;
+  private readonly recovery: ReturnType<typeof storageRecovery>;
 
   readonly request: SearchRequest = (send) =>
     Effect.tryPromise({
@@ -223,8 +231,12 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
         const type = parsed._tag === 'Some' ? parsed.value.meta.body?.error?.type : undefined;
         return type === 'mapper_parsing_exception' || type === 'strict_dynamic_mapping_exception'
           ? Effect.succeed<ProjectionWrite>({ _tag: 'Rejected' })
-          : Effect.fail(new ProjectionUnavailable({ cause: error }));
-      })
+          : Effect.andThen(
+              this.recovery.failed,
+              Effect.fail(new ProjectionUnavailable({ cause: error }))
+            );
+      }),
+      (apply) => Effect.andThen(this.recovery.recovered, apply)
     );
   });
   readonly removeStoredUntil = Effect.fn('catalogue.storage.remove-tombstones')((instant: string) =>
@@ -255,7 +267,10 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       identifies: (document) => document.wallpaperId === change.wallpaperId,
       next: (current) => nextWallpaper(current, change),
       complete: completeWallpaper,
+      commit: this.writes.commit,
     });
+    // The change may be reflected by a write whose refresh failed or is still pending.
+    if (!written) yield* this.writes.refreshed;
     return written;
   });
   private readonly deleteWallpaper = Effect.fnUntraced(function* (
@@ -271,7 +286,9 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       identifies: (document) => document.wallpaperId === wallpaperId,
       next: (current) =>
         current === null && onlyStored ? null : endedWallpaper(current, { wallpaperId, deletedAt }),
+      commit: this.writes.commit,
     });
+    if (!written) yield* this.writes.refreshed;
     return written;
   });
   private readonly applyDeletion = Effect.fnUntraced(function* (

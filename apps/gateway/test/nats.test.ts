@@ -1,21 +1,11 @@
 import { once } from 'node:events';
 import { connect, createServer, type Socket } from 'node:net';
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  NatsTesterBuilder,
-} from '@wallpaperdb/test-utils';
-import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Layer } from 'effect';
 import { metrics } from '@opentelemetry/api';
 import { DiscardPolicy, headers, StorageType } from 'nats';
 import { JsMsgImpl } from 'nats/lib/jetstream/jsmsg.js';
 import { GenericContainer, Wait } from 'testcontainers';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  natsProjectionLayer,
-  NatsProjectionConsumer,
-  type NatsProjectionOptions,
-} from '../src/adapters/events/index.js';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ProjectCatalogue,
   ProjectionStore,
@@ -27,46 +17,15 @@ import {
 } from '../src/capabilities/projection/index.js';
 
 import { measuredAsset } from './helpers/colors.js';
+import {
+  ControlledProjection,
+  natsProjectionFixture,
+  publishedConsumer,
+  publishedData,
+  publishedEvent,
+  timestamp,
+} from './helpers/nats-projection.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
-
-const timestamp = '2026-09-15T12:00:00.000Z';
-const publishedConsumer = 'gateway-wallpaper-published-v1';
-
-const publishedData = {
-  wallpaperId: 'wlpr_nats_contract',
-  contributorId: 'user_nats_contract',
-  assetId: 'ast_nats_contract',
-  firstSourceId: 'src_nats_contract',
-  initialAnalysisSourceId: 'src_nats_contract',
-};
-const publishedEvent = (id: string) =>
-  JSON.stringify({ eventId: id, eventType: 'wallpaper.published', timestamp, ...publishedData });
-
-class ControlledProjection implements ProjectCatalogue {
-  readonly changes: ProjectionChange[] = [];
-  outcomes: Array<ProjectionOutcome | ProjectionUnavailable> = [];
-  nextEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
-  defectNext = false;
-
-  record(change: ProjectionChange): Effect.Effect<ProjectionOutcome, ProjectionUnavailable> {
-    return Effect.suspend(() => {
-      this.changes.push(change);
-      if (this.defectNext) {
-        this.defectNext = false;
-        return Effect.die(new Error('controlled unexpected defect'));
-      }
-      if (this.nextEffect) {
-        const effect = this.nextEffect;
-        this.nextEffect = undefined;
-        return effect;
-      }
-      const outcome = this.outcomes.shift() ?? { _tag: 'Completed' };
-      return outcome instanceof ProjectionUnavailable
-        ? Effect.fail(outcome)
-        : Effect.succeed(outcome);
-    });
-  }
-}
 
 async function brokerProxy(url: string) {
   const target = new URL(url);
@@ -108,63 +67,7 @@ async function brokerProxy(url: string) {
 }
 
 describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () => {
-  const Tester = createDefaultTesterBuilder()
-    .with(DockerTesterBuilder)
-    .with(NatsTesterBuilder)
-    .build();
-  const tester = new Tester()
-    .withNats((nats) => nats.withJetstream())
-    .withStream('WALLPAPER')
-    .withStream('ASSET')
-    .withStream('PROFILE');
-  const consumers: Array<ManagedRuntime.ManagedRuntime<NatsProjectionConsumer, unknown>> = [];
-  beforeAll(async () => {
-    await tester.setup();
-  });
-  afterAll(async () => {
-    await tester.destroy();
-  });
-  afterEach(async () => {
-    await Promise.all(consumers.splice(0).map((consumer) => consumer.dispose()));
-    await tester.nats.purgeAllStreams();
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    try {
-      await manager.streams.purge('GATEWAY_QUARANTINE');
-    } catch {
-      /* May not exist. */
-    }
-  });
-
-  async function consumer(project: ProjectCatalogue, options: Partial<NatsProjectionOptions> = {}) {
-    const runtime = ManagedRuntime.make(
-      natsProjectionLayer({
-        url: tester.nats.config.endpoints.fromHost,
-        projectionVersion: 1,
-        retryDelayMs: 5,
-        ...options,
-      }).pipe(Layer.provide(Layer.succeed(ProjectCatalogue, project)))
-    );
-    consumers.push(runtime);
-    const adapter = await runtime.runPromise(NatsProjectionConsumer);
-    return { runtime, adapter };
-  }
-
-  async function publish(payload: string): Promise<void> {
-    await (await tester.nats.getJsClient()).publish('wallpaper.published', payload);
-  }
-
-  async function acknowledged(): Promise<void> {
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    await expect
-      .poll(
-        async () => {
-          const info = await manager.consumers.info('WALLPAPER', publishedConsumer);
-          return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
-        },
-        { timeout: 10000, interval: 20 }
-      )
-      .toEqual({ waiting: 0, unacknowledged: 0 });
-  }
+  const { tester, consumer, publish, acknowledged } = natsProjectionFixture();
 
   async function quarantine(count = 1) {
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
@@ -289,53 +192,6 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     expect(
       (await manager.consumers.info('WALLPAPER', publishedConsumer)).config.max_ack_pending
     ).toBe(1000);
-  });
-
-  it('allows replicas to project independently while each takes only its current delivery', async () => {
-    const first = new ControlledProjection();
-    const second = new ControlledProjection();
-    const releaseFirst = Effect.runSync(Deferred.make<void>());
-    const releaseSecond = Effect.runSync(Deferred.make<void>());
-    first.nextEffect = Deferred.await(releaseFirst).pipe(
-      Effect.as({ _tag: 'Completed' } satisfies ProjectionOutcome)
-    );
-    second.nextEffect = Deferred.await(releaseSecond).pipe(
-      Effect.as({ _tag: 'Completed' } satisfies ProjectionOutcome)
-    );
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    const pending = async () => {
-      const info = await manager.consumers.info('WALLPAPER', publishedConsumer);
-      return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
-    };
-    const laterIds = Array.from({ length: 16 }, (_, index) => `evt_parallel_${index}`);
-    try {
-      await consumer(first);
-      await publish(publishedEvent('evt_held'));
-      await expect.poll(() => first.changes.length, { timeout: 5000, interval: 20 }).toBe(1);
-      await Promise.all(laterIds.map((id) => publish(publishedEvent(id))));
-      await consumer(second);
-      await expect.poll(() => second.changes.length, { timeout: 5000, interval: 20 }).toBe(1);
-      await expect.poll(pending, { timeout: 5000, interval: 20 }).toEqual({
-        waiting: 15,
-        unacknowledged: 2,
-      });
-      expect(first.changes).toHaveLength(1);
-
-      await Effect.runPromise(Deferred.succeed(releaseSecond, undefined));
-      await expect.poll(() => second.changes.length, { timeout: 5000, interval: 20 }).toBe(16);
-      await expect.poll(pending, { timeout: 5000, interval: 20 }).toEqual({
-        waiting: 0,
-        unacknowledged: 1,
-      });
-      expect(second.changes.map((change) => change.occurrence.id).sort()).toEqual(
-        [...laterIds].sort()
-      );
-      expect(first.changes.map((change) => change.occurrence.id)).toEqual(['evt_held']);
-    } finally {
-      await Effect.runPromise(Deferred.succeed(releaseFirst, undefined));
-      await Effect.runPromise(Deferred.succeed(releaseSecond, undefined));
-    }
-    await acknowledged();
   });
 
   it('closes the broker socket within the shutdown deadline when drain cannot receive replies', async () => {

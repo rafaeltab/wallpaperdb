@@ -36,7 +36,7 @@
     "apps/factory/test/v2-refresh-composition.test.ts": [27691],
     "apps/gateway/test/graphql-security.test.ts": [39988],
     "apps/gateway/test/graphql.test.ts": [25027],
-    "apps/gateway/test/nats.test.ts": [42454],
+    "apps/gateway/test/nats.test.ts": [36799],
     "apps/gateway/test/redis.test.ts": [26367],
     "apps/gateway/test/search/color-ranking.test.ts": [20846],
     "apps/gateway/test/search/opensearch.test.ts": [21654],

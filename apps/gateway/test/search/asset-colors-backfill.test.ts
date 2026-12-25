@@ -179,6 +179,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       ).toEqual(expect.arrayContaining(['asset-a-deleted', 'asset-a-unknown']));
       expect(stale.nextCursor, 'another page follows').toBeDefined();
       expect(await byRed(gateway)).toEqual(['a-kept', 'b-appeared', 'z-kept', 'a-remeasured']);
+      await client.indices.refresh({ index: config.opensearchAssetColorsIndex });
       const { body } = await client.count({
         index: config.opensearchAssetColorsIndex,
         body: { query: { terms: { assetId: ['asset-a-deleted', 'asset-a-unknown'] } } },

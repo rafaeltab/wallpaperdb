@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { ColorMeasurementsSchema } from '@wallpaperdb/events';
 import { Effect, Schema } from 'effect';
 import type { ProjectionChange } from '../../capabilities/projection/index.js';
-import { type SearchStorage, writeConditionally } from './conditional-write.js';
+import { refreshIndex, type SearchStorage, writeConditionally } from './conditional-write.js';
 import { positiveInteger, timestamp, versionOf } from './documents.js';
 import { removalResponse } from './tombstones.js';
 import { type AssetColorsJoined, measuredColors } from './wallpaper-projection.js';
@@ -107,6 +107,8 @@ export const removeAssetColors = Effect.fn('catalogue.storage.remove-asset-color
   index: string,
   assetId: string
 ) {
+  // Records are written without a refresh, and the query only finds searchable ones.
+  yield* refreshIndex(storage, index);
   const result = yield* storage.request(() =>
     storage.client.deleteByQuery({
       index,

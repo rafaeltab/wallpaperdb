@@ -58,7 +58,9 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
       read: (id: string) => catalogue.adapter.read.wallpaper(id),
       colorRecords: () =>
         Effect.promise(async () => {
-          const { body } = await client.count({ index: indices.options.assetColorsIndex });
+          const index = indices.options.assetColorsIndex;
+          await client.indices.refresh({ index });
+          const { body } = await client.count({ index });
           return body.count;
         }),
     };

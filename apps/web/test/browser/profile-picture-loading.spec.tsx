@@ -293,11 +293,14 @@ describe('an HDR Asset picture with an accepted policy', componentTests, () => {
       />
     );
     await expect
-      .poll(() =>
-        screen
+      .poll(() => {
+        const src = screen
           .queryByAltText<HTMLImageElement>("Ada Lovelace's profile picture")
-          ?.getAttribute('src')
-      )
+          ?.getAttribute('src');
+        if (!src) return null;
+        const parsed = new URL(src, location.origin);
+        return `${parsed.pathname}${parsed.search}`;
+      })
       .toBe(
         `${DELAYED_IMAGE_PREFIX}${token}/assets/asset_hdr_browser?w=24&h=24&format=avif&motion=static&range=hdr&gamut=rec2020`
       );

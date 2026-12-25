@@ -69,6 +69,15 @@ export interface FilledIndex {
   readonly sources: readonly string[];
 }
 
+const isExistingIndex = Schema.is(
+  Schema.Struct({
+    meta: Schema.Struct({
+      body: Schema.Struct({
+        error: Schema.Struct({ type: Schema.Literal('resource_already_exists_exception') }),
+      }),
+    }),
+  })
+);
 const failureOf = (error: SearchRequestError) => Option.getOrUndefined(storageError(error.cause));
 
 /** Looks before it creates, because OpenSearch can refuse new indices while existing ones work. */
@@ -84,7 +93,7 @@ const ensureRunsIndex = Effect.fnUntraced(function* (request: SearchRequest, cli
     })
   ).pipe(
     Effect.catchIf(
-      (error) => failureOf(error)?.meta.body?.error?.type === 'resource_already_exists_exception',
+      (error) => isExistingIndex(error.cause),
       () => Effect.void
     ),
     Effect.mapError((cause) => startupFailure('create-index', cause, runsIndex))

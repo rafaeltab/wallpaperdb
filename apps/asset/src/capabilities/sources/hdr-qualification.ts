@@ -13,6 +13,7 @@ import type {
 } from './contract.js';
 import { animated, effectiveAlpha, requestedFormat } from './proportional-geometry.js';
 import { motionOf, requestedMotion } from './rendition-motion.js';
+import { gainMapBaseQualification } from './gain-map-qualification.js';
 import { defaultRenditionQualification } from './rendition-qualification.js';
 
 type HdrBits = 8 | 10 | 12;
@@ -275,11 +276,12 @@ export const processorQualification = (hdrTools: boolean): RenditionQualificatio
   hdrTools
     ? combinedQualification(
         defaultRenditionQualification,
+        gainMapBaseQualification,
         hdrAvifQualification,
         hdrToSdrAvifQualification,
         hdrToSdrWebpQualification
       )
-    : defaultRenditionQualification;
+    : combinedQualification(defaultRenditionQualification, gainMapBaseQualification);
 
 const writesStatic = (job: RenditionProcessingJob, format: SdrFormat) =>
   job.format === format &&

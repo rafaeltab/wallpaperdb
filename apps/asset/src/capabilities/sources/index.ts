@@ -84,6 +84,10 @@ export {
   hdrToSdrWebpQualification,
 } from './hdr-qualification.js';
 export {
+  gainMapBaseQualification,
+  qualifiedGainMapBaseJob,
+} from './gain-map-qualification.js';
+export {
   defaultRenditionQualification,
   qualifiedJobDepthBits,
 } from './rendition-qualification.js';

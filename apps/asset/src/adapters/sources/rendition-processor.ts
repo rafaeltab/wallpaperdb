@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
-  processorQualification,
   MaterializedBytes,
+  processorQualification,
+  qualifiedGainMapBaseJob,
   qualifiedHdrJobDepthBits,
   qualifiedHdrToSdrJob,
   qualifiedJobDepthBits,
@@ -24,6 +25,7 @@ import {
   openHdrToolchain,
   runNativeChild,
 } from '../native/index.js';
+import { gainMapBaseArgument } from './gain-map-base.js';
 import { hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
 import { stagedFile } from './staged-file.js';
 import {
@@ -103,6 +105,7 @@ interface Options {
 /** The native path a job runs on, with the coded depth it writes. */
 type JobPath =
   | { readonly kind: 'sdr'; readonly depthBits: 8 | 16 }
+  | { readonly kind: 'gain-map-base' }
   | {
       readonly kind: 'hdr-avif';
       readonly bits: 8 | 10 | 12;
@@ -199,10 +202,12 @@ export function renditionProcessorLayer(options: Options) {
           : storage.read(job.sourceId, job.assetId, lifetimeMs);
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
       const hdrWebpWorkerPath = nativeWorkerPath('hdr-webp-worker', import.meta.url);
+      const gainMapBaseWorkerPath = nativeWorkerPath('gain-map-base-worker', import.meta.url);
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
         const depthBits = qualifiedJobDepthBits(job);
         if (depthBits) return { kind: 'sdr', depthBits };
+        if (qualifiedGainMapBaseJob(job)) return { kind: 'gain-map-base' };
         if (!hdrToolchain) return undefined;
         const kept = qualifiedHdrJobDepthBits(job);
         const mapped = kept ? undefined : qualifiedHdrToSdrJob(job);
@@ -266,6 +271,38 @@ export function renditionProcessorLayer(options: Options) {
           ? Effect.addFinalizer(() => Effect.sync(scratch))
           : Effect.fail(stagedLimitExceeded());
       };
+      const runJobWorker = (
+        job: RenditionProcessingJob,
+        path: JobPath,
+        dir: string,
+        input: AsyncIterable<Uint8Array>,
+        maxOutputBytes: number
+      ): Effect.Effect<z.infer<typeof workerOutcomeSchema>, SourceFailure> =>
+        path.kind === 'hdr-avif'
+          ? processHdrAvif({
+              job,
+              bits: path.bits,
+              toSdr: path.toSdr,
+              ...(path.webp ? { webpWorker: hdrWebpWorkerPath } : {}),
+              dir,
+              input,
+              maxOutputBytes,
+              toolchain: path.toolchain,
+              threads: options.hdrThreads ?? 1,
+              active: activeChildren,
+            })
+          : runNativeChild({
+              path: path.kind === 'sdr' ? workerPath : gainMapBaseWorkerPath,
+              argument:
+                path.kind === 'sdr'
+                  ? workerArgument(job, path.depthBits, dir, maxOutputBytes)
+                  : gainMapBaseArgument(job, dir, maxOutputBytes),
+              input,
+              maxStdoutBytes: maxStdoutBytes(job),
+              parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
+              onError: workerFailure,
+              active: activeChildren,
+            });
       const runInSlot = (
         job: RenditionProcessingJob,
         path: JobPath,
@@ -301,32 +338,7 @@ export function renditionProcessorLayer(options: Options) {
             });
             if (!reservation) return yield* stagedLimitExceeded();
             yield* reserveScratch(job, path);
-            const work: Effect.Effect<
-              z.infer<typeof workerOutcomeSchema>,
-              SourceFailure
-            > = path.kind === 'hdr-avif'
-              ? processHdrAvif({
-                  job,
-                  bits: path.bits,
-                  toSdr: path.toSdr,
-                  ...(path.webp ? { webpWorker: hdrWebpWorkerPath } : {}),
-                  dir,
-                  input: opened.bytes,
-                  maxOutputBytes: reservation.bytes,
-                  toolchain: path.toolchain,
-                  threads: options.hdrThreads ?? 1,
-                  active: activeChildren,
-                })
-              : runNativeChild({
-                  path: workerPath,
-                  argument: workerArgument(job, path.depthBits, dir, reservation.bytes),
-                  input: opened.bytes,
-                  maxStdoutBytes: maxStdoutBytes(job),
-                  parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
-                  onError: workerFailure,
-                  active: activeChildren,
-                });
-            const outcome = yield* work;
+            const outcome = yield* runJobWorker(job, path, dir, opened.bytes, reservation.bytes);
             return { dir, outcome, reservation };
           })
         );

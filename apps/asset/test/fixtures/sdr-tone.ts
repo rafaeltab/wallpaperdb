@@ -217,6 +217,8 @@ export function evaluateSdrToneMap(
   const signals = ordered.map(([, values]) => median(values));
   const steps = signals.slice(1).map((value, index) => value - (signals[index] ?? 0));
   measurements.neutralLevels = ordered.length;
+  // How far the signal steps back down along the ramp at worst; zero for a ramp that never does.
+  measurements.largestNeutralReversal = Math.max(0, ...steps.map((step) => -step));
   if (ordered.length < tone.minimumNeutralLevels) failures.push('neutral_ramp_insufficient');
   if (steps.length > 0 && Math.min(...steps) < -tone.monotonicTolerance)
     failures.push('neutral_ramp_reversal');

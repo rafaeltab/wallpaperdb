@@ -26,7 +26,7 @@ import {
   runNativeChild,
 } from '../native/index.js';
 import { gainMapBaseArgument } from './gain-map-base.js';
-import { hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
+import { type HdrJobOutput, hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
 import { stagedFile } from './staged-file.js';
 import {
   createStagedByteBudget,
@@ -108,15 +108,9 @@ type JobPath =
   | { readonly kind: 'gain-map-base' }
   | {
       readonly kind: 'hdr-avif';
-      readonly bits: 8 | 10 | 12;
-      readonly toSdr: boolean;
-      readonly webp: boolean;
-      readonly still?: 'jpg' | 'png';
+      readonly output: HdrJobOutput;
       readonly toolchain: HdrToolchain;
     };
-
-/** A still's depth comes from its format, so the AVIF depth of its path is not read. */
-const hdrStill = { kind: 'hdr-avif', bits: 8, toSdr: true, webp: false } as const;
 
 const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp' | 'avif' | 'gif'>> = {
   'image/jpeg': 'jpg',
@@ -214,15 +208,12 @@ export function renditionProcessorLayer(options: Options) {
         if (depthBits) return { kind: 'sdr', depthBits };
         if (qualifiedGainMapBaseJob(job)) return { kind: 'gain-map-base' };
         if (!hdrToolchain) return undefined;
+        const hdr = { kind: 'hdr-avif', toolchain: hdrToolchain } as const;
         const kept = qualifiedHdrJobDepthBits(job);
-        const mapped = kept ? undefined : qualifiedHdrToSdrJob(job);
-        const format = mapped?.format;
-        if (format === 'jpg' || format === 'png')
-          return { ...hdrStill, still: format, toolchain: hdrToolchain };
-        const bits = kept ?? (mapped?.bits === 16 ? undefined : mapped?.bits);
-        if (!bits) return undefined;
-        const webp = format === 'webp';
-        return { kind: 'hdr-avif', bits, toSdr: !kept, webp, toolchain: hdrToolchain };
+        if (kept) return { ...hdr, output: { format: 'avif', bits: kept, toSdr: false } };
+        const mapped = qualifiedHdrToSdrJob(job);
+        if (!mapped) return undefined;
+        return { ...hdr, output: mapped.format === 'avif' ? { ...mapped, toSdr: true } : mapped };
       };
       const stagedBudget =
         options.stagedBudget ??
@@ -289,10 +280,8 @@ export function renditionProcessorLayer(options: Options) {
         path.kind === 'hdr-avif'
           ? processHdrAvif({
               job,
-              bits: path.bits,
-              toSdr: path.toSdr,
-              ...(path.webp ? { webpWorker: hdrWebpWorkerPath } : {}),
-              ...(path.still ? { still: { format: path.still, worker: hdrStillWorkerPath } } : {}),
+              output: path.output,
+              workers: { webp: hdrWebpWorkerPath, still: hdrStillWorkerPath },
               dir,
               input,
               maxOutputBytes,

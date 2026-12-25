@@ -39,12 +39,12 @@ export function jpegWithProfile(jpeg: Buffer, icc: Buffer): Buffer {
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const colorChunks = new Set(['cICP', 'sRGB', 'iCCP', 'gAMA', 'cHRM']);
 
-function pngChunk(type: string, data: Buffer) {
-  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-  const chunk = Buffer.alloc(body.length + 8);
+export function buildPngChunk(type: string, data: Buffer): Buffer {
+  const chunk = Buffer.alloc(12 + data.length);
   chunk.writeUInt32BE(data.length, 0);
-  body.copy(chunk, 4);
-  chunk.writeUInt32BE(crc32(body), body.length + 4);
+  chunk.write(type, 4, 4, 'ascii');
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
   return chunk;
 }
 
@@ -73,9 +73,9 @@ export function pngWithSrgbSignal(png: Buffer): Buffer {
   return Buffer.concat([
     png.subarray(0, afterHeader),
     // BT.709 primaries, sRGB transfer, RGB (identity) matrix, full range.
-    pngChunk('cICP', Buffer.from([1, 13, 0, 1])),
+    buildPngChunk('cICP', Buffer.from([1, 13, 0, 1])),
     // Perceptual rendering intent.
-    pngChunk('sRGB', Buffer.from([0])),
+    buildPngChunk('sRGB', Buffer.from([0])),
     png.subarray(afterHeader),
   ]);
 }

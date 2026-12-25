@@ -230,7 +230,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
       }),
     ]);
     const qualified = snapshot.capabilities.filter((row) => row.kind === 'qualified');
-    expect(qualified).toHaveLength(3);
+    expect(qualified.map((row) => row.format).sort()).toEqual(['avif', 'avif', 'png', 'webp']);
     expect(qualified.every((row) => row.motion === 'static')).toBe(true);
     expect(snapshot.limits.map((entry) => entry.fits)).toEqual([['inside', 'cover', 'fill']]);
   });

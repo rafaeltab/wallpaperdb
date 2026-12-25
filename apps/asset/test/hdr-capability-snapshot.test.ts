@@ -36,12 +36,12 @@ const rowsOf = (hdrTools: boolean, asset = hdrAsset()) =>
 const avif = { format: 'avif', motion: 'static', alpha: 'opaque' } as const;
 
 it(
-  'announces the same-transfer output, 12-bit sRGB AVIF and 8-bit sRGB WebP of an HDR Source',
+  'announces the same-transfer output and the sRGB AVIF, WebP, JPEG and PNG of an HDR Source',
   capabilityTests,
   () => {
     const snapshot = describeCapabilities({ hdrTools: true })(hdrAsset());
     const rows = snapshot.capabilities.map(({ coverage: _, ...row }) => row);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(5);
     expect(snapshot.limits).toHaveLength(1);
     expect(snapshot.limits[0]?.fits).toEqual(['inside', 'cover', 'fill']);
     expect(rows).toEqual(
@@ -61,6 +61,22 @@ it(
           range: 'sdr',
           gamut: 'srgb',
           depth: { kind: 'single', bits: 8 },
+        },
+        {
+          kind: 'qualified',
+          ...avif,
+          format: 'jpg',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
+        },
+        {
+          kind: 'qualified',
+          ...avif,
+          format: 'png',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 16 },
         },
       ])
     );

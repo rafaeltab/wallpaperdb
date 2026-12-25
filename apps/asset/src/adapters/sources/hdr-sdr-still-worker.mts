@@ -29,14 +29,17 @@ sharp.concurrency(1);
 
 const opened = () => sharp(job.inputPath, { limitInputPixels: false, failOn: 'warning' });
 
+/** The RGB samples of a picture that covers every pixel. JPEG has no alpha and nothing is
+ * composited here, so any other picture is refused. */
 function opaqueRgb(data: Buffer, channels: number) {
   if (channels === 3) return data;
   if (channels !== 4) throw new HdrSdrStillWorkerError('Expected RGB or RGBA');
   const rgb = Buffer.alloc((data.length / 4) * 3);
-  for (let pixel = 0; pixel * 4 < data.length; pixel++) {
-    // JPEG has no alpha, so only a picture that covers every pixel may be written as one.
-    if (data[pixel * 4 + 3] !== 255) throw new HdrSdrStillWorkerError('Picture is not opaque');
-    data.copy(rgb, pixel * 3, pixel * 4, pixel * 4 + 3);
+  for (let from = 0, to = 0; from < data.length; from += 4, to += 3) {
+    if (data[from + 3] !== 255) throw new HdrSdrStillWorkerError('Picture is not opaque');
+    rgb[to] = data[from] ?? 0;
+    rgb[to + 1] = data[from + 1] ?? 0;
+    rgb[to + 2] = data[from + 2] ?? 0;
   }
   return rgb;
 }

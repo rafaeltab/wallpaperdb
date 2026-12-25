@@ -1,7 +1,8 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { endianness } from 'node:os';
 import { Transform } from 'node:stream';
-import { crc32, deflateSync } from 'node:zlib';
+import { deflateSync } from 'node:zlib';
+import { buildPngChunk } from './still-color-signal.js';
 
 class PngStreamError extends Error {
   readonly _tag = 'PngStreamError';
@@ -585,15 +586,6 @@ export function alphaCoverage(max: 255 | 65535) {
 
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pngPrivacyChunks = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME']);
-
-function buildPngChunk(type: string, data: Buffer): Buffer {
-  const chunk = Buffer.alloc(12 + data.length);
-  chunk.writeUInt32BE(data.length, 0);
-  chunk.write(type, 4, 4, 'ascii');
-  data.copy(chunk, 8);
-  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
-  return chunk;
-}
 
 interface PngFilterState {
   stage: 'signature' | 'header' | 'body';

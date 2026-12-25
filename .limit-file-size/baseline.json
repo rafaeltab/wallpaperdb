@@ -120,8 +120,8 @@
     "packages/vitest-config/test/coverage-slots.test.ts": [33894],
     "scripts/ci-performance.test.ts": [36476],
     "scripts/docker-validation.test.ts": [22999],
-    "scripts/local-e2e.test.ts": [63909],
-    "scripts/local-e2e.ts": [26572],
+    "scripts/local-e2e.test.ts": [63825],
+    "scripts/local-e2e.ts": [26558],
     "scripts/makefile.test.ts": [49829],
     "scripts/setup-worktree.ts": [22785]
   }

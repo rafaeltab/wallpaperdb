@@ -25,6 +25,12 @@
 
 :{$INGRESS_PORT} {
 
+    # Services call each other's /internal/* routes over the private network only.
+    @internal path_regexp (?i)^/+[^/]+/+internal(/|$)
+    handle @internal {
+        respond 404
+    }
+
     # -------------------------------------------------------------------------
     # Application services
     # These services have no knowledge of a path prefix; Caddy strips it before

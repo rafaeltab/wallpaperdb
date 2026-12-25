@@ -367,11 +367,7 @@ for (const packageName of ["test-utils", "testcontainers"] as const) {
 					`Focused rerun: make test-e2e PACKAGE=${packageName}.*selected.test.ts.*FORCE=1`,
 				),
 			);
-			expect(
-				!f
-					.calls()
-					.some((call) => call.includes("build") || call.includes("up")),
-			).toBeTruthy();
+			expect(touchedStack(f.calls())).toBe(false);
 		},
 	);
 }
@@ -418,6 +414,11 @@ syncBuiltinESMExports();`,
 		},
 	);
 }
+
+const touchedStack = (calls: string[][]) =>
+	calls.some((call) =>
+		["build", "up", "down"].some((command) => call.includes(command)),
+	);
 
 async function browserFixture(
 	t: TestContext & object,
@@ -473,6 +474,7 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		CLERK_DOMAIN: "https://example.clerk.accounts.dev",
 		CURSOR_SECRET: "private-cursor-secret-with-32-characters",
 		USER_MEDIA_SERVICE_TOKEN: "private-service-token",
+		ASSET_FIRST_SOURCE_SERVICE_TOKEN: "private-first-source-token",
 	};
 	writeFileSync(
 		join(f.root, "compose.json"),
@@ -855,11 +857,7 @@ for (const value of ["invalid", "0", "-1"] as const) {
 			expect(result.stderr).toMatch(
 				/E2E_READY_TIMEOUT must be a positive number/,
 			);
-			expect(
-				!f
-					.calls()
-					.some((call) => call.includes("build") || call.includes("up")),
-			).toBeTruthy();
+			expect(touchedStack(f.calls())).toBe(false);
 		},
 	);
 }
@@ -1089,16 +1087,7 @@ for (const kind of [
 			const result = await f.runAsync("PACKAGE=web-e2e");
 			expect(result.status).not.toBe(0);
 			expect(result.stderr).toMatch(/browser preflight/);
-			expect(
-				!f
-					.calls()
-					.some(
-						(call) =>
-							call.includes("build") ||
-							call.includes("up") ||
-							call.includes("down"),
-					),
-			).toBeTruthy();
+			expect(touchedStack(f.calls())).toBe(false);
 		},
 	);
 }
@@ -1109,9 +1098,10 @@ for (const [service, key, value] of [
 	["web", "VITE_CLERK_PUBLISHABLE_KEY", "pk_live_other"],
 	["user", "CLERK_PUBLISHABLE_KEY", "pk_test_other_instance"],
 	["web", "VITE_CLERK_PUBLISHABLE_KEY", "pk_test_other_instance"],
+	["user", "ASSET_FIRST_SOURCE_SERVICE_TOKEN", "another-token"],
 ] as const) {
 	test(
-		`Clerk preflight rejects incompatible ${service} ${key} before building`,
+		`Preflight rejects incompatible ${service} ${key} before building`,
 		commandTests,
 		async (t) => {
 			const f = await browserFixture(t);
@@ -1123,7 +1113,7 @@ for (const [service, key, value] of [
 			expect(result.status).not.toBe(0);
 			expect(result.stderr).toMatch(/browser preflight/);
 			expect(result.stderr).toMatch(
-				/development pk_test_|publishable keys must match/,
+				/development pk_test_|publishable keys must match|ASSET_FIRST_SOURCE_SERVICE_TOKEN values must match/,
 			);
 			expect(
 				!f
@@ -1356,16 +1346,7 @@ test(
 			/INGRESS_PORT=.*unavailable.*Preserve the existing stack/,
 		);
 		expect(listener.listening).toBeTruthy();
-		expect(
-			!f
-				.calls()
-				.some(
-					(call) =>
-						call.includes("build") ||
-						call.includes("up") ||
-						call.includes("down"),
-				),
-		).toBeTruthy();
+		expect(touchedStack(f.calls())).toBe(false);
 	},
 );
 

@@ -468,14 +468,14 @@ async function preflightBrowser() {
 	);
 	for (const service of Object.values(config.services))
 		rememberSecrets(service.environment ?? {});
+	const sharedTokens = [
+		"USER_MEDIA_SERVICE_TOKEN",
+		"ASSET_FIRST_SOURCE_SERVICE_TOKEN",
+	];
 	const requirements = {
 		ingestor: ["CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY", "CLERK_DOMAIN"],
-		user: [
-			"CLERK_SECRET_KEY",
-			"CLERK_PUBLISHABLE_KEY",
-			"USER_MEDIA_SERVICE_TOKEN",
-		],
-		asset: ["USER_MEDIA_SERVICE_TOKEN"],
+		user: ["CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY", ...sharedTokens],
+		asset: sharedTokens,
 		gateway: ["CURSOR_SECRET"],
 		web: ["VITE_CLERK_PUBLISHABLE_KEY"],
 	};
@@ -499,24 +499,22 @@ async function preflightBrowser() {
 				);
 		}
 	}
+	const { ingestor, user, asset, web } = config.services;
 	const publishableKeys = [
-		config.services.ingestor.environment.CLERK_PUBLISHABLE_KEY,
-		config.services.user.environment.CLERK_PUBLISHABLE_KEY,
-		config.services.web.environment.VITE_CLERK_PUBLISHABLE_KEY,
+		ingestor.environment.CLERK_PUBLISHABLE_KEY,
+		user.environment.CLERK_PUBLISHABLE_KEY,
+		web.environment.VITE_CLERK_PUBLISHABLE_KEY,
 	];
 	if (new Set(publishableKeys).size !== 1)
 		throw new Error(
 			"Clerk publishable keys must match across Ingestor, User, and Web. Configure one development instance and run make install.",
 		);
-	if (
-		config.services.user.environment.USER_MEDIA_SERVICE_TOKEN !==
-		config.services.asset.environment.USER_MEDIA_SERVICE_TOKEN
-	)
-		throw new Error(
-			"User and Asset USER_MEDIA_SERVICE_TOKEN values must match. Rerun make install.",
-		);
-	browserEnvironment.CLERK_SECRET_KEY =
-		config.services.user.environment.CLERK_SECRET_KEY;
+	for (const key of sharedTokens)
+		if (user.environment[key] !== asset.environment[key])
+			throw new Error(
+				`User and Asset ${key} values must match. Rerun make install.`,
+			);
+	browserEnvironment.CLERK_SECRET_KEY = user.environment.CLERK_SECRET_KEY;
 	const init = resolve("infra/postgres/init");
 	if (
 		lstatSync(init).isSymbolicLink() ||

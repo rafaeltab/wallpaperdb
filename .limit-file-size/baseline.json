@@ -39,7 +39,7 @@
     "apps/gateway/test/nats.test.ts": [42454],
     "apps/gateway/test/redis.test.ts": [26367],
     "apps/gateway/test/search/color-ranking.test.ts": [20846],
-    "apps/gateway/test/search/opensearch.test.ts": [21654],
+    "apps/gateway/test/search/opensearch.test.ts": [21649],
     "apps/gateway/test/search/server.test.ts": [21590],
     "apps/user/src/adapters/pictures/picture-encoder.mts": [28041],
     "apps/user/test/events.test.ts": [36699],

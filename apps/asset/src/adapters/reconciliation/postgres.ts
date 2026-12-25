@@ -107,7 +107,9 @@ async function settle(
   ];
   const assets = await lockAssets(tx, assetIds);
 
-  // Everything below is read under the Asset locks, which every writer of these rows takes.
+  // Everything below is read under the Asset locks, which every change of Sources and candidates takes.
+  // Renditions can change meanwhile, but each has its row before its bytes, and nothing removes a
+  // live Asset's file without a row.
   const renditions = await renditionSources(tx, files);
   const active = await activeSources(tx, assetIds);
   const uploading = new Set(

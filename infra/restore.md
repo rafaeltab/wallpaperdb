@@ -11,6 +11,7 @@ These steps use the local stack. A deployment runs the same operator scripts in 
 - Use backups that are at most 14 days old. A replay must finish within 20 days of the backup. After that, the ledger may no longer cover it.
 - Never restore NATS. An older ledger misses the latest erasures, and the replay can't detect that.
 - Never restore OpenSearch. It would show erased Profiles and Wallpapers again.
+- Copy the Asset bucket first if you want to keep every upload. An upload that was still pending in the Asset backup is deleted when it expires, even if it was accepted after the backup. The report doesn't name it.
 
 ## Steps
 

@@ -199,41 +199,46 @@ export function endedWallpaper(
     : { wallpaperId, deleted: true, deletedAt };
 }
 
+function advance(
+  snapshot: LiveWallpaper,
+  change: WallpaperChange,
+  changedAt: string
+): Partial<LiveWallpaper> | null {
+  const order = `${change.occurrence.occurredAt}/${JSON.stringify([change.occurrence.source, change.occurrence.id])}`;
+  switch (change._tag) {
+    case 'WallpaperUploaded':
+      return snapshot.userId !== undefined
+        ? null
+        : { userId: change.profileId, uploadedAt: change.uploadedAt };
+    case 'VariantAvailable':
+      return advanceVariant(snapshot, change, order);
+    case 'AssetJoined':
+      return advanceAsset(snapshot, change, changedAt);
+    case 'AssetColorsJoined':
+    case 'ColorsMeasured':
+      return advanceColors(snapshot, change, order);
+  }
+}
+
 export function nextWallpaper(
   current: StoredWallpaper | null,
   change: WallpaperChange
 ): LiveWallpaper | null {
   if (current !== null && 'deleted' in current) return null;
-  const updatedAt = DateTime.formatIso(DateTime.makeUnsafe(change.occurrence.occurredAt));
+  const changedAt = DateTime.formatIso(DateTime.makeUnsafe(change.occurrence.occurredAt));
   const snapshot: LiveWallpaper = current ?? {
     wallpaperId: change.wallpaperId,
     variants: [],
-    updatedAt,
+    updatedAt: changedAt,
   };
-  const order = `${change.occurrence.occurredAt}/${JSON.stringify([change.occurrence.source, change.occurrence.id])}`;
-  const advanced = {
-    ...snapshot,
-    updatedAt: [snapshot.updatedAt, updatedAt].sort()[1],
-  };
-  switch (change._tag) {
-    case 'WallpaperUploaded':
-      return snapshot.userId !== undefined
-        ? null
-        : { ...advanced, userId: change.profileId, uploadedAt: change.uploadedAt };
-    case 'VariantAvailable': {
-      const variants = advanceVariant(snapshot, change, order);
-      return variants && { ...advanced, ...variants };
+  const advanced = advance(snapshot, change, changedAt);
+  return (
+    advanced && {
+      ...snapshot,
+      updatedAt: [snapshot.updatedAt, changedAt].sort()[1],
+      ...advanced,
     }
-    case 'AssetJoined': {
-      const asset = advanceAsset(snapshot, change, updatedAt);
-      return asset && { ...advanced, ...asset };
-    }
-    case 'AssetColorsJoined':
-    case 'ColorsMeasured': {
-      const colors = advanceColors(snapshot, change, order);
-      return colors && { ...advanced, ...colors };
-    }
-  }
+  );
 }
 
 export function completeWallpaper(

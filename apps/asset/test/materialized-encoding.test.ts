@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encodeStored, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { encodeStored } from '../src/adapters/image/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   MaterializedBytes,

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { encodingSignals, inspectSharpFacts, readGainMapJpeg } from '../native/index.js';
+import { encodingSignals, inspectSharpFacts, readGainMapJpeg } from '../image/index.js';
 import { workerExitFor, workerExits } from './worker-exits.js';
 
 declare module 'sharp' {

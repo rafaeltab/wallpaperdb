@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { gamma22SrgbProfile, jpegWithProfile, pngWithSrgbSignal } from '../native/index.js';
+import { gamma22SrgbProfile, jpegWithProfile, pngWithSrgbSignal } from '../image/index.js';
 
 class HdrSdrStillWorkerError extends Error {
   readonly _tag = 'HdrSdrStillWorkerError';

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { createWebpAnimationWriter } from '../../src/adapters/native/index.js';
+import { createWebpAnimationWriter } from '../../src/adapters/image/index.js';
 import {
   initialSourcePolicies,
   type SourceFacts,

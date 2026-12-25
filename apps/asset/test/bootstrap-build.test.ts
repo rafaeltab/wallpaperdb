@@ -77,3 +77,18 @@ it('identifies its capability code in the built service', serviceCompositionTest
   const built = await Promise.all(files.map((name) => readFile(`dist/${name}`, 'utf8')));
   expect(built.join('')).toContain(`capabilityCode: "${await capabilityCode(process.cwd())}"`);
 });
+
+it('starts image workers without the service runtime', serviceCompositionTests, async () => {
+  const workers = (await readdir('dist')).filter((name) => name.endsWith('-worker.mjs'));
+  expect(workers.length).toBeGreaterThan(0);
+  const libraries = await Promise.all(
+    workers.map(async (name) => {
+      const { external } = await importsFrom(resolve('dist', name));
+      return [name, [...external].filter((module) => !module.startsWith('node:')).sort()] as const;
+    })
+  );
+  // Each image starts a new process, so every library here delays every image.
+  expect(Object.fromEntries(libraries)).toEqual(
+    Object.fromEntries(workers.map((name) => [name, ['sharp', 'zod']]))
+  );
+});

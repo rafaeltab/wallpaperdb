@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { gamma22SrgbProfile } from '../src/adapters/image/index.js';
 import { supplementaryInspectorLayer } from '../src/adapters/inspection/index.js';
-import { gamma22SrgbProfile, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { createStagedByteBudget, renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
 import {

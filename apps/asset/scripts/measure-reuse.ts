@@ -15,7 +15,8 @@ import { createHash } from 'node:crypto';
 import { availableParallelism, cpus, totalmem } from 'node:os';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
-import { encodeStored, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { encodeStored } from '../src/adapters/image/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   initialRenditionLimits,

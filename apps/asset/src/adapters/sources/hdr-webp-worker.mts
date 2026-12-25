@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { stat, writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { gamma22SrgbProfile, webpStillWithProfile } from '../native/index.js';
+import { gamma22SrgbProfile, webpStillWithProfile } from '../image/index.js';
 
 class HdrWebpWorkerError extends Error {
   readonly _tag = 'HdrWebpWorkerError';

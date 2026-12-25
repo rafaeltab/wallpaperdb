@@ -11,7 +11,7 @@ import {
   readEncodingSignalsFile,
   readPngCicpFile,
   stripPngMetadataTransform,
-} from '../src/adapters/native/index.js';
+} from '../src/adapters/image/index.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
 /** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */

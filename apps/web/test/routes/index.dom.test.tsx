@@ -134,7 +134,7 @@ describe('HomePage browse filters', componentTests, () => {
     render(<HomePage />);
 
     expect(useWallpaperInfiniteQuery).toHaveBeenCalledWith({
-      filter: { variants: { format: 'image/png' } },
+      filter: { rendition: { format: 'PNG' } },
       initialCursor: null,
       sort: undefined,
     });

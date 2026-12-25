@@ -1,15 +1,12 @@
 import { buildColorSort, type ColorPreference, parseColorPreferences } from './colors';
+import {
+  buildRenditionFilter,
+  parseRenditionSelection,
+  type RenditionSelection,
+} from './renditions';
 import type { WallpaperFilter, WallpaperSort } from '@/lib/graphql/types';
 
-export const BROWSE_FORMAT_OPTIONS = [
-  { value: 'any', label: 'Any' },
-  { value: 'jpeg', label: 'JPEG', mimeType: 'image/jpeg' },
-  { value: 'png', label: 'PNG', mimeType: 'image/png' },
-  { value: 'webp', label: 'WebP', mimeType: 'image/webp' },
-] as const;
-
 export const BROWSE_ASPECT_RATIO_OPTIONS = [
-  { value: 'any', label: 'Any' },
   { value: 'device', label: 'Device' },
   { value: '16-9', label: '16:9', ratio: 16 / 9 },
   { value: '16-10', label: '16:10', ratio: 16 / 10 },
@@ -19,17 +16,12 @@ export const BROWSE_ASPECT_RATIO_OPTIONS = [
   { value: '21-9', label: '21:9', ratio: 21 / 9 },
 ] as const;
 
-export type BrowseFormatValue = Exclude<(typeof BROWSE_FORMAT_OPTIONS)[number]['value'], 'any'>;
-export type BrowseAspectRatioValue = Exclude<
-  (typeof BROWSE_ASPECT_RATIO_OPTIONS)[number]['value'],
-  'any'
->;
+export type BrowseAspectRatioValue = (typeof BROWSE_ASPECT_RATIO_OPTIONS)[number]['value'];
 export type BrowseAspectRatioPresetValue = Exclude<BrowseAspectRatioValue, 'device'>;
 
-export interface BrowseSearchState {
+export interface BrowseSearchState extends RenditionSelection {
   profileId?: string;
   after?: string;
-  format?: BrowseFormatValue;
   aspectRatio?: BrowseAspectRatioValue;
   color?: string;
   colors?: ColorPreference[];
@@ -43,30 +35,20 @@ export function parseBrowseSearch(search: Record<string, unknown>): BrowseSearch
       typeof search.profileId === 'string' && search.profileId ? search.profileId : undefined,
     after: typeof search.after === 'string' ? search.after : undefined,
     color: normalizeBrowseColorValue(search.color),
-    format: isBrowseFormatValue(search.format) ? search.format : undefined,
+    ...parseRenditionSelection(search),
     aspectRatio: isBrowseAspectRatioValue(search.aspectRatio) ? search.aspectRatio : undefined,
   };
 }
 
 export function buildWallpaperFilter(
-  format?: BrowseFormatValue,
-  aspectRatio?: number,
-  profileId?: string
+  { profileId, ...selection }: RenditionSelection & { readonly profileId?: string },
+  aspectRatio?: number
 ): WallpaperFilter | undefined {
-  const selectedFormat = BROWSE_FORMAT_OPTIONS.find((option) => option.value === format);
-  const variants: NonNullable<WallpaperFilter['variants']> = {};
-
-  if (selectedFormat && 'mimeType' in selectedFormat) {
-    variants.format = selectedFormat.mimeType;
-  }
-
-  if (aspectRatio !== undefined) {
-    variants.aspectRatio = aspectRatio;
-  }
-
+  const rendition = buildRenditionFilter(selection);
   const filter: WallpaperFilter = {};
-  if (Object.keys(variants).length > 0) filter.variants = variants;
   if (profileId) filter.profileId = profileId;
+  if (rendition) filter.rendition = rendition;
+  if (aspectRatio !== undefined) filter.variants = { aspectRatio };
   return Object.keys(filter).length > 0 ? filter : undefined;
 }
 
@@ -113,19 +95,11 @@ export function getColorBadgeLabel(color: string): string {
   return `Color: ${normalizeBrowseColorValue(color) ?? color.toUpperCase()}`;
 }
 
-export function getFormatBadgeLabel(format: BrowseFormatValue): string {
-  return `Format: ${getFormatLabel(format)}`;
-}
-
 export function getAspectRatioBadgeLabel(
   aspectRatio: BrowseAspectRatioValue,
   deviceAspectRatioPreset: BrowseAspectRatioPresetValue
 ): string {
   return `Aspect ratio: ${getAspectRatioLabel(aspectRatio, deviceAspectRatioPreset)}`;
-}
-
-function getFormatLabel(format: BrowseFormatValue): string {
-  return BROWSE_FORMAT_OPTIONS.find((option) => option.value === format)?.label ?? format;
 }
 
 export function getAspectRatioLabel(
@@ -179,10 +153,6 @@ export function getAspectRatioFilterValue(
   return option && 'ratio' in option ? option.ratio : undefined;
 }
 
-function isBrowseFormatValue(value: unknown): value is BrowseFormatValue {
-  return value === 'jpeg' || value === 'png' || value === 'webp';
-}
-
 function isBrowseAspectRatioValue(value: unknown): value is BrowseAspectRatioValue {
   return (
     value === 'device' ||
@@ -207,6 +177,10 @@ function normalizeBrowseColorValue(value: unknown): string | undefined {
   }
 
   return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toUpperCase() : undefined;
+}
+
+export function hasBrowseFilters({ after, ...filters }: BrowseSearchState): boolean {
+  return Object.values(filters).some((value) => value !== undefined);
 }
 
 export function updateBrowseSearch(

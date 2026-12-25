@@ -25,8 +25,26 @@ interface LogGain {
   readonly headroomStops: number;
 }
 
-/** ISO 21496-1 metadata: versions, flags, two headrooms, then five fractions per channel. */
-function isoGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
+function readIsoFraction(data: Buffer, at: number, signed: boolean): number | undefined {
+  const denominator = data.readUInt32BE(at + 4);
+  if (denominator === 0) return undefined;
+  return (signed ? data.readInt32BE(at) : data.readUInt32BE(at)) / denominator;
+}
+
+function readIsoChannelHigh(data: Buffer, at: number): number | undefined {
+  const low = readIsoFraction(data, at, true);
+  const high = readIsoFraction(data, at + 8, true);
+  const gamma = readIsoFraction(data, at + 16, false);
+  const baseOffset = readIsoFraction(data, at + 24, true);
+  const altOffset = readIsoFraction(data, at + 32, true);
+  const valid =
+    usable(low) && usable(high) && usable(gamma) && usable(baseOffset) && usable(altOffset);
+  return valid && high >= low && gamma > 0 ? high : undefined;
+}
+
+function isoPayload(
+  map: readonly Segment[]
+): { readonly data: Buffer; readonly channels: 1 | 3 } | 'unusable' | undefined {
   const found = map.filter(
     ({ marker, data }) =>
       marker === 0xe2 && startsWith(data, isoHeader) && data.length > isoHeader.length + 4
@@ -40,25 +58,22 @@ function isoGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
   // A newer minimum version, reserved flags or a different length is a model not read here.
   if (data.readUInt16BE(0) !== 0 || (flags & 0x3f) !== 0 || data.length !== 21 + 40 * channels)
     return 'unusable';
-  const fraction = (at: number, signed: boolean) => {
-    const denominator = data.readUInt32BE(at + 4);
-    if (denominator === 0) return undefined;
-    return (signed ? data.readInt32BE(at) : data.readUInt32BE(at)) / denominator;
-  };
-  const baseHeadroom = fraction(5, false);
-  const headroomStops = fraction(13, false);
+  return { data, channels };
+}
+
+/** ISO 21496-1 metadata: versions, flags, two headrooms, then five fractions per channel. */
+function isoGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
+  const payload = isoPayload(map);
+  if (payload === undefined || payload === 'unusable') return payload;
+  const { data, channels } = payload;
+  const baseHeadroom = readIsoFraction(data, 5, false);
+  const headroomStops = readIsoFraction(data, 13, false);
   // The base must be the SDR rendition, with the alternate above it.
   if (baseHeadroom !== 0 || !usable(headroomStops) || headroomStops <= 0) return 'unusable';
   let max: number | undefined;
   for (let channel = 0; channel < channels; channel++) {
-    const at = 21 + 40 * channel;
-    const low = fraction(at, true);
-    const high = fraction(at + 8, true);
-    const gamma = fraction(at + 16, false);
-    const offsets = [fraction(at + 24, true), fraction(at + 32, true)];
-    if (!usable(low) || !usable(high) || !usable(gamma) || !offsets.every(usable))
-      return 'unusable';
-    if (high < low || gamma <= 0) return 'unusable';
+    const high = readIsoChannelHigh(data, 21 + 40 * channel);
+    if (high === undefined) return 'unusable';
     max ??= high;
   }
   return max === undefined ? 'unusable' : { max, headroomStops };
@@ -83,13 +98,9 @@ const numbers = (xmp: string, name: string, fallback: number): readonly number[]
     fallback,
   ];
 
-/** Ultra HDR version 1 gain, from the `hdrgm` properties on the gain-map image. */
-function ultraHdrGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
-  const packets = xmpPackets(map).filter((xmp) => xmp.includes('hdrgm:Version'));
-  const [xmp, second] = packets;
-  if (xmp === undefined) return undefined;
-  if (second !== undefined || property(xmp, 'hdrgm:Version')?.[0] !== '1.0') return 'unusable';
-  if (property(xmp, 'hdrgm:BaseRenditionIsHDR')?.[0]?.toLowerCase() === 'true') return 'unusable';
+const validChannelCount = (count: number) => count === 1 || count === 3;
+
+function readUltraHdrMax(xmp: string): number | undefined {
   const max = property(xmp, 'hdrgm:GainMapMax') ? numbers(xmp, 'hdrgm:GainMapMax', 0) : [];
   const min = numbers(xmp, 'hdrgm:GainMapMin', 0);
   const gamma = numbers(xmp, 'hdrgm:Gamma', 1);
@@ -97,19 +108,31 @@ function ultraHdrGain(map: readonly Segment[]): LogGain | 'unusable' | undefined
     ...numbers(xmp, 'hdrgm:OffsetSDR', 1 / 64),
     ...numbers(xmp, 'hdrgm:OffsetHDR', 1 / 64),
   ];
+  const counts = [max.length, min.length, gamma.length].every(validChannelCount);
+  if (!counts || ![...max, ...min, ...gamma, ...offsets].every(usable)) return undefined;
+  const lowest = Math.max(...min);
+  if (max.some((value) => value < lowest) || gamma.some((value) => value <= 0)) return undefined;
+  return max[0];
+}
+
+function readUltraHdrHeadroom(xmp: string): number | undefined {
   const [low] = numbers(xmp, 'hdrgm:HDRCapacityMin', 0);
   const [high] = property(xmp, 'hdrgm:HDRCapacityMax')
     ? numbers(xmp, 'hdrgm:HDRCapacityMax', 0)
     : [];
-  const counts = [max.length, min.length, gamma.length].every(
-    (count) => count === 1 || count === 3
-  );
-  if (!counts || ![...max, ...min, ...gamma, ...offsets].every(usable)) return 'unusable';
-  if (!usable(low) || !usable(high) || low < 0 || high <= low) return 'unusable';
-  const lowest = Math.max(...min);
-  if (max.some((value) => value < lowest) || gamma.some((value) => value <= 0)) return 'unusable';
-  const [first] = max;
-  return first === undefined ? 'unusable' : { max: first, headroomStops: high };
+  return usable(low) && usable(high) && low >= 0 && high > low ? high : undefined;
+}
+
+/** Ultra HDR version 1 gain, from the `hdrgm` properties on the gain-map image. */
+function ultraHdrGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
+  const packets = xmpPackets(map).filter((xmp) => xmp.includes('hdrgm:Version'));
+  const [xmp, second] = packets;
+  if (xmp === undefined) return undefined;
+  if (second !== undefined || property(xmp, 'hdrgm:Version')?.[0] !== '1.0') return 'unusable';
+  if (property(xmp, 'hdrgm:BaseRenditionIsHDR')?.[0]?.toLowerCase() === 'true') return 'unusable';
+  const max = readUltraHdrMax(xmp);
+  const headroomStops = readUltraHdrHeadroom(xmp);
+  return max !== undefined && headroomStops !== undefined ? { max, headroomStops } : 'unusable';
 }
 
 function tiffDirectory(data: Buffer, offset: number, little: boolean) {
@@ -128,72 +151,112 @@ function tiffDirectory(data: Buffer, offset: number, little: boolean) {
 
 const appleMakerNote = Buffer.from('Apple iOS\0\0\x01MM', 'latin1');
 
-/** Apple's published rule for the headroom of a gain map without one in its XMP, from the
- * base image's MakerNote tags 33 and 48.
- * https://developer.apple.com/documentation/appkit/applying-apple-hdr-effect-to-your-photos */
-function makerNoteHeadroomStops(base: readonly Segment[]): number | undefined {
+function exifTiff(
+  base: readonly Segment[]
+): { readonly data: Buffer; readonly little: boolean } | undefined {
   const blocks = base.filter(({ marker, data }) => marker === 0xe1 && startsWith(data, exifHeader));
   const [block, second] = blocks;
   if (!block || second) return undefined;
   const data = block.data.subarray(exifHeader.length);
   const order = data.toString('latin1', 0, 2);
   if (data.length < 8 || (order !== 'II' && order !== 'MM')) return undefined;
-  const little = order === 'II';
+  return { data, little: order === 'II' };
+}
+
+function appleMakerBuffer(base: readonly Segment[]): Buffer | undefined {
+  const tiff = exifTiff(base);
+  if (!tiff) return undefined;
+  const { data, little } = tiff;
   const first = tiffDirectory(data, little ? data.readUInt32LE(4) : data.readUInt32BE(4), little);
   const exif = first.get(0x8769);
   const notes = exif && tiffDirectory(data, exif.value, little).get(0x927c);
   if (notes?.type !== 7 || notes.value + notes.count > data.length) return undefined;
   const maker = data.subarray(notes.value, notes.value + notes.count);
-  if (!startsWith(maker, appleMakerNote)) return undefined;
+  return startsWith(maker, appleMakerNote) ? maker : undefined;
+}
+
+function readMakerRational(
+  maker: Buffer,
+  fields: ReadonlyMap<
+    number,
+    { readonly type: number; readonly count: number; readonly value: number }
+  >,
+  tag: number
+): number | undefined {
+  const field = fields.get(tag);
+  if (field?.type !== 10 || field.count !== 1 || field.value + 8 > maker.length) return undefined;
+  const denominator = maker.readUInt32BE(field.value + 4);
+  return denominator === 0 ? undefined : maker.readInt32BE(field.value) / denominator;
+}
+
+function appleHeadroomFromTags(maker33: number, maker48: number): number {
+  if (maker33 < 1) return maker48 <= 0.01 ? -20 * maker48 + 1.8 : -0.101 * maker48 + 1.601;
+  return maker48 <= 0.01 ? -70 * maker48 + 3 : -0.303 * maker48 + 2303 / 1000;
+}
+
+/** Apple's published rule for the headroom of a gain map without one in its XMP, from the
+ * base image's MakerNote tags 33 and 48.
+ * https://developer.apple.com/documentation/appkit/applying-apple-hdr-effect-to-your-photos */
+function makerNoteHeadroomStops(base: readonly Segment[]): number | undefined {
+  const maker = appleMakerBuffer(base);
+  if (!maker) return undefined;
   const fields = tiffDirectory(maker, 14, false);
-  const rational = (tag: number) => {
-    const field = fields.get(tag);
-    if (field?.type !== 10 || field.count !== 1 || field.value + 8 > maker.length) return undefined;
-    const denominator = maker.readUInt32BE(field.value + 4);
-    return denominator === 0 ? undefined : maker.readInt32BE(field.value) / denominator;
-  };
-  const maker33 = rational(33);
-  const maker48 = rational(48);
+  const maker33 = readMakerRational(maker, fields, 33);
+  const maker48 = readMakerRational(maker, fields, 48);
   if (!usable(maker33) || !usable(maker48)) return undefined;
-  const stops =
-    maker33 < 1
-      ? maker48 <= 0.01
-        ? -20 * maker48 + 1.8
-        : -0.101 * maker48 + 1.601
-      : maker48 <= 0.01
-        ? -70 * maker48 + 3
-        : -0.303 * maker48 + 2303 / 1000;
+  const stops = appleHeadroomFromTags(maker33, maker48);
   return stops > 0 ? stops : undefined;
 }
 
 const appleAuxiliaryType = 'urn:com:apple:photo:2020:aux:hdrgainmap';
 
-function appleGain(
-  base: readonly Segment[],
-  map: readonly Segment[]
-): GainMapParameters | 'unusable' | undefined {
-  const packets = xmpPackets(map).filter((xmp) => xmp.includes('HDRGainMap:HDRGainMapVersion'));
-  const [xmp, second] = packets;
-  if (xmp === undefined) return undefined;
-  if (second !== undefined) return 'unusable';
-  if (property(xmp, 'apdi:AuxiliaryImageType')?.[0]?.trim() !== appleAuxiliaryType)
-    return 'unusable';
-  const version = property(xmp, 'HDRGainMap:HDRGainMapVersion')?.[0]?.trim();
-  const declared = property(xmp, 'HDRGainMap:HDRGainMapHeadroom');
-  if (version === '65536' && declared === undefined) {
-    const headroomStops = makerNoteHeadroomStops(base);
-    return headroomStops === undefined ? 'unusable' : { family: 'apple-maker-note', headroomStops };
-  }
-  if (version !== '131072' || declared === undefined) return 'unusable';
+function appleLegacyGain(base: readonly Segment[]): GainMapParameters | 'unusable' {
+  const headroomStops = makerNoteHeadroomStops(base);
+  return headroomStops === undefined ? 'unusable' : { family: 'apple-maker-note', headroomStops };
+}
+
+function appleDeclaredGain(xmp: string): GainMapParameters | 'unusable' {
   const [headroom] = numbers(xmp, 'HDRGainMap:HDRGainMapHeadroom', 0);
   return usable(headroom) && headroom > 1
     ? { family: 'apple', headroomStops: Math.log2(headroom) }
     : 'unusable';
 }
 
+function appleGainPacket(map: readonly Segment[]): string | 'unusable' | undefined {
+  const packets = xmpPackets(map).filter((xmp) => xmp.includes('HDRGainMap:HDRGainMapVersion'));
+  const [xmp, second] = packets;
+  if (xmp === undefined) return undefined;
+  if (second !== undefined) return 'unusable';
+  return property(xmp, 'apdi:AuxiliaryImageType')?.[0]?.trim() === appleAuxiliaryType
+    ? xmp
+    : 'unusable';
+}
+
+function appleGain(
+  base: readonly Segment[],
+  map: readonly Segment[]
+): GainMapParameters | 'unusable' | undefined {
+  const xmp = appleGainPacket(map);
+  if (xmp === undefined || xmp === 'unusable') return xmp;
+  const version = property(xmp, 'HDRGainMap:HDRGainMapVersion')?.[0]?.trim();
+  const declared = property(xmp, 'HDRGainMap:HDRGainMapHeadroom');
+  if (version === '65536' && declared === undefined) return appleLegacyGain(base);
+  return version === '131072' && declared !== undefined ? appleDeclaredGain(xmp) : 'unusable';
+}
+
 /** Two declarations of one gain must describe the same gain. */
 const agree = (a: LogGain, b: LogGain) =>
   Math.abs(a.max - b.max) <= 0.01 && Math.abs(a.headroomStops - b.headroomStops) <= 0.01;
+
+function resolveLogGain(
+  iso: LogGain | undefined,
+  ultraHdr: LogGain | undefined
+): GainMapParameters | undefined {
+  // An Ultra HDR file may carry both declarations; the ISO one then names the model.
+  if (iso && ultraHdr && !agree(iso, ultraHdr)) return undefined;
+  if (iso) return { family: 'iso', headroomStops: iso.headroomStops };
+  return ultraHdr ? { family: 'ultra-hdr', headroomStops: ultraHdr.headroomStops } : undefined;
+}
 
 /** The gain-map model of a two-image JPEG, or nothing when its gain-map data is missing,
  * damaged, contradictory or of a model this service does not read. */
@@ -206,8 +269,5 @@ export function gainMapParameters(
   const apple = appleGain(base, map);
   if (iso === 'unusable' || ultraHdr === 'unusable' || apple === 'unusable') return undefined;
   if (apple) return iso || ultraHdr ? undefined : apple;
-  // An Ultra HDR file may carry both declarations; the ISO one then names the model.
-  if (iso && ultraHdr && !agree(iso, ultraHdr)) return undefined;
-  if (iso) return { family: 'iso', headroomStops: iso.headroomStops };
-  return ultraHdr ? { family: 'ultra-hdr', headroomStops: ultraHdr.headroomStops } : undefined;
+  return resolveLogGain(iso, ultraHdr);
 }

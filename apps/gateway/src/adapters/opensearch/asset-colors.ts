@@ -64,7 +64,8 @@ function next(current: AssetColors | null, change: AssetColorChange): AssetColor
     document.measured === undefined
       ? true
       : document.measured.revision === undefined
-        ? revision > 1 && occurrence.occurredAt > document.measured.occurrence.occurredAt
+        ? revision > 1 &&
+          Date.parse(occurrence.occurredAt) > Date.parse(document.measured.occurrence.occurredAt)
         : revision > document.measured.revision;
   return newer ? { ...document, measured: { revision, descriptor, provenance, occurrence } } : null;
 }

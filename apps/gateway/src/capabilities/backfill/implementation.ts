@@ -47,15 +47,16 @@ function pageFailureDetails(cause: unknown): Record<string, string | number> {
       fields.category = current.category;
     if ('status' in current && typeof current.status === 'number') fields.status = current.status;
     if ('code' in current && typeof current.code === 'string') fields.code = current.code;
+    const inner = 'cause' in current ? current.cause : undefined;
     if (
       fields.statusCode !== undefined ||
       fields.errorType !== undefined ||
       fields.category !== undefined ||
-      (!('cause' in current) && Object.keys(fields).length > 0)
+      inner === undefined ||
+      inner === current
     )
       return fields;
-    if (!('cause' in current) || current.cause === undefined || current.cause === current) break;
-    current = current.cause;
+    current = inner;
   }
   return {};
 }

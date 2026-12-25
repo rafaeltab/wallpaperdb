@@ -129,7 +129,7 @@ export async function eraseProfile(
       .values(
         pictureAssetIds.map((assetId) => ({
           assetId,
-          revision: 0n,
+          revision: 1n,
           terminal: true,
           hdrFormat: null,
           hdrMotion: null,

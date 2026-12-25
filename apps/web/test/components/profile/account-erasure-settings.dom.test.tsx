@@ -253,14 +253,35 @@ describe('Account deletion settings', componentTests, () => {
 
   it('never redirects a replacement session when an earlier erasure response arrives late', async () => {
     const respond = holdResponse();
-    const { user, update } = renderSettings();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => (
+      <QueryClientProvider client={client}>
+        <ProfileBootstrap />
+        <ProfileSettingsPage />
+      </QueryClientProvider>
+    );
+    const view = render(page());
+    const user = userEvent.setup();
     await confirm(user);
     signIn('user_grace');
     getToken.mockResolvedValue(credential('user_grace'));
-    update();
-    respond(accept());
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
+    view.rerender(page());
+    let bodyRead: () => void = () => {};
+    const parsed = new Promise<void>((resolve) => {
+      bodyRead = resolve;
+    });
+    const response = accept();
+    const readJson = response.json.bind(response);
+    response.json = async () => {
+      const value = await readJson();
+      bodyRead();
+      return value;
+    };
+    respond(response);
+    await parsed;
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Delete account' })).toBeEnabled()
+    );
     expect(openReceipt).not.toHaveBeenCalled();
   });
 

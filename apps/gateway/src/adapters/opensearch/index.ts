@@ -304,8 +304,11 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
   ) {
     const { written, asset } = yield* joinAsset(this, this.indices.assetCapabilities, change);
     const { occurrence, wallpaperId, profileId, assetId } = change;
-    if (asset.terminal)
-      return projectionWrite(yield* this.endWallpaper(wallpaperId, asset.deletedAt, change));
+    if (asset.terminal) {
+      const forgotten = yield* removeAssetColors(this, this.indices.assetColors, assetId);
+      const ended = yield* this.endWallpaper(wallpaperId, asset.deletedAt, change);
+      return projectionWrite(forgotten || ended);
+    }
     const published = yield* this.applyWallpaper({
       _tag: 'AssetJoined',
       occurrence,

@@ -11,6 +11,7 @@ import { candidateUpload } from './candidate-upload.js';
 import { PictureCrop, type PictureCropResult } from './contract/picture-crop.js';
 import { TemporaryPictureBytes, TemporaryPictures } from './contract/temporary-pictures.js';
 import {
+  type AnimationLimits,
   type Candidate,
   MandatoryInspection,
   type PictureCropRegion,
@@ -22,7 +23,7 @@ import {
 } from './contract.js';
 import { hdrPictureCropAnimationLimits, maxHdrSourcePixels } from './hdr-qualification.js';
 import { resolvePictureCrop } from './picture-crop.js';
-import { type AnimationLimits, animationWithinLimits } from './rendition-motion.js';
+import { animationWithinLimits } from './rendition-motion.js';
 
 /** A temporary picture has any shape within its own byte limit. Its crop must still meet the
  * canonical picture rules, so types without those take none. */

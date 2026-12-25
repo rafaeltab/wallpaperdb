@@ -6,7 +6,7 @@
     "apps/asset/src/adapters/image/encoding.ts": [25156],
     "apps/asset/src/adapters/sources/postgres.ts": [24861],
     "apps/asset/src/adapters/sources/rendition-worker.mts": [24903],
-    "apps/asset/src/capabilities/sources/contract.ts": [21407],
+    "apps/asset/src/capabilities/sources/contract.ts": [21319],
     "apps/asset/src/capabilities/sources/implementation.ts": [32763],
     "apps/asset/src/capabilities/sources/rendition-planning.ts": [39931],
     "apps/asset/test/cleanup-postgres.test.ts": [32566],

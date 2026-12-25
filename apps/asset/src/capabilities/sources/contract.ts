@@ -198,7 +198,6 @@ export interface RenditionPotentialInput {
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;
-  /** Distinct outputs qualified at full frame; animated ones need animation limits. */
   readonly outputs: (
     facts: SourceFacts,
     supplementary: SupplementaryFacts | null,

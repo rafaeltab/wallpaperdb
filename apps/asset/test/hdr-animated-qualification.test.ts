@@ -52,7 +52,7 @@ const animatedPqSource: AcceptedSource = {
   },
 };
 
-const stateWith = (pending = false): SourceState => ({
+const stateWith = (pending = false, source: AcceptedSource = animatedPqSource): SourceState => ({
   asset: {
     id: 'asset_anim',
     applicationId: 'user',
@@ -63,7 +63,7 @@ const stateWith = (pending = false): SourceState => ({
   deliveryRevision: '1',
   defaultSourceId: 'anim',
   initialAnalysisSourceId: 'anim',
-  sources: [animatedPqSource],
+  sources: [source],
   candidates: [],
   nonterminalCandidateCount: 0,
   inspections: {
@@ -81,13 +81,18 @@ const stateWith = (pending = false): SourceState => ({
   },
 });
 
-async function deliver(query: Record<string, unknown>, pending = false, hdrTools = true) {
+async function deliver(
+  query: Record<string, unknown>,
+  pending = false,
+  hdrTools = true,
+  source: AcceptedSource = animatedPqSource
+) {
   const jobs: RenditionProcessingJob[] = [];
   const runtime = ManagedRuntime.make(
     sourcesLayer({ revision: 'rev-1', types: initialSourcePolicies }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.succeed(SourceStore, controlledSources(stateWith(pending)).port),
+          Layer.succeed(SourceStore, controlledSources(stateWith(pending, source)).port),
           Layer.succeed(SourceBytes, {
             put: () => Effect.die('unused'),
             prepare: () => Effect.die('unused'),
@@ -368,5 +373,111 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
       kind: 'unsupported',
       job: undefined,
     });
+  });
+
+  it('refuses animated delivery above the HDR animation limits while still allowing static extraction', async () => {
+    const overLimits: readonly AcceptedSource[] = [
+      {
+        ...animatedPqSource,
+        facts: {
+          ...animatedPqSource.facts,
+          width: 128,
+          height: 128,
+          animation: { frames: 96, loop: 0, delaysMs: Array.from({ length: 96 }, () => 40) },
+        },
+      },
+      {
+        ...animatedPqSource,
+        facts: {
+          ...animatedPqSource.facts,
+          width: 540,
+          height: 540,
+          animation: { frames: 90, loop: 0, delaysMs: Array.from({ length: 90 }, () => 40) },
+        },
+      },
+    ];
+    for (const source of overLimits) {
+      expect(await deliver({ range: 'sdr', gamut: 'srgb' }, false, true, source)).toEqual({
+        kind: 'unsupported',
+        job: undefined,
+      });
+      for (const pending of [false, true]) {
+        expect(await deliver({ w: '64' }, pending, true, source)).toEqual({
+          kind: 'unsupported',
+          job: undefined,
+        });
+        expect(
+          await deliver({ w: '64', range: 'sdr', gamut: 'srgb' }, pending, true, source)
+        ).toEqual({
+          kind: 'unsupported',
+          job: undefined,
+        });
+        expect(
+          await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb' }, pending, true, source)
+        ).toEqual({
+          kind: 'unsupported',
+          job: undefined,
+        });
+      }
+      expect((await deliver({ motion: 'static' }, false, true, source)).job).toMatchObject({
+        path: 'hdr-resize',
+        format: 'avif',
+        motion: 'static',
+      });
+      expect(
+        (
+          await deliver(
+            { format: 'webp', range: 'sdr', gamut: 'srgb', motion: 'static' },
+            false,
+            true,
+            source
+          )
+        ).job
+      ).toMatchObject({
+        path: 'hdr-to-sdr',
+        format: 'webp',
+        motion: 'static',
+      });
+    }
+  });
+
+  it('advertises animated HDR picture crop limits separately from general animation limits in policy', async () => {
+    const runtime = ManagedRuntime.make(
+      sourcesLayer({ revision: 'rev-1', types: initialSourcePolicies }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(SourceStore, controlledSources(stateWith()).port),
+            Layer.succeed(SourceBytes, {
+              put: () => Effect.die('unused'),
+              prepare: () => Effect.die('unused'),
+              read: () => Effect.die('unused'),
+            }),
+            Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+            unusedMaterializedBytesLayer,
+            Layer.succeed(
+              RenditionProcessor,
+              controlledRenditionProcessor({ qualification: processorQualification(true) })
+            )
+          )
+        )
+      )
+    );
+    try {
+      const outcome = await runtime.runPromise(
+        Sources.use((sources) =>
+          sources.policy({ namespace: 'clerk', subject: 'owner' }, 'picture')
+        )
+      );
+      expect(outcome).toMatchObject({
+        kind: 'policy',
+        animation: { maxFrames: 10000, maxPixels: 50000000 },
+        temporaryInput: {
+          maxPixels: 16777216,
+          animation: { maxFrames: 95, maxPixels: 25000000 },
+        },
+      });
+    } finally {
+      await runtime.dispose();
+    }
   });
 });

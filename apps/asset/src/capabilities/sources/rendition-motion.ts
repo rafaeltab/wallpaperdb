@@ -1,5 +1,5 @@
 import type {
-  RenditionLimits,
+  AnimationLimits,
   RenditionMotion,
   RenditionRequest,
   SourceFacts,
@@ -30,8 +30,6 @@ export function requestedMotion(
 
 export const motionOf = (facts: SourceFacts): RenditionMotion =>
   animated(facts) ? 'animated' : 'static';
-
-export type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
 
 /** Whether animated output of the Source stays within the measured frame work. */
 export function animationWithinLimits(

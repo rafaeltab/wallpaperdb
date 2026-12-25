@@ -78,6 +78,7 @@ function fixture(
   });
   const bytes = controlledCandidateBytes();
   const inspected: SourcePolicy[] = [];
+  const inspectOptions: Array<unknown> = [];
   const crops: PictureCropJob[] = [];
   const digests = new Map<string, { digest: string; byteLength: number }>();
   const behavior = {
@@ -103,9 +104,10 @@ function fixture(
           }),
           Layer.succeed(TemporaryPictureBytes, bytes.temporary),
           Layer.succeed(MandatoryInspection, {
-            inspect: (id, applied) =>
+            inspect: (id, applied, inspectOpts) =>
               Effect.sync(() => {
                 inspected.push(applied);
+                inspectOptions.push(inspectOpts);
                 const sent = digests.get(id) ?? { digest: '', byteLength: 0 };
                 return { kind: 'verified', facts: { ...behavior.facts, ...sent } } as const;
               }),
@@ -131,6 +133,7 @@ function fixture(
   return {
     behavior,
     inspected,
+    inspectOptions,
     crops,
     sources,
     pictures,
@@ -417,6 +420,40 @@ describe('temporary pictures', capabilityTests, () => {
       f.behavior.facts = { ...original, model: 'sdr-webp', width: 512, height: 512 };
       await f.sources((s) => s.upload(owner, 'asset_1', plain, upload(text('a WebP'))));
       expect(await f.crop(plain)).toEqual({ kind: 'rejected', reason: 'candidate-not-ready' });
+    } finally {
+      await f.dispose();
+    }
+  });
+
+  it('forwards HDR crop animation limits to inspection and rejects over-limit animations in settle', async () => {
+    const f = fixture();
+    try {
+      f.behavior.facts = {
+        ...original,
+        model: 'animated-hdr-pq-avif',
+        width: 128,
+        height: 128,
+        animation: { frames: 96, loop: 0, delaysMs: Array.from({ length: 96 }, () => 40) },
+      };
+      const overFrames = await f.propose('over-frames');
+      expect(await f.send(overFrames)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
+      expect(f.inspectOptions).toEqual([
+        { animationLimits: { maxAnimationFrames: 95, maxAnimationPixels: 25000000 } },
+      ]);
+
+      f.behavior.facts = {
+        ...original,
+        model: 'animated-hdr-pq-avif',
+        width: 540,
+        height: 540,
+        animation: { frames: 90, loop: 0, delaysMs: Array.from({ length: 90 }, () => 40) },
+      };
+      const overPixels = await f.propose('over-pixels');
+      expect(await f.send(overPixels)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
     } finally {
       await f.dispose();
     }

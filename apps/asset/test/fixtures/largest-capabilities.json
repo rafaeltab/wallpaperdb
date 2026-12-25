@@ -1,7 +1,7 @@
 {
-  "rows": 113,
-  "coverage": 473,
-  "bytes": 41141,
+  "rows": 110,
+  "coverage": 470,
+  "bytes": 40579,
   "event": {
     "specversion": "1.0",
     "source": "https://wallpaperdb/asset",
@@ -318,24 +318,6 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": {
-            "kind": "single",
-            "bits": 8
-          },
-          "alpha": "fractional",
-          "coverage": [
-            {
-              "nativeIndex": 15,
-              "limitsIndex": 2
-            }
-          ]
-        },
-        {
-          "kind": "qualified",
-          "format": "webp",
-          "motion": "animated",
-          "range": "sdr",
-          "gamut": "srgb",
           "depth": {
             "kind": "single",
             "bits": 8
@@ -1235,42 +1217,6 @@
             "bits": 8
           },
           "alpha": "fractional",
-          "coverage": [
-            {
-              "nativeIndex": 15,
-              "limitsIndex": 2
-            }
-          ]
-        },
-        {
-          "kind": "qualified",
-          "format": "webp",
-          "motion": "animated",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": {
-            "kind": "single",
-            "bits": 8
-          },
-          "alpha": "opaque",
-          "coverage": [
-            {
-              "nativeIndex": 15,
-              "limitsIndex": 2
-            }
-          ]
-        },
-        {
-          "kind": "qualified",
-          "format": "webp",
-          "motion": "animated",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": {
-            "kind": "single",
-            "bits": 8
-          },
-          "alpha": "binary",
           "coverage": [
             {
               "nativeIndex": 15,

@@ -1,10 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import {
-  hdrPictureCropAnimationLimits,
-  Sources,
-  TemporaryPictures,
-} from '../src/capabilities/sources/index.js';
+import { Sources, TemporaryPictures } from '../src/capabilities/sources/index.js';
 import {
   compareAppearance,
   cropSquare,
@@ -311,7 +307,7 @@ describe('animated temporary pictures in the composed service', serviceCompositi
   }, async () => {
     const asset = service();
     try {
-      const frames = hdrPictureCropAnimationLimits.maxAnimationFrames;
+      const frames = 95;
       const flat: Raster = {
         width: 512,
         height: 512,
@@ -347,18 +343,16 @@ describe('animated temporary pictures in the composed service', serviceCompositi
       reason: 'unsupported-source-model',
     },
     {
-      name: 'more animated pixels than the HDR crop limit (96 x 512^2)',
+      name: 'more animated pixels than the HDR crop limit within 95 frames (90 x 540^2)',
       body: () => {
-        const frames =
-          Math.floor(hdrPictureCropAnimationLimits.maxAnimationPixels / (512 * 512)) + 1;
         const flat: Raster = {
-          width: 512,
-          height: 512,
-          data: new Float64Array(512 * 512 * 4).fill(0.5),
+          width: 540,
+          height: 540,
+          data: new Float64Array(540 * 540 * 4).fill(0.5),
         };
         return animate(
-          Array.from({ length: frames }, () => flat),
-          Array.from({ length: frames }, () => 40)
+          Array.from({ length: 90 }, () => flat),
+          Array.from({ length: 90 }, () => 40)
         );
       },
       reason: 'geometry-limit',
@@ -366,15 +360,14 @@ describe('animated temporary pictures in the composed service', serviceCompositi
     {
       name: 'more frames than the HDR crop limit even at small dimensions (96 x 128^2)',
       body: () => {
-        const frames = hdrPictureCropAnimationLimits.maxAnimationFrames + 1;
         const flat: Raster = {
           width: 128,
           height: 128,
           data: new Float64Array(128 * 128 * 4).fill(0.5),
         };
         return animate(
-          Array.from({ length: frames }, () => flat),
-          Array.from({ length: frames }, () => 40)
+          Array.from({ length: 96 }, () => flat),
+          Array.from({ length: 96 }, () => 40)
         );
       },
       reason: 'geometry-limit',

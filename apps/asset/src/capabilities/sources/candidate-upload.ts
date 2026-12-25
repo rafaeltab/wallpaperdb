@@ -9,6 +9,7 @@ import {
   unavailable,
 } from './candidate-changes.js';
 import {
+  type AnimationLimits,
   type Candidate,
   type MandatoryInspectionPort,
   type SourceBytesPort,
@@ -27,10 +28,7 @@ class UploadCancelledError extends Data.TaggedError('UploadCancelledError')<{
 /** What the uploaded bytes are for. */
 interface UploadPurpose {
   readonly temporary: boolean;
-  readonly animationLimits?: {
-    readonly maxAnimationFrames: number;
-    readonly maxAnimationPixels: number;
-  };
+  readonly animationLimits?: AnimationLimits;
   /** The policy the bytes themselves must meet, or nothing when the type takes none. */
   readonly admits: (policy: SourcePolicy) => SourcePolicy | undefined;
   /** Records the verified bytes, or names why they cannot be used. */

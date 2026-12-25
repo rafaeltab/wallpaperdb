@@ -23,6 +23,6 @@ GitHub Actions runs the suite on pull requests and on pushes to `main`. `make ci
 
 ## Constraints
 
-- The Profile picture and account deletion journeys create a throwaway Clerk user for each attempt and delete only that user. They refuse production keys and fail, rather than skip, when configuration is missing.
+- The Profile picture and account deletion journeys create throwaway Clerk users for each attempt and delete only those users. They refuse production keys and fail, rather than skip, when configuration is missing.
 - The catalogue journey uploads as the seeded user. Those wallpapers stay behind.
 - Results are never cached. Services, infrastructure, and credentials change independently of this workspace.

@@ -108,7 +108,7 @@ export interface Maintenance {
   ): Effect.Effect<void, MaintenanceFailure>;
   wallpaperDeleted(wallpaperId: string): Effect.Effect<void, MaintenanceFailure>;
   /** Forgets deleted Wallpapers once no publication of them can still arrive. */
-  forgetDeletedWallpapers(now: Date): Effect.Effect<void, MaintenanceFailure>;
+  forgetDeletedWallpapers(): Effect.Effect<void, MaintenanceFailure>;
 }
 
 export const Maintenance = Context.Service<Maintenance>('wallpaperdb.user.maintenance.Maintenance');

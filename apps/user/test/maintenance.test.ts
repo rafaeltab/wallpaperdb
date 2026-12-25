@@ -141,11 +141,7 @@ it(
       expect([...pending]).toEqual(['event-000']);
       failing = false;
       expect(await runtime.runPromise(cleanup)).toEqual({ deleted: 1, failed: 0 });
-      expect(cutoffs).toEqual([
-        '2030-01-01T00:00:00.000Z',
-        '2030-01-01T00:00:00.000Z',
-        '2030-01-01T00:00:00.000Z',
-      ]);
+      expect(cutoffs).toEqual([new Date('2030-01-01T00:00:00.000Z')]);
     } finally {
       await runtime.dispose();
     }
@@ -292,12 +288,12 @@ it(
 );
 
 it(
-  'remembers a deleted Wallpaper until 21 days after its publication left the history',
+  'remembers a deleted Wallpaper until its publication cannot be replayed any more',
   capabilityTests,
   async () => {
     const removed: [string, Date][] = [];
     const cutoffs: Date[] = [];
-    let oldest: Date | null = new Date('2030-01-22T00:00:00.000Z');
+    let oldest: Date | null = new Date('2030-01-29T00:00:00.000Z');
     const unexpected = () => Effect.die('Unexpected maintenance operation');
     const runtime = ManagedRuntime.make(
       maintenanceLayer({ retentionDays: 30 }).pipe(
@@ -330,18 +326,11 @@ it(
       expect(wallpaperId).toBe('wp_1');
       expect(at?.getTime()).toBeGreaterThanOrEqual(before);
       const forget = () =>
-        runtime.runPromise(
-          Maintenance.use((service) =>
-            service.forgetDeletedWallpapers(new Date('2035-01-22T00:00:00.000Z'))
-          )
-        );
+        runtime.runPromise(Maintenance.use((service) => service.forgetDeletedWallpapers()));
       await forget();
       oldest = null;
       await forget();
-      expect(cutoffs).toEqual([
-        new Date('2030-01-01T00:00:00.000Z'),
-        new Date('2035-01-01T00:00:00.000Z'),
-      ]);
+      expect(cutoffs).toEqual([new Date('2030-01-01T00:00:00.000Z')]);
     } finally {
       await runtime.dispose();
     }

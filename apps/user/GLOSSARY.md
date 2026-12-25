@@ -56,5 +56,5 @@ The Profile ID kept after a User erasure so that late requests and events cannot
 _Avoid_: Tombstone, erased Profile
 
 **Erasure receipt**:
-The progress of one User erasure, which names nobody. Whoever holds its token can read it without signing in, because the User's account is gone by then.
+The progress of one User erasure, which names nobody.
 _Avoid_: Erasure certificate, proof of deletion

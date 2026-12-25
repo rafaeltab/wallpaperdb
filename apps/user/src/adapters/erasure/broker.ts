@@ -16,7 +16,7 @@ import {
   AttachmentDelivery,
   type AttachmentFailure,
 } from '../../capabilities/picture-attachments/index.js';
-import { observeWorkflow } from '../observations/index.js';
+import { monitorDependency, observeWorkflow } from '../observations/index.js';
 import { decodeContributorErased, erasureCommandEvent } from './translation.js';
 
 export interface ErasureBrokerOptions {
@@ -111,7 +111,7 @@ export const erasureBrokerLayer = (options: ErasureBrokerOptions) =>
                 timeout: 2000,
               })
             ).pipe(Effect.as('published'))
-          );
+          ).pipe(monitorDependency(`erasure-${command.target}`));
         }),
       });
 

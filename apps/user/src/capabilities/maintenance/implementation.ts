@@ -15,8 +15,9 @@ import {
 } from './contract.js';
 
 const publishedRetentionMs = 7 * 86_400_000;
-/** After it left the history, a publication can wait 14 days in quarantine and 7 in a retry. */
-const replayMs = 21 * 86_400_000;
+/** The oldest event can be much newer than the publications that left the history before it. Those
+ * can have stayed 7 days (#1372), then 14 in quarantine, then 7 in a retry. */
+const replayMs = 28 * 86_400_000;
 
 /** Each workflow owns a cursor, but shares the rule that failed rows must not
  * block later pages and shutdown must preserve the last attempted position. */
@@ -92,12 +93,14 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
             Effect.flatMap((now) => store.removeWallpaperOwnership(wallpaperId, new Date(now)))
           )
         ),
-        forgetDeletedWallpapers: Effect.fn('profiles.forget-deleted-wallpapers')((now) =>
+        forgetDeletedWallpapers: Effect.fn('profiles.forget-deleted-wallpapers')(() =>
           history
             .oldest()
             .pipe(
               Effect.flatMap((oldest) =>
-                store.forgetDeletedWallpapers(new Date((oldest ?? now).getTime() - replayMs))
+                oldest
+                  ? store.forgetDeletedWallpapers(new Date(oldest.getTime() - replayMs))
+                  : Effect.void
               )
             )
         ),

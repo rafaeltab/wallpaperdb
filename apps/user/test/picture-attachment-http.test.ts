@@ -36,6 +36,7 @@ const start = (overrides: Partial<PictureAttachments>) =>
           Layer.succeed(AttachmentHealth, { check: () => Effect.succeed(true) }),
           Layer.succeed(PictureAttachments, {
             begin: unexpected,
+            beginImport: unexpected,
             get: unexpected,
             expectSource: unexpected,
             cancel: unexpected,

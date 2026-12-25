@@ -18,7 +18,6 @@ import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import {
   pictureStoreLayer,
   pictureStorageLayer,
-  pictureSourceLayer,
   pictureCodecLayer,
 } from '../src/adapters/pictures/index.js';
 import {
@@ -44,10 +43,6 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
   let config: Config;
   let initialImageUrl: string | undefined;
   let runtime: ReturnType<typeof makeRuntime>;
-  const importer = {
-    importPending: () =>
-      runtime.runPromise(Effect.flatMap(Pictures, (pictures) => pictures.importPending())),
-  };
   function makeRuntime() {
     const database = databaseLayer({ databaseUrl: config.databaseUrl });
     const profile = profilesLayer(config).pipe(
@@ -81,11 +76,6 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
             maxBytes: config.profilePictureMaxBytes,
             maxPixels: config.profilePictureMaxPixels,
             maxDecodedBytes: config.profilePictureMaxDecodedBytes,
-          }),
-          pictureSourceLayer({
-            maxBytes: config.profilePictureMaxBytes,
-            timeoutMs: config.profilePictureImportTimeoutMs,
-            allowedHosts: config.profilePictureImportHosts,
           })
         )
       )
@@ -188,19 +178,9 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
     expect(await ensure()).toEqual(uploaded);
   });
 
-  it('rolls back import completion and manual cancellation when the picture event fails', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
+  it('keeps the initial import when the event of a manual removal fails', async () => {
     initialImageUrl = 'https://img.clerk.com/initial-picture';
     const pending = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const fetcher = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(async () => new Response(new Uint8Array(image)));
     await sql.unsafe(
       `create function reject_picture_event() returns trigger language plpgsql as $$ begin if NEW.payload->'change'->>'type' = 'picture-changed' then raise exception 'picture event rejected'; end if; return NEW; end $$`
     );
@@ -210,169 +190,14 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
     try {
       await expect(remove(pending.version)).rejects.toMatchObject({ _tag: 'ProfileUnavailable' });
       expect(await ensure()).toEqual(pending);
-      await importer.importPending();
-      expect(await ensure()).toMatchObject({
-        version: pending.version,
-        pictureAssetId: null,
-        pictureImportStatus: 'retrying',
-      });
-      const [job] =
-        await sql`select source_url, next_attempt_at from profile_picture_imports where profile_id = ${pending.id}`;
-      expect(job.source_url).toBe(initialImageUrl);
-      expect(await sql`select state from profile_picture_assets`).toEqual([{ state: 'staged' }]);
-      expect(
-        await sql`select id from outbox_events where payload->'change'->>'type' = 'picture-changed'`
-      ).toHaveLength(0);
-      await sql.unsafe('drop trigger reject_picture_event on outbox_events');
-      vi.setSystemTime(job.next_attempt_at);
-      await importer.importPending();
-      expect(await ensure()).toMatchObject({
-        version: pending.version + 1,
-        pictureAssetId: expect.stringMatching(/^pic_/),
-        pictureImportStatus: 'complete',
-      });
-    } finally {
-      await sql.unsafe('drop trigger if exists reject_picture_event on outbox_events');
-      await sql.unsafe('drop function reject_picture_event()');
-      fetcher.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it('runs queued picture imports after ensure has returned without waiting for download', async () => {
-    initialImageUrl = 'https://img.clerk.com/scheduled-initial-picture';
-    const pending = await ensure();
-    expect(pending.pictureImportStatus).toBe('pending');
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const fetcher = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(new Uint8Array(image)));
-    try {
-      await importer.importPending();
-      expect(await ensure()).toMatchObject({
-        pictureImportStatus: 'complete',
-        pictureAssetId: expect.stringMatching(/^pic_/),
-        version: pending.version + 1,
-      });
-    } finally {
-      fetcher.mockRestore();
-    }
-  });
-
-  it('lets one worker reclaim an expired import lease without accepting the stale attempt', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
-    initialImageUrl = 'https://img.clerk.com/slow-initial-picture';
-    const pending = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    let release!: (response: Response) => void;
-    let started!: () => void;
-    const waiting = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    const fetcher = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementationOnce(() => {
-        started();
-        return new Promise<Response>((resolve) => {
-          release = resolve;
-        });
-      })
-      .mockImplementation(async () => new Response(new Uint8Array(image)));
-    const first = importer.importPending();
-    try {
-      await waiting;
-      await importer.importPending();
-      expect(fetcher).toHaveBeenCalledTimes(1);
-      const [lease] =
-        await sql`select lease_until from profile_picture_imports where profile_id = ${pending.id}`;
-      vi.setSystemTime(lease.lease_until);
-      await importer.importPending();
-      const winner = await ensure();
-      expect(winner).toMatchObject({
-        version: pending.version + 1,
-        pictureImportStatus: 'complete',
-        pictureAssetId: expect.stringMatching(/^pic_/),
-      });
-      release(new Response(new Uint8Array(image)));
-      await first;
-      expect(await ensure()).toEqual(winner);
-      expect(
-        await sql`select id from outbox_events where payload->'change'->>'source' = 'clerk-import'`
-      ).toHaveLength(1);
-      expect(
-        (
-          await sql`select status, attempts, source_url from profile_picture_imports where profile_id = ${pending.id}`
-        )[0]
-      ).toEqual({ status: 'complete', attempts: 2, source_url: null });
-      expect(await sql`select id from profile_picture_assets where state = 'active'`).toEqual([
-        { id: winner.pictureAssetId },
+      expect(await sql`select source_url, status from profile_picture_imports`).toEqual([
+        { source_url: initialImageUrl, status: 'pending' },
       ]);
     } finally {
-      release?.(new Response(new Uint8Array(image)));
-      await first;
-      fetcher.mockRestore();
-      vi.useRealTimers();
+      await sql.unsafe('drop trigger reject_picture_event on outbox_events');
+      await sql.unsafe('drop function reject_picture_event()');
     }
   });
-
-  it.each(['upload', 'remove'])(
-    'prevents a late initial import from overwriting manual %s',
-    async (command) => {
-      initialImageUrl = 'https://img.clerk.com/slow-initial-picture';
-      const pending = await ensure();
-      const image = await sharp({
-        create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-      })
-        .png()
-        .toBuffer();
-      let release!: (response: Response) => void;
-      let started!: () => void;
-      const waiting = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
-        started();
-        return new Promise<Response>((resolve) => {
-          release = resolve;
-        });
-      });
-      const importing = importer.importPending();
-      try {
-        await waiting;
-        const response = await (command === 'upload'
-          ? upload(image, pending.version)
-          : remove(pending.version));
-        const manual = response;
-        release(new Response(new Uint8Array(image)));
-        await importing;
-        expect(await ensure()).toEqual(manual);
-        expect(
-          await sql`select id from outbox_events where payload->'change'->>'source' = 'clerk-import'`
-        ).toHaveLength(0);
-        const [staged] = await sql`select * from profile_picture_assets where state = 'staged'`;
-        expect(staged).toBeDefined();
-        expect(await available(staged.id)).toBe(false);
-        expect(
-          (
-            await sql`select source_url, status from profile_picture_imports where profile_id = ${pending.id}`
-          )[0]
-        ).toEqual({ source_url: null, status: 'complete' });
-      } finally {
-        release?.(new Response(new Uint8Array(image)));
-        await importing;
-        fetcher.mockRestore();
-      }
-    }
-  );
 
   it.each(['upload', 'remove'])(
     'ends Clerk picture ownership atomically on manual %s, including null removal',
@@ -412,86 +237,8 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
         },
         profile: { version: manual.version },
       });
-      const fetcher = vi
-        .spyOn(globalThis, 'fetch')
-        .mockRejectedValue(new Error('Clerk is no longer authoritative'));
-      try {
-        initialImageUrl = 'https://img.clerk.com/later-picture';
-        await importer.importPending();
-        expect(await ensure()).toEqual(manual);
-        expect(fetcher).not.toHaveBeenCalled();
-      } finally {
-        fetcher.mockRestore();
-      }
     }
   );
-
-  it('imports the captured initial picture asynchronously using the latest Profile version', async () => {
-    initialImageUrl = 'https://img.clerk.com/initial-picture?private=initial-secret';
-    const pending = await ensure();
-    const renamed = await runtime
-      .runPromise(
-        Effect.flatMap(Profiles, (profiles) =>
-          profiles.updateDetails(
-            { profileId: pending.id },
-            { displayName: 'Edited While Importing' },
-            pending.version
-          )
-        )
-      )
-      .then(profileResult);
-    initialImageUrl = 'https://img.clerk.com/later-picture';
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const fetcher = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(new Uint8Array(image)));
-    try {
-      await importer.importPending();
-      const imported = await ensure();
-      expect(imported).toMatchObject({
-        pictureAssetId: expect.stringMatching(/^pic_/),
-        pictureImportStatus: 'complete',
-        version: renamed.version + 1,
-        displayName: renamed.displayName,
-      });
-      expect(fetcher).toHaveBeenCalledTimes(1);
-      expect(fetcher.mock.calls[0][0]).toBe(
-        'https://img.clerk.com/initial-picture?private=initial-secret'
-      );
-      const [job] =
-        await sql`select * from profile_picture_imports where profile_id = ${pending.id}`;
-      expect(job).toMatchObject({
-        source_url: null,
-        status: 'complete',
-        lease_token: null,
-        lease_until: null,
-      });
-      const [event] =
-        await sql`select payload from outbox_events where payload->'change'->>'source' = 'clerk-import'`;
-      expect(event.payload).toMatchObject({
-        change: {
-          type: 'picture-changed',
-          source: 'clerk-import',
-          before: null,
-          after: imported.pictureAssetId,
-        },
-        profile: {
-          version: imported.version,
-          displayName: renamed.displayName,
-          aliases: imported.aliases,
-        },
-      });
-      await importer.importPending();
-      expect(fetcher).toHaveBeenCalledTimes(1);
-      expect(await ensure()).toEqual(imported);
-    } finally {
-      fetcher.mockRestore();
-    }
-  });
 
   it('captures the initial Clerk picture privately without downloading or blocking Profile creation', async () => {
     initialImageUrl = 'https://img.clerk.com/initial-picture?private=initial-secret';

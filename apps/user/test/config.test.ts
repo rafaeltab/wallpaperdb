@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
@@ -12,10 +15,43 @@ describe('User service configuration', functionalDetailTests, () => {
     process.env.PROFILE_HANDLE_MIN_LENGTH = '1';
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.USER_ASSET_WORKFLOW_FILE;
+    delete process.env.ASSET_SERVICE_URL;
+    delete process.env.ASSET_FIRST_SOURCE_SERVICE_TOKEN;
   });
 
   afterEach(() => {
     process.env = { ...originalEnv };
+  });
+
+  it('requires access to Asset where the attachment workflow imports pictures', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'user-config-'));
+    onTestFinished(() => rmSync(directory, { recursive: true }));
+    process.env.USER_ASSET_WORKFLOW_FILE = join(directory, 'workflow.json');
+    writeFileSync(
+      process.env.USER_ASSET_WORKFLOW_FILE,
+      JSON.stringify({
+        credential: { user: 'user', password: 'password' },
+        operatorNotification: { url: 'http://operator.example/events', token: 'token' },
+        maxAttempts: 3,
+        retryDelayMs: 1,
+        pollMs: 1,
+        shutdownTimeoutMs: 1,
+      })
+    );
+    const access = {
+      ASSET_SERVICE_URL: 'http://asset:3003',
+      ASSET_FIRST_SOURCE_SERVICE_TOKEN: 'first-source-token',
+    };
+    Object.assign(process.env, access);
+    expect(loadConfig()).toMatchObject({
+      assetServiceUrl: 'http://asset:3003',
+      assetFirstSourceServiceToken: 'first-source-token',
+    });
+    for (const [name, value] of Object.entries(access)) {
+      delete process.env[name];
+      expect(() => loadConfig()).toThrow(/ASSET_SERVICE_URL and ASSET_FIRST_SOURCE_SERVICE_TOKEN/);
+      process.env[name] = value;
+    }
   });
 
   it('defaults Profile evidence retention to thirty days and permits a positive configured window', () => {

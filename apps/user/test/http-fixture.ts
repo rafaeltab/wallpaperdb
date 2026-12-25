@@ -44,7 +44,7 @@ export function services(
       stage: unexpected,
       upload: unexpected,
       pictureAvailable: () => Effect.succeed(false),
-      importPending: unexpected,
+      canonicalize: unexpected,
       cleanupExpired: unexpected,
     }),
     Layer.succeed(Profiles, {
@@ -56,7 +56,6 @@ export function services(
       expireAliasImmediately: unexpected,
       expireDueAlias: unexpected,
       adoptPicture: unexpected,
-      adoptImportedPicture: unexpected,
       ...overrides,
     })
   );

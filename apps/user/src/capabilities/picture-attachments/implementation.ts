@@ -6,12 +6,15 @@ import {
   type AttachmentProfile,
   type AttachmentResult,
   type AttachmentTransition,
+  type ImportAttachmentOutcome,
   type SourceConfirmation,
   type SourceIntent,
   type PictureAttachment,
 } from './contract.js';
 const terminal = (i: PictureAttachment) =>
   ['cancelled', 'conflicted', 'abandoned', 'failed'].includes(i.state);
+const pending = (i: PictureAttachment | null): i is PictureAttachment =>
+  !!i && !terminal(i) && i.state !== 'attached';
 const orphan = (i: PictureAttachment, state: 'cancelled' | 'conflicted' | 'abandoned') => {
   i.state = state;
   if (i.assetId && i.deletion !== 'complete') i.deletion = 'pending';
@@ -140,10 +143,8 @@ export const pictureAttachmentsLayer = Layer.effect(
               return {
                 intent,
                 select: true,
-                ...(previous &&
-                previous.id !== intent.id &&
-                !terminal(previous) &&
-                previous.state !== 'attached'
+                endImport: true,
+                ...(pending(previous) && previous.id !== intent.id
                   ? { previous: orphan(previous, 'abandoned') }
                   : {}),
                 result: { kind: 'attachment', attachment: intent },
@@ -152,13 +153,36 @@ export const pictureAttachmentsLayer = Layer.effect(
           )
           .pipe(Effect.withSpan('pictures.attachment.begin'));
       },
+      beginImport: ({ profileId, leaseToken }) =>
+        store
+          .change<ImportAttachmentOutcome>(
+            { kind: 'import', profileId, leaseToken },
+            ({ intent, previous, profile, importing }) => {
+              if (!intent || !profile || !importing) return { result: { kind: 'conflict' } };
+              if (!pending(previous))
+                return {
+                  intent,
+                  select: true,
+                  result: { kind: 'attachment', attachment: intent, reserved: true },
+                };
+              if (previous.origin !== 'clerk-import') return { result: { kind: 'conflict' } };
+              if (previous.expectedVersion === profile.version)
+                return { result: { kind: 'attachment', attachment: previous, reserved: false } };
+              return {
+                intent,
+                select: true,
+                previous: orphan(previous, 'abandoned'),
+                result: { kind: 'attachment', attachment: intent, reserved: true },
+              };
+            }
+          )
+          .pipe(Effect.withSpan('pictures.attachment.begin-import')),
       get: (p, id) =>
         store
           .change<AttachmentOutcome>({ kind: 'intent', id }, ({ intent, profile }) => {
             if (!access(p.profileId, intent)) return { result: { kind: 'unavailable' } };
             if (
-              !terminal(intent) &&
-              intent.state !== 'attached' &&
+              pending(intent) &&
               (!profile ||
                 profile.pictureIntentId !== intent.id ||
                 profile.version !== intent.expectedVersion ||

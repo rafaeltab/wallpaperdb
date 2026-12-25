@@ -30,6 +30,7 @@ import {
   Database,
   type DatabaseTransaction,
   databaseDiagnostic,
+  endPictureImport,
   fencePendingAttachment,
   isPendingAttachment,
   type ProfileEventTraceMetadata,
@@ -371,10 +372,7 @@ async function applyPictureMutation(
           eq(profilePictureAssets.profileId, current.id)
         )
       );
-  await tx
-    .update(profilePictureImports)
-    .set({ status: 'complete', sourceUrl: null, leaseToken: null, leaseUntil: null })
-    .where(eq(profilePictureImports.profileId, current.id));
+  await endPictureImport(tx, current.id);
   const asset = mutation.asset ? storedAsset : null;
   if (mutation.asset && asset?.id !== mutation.asset.id)
     throw new ProfileInvariant('Picture decision does not reference its locked asset');

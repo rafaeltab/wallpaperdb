@@ -1,6 +1,5 @@
 export type {
   EffectivePicturePolicy,
-  PictureImport,
   PictureLimits,
   PictureRejection,
   StageOutcome,
@@ -9,7 +8,6 @@ export type {
 export {
   PictureCodec,
   PictureObjects,
-  PictureSource,
   PictureStore,
   Pictures,
   PictureUnavailable,

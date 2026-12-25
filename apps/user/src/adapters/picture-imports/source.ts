@@ -1,7 +1,10 @@
 import { recordDependencyHealth } from '../observations/index.js';
 import { isIP } from 'node:net';
 import { Data, Effect, Layer } from 'effect';
-import { PictureSource, PictureUnavailable } from '../../capabilities/pictures/index.js';
+import {
+  PictureImportUnavailable,
+  PictureSource,
+} from '../../capabilities/picture-imports/index.js';
 
 class PermanentPictureImportError extends Error {}
 class TransientPictureSourceError extends Data.TaggedError('TransientPictureSourceError')<{
@@ -165,7 +168,6 @@ export function pictureSourceLayer(
             if (cause instanceof PermanentPictureImportError)
               return {
                 _tag: 'Rejected',
-                reason: 'picture-source-rejected',
                 message: cause.message,
               } as const;
             throw cause;
@@ -173,7 +175,7 @@ export function pictureSourceLayer(
         },
         // URLs can carry private credentials. The transport error is deliberately discarded.
         catch: () =>
-          new PictureUnavailable({
+          new PictureImportUnavailable({
             operation: 'download-picture',
             cause: new TransientPictureSourceError({
               message: 'Initial picture source is temporarily unavailable',

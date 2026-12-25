@@ -26,14 +26,13 @@ const services = Layer.mergeAll(
     expireAliasImmediately: unavailable,
     expireDueAlias: unavailable,
     adoptPicture: unavailable,
-    adoptImportedPicture: unavailable,
   }),
   Layer.succeed(Pictures, {
     policy: unavailable,
     stage: unavailable,
     upload: unavailable,
     pictureAvailable: unavailable,
-    importPending: unavailable,
+    canonicalize: unavailable,
     cleanupExpired: unavailable,
   })
 );
@@ -45,6 +44,7 @@ const app = await createHttpApp({ nodeEnv: 'test', port: 3009 }, services, {
         Layer.succeed(AttachmentHealth, { check: unavailable }),
         Layer.succeed(PictureAttachments, {
           begin: unavailable,
+          beginImport: unavailable,
           get: unavailable,
           expectSource: unavailable,
           cancel: unavailable,

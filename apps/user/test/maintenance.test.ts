@@ -19,7 +19,6 @@ const profiles: Profiles = {
   expireAliasImmediately: unused,
   updateDetails: unused,
   adoptPicture: unused,
-  adoptImportedPicture: unused,
   expireDueAlias: () => Effect.succeed(false),
 };
 

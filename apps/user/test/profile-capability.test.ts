@@ -911,42 +911,6 @@ describe('Profiles capability', capabilityTests, () => {
     expect((await test.ensure('owner', pictured)).pictureImportStatus).toBe('pending');
     expect(test.creations).toEqual([expect.objectContaining({ imageUrl: pictured.imageUrl })]);
   });
-  it('adopts an imported picture for the current import lease only', async () => {
-    at('2030-01-01T12:00:00.000Z');
-    const test = controlledProfiles();
-    const created = await test.ensure('owner', pictured);
-    const expiresAt = new Date('2030-01-31T12:00:00.000Z');
-    test.stagePicture({ id: 'superseded-download', profileId: 'owner', expiresAt });
-    test.stagePicture({ id: 'current-download', profileId: 'owner', expiresAt });
-    test.claimImport('owner', 'superseded-lease');
-    test.claimImport('owner', 'current-lease');
-
-    expect(
-      await test.run((p) =>
-        p.adoptImportedPicture(
-          { profileId: 'owner', leaseToken: 'superseded-lease' },
-          'superseded-download'
-        )
-      )
-    ).toEqual({ _tag: 'Success', profile: created });
-    expect(test.transitions.map((entry) => entry.mutation.type)).toEqual(['created']);
-    expect(
-      await test.run((p) =>
-        p.adoptImportedPicture(
-          { profileId: 'owner', leaseToken: 'current-lease' },
-          'current-download'
-        )
-      )
-    ).toMatchObject({
-      _tag: 'Success',
-      profile: { pictureAssetId: 'current-download', pictureImportStatus: 'complete', version: 2 },
-    });
-    expect(test.transitions.at(-1)?.mutation).toEqual({
-      type: 'picture',
-      asset: { id: 'current-download', profileId: 'owner', state: 'staged', expiresAt },
-      source: 'clerk-import',
-    });
-  });
   it('settles a pending picture import when the owner removes the picture first', async () => {
     at('2030-01-01T12:00:00.000Z');
     const test = controlledProfiles();

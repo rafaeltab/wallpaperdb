@@ -170,8 +170,7 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
         if (mutation.asset)
           assets.set(mutation.asset.id, { ...mutation.asset, state: 'active', expiresAt: null });
         profile.pictureAssetId = mutation.asset?.id ?? null;
-        if (imports.has(profile.id))
-          imports.set(profile.id, { status: 'complete', leaseToken: null });
+        if (imports.has(profile.id)) imports.set(profile.id, { status: 'complete' });
         break;
       }
     }
@@ -205,7 +204,7 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
         };
         profiles.set(input.profileId, profile);
         assignClaim(input.profileId, input.handle, 'profile', input.now);
-        if (input.imageUrl) imports.set(profile.id, { status: 'pending', leaseToken: null });
+        if (input.imageUrl) imports.set(profile.id, { status: 'pending' });
         transitions.push({
           profileId: profile.id,
           at: input.now,
@@ -313,12 +312,6 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
       assets.set(asset.id, structuredClone({ ...asset, state: 'staged' }));
     },
     beginAttachment: (profileId: string) => pendingAttachments.add(profileId),
-    /** An import worker leases the unfinished job; a later lease supersedes an earlier one. */
-    claimImport: (profileId: string, leaseToken: string) => {
-      const job = imports.get(profileId);
-      if (!job || job.status === 'complete') throw new Error('No unfinished picture import');
-      imports.set(profileId, { ...job, leaseToken });
-    },
     publishWallpaper: (wallpaperId: string, profileId: string) => {
       if (!wallpaperOwners.has(wallpaperId)) wallpaperOwners.set(wallpaperId, profileId);
     },

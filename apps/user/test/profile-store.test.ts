@@ -279,14 +279,6 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
       _tag: 'Success',
       profile: { version: 2, pictureImportStatus: 'complete', pictureAssetId: null },
     });
-    expect(
-      await run((profiles) =>
-        profiles.adoptImportedPicture(
-          { profileId: 'owner', leaseToken: 'lease-1' },
-          'stale-picture'
-        )
-      )
-    ).toMatchObject({ _tag: 'Success', profile: { version: 2, pictureAssetId: null } });
     expect(await sql`select source_url, lease_token, status from profile_picture_imports`).toEqual([
       { source_url: null, lease_token: null, status: 'complete' },
     ]);

@@ -9,6 +9,7 @@ export type {
   PictureAttachment,
   AttachmentProfile,
   AttachmentOutcome,
+  ImportAttachmentOutcome,
   AttachmentResult,
   SourceConfirmation,
   AttachmentSelector,

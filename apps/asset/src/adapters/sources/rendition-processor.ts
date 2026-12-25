@@ -7,6 +7,7 @@ import {
   processorQualification,
   MaterializedBytes,
   qualifiedHdrJobDepthBits,
+  qualifiedHdrToSdrJobDepthBits,
   qualifiedJobDepthBits,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
@@ -102,7 +103,12 @@ interface Options {
 /** The native path a job runs on, with the coded depth it writes. */
 type JobPath =
   | { readonly kind: 'sdr'; readonly depthBits: 8 | 16 }
-  | { readonly kind: 'hdr-avif'; readonly bits: 8 | 10 | 12; readonly toolchain: HdrToolchain };
+  | {
+      readonly kind: 'hdr-avif';
+      readonly bits: 8 | 10 | 12;
+      readonly toSdr: boolean;
+      readonly toolchain: HdrToolchain;
+    };
 
 const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp' | 'avif' | 'gif'>> = {
   'image/jpeg': 'jpg',
@@ -195,10 +201,10 @@ export function renditionProcessorLayer(options: Options) {
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
         const depthBits = qualifiedJobDepthBits(job);
         if (depthBits) return { kind: 'sdr', depthBits };
-        const bits = hdrToolchain ? qualifiedHdrJobDepthBits(job) : undefined;
-        return bits && hdrToolchain
-          ? { kind: 'hdr-avif', bits, toolchain: hdrToolchain }
-          : undefined;
+        if (!hdrToolchain) return undefined;
+        const kept = qualifiedHdrJobDepthBits(job);
+        const bits = kept ?? qualifiedHdrToSdrJobDepthBits(job);
+        return bits ? { kind: 'hdr-avif', bits, toSdr: !kept, toolchain: hdrToolchain } : undefined;
       };
       const stagedBudget =
         options.stagedBudget ??
@@ -293,6 +299,7 @@ export function renditionProcessorLayer(options: Options) {
               ? processHdrAvif({
                   job,
                   bits: path.bits,
+                  toSdr: path.toSdr,
                   dir,
                   input: opened.bytes,
                   maxOutputBytes: reservation.bytes,

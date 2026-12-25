@@ -44,7 +44,7 @@ const hlgOetf = (scene: number) =>
 const hlgInverseOetf = (signal: number) =>
   signal <= 0.5 ? (signal * signal) / 3 : (Math.exp((signal - c) / a) + b) / 12;
 
-type Triple = readonly [number, number, number];
+export type Triple = readonly [number, number, number];
 
 /** Display light in cd/m2 to a nonlinear signal in [0, 1]. */
 export function encodeTransfer(transfer: Transfer, gamut: Gamut, [r, g, b_]: Triple): Triple {
@@ -73,15 +73,18 @@ export function mapColor(raster: Raster, map: (rgb: Triple) => Triple): Raster {
   return { width: raster.width, height: raster.height, data };
 }
 
-/** A 96x64 chart: a neutral ramp from 0.01 to 1000 cd/m2 above reference-white, black, grey
- * and primary patches. With alpha, coverage ramps across the patches around a 50% block. */
-export function hdrChart(alpha: boolean): Raster {
+/** A 96x64 chart: a neutral ramp from 0.01 cd/m2 to the peak above reference-white, black,
+ * grey and primary patches. With alpha, coverage ramps across the patches around a 50% block.
+ * Highlights above 1000 cd/m2 are spaced geometrically so neighbors stay close after grading. */
+export function hdrChart(alpha: boolean, peak = 1000): Raster {
   const width = 96;
   const height = 64;
   const ramp = [
     ...Array.from({ length: 16 }, (_, i) => 0.01 * (9 / 0.01) ** (i / 15)),
     ...Array.from({ length: 32 }, (_, i) => 10 + (193 * i) / 31),
-    ...Array.from({ length: 48 }, (_, i) => 210 + (790 * i) / 47),
+    ...Array.from({ length: 48 }, (_, i) =>
+      peak === 1000 ? 210 + (790 * i) / 47 : 210 * (peak / 210) ** (i / 47)
+    ),
   ];
   const patches: readonly Triple[] = [
     [203, 203, 203],
@@ -220,9 +223,9 @@ export function turnAndMirror(
 }
 
 // BT.2124 Delta E ITP, from display light in BT.2020 primaries.
-type Matrix = readonly [Triple, Triple, Triple];
+export type Matrix = readonly [Triple, Triple, Triple];
 // D65 RGB to CIE XYZ from each gamut's chromaticities (CSS Color 4 conversion matrices).
-const toXyz: Readonly<Record<Gamut, Matrix>> = {
+export const toXyz: Readonly<Record<Gamut, Matrix>> = {
   rec2020: [
     [0.6369580483012914, 0.1446169035862083, 0.1688809751641721],
     [0.2627002120112671, 0.6779980715188708, 0.059301716469862],
@@ -234,12 +237,12 @@ const toXyz: Readonly<Record<Gamut, Matrix>> = {
     [0, 0.0451133818589026, 1.043944368900976],
   ],
 };
-const apply = (m: Matrix, v: Triple): Triple => [
+export const apply = (m: Matrix, v: Triple): Triple => [
   m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
   m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
   m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
 ];
-function inverse([[a_, b1, c_], [d, e, f], [g, h, i]]: Matrix): Matrix {
+export function inverse([[a_, b1, c_], [d, e, f], [g, h, i]]: Matrix): Matrix {
   const det = a_ * (e * i - f * h) - b1 * (d * i - f * g) + c_ * (d * h - e * g);
   return [
     [(e * i - f * h) / det, (c_ * h - b1 * i) / det, (b1 * f - c_ * e) / det],
@@ -247,7 +250,7 @@ function inverse([[a_, b1, c_], [d, e, f], [g, h, i]]: Matrix): Matrix {
     [(d * h - e * g) / det, (b1 * g - a_ * h) / det, (a_ * e - b1 * d) / det],
   ];
 }
-const xyzToRec2020 = inverse(toXyz.rec2020);
+export const xyzToRec2020 = inverse(toXyz.rec2020);
 function itp(gamut: Gamut, rgb: Triple): Triple {
   const [r, g, b_] = gamut === 'rec2020' ? rgb : apply(xyzToRec2020, apply(toXyz[gamut], rgb));
   const l = pqEncode((1688 * r + 2146 * g + 262 * b_) / 4096);
@@ -268,12 +271,12 @@ export interface Thresholds {
   readonly luminanceFloorNits: number;
 }
 
-interface Summary {
+export interface Summary {
   readonly mean: number;
   readonly p95: number;
   readonly max: number;
 }
-function summarize(values: number[]): Summary {
+export function summarize(values: number[]): Summary {
   const sorted = [...values].sort((x, y) => x - y);
   const rank = 0.95 * (sorted.length - 1);
   const low = sorted[Math.floor(rank)] ?? 0;

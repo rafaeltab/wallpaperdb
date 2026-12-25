@@ -155,7 +155,10 @@ describe('describing a receipt', capabilityTests, () => {
       state: 'No longer available',
       detail: expect.stringContaining('scheduled'),
     });
-    expect(steps.get('Search')?.state).toBe('Removal requested');
+    expect(steps.get('Search')).toMatchObject({
+      state: 'Removal requested',
+      progress: 'requested',
+    });
   });
 
   it.each([

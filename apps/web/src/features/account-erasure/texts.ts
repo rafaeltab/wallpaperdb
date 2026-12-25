@@ -17,8 +17,8 @@ export interface ErasureStep {
   readonly name: string;
   readonly state: string;
   readonly detail?: string;
-  /** This page won't show more progress for the step. */
-  readonly settled: boolean;
+  /** A requested step gets no confirmation, so it never becomes confirmed. */
+  readonly progress: 'working' | 'requested' | 'confirmed';
 }
 
 function wallpaperCount(count: number | null): string | undefined {
@@ -26,8 +26,8 @@ function wallpaperCount(count: number | null): string | undefined {
   return count === 1 ? '1 Wallpaper deleted.' : `${count} Wallpapers deleted.`;
 }
 
-const inProgress = { state: 'In progress', settled: false };
-const deleted = { state: 'Deleted', settled: true };
+const inProgress = { state: 'In progress', progress: 'working' } as const;
+const deleted = { state: 'Deleted', progress: 'confirmed' } as const;
 
 export function erasureSteps(receipt: ErasureReceipt): ErasureStep[] {
   return [
@@ -42,7 +42,7 @@ export function erasureSteps(receipt: ErasureReceipt): ErasureStep[] {
       ...(receipt.assets === 'withdrawn'
         ? {
             state: 'No longer available',
-            settled: true,
+            progress: 'confirmed',
             detail: 'Their removal from storage is scheduled and can take longer.',
           }
         : inProgress),
@@ -50,7 +50,7 @@ export function erasureSteps(receipt: ErasureReceipt): ErasureStep[] {
     {
       name: 'Search',
       state: 'Removal requested',
-      settled: true,
+      progress: 'requested',
       detail: "Search doesn't confirm the removal, so this step stays as it is.",
     },
     { name: 'Sign-in account', ...(receipt.identity === 'deleted' ? deleted : inProgress) },
@@ -63,7 +63,7 @@ export function summaryText(receipt: ErasureReceipt): { title: string; detail: s
       title: 'Deletion completed',
       detail: 'Every service that confirms its part has done so.',
     };
-  if (erasureSteps(receipt).every((step) => step.settled))
+  if (erasureSteps(receipt).every((step) => step.progress !== 'working'))
     return {
       title: 'Deletion in progress',
       detail: 'Every step below is done. The services are confirming it a last time.',

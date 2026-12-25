@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Copy, Image, Loader2 } from 'lucide-react';
+import { Check, CircleAlert, Copy, Image, Loader2, Send } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -153,6 +153,13 @@ function Progress({ receipt, stale }: { receipt: ErasureReceipt; stale: boolean 
   );
 }
 
+function StepIcon({ progress }: { progress: ErasureStep['progress'] }) {
+  if (progress === 'confirmed') return <Check className="size-4 text-primary" aria-hidden />;
+  if (progress === 'requested')
+    return <Send className="size-4 text-muted-foreground" aria-hidden />;
+  return <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden />;
+}
+
 function Step({ step }: { step: ErasureStep }) {
   return (
     <li className="flex items-start justify-between gap-4 px-5 py-4 text-sm">
@@ -161,11 +168,7 @@ function Step({ step }: { step: ErasureStep }) {
         {step.detail && <p className="mt-1 text-muted-foreground">{step.detail}</p>}
       </div>
       <span className="flex shrink-0 items-center gap-1.5">
-        {step.settled ? (
-          <Check className="size-4 text-primary" aria-hidden />
-        ) : (
-          <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden />
-        )}
+        <StepIcon progress={step.progress} />
         {step.state}
       </span>
     </li>

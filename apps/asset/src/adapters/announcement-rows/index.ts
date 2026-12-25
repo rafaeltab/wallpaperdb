@@ -2,13 +2,17 @@ import { createHash } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
 import { Effect } from 'effect';
-import { snapshotContent, supportedOutputs } from '../../capabilities/announcements/index.js';
 import {
   type CapabilitySnapshot,
   describeCapabilities,
 } from '../../capabilities/inspection/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
-import type { RenditionLimits, SourceState } from '../../capabilities/sources/index.js';
+import {
+  canonicalJson,
+  type RenditionLimits,
+  resolveRenditionLimits,
+  type SourceState,
+} from '../../capabilities/sources/index.js';
 import {
   assetDeletions,
   assetSourceState,
@@ -21,40 +25,44 @@ import { openHdrToolchain } from '../native/index.js';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
+const digest = (content: string) => createHash('sha256').update(content).digest('hex');
+
 /** The rendition processing whose capabilities a store announces. It must equal the support the
  * same process delivers with. */
 export interface AnnouncedSupport {
   readonly renditionLimits?: Partial<RenditionLimits>;
   readonly hdrToolchainDir?: string;
+  /** Identifies the build's code that decides capabilities. */
+  readonly capabilityCode?: string;
 }
 export interface DescribedSupport {
-  /** Equal for processes that describe every Asset alike. */
+  /** Processes with equal revisions describe every Asset alike. */
   readonly revision: string;
   readonly describe: ReturnType<typeof describeCapabilities>;
 }
 
-const revisions = new Map<string, string>();
-/** Each store of a process asks for the same revision, which takes thousands of descriptions. */
-function revisionOf(key: string, describe: DescribedSupport['describe']) {
-  const known = revisions.get(key);
-  if (known) return known;
-  const hash = createHash('sha256');
-  for (const outputs of supportedOutputs(describe)) hash.update(outputs).update('\n');
-  const revision = hash.digest('hex');
-  revisions.set(key, revision);
-  return revision;
-}
-export const describeSupport = ({ renditionLimits, hdrToolchainDir }: AnnouncedSupport) =>
+export const describeSupport = ({
+  renditionLimits,
+  hdrToolchainDir,
+  capabilityCode,
+}: AnnouncedSupport) =>
   Effect.promise(() => openHdrToolchain(hdrToolchainDir)).pipe(
     Effect.map((tools): DescribedSupport => {
-      const options = { limits: renditionLimits, hdrTools: tools !== undefined };
-      const describe = describeCapabilities(options);
-      return { describe, revision: revisionOf(JSON.stringify(options), describe) };
+      // The deadline of processing decides no capability.
+      const { timeoutMs: _, ...limits } = resolveRenditionLimits(renditionLimits);
+      const hdrTools = tools !== undefined;
+      return {
+        describe: describeCapabilities({ limits: renditionLimits, hdrTools }),
+        revision: digest(
+          canonicalJson({ limits, hdrTools, capabilityCode: capabilityCode ?? null })
+        ),
+      };
     })
   );
 
+/** Equal for snapshots that differ only in their revision. */
 export const contentDigest = (snapshot: CapabilitySnapshot) =>
-  createHash('sha256').update(snapshotContent(snapshot)).digest('hex');
+  digest(canonicalJson({ ...snapshot, revision: null }));
 
 /** The support announcements describe now, unchanged until the transaction ends. Undefined before
  * any service process started. Lock Assets first. */

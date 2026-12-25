@@ -1,6 +1,7 @@
 import { Effect, ManagedRuntime } from 'effect';
 import { connect } from 'nats';
 import { expect, it } from 'vitest';
+import { describeSupport } from '../src/adapters/announcement-rows/index.js';
 import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
 import { activateLifecycle } from '../src/adapters/lifecycle/index.js';
 import { createApp } from '../src/app.js';
@@ -12,7 +13,12 @@ import { withCleanupOperationsFixture } from './fixtures/cleanup-operations.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 /** The complete service without object storage, which no capability announcement needs. */
-const startService = (authority: Authority, databaseUrl: string, natsUrl: string) =>
+const startService = (
+  authority: Authority,
+  databaseUrl: string,
+  natsUrl: string,
+  capabilityCode?: string
+) =>
   createApp({
     nodeEnv: 'test',
     port: 0,
@@ -29,6 +35,7 @@ const startService = (authority: Authority, databaseUrl: string, natsUrl: string
     natsStream: 'WALLPAPER',
     assetStream: 'ASSET',
     otelServiceName: 'capability-composition',
+    capabilityCode,
     authority,
   });
 
@@ -132,6 +139,7 @@ it(
         lifecycle,
         sources,
         postgres,
+        pool,
         url,
         ownWorker,
       }) => {
@@ -229,12 +237,20 @@ it(
           renditionProcessing: { maxWidth: 5120 },
         });
         await Effect.runPromise(activateLifecycle(postgres.getConnectionUri(), limited));
-        const second = await startService(limited, postgres.getConnectionUri(), url);
+        const second = await startService(limited, postgres.getConnectionUri(), url, 'other-code');
         ownWorker(() => second.close());
         await expect.poll(async () => (await announced()).length, { timeout: 10000 }).toBe(3);
         const read = await second.inject({ url: `/assets/${assetId}/capabilities` });
         expect(read.json()).toMatchObject({ revision: '3', limits: [{ maxWidth: 5120 }] });
         expect((await announced()).at(-1)).toEqual(read.json());
+        const { revision } = await Effect.runPromise(
+          describeSupport({
+            renditionLimits: limited.renditionProcessing,
+            capabilityCode: 'other-code',
+          })
+        );
+        const support = await pool.query('SELECT revision FROM capability_support');
+        expect(support.rows).toEqual([{ revision }]);
       }
     );
   }

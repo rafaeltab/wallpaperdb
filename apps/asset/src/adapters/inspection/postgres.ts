@@ -262,7 +262,6 @@ export function inspectionPostgresLayer(options: Options) {
                 .set({ status: outcome.kind, facts, leaseId: null })
                 .where(leased(work));
               const changed = !isDeepStrictEqual(facts, row.facts);
-              if (changed) await advanceDeliveryRevision(tx, record, support, row.context);
               // New facts or a conclusive refusal change what each target can select.
               if (changed || outcome.kind === 'uninspectable')
                 await scheduleMaterialization(
@@ -271,6 +270,7 @@ export function inspectionPostgresLayer(options: Options) {
                   row.applicationId,
                   row.context ?? undefined
                 );
+              if (changed) await advanceDeliveryRevision(tx, record, support, row.context);
             })
           ),
         failed: (work) =>

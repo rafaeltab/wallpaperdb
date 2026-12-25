@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InspectionStore } from '../src/capabilities/inspection/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
 import { markQualifiedBuild } from './fixtures/hdr-tools.js';
@@ -70,12 +70,15 @@ describe('after a restart with other limits', drivenAdapterIntegrationTests, () 
       expect(await after.read(proposed)).toMatchObject({ revision: '0' });
     }));
 
-  it('reads the new limits before any Asset is announced again', () =>
+  it('reads and delivers by the new limits before any Asset is announced again', () =>
     databases.use(async ({ start }) => {
       const before = await start();
       const id = await before.createInspected();
       const after = await start(narrow);
       expect(await after.read(id)).toMatchObject({ limits: [{ maxWidth: 1111 }] });
+      expect(await before.delivers(id, 1400)).toBe('rendition');
+      expect(await after.delivers(id, 1400)).toBe('unsupported');
+      expect(await after.delivers(id, 1000)).toBe('rendition');
       expect(widths(await after.announced(id)).at(-1)).not.toBe(1111);
     }));
 
@@ -116,6 +119,21 @@ describe('after a restart without a relevant change', drivenAdapterIntegrationTe
       expect(await other.announced(id)).toEqual(announced);
     }));
 });
+
+it(
+  'compares every Asset after a build that may decide otherwise, and announces only differences',
+  drivenAdapterIntegrationTests,
+  () =>
+    databases.use(async ({ start }) => {
+      const before = await start({ capabilityCode: 'code-1' });
+      const id = await before.createInspected();
+      const announced = await before.announced(id);
+      const after = await start({ capabilityCode: 'code-2' });
+      expect(await after.advance()).toBe(1);
+      expect(await after.advance()).toBe(0);
+      expect(await after.announced(id)).toEqual(announced);
+    })
+);
 
 describe('Assets from before announcements existed', drivenAdapterIntegrationTests, () => {
   it('announces each of them once', () =>
@@ -252,6 +270,36 @@ describe('while existing Assets are announced again', drivenAdapterIntegrationTe
       expect(widths(await after.announced(busy)).at(-1)).toBe(1111);
     }));
 });
+
+it('survives losing its database connection and continues', drivenAdapterIntegrationTests, () =>
+  databases.use(async ({ start, pool }) => {
+    const before = await start();
+    const id = await before.createInspected();
+    const after = await start(narrow);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE asset_configuration SET revision = revision');
+      const outcome = after.advance().then(
+        () => 'advanced',
+        () => 'failed'
+      );
+      await vi.waitFor(async () => {
+        const { rowCount } = await client.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        );
+        expect(rowCount).toBe(1);
+      });
+      expect(await outcome).toBe('failed');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+    await after.finish();
+    expect(widths(await after.announced(id)).at(-1)).toBe(1111);
+  })
+);
 
 describe('a process with outdated support', drivenAdapterIntegrationTests, () => {
   it('leaves the announcement of its changes to the current support', () =>

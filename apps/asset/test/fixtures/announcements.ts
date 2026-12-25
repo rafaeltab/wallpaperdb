@@ -17,6 +17,7 @@ import {
 } from '../../src/capabilities/inspection/index.js';
 import { type CommandContext, LifecycleStore } from '../../src/capabilities/lifecycle/index.js';
 import {
+  normalizeRenditionRequest,
   processorQualification,
   RenditionProcessor,
   type RenditionLimits,
@@ -49,6 +50,7 @@ export async function announcingAssets(
   support: {
     readonly renditionLimits?: Partial<RenditionLimits>;
     readonly hdrToolchainDir?: string;
+    readonly capabilityCode?: string;
   } = {},
   configuration = 'revision-1'
 ) {
@@ -60,6 +62,7 @@ export async function announcingAssets(
     leaseMs: 60000,
   };
   let outcome = inspected;
+  const qualification = processorQualification(support.hdrToolchainDir !== undefined);
   const stores = Layer.mergeAll(
     sourcePostgresLayer(options),
     inspectionPostgresLayer(options),
@@ -71,7 +74,7 @@ export async function announcingAssets(
       Layer.provide(
         Layer.merge(
           Layer.succeed(RenditionProcessor, {
-            qualification: processorQualification(support.hdrToolchainDir !== undefined),
+            qualification,
             process: () => Effect.die('unused'),
           }),
           Layer.succeed(SupplementaryInspector, {
@@ -83,7 +86,10 @@ export async function announcingAssets(
       Layer.provideMerge(stores)
     )
   );
-  const sources = sourcesHarness(await runtime.runPromise(SourceStore), controlledBytes());
+  const sources = sourcesHarness(await runtime.runPromise(SourceStore), controlledBytes(), {
+    renditionLimits: support.renditionLimits,
+    qualification,
+  });
   const outbox = await runtime.runPromise(AnnouncementOutbox);
   return {
     runtime,
@@ -125,6 +131,15 @@ export async function announcingAssets(
         Inspection.use((inspection) => inspection.capabilities(assetId))
       );
       return result.kind === 'capabilities' ? result.snapshot : null;
+    },
+    /** Whether delivery offers the Asset at a width now. */
+    delivers: async (assetId: string, width: number) => {
+      const normalized = normalizeRenditionRequest({ w: String(width), format: 'jpg' });
+      if (normalized.kind !== 'valid') throw new Error(normalized.reason);
+      const outcome = await sources.run((port) =>
+        port.deliver(assetId, normalized.request, { bytes: false })
+      );
+      return outcome.kind;
     },
     /** Every announcement of one Asset in commit order. */
     announced: async (assetId: string): Promise<CapabilityAnnouncement['snapshot'][]> =>

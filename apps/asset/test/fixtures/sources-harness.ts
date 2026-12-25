@@ -1,24 +1,33 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import {
+  defaultRenditionQualification,
   initialSourcePolicies,
   MandatoryInspection,
   SourceBytes,
   Sources,
   sourcesLayer,
   SourceStore,
+  type RenditionLimits,
+  RenditionProcessor,
+  type RenditionQualification,
   type SourceBytesPort,
   type SourceStorePort,
 } from '../../src/capabilities/sources/index.js';
-import {
-  unusedMaterializedBytesLayer,
-  unusedRenditionProcessorLayer,
-} from './controlled-sources.js';
+import { unusedMaterializedBytesLayer } from './controlled-sources.js';
 
 export const sourceOwner = { namespace: 'clerk', subject: 'owner' };
 
-/** Drives real Source decisions over the given ports; inspection trusts every upload. */
-export function sourcesHarness(store: SourceStorePort, bytes: SourceBytesPort) {
+/** Drives real Source decisions over the given ports; inspection trusts every upload, and
+ * renditions are planned but never processed. */
+export function sourcesHarness(
+  store: SourceStorePort,
+  bytes: SourceBytesPort,
+  support: {
+    readonly renditionLimits?: Partial<RenditionLimits>;
+    readonly qualification?: RenditionQualification;
+  } = {}
+) {
   const digests = new Map<string, { byteLength: number; digest: string }>();
   const recording: SourceBytesPort = {
     ...bytes,
@@ -28,12 +37,19 @@ export function sourcesHarness(store: SourceStorePort, bytes: SourceBytesPort) {
     },
   };
   const runtime = ManagedRuntime.make(
-    sourcesLayer({ revision: 'revision-1', types: initialSourcePolicies }).pipe(
+    sourcesLayer({
+      revision: 'revision-1',
+      types: initialSourcePolicies,
+      renditionLimits: support.renditionLimits,
+    }).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(SourceStore, store),
           Layer.succeed(SourceBytes, recording),
-          unusedRenditionProcessorLayer,
+          Layer.succeed(RenditionProcessor, {
+            qualification: support.qualification ?? defaultRenditionQualification,
+            process: () => Effect.die('unused'),
+          }),
           unusedMaterializedBytesLayer,
           Layer.succeed(MandatoryInspection, {
             inspect: (id, policy) => {

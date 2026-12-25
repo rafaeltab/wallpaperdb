@@ -103,6 +103,15 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
       async () => new Response(null, { status: 429, headers: { 'Retry-After': '7' } }),
       7000,
     ],
+    [
+      'an HTTP-date rate limit',
+      async () =>
+        new Response(null, {
+          status: 429,
+          headers: { 'Retry-After': new Date(Date.now() + 9000).toUTCString() },
+        }),
+      9000,
+    ],
   ])('resumes the same Wallpapers after %s', async (_name, interruption, pauseMs) => {
     const { keys, held } = services();
     const respond = fetch;
@@ -265,6 +274,31 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
       expect(new Set(keys).size).toBe(21);
       expect(held.map(({ asset }) => asset)).not.toContain(keys[1]);
     });
+  });
+
+  it('keeps unused Wallpapers for 24 hours and replaces them after they expire', async () => {
+    const { keys, held } = services();
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(3));
+    await vi.advanceTimersByTimeAsync(0);
+    const [, second, third] = keys;
+    queue.cancelAll();
+    // After 23 hours, the server still retains the candidate, so the unused Wallpaper is reused.
+    await vi.advanceTimersByTimeAsync(23 * 60 * 60 * 1000);
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(keys.at(-1)).toBe(second);
+    held.at(-1)?.release();
+    await vi.advanceTimersByTimeAsync(1000);
+    // Past 24 hours, the remaining unused Wallpaper has expired and is replaced.
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(keys.at(-1)).not.toBe(third);
+    held.at(-1)?.release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.getSnapshot().counts).toMatchObject({ success: 2 });
   });
 
   it('gives the unused Wallpapers of a cleared queue to the next files', async () => {

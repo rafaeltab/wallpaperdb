@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SourceIntakeError } from '@/features/wallpaper-creation';
+import { ServiceUnavailableError, SourceIntakeError } from '@/features/wallpaper-creation';
 import {
   browserCreationApi,
   browserCreationBatch,
@@ -106,6 +106,7 @@ it.each([
 
 it.each([
   [401, 'Your session expired. Sign in again.'],
+  [500, 'The upload service is temporarily unavailable. Try again with the same file.'],
   [503, 'The upload service is temporarily unavailable. Try again with the same file.'],
 ])(
   'keeps the existing candidate after upload failure %i',
@@ -120,6 +121,35 @@ it.each([
     );
     await expect(upload).rejects.toThrow(message);
     await expect(upload).rejects.not.toBeInstanceOf(SourceIntakeError);
+    if (status === 503) await expect(upload).rejects.toBeInstanceOf(ServiceUnavailableError);
+    else await expect(upload).rejects.not.toBeInstanceOf(ServiceUnavailableError);
+  }
+);
+
+it.each([
+  ['delay-seconds', '12', 12],
+  ['future HTTP-date', 'Fri, 25 Dec 2026 12:00:10 GMT', 10],
+  ['zero seconds', '0', undefined],
+  ['negative seconds', '-5', undefined],
+  ['past HTTP-date', 'Fri, 25 Dec 2026 11:59:50 GMT', undefined],
+  ['invalid header', 'not-a-date', undefined],
+  ['blank header', '   ', undefined],
+])(
+  'parses Retry-After header for %s',
+  drivenAdapterUnitTests,
+  async (_name, header, retryAfter) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-25T12:00:00.200Z'));
+    try {
+      vi.stubGlobal(
+        'fetch',
+        async () => new Response(null, { status: 429, headers: { 'Retry-After': header } })
+      );
+      await expect(
+        browserCreationApi().begin('creation-key', new AbortController().signal)
+      ).rejects.toMatchObject({ retryAfter, rateLimited: true });
+    } finally {
+      vi.restoreAllMocks();
+    }
   }
 );
 

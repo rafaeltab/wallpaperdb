@@ -282,7 +282,7 @@ export function renditionProcessorLayer(options: Options) {
             });
             if (!reservation) return yield* stagedLimitExceeded();
             if (path.kind === 'hdr-avif') {
-              const scratch = stagedBudget.reserve(hdrAvifScratchBytes(job));
+              const scratch = stagedBudget.reserve(hdrAvifScratchBytes(job.sourceFacts, job));
               if (!scratch) return yield* stagedLimitExceeded();
               yield* Effect.addFinalizer(() => Effect.sync(scratch));
             }

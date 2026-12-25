@@ -78,3 +78,12 @@ export {
   resolveRenditionLimits,
   resolveSourceOperations,
 } from './policy.js';
+export {
+  PictureCrop,
+  resolvePictureCrop,
+  type PictureCropJob,
+  type PictureCropPixels,
+  type PictureCropPort,
+  type PictureCropRegion,
+  type PictureCropResult,
+} from './picture-crop.js';

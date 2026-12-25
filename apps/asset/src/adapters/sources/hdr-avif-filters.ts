@@ -52,6 +52,9 @@ interface HdrResizeGeometry {
   readonly width: number;
   readonly height: number;
   readonly framing: 'proportional' | 'cover' | 'fill';
+  /** Whole decoded pixels to keep before resampling; `sourceWidth` and `sourceHeight` are
+   * then the size of this region. */
+  readonly region?: { readonly left: number; readonly top: number };
 }
 
 /** Cover scales the whole frame past the target before cropping its center, so filter taps at
@@ -100,8 +103,12 @@ export function hdrResizeFilterGraph(filter: HdrResizeFilter): string {
   const crop =
     filter.framing === 'cover' ? `,crop=${filter.width}:${filter.height}:(iw-ow)/2:(ih-oh)/2` : '';
   const resample = `zscale=w=${scaled.width}:h=${scaled.height}:filter=bilinear${crop},${float}`;
+  const { region } = filter;
+  const keep = region
+    ? `,crop=${filter.sourceWidth}:${filter.sourceHeight}:${region.left}:${region.top}`
+    : '';
   const steps = [
-    `[0:v]format=${planar}16le${declare('premultiplied')}`,
+    `[0:v]format=${planar}16le${keep}${declare('premultiplied')}`,
     linearize,
     ...(alpha ? ['premultiply=inplace=1,setparams=alpha_mode=premultiplied'] : []),
     resample,

@@ -7,7 +7,7 @@ const scaled = (length: number, by: number, of: number) =>
 
 /** The size Asset gives a picture that has to fit inside a box. Like Asset, it takes the box itself
  * when that is one pixel away and not larger than the picture. */
-export function fitInside(native: DeviceSize, box: DeviceSize): DeviceSize {
+function fitInside(native: DeviceSize, box: DeviceSize): DeviceSize {
   const widthLimits = box.width * native.height <= box.height * native.width;
   const fitted = widthLimits
     ? { width: box.width, height: scaled(native.height, box.width, native.width) }

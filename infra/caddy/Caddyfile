@@ -26,7 +26,11 @@
 :{$INGRESS_PORT} {
 
     # Services call each other's /internal/* routes over the private network only.
-    @internal path_regexp (?i)^/+[^/]+/+internal(/|$)
+    # OpenSearch Dashboards has its own browser API below /internal.
+    @internal {
+        path_regexp (?i)^/+[^/]+/+internal(/|$)
+        not path /opensearch-dashboards/*
+    }
     handle @internal {
         respond 404
     }

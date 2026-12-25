@@ -19,11 +19,18 @@ const storedRun = Schema.Struct({
   facts: count,
   finishedAt: Schema.optionalKey(timestamp),
   failure: Schema.optionalKey(
-    Schema.Literals(['source-unavailable', 'catalogue-unavailable', 'rejected-fact'])
+    Schema.Literals([
+      'source-unavailable',
+      'catalogue-unavailable',
+      'rejected-fact',
+      'internal-error',
+    ])
   ),
   completedAt: Schema.optionalKey(timestamp),
-  caughtUpAt: Schema.optionalKey(timestamp),
 });
+const storedCatchUps = Schema.decodeUnknownEffect(
+  Schema.Struct({ docs: Schema.Array(Schema.Struct({ found: Schema.Boolean })) })
+);
 const storedRuns = Schema.decodeUnknownEffect(
   Schema.Struct({
     docs: Schema.Array(
@@ -35,11 +42,10 @@ const storedRuns = Schema.decodeUnknownEffect(
   })
 );
 
-function toRecord({ completedAt, caughtUpAt, ...run }: typeof storedRun.Type): BackfillRecord {
+function toRecord({ completedAt, ...run }: typeof storedRun.Type): BackfillRecord {
   return {
     run,
     ...(completedAt === undefined ? {} : { completedAt }),
-    ...(caughtUpAt === undefined ? {} : { caughtUpAt }),
   };
 }
 
@@ -55,11 +61,6 @@ const claimScript = `
 const reportScript = `
   if (ctx._source.id == params.id && ctx._source.state == 'running') {
     ctx._source.putAll(params.report);
-  } else { ctx.op = 'none'; }
-`;
-const caughtUpScript = `
-  if (ctx._source.completedAt != null && ctx._source.caughtUpAt == null) {
-    ctx._source.caughtUpAt = params.now;
   } else { ctx.op = 'none'; }
 `;
 
@@ -78,7 +79,11 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
   for (const { build, sources } of indices)
     for (const source of [...build.requiredBackfills, ...sources])
       ids.set(source, `${build.id}:${source}`);
-  if (ids.size > 0)
+  /** One document for each index that has to catch up. */
+  const catchUps = indices.flatMap(({ build }) =>
+    build.recorded ? [`${build.id}:caught-up`] : []
+  );
+  if (ids.size > 0 || catchUps.length > 0)
     yield* request(() =>
       client.indices.create({
         index: runsIndex,
@@ -124,7 +129,16 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
       Effect.map(({ result }) => result !== 'noop')
     );
 
+  const caughtUp =
+    catchUps.length === 0 ||
+    (yield* request(() => client.mget({ index: runsIndex, body: { ids: catchUps } })).pipe(
+      Effect.flatMap((response) => storedCatchUps(response.body)),
+      Effect.map(({ docs }) => docs.every(({ found }) => found)),
+      Effect.mapError((cause) => startupFailure('inspect-index', cause, runsIndex))
+    ));
+
   return BackfillStore.of({
+    caughtUp,
     required: indices.flatMap(({ build }) => build.requiredBackfills),
     records: Effect.fn('catalogue.storage.backfill-records')((sources: readonly string[]) =>
       access(
@@ -175,12 +189,14 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
         );
       }
     ),
-    markCaughtUp: Effect.fn('catalogue.storage.mark-caught-up')((sources, now) =>
+    markCaughtUp: Effect.fn('catalogue.storage.mark-caught-up')((now) =>
       access(
         'backfill_caught_up',
-        Effect.forEach(sources, (source) => update(source, caughtUpScript, { now }), {
-          discard: true,
-        })
+        Effect.forEach(
+          catchUps,
+          (id) => request(() => client.index({ index: runsIndex, id, body: { caughtUpAt: now } })),
+          { discard: true }
+        )
       )
     ),
   });

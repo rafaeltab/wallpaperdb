@@ -23,8 +23,8 @@ const unavailable = {
   body: problem(503, 'service-unavailable', 'Service unavailable'),
 };
 
-function backfill({ source, required, run, completedAt, caughtUpAt }: BackfillStatus) {
-  return { source, required, state: run?.state ?? 'not-started', ...run, completedAt, caughtUpAt };
+function backfill({ source, required, run, completedAt }: BackfillStatus) {
+  return { source, required, state: run?.state ?? 'not-started', ...run, completedAt };
 }
 
 function startResponse(started: BackfillStart['_tag'], source: string): Response {

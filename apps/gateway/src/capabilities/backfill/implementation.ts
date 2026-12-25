@@ -20,6 +20,7 @@ import {
 const pageLifetimeMs = 5 * 60 * 1000;
 const reportInterval = '5 seconds';
 const abandonedAfter = { seconds: 30 };
+const storeResultInterval = '5 seconds';
 const restartFailedAfter = { minutes: 5 };
 const pageRetries = {
   schedule: Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('30 seconds')]),
@@ -45,8 +46,10 @@ export const backfillLayer: Layer.Layer<
     const project = yield* ProjectCatalogue;
     const scope = yield* Effect.scope;
     const state = yield* Ref.make<CatalogueState>(
-      store.required.length === 0 ? 'complete' : 'backfilling'
+      store.caughtUp ? 'complete' : store.required.length > 0 ? 'backfilling' : 'catching-up'
     );
+    /** The sources that this process is running. */
+    const active = new Set<string>();
     const names = [...new Set([...store.required, ...sources.map(({ name }) => name)])];
     const now = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -133,15 +136,28 @@ export const backfillLayer: Layer.Layer<
           Effect.as({ _tag: 'Finished' as const, result: {} }),
           Effect.catch((error) =>
             Effect.succeed({ _tag: 'Finished' as const, result: { failure: error.failure } })
+          ),
+          Effect.catchDefect((defect) =>
+            Effect.logError('Backfill hit a defect', defect).pipe(
+              Effect.as({
+                _tag: 'Finished' as const,
+                result: { failure: 'internal-error' as const },
+              })
+            )
           )
         );
         const end:
           | { readonly _tag: 'Replaced' }
           | { readonly _tag: 'Finished'; readonly result: { readonly failure?: BackfillFailure } } =
           yield* Effect.raceFirst(finished, replaced);
-        if (end._tag === 'Replaced')
-          return yield* Effect.logWarning('Another run replaced this backfill');
-        yield* report(end.result).pipe(Effect.retry(pageRetries));
+        // A result that can't be stored yet is still valid, because live events keep it current.
+        const current =
+          end._tag === 'Finished' &&
+          (yield* report(end.result).pipe(
+            Effect.tapError((error) => Effect.logWarning('Backfill result was not stored', error)),
+            Effect.retry(Schedule.spaced(storeResultInterval))
+          ));
+        if (!current) return yield* Effect.logWarning('Another run replaced this backfill');
         const summary = { ...(yield* Ref.get(progress)), ...end.result };
         yield* end.result.failure === undefined
           ? Effect.logInfo('Backfill completed', summary)
@@ -159,15 +175,24 @@ export const backfillLayer: Layer.Layer<
     ): Effect.fn.Return<BackfillStart, Effect.Error<ReturnType<BackfillStore['claim']>>> {
       const source = sources.find((candidate) => candidate.name === name);
       if (source === undefined) return { _tag: 'UnknownSource' };
+      // An outage of the store makes a live run look abandoned.
+      if (active.has(name)) return { _tag: 'AlreadyRunning' };
+      active.add(name);
+      const release = Effect.sync(() => active.delete(name));
       const id = crypto.randomUUID();
       const instant = yield* DateTime.now;
-      const claimed = yield* store.claim(name, {
-        id,
-        now: DateTime.formatIso(instant),
-        abandonedBefore: DateTime.formatIso(DateTime.subtract(instant, abandonedAfter)),
-      });
-      if (!claimed) return { _tag: 'AlreadyRunning' };
-      yield* Effect.forkIn(run(source, id), scope);
+      const claimed = yield* store
+        .claim(name, {
+          id,
+          now: DateTime.formatIso(instant),
+          abandonedBefore: DateTime.formatIso(DateTime.subtract(instant, abandonedAfter)),
+        })
+        .pipe(Effect.onError(() => release));
+      if (!claimed) {
+        yield* release;
+        return { _tag: 'AlreadyRunning' };
+      }
+      yield* Effect.forkIn(run(source, id).pipe(Effect.ensuring(release)), scope);
       return { _tag: 'Started' };
     });
 
@@ -187,12 +212,9 @@ export const backfillLayer: Layer.Layer<
       );
       for (const name of incomplete) if (yield* mayRestart(records.get(name))) yield* start(name);
       if (incomplete.length > 0) return;
-      const behind = store.required.filter((name) => records.get(name)?.caughtUpAt === undefined);
-      if (behind.length > 0) {
-        yield* Ref.set(state, 'catching-up');
-        yield* live.catchUp();
-        yield* store.markCaughtUp(behind, yield* now);
-      }
+      yield* Ref.set(state, 'catching-up');
+      yield* live.catchUp();
+      yield* store.markCaughtUp(yield* now);
       yield* Ref.set(state, 'complete');
       yield* Effect.logInfo('Catalogue is complete');
     });

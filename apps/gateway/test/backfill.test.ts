@@ -89,14 +89,21 @@ describe('Controlled backfill runs', capabilityTests, () => {
 });
 
 describe('Catalogue backfill', capabilityTests, () => {
-  it.effect('is complete from the start when the catalogue requires no backfill', () =>
+  it.effect('waits for the live events of a new catalogue that requires no backfill', () =>
     Effect.gen(function* () {
+      const caughtUp = yield* Deferred.make<void>();
       const { backfills, status } = yield* setup({
         required: [],
         read: () => Effect.die('nothing asks for this backfill'),
+        live: { catchUp: () => Deferred.await(caughtUp) },
       });
+      expect(yield* backfills.catalogue()).toBe('catching-up');
+      yield* Effect.forkChild(backfills.advance());
+      yield* TestClock.adjust('1 minute');
+      expect(yield* backfills.catalogue()).toBe('catching-up');
+      yield* Deferred.succeed(caughtUp, undefined);
+      yield* TestClock.adjust(1);
       expect(yield* backfills.catalogue()).toBe('complete');
-      yield* backfills.advance();
       expect(yield* status).toEqual({ source: 'profiles', required: false });
     })
   );
@@ -125,7 +132,6 @@ describe('Catalogue backfill', capabilityTests, () => {
       yield* TestClock.adjust(1);
       expect(advancing.pollUnsafe()).toBeDefined();
       expect(yield* backfills.catalogue()).toBe('complete');
-      expect((yield* status).caughtUpAt).toBeDefined();
     })
   );
 
@@ -142,6 +148,7 @@ describe('Catalogue backfill', capabilityTests, () => {
         read: () => Effect.die('completed before'),
         live: { catchUp: () => Effect.die('caught up before') },
       });
+      expect(yield* second.backfills.catalogue()).toBe('complete');
       yield* second.backfills.advance();
       expect(yield* second.backfills.catalogue()).toBe('complete');
     })
@@ -374,6 +381,50 @@ describe('Catalogue backfill', capabilityTests, () => {
     })
   );
 
+  it.effect('keeps its own run through an outage of the run records', () =>
+    Effect.gen(function* () {
+      const store = new ControlledBackfillStore(['profiles']);
+      const read = pagesOf(new Map([['a', 1]]), 2);
+      let reads = 0;
+      const { backfills, status } = yield* setup({
+        store,
+        read: (cursor) => {
+          reads++;
+          return Effect.sleep('1 minute').pipe(Effect.andThen(read(cursor)));
+        },
+      });
+      yield* backfills.advance();
+      yield* TestClock.adjust('10 seconds');
+      store.available = false;
+      // The transfer ends during the outage, so its result can't be stored at once either.
+      yield* TestClock.adjust('5 minutes');
+      store.available = true;
+      yield* backfills.advance();
+      expect(yield* backfills.start(operator, 'profiles')).toEqual({ _tag: 'AlreadyRunning' });
+      yield* TestClock.adjust('5 seconds');
+      expect((yield* status).run).toMatchObject({ state: 'completed', facts: 1 });
+      expect(reads).toBe(1);
+    })
+  );
+
+  it.effect('shows a run that ended in a defect as failed', () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const { backfills, status } = yield* setup({
+        read: () => {
+          reads++;
+          return Effect.die(new Error('controlled defect'));
+        },
+      });
+      yield* backfills.advance();
+      yield* TestClock.adjust('1 minute');
+      expect((yield* status).run).toMatchObject({ state: 'failed', failure: 'internal-error' });
+      yield* backfills.advance();
+      yield* TestClock.adjust(1);
+      expect(reads).toBe(1);
+    })
+  );
+
   it.effect('fails at once when the catalogue rejects a fact', () =>
     Effect.gen(function* () {
       let reads = 0;
@@ -416,6 +467,7 @@ describe('Catalogue backfill', capabilityTests, () => {
       });
       expect(yield* backfills.start(operator, 'unknown')).toEqual({ _tag: 'UnknownSource' });
       expect(yield* backfills.start(operator, 'profiles')).toEqual({ _tag: 'Started' });
+      yield* backfills.advance();
       yield* TestClock.adjust('50 seconds');
       expect(yield* backfills.start(operator, 'profiles')).toEqual({ _tag: 'AlreadyRunning' });
       expect(yield* backfills.catalogue()).toBe('complete');

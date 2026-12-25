@@ -1,6 +1,8 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -10,9 +12,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
-  check,
 } from 'drizzle-orm/pg-core';
-import { sql } from 'drizzle-orm';
 
 export const assetConfiguration = pgTable(
   'asset_configuration',
@@ -47,6 +47,14 @@ export const assetResultOutbox = pgTable(
   },
   (table) => [
     index('asset_result_outbox_ready').on(table.status, table.availableAt),
+    // Claim order, so a claim reads the oldest rows instead of sorting the whole backlog.
+    index('asset_result_outbox_unpublished')
+      .on(table.occurredAt)
+      .where(sql`${table.status} IN ('pending', 'publishing')`),
+    // Keeps the search for expired leases off the backlog while table statistics are stale.
+    index('asset_result_outbox_leased')
+      .on(table.availableAt)
+      .where(sql`${table.status} = 'publishing'`),
     check(
       'asset_result_outbox_status',
       sql`${table.status} IN ('pending', 'publishing', 'published', 'quarantined')`
@@ -120,19 +128,34 @@ export const immutableSources = pgTable(
     check('immutable_sources_layout', sql`${table.layout} = 'asset-layout-1'`),
   ]
 );
-export const sourceAcceptanceOutbox = pgTable('source_acceptance_outbox', {
-  id: text('id').primaryKey(),
-  confirmation: jsonb('confirmation')
-    .notNull()
-    .$type<import('../capabilities/sources/index.js').SourceConfirmation>(),
-  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
-  status: text('status').notNull().default('pending'),
-  attempts: integer('attempts').notNull().default(0),
-  availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
-  leaseId: text('lease_id'),
-  notifiedAt: timestamp('notified_at', { withTimezone: true }),
-  quarantineId: text('quarantine_id').notNull().default(sql`gen_random_uuid()`),
-});
+export const sourceAcceptanceOutbox = pgTable(
+  'source_acceptance_outbox',
+  {
+    id: text('id').primaryKey(),
+    confirmation: jsonb('confirmation')
+      .notNull()
+      .$type<import('../capabilities/sources/index.js').SourceConfirmation>(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+    leaseId: text('lease_id'),
+    notifiedAt: timestamp('notified_at', { withTimezone: true }),
+    quarantineId: text('quarantine_id').notNull().default(sql`gen_random_uuid()`),
+  },
+  (table) => [
+    // Claim order, so a claim reads the oldest rows instead of the published history.
+    index('source_acceptance_outbox_unpublished')
+      .on(table.occurredAt)
+      .where(sql`${table.status} IN ('pending', 'publishing')`),
+    index('source_acceptance_outbox_leased')
+      .on(table.availableAt)
+      .where(sql`${table.status} = 'publishing'`),
+    index('source_acceptance_outbox_unnotified')
+      .on(table.id)
+      .where(sql`${table.status} = 'quarantined' AND ${table.notifiedAt} IS NULL`),
+  ]
+);
 
 /** Durable local responsibilities, not a public delivery event contract. The
  * compact terminal fence in owned_assets survives completion and byte expiry. */

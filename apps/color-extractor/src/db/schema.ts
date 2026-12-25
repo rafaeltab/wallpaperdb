@@ -29,3 +29,9 @@ export const colorMeasurements = pgTable(
     check('color_measurements_revision_positive', sql`${table.revision} > 0`),
   ]
 );
+
+/** Refuses measurements of an Asset that ended. It holds nothing but the ID and when it was recorded. */
+export const deletedAssets = pgTable('deleted_assets', {
+  assetId: text('asset_id').primaryKey(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull(),
+});

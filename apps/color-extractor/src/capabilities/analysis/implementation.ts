@@ -1,8 +1,9 @@
-import { Effect, Layer } from 'effect';
+import { Clock, Effect, Layer } from 'effect';
 import { colorAlgorithmRevision } from '../extraction/index.js';
 import {
   AnalysisInputs,
   AnalyzeSource,
+  DeletedAssets,
   MeasurementRecords,
   SourceColorEvents,
   SourceMeasurements,
@@ -10,7 +11,26 @@ import {
   type MeasuredSource,
 } from './contract.js';
 
-const refusal = { deleted: 'Denied', unavailable: 'InputUnavailable' } as const;
+/** Each transaction holds a lock for every Asset in it. */
+const batchSize = 500;
+
+export const deletedAssetsLayer = Layer.effect(
+  DeletedAssets,
+  Effect.gen(function* () {
+    const records = yield* MeasurementRecords;
+    return DeletedAssets.of({
+      forget: Effect.fn('color-analysis.forget')(function* (assetIds: readonly string[]) {
+        let forgotten = 0;
+        for (let start = 0; start < assetIds.length; start += batchSize) {
+          const now = new Date(yield* Clock.currentTimeMillis);
+          forgotten += yield* records.forget(assetIds.slice(start, start + batchSize), now);
+        }
+        return forgotten;
+      }),
+      measured: () => records.assets(),
+    });
+  })
+);
 
 export const analysisLayer = Layer.effect(
   AnalyzeSource,
@@ -19,6 +39,10 @@ export const analysisLayer = Layer.effect(
     const measurements = yield* SourceMeasurements;
     const records = yield* MeasurementRecords;
     const events = yield* SourceColorEvents;
+    const deny = Effect.fnUntraced(function* (assetId: string) {
+      yield* records.forget([assetId], new Date(yield* Clock.currentTimeMillis));
+      return { _tag: 'Denied' as const };
+    });
     return AnalyzeSource.of({
       analyze: Effect.fn('color-analysis.analyze')(function* (request: AnalysisRequest) {
         const source: MeasuredSource = {
@@ -29,11 +53,13 @@ export const analysisLayer = Layer.effect(
         let measured = yield* records.find(source);
         if (!measured) {
           const input = yield* inputs.read(request);
-          if (input.state !== 'available') return { _tag: refusal[input.state] };
+          if (input.state === 'deleted') return yield* deny(request.assetId);
+          if (input.state !== 'available') return { _tag: 'InputUnavailable' as const };
           measured = yield* records.record(source, yield* measurements.measure(input.bytes));
         }
+        if (measured === 'deleted') return { _tag: 'Denied' as const };
         // Deletion may have overtaken the work. Expired bytes no longer matter once measured.
-        if ((yield* inputs.state(request)) === 'deleted') return { _tag: refusal.deleted };
+        if ((yield* inputs.state(request)) === 'deleted') return yield* deny(request.assetId);
         yield* events.publish(request, measured);
         return { _tag: 'Analyzed' as const };
       }),

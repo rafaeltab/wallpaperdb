@@ -4,6 +4,8 @@ import {
   AnalysisInputs,
   analysisLayer,
   AnalyzeSource,
+  DeletedAssets,
+  deletedAssetsLayer,
   MeasurementRecords,
   SourceColorEvents,
   SourceMeasurements,
@@ -157,3 +159,53 @@ it(
     expect(f.measuredBytes).toHaveLength(1);
   }
 );
+
+it(
+  'drops the measurements of an Asset once Asset says it is deleted',
+  capabilityTests,
+  async () => {
+    const f = harness();
+    await f.analyze();
+    f.input.state = 'deleted';
+    expect(await f.analyze()).toEqual({ _tag: 'Denied' });
+    expect(await Effect.runPromise(f.records.assets())).toEqual([]);
+    expect(f.published).toHaveLength(1);
+  }
+);
+
+it.each([
+  ['before its first analysis', false],
+  ['while its Source is measured', true],
+])(
+  'neither records nor publishes when a deletion arrives %s, although Asset still offers the bytes',
+  capabilityTests,
+  async (_name, measuring) => {
+    const f = harness();
+    const forget = () => Effect.runSync(f.records.forget([request.assetId], new Date(0)));
+    if (measuring) f.input.onMeasure = forget;
+    else forget();
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(await f.analyze()).toEqual({ _tag: 'Denied' });
+    expect(f.measuredBytes).toHaveLength(measuring ? 1 : 0);
+    expect(f.published).toEqual([]);
+    expect(await Effect.runPromise(f.records.assets())).toEqual([]);
+  }
+);
+
+it('forgets any number of deleted Assets and leaves the others', capabilityTests, async () => {
+  const f = harness();
+  const ids = Array.from({ length: 1201 }, (_, index) => `asset-${index}`);
+  for (const id of [...ids, 'live'])
+    Effect.runSync(f.records.record(measuredSource(id), measuredImage('red')));
+  const run = <A, E>(use: (assets: DeletedAssets) => Effect.Effect<A, E>) =>
+    Effect.runPromise(
+      DeletedAssets.use(use).pipe(
+        Effect.provide(
+          deletedAssetsLayer.pipe(Layer.provide(Layer.succeed(MeasurementRecords, f.records)))
+        )
+      )
+    );
+  expect(await run((assets) => assets.forget([...ids, 'unknown']))).toBe(1201);
+  expect(await run((assets) => assets.forget(ids))).toBe(0);
+  expect(await run((assets) => assets.measured())).toEqual(['live']);
+});

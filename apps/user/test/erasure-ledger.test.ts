@@ -7,11 +7,7 @@ import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/tes
 import { Effect, Metric } from 'effect';
 import { connect, type JetStreamManager, type NatsConnection } from 'nats';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import {
-  type ErasureLedgerOptions,
-  erasureLedgerHistoryLayer,
-  erasureLedgerLayer,
-} from '../src/adapters/erasure/ledger.js';
+import { erasureLedgerHistoryLayer, erasureLedgerLayer } from '../src/adapters/erasure/index.js';
 import {
   ErasureLedger,
   ErasureLedgerHistory,
@@ -24,7 +20,7 @@ describe('erasure ledger on NATS', drivenAdapterIntegrationTests, () => {
   let broker: StartedNatsContainer;
   let nats: NatsConnection;
   let manager: JetStreamManager;
-  let options: ErasureLedgerOptions;
+  let options: Parameters<typeof erasureLedgerLayer>[0];
   const entry = (profileId: string): LedgerEntry => ({
     profileId,
     startedAt: new Date('2040-01-01T00:00:00.000Z'),

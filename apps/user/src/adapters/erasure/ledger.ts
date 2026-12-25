@@ -16,7 +16,7 @@ import {
 } from '../../capabilities/erasure/index.js';
 import { monitorDependency } from '../observations/index.js';
 
-export interface ErasureLedgerOptions {
+interface ErasureLedgerOptions {
   readonly natsUrl: string;
   readonly user: string;
   readonly password: string;

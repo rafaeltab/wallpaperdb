@@ -27,6 +27,7 @@ const configSchema = z.object({
   ...NatsConfigSchema.shape,
   ...OtelConfigSchema.shape,
   assetStream: z.string().min(1).default('ASSET'),
+  gatewayBackfillServiceToken: z.string().min(32).optional(),
   analysis: analysisSchema,
 });
 
@@ -59,6 +60,7 @@ export function loadConfig(): Config {
     natsStream: getEnv('NATS_STREAM', 'WALLPAPER'),
     assetStream: getEnv('ASSET_STREAM', 'ASSET'),
     analysis: analysisFromEnvironment(),
+    gatewayBackfillServiceToken: process.env.GATEWAY_BACKFILL_SERVICE_TOKEN || undefined,
 
     otelEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
     otelServiceName: getEnv('OTEL_SERVICE_NAME', 'wallpaperdb-color-extractor'),

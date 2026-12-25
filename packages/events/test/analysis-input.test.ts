@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   AssetAnalysisInputAcceptedCloudEventSchema,
+  AssetColorsSnapshotSchema,
   WallpaperColorsExtractedCloudEventSchema,
 } from "../src/schemas/index.js";
 import {
@@ -100,4 +101,27 @@ it("reads Asset colors from before revisions as the first revision", contractDet
     assetId: "asset_1",
     revision: 1,
   });
+});
+
+it("reads an Asset's current colors with their time", contractDetailTests, () => {
+  const snapshot = { ...colors(asset).data, measuredAt: "2026-12-24T10:00:01.000Z" };
+  expect(AssetColorsSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+});
+
+it.each([
+  ["no revision", { revision: undefined }],
+  ["no time", { measuredAt: undefined }],
+  [
+    "a retired schemaVersion 1 payload",
+    {
+      schemaVersion: 1,
+      wallpaperId: "wallpaper_1",
+      original: { owner: "legacy", id: "wallpaper_1" },
+      assetId: undefined,
+      sourceId: undefined,
+    },
+  ],
+])("rejects current colors with %s", contractDetailTests, (_name, change) => {
+  const snapshot = { ...colors(asset).data, measuredAt: "2026-12-24T10:00:01.000Z", ...change };
+  expect(AssetColorsSnapshotSchema.safeParse(snapshot).success).toBe(false);
 });

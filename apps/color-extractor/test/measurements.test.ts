@@ -51,6 +51,11 @@ describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => 
       expect(
         await records((store) => store.find(measuredSource('corrupted')).pipe(Effect.flip), url)
       ).toMatchObject({ _tag: 'ExtractionUnavailable', operation: 'find' });
+    const page = { after: 'corrupte', limit: 1 };
+    expect(await records((store) => store.newest(page).pipe(Effect.flip))).toMatchObject({
+      _tag: 'ExtractionUnavailable',
+      operation: 'newest',
+    });
   });
 
   it('removes the measurements of every algorithm, and remembers only the ID and a time', async () => {

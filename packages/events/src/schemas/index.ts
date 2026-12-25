@@ -84,6 +84,7 @@ export {
   ProfileUpdatedEventSchema,
 } from "./profile-updated.js";
 export {
+  AssetColorsSnapshotSchema,
   WALLPAPER_COLORS_EXTRACTED_SUBJECT,
   WallpaperColorsExtractedCloudEventSchema,
   type WallpaperColorsExtractedEvent,

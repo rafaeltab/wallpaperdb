@@ -26,6 +26,12 @@ const asset = z
     ...measured,
   })
   .strict();
+/** The newest measurement of an Asset as Color Extractor currently holds it, in the shape of the
+ * event that announced it. `measuredAt` is when Color Extractor stored it. */
+export const AssetColorsSnapshotSchema = asset.extend({
+  revision: z.number().int().positive(),
+  measuredAt: z.string().datetime(),
+});
 const eventFields = {
   eventId: z.string().min(1).max(128),
   eventType: z.literal("wallpaper.colors.extracted"),

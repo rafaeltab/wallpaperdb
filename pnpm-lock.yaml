@@ -275,6 +275,9 @@ importers:
       '@wallpaperdb/asset-core':
         specifier: workspace:*
         version: link:../../packages/asset-core
+      '@wallpaperdb/backfill':
+        specifier: workspace:*
+        version: link:../../packages/backfill
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config

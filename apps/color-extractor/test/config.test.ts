@@ -25,6 +25,21 @@ function required(inboxFile: string) {
   vi.stubEnv('OPERATOR_NOTIFICATION_FILE', inboxFile);
 }
 it(
+  'accepts only a strong backfill token, and treats an empty one as absent',
+  functionalDetailTests,
+  async () => {
+    await withInboxFile(async (file) => {
+      required(file);
+      vi.stubEnv('GATEWAY_BACKFILL_SERVICE_TOKEN', 't'.repeat(32));
+      expect(loadConfig().gatewayBackfillServiceToken).toBe('t'.repeat(32));
+      vi.stubEnv('GATEWAY_BACKFILL_SERVICE_TOKEN', '');
+      expect(loadConfig().gatewayBackfillServiceToken).toBeUndefined();
+      vi.stubEnv('GATEWAY_BACKFILL_SERVICE_TOKEN', 't'.repeat(31));
+      expect(() => loadConfig()).toThrow();
+    });
+  }
+);
+it(
   'parses infrastructure configuration once with existing defaults',
   functionalDetailTests,
   async () => {

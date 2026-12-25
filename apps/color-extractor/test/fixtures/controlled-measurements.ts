@@ -29,5 +29,19 @@ export function controlledMeasurements() {
       for (const id of assetIds) deleted.add(id);
       return assetIds.filter((id) => assets.delete(id)).length;
     });
-  return { find, record, forget, assets: () => Effect.sync(() => [...assets.keys()]) };
+  const newest: MeasurementRecords['newest'] = ({ after, limit }) =>
+    Effect.sync(() =>
+      [...assets]
+        .filter(([assetId]) => after === undefined || assetId > after)
+        .sort(([left], [right]) => (left < right ? -1 : 1))
+        .slice(0, limit)
+        .flatMap(([assetId, kept]) => {
+          const last = [...kept].at(-1);
+          if (!last) return [];
+          const [key, measurement] = last;
+          const [sourceId] = JSON.parse(key);
+          return [{ ...measurement, assetId, sourceId, measuredAt: '2026-12-24T10:00:00.000Z' }];
+        })
+    );
+  return { find, record, forget, assets: () => Effect.sync(() => [...assets.keys()]), newest };
 }

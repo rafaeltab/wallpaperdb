@@ -59,6 +59,30 @@ export function measurementRecordsContract(classification: TestOptions, records:
       ).toMatchObject({ revision: 1 });
     });
 
+    it('lists the newest measurement of each Asset in pages', async () => {
+      const at = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
+      for (const [id, sourceId, measured] of [
+        ['page-3', 'only', red],
+        ['page-1', 'z-earlier', red],
+        ['page-1', 'a-later', other],
+        ['page-0', 'only', red],
+        ['page-2', 'only', other],
+      ] as const)
+        await records((store) => store.record(measuredSource(id, sourceId), measured));
+      const page = (after: string, limit: number) =>
+        records((store) => store.newest({ after, limit }));
+
+      expect(await page('page-0', 2)).toEqual([
+        { ...other, assetId: 'page-1', sourceId: 'a-later', revision: 2, measuredAt: at },
+        { ...other, assetId: 'page-2', sourceId: 'only', revision: 1, measuredAt: at },
+      ]);
+      expect((await page('page-2', 1)).map(({ assetId }) => assetId)).toEqual(['page-3']);
+      expect(await page('zzz', 2)).toEqual([]);
+      expect(await records((store) => store.newest({ after: undefined, limit: 1 }))).toHaveLength(
+        1
+      );
+    });
+
     it('never answers for another Source or another Asset', async () => {
       await records((store) => store.record(measuredSource('scoped'), red));
       expect(

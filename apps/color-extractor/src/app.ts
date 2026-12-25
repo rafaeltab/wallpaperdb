@@ -13,7 +13,11 @@ import {
 } from './adapters/events/index.js';
 import { imageLayer } from './adapters/image/index.js';
 import { MeasurementsHealth, measurementRecordsLayer } from './adapters/measurements/index.js';
-import { analysisLayer, deletedAssetsLayer } from './capabilities/analysis/index.js';
+import {
+  analysisLayer,
+  deletedAssetsLayer,
+  measuredAssetsLayer,
+} from './capabilities/analysis/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import type { Config } from './config.js';
 import { createHttpApp } from './http/index.js';
@@ -90,14 +94,21 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
       });
     })
   ).pipe(Layer.provide(Layer.mergeAll(events, analysis)));
-  return availabilityLayer.pipe(Layer.provide(probe), Layer.provideMerge(tracingLayer));
+  const measuredAssets = measuredAssetsLayer.pipe(Layer.provide(measurements));
+  return Layer.merge(availabilityLayer.pipe(Layer.provide(probe)), measuredAssets).pipe(
+    Layer.provideMerge(tracingLayer)
+  );
 }
 export async function createApp(
   config: Config,
   options: AppOptions = {}
 ): Promise<FastifyInstance> {
   return createHttpApp(
-    { nodeEnv: config.nodeEnv, port: config.port },
+    {
+      nodeEnv: config.nodeEnv,
+      port: config.port,
+      gatewayBackfillServiceToken: config.gatewayBackfillServiceToken,
+    },
     colorExtractorLayer(config, options),
     options
   );

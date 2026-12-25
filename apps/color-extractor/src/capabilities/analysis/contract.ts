@@ -56,6 +56,18 @@ export interface RecordedMeasurement extends MeasuredImage {
   readonly revision: number;
 }
 
+/** The newest measurement of one Asset. */
+export interface AssetMeasurement extends RecordedMeasurement {
+  readonly assetId: string;
+  readonly sourceId: string;
+  readonly measuredAt: string;
+}
+/** `after` is the ID of the last Asset already read. */
+export interface AssetPage {
+  readonly after: string | undefined;
+  readonly limit: number;
+}
+
 /** Finished measurements outlive their input bytes, so a replay never has to read them again. */
 export interface MeasurementRecords {
   find(
@@ -71,6 +83,8 @@ export interface MeasurementRecords {
    * without measurements are refused too. Returns how many Assets had measurements. */
   forget(assetIds: readonly string[], now: Date): Effect.Effect<number, ExtractionUnavailable>;
   assets(): Effect.Effect<readonly string[], ExtractionUnavailable>;
+  /** The measurement with the highest revision of each Asset, in a stable order of Asset IDs. */
+  newest(page: AssetPage): Effect.Effect<readonly AssetMeasurement[], ExtractionUnavailable>;
 }
 export const MeasurementRecords = Context.Service<MeasurementRecords>(
   'wallpaperdb.color-extractor.analysis.MeasurementRecords'
@@ -104,4 +118,13 @@ export interface DeletedAssets {
 }
 export const DeletedAssets = Context.Service<DeletedAssets>(
   'wallpaperdb.color-extractor.analysis.DeletedAssets'
+);
+
+/** Lets a projection rebuild without the events that announced the measurements. */
+export interface MeasuredAssets {
+  /** The current measurement of each Asset, in a stable order of Asset IDs. */
+  list(page: AssetPage): Effect.Effect<readonly AssetMeasurement[], ExtractionUnavailable>;
+}
+export const MeasuredAssets = Context.Service<MeasuredAssets>(
+  'wallpaperdb.color-extractor.analysis.MeasuredAssets'
 );

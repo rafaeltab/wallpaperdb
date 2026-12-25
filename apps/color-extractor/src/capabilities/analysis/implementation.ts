@@ -4,6 +4,7 @@ import {
   AnalysisInputs,
   AnalyzeSource,
   DeletedAssets,
+  MeasuredAssets,
   MeasurementRecords,
   SourceColorEvents,
   SourceMeasurements,
@@ -29,6 +30,14 @@ export const deletedAssetsLayer = Layer.effect(
       }),
       measured: Effect.fn('color-analysis.measured')(() => records.assets()),
     });
+  })
+);
+
+export const measuredAssetsLayer = Layer.effect(
+  MeasuredAssets,
+  Effect.gen(function* () {
+    const records = yield* MeasurementRecords;
+    return MeasuredAssets.of({ list: (page) => records.newest(page) });
   })
 );
 

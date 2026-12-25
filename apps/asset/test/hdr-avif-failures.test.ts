@@ -328,7 +328,7 @@ describe('native same-transfer HDR AVIF processing failures', drivenAdapterInteg
         processor.qualification
           .outputs(hdrJob.sourceFacts, supplementary, limits)
           .map((output) => `${output.range} ${output.format}`)
-      ).toEqual(['hdr avif', 'sdr avif', 'sdr webp']);
+      ).toEqual(['hdr avif', 'sdr avif', 'sdr webp', 'sdr jpg', 'sdr png']);
     } finally {
       await runtime.dispose();
     }

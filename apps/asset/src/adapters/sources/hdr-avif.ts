@@ -61,11 +61,9 @@ interface HdrAvifTransform {
 }
 
 interface HdrWebpTransform extends Omit<HdrAvifTransform, 'encoding'> {
-  /** The module of the isolated worker that encodes the still. */
   readonly worker: string;
-  /** What the worker is told to write, for a worker that writes more than one format. */
+  /** What a worker that writes more than one format is told to write. */
   readonly format?: 'jpg' | 'png';
-  /** The depth alpha coverage is read at. */
   readonly alphaBits: 8 | 16;
 }
 
@@ -278,19 +276,26 @@ function transformHdrAvifToWebp(run: HdrWebpTransform) {
   }).pipe(Effect.ensuring(steps.removeIntermediates));
 }
 
+/** What a job writes: AVIF that keeps the Source's transfer or maps it to SDR, or one of the SDR
+ * formats with the depth and MIME type the job was qualified for. */
+export type HdrJobOutput =
+  | { readonly format: 'avif'; readonly bits: 8 | 10 | 12; readonly toSdr: boolean }
+  | {
+      readonly format: 'webp' | 'jpg' | 'png';
+      readonly bits: 8 | 16;
+      readonly mimeType: 'image/webp' | 'image/jpeg' | 'image/png';
+    };
+type HdrStillOutput = Exclude<HdrJobOutput, { format: 'avif' }>;
+
 interface HdrAvifRun
   extends Pick<
     HdrAvifTransform,
     'dir' | 'input' | 'maxOutputBytes' | 'toolchain' | 'threads' | 'active'
   > {
   readonly job: RenditionProcessingJob;
-  readonly bits: 8 | 10 | 12;
-  /** Whether the job maps the picture to SDR instead of keeping its transfer and gamut. */
-  readonly toSdr: boolean;
-  /** The module of the WebP worker, for a job that writes SDR WebP instead of AVIF. */
-  readonly webpWorker?: string;
-  /** The format and worker module of a job that writes an SDR JPEG or PNG still instead. */
-  readonly still?: { readonly format: 'jpg' | 'png'; readonly worker: string };
+  readonly output: HdrJobOutput;
+  /** The modules of the isolated workers that encode WebP and the JPEG or PNG stills. */
+  readonly workers: { readonly webp: string; readonly still: string };
   readonly reserveExtra?: (bytes: number) => (() => void) | null;
 }
 
@@ -318,21 +323,21 @@ const jobGeometry = (job: RenditionProcessingJob) => (source: HdrAvifEncoding) =
   framing: resampledFraming(job.framing),
 });
 
-const stillOutputs = {
-  webp: { coding: sdrCodings.gamma22in8, mimeType: 'image/webp' },
-  jpg: { coding: sdrCodings.gamma22in8, mimeType: 'image/jpeg' },
-  png: { coding: sdrCodings.srgb16, mimeType: 'image/png' },
+/** The transfer each SDR still is written in, at the depth its format was qualified for. */
+const stillCodings = {
+  webp: sdrCodings.gamma22in8,
+  jpg: sdrCodings.gamma22in8,
+  png: sdrCodings.srgb16,
 } as const;
 
-/** Maps an HDR AVIF Source, or the first frame of an animated one, to an sRGB-gamut still. */
-function processHdrAvifToStill(run: HdrAvifRun, format: 'webp' | 'jpg' | 'png', worker: string) {
+function processHdrAvifToStill(run: HdrAvifRun, output: HdrStillOutput) {
   const geometry = jobGeometry(run.job);
-  const { coding, mimeType } = stillOutputs[format];
+  const { format, bits, mimeType } = output;
+  const coding = stillCodings[format];
   return transformHdrAvifToWebp({
     ...run,
-    worker,
-    ...(format === 'webp' ? {} : { format }),
-    alphaBits: coding.bits,
+    ...(format === 'webp' ? { worker: run.workers.webp } : { worker: run.workers.still, format }),
+    alphaBits: bits,
     operation: 'resize-rendition',
     expected: run.job.sourceFacts,
     accepts: () => true,
@@ -352,7 +357,7 @@ function processHdrAvifToStill(run: HdrAvifRun, format: 'webp' | 'jpg' | 'png', 
           motion: 'static' as const,
           range: 'sdr' as const,
           gamut: 'srgb' as const,
-          depth: { kind: 'single' as const, bits: coding.bits },
+          depth: { kind: 'single' as const, bits },
           alpha: result.alpha,
           orientation: 1,
         },
@@ -362,7 +367,8 @@ function processHdrAvifToStill(run: HdrAvifRun, format: 'webp' | 'jpg' | 'png', 
 }
 
 /** Maps a static or animated HDR AVIF Source to an 8-bit sRGB-gamut WebP for one Rendition job. */
-function processHdrAvifToWebp(run: HdrAvifRun, worker: string) {
+function processHdrAvifToWebp(run: HdrAvifRun, output: HdrStillOutput) {
+  const worker = run.workers.webp;
   const geometry = jobGeometry(run.job);
   if (run.job.motion === 'animated') {
     return transformAnimatedHdrAvifToWebp({
@@ -398,7 +404,7 @@ function processHdrAvifToWebp(run: HdrAvifRun, worker: string) {
       })
     );
   }
-  return processHdrAvifToStill(run, 'webp', worker);
+  return processHdrAvifToStill(run, output);
 }
 
 function encodedAvifFacts(
@@ -445,19 +451,20 @@ function encodedAvifFacts(
  * mapping it to SDR, and reports the facts of the bytes it wrote, read back from the encoded
  * file instead of assumed. */
 export function processHdrAvif(run: HdrAvifRun) {
-  const { job, toSdr } = run;
-  if (run.still) return processHdrAvifToStill(run, run.still.format, run.still.worker);
-  if (run.webpWorker) return processHdrAvifToWebp(run, run.webpWorker);
+  const { job, output } = run;
+  if (output.format === 'webp') return processHdrAvifToWebp(run, output);
+  if (output.format !== 'avif') return processHdrAvifToStill(run, output);
+  const { toSdr } = output;
   const geometry = jobGeometry(job);
   const common = {
     ...run,
     operation: 'resize-rendition',
     expected: job.sourceFacts,
     accepts: (source: HdrAvifEncoding) =>
-      toSdr || (source.gamut === job.gamut && source.bits === run.bits),
+      toSdr || (source.gamut === job.gamut && source.bits === output.bits),
     graph: (source: HdrAvifEncoding) =>
       toSdr ? hdrToSdrFilterGraph(geometry(source)) : hdrResizeFilterGraph(geometry(source)),
-    ...(toSdr ? { encoding: { bits: run.bits, cicp: srgbCicp, fullRange: true } } : {}),
+    ...(toSdr ? { encoding: { bits: output.bits, cicp: srgbCicp, fullRange: true } } : {}),
   };
   if (job.motion === 'animated') {
     return transformAnimatedHdrAvif({ ...common, width: job.width, height: job.height }).pipe(

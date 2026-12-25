@@ -270,7 +270,7 @@ it(
     try {
       await markQualifiedBuild(directory);
       const qualified = await announceHdr({ hdrToolchainDir: directory });
-      expect(qualified).toHaveLength(3);
+      expect(qualified).toHaveLength(5);
       expect(qualified).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ kind: 'qualified', format: 'avif', range: 'hdr' }),

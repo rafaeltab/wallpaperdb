@@ -130,11 +130,9 @@ const sdrMimeTypes = {
   jpg: 'image/jpeg',
   png: 'image/png',
 } as const;
-/** Formats without motion: an animated Source gives them its first frame only. */
 const stillSdrFormats: ReadonlySet<SdrFormat> = new Set(['jpg', 'png']);
 const sdrMotionAllowed = (format: SdrFormat, motion: RenditionMotion) =>
   motion === 'static' || !stillSdrFormats.has(format);
-/** JPEG has no alpha and nothing is composited here, so only an opaque Source is written. */
 const sdrAlphaAllowed = (format: SdrFormat, alpha: RenditionAlpha) =>
   format !== 'jpg' || alpha === 'opaque';
 
@@ -403,14 +401,21 @@ export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits |
   return depth.kind === 'single' ? hdrBits.find((bits) => bits === depth.bits) : undefined;
 }
 
-/** The format and coded depth of a job the HDR to SDR path runs, or nothing for any other
+const sdrJobs = {
+  avif: { format: 'avif', bits: sdrBits.avif, mimeType: sdrMimeTypes.avif },
+  webp: { format: 'webp', bits: sdrBits.webp, mimeType: sdrMimeTypes.webp },
+  jpg: { format: 'jpg', bits: sdrBits.jpg, mimeType: sdrMimeTypes.jpg },
+  png: { format: 'png', bits: sdrBits.png, mimeType: sdrMimeTypes.png },
+} as const;
+
+/** The format, MIME type and coded depth of a job the HDR to SDR path runs, or nothing for any other
  * job. */
 export function qualifiedHdrToSdrJob(
   job: RenditionProcessingJob
-): { readonly format: SdrFormat; readonly bits: SdrBits } | undefined {
+): (typeof sdrJobs)[SdrFormat] | undefined {
   if (job.path !== 'hdr-to-sdr' || job.input || !supportedAvif(job.sourceFacts)) return undefined;
   const format = sdrFormats.find((candidate) => mapsJobToSdr(job, candidate));
   if (!format || !keepsJobGeometry(job)) return undefined;
-  const bits = sdrBits[format];
-  return job.depth.kind === 'single' && job.depth.bits === bits ? { format, bits } : undefined;
+  const qualified = sdrJobs[format];
+  return job.depth.kind === 'single' && job.depth.bits === qualified.bits ? qualified : undefined;
 }

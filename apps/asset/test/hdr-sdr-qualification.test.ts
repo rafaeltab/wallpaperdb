@@ -277,7 +277,7 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     expect(runs({ format: 'webp', depth: { kind: 'single', bits: 12 } })).toBeUndefined();
     expect(
       qualifiedHdrToSdrJob(job({ format: 'webp', depth: { kind: 'single', bits: 8 } }))
-    ).toEqual({ format: 'webp', bits: 8 });
+    ).toEqual({ format: 'webp', bits: 8, mimeType: 'image/webp' });
     expect(runs({ motion: 'animated' })).toBeUndefined();
     expect(runs({ alphaOperation: { kind: 'drop' } })).toBeUndefined();
     expect(runs({ storedProfile: 'sdr-hq-2' })).toBeUndefined();
@@ -420,12 +420,16 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     const still = (changes: Partial<RenditionProcessingJob>) => qualifiedHdrToSdrJob(job(changes));
     const jpeg8 = { format: 'jpg', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' } as const;
     const png16 = { format: 'png', depth: { kind: 'single', bits: 16 } } as const;
-    expect(still(jpeg8)).toEqual({ format: 'jpg', bits: 8 });
+    expect(still(jpeg8)).toEqual({ format: 'jpg', bits: 8, mimeType: 'image/jpeg' });
     expect(still({ ...jpeg8, alpha: 'fractional' })).toBeUndefined();
     expect(still({ ...jpeg8, depth: { kind: 'single', bits: 16 } })).toBeUndefined();
     expect(still({ ...jpeg8, motion: 'animated' })).toBeUndefined();
-    expect(still(png16)).toEqual({ format: 'png', bits: 16 });
-    expect(still({ ...png16, alpha: 'opaque' })).toEqual({ format: 'png', bits: 16 });
+    expect(still(png16)).toEqual({ format: 'png', bits: 16, mimeType: 'image/png' });
+    expect(still({ ...png16, alpha: 'opaque' })).toEqual({
+      format: 'png',
+      bits: 16,
+      mimeType: 'image/png',
+    });
     expect(still({ ...png16, depth: { kind: 'single', bits: 8 } })).toBeUndefined();
     expect(still({ ...png16, motion: 'animated' })).toBeUndefined();
     expect(still({ ...png16, gamutOperation: 'keep' })).toBeUndefined();

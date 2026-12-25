@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import type { HttpConfig } from '../src/http/index.js';
+import { gatewayEnvironment } from './helpers/environment.js';
 import type { HttpTestServices } from './helpers/http-fixture.js';
 import { createTestHttpApp, EmptyCatalogue, httpConfig } from './helpers/http-fixture.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
@@ -376,12 +377,9 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it('admits the shipped 20-wallpaper browse query under the production default budget', async () => {
     const catalogue = new ObservedCatalogue();
     const config = loadConfig({
+      ...gatewayEnvironment,
       NODE_ENV: 'production',
       TRUSTED_PROXIES: '10.0.0.1',
-      OPENSEARCH_URL: 'http://127.0.0.1:9200',
-      NATS_URL: 'nats://127.0.0.1:4222',
-      ASSET_SERVICE_URL: 'http://127.0.0.1:3003',
-      CURSOR_SECRET: 'test-secret-000000000000000000000000',
     });
     const app = await build(config, { catalogue });
     const text = `query($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {

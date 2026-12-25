@@ -14,6 +14,7 @@ import { startGateway } from '../../src/server.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { createGatewayTester } from '../setup.js';
 import { searchSetupTimeout } from '../search-fixture.js';
+import { serveProfileOwner } from '../helpers/profile-owner.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 
 async function availablePort(): Promise<number> {
@@ -30,7 +31,7 @@ async function availablePort(): Promise<number> {
   return address.port;
 }
 
-/** A new index opens once its live events caught up. */
+/** A new index opens once caught up. */
 const untilReady = (origin: string) =>
   Effect.promise((signal) =>
     expect
@@ -47,24 +48,22 @@ const untilReady = (origin: string) =>
 
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
   const tester = createGatewayTester({ app: false });
+  let owner: Awaited<ReturnType<typeof serveProfileOwner>>;
   beforeAll(async () => {
-    await tester.setup();
+    [owner] = await Promise.all([serveProfileOwner(), tester.setup()]);
   }, searchSetupTimeout);
   afterAll(async () => {
+    await owner?.close();
     await tester.destroy();
   });
 
   function environment(): Record<string, string> {
     return {
-      NODE_ENV: 'test',
-      ...tester.search.environment,
+      ...tester.getEnvironment(),
       OPENSEARCH_INDEX: tester.search.index('bootstrap_wallpapers'),
-      NATS_URL: tester.nats.config.endpoints.fromHost,
-      NATS_STREAM: 'WALLPAPER',
-      REDIS_ENABLED: 'false',
       RATE_LIMIT_ENABLED: 'false',
-      ASSET_SERVICE_URL: 'http://asset.example.test',
-      CURSOR_SECRET: 'gateway-bootstrap-test-secret-over-32-characters',
+      USER_SERVICE_URL: owner.origin,
+      GATEWAY_BACKFILL_SERVICE_TOKEN: owner.token,
     };
   }
 

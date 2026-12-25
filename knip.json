@@ -63,7 +63,8 @@
 			"entry": [
 				"test/**/*.test.ts",
 				"vitest.mutation.config.ts",
-				"test/fixtures/telemetry-privacy.ts"
+				"test/fixtures/telemetry-privacy.ts",
+				"test/fixtures/profile-owner-server.ts"
 			]
 		},
 		"apps/wallpaper": {

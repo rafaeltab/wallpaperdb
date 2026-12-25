@@ -35,7 +35,7 @@
     "apps/factory/test/v2-commands-composition.test.ts": [73991],
     "apps/factory/test/v2-live.test.ts": [270499],
     "apps/factory/test/v2-refresh-composition.test.ts": [27691],
-    "apps/gateway/test/graphql-security.test.ts": [40095],
+    "apps/gateway/test/graphql-security.test.ts": [39988],
     "apps/gateway/test/graphql.test.ts": [25027],
     "apps/gateway/test/nats.test.ts": [42454],
     "apps/gateway/test/redis.test.ts": [26367],

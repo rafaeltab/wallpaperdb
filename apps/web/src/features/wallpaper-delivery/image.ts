@@ -2,7 +2,7 @@ import type { AssetCapability, WallpaperAsset } from '@/lib/graphql/types';
 
 type Size = { readonly width: number; readonly height: number };
 
-export interface WallpaperImage extends Size {
+interface WallpaperImage extends Size {
   readonly src: string;
   readonly srcSet?: string;
 }
@@ -12,6 +12,8 @@ const renditionWidths = [480, 960, 1920];
 const largest = (sizes: readonly Size[]) =>
   sizes.reduce((best, size) => (size.width * size.height > best.width * best.height ? size : best));
 
+/** What every matching Source can become. Asset stills any animation it transforms, and WebP keeps
+ * transparency, so motion and alpha never narrow the choice. */
 function browserRendition(capabilities: readonly AssetCapability[]) {
   const rows = capabilities.filter(
     ({ kind, format, range }) => kind === 'QUALIFIED' && format === 'WEBP' && range === 'SDR'
@@ -33,7 +35,7 @@ export function wallpaperImage({ url, capabilities }: WallpaperAsset): Wallpaper
   const renditions = [...renditionWidths.filter((candidate) => candidate < widest), widest].map(
     (candidate) => {
       const box = Math.max(1, Math.round((native.height * candidate) / native.width));
-      const selectors = `w=${candidate}&h=${box}&fit=inside&format=webp&range=sdr&gamut=${gamut}`;
+      const selectors = `w=${candidate}&h=${box}&fit=inside&format=webp&range=sdr&gamut=${gamut}&motion=static&transparency=coerce`;
       return { width: candidate, url: `${url}?${selectors}` };
     }
   );

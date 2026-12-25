@@ -22,7 +22,7 @@ const original: AssetCapability = {
 };
 const image = (...capabilities: AssetCapability[]) => wallpaperImage({ url, capabilities });
 const rendition = (w: number, h: number, gamut = 'srgb') =>
-  `${url}?w=${w}&h=${h}&fit=inside&format=webp&range=sdr&gamut=${gamut}`;
+  `${url}?w=${w}&h=${h}&fit=inside&format=webp&range=sdr&gamut=${gamut}&motion=static&transparency=coerce`;
 
 it('asks for explicit SDR images in several widths', capabilityTests, () => {
   expect(image(original, webp)).toEqual({

@@ -1,1 +1,1 @@
-export { type WallpaperImage, wallpaperImage } from './image';
+export { wallpaperImage } from './image';

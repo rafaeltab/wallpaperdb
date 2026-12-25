@@ -24,15 +24,29 @@ export interface Choice {
   readonly available: boolean;
 }
 
+export type FitMode = 'inside' | 'contain' | 'cover' | 'fill';
+export type TransparencyMode = 'preserve' | 'background' | 'coerce';
+
 const formatNames: Readonly<Record<string, string>> = { jpg: 'JPEG', webp: 'WebP' };
 export const formatName = (format: string) => formatNames[format] ?? format.toUpperCase();
 
+const fitNames: Readonly<Record<FitMode, string>> = {
+  inside: 'Fit inside',
+  contain: 'Contain (pad)',
+  cover: 'Cover (crop)',
+  fill: 'Fill (stretch)',
+};
+export const fitName = (fit: FitMode) => fitNames[fit];
+const fitOrder: readonly FitMode[] = ['inside', 'contain', 'cover', 'fill'];
+
 type Color = { readonly range: string | null; readonly gamut: string | null };
-const colorValue = ({ range, gamut }: Color) => `${range}:${gamut}`;
+export const colorValue = ({ range, gamut }: Color) => `${range}:${gamut}`;
 const knownGamuts: Readonly<Record<string, string>> = gamutNames;
 export const gamutName = (gamut: string) => knownGamuts[gamut] ?? gamut;
 export const colorName = ({ range, gamut }: Color) =>
   `${range?.toUpperCase() ?? 'Unknown range'} · ${gamut === null ? 'Unknown colors' : gamutName(gamut)}`;
+
+export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
 
 /** An output with an unknown fact is only delivered unchanged. */
 function transformableTo(capability: DetailedAssetCapability): Offer[] {
@@ -56,6 +70,27 @@ const alphaLevels = ['opaque', 'binary', 'fractional'];
 export const offeredBits = ({ bits, baseBits }: Offer['depth']) => bits ?? baseBits ?? 0;
 export const originalBits = ({ depth }: Original) =>
   depth?.kind === 'gain-map' ? depth.baseBits : (depth?.bits ?? 0);
+
+export const depthKey = (depth: Offer['depth']) =>
+  depth.kind === 'GAIN_MAP' ? `gain-map:${depth.baseBits}:${depth.mapBits}` : String(depth.bits);
+
+const originalDepthKey = (depth: Original['depth']) =>
+  !depth
+    ? undefined
+    : depth.kind === 'gain-map'
+      ? `gain-map:${depth.baseBits}:${depth.mapBits}`
+      : String(depth.bits);
+
+export const depthLabel = (depth: Offer['depth']) =>
+  depth.kind === 'GAIN_MAP'
+    ? `${depth.baseBits}-bit + ${depth.mapBits}-bit gain map`
+    : `${depth.bits}-bit`;
+
+export function alphaPreserved(actual: string, expected: string | null) {
+  if (expected === 'fractional') return actual === 'fractional';
+  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
+  return actual === 'opaque';
+}
 
 /** How far an output is from the original. The first difference weighs the most. */
 function distance(offer: Offer, original: Original): number[] {
@@ -98,6 +133,28 @@ export function colorChoices(offers: readonly Offer[], original: Original): Choi
   }));
 }
 
+/** Announced gamuts when more than one exists, marked by availability in the active range. */
+export function gamutChoices(
+  offers: readonly Offer[],
+  original: Original,
+  activeRange: string | undefined
+): Choice[] {
+  const ordered = [
+    ...(original.gamut ? [original.gamut] : []),
+    ...offers.map(({ gamut }) => gamut),
+  ];
+  const unique = [...new Set(ordered)];
+  if (unique.length <= 1) return [];
+  const inRange = new Set(
+    offers.filter(({ range }) => range === activeRange).map(({ gamut }) => gamut)
+  );
+  return unique.map((gamut) => ({
+    value: gamut,
+    label: gamut === original.gamut ? `${gamutName(gamut)} (original)` : gamutName(gamut),
+    available: inRange.has(gamut),
+  }));
+}
+
 /** Every format, marked by whether it can hold this color. */
 export function formatChoices(offers: readonly Offer[], color: string | undefined): Choice[] {
   const inColor = new Set(
@@ -108,6 +165,99 @@ export function formatChoices(offers: readonly Offer[], color: string | undefine
     label: formatName(format),
     available: inColor.has(format),
   }));
+}
+
+/** Announced fits across all offers, marked by availability for the active color and format. */
+export function fitChoices(offers: readonly Offer[], chosen: readonly Offer[]): Choice[] {
+  const announced = new Set(
+    offers.flatMap(({ coverage }) => coverage.flatMap(({ limits }) => limits?.fits ?? []))
+  );
+  const supported = new Set(
+    chosen.flatMap(({ coverage }) => coverage.flatMap(({ limits }) => limits?.fits ?? []))
+  );
+  return fitOrder
+    .filter((fit) => announced.has(fit.toUpperCase() as Uppercase<FitMode>))
+    .map((fit) => ({
+      value: fit,
+      label: fitName(fit),
+      available: supported.has(fit.toUpperCase() as Uppercase<FitMode>),
+    }));
+}
+
+/** Announced depths when more than one exists, led by Automatic. */
+export function depthChoices(
+  offers: readonly Offer[],
+  chosen: readonly Offer[],
+  original: Original
+): Choice[] {
+  const unique = new Map(offers.map((offer) => [depthKey(offer.depth), offer.depth]));
+  if (unique.size <= 1) return [];
+  const supported = new Set(chosen.map((offer) => depthKey(offer.depth)));
+  const own = originalDepthKey(original.depth);
+  const sorted = [...unique.entries()].sort(([, a], [, b]) => offeredBits(a) - offeredBits(b));
+  return [
+    { value: 'auto', label: 'Automatic', available: true },
+    ...sorted.map(([value, depth]) => ({
+      value,
+      label: value === own ? `${depthLabel(depth)} (original)` : depthLabel(depth),
+      available: supported.has(value),
+    })),
+  ];
+}
+
+/** Motion choices when the original is animated or Asset offers multiple motions. */
+export function motionChoices(
+  offers: readonly Offer[],
+  chosen: readonly Offer[],
+  original: Original
+): Choice[] {
+  const motions = new Set(offers.map(({ motion }) => motion));
+  if (original.motion !== 'animated' && motions.size <= 1) return [];
+  const supported = new Set(chosen.map(({ motion }) => motion));
+  return [
+    {
+      value: 'animated',
+      label: original.motion === 'animated' ? 'Animated (original)' : 'Animated',
+      available: supported.has('animated'),
+    },
+    { value: 'static', label: 'Still frame', available: supported.has('static') },
+  ];
+}
+
+/** Transparency choices when the original has alpha or Asset announces transparent outputs. */
+export function transparencyChoices(
+  offers: readonly Offer[],
+  chosen: readonly Offer[],
+  original: Original
+): Choice[] {
+  const transparent = original.alpha === 'fractional' || original.alpha === 'binary';
+  if (!transparent && !offers.some(({ alpha }) => alpha !== 'opaque')) return [];
+  const hasPreserve = chosen.some(({ alpha }) => alphaPreserved(alpha, original.alpha));
+  const hasOpaque = chosen.some(({ alpha }) => alpha === 'opaque');
+  const hasBinary = chosen.some(({ alpha }) => alpha === 'binary');
+  const anyNeedsCoerce = new Set(
+    offers
+      .map(({ format }) => format)
+      .filter(
+        (format) =>
+          !offers.some(
+            (offer) => offer.format === format && alphaPreserved(offer.alpha, original.alpha)
+          )
+      )
+  );
+  const list: Choice[] = [
+    { value: 'preserve', label: 'Preserve (original)', available: hasPreserve },
+    { value: 'background', label: 'Background color', available: hasOpaque },
+  ];
+  if (anyNeedsCoerce.size > 0) {
+    const label = !hasPreserve && hasBinary ? 'Reduce to binary' : 'Discard';
+    list.push({
+      value: 'coerce',
+      label,
+      available: !hasPreserve && (hasBinary || hasOpaque),
+    });
+  }
+  return list;
 }
 
 export const matchingOffers = (offers: readonly Offer[], color?: string, format?: string) =>

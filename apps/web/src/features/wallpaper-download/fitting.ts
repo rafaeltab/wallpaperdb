@@ -1,67 +1,195 @@
 import type { DeviceSize } from '@/features/device-sizes';
-import { type Offer, offeredBits } from './offers';
+import {
+  type FitMode,
+  type Offer,
+  offeredBits,
+  type TransparencyMode,
+} from './offers';
 
-/** Asset rounds halves up. */
-const scaled = (length: number, by: number, of: number) =>
-  Math.floor((2 * length * by + of) / (2 * of));
+/** A requested size: fixed width and height, or one axis derived from the original's shape. */
+export type SizeSpec =
+  | { readonly width: number; readonly height: number }
+  | { readonly width: number; readonly height?: undefined }
+  | { readonly width?: undefined; readonly height: number };
 
-/** The size Asset gives a picture that has to fit inside a box. Like Asset, it takes the box itself
- * when that is one pixel away and not larger than the picture. */
-function fitInside(native: DeviceSize, box: DeviceSize): DeviceSize {
-  const widthLimits = box.width * native.height <= box.height * native.width;
-  const fitted = widthLimits
-    ? { width: box.width, height: scaled(native.height, box.width, native.width) }
-    : { width: scaled(native.width, box.height, native.height), height: box.height };
-  const nearly =
-    Math.abs(box.width - fitted.width) <= 1 && Math.abs(box.height - fitted.height) <= 1;
-  return nearly && box.width <= native.width && box.height <= native.height ? box : fitted;
+/** Raw custom width/height strings before parsing. */
+export interface CustomSizeInput {
+  readonly width: string;
+  readonly height: string;
 }
 
-type Fit = (DeviceSize & { readonly kind: 'fits' }) | { readonly kind: 'enlarges' | 'unsupported' };
+export type ParsedCustomSize =
+  | { readonly kind: 'valid'; readonly size: SizeSpec }
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'invalid' };
 
-function fitFrom(native: Offer['coverage'][number], box: DeviceSize): Fit {
-  const { width, height } = fitInside(native, box);
-  if (width > native.width || height > native.height) return { kind: 'enlarges' };
+export interface SizeLimits {
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly maxPixels: number;
+}
+
+const positiveWhole = /^[1-9][0-9]*$/;
+
+function parseAxis(raw: string): number | 'empty' | 'invalid' {
+  const trimmed = raw.trim();
+  if (trimmed === '') return 'empty';
+  if (!positiveWhole.test(trimmed)) return 'invalid';
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 'invalid';
+}
+
+/** Parses editable width and height inputs without silently clamping or coercing decimals. */
+export function parseCustomSize({ width, height }: CustomSizeInput): ParsedCustomSize {
+  const w = parseAxis(width);
+  const h = parseAxis(height);
+  if (w === 'invalid' || h === 'invalid') return { kind: 'invalid' };
+  if (w === 'empty' && h === 'empty') return { kind: 'empty' };
+  if (w === 'empty') return { kind: 'valid', size: { height: h as number } };
+  if (h === 'empty') return { kind: 'valid', size: { width: w } };
+  return { kind: 'valid', size: { width: w, height: h } };
+}
+
+/** Asset rounds halves up with exact integer arithmetic. */
+const scaled = (length: number, by: number, of: number) =>
+  Number((2n * BigInt(length) * BigInt(by) + BigInt(of)) / (2n * BigInt(of)));
+
+const withinOnePixel = (box: DeviceSize, inside: DeviceSize) =>
+  Math.abs(box.width - inside.width) <= 1 && Math.abs(box.height - inside.height) <= 1;
+
+/** The size Asset gives a picture that has to fit inside a box. */
+function proportionalInside(native: DeviceSize, box: DeviceSize): DeviceSize {
+  const widthLimits =
+    BigInt(box.width) * BigInt(native.height) <= BigInt(box.height) * BigInt(native.width);
+  return widthLimits
+    ? { width: box.width, height: scaled(native.height, box.width, native.width) }
+    : { width: scaled(native.width, box.height, native.height), height: box.height };
+}
+
+export type FitResult =
+  | (DeviceSize & { readonly kind: 'fits'; readonly reshaped: boolean })
+  | { readonly kind: 'limit'; readonly limits: SizeLimits }
+  | { readonly kind: 'enlarges' | 'fit' | 'unsupported' };
+
+type Coverage = Offer['coverage'][number];
+
+function exceedsLimits(size: DeviceSize, limits: SizeLimits) {
+  return (
+    size.width > limits.maxWidth ||
+    size.height > limits.maxHeight ||
+    size.width * size.height > limits.maxPixels
+  );
+}
+
+function toSizeLimits(limits: NonNullable<Coverage['limits']>): SizeLimits {
+  return {
+    maxWidth: limits.maxWidth,
+    maxHeight: limits.maxHeight,
+    maxPixels: limits.maxPixels,
+  };
+}
+
+function fitSingleAxis(native: Coverage, size: SizeSpec): FitResult {
   const limits = native.limits;
-  const possible =
-    limits?.fits.includes('INSIDE') &&
-    Math.min(width, height) >= 1 &&
-    width <= limits.maxWidth &&
-    height <= limits.maxHeight &&
-    width * height <= limits.maxPixels;
-  return possible ? { kind: 'fits', width, height } : { kind: 'unsupported' };
+  if (!limits) return { kind: 'unsupported' };
+  const derived: DeviceSize =
+    size.width !== undefined
+      ? {
+          width: size.width,
+          height:
+            size.width === native.width
+              ? native.height
+              : scaled(native.height, size.width, native.width),
+        }
+      : {
+          width:
+            size.height === native.height
+              ? native.width
+              : scaled(native.width, size.height as number, native.height),
+          height: size.height as number,
+        };
+  if (exceedsLimits(derived, limits)) return { kind: 'limit', limits: toSizeLimits(limits) };
+  if (derived.width > native.width || derived.height > native.height) return { kind: 'enlarges' };
+  if (Math.min(derived.width, derived.height) < 1) return { kind: 'unsupported' };
+  return { kind: 'fits', ...derived, reshaped: false };
+}
+
+function fitBothAxes(native: Coverage, box: DeviceSize, fit: FitMode): FitResult {
+  const limits = native.limits;
+  if (!limits) return { kind: 'unsupported' };
+  const inside = proportionalInside(native, box);
+  const fitsSource = box.width <= native.width && box.height <= native.height;
+  const proportional =
+    (box.width === native.width && box.height === native.height) ||
+    (fitsSource && withinOnePixel(box, inside));
+  const out = fit === 'inside' && !proportional ? inside : box;
+  if (exceedsLimits(out, limits)) return { kind: 'limit', limits: toSizeLimits(limits) };
+  if (out.width > native.width || out.height > native.height) return { kind: 'enlarges' };
+  if (Math.min(out.width, out.height) < 1 || Math.min(inside.width, inside.height) < 1)
+    return { kind: 'unsupported' };
+  if (!limits.fits.includes(fit.toUpperCase() as Uppercase<FitMode>)) return { kind: 'fit' };
+  const reshaped = fit === 'inside' ? out.width !== box.width || out.height !== box.height : !proportional;
+  return { kind: 'fits', ...out, reshaped };
 }
 
 const area = ({ width, height }: DeviceSize) => width * height;
 
-/** The size an output gets inside a box. Asset uses the smallest picture that is large enough. */
-export function fitOffer({ coverage }: Offer, box: DeviceSize): Fit {
+/** The size an output gets for a requested size and fit. Asset uses the smallest adequate picture. */
+export function fitOffer({ coverage }: Offer, size: SizeSpec, fit: FitMode): FitResult {
   const fits = [...coverage]
     .sort((a, b) => area(a) - area(b))
-    .map((native) => fitFrom(native, box));
+    .map((native) =>
+      size.width !== undefined && size.height !== undefined
+        ? fitBothAxes(native, { width: size.width, height: size.height }, fit)
+        : fitSingleAxis(native, size)
+    );
   return (
     fits.find(({ kind }) => kind === 'fits') ??
-    fits.find(({ kind }) => kind === 'unsupported') ?? { kind: 'enlarges' }
+    fits.find(({ kind }) => kind === 'limit') ??
+    fits.find(({ kind }) => kind === 'fit') ??
+    fits.find(({ kind }) => kind === 'enlarges') ?? { kind: 'unsupported' }
   );
+}
+
+export interface UrlOptions {
+  readonly fit: FitMode;
+  readonly padding?: string;
+  readonly transparency?: TransparencyMode;
+  readonly background?: string;
+}
+
+function transparencyParam(
+  originalAlpha: string | null,
+  offerAlpha: string,
+  { transparency, background }: UrlOptions
+) {
+  if (transparency === 'background') return (background ?? '#ffffff').toLowerCase();
+  if (transparency === 'preserve' || transparency === 'coerce') return transparency;
+  // Preserving an opaque original would rule out larger Sources that have transparency.
+  return offerAlpha !== 'opaque' && offerAlpha === originalAlpha ? 'preserve' : 'coerce';
 }
 
 export function renditionUrl(
   original: { readonly url: string; readonly alpha: string | null },
   offer: Offer,
-  box: DeviceSize
+  size: SizeSpec,
+  urlOptions: UrlOptions
 ) {
-  // Preserving an opaque original would rule out larger Sources that have transparency.
-  const keepsTransparency = offer.alpha !== 'opaque' && offer.alpha === original.alpha;
-  const selectors = new URLSearchParams({
-    w: String(box.width),
-    h: String(box.height),
-    fit: 'inside',
-    format: offer.format,
-    range: offer.range,
-    gamut: offer.gamut,
-    motion: offer.motion,
-    transparency: keepsTransparency ? 'preserve' : 'coerce',
-  });
+  const selectors = new URLSearchParams();
+  if (size.width !== undefined) selectors.set('w', String(size.width));
+  if (size.height !== undefined) selectors.set('h', String(size.height));
+  if (size.width !== undefined && size.height !== undefined) {
+    selectors.set('fit', urlOptions.fit);
+    if (urlOptions.fit === 'contain') {
+      const padding = urlOptions.padding ?? '#000000';
+      selectors.set('padding', padding === 'transparent' ? padding : padding.toLowerCase());
+    }
+  }
+  selectors.set('format', offer.format);
+  selectors.set('range', offer.range);
+  selectors.set('gamut', offer.gamut);
+  selectors.set('motion', offer.motion);
+  selectors.set('transparency', transparencyParam(original.alpha, offer.alpha, urlOptions));
   // Asset has no selector for the two depths of a gain map.
   if (offer.depth.kind === 'SINGLE') selectors.set('depth', String(offeredBits(offer.depth)));
   return `${original.url}?${selectors}`;

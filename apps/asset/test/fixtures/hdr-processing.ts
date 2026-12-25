@@ -109,7 +109,7 @@ export async function chartSource(
   matrix = 0,
   fullRange = true,
   extra: Partial<
-    Pick<AvifEncoding, 'icc' | 'clli' | 'irot' | 'imir' | 'frames' | 'privateMetadata'>
+    Pick<AvifEncoding, 'icc' | 'clli' | 'irot' | 'imir' | 'frames' | 'chroma' | 'privateMetadata'>
   > = {},
   light: Raster = hdrChart(chart.alpha)
 ) {

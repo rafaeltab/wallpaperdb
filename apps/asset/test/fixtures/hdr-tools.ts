@@ -44,6 +44,7 @@ export interface AvifEncoding {
   readonly imir?: 0 | 1;
   /** More than one makes an image sequence that repeats the picture. */
   readonly frames?: number;
+  readonly chroma?: '444' | '420';
 }
 
 const privateXmp =
@@ -111,7 +112,7 @@ export function encodeAvif(signal: Raster, encoding: AvifEncoding): Promise<Buff
       '--qalpha',
       '100',
       '-y',
-      '444',
+      encoding.chroma ?? '444',
       '-d',
       String(encoding.bits),
       '--cicp',

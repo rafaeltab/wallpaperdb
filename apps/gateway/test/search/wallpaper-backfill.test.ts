@@ -3,6 +3,7 @@ import {
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
+import { backfillPageSchema } from '@wallpaperdb/backfill';
 import type { AssetCapabilities } from '@wallpaperdb/events';
 import { Client } from '@opensearch-project/opensearch';
 import { Redacted } from 'effect';
@@ -163,7 +164,13 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
         .poll(async () => (await gateway.inject({ url: '/ready' })).statusCode, waiting)
         .toBe(200);
 
-      expect(network.answers(), 'pages').toBe(2);
+      // Gateway may read a page again, so the number of reads is not fixed.
+      const stale = backfillPageSchema.parse(JSON.parse(network.late() ?? 'null'));
+      expect(
+        stale.entities.map(({ id }) => id),
+        'the page read before the deletions'
+      ).toEqual(expect.arrayContaining([removed.wallpaperId, assetRemoved.wallpaperId]));
+      expect(stale.nextCursor, 'another page follows').toBeDefined();
       expect(await colored(...measuredAssets), 'color records').toEqual([measured.assetId]);
       const expected = (wallpapers: typeof existing) =>
         wallpapers

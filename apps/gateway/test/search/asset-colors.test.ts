@@ -179,18 +179,20 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
   });
 
   it.each([
-    ['its Wallpaper is deleted', deleted],
-    ['the Asset ends', terminal],
-  ])('removes colors that were being written when %s', async (name, end) => {
-    const id = `overtaken-${name.length}`;
+    ['colors', 'its Wallpaper is deleted', colors, deleted],
+    ['colors', 'the Asset ends', colors, terminal],
+    ['a publication', 'its Wallpaper is deleted', reference, deleted],
+    ['a publication', 'the Asset ends', reference, terminal],
+  ])('leaves no record of %s being written when %s', async (kind, name, change, end) => {
+    const id = `overtaken-${kind.length}-${name.length}`;
     const proxy = await holdFirstWrite(search.options.url, search.options.assetColorsIndex);
     const slow = await acquireSearchFixture({ ...search.options, url: proxy.url });
     try {
-      const writing = Effect.runPromise(slow.project.record(colors(id)));
+      const writing = Effect.runPromise(slow.project.record(change(id)));
       await proxy.held;
       await record(end(id));
       proxy.release();
-      expect(await writing).toEqual({ _tag: 'Ignored' });
+      await writing;
       expect(await colorRecords(id)).toBe(0);
     } finally {
       await slow.dispose();

@@ -17,6 +17,7 @@ import type {
 } from '../../src/capabilities/projection/index.js';
 import {
   announced,
+  deleted,
   deliverableAssetDocument,
   originalOnly,
   published,
@@ -48,25 +49,48 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
       Effect.promise(() => acquireSearchFixture(indices.options)),
       (fixture) => Effect.promise(() => fixture.dispose())
     );
-    return { ...catalogue, read: (id: string) => catalogue.adapter.read.wallpaper(id) };
+    const client = yield* Effect.acquireRelease(
+      Effect.sync(() => new Client({ node: indices.options.url })),
+      (client) => Effect.promise(() => client.close())
+    );
+    return {
+      ...catalogue,
+      read: (id: string) => catalogue.adapter.read.wallpaper(id),
+      colorRecords: () =>
+        Effect.promise(async () => {
+          const { body } = await client.count({ index: indices.options.assetColorsIndex });
+          return body.count;
+        }),
+    };
   });
   wallpaperTombstoneContract(acquire);
 
-  effectIt.effect('keeps an ended Asset closed after its Wallpaper tombstone is swept', () =>
-    Effect.gen(function* () {
-      const { project, retention, read } = yield* acquire;
-      const id = 'ended';
-      const live = [published(id), announced(`asset-${id}`, '1')];
-      for (const change of live) yield* project.record(change);
-      expect(yield* read(id)).not.toBeNull();
-      yield* project.record(announced(`asset-${id}`, '2', 'terminal'));
-      yield* TestClock.adjust('14 days');
-      expect(yield* retention.sweep()).toBe(1);
-      for (const change of live) expect(yield* project.record(change)).toEqual({ _tag: 'Ignored' });
-      expect(yield* read(id)).toBeNull();
-      expect(yield* retention.sweep()).toBe(0);
-    })
-  );
+  for (const [name, end] of [
+    ['its Asset ended', (id: string) => announced(`asset-${id}`, '2', 'terminal')],
+    ['it was deleted', deleted],
+  ] as const)
+    effectIt.effect(`keeps a Wallpaper and its colors out after the sweep when ${name}`, () =>
+      Effect.gen(function* () {
+        const { project, retention, read, colorRecords } = yield* acquire;
+        const id = 'ended';
+        const live = [
+          published(id),
+          announced(`asset-${id}`, '1'),
+          measuredAsset(`asset-${id}`, `source-${id}`),
+        ];
+        for (const change of live) yield* project.record(change);
+        expect(yield* read(id)).not.toBeNull();
+        expect(yield* colorRecords()).toBe(1);
+        yield* project.record(end(id));
+        yield* TestClock.adjust('14 days');
+        expect(yield* retention.sweep()).toBe(1);
+        for (const change of live)
+          expect(yield* project.record(change)).toEqual({ _tag: 'Ignored' });
+        expect(yield* read(id)).toBeNull();
+        expect(yield* colorRecords()).toBe(0);
+        expect(yield* retention.sweep()).toBe(0);
+      })
+    );
 });
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {
@@ -88,12 +112,6 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     await searchFixture.destroy();
   });
 
-  const deletion = (id: string): ProjectionChange => ({
-    _tag: 'WallpaperDeleted',
-    wallpaperId: id,
-    assetId: `asset-${id}`,
-    occurrence: occurrence(`deleted-${id}`),
-  });
   async function record(change: ProjectionChange) {
     return Effect.runPromise(project.record(change));
   }
@@ -105,7 +123,7 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     return record({ ...measuredAsset(`asset-${id}`, `source-${id}`, time), descriptor });
   }
   async function remove(id: string) {
-    return record(deletion(id));
+    return record(deleted(id));
   }
   async function stored(id: string) {
     const result = await client.get({ index: searchFixture.options.wallpaperIndex, id });

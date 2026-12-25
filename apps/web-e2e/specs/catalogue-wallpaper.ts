@@ -31,7 +31,6 @@ export async function uploadWallpaper(
   page: Page,
   name: string,
   buffer: Buffer,
-  mimeType = name.endsWith(".png") ? "image/png" : "image/jpeg",
 ): Promise<PublishedWallpaper> {
   await page.goto("/web/upload");
   const published = page.waitForResponse(async (response) => {
@@ -43,9 +42,11 @@ export async function uploadWallpaper(
       return false;
     return (await response.json()).state === "published";
   });
-  await page
-    .getByTestId("file-input")
-    .setInputFiles({ name, mimeType, buffer });
+  await page.getByTestId("file-input").setInputFiles({
+    name,
+    mimeType: name.endsWith(".png") ? "image/png" : "image/jpeg",
+    buffer,
+  });
   const { wallpaperId, assetId, sourceId } = await (await published).json();
   return {
     wallpaperId: String(wallpaperId),
@@ -75,7 +76,7 @@ export async function replaceFirstSource(
   expect(accepted.body).toMatchObject({ status: "accepted" });
 }
 
-/** The grid shows exactly these Wallpapers, in this order, with their pictures. */
+/** The grid shows exactly these Wallpapers, in this order. */
 export async function expectListed(
   page: Page,
   wallpaperIds: readonly string[],
@@ -86,6 +87,7 @@ export async function expectListed(
     await expect(cards.nth(position)).toHaveAccessibleName(`Wallpaper ${id}`);
 }
 
+/** The grid shows exactly these Wallpapers, in this order, with their pictures. */
 export async function expectCards(page: Page, wallpaperIds: readonly string[]) {
   await expectListed(page, wallpaperIds);
   const cards = page.getByRole("button", { name: /^Wallpaper / });

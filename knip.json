@@ -35,6 +35,7 @@
 		},
 		"apps/asset": {
 			"entry": [
+				"src/adapters/**/*.mts",
 				"test/**/*.test.ts",
 				"vitest.mutation.config.ts",
 				"test/fixtures/attachment-server.ts",

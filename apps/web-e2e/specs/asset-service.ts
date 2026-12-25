@@ -5,8 +5,8 @@ import { expect } from "@playwright/test";
 const run = promisify(execFile);
 
 /**
- * Operator actions on this stack's Asset service container: a restart, and activating a
- * configuration as an operator does. The replacement configuration drops one wallpaper target,
+ * Operator actions on this stack's Asset service container: a restart, a stop, and activating
+ * a configuration as an operator does. The replacement configuration drops one wallpaper target,
  * which changes the materialization revision and nothing that decides delivery.
  */
 async function assetContainer() {
@@ -29,9 +29,7 @@ async function assetContainer() {
   return id;
 }
 
-export async function restartAssetService() {
-  const id = await assetContainer();
-  await run("docker", ["restart", id], { timeout: 120000 });
+async function expectHealthy(id: string) {
   await expect
     .poll(
       async () =>
@@ -41,6 +39,24 @@ export async function restartAssetService() {
       { timeout: 180000, intervals: [1000] },
     )
     .toBe("healthy");
+}
+
+export async function restartAssetService() {
+  const id = await assetContainer();
+  await run("docker", ["restart", id], { timeout: 120000 });
+  await expectHealthy(id);
+}
+
+/** Runs `during` while the Asset service is stopped, and starts it again afterwards. */
+export async function withAssetServiceStopped(during: () => Promise<void>) {
+  const id = await assetContainer();
+  await run("docker", ["stop", id], { timeout: 120000 });
+  try {
+    await during();
+  } finally {
+    await run("docker", ["start", id], { timeout: 120000 });
+    await expectHealthy(id);
+  }
 }
 
 const replacement = `

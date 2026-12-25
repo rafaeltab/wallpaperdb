@@ -5,118 +5,36 @@ import { longPicture } from "../fixtures/profile-fitting.ts";
 import { withDisposableOwner } from "../src/disposable-owner.ts";
 import { attachProfilePicture, call, signIn } from "./owner-asset.ts";
 import {
+  acceptance,
   applyPicture,
   choosePicture,
+  colorName,
+  expectShown,
+  hold,
+  isPost,
   observeUploads,
   openPictureEditor,
   ownerProfile,
   type PictureEditor,
+  pngFile,
   profilePicture,
+  save,
+  savedNotice,
   savedPicture,
+  settings,
+  webp,
 } from "./picture-editing.ts";
 import { journeyTests } from "./tags.ts";
 
 test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
-
-const colors = { red: "#ff0000", green: "#00ff00", blue: "#0000ff" };
-type Color = keyof typeof colors;
-
-const solid = (color: Color) =>
-  sharp({
-    create: {
-      width: 512,
-      height: 512,
-      channels: 3,
-      background: colors[color],
-    },
-  });
-const webp = (color: Color) => solid(color).webp({ lossless: true }).toBuffer();
-const file = async (color: Color) => ({
-  name: `${color}.png`,
-  mimeType: "image/png",
-  buffer: await solid(color).png().toBuffer(),
-});
-
-function colorName([red, green, blue]: number[]) {
-  if (red > 200 && green < 60 && blue < 60) return "red";
-  if (green > 200 && red < 60 && blue < 60) return "green";
-  if (blue > 200 && red < 60 && green < 60) return "blue";
-  return `rgb(${red},${green},${blue})`;
-}
-
-/** What the page shows in the Profile's own slot: the Asset and the color it paints. */
-async function expectShown(page: Page, assetId: unknown, color: Color) {
-  await expect
-    .poll(
-      async () => {
-        const shown = await profilePicture(page)
-          .locator("img")
-          .evaluateAll((images) =>
-            images.map((image) => {
-              if (!(image instanceof HTMLImageElement) || !image.naturalWidth)
-                return null;
-              const canvas = document.createElement("canvas");
-              const context = canvas.getContext("2d");
-              if (!context) throw new Error("Missing canvas");
-              context.drawImage(image, 0, 0);
-              return {
-                path: new URL(image.currentSrc).pathname,
-                pixel: [...context.getImageData(20, 20, 1, 1).data],
-                visible: getComputedStyle(image).opacity === "1",
-              };
-            }),
-          );
-        return shown.map(
-          (image) =>
-            image?.visible && `${image.path} ${colorName(image.pixel)}`,
-        );
-      },
-      { timeout: 30000 },
-    )
-    .toEqual([`/asset/assets/${String(assetId)} ${color}`]);
-}
 
 async function savedColor(page: Page, assetId: unknown) {
   const { channels } = await sharp(await savedPicture(page, assetId)).stats();
   return colorName(channels.map(({ mean }) => mean));
 }
 
-/** Holds matching requests or their responses until released. */
-async function hold(
-  page: Page,
-  url: RegExp,
-  matches: (route: Route) => boolean,
-) {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let reached = () => {};
-  const held = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  await page.route(url, async (route) => {
-    if (!matches(route)) return route.fallback();
-    reached();
-    await released;
-    // The page may have cancelled the request while it was held.
-    await route.continue().catch(() => undefined);
-  });
-  return { held, release };
-}
-
-const acceptance = /\/source-candidates\/[^/]+\/accept$/;
 const bytes = /\/source-candidates\/[^/]+\/bytes$/;
-const isPost = (route: Route) => route.request().method() === "POST";
 const isPut = (route: Route) => route.request().method() === "PUT";
-
-const settings = "/web/settings/profile";
-const savedNotice = (page: Page) => page.getByText("Profile picture saved");
-
-async function save(editor: PictureEditor, color: Color) {
-  await choosePicture(editor, await file(color));
-  await applyPicture(editor);
-}
 
 test(
   "A first picture is reported as saved only once the Profile has it",
@@ -387,7 +305,7 @@ test(
 
       // Without a current picture, cancelling also gives up the new Asset.
       let editor = await openPictureEditor(page);
-      await choosePicture(editor, await file("green"));
+      await choosePicture(editor, await pngFile("green"));
       await cancelUpload(page, editor);
       expect(attachments).toHaveLength(1);
       expect(
@@ -425,7 +343,7 @@ test(
       await cancel(editor);
       await expect(editor).not.toBeVisible();
       editor = await openPictureEditor(page);
-      await choosePicture(editor, await file("blue"));
+      await choosePicture(editor, await pngFile("blue"));
       await cancelUpload(page, editor);
       await page.keyboard.press("Escape");
       await expect(editor).not.toBeVisible();

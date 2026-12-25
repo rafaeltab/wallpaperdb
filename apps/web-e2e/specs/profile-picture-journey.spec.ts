@@ -14,6 +14,7 @@ import {
   type PictureEditor,
   type PictureFile,
   profilePicture,
+  removePicture,
   savedPicture,
 } from "./picture-editing.ts";
 import { journeyTests } from "./tags.ts";
@@ -216,42 +217,6 @@ async function fixture(name: string, mimeType: string): Promise<PictureFile> {
     mimeType,
     buffer: await readFile(new URL(`../fixtures/${name}`, import.meta.url)),
   };
-}
-
-async function removePicture(page: Page) {
-  await page
-    .getByRole("button", { name: "Edit profile picture", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", {
-    name: "Profile picture",
-    exact: true,
-  });
-  await expect(dialog).toBeVisible();
-  const remove = dialog.getByRole("button", {
-    name: "Reset",
-    exact: true,
-  });
-  if (!(await remove.count())) {
-    await page.keyboard.press("Escape");
-    return;
-  }
-  await remove.click();
-  const confirmation = page.getByRole("alertdialog", {
-    name: "Use a generated avatar?",
-    exact: true,
-  });
-  const removed = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/user/profile/me/picture") &&
-      response.request().method() === "DELETE",
-  );
-  await confirmation
-    .getByRole("button", { name: "Use generated avatar", exact: true })
-    .click();
-  const response = await removed;
-  expect(response.ok()).toBe(true);
-  await expect(dialog).not.toBeVisible();
-  expect((await response.json()).pictureAssetId).toBeNull();
 }
 
 function profilePictureImage(page: Page) {

@@ -242,8 +242,12 @@ test(
 
       await page.goto(settings);
       const editor = await openPictureEditor(page);
-      await page.route(bytes, (route) => route.fulfill({ status: 503 }), {
-        times: 1,
+      // With `times: 1`, Playwright can lose the request that follows the last mocked one.
+      let failing = true;
+      await page.route(bytes, (route) => {
+        if (!failing) return route.fallback();
+        failing = false;
+        return route.fulfill({ status: 503 });
       });
       await save(editor, "blue");
       await expect(editor.getByRole("alert")).toBeVisible();

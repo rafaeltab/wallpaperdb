@@ -25,6 +25,7 @@ CRAP_THRESHOLD       ?= 12
 export COMPOSE_PROJECT_NAME
 export INGRESS_PORT
 export POSTGRES_HOST_PORT
+export NATS_HOST_PORT
 export CRAP_THRESHOLD
 
 # Convenience shorthand for all infra docker compose commands.

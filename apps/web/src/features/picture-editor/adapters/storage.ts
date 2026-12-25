@@ -101,6 +101,8 @@ function picturePolicy(value: unknown): PicturePolicy {
   const { admission, temporaryInput } = object(policy);
   const maxFrames = positive(object(animation).maxFrames);
   const maxPixels = positive(object(animation).maxPixels);
+  const temporaryLimitsObject = object(temporaryLimits);
+  const temporaryAnimation = object(temporaryLimitsObject.animation);
   const { squareSize, maxBytes, sourceModels } = object(admission);
   if (!Array.isArray(sourceModels) || !sourceModels.includes('sdr-webp')) throw malformed();
   const size = positive(squareSize);
@@ -115,8 +117,11 @@ function picturePolicy(value: unknown): PicturePolicy {
       models: framed.map(({ model }) => model),
       formats: [...new Set(framed.map(({ format }) => format))],
       maxBytes: positive(object(temporaryInput).maxBytes),
-      maxPixels: positive(object(temporaryLimits).maxPixels),
-      animation: { maxFrames, maxPixels },
+      maxPixels: positive(temporaryLimitsObject.maxPixels),
+      animation: {
+        maxFrames: positive(temporaryAnimation.maxFrames),
+        maxPixels: positive(temporaryAnimation.maxPixels),
+      },
     },
     animation: {
       available: sourceModels.includes('animated-sdr-webp'),

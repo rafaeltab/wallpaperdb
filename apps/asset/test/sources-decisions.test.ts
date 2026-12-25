@@ -1,42 +1,44 @@
+import { Clock, Effect, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
+import { describe, expect, it } from 'vitest';
+import { AuthorAuthentication } from '../src/adapters/authors/index.js';
+import { Availability } from '../src/capabilities/availability/index.js';
+import {
+  initialSourcePolicies,
+  MandatoryInspection,
+  SourceBytes,
+  type SourceConfirmation,
+  type SourceFacts,
+  SourceFailure,
+  type SourcePolicy,
+  type SourceState,
+  SourceStore,
+  Sources,
+  type SourcesPort,
+  sourcesLayer,
+} from '../src/capabilities/sources/index.js';
+import { createHttpApp } from '../src/http/index.js';
+import { controlledBytes } from './fixtures/controlled-bytes.js';
 import {
   controlledSources,
   unusedMaterializedBytesLayer,
   unusedRenditionProcessorLayer,
 } from './fixtures/controlled-sources.js';
-import { controlledBytes } from './fixtures/controlled-bytes.js';
-import { createHttpApp } from '../src/http/index.js';
-import { AuthorAuthentication } from '../src/adapters/authors/index.js';
-import { Availability } from '../src/capabilities/availability/index.js';
-import { Clock, Effect, Layer, ManagedRuntime } from 'effect';
-import { TestClock } from 'effect/testing';
-import { describe, expect, it } from 'vitest';
-import {
-  Sources,
-  SourceStore,
-  SourceBytes,
-  MandatoryInspection,
-  SourceFailure,
-  sourcesLayer,
-  type SourceState,
-  type SourceConfirmation,
-  type SourceFacts,
-  type SourcesPort,
-} from '../src/capabilities/sources/index.js';
-import { initialSourcePolicies, type SourcePolicy } from '../src/capabilities/sources/index.js';
 import { capabilityTests } from './helpers/tags.js';
+
 const owner = { namespace: 'clerk', subject: 'owner' };
 const intent = { operation: 'add' as const, expectedSourceSetRevision: '0' };
 
 it('exposes the active policy to owners of configured types', capabilityTests, async () => {
   const f = fixture();
   try {
-    const read = (type: string, subject = owner.subject) =>
-      f.call((s) => s.policy({ ...owner, subject }, type));
+    const read = (t: string, subject = owner.subject) =>
+      f.call((s) => s.policy({ ...owner, subject }, t));
     expect(await read('wallpaper')).toEqual({
       kind: 'policy',
       policy: initialSourcePolicies.wallpaper,
       animation: { maxFrames: 10000, maxPixels: 50000000 },
-      temporaryInput: { maxPixels: 16777216 },
+      temporaryInput: { maxPixels: 16777216, animation: { maxFrames: 95, maxPixels: 25000000 } },
       revision: 'one',
     });
     expect(await read('toString')).toEqual({ kind: 'unavailable' });

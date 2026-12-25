@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Cause, Effect, Layer } from 'effect';
 import {
   animationWithinLimits,
-  initialRenditionLimits,
+  hdrPictureCropAnimationLimits,
   maxHdrSourcePixels,
   PictureCrop,
   type PictureCropJob,
@@ -113,7 +113,7 @@ const cropGraph =
  * crop owns a scratch directory counted against the staged-byte budget and removed when it
  * ends, by success, failure, cancellation, deadline or shutdown. */
 export function pictureCropLayer(options: Options) {
-  const animationLimits = options.animationLimits ?? initialRenditionLimits;
+  const animationLimits = options.animationLimits ?? hdrPictureCropAnimationLimits;
   return Layer.effect(
     PictureCrop,
     Effect.gen(function* () {

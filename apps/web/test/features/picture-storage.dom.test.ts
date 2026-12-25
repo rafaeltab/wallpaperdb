@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pictureStorage } from '@/features/picture-editor/adapters/storage';
 import type { PictureRegion } from '@/features/picture-editor';
+import { pictureStorage } from '@/features/picture-editor/adapters/storage';
 import type { Profile } from '@/lib/api/user';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -97,7 +97,7 @@ describe('picture policy', drivenAdapterUnitTests, () => {
       temporaryInput: { maxBytes: 5678 },
     },
     animation: { maxFrames: 10000, maxPixels: 50000000 },
-    temporaryInput: { maxPixels: 9012 },
+    temporaryInput: { maxPixels: 9012, animation: { maxFrames: 95, maxPixels: 25000000 } },
     revision: '7',
   };
 
@@ -112,7 +112,7 @@ describe('picture policy', drivenAdapterUnitTests, () => {
         formats: ['image/avif'],
         maxBytes: 5678,
         maxPixels: 9012,
-        animation: { maxFrames: 10000, maxPixels: 50000000 },
+        animation: { maxFrames: 95, maxPixels: 25000000 },
       },
       // 762 frames of 256x256 fit in 50 million pixels.
       animation: { available: true, maxFrames: 762 },
@@ -160,6 +160,8 @@ describe('picture policy', drivenAdapterUnitTests, () => {
     {},
     { ...policy, animation: undefined },
     { ...policy, temporaryInput: undefined },
+    { ...policy, temporaryInput: { maxPixels: 9012 } },
+    { ...policy, temporaryInput: { maxPixels: 9012, animation: { maxFrames: 0, maxPixels: 10 } } },
     { ...policy, animation: { maxFrames: 10, maxPixels: 0 } },
     { ...policy, policy: { ...policy.policy, temporaryInput: undefined } },
     {

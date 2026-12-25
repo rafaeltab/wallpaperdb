@@ -104,13 +104,12 @@ async function persistIntentTransition(
 }
 
 function assertLockedAttachment(
-  profile: AttachmentProfile | null,
+  profile: AttachmentProfile,
   slotIntentId: string | undefined,
   intent: AttachmentTransition<unknown>['intent'],
   attachment: NonNullable<AttachmentTransition<unknown>['attach']>
 ): void {
   if (
-    !profile ||
     !intent ||
     slotIntentId !== intent.id ||
     profile.version !== intent.expectedVersion ||

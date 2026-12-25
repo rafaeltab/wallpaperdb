@@ -23,8 +23,9 @@ import {
   runNativeChild,
   stageBounded,
 } from '../native/index.js';
-import { transformAnimatedHdrAvif, transformAnimatedHdrAvifToWebp } from './hdr-avif-animation.js';
+import { transformAnimatedHdrAvif } from './hdr-avif-animation.js';
 import { hdrResizeFilterGraph, hdrToSdrFilterGraph, sdrCodings } from './hdr-avif-filters.js';
+import { transformAnimatedHdrAvifToWebp } from './hdr-webp-animation.js';
 
 class HdrAvifError extends Error {
   readonly _tag = 'HdrAvifError';

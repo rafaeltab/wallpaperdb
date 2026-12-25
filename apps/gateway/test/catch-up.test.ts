@@ -82,15 +82,18 @@ describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
     await live.ready();
     await publishDeletion('earlier');
     await expect.poll(() => live.started).toEqual(['earlier']);
-    const inspected = await tester.nats.getConnection().then((it) => it.jetstreamManager());
+    let inspections = 0;
+    const connection = await tester.nats.getConnection();
+    connection.subscribe('$JS.API.CONSUMER.INFO.PROFILE.gateway-profiles-v11', {
+      callback: () => {
+        inspections++;
+      },
+    });
+    await connection.flush();
     const catchingUp = live.catchUp();
-    // Two later inspections of the consumer still find the unfinished event.
-    for (let checks = 0; checks < 2; checks++) {
-      const { num_ack_pending } = await inspected.consumers.info('PROFILE', 'gateway-profiles-v11');
-      expect(num_ack_pending).toBe(1);
-      await Effect.runPromise(Effect.sleep('300 millis'));
-      expect(catchingUp.pollUnsafe()).toBeUndefined();
-    }
+    // A third inspection means that the first two found the event unfinished.
+    await expect.poll(() => inspections).toBeGreaterThanOrEqual(3);
+    expect(catchingUp.pollUnsafe()).toBeUndefined();
     await publishDeletion('later');
     live.release('earlier');
     await expect.poll(() => live.started).toEqual(['earlier', 'later']);

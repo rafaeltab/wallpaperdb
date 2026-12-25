@@ -1,4 +1,5 @@
 export type {
+  BackfillOperator,
   BackfillPage,
   BackfillRecord,
   BackfillRun,

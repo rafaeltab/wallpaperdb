@@ -5,6 +5,7 @@ import {
   backfillPath,
 } from '@wallpaperdb/backfill';
 import { Data, Effect } from 'effect';
+import { z } from 'zod';
 import {
   type BackfillPage,
   type BackfillSource,
@@ -20,11 +21,14 @@ export interface OwnerCollection {
   toChange(entity: BackfillEntity): ProjectionChange | undefined;
 }
 
+/** How `fetch` reports a system error such as ECONNREFUSED. */
+const transportCause = z.object({ cause: z.object({ code: z.string().regex(/^[A-Z0-9_]+$/) }) });
+
 const pageSize = 100;
 const timeoutMs = 30_000;
 
 class OwnerReadError extends Data.TaggedError('OwnerReadError')<{
-  readonly category: 'configuration' | 'response' | 'invalid-page' | 'invalid-snapshot';
+  readonly category: 'configuration' | 'response' | 'invalid-page';
   readonly status?: number;
 }> {}
 
@@ -37,7 +41,8 @@ function diagnostic(cause: unknown) {
     };
   if (cause instanceof DOMException && cause.name === 'TimeoutError')
     return { category: 'timeout' };
-  return { category: 'transport' };
+  const parsed = transportCause.safeParse(cause);
+  return { category: 'transport', ...(parsed.success ? { code: parsed.data.cause.code } : {}) };
 }
 
 export function httpBackfillSource(
@@ -49,7 +54,7 @@ export function httpBackfillSource(
     cursor: string | undefined,
     traceparent: string,
     interrupted: AbortSignal
-  ): Promise<BackfillPage> => {
+  ) => {
     if (token === undefined) throw new OwnerReadError({ category: 'configuration' });
     const body: BackfillRequest = {
       limit: pageSize,
@@ -70,15 +75,14 @@ export function httpBackfillSource(
       await response.body?.cancel();
       throw new OwnerReadError({ category: 'response', status: response.status });
     }
-    const page = backfillPageSchema.safeParse(await response.json());
+    const page = backfillPageSchema.safeParse(
+      await response.json().catch((cause: unknown) => {
+        if (cause instanceof SyntaxError) return undefined;
+        throw cause;
+      })
+    );
     if (!page.success) throw new OwnerReadError({ category: 'invalid-page' });
-    const changes = page.data.entities.map(({ id, revision, snapshot }) => {
-      const change = toChange({ id, revision, snapshot });
-      if (change === undefined) throw new OwnerReadError({ category: 'invalid-snapshot' });
-      return change;
-    });
-    const { nextCursor } = page.data;
-    return { changes, ...(nextCursor === undefined ? {} : { next: nextCursor }) };
+    return page.data;
   };
   return {
     name: collection,
@@ -86,10 +90,22 @@ export function httpBackfillSource(
       const span = yield* Effect.currentSpan.pipe(Effect.orDie);
       yield* Effect.annotateCurrentSpan('backfill.source', collection);
       const traceparent = `00-${span.traceId}-${span.spanId}-${span.sampled ? '01' : '00'}`;
-      return yield* Effect.tryPromise({
+      const { entities, nextCursor } = yield* Effect.tryPromise({
         try: (signal) => request(cursor, traceparent, signal),
         catch: (cause) => new BackfillSourceUnavailable({ cause: diagnostic(cause) }),
       });
+      const changes: ProjectionChange[] = [];
+      for (const { id, revision, snapshot } of entities) {
+        const change = toChange({ id, revision, snapshot });
+        if (change === undefined)
+          return yield* new BackfillSourceUnavailable({ cause: { category: 'invalid-snapshot' } });
+        changes.push(change);
+      }
+      const page: BackfillPage = {
+        changes,
+        ...(nextCursor === undefined ? {} : { next: nextCursor }),
+      };
+      return page;
     }),
   };
 }

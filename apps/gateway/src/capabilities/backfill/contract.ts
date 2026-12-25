@@ -109,12 +109,22 @@ export type BackfillStart =
   | { readonly _tag: 'AlreadyRunning' }
   | { readonly _tag: 'UnknownSource' };
 
+/** Someone allowed to run backfills and see their state. */
+export interface BackfillOperator {
+  readonly operator: string;
+}
+
 export interface Backfills {
   /** Whether visitors can see a complete catalogue. Once complete, it stays complete. */
   catalogue(): Effect.Effect<CatalogueState>;
   /** Runs one source from its first page. The run continues after this returns. */
-  start(source: string): Effect.Effect<BackfillStart, BackfillStoreUnavailable>;
-  status(): Effect.Effect<readonly BackfillStatus[], BackfillStoreUnavailable>;
+  start(
+    operator: BackfillOperator,
+    source: string
+  ): Effect.Effect<BackfillStart, BackfillStoreUnavailable>;
+  status(
+    operator: BackfillOperator
+  ): Effect.Effect<readonly BackfillStatus[], BackfillStoreUnavailable>;
   /** Moves an incomplete catalogue one step closer to complete. */
   advance(): Effect.Effect<void, BackfillStoreUnavailable | LiveProjectionUnavailable>;
 }

@@ -129,9 +129,9 @@ it.each([
 it.each([
   ['delay-seconds', '12', 12],
   ['future HTTP-date', 'Fri, 25 Dec 2026 12:00:10 GMT', 10],
-  ['zero seconds', '0', undefined],
+  ['zero seconds', '0', 0],
   ['negative seconds', '-5', undefined],
-  ['past HTTP-date', 'Fri, 25 Dec 2026 11:59:50 GMT', undefined],
+  ['past HTTP-date', 'Fri, 25 Dec 2026 11:59:50 GMT', 0],
   ['invalid header', 'not-a-date', undefined],
   ['blank header', '   ', undefined],
 ])(

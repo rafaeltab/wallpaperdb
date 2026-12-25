@@ -82,9 +82,10 @@ function retryAfterSeconds(header: string | null): number | undefined {
   const trimmed = header?.trim();
   if (!trimmed) return undefined;
   const seconds = Number(trimmed);
-  if (Number.isFinite(seconds)) return seconds > 0 ? seconds : undefined;
-  const remaining = Math.ceil((Date.parse(trimmed) - Date.now()) / 1000);
-  return remaining > 0 ? remaining : undefined;
+  if (Number.isFinite(seconds)) return seconds >= 0 ? seconds : undefined;
+  const date = Date.parse(trimmed);
+  if (!Number.isFinite(date)) return undefined;
+  return Math.max(0, Math.ceil((date - Date.now()) / 1000));
 }
 function responseError({ status, headers }: Response, sourceManagement: boolean): Error {
   if (sourceManagement && (status === 409 || status === 422))

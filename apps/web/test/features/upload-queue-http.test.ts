@@ -396,6 +396,43 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
     expect(new Set(keys).size).toBe(2);
   });
 
+  it.each([
+    [
+      'zero Retry-After',
+      () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } }),
+    ],
+    [
+      'elapsed HTTP-date Retry-After',
+      () =>
+        new Response(null, {
+          status: 503,
+          headers: { 'Retry-After': new Date(Date.now() - 5000).toUTCString() },
+        }),
+    ],
+  ])(
+    'retries immediately on %s instead of waiting for the fallback cooldown',
+    async (_name, reply) => {
+      const { keys, held } = services();
+      const respond = fetch;
+      let failedOnce = false;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url === '/wallpaper/wallpapers' && !failedOnce) {
+          failedOnce = true;
+          return reply();
+        }
+        return respond(url, init);
+      });
+      const queue = createBrowserUploadQueue();
+      queue.activate();
+      queue.addFiles(images(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(keys).toHaveLength(1);
+      held[0].release();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(queue.getSnapshot().counts).toMatchObject({ total: 1, success: 1 });
+    }
+  );
+
   it('waits a minute after a rate limit that does not say how long', async () => {
     const { keys } = services();
     const respond = fetch;

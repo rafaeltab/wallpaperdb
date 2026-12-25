@@ -65,13 +65,21 @@ const searchArguments = Schema.Struct({
           motion: nullableOptional(Schema.Literals(['STATIC', 'ANIMATED'])),
           range: nullableOptional(Schema.Literals(['SDR', 'HDR'])),
           transparency: nullableOptional(Schema.Literals(['OPAQUE', 'TRANSPARENT'])),
+          coverage: nullableOptional(
+            Schema.Struct({
+              minWidth: nullableOptional(Schema.Number),
+              minHeight: nullableOptional(Schema.Number),
+              aspectRatio: nullableOptional(
+                Schema.Struct({ width: Schema.Number, height: Schema.Number })
+              ),
+            })
+          ),
         })
       ),
       variants: nullableOptional(
         Schema.Struct({
           width: nullableOptional(Schema.Number),
           height: nullableOptional(Schema.Number),
-          aspectRatio: nullableOptional(Schema.Number),
         })
       ),
     })
@@ -126,16 +134,31 @@ const renditionMotions = { STATIC: 'static', ANIMATED: 'animated' } as const;
 const renditionRanges = { SDR: 'sdr', HDR: 'hdr' } as const;
 const renditionTransparencies = { OPAQUE: 'opaque', TRANSPARENT: 'transparent' } as const;
 
+type RenditionArguments = NonNullable<NonNullable<SearchArguments['filter']>['rendition']>;
+
+function coverageFilter({
+  minWidth,
+  minHeight,
+  aspectRatio,
+}: NonNullable<RenditionArguments['coverage']>) {
+  return {
+    minWidth: minWidth ?? undefined,
+    minHeight: minHeight ?? undefined,
+    aspectRatio: aspectRatio ?? undefined,
+  };
+}
+
 function renditionFilter(
-  rendition: NonNullable<SearchArguments['filter']>['rendition']
+  rendition: RenditionArguments | null | undefined
 ): SearchWallpapers['rendition'] {
   if (!rendition) return undefined;
-  const { format, motion, range, transparency } = rendition;
+  const { format, motion, range, transparency, coverage } = rendition;
   return {
     ...(format ? { format: renditionFormats[format] } : {}),
     ...(motion ? { motion: renditionMotions[motion] } : {}),
     ...(range ? { range: renditionRanges[range] } : {}),
     ...(transparency ? { transparency: renditionTransparencies[transparency] } : {}),
+    ...(coverage ? { coverage: coverageFilter(coverage) } : {}),
   };
 }
 
@@ -146,7 +169,6 @@ function variantFilters(
   return {
     width: variants.width ?? undefined,
     height: variants.height ?? undefined,
-    aspectRatio: variants.aspectRatio ?? undefined,
   };
 }
 

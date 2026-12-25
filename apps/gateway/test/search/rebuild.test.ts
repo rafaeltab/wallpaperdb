@@ -126,7 +126,7 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
     await drained();
     const kept = [{ wallpaperId: 'wlpr_kept' }];
     expect(await visible(rebuilt)).toEqual(kept);
-    expect(await visible(rebuilt, 'rendition:{format:PNG}')).toEqual(kept);
+    expect(await visible(rebuilt, 'rendition:{format:PNG,coverage:{minWidth:1600}}')).toEqual(kept);
     expect(await visible(rebuilt, 'rendition:{format:PNG,range:SDR}')).toEqual([]);
   });
 });

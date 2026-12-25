@@ -24,7 +24,6 @@ const assetProperties = {
  *
  * Key design decisions:
  * - variants is a nested type for independent querying
- * - aspectRatio is stored for efficient filtering
  */
 export const wallpapersIndexMapping = {
   addable: assetProperties,

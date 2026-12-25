@@ -45,6 +45,13 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     return (body.docs[0] as { _source?: Record<string, unknown> })._source;
   }
   const document = (id: string) => stored(search.options.wallpaperIndex, id);
+  async function colorRecords(id: string) {
+    const { body } = await client.count({
+      index: search.options.assetColorsIndex,
+      body: { query: { term: { assetId: `asset-${id}` } } },
+    });
+    return body.count;
+  }
   /** Each owner's facts, first in an older and then in a newer version. */
   const history = (id: string) => ({
     older: [publication(id, 1), delivery(id, '9'), colors(id, 1)],
@@ -206,9 +213,10 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     ['ended-asset', (id) => announced(`asset-${id}`, '11', 'terminal')],
     ['ended-asset-at-the-same-revision', (id) => announced(`asset-${id}`, '9', 'terminal')],
     ['ended-asset-at-an-older-revision', (id) => announced(`asset-${id}`, '8', 'terminal')],
-  ])('restores no slice after a %s, whatever its version', async (id, end) => {
+  ])('leaves and restores nothing after a %s, whatever its version', async (id, end) => {
     for (const change of history(id).older) await record(change);
     await record(end(id));
+    expect(await colorRecords(id)).toBe(0);
     const remains = { wallpaperId: id, deleted: true, deletedAt: expect.any(String) };
     expect(await document(id)).toEqual(remains);
     const late = [
@@ -224,6 +232,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     await client.delete({ index: search.options.wallpaperIndex, id, refresh: true });
     for (const change of late) await record(change);
     expect(await document(id)).toBeUndefined();
+    expect(await colorRecords(id)).toBe(0);
     expect(await read(id)).toBeNull();
   });
 });

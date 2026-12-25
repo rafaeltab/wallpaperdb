@@ -31,6 +31,9 @@ import { sourcesHarness } from './fixtures/sources-harness.js';
 import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
+/** Larger than Linux's biggest receive (32 MiB) and send (4 MiB) buffers together, so an unread
+ * response keeps its transfer open. */
+const unbufferedBytes = 48 * 1024 * 1024;
 const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
   .with(S3TesterBuilder)
@@ -182,8 +185,7 @@ it(
   'lets an accepted transfer finish past expiry, then reclaims the bytes and refuses the input',
   serviceCompositionTests,
   async () => {
-    // Larger than socket buffers, so an unread response keeps its transfer open.
-    const content = 'x'.repeat(32 * 1024 * 1024);
+    const content = 'x'.repeat(unbufferedBytes);
     const first = await acceptFirst(content);
     await replace(first.assetId, first.sourceId);
     const response = await stack.read(first.analysisInputId);
@@ -212,7 +214,7 @@ it(
   'stops protecting bytes when the caller cancels its transfer',
   serviceCompositionTests,
   async () => {
-    const first = await acceptFirst('y'.repeat(32 * 1024 * 1024));
+    const first = await acceptFirst('y'.repeat(unbufferedBytes));
     const response = await stack.read(first.analysisInputId);
     const protections = async () =>
       (await pool.query('SELECT id FROM source_reads WHERE source_id = $1', [first.sourceId])).rows

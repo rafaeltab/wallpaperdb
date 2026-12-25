@@ -178,7 +178,6 @@ function brokerError(operation: string, cause: unknown): BrokerError {
 }
 
 const subscriptions = [
-  { stream: 'WALLPAPER', subject: 'wallpaper.uploaded', durable: 'gateway-wallpaper-uploaded' },
   {
     stream: 'WALLPAPER',
     subject: 'wallpaper.colors.extracted',

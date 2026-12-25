@@ -295,8 +295,6 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
   );
   readonly apply = Effect.fn('catalogue.storage.project')((change: ProjectionChange) => {
     const operation = {
-      WallpaperUploaded: 'upsert',
-      ColorsMeasured: 'add_color_utilities',
       WallpaperPublished: 'publish',
       AssetCapabilitiesAnnounced: 'join_asset_capabilities',
       AssetColorsMeasured: 'join_asset_colors',
@@ -313,8 +311,6 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
           return yield* this.applyCapabilities(change);
         if (change._tag === 'AssetColorsMeasured')
           return projectionWrite(yield* this.applyAssetColors(change));
-        if (change._tag !== 'ProfilePublished')
-          return projectionWrite(yield* this.applyWallpaper(change));
         const result = yield* this.request(() =>
           this.client.update({
             index: this.profilesIndex,

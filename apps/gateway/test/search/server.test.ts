@@ -215,13 +215,13 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
     const headerSecret = 'startup-private-retained-header';
     const payload = Buffer.alloc(65520, 0x78);
     payload.write(payloadSecret);
-    const messageHeaders = headers();
-    messageHeaders.set('X-Private', headerSecret);
+    const hdrs = headers();
+    hdrs.set('X-Private', headerSecret);
     const headerBytes = Buffer.byteLength(`NATS/1.0\r\nX-Private: ${headerSecret}\r\n\r\n`);
     const published = await (await tester.nats.getJsClient()).publish(
-      'wallpaper.uploaded',
+      'wallpaper.published',
       payload,
-      { headers: messageHeaders }
+      { headers: hdrs }
     );
     try {
       const { output, failures } = await failedExecutable({});

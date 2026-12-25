@@ -19,15 +19,13 @@ function validPair(coverage: number, quality: number): boolean {
   );
 }
 export function compatibleMeasurements(
-  change: Extract<ProjectionChange, { _tag: 'ColorsMeasured' | 'AssetColorsMeasured' }>
+  change: Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }>
 ): boolean {
   const { descriptor, provenance } = change;
   if (
     descriptor.version !== COLOR_MEASUREMENT_VERSION ||
     descriptor.sampleCount !== 16384 ||
     descriptor.layers.length !== 5 ||
-    (change._tag === 'ColorsMeasured' &&
-      (change.original.owner !== 'ingestor' || change.original.id !== change.wallpaperId)) ||
     provenance.referenceCommit !== COLOR_REFERENCE_COMMIT ||
     provenance.anchorsSha256 !== COLOR_ANCHORS_SHA256 ||
     !/^[a-f0-9]{64}$/.test(provenance.originalSha256)

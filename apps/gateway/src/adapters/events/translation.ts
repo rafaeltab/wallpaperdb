@@ -6,13 +6,11 @@ import {
   PublicProfileSnapshotSchema,
   WallpaperColorsExtractedEventSchema,
   WallpaperPublishedSchema,
-  WallpaperUploadedEventSchema,
   type AssetCapabilities,
   type ProfileUpdatedEvent,
   type PublicProfileSnapshot,
   type WallpaperColorsExtractedEvent,
   type WallpaperPublished,
-  type WallpaperUploadedEvent,
 } from '@wallpaperdb/events';
 import { DateTime, Option, Predicate, Schema, SchemaGetter } from 'effect';
 import type { MsgHdrs } from 'nats';
@@ -73,7 +71,6 @@ const capabilitiesEvent = BaseEventSchema.extend({
 }).passthrough();
 const historicalProfile = PublicProfileSnapshotSchema.strip();
 type LegacyEvent =
-  | WallpaperUploadedEvent
   | WallpaperColorsExtractedEvent
   | ProfileUpdatedEvent
   | (WallpaperPublished & {
@@ -107,8 +104,6 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
   const base = BaseEventSchema.safeParse(value);
   if (!base.success) return undefined;
   switch (base.data.eventType) {
-    case 'wallpaper.uploaded':
-      return WallpaperUploadedEventSchema.safeParse(value).data;
     case 'wallpaper.colors.extracted':
       return WallpaperColorsExtractedEventSchema.safeParse(value).data;
     case 'wallpaper.published':
@@ -197,8 +192,6 @@ function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
   switch (eventType) {
     case 'asset.capabilities':
       return undefined;
-    case 'wallpaper.uploaded':
-      return 'wallpaperdb/ingestor';
     case 'wallpaper.colors.extracted':
       return 'wallpaperdb/color-extractor';
     case 'wallpaper.published':
@@ -211,14 +204,6 @@ function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
 
 function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange {
   switch (event.eventType) {
-    case 'wallpaper.uploaded':
-      return {
-        _tag: 'WallpaperUploaded',
-        occurrence,
-        wallpaperId: event.wallpaper.id,
-        profileId: event.wallpaper.userId,
-        uploadedAt: DateTime.formatIso(DateTime.makeUnsafe(event.wallpaper.uploadedAt)),
-      };
     case 'wallpaper.published':
       return {
         _tag: 'WallpaperPublished',
@@ -231,21 +216,12 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
     case 'asset.capabilities':
       return { _tag: 'AssetCapabilitiesAnnounced', occurrence, snapshot: event.snapshot };
     case 'wallpaper.colors.extracted':
-      if (event.schemaVersion === 2)
-        return {
-          _tag: 'AssetColorsMeasured',
-          occurrence,
-          assetId: event.assetId,
-          sourceId: event.sourceId,
-          descriptor: event.measurements,
-          provenance: event.provenance,
-        };
       return {
-        _tag: 'ColorsMeasured',
+        _tag: 'AssetColorsMeasured',
         occurrence,
-        wallpaperId: event.wallpaperId,
+        assetId: event.assetId,
+        sourceId: event.sourceId,
         descriptor: event.measurements,
-        original: event.original,
         provenance: event.provenance,
       };
     case 'profile.created':

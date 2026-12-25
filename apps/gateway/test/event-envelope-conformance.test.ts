@@ -1,17 +1,17 @@
-import { uploadEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
+import { publicationEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
 import { expect, it } from 'vitest';
 import { Effect } from 'effect';
 import { deliverProjection } from '../src/adapters/events/index.js';
 import { ProjectCatalogue, type ProjectionChange } from '../src/capabilities/projection/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
-it.each(uploadEnvelopeConformance())(
+it.each(publicationEnvelopeConformance())(
   '$name',
   drivingAdapterUnitTests,
   async ({ payload, metadata, accepted, expected }) => {
     const changes: ProjectionChange[] = [];
     const result = await Effect.runPromise(
       deliverProjection({
-        subject: 'wallpaper.uploaded',
+        subject: 'wallpaper.published',
         payload,
         headers: metadata,
         attempt: 1,

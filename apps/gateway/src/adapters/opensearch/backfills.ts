@@ -1,5 +1,5 @@
 import type { Client } from '@opensearch-project/opensearch';
-import { Effect, Schema } from 'effect';
+import { Effect, Option, Schedule, Schema } from 'effect';
 import {
   type BackfillRecord,
   BackfillStore,
@@ -7,7 +7,7 @@ import {
 } from '../../capabilities/backfill/index.js';
 import { storageError, timestamp, updateResponse } from './documents.js';
 import { type IndexBuild, startupFailure } from './indices.js';
-import type { SearchRequest } from './conditional-write.js';
+import type { SearchRequest, SearchRequestError } from './conditional-write.js';
 import { measure } from './telemetry.js';
 
 const runsIndex = 'gateway_backfills';
@@ -69,6 +69,28 @@ export interface FilledIndex {
   readonly sources: readonly string[];
 }
 
+const failureOf = (error: SearchRequestError) => Option.getOrUndefined(storageError(error.cause));
+
+/** Looks before it creates, because OpenSearch can refuse new indices while existing ones work. */
+const ensureRunsIndex = Effect.fnUntraced(function* (request: SearchRequest, client: Client) {
+  const exists = yield* request(() => client.indices.exists({ index: runsIndex })).pipe(
+    Effect.mapError((cause) => startupFailure('inspect-index', cause, runsIndex))
+  );
+  if (exists.body) return;
+  yield* request(() =>
+    client.indices.create({
+      index: runsIndex,
+      body: { mappings: { dynamic: false, properties: {} } },
+    })
+  ).pipe(
+    Effect.catchIf(
+      (error) => failureOf(error)?.meta.body?.error?.type === 'resource_already_exists_exception',
+      () => Effect.void
+    ),
+    Effect.mapError((cause) => startupFailure('create-index', cause, runsIndex))
+  );
+});
+
 /** Records belong to one build of an index, so a recreated index needs its backfills again. */
 export const searchBackfillStore = Effect.fnUntraced(function* (
   request: SearchRequest,
@@ -83,26 +105,7 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
   const catchUps = indices.flatMap(({ build }) =>
     build.recorded ? [`${build.id}:caught-up`] : []
   );
-  if (ids.size > 0 || catchUps.length > 0)
-    yield* request(() =>
-      client.indices.create({
-        index: runsIndex,
-        body: { mappings: { dynamic: false, properties: {} } },
-      })
-    ).pipe(
-      Effect.catchIf(
-        (error) => {
-          const failure = storageError(error.cause);
-          return (
-            failure._tag === 'Some' &&
-            failure.value.meta.body?.error?.type === 'resource_already_exists_exception'
-          );
-        },
-        () => Effect.void
-      ),
-      Effect.mapError((cause) => startupFailure('create-index', cause, runsIndex))
-    );
-
+  if (ids.size > 0 || catchUps.length > 0) yield* ensureRunsIndex(request, client);
   const access = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
     measure(operation, effect).pipe(
       Effect.mapError((cause) => new BackfillStoreUnavailable({ cause }))
@@ -129,12 +132,16 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
       Effect.map(({ result }) => result !== 'noop')
     );
 
+  // Another catch-up is harmless, so unreadable records don't stop Gateway from starting.
   const caughtUp =
     catchUps.length === 0 ||
     (yield* request(() => client.mget({ index: runsIndex, body: { ids: catchUps } })).pipe(
       Effect.flatMap((response) => storedCatchUps(response.body)),
       Effect.map(({ docs }) => docs.every(({ found }) => found)),
-      Effect.mapError((cause) => startupFailure('inspect-index', cause, runsIndex))
+      Effect.retry({ schedule: Schedule.spaced('250 millis'), times: 8 }),
+      Effect.catch((error) =>
+        Effect.logWarning('Catch-up records could not be read', error).pipe(Effect.as(false))
+      )
     ));
 
   return BackfillStore.of({
@@ -185,7 +192,14 @@ export const searchBackfillStore = Effect.fnUntraced(function* (
           update(source, reportScript, {
             id,
             report: { reportedAt: now, pages, facts, ...outcome },
-          })
+          }).pipe(
+            // Without its record, the run is no longer the current one.
+            Effect.catchIf(
+              (error) =>
+                error._tag === 'SearchRequestError' && failureOf(error)?.meta.statusCode === 404,
+              () => Effect.succeed(false)
+            )
+          )
         );
       }
     ),

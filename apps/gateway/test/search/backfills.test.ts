@@ -132,7 +132,10 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
       yield* Effect.promise(() => client.indices.delete({ index: wallpaperIndex }));
       const { _meta, ...mappings } = body[wallpaperIndex].mappings;
       yield* Effect.promise(() =>
-        client.indices.create({ index: wallpaperIndex, body: { mappings } })
+        client.indices.create({
+          index: wallpaperIndex,
+          body: { settings: { 'index.mapping.total_fields.limit': 10100 }, mappings },
+        })
       );
       yield* Effect.promise(() => client.indices.create({ index: profileIndex }));
       yield* Effect.promise(() => client.close());

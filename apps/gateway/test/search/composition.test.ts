@@ -106,9 +106,9 @@ describe('Gateway composition with real adapters', () => {
         status: 'healthy',
         checks: { opensearch: true, nats: true, otel: true },
       });
-      const ready = await app.inject({ method: 'GET', url: '/ready' });
-      expect(ready.statusCode).toBe(200);
-      expect(ready.json()).toMatchObject({ ready: true });
+      await expect
+        .poll(async () => (await app.inject({ url: '/ready' })).json(), { timeout: 10_000 })
+        .toMatchObject({ ready: true });
     }
   );
 

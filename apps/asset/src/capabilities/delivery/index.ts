@@ -1,4 +1,4 @@
-export type { AssetBody, DeliveryLimits, AssetOutcome } from './contract.js';
+export type { AssetBody, AssetOutcome } from './contract.js';
 export {
   AssetReader,
   Catalog,

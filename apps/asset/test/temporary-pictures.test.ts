@@ -221,12 +221,6 @@ describe('temporary pictures', capabilityTests, () => {
       expect(await f.crop(unencodable)).toMatchObject({
         candidate: { status: 'rejected', reason: 'encoded-size-limit' },
       });
-      const demanding = await f.propose('demanding');
-      await f.send(demanding);
-      f.behavior.crop = () => Effect.succeed({ kind: 'processing-limit-exceeded' });
-      expect(await f.crop(demanding)).toMatchObject({
-        candidate: { status: 'rejected', reason: 'geometry-limit' },
-      });
     } finally {
       await f.dispose();
     }
@@ -306,6 +300,20 @@ describe('temporary pictures', capabilityTests, () => {
       expect(await f.crop(id)).toMatchObject({ candidate: { status: 'ready' } });
       expect(await f.crop(id)).toMatchObject({ candidate: { status: 'ready' } });
       expect(f.crops).toHaveLength(2);
+    } finally {
+      await f.dispose();
+    }
+  });
+
+  it('ends the candidate when its picture needs more processing than Asset allows', async () => {
+    const f = fixture();
+    try {
+      const id = await f.propose('edit');
+      await f.send(id);
+      f.behavior.crop = () => Effect.succeed({ kind: 'processing-limit-exceeded' });
+      expect(await f.crop(id)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
     } finally {
       await f.dispose();
     }

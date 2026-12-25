@@ -242,6 +242,19 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     expect(context.decodes).toEqual([]);
   });
 
+  it('frames an animated PQ picture for Asset too', async () => {
+    const context = setup();
+    const selecting = choose(context, policy, 'animated-pq-avif');
+    await expect.poll(() => context.hdrDecodes.length).toBe(1);
+    context.hdrDecodes[0].result.resolve(framed());
+    await selecting;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      refusal: null,
+      selection: { source: { original }, crop: { x: 200, y: 0, size: 400 } },
+    });
+    expect(context.decodes).toEqual([]);
+  });
+
   it('keeps a region at the edge inside the picture after rounding', async () => {
     const context = setup();
     const selecting = choose(context);

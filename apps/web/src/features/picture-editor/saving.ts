@@ -123,7 +123,7 @@ function rejectedPicture(reason: string | undefined): PictureSaveError {
     case 'encoded-size-limit':
       return new PictureSaveError(
         'rejected',
-        'This crop is too large to save. Your edit is still here. Zoom in further or choose another picture.'
+        'This crop is too large to save. Your edit is still here. Zoom in further, use a shorter or less detailed animation, or choose another picture.'
       );
     case 'invalid-image':
       return new PictureSaveError(

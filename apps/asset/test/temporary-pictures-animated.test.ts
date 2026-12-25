@@ -1,6 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { Sources, TemporaryPictures } from '../src/capabilities/sources/index.js';
+import {
+  initialRenditionLimits,
+  Sources,
+  TemporaryPictures,
+} from '../src/capabilities/sources/index.js';
 import {
   compareAppearance,
   cropSquare,
@@ -235,16 +239,16 @@ describe('animated temporary pictures in the composed service', serviceCompositi
     },
     {
       name: 'more animated pixels than Asset processes',
-      // 200 frames of 512 x 512 are above the 50 million pixel limit.
       body: () => {
+        const frames = Math.floor(initialRenditionLimits.maxAnimationPixels / (512 * 512)) + 1;
         const flat: Raster = {
           width: 512,
           height: 512,
           data: new Float64Array(512 * 512 * 4).fill(0.5),
         };
         return animate(
-          Array.from({ length: 200 }, () => flat),
-          Array.from({ length: 200 }, () => 20)
+          Array.from({ length: frames }, () => flat),
+          Array.from({ length: frames }, () => 20)
         );
       },
       reason: 'geometry-limit',

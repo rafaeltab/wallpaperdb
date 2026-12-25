@@ -189,6 +189,7 @@ export async function startMaterializationStack(
         (job) =>
           Effect.promise(() => hooks.beforeProcess(job)).pipe(Effect.andThen(process(job)));
       return RenditionProcessor.of({
+        outputKey: real.outputKey,
         qualification: real.qualification,
         process: hooked(real.process),
         forAsset: (assetId) => real.forAsset(assetId).pipe(Effect.map(hooked)),

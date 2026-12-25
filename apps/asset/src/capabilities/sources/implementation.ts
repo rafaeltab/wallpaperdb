@@ -42,6 +42,7 @@ import {
   unavailable,
 } from './candidate-changes.js';
 import { candidateUpload, sourceUpload } from './candidate-upload.js';
+import { confirmHeld, generatedValidator, plannedJob } from './generated-validator.js';
 import { protectedReads } from './protected-read.js';
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {
@@ -309,6 +310,7 @@ export function sourcesLayer(configuration: {
               extension: plan.format,
             },
           };
+        const job = plannedJob(assetId, plan, renditionLimits.maxOutputBytes);
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const release = releaseRead(readId);
@@ -318,30 +320,7 @@ export function sourcesLayer(configuration: {
               return yield* readExpired();
             }
             const processed = yield* restore(
-              processor.process({
-                assetId,
-                sourceId: plan.sourceId,
-                sourceFacts: plan.sourceFacts,
-                ...(plan.input ? { input: plan.input } : {}),
-                path: plan.path,
-                format: plan.format,
-                mimeType: plan.mimeType,
-                width: plan.width,
-                height: plan.height,
-                framing: plan.framing,
-                contentWidth: plan.contentWidth,
-                contentHeight: plan.contentHeight,
-                ...(plan.padding !== undefined ? { padding: plan.padding } : {}),
-                motion: plan.motion,
-                range: plan.range,
-                gamut: plan.gamut,
-                depth: plan.depth,
-                alpha: plan.alpha,
-                gamutOperation: plan.gamutOperation,
-                alphaOperation: plan.alphaOperation,
-                maxOutputBytes: renditionLimits.maxOutputBytes,
-                readExpiresAt: startedAt + lifetimeMs,
-              })
+              processor.process({ ...job, readExpiresAt: startedAt + lifetimeMs })
             ).pipe(Effect.onExit(() => release));
             if (processed.kind === 'output-limit-exceeded')
               return { kind: 'output-limit-exceeded' } as const;
@@ -357,13 +336,12 @@ export function sourcesLayer(configuration: {
                 persistent: true,
               });
             }
-            const validator = [
+            const validator = generatedValidator(
               plan.deliveryRevision,
-              plan.sourceId,
-              ...(plan.input ? [plan.input.materializedId] : []),
-              `${processed.facts.width}x${processed.facts.height}`,
-              processed.facts.digest,
-            ].join('.');
+              job,
+              processor.outputKey(job),
+              processed.facts.digest
+            );
             const rendition: Rendition = {
               sourceId: plan.sourceId,
               ...(plan.input ? { materializedId: plan.input.materializedId } : {}),
@@ -489,14 +467,20 @@ export function sourcesLayer(configuration: {
           assetId,
           null,
           (state) => {
-            const decision = decideRendition(
-              state,
-              request,
-              read.knownValidators,
-              renditionLimits,
-              startedAt,
-              processor.qualification,
-              { gate: reuseGate, excluded }
+            const decision = confirmHeld(
+              assetId,
+              read,
+              decideRendition(
+                state,
+                request,
+                read.knownValidators,
+                renditionLimits,
+                startedAt,
+                processor.qualification,
+                { gate: reuseGate, excluded }
+              ),
+              renditionLimits.maxOutputBytes,
+              processor
             );
             const protectedSourceId = read.bytes ? protectedSourceFor(decision) : undefined;
             // Public delivery only reads; a null state keeps it off the persistence path.

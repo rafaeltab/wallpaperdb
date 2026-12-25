@@ -23,6 +23,7 @@ export {
   type RenditionQualification,
   type QualifiedOutput,
   type RenditionProcessingJob,
+  type PlannedRenditionJob,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
   type Candidate,

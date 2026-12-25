@@ -60,13 +60,14 @@ try {
   app.post<{ Body: { contributorId: string; count: number } }>(
     '/test/publish',
     async ({ body: { contributorId, count } }) => {
-      const published = [];
-      for (let index = 0; index < count; index++) {
-        const { id, assetId } = await wallpapers.publish(contributorId, crypto.randomUUID());
-        published.push({ wallpaperId: id, assetId });
-      }
+      const ids = new Set<string>();
+      for (let index = 0; index < count; index++)
+        ids.add((await wallpapers.publish(contributorId, crypto.randomUUID())).id);
       await sendEvents();
-      return published;
+      const published = await wallpapers.creation((c) =>
+        c.listPublished({ after: undefined, limit: 1000 })
+      );
+      return published.filter(({ wallpaperId }) => ids.has(wallpaperId));
     }
   );
   app.post<{ Body: { wallpaperId: string } }>('/test/delete', async ({ body }) => {

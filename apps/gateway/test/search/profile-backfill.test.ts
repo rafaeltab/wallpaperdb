@@ -6,8 +6,8 @@ import {
 import { Redacted } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { profileCollection } from '../../src/adapters/backfill-sources/index.js';
 import { createApp } from '../../src/app.js';
+import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startUserApplication } from '../helpers/user-application.js';
@@ -60,17 +60,16 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
     await manager.streams.purge('PROFILE');
 
     const network = await slowNetwork(user.url);
+    const wallpaper = await serveEmptyOwners();
     const gateway = await createApp(
       {
         ...tester.getGatewayConfig(),
         projectionVersion: 2,
+        userServiceUrl: network.origin,
+        wallpaperServiceUrl: wallpaper.origin,
         backfillServiceToken: Redacted.make(token),
       },
-      {
-        logger: false,
-        enableOtel: false,
-        backfills: [{ index: 'profiles', ...profileCollection(network.origin) }],
-      }
+      { logger: false, enableOtel: false }
     );
     try {
       await expect.poll(network.answers, waiting).toBe(1);
@@ -113,7 +112,7 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
     } finally {
       network.deliver();
       await gateway.close();
-      await network.close();
+      await Promise.all([network.close(), wallpaper.close()]);
     }
   });
 });

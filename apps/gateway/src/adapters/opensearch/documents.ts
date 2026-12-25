@@ -8,6 +8,7 @@ import type {
   Wallpaper,
 } from '../../capabilities/catalogue/index.js';
 import type { AssetSnapshot } from '../../capabilities/projection/index.js';
+import { matchesRendition } from './rendition-filter.js';
 
 export const timestamp = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z$/),
@@ -171,12 +172,12 @@ function matchesColorScore(hit: typeof wallpaperHit.Type, color: ColorRanking): 
 }
 function matchesMetadata(hit: typeof wallpaperHit.Type, selection: SearchSelection): boolean {
   if (selection.profileId && hit._source.userId !== selection.profileId) return false;
+  if (selection.rendition && !matchesRendition(hit._source.asset?.snapshot, selection.rendition))
+    return false;
   const filters = selection.variantFilters;
   if (
     !filters ||
-    [filters.width, filters.height, filters.aspectRatio, filters.format].every(
-      (value) => value === undefined
-    )
+    [filters.width, filters.height, filters.aspectRatio].every((value) => value === undefined)
   )
     return true;
   return hit._source.variants.some(
@@ -184,8 +185,7 @@ function matchesMetadata(hit: typeof wallpaperHit.Type, selection: SearchSelecti
       (filters.width === undefined || variant.width === filters.width) &&
       (filters.height === undefined || variant.height === filters.height) &&
       (filters.aspectRatio === undefined ||
-        Math.fround(variant.aspectRatio) === Math.fround(filters.aspectRatio)) &&
-      (filters.format === undefined || variant.format === filters.format)
+        Math.fround(variant.aspectRatio) === Math.fround(filters.aspectRatio))
   );
 }
 function validHit(hit: typeof wallpaperHit.Type, selection: SearchSelection, index: string) {

@@ -13,6 +13,7 @@ import {
   wallpaperAsset,
   wallpaperAssetDocument,
 } from './documents.js';
+import { outputDocuments } from './rendition-filter.js';
 
 export const measuredColors = Schema.Struct({
   descriptor: Schema.Struct({
@@ -241,10 +242,13 @@ export function nextWallpaper(
   );
 }
 
-export function completeWallpaper(
-  snapshot: StoredWallpaper
-): StoredWallpaper & { utilities?: Record<string, number> } {
-  return 'deleted' in snapshot || snapshot.colorSnapshot === undefined
-    ? snapshot
-    : { ...snapshot, utilities: encodeColorUtilities(snapshot.colorSnapshot.descriptor) };
+/** Adds what is only searched. Every write derives it again from the stored facts. */
+export function completeWallpaper(wallpaper: StoredWallpaper): object {
+  if ('deleted' in wallpaper) return wallpaper;
+  const { asset, colorSnapshot } = wallpaper;
+  return {
+    ...wallpaper,
+    ...(asset?.snapshot && { asset: { ...asset, outputs: outputDocuments(asset.snapshot) } }),
+    ...(colorSnapshot && { utilities: encodeColorUtilities(colorSnapshot.descriptor) }),
+  };
 }

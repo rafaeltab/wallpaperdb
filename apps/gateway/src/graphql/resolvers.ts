@@ -59,12 +59,19 @@ const searchArguments = Schema.Struct({
     Schema.Struct({
       profileId: nullableOptional(Schema.String),
       userId: nullableOptional(Schema.String),
+      rendition: nullableOptional(
+        Schema.Struct({
+          format: nullableOptional(Schema.Literals(['JPG', 'PNG', 'WEBP', 'AVIF', 'GIF'])),
+          motion: nullableOptional(Schema.Literals(['STATIC', 'ANIMATED'])),
+          range: nullableOptional(Schema.Literals(['SDR', 'HDR'])),
+          transparency: nullableOptional(Schema.Literals(['OPAQUE', 'TRANSPARENT'])),
+        })
+      ),
       variants: nullableOptional(
         Schema.Struct({
           width: nullableOptional(Schema.Number),
           height: nullableOptional(Schema.Number),
           aspectRatio: nullableOptional(Schema.Number),
-          format: nullableOptional(Schema.String),
         })
       ),
     })
@@ -108,6 +115,30 @@ const colorRankingQualities = {
   STRICT: 'strict',
 } as const;
 
+const renditionFormats = {
+  JPG: 'jpg',
+  PNG: 'png',
+  WEBP: 'webp',
+  AVIF: 'avif',
+  GIF: 'gif',
+} as const;
+const renditionMotions = { STATIC: 'static', ANIMATED: 'animated' } as const;
+const renditionRanges = { SDR: 'sdr', HDR: 'hdr' } as const;
+const renditionTransparencies = { OPAQUE: 'opaque', TRANSPARENT: 'transparent' } as const;
+
+function renditionFilter(
+  rendition: NonNullable<SearchArguments['filter']>['rendition']
+): SearchWallpapers['rendition'] {
+  if (!rendition) return undefined;
+  const { format, motion, range, transparency } = rendition;
+  return {
+    ...(format ? { format: renditionFormats[format] } : {}),
+    ...(motion ? { motion: renditionMotions[motion] } : {}),
+    ...(range ? { range: renditionRanges[range] } : {}),
+    ...(transparency ? { transparency: renditionTransparencies[transparency] } : {}),
+  };
+}
+
 function variantFilters(
   variants: NonNullable<SearchArguments['filter']>['variants']
 ): SearchWallpapers['variants'] {
@@ -116,7 +147,6 @@ function variantFilters(
     width: variants.width ?? undefined,
     height: variants.height ?? undefined,
     aspectRatio: variants.aspectRatio ?? undefined,
-    format: variants.format ?? undefined,
   };
 }
 
@@ -145,6 +175,7 @@ function searchInput(input: unknown): SearchWallpapers {
     after: args.after ?? undefined,
     before: args.before ?? undefined,
     profileId: args.filter?.profileId ?? args.filter?.userId ?? undefined,
+    rendition: renditionFilter(args.filter?.rendition),
     variants: variantFilters(args.filter?.variants),
     color: colorSort(args.sort?.color),
   };

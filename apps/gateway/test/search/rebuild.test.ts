@@ -65,11 +65,13 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
     apps.push(app);
     return app;
   }
-  async function visible(app: (typeof apps)[number]) {
+  async function visible(app: (typeof apps)[number], filter = '') {
     const response = await app.inject({
       method: 'POST',
       url: '/graphql',
-      payload: { query: '{searchWallpapers(first:10){edges{node{wallpaperId}}}}' },
+      payload: {
+        query: `{searchWallpapers(filter:{${filter}},first:10){edges{node{wallpaperId}}}}`,
+      },
     });
     return response.json().data.searchWallpapers.edges.map((edge: { node: object }) => edge.node);
   }
@@ -96,7 +98,7 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
       .toBe(0);
   }
 
-  it('restores publications that an earlier version consumed and keeps ended Assets out', async () => {
+  it('restores publications that an earlier version consumed, with their filters, and keeps ended Assets out', async () => {
     await publishWallpaper('kept');
     await publishWallpaper('ended');
     // Before Gateway served published Wallpapers, it consumed both only for their colors.
@@ -122,6 +124,9 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
       await jetstream.consumers.delete(stream_name, name);
     const rebuilt = await start('rebuilt');
     await drained();
-    expect(await visible(rebuilt)).toEqual([{ wallpaperId: 'wlpr_kept' }]);
+    const kept = [{ wallpaperId: 'wlpr_kept' }];
+    expect(await visible(rebuilt)).toEqual(kept);
+    expect(await visible(rebuilt, 'rendition:{format:PNG}')).toEqual(kept);
+    expect(await visible(rebuilt, 'rendition:{format:PNG,range:SDR}')).toEqual([]);
   });
 });

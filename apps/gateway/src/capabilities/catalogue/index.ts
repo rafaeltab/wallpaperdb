@@ -10,6 +10,7 @@ export type {
   ProfileSearchBatch,
   ProfileSearchOutcome,
   ProfileSearchSelection,
+  RenditionFilter,
   SearchBatch,
   SearchOutcome,
   SearchProfiles,

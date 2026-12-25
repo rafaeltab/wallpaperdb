@@ -47,11 +47,11 @@ async function importsFrom(
 
 // classification/uncertain: service-composition/integration — statically analyses the built dist import graph without running the service; would detail/unit over build output fit better?
 it(
-  'keeps production HTTP and storage clients behind the post-SDK dynamic import',
+  'keeps production HTTP, broker and database clients behind the post-SDK dynamic import',
   serviceCompositionTests,
   async () => {
     const bootstrap = await importsFrom(resolve('dist/index.mjs'));
-    const instrumentedClients = ['fastify', '@aws-sdk/client-s3', 'nats'];
+    const instrumentedClients = ['fastify', 'nats', 'pg'];
     for (const client of instrumentedClients) expect(bootstrap.external.has(client)).toBe(false);
     const deferredClients = new Set<string>();
     for (const deferred of bootstrap.deferred) {

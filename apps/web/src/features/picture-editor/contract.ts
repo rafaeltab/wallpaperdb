@@ -27,11 +27,28 @@ export interface PictureCrop {
   lowResolution: boolean;
 }
 
-/** Asset's current limits, combined with what the local editor can read and write. */
-export interface PicturePolicy extends PictureEncodingPolicy {
-  acceptedSourceFormats: string[];
-  maxTemporaryInputBytes: number;
+/** A square part of a picture, as fractions of its displayed width and height. */
+export interface PictureRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
+
+/** What the editor accepts: the pictures it edits itself, and those that Asset crops. */
+export interface PictureSelectionPolicy {
+  acceptedSourceFormats: string[];
+  /** Asset's current limits for a picture it still has to crop. */
+  temporaryInput: {
+    readonly models: readonly HdrPictureModel[];
+    readonly formats: readonly string[];
+    readonly maxBytes: number;
+    readonly maxPixels: number;
+  };
+}
+
+/** Asset's current limits, combined with what the local editor can read and write. */
+export interface PicturePolicy extends PictureEncodingPolicy, PictureSelectionPolicy {}
 
 /** The saved Asset an edit replaces. The revision tells whether another save came first. */
 export interface PictureAsset {
@@ -47,16 +64,27 @@ export interface PictureEncodingPolicy {
   encoding: { staticQuality: number; animationQuality: number };
 }
 
-/** The editing session owns a decoded source until replacement or closure. */
-export interface PictureSource<Bytes> extends PictureDimensions {
+interface OpenPicture<Bytes> extends PictureDimensions {
   preview: Bytes;
+  dispose: () => void;
+}
+
+/** A picture the browser crops and encodes itself. */
+export interface LocalPictureSource<Bytes> extends OpenPicture<Bytes> {
   process: (
     crop: PictureCrop,
     policy: PictureEncodingPolicy,
     signal: AbortSignal
   ) => Promise<Bytes>;
-  dispose: () => void;
 }
+
+/** An HDR picture the browser only frames. Asset crops the original. */
+export interface FramedPictureSource<Bytes> extends OpenPicture<Bytes> {
+  original: Bytes;
+}
+
+/** The editing session owns a decoded source until replacement or closure. */
+export type PictureSource<Bytes> = LocalPictureSource<Bytes> | FramedPictureSource<Bytes>;
 
 /** An HDR picture that Asset can learn to crop without losing its HDR. */
 export type HdrPictureModel =
@@ -108,11 +136,27 @@ export interface PictureEditorDependencies<Input, Bytes> {
     signal: AbortSignal,
     limits: PictureDecodedLimits
   ) => Promise<PictureSource<Bytes>>;
+  /** Decodes an HDR picture only to frame it. */
+  openHdrSource: (
+    file: Input,
+    signal: AbortSignal,
+    limits: { readonly maxPixels: number }
+  ) => Promise<PictureSource<Bytes>>;
   previews: { create: (preview: Bytes) => string; release: (url: string) => void };
 }
 
+/** The finished picture, or an original with the region that Asset has to crop from it. */
+export interface EditedPicture<Bytes> {
+  readonly picture: Bytes;
+  readonly region?: PictureRegion;
+}
+
 export type PictureCommand<Bytes> =
-  | { action: 'upload'; picture: Bytes; expectedVersion: number; asset: PictureAsset | null }
+  | ({
+      action: 'upload';
+      expectedVersion: number;
+      asset: PictureAsset | null;
+    } & EditedPicture<Bytes>)
   | { action: 'remove'; expectedVersion: number };
 
 export type PictureSaveResult =

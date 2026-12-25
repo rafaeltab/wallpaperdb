@@ -12,7 +12,7 @@ import { type Profile, UserApiError, userApi } from '@/lib/api/user';
 import { picturePolicy } from '../../fixtures/picture-policy';
 import { componentTests } from '../../helpers/tags';
 
-vi.mock('@/features/picture-editor/adapters/browser', () => ({ openPictureSource: vi.fn() }));
+vi.mock('@/features/picture-editor/adapters/browser');
 vi.mock('@/features/picture-editor/adapters/storage', () => ({
   pictureStorage: { policy: vi.fn(), asset: vi.fn(), save: vi.fn() },
 }));

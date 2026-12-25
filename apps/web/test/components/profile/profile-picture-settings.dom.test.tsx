@@ -14,7 +14,7 @@ import { type Profile, userApi } from '@/lib/api/user';
 import { picturePolicy } from '../../fixtures/picture-policy';
 import { componentTests } from '../../helpers/tags';
 
-vi.mock('@/features/picture-editor/adapters/browser', () => ({ openPictureSource: vi.fn() }));
+vi.mock('@/features/picture-editor/adapters/browser');
 vi.mock('@/features/picture-editor/adapters/storage', () => ({
   pictureStorage: { policy: vi.fn(), asset: vi.fn(), save: vi.fn() },
 }));
@@ -270,7 +270,7 @@ describe('Profile picture settings', componentTests, () => {
     const drop = await screen.findByRole('group', { name: 'Picture source' });
     expect(within(drop).getByText('Drop an image here')).toBeVisible();
     expect(within(drop).getByText('Or paste an image from your clipboard')).toBeVisible();
-    expect(within(drop).getByText('PNG or WebP')).toBeVisible();
+    expect(within(drop).getByText('PNG, WebP or HDR AVIF')).toBeVisible();
     expect(screen.queryByText(/512 × 512 WebP/)).not.toBeInTheDocument();
     expect(pictureStorage.policy).toHaveBeenCalledWith(
       expect.objectContaining({ tokenProvider: expect.any(Function) })
@@ -1047,7 +1047,7 @@ describe('Profile picture settings', componentTests, () => {
     async (format) => {
       vi.mocked(pictureStorage.policy).mockResolvedValue({ ...picturePolicy, maxOutputBytes: 4 });
       await renderPage();
-      expect(await screen.findByText('JPEG, PNG, WebP or GIF')).toBeInTheDocument();
+      expect(await screen.findByText('JPEG, PNG, WebP, GIF or HDR AVIF')).toBeInTheDocument();
       const user = userEvent.setup();
       await user.upload(
         screen.getByLabelText('Choose picture'),

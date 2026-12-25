@@ -1,4 +1,4 @@
-import type { PictureAsset } from './contract';
+import type { EditedPicture, PictureAsset, PictureRegion } from './contract';
 
 export interface PictureAttachment {
   readonly attachmentId: string;
@@ -19,11 +19,14 @@ export interface PictureCandidate {
   readonly status:
     | 'awaiting-bytes'
     | 'inspecting'
+    | 'awaiting-crop'
     | 'ready'
     | 'accepting'
     | 'accepted'
     | 'rejected'
     | 'cancelled';
+  /** Why Asset rejected the picture. */
+  readonly reason?: string;
 }
 
 export interface PictureSourceIntent {
@@ -66,6 +69,19 @@ export interface PictureSavingApi<Bytes> {
     picture: Bytes,
     signal: AbortSignal
   ) => Promise<PictureCandidate>;
+  /** Sends a picture that Asset has to crop before it can be saved. */
+  readonly uploadOriginal: (
+    assetId: string,
+    id: string,
+    original: Bytes,
+    signal: AbortSignal
+  ) => Promise<PictureCandidate>;
+  readonly crop: (
+    assetId: string,
+    id: string,
+    region: PictureRegion,
+    signal: AbortSignal
+  ) => Promise<PictureCandidate>;
   readonly accept: (
     assetId: string,
     id: string,
@@ -102,13 +118,36 @@ async function pollWhile<T>(
   return latest;
 }
 
-function unusableCandidate(candidate: PictureCandidate): PictureSaveError {
-  switch (candidate.status) {
-    case 'rejected':
+function rejectedPicture(reason: string | undefined): PictureSaveError {
+  switch (reason) {
+    case 'encoded-size-limit':
+      return new PictureSaveError(
+        'rejected',
+        'This crop is too large to save. Your edit is still here. Zoom in further or choose another picture.'
+      );
+    case 'invalid-image':
+      return new PictureSaveError(
+        'rejected',
+        'This picture is damaged and cannot be saved. Choose another picture.'
+      );
+    case 'candidate-expired':
+    case 'temporary-input-expired':
+      return new PictureSaveError(
+        'unavailable',
+        'Saving took too long. Your edit is still here. Try again.'
+      );
+    default:
       return new PictureSaveError(
         'rejected',
         'This picture does not meet the current picture rules. Try again to use the latest rules.'
       );
+  }
+}
+
+function unusableCandidate(candidate: PictureCandidate): PictureSaveError {
+  switch (candidate.status) {
+    case 'rejected':
+      return rejectedPicture(candidate.reason);
     case 'cancelled':
       return new PictureSaveError('unavailable', 'A newer picture save replaced this one.');
     default:
@@ -119,25 +158,42 @@ function unusableCandidate(candidate: PictureCandidate): PictureSaveError {
   }
 }
 
+/** Sends the picture, and lets Asset crop it when the browser could not. */
+async function sendPicture<Bytes>(
+  api: PictureSavingApi<Bytes>,
+  assetId: string,
+  candidateId: string,
+  { picture, region }: EditedPicture<Bytes>,
+  signal: AbortSignal
+): Promise<PictureCandidate> {
+  const inspected = await pollWhile(
+    api,
+    region
+      ? await api.uploadOriginal(assetId, candidateId, picture, signal)
+      : await api.upload(assetId, candidateId, picture, signal),
+    ({ status }) => status === 'inspecting',
+    () => api.candidate(assetId, candidateId),
+    signal
+  );
+  return region && inspected.status === 'awaiting-crop'
+    ? api.crop(assetId, candidateId, region, signal)
+    : inspected;
+}
+
 /** Uploads the picture. The saved picture stays the same until the candidate is accepted. */
 async function prepareCandidate<Bytes>(
   api: PictureSavingApi<Bytes>,
   assetId: string,
   intent: PictureSourceIntent,
-  picture: Bytes,
+  picture: EditedPicture<Bytes>,
   signal: AbortSignal
 ): Promise<string> {
   const { candidateId } = await proposeCandidate(api, assetId, intent);
   try {
     signal.throwIfAborted();
-    const inspected = await pollWhile(
-      api,
-      await api.upload(assetId, candidateId, picture, signal),
-      ({ status }) => status === 'inspecting',
-      () => api.candidate(assetId, candidateId),
-      signal
-    );
-    if (inspected.status !== 'ready') throw unusableCandidate(inspected);
+    const prepared = await sendPicture(api, assetId, candidateId, picture, signal);
+    signal.throwIfAborted();
+    if (prepared.status !== 'ready') throw unusableCandidate(prepared);
     return candidateId;
   } catch (cause) {
     await quietly(api.withdraw(assetId, candidateId));
@@ -200,7 +256,7 @@ function requireOpenAttachment(attachment: PictureAttachment): PictureAttachment
 
 async function attachPicture<Bytes>(
   api: PictureSavingApi<Bytes>,
-  picture: Bytes,
+  picture: EditedPicture<Bytes>,
   expectedVersion: number,
   { signal, onCommit }: SaveOptions
 ): Promise<string> {
@@ -251,7 +307,7 @@ async function attachPicture<Bytes>(
 
 async function replacePicture<Bytes>(
   api: PictureSavingApi<Bytes>,
-  picture: Bytes,
+  picture: EditedPicture<Bytes>,
   { assetId, sourceSetRevision }: PictureAsset,
   { signal, onCommit }: SaveOptions
 ): Promise<string> {
@@ -269,14 +325,13 @@ async function replacePicture<Bytes>(
  * cancelled save leaves the previous picture in place. */
 export function savePicture<Bytes>(
   api: PictureSavingApi<Bytes>,
-  command: {
-    readonly picture: Bytes;
+  command: EditedPicture<Bytes> & {
     readonly expectedVersion: number;
     readonly asset: PictureAsset | null;
   },
   options: SaveOptions
 ): Promise<string> {
   return command.asset
-    ? replacePicture(api, command.picture, command.asset, options)
-    : attachPicture(api, command.picture, command.expectedVersion, options);
+    ? replacePicture(api, command, command.asset, options)
+    : attachPicture(api, command, command.expectedVersion, options);
 }

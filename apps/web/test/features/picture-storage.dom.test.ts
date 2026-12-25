@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pictureStorage } from '@/features/picture-editor/adapters/storage';
+import type { PictureRegion } from '@/features/picture-editor';
 import type { Profile } from '@/lib/api/user';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -58,9 +59,10 @@ const replacing = {
   'POST /user/profile/me/ensure': { body: profile },
 };
 
-function save(options: { attach?: boolean; signal?: AbortSignal } = {}) {
+function save(options: { attach?: boolean; region?: PictureRegion; signal?: AbortSignal } = {}) {
   return pictureStorage.save({
     picture,
+    region: options.region,
     expectedVersion: 4,
     asset: options.attach ? null : asset,
     profile: options.attach ? { ...profile, pictureAssetId: null } : profile,
@@ -84,11 +86,12 @@ describe('picture policy', drivenAdapterUnitTests, () => {
       admission: {
         maxBytes: 1234,
         squareSize: 256,
-        sourceModels: ['sdr-webp', 'animated-sdr-webp'],
+        sourceModels: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-future'],
       },
       temporaryInput: { maxBytes: 5678 },
     },
     animation: { maxFrames: 10000, maxPixels: 50000000 },
+    temporaryInput: { maxPixels: 9012 },
     revision: '7',
   };
 
@@ -97,7 +100,13 @@ describe('picture policy', drivenAdapterUnitTests, () => {
     await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
       output: { width: 256, height: 256 },
       maxOutputBytes: 1234,
-      maxTemporaryInputBytes: 5678,
+      // Models this editor cannot frame are left out.
+      temporaryInput: {
+        models: ['pq-avif'],
+        formats: ['image/avif'],
+        maxBytes: 5678,
+        maxPixels: 9012,
+      },
       // 762 frames of 256x256 fit in 50 million pixels.
       animation: { available: true, maxFrames: 762 },
     });
@@ -112,6 +121,18 @@ describe('picture policy', drivenAdapterUnitTests, () => {
     });
     await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
       animation: { maxFrames: 100 },
+    });
+  });
+
+  it('accepts no HDR when Asset does not admit it', async () => {
+    const admission = { ...policy.policy.admission, sourceModels: ['sdr-webp'] };
+    serve({
+      'GET /asset/asset-types/picture/policy': {
+        body: { ...policy, policy: { ...policy.policy, admission } },
+      },
+    });
+    await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
+      temporaryInput: { models: [], formats: [] },
     });
   });
 
@@ -131,6 +152,7 @@ describe('picture policy', drivenAdapterUnitTests, () => {
     null,
     {},
     { ...policy, animation: undefined },
+    { ...policy, temporaryInput: undefined },
     { ...policy, animation: { maxFrames: 10, maxPixels: 0 } },
     { ...policy, policy: { ...policy.policy, temporaryInput: undefined } },
     {
@@ -308,5 +330,95 @@ describe('saving a picture', drivenAdapterUnitTests, () => {
       'POST /user/profile/me/ensure': { body: { ...profile, pictureAssetId: 'asset_two' } },
     });
     await expect(save()).rejects.toMatchObject({ kind: 'conflict' });
+  });
+});
+
+describe('saving a picture that Asset crops', drivenAdapterUnitTests, () => {
+  const region = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const original = `PUT ${candidates}/candidate%2F1/temporary-picture`;
+  const crop = `POST ${candidates}/candidate%2F1/crop`;
+  const cropping = {
+    ...replacing,
+    [original]: candidate('awaiting-crop'),
+    [crop]: candidate('ready'),
+  };
+
+  it('sends the original once and then only the region', async () => {
+    const server = serve(cropping);
+    await expect(save({ region })).resolves.toMatchObject({ pictureAssetId: 'asset_one' });
+    expect(server.routes()).toEqual([
+      `POST ${candidates}`,
+      original,
+      crop,
+      `POST ${candidates}/candidate%2F1/accept`,
+      'POST /user/profile/me/ensure',
+    ]);
+    expect(server.calls[1].body).toBe(picture);
+    expect(server.calls[1].headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(server.calls[2].body).toBe(JSON.stringify(region));
+  });
+
+  it.each([
+    {
+      name: 'busy processing',
+      routes: { [crop]: problem(503, 'processing-busy') },
+      kind: 'unavailable',
+      message: 'Other pictures are being processed',
+    },
+    {
+      name: 'a crop that is too large',
+      routes: {
+        [crop]: {
+          body: {
+            candidateId: 'candidate/1',
+            status: 'rejected',
+            reason: 'encoded-size-limit',
+          },
+        },
+      },
+      kind: 'rejected',
+      message: 'too large to save',
+    },
+    {
+      name: 'an upload that is cut off',
+      routes: { [original]: new TypeError('Failed to fetch') },
+      kind: 'unavailable',
+      message: 'connection was lost or is too slow',
+    },
+    {
+      name: 'an upload that takes too long',
+      routes: { [original]: { status: 408 } },
+      kind: 'unavailable',
+      message: 'connection was lost or is too slow',
+    },
+    {
+      name: 'an outage',
+      routes: { [crop]: problem(503, 'service-unavailable') },
+      kind: 'unavailable',
+      message: 'temporarily unavailable',
+    },
+  ])('explains $name and withdraws the original', async ({ routes, kind, message }) => {
+    const server = serve({ ...cropping, ...routes });
+    await expect(save({ region })).rejects.toMatchObject({
+      kind,
+      message: expect.stringContaining(message),
+    });
+    expect(server.routes().at(-1)).toBe(`DELETE ${candidates}/candidate%2F1`);
+  });
+
+  it('makes room by withdrawing a picture that still waits for its crop', async () => {
+    const server = serve({
+      ...cropping,
+      [`POST ${candidates}`]: [problem(409, 'candidate-count-limit'), candidate('awaiting-bytes')],
+      'GET /asset/assets/asset_one/sources': {
+        body: {
+          sourceSetRevision: '1',
+          candidates: [{ candidateId: 'left', status: 'awaiting-crop' }],
+        },
+      },
+      [`DELETE ${candidates}/left`]: candidate('cancelled'),
+    });
+    await save({ region });
+    expect(server.routes()).toContain(`DELETE ${candidates}/left`);
   });
 });

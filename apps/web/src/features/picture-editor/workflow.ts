@@ -1,5 +1,6 @@
 import { pictureSelection } from '@/features/profile-management';
 import type {
+  EditedPicture,
   PictureCommand,
   PictureCrop,
   PictureEditorDependencies,
@@ -8,8 +9,11 @@ import type {
   PictureEncodingPolicy,
   PictureFile,
   PictureSelection,
+  PictureSelectionPolicy,
+  PictureSource,
+  RecognizedPicture,
 } from './contract';
-import { initialPictureCrop } from './crop';
+import { initialPictureCrop, pictureCropRegion } from './crop';
 import { pictureRefusal } from './refusal';
 
 export function createPictureEditor<Input extends PictureFile, Bytes>(
@@ -126,17 +130,42 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       source.dispose();
       return null;
     }
-    const decoded = {
-      ...selected,
-      source,
-      crop: initialPictureCrop(source),
-      previewUrl: dependencies.previews.create(source.preview),
-    };
-    update({ selection: decoded });
-    return decoded;
+    return frame(selected, source);
+  }
+  /** Reads a file far enough to know that it can replace the edit. An HDR picture is opened here,
+   * because a browser that cannot show it must leave the edit alone. */
+  async function read(
+    file: Input,
+    { temporaryInput }: PictureSelectionPolicy,
+    signal: AbortSignal
+  ): Promise<{ refusal: string } | { refusal: null; opened: PictureSource<Bytes> | null }> {
+    let recognized: RecognizedPicture;
+    try {
+      recognized = await dependencies.recognize(file, signal);
+    } catch {
+      return { refusal: 'Unable to read this picture. Choose it again.' };
+    }
+    const refusal = pictureRefusal(recognized, file.size, temporaryInput);
+    if (refusal) return { refusal };
+    if (recognized.kind !== 'hdr' || signal.aborted) return { refusal: null, opened: null };
+    try {
+      return {
+        refusal: null,
+        opened: await dependencies.openHdrSource(file, signal, temporaryInput),
+      };
+    } catch (cause) {
+      return {
+        refusal:
+          (cause instanceof Error && cause.message) ||
+          'Unable to open this picture. Choose it again.',
+      };
+    }
   }
   /** Leaves a framed edit alone until the file is known to replace it. */
-  async function admits(file: Input): Promise<boolean> {
+  async function admit(
+    file: Input,
+    policy: PictureSelectionPolicy
+  ): Promise<{ opened: PictureSource<Bytes> | null } | null> {
     const originatingSession = session;
     const framed = Boolean(state.selection?.source);
     recognition?.abort();
@@ -148,13 +177,13 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       update({ processing: true });
     }
     recognition = controller;
-    let refusal: string | null;
-    try {
-      refusal = pictureRefusal(await dependencies.recognize(file, controller.signal));
-    } catch {
-      refusal = 'Unable to read this picture. Choose it again.';
+    const result = await read(file, policy, controller.signal);
+    const opened = result.refusal === null ? result.opened : null;
+    if (controller.signal.aborted || !current(originatingSession)) {
+      opened?.dispose();
+      return null;
     }
-    if (controller.signal.aborted || !current(originatingSession)) return false;
+    let { refusal } = result;
     recognition = null;
     if (operation === controller) {
       operation = null;
@@ -163,17 +192,30 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     if (framed && !refusal && dependencies.availability.isBusy())
       refusal = 'Your Profile is busy. Choose the picture again after the current change finishes.';
     update({ refusal });
-    return !refusal;
+    if (!refusal) return { opened };
+    opened?.dispose();
+    return null;
+  }
+  const selection = (file: Input): PictureSelection<Input, Bytes> => ({
+    file,
+    expectedVersion: state.recovery === 'required' ? null : profile.version,
+    asset: profile.asset,
+    source: null,
+    crop: null,
+    previewUrl: null,
+  });
+  function frame(selected: PictureSelection<Input, Bytes>, source: PictureSource<Bytes>) {
+    const framed = {
+      ...selected,
+      source,
+      crop: initialPictureCrop(source),
+      previewUrl: dependencies.previews.create(source.preview),
+    };
+    update({ selection: framed });
+    return framed;
   }
   async function openSelection(file: Input) {
-    const selected: PictureSelection<Input, Bytes> = {
-      file,
-      expectedVersion: state.recovery === 'required' ? null : profile.version,
-      asset: profile.asset,
-      source: null,
-      crop: null,
-      previewUrl: null,
-    };
+    const selected = selection(file);
     const controller = dependencies.createOperation();
     operation = controller;
     update({ selection: selected, processing: true });
@@ -214,6 +256,17 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     expectedVersion: number;
   } {
     return Boolean(selected.source && selected.crop && selected.expectedVersion !== null);
+  }
+
+  async function edited(
+    source: PictureSource<Bytes>,
+    crop: PictureCrop,
+    policy: PictureEncodingPolicy,
+    signal: AbortSignal
+  ): Promise<EditedPicture<Bytes>> {
+    return 'original' in source
+      ? { picture: source.original, region: pictureCropRegion(crop, source) }
+      : { picture: await source.process(crop, policy, signal) };
   }
 
   function releaseForUpload(
@@ -328,7 +381,8 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
           selected = decoded;
         }
         if (!hasProcessableCrop(selected)) return;
-        const blob = await selected.source.process(
+        const picture = await edited(
+          selected.source,
           selected.crop,
           encodingPolicy,
           controller.signal
@@ -337,7 +391,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
         await save(
           {
             action: 'upload',
-            picture: blob,
+            ...picture,
             expectedVersion: selected.expectedVersion,
             asset: selected.asset,
           },
@@ -355,12 +409,17 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     setCrop(crop: PictureCrop) {
       if (state.selection) update({ selection: { ...state.selection, crop } });
     },
-    async select(
-      file: Input | undefined,
-      policy?: PictureEncodingPolicy & { acceptedSourceFormats: string[] }
-    ) {
+    async select(file: Input | undefined, policy?: PictureEncodingPolicy & PictureSelectionPolicy) {
       if (!current(session) || !policy || dependencies.availability.isBusy()) return;
-      if (file && !(await admits(file))) return;
+      if (file) {
+        const admitted = await admit(file, policy);
+        if (!admitted) return;
+        if (admitted.opened) {
+          clear();
+          frame(selection(file), admitted.opened);
+          return;
+        }
+      }
       clear();
       const result = pictureSelection(file, policy.acceptedSourceFormats);
       update({ error: result.error });

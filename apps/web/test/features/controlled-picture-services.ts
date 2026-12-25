@@ -10,7 +10,7 @@ type Step = Exclude<keyof PictureSavingApi<string>, 'identifier' | 'wait'>;
 
 const conflict = () => new PictureSaveError('conflict', 'Changed elsewhere');
 const lost = () => new PictureSaveError('unavailable', 'Response lost');
-const unfinished: readonly string[] = ['awaiting-bytes', 'inspecting', 'ready'];
+const unfinished: readonly string[] = ['awaiting-bytes', 'inspecting', 'awaiting-crop', 'ready'];
 
 /** In-memory User and Asset with the rules a save depends on. */
 export function controlledPictureServices(saved?: { asset: PictureAsset; picture: string }) {
@@ -26,12 +26,16 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
         expected?: { candidateId: string; intentId: string };
       }
     | undefined;
-  const candidates = new Map<string, { status: PictureCandidate['status']; bytes?: string }>();
+  const candidates = new Map<
+    string,
+    { status: PictureCandidate['status']; bytes?: string; reason?: string; original?: boolean }
+  >();
   const assets = new Set(saved ? [saved.asset.assetId] : []);
   const before = new Map<Step, () => void>();
   const losing = new Set<Step>();
   const calls: Step[] = [];
   let inspection: PictureCandidate['status'] = 'ready';
+  let cropRejection: string | undefined;
   let settles = true;
 
   async function step<T>(name: Step, act: () => T): Promise<T> {
@@ -55,10 +59,10 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
     if (!found) throw new PictureSaveError('missing', 'No such candidate');
     return found;
   };
-  const view = (id: string): PictureCandidate => ({
-    candidateId: id,
-    status: candidate(id).status,
-  });
+  const view = (id: string): PictureCandidate => {
+    const { status, reason } = candidate(id);
+    return { candidateId: id, status, ...(reason ? { reason } : {}) };
+  };
 
   const api: PictureSavingApi<string> = {
     identifier: () => `id-${++sequence}`,
@@ -112,6 +116,21 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
         Object.assign(candidate(id), { status: 'inspecting', bytes: picture });
         return view(id);
       }),
+    uploadOriginal: (_assetId, id, original) =>
+      step('uploadOriginal', () => {
+        Object.assign(candidate(id), { status: 'inspecting', bytes: original, original: true });
+        return view(id);
+      }),
+    crop: (_assetId, id, { x, y, width, height }) =>
+      step('crop', () => {
+        const uploaded = candidate(id);
+        if (uploaded.status !== 'awaiting-crop')
+          throw new PictureSaveError('unavailable', 'Nothing to crop');
+        uploaded.status = cropRejection ? 'rejected' : 'ready';
+        uploaded.reason = cropRejection;
+        uploaded.bytes = `${uploaded.bytes} at ${[x, y, width, height].join(' ')}`;
+        return view(id);
+      }),
     accept: (assetId, id, intent, intentId) =>
       step('accept', () => {
         const accepted = candidate(id);
@@ -142,7 +161,9 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
     async wait() {
       if (!settles) return;
       for (const pending of candidates.values())
-        if (pending.status === 'inspecting') pending.status = inspection;
+        if (pending.status === 'inspecting')
+          pending.status =
+            pending.original && inspection === 'ready' ? 'awaiting-crop' : inspection;
       if (attachment?.state === 'creating-asset') attachment.state = 'awaiting-source';
       if (attachment?.state === 'accepting-source' && pendingAttachment) {
         shown = pendingAttachment;
@@ -165,6 +186,10 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
     loseResponse: (name: Step) => losing.add(name),
     inspectAs(status: PictureCandidate['status']) {
       inspection = status;
+    },
+    /** Asset refuses the result of the next crops. */
+    rejectCrop(reason: string) {
+      cropRejection = reason;
     },
     stall() {
       settles = false;

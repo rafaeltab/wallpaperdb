@@ -1,4 +1,4 @@
-import type { PictureCrop, PictureDimensions } from './contract';
+import type { PictureCrop, PictureDimensions, PictureRegion } from './contract';
 
 const clamp = (value: number, maximum: number) => Math.max(0, Math.min(value, maximum));
 
@@ -15,6 +15,19 @@ export function initialPictureCrop(source: PictureDimensions): PictureCrop {
     zoom: 1,
     maxZoom: Math.max(1, size / 64),
     lowResolution: size < 64,
+  };
+}
+
+/** The same crop as fractions, for a service that does not know the size the browser decoded. */
+export function pictureCropRegion(crop: PictureCrop, source: PictureDimensions): PictureRegion {
+  const x = crop.x / source.width;
+  const y = crop.y / source.height;
+  // Rounding must not push the region over the edge.
+  return {
+    x,
+    y,
+    width: Math.min(crop.size / source.width, 1 - x),
+    height: Math.min(crop.size / source.height, 1 - y),
   };
 }
 

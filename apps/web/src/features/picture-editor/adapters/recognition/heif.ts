@@ -152,6 +152,16 @@ async function recognizeAvif(bytes: PictureBytes): Promise<RecognizedPicture> {
     : { kind: 'refused', reason: 'unsupported-hdr' };
 }
 
+/** The pixels of a still AVIF as its header states them, so nothing has to decode it first. */
+export async function avifPixels(bytes: PictureBytes): Promise<number> {
+  const file = await boxes(bytes, 0, bytes.size);
+  const properties = await primaryProperties(bytes, await descend(bytes, file, 'meta'));
+  const extents = named(properties, 'ispe');
+  if (!extents) throw new DamagedPicture();
+  const size = await bytes.read(extents.start + 4, 8);
+  return size.getUint32(0) * size.getUint32(4);
+}
+
 /** Recognizes AVIF and HEIC, which share a container. Any other content signals nothing. */
 export async function recognizeHeif(bytes: PictureBytes): Promise<RecognizedPicture> {
   const size = (await bytes.read(0, 4)).getUint32(0);

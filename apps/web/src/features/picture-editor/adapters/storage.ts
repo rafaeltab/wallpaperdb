@@ -1,6 +1,8 @@
 import { type Profile, userApi } from '@/lib/api/user';
 import { browserUuid } from '@/lib/browser-uuid';
 import {
+  type EditedPicture,
+  type HdrPictureModel,
   type PictureAsset,
   type PictureAttachment,
   type PictureCandidate,
@@ -22,6 +24,12 @@ const localEditor = {
   encoding: { staticQuality: 85, animationQuality: 85 },
 };
 
+/** The HDR pictures this editor can frame, by the name Asset's policy gives them. */
+const framedModels: Record<string, { model: HdrPictureModel; format: string }> = {
+  'hdr-pq-avif': { model: 'pq-avif', format: 'image/avif' },
+  'hdr-hlg-avif': { model: 'hlg-avif', format: 'image/avif' },
+};
+
 const attachmentStates: readonly PictureAttachment['state'][] = [
   'creating-asset',
   'awaiting-source',
@@ -35,13 +43,14 @@ const attachmentStates: readonly PictureAttachment['state'][] = [
 const candidateStatuses: readonly PictureCandidate['status'][] = [
   'awaiting-bytes',
   'inspecting',
+  'awaiting-crop',
   'ready',
   'accepting',
   'accepted',
   'rejected',
   'cancelled',
 ];
-const unfinished: readonly unknown[] = ['awaiting-bytes', 'inspecting', 'ready'];
+const unfinished: readonly unknown[] = ['awaiting-bytes', 'inspecting', 'awaiting-crop', 'ready'];
 
 function malformed(): PictureSaveError {
   return new PictureSaveError('unavailable', 'The picture service sent an unexpected response.');
@@ -78,22 +87,34 @@ function attachment(value: unknown): PictureAttachment {
 }
 
 function candidate(value: unknown): PictureCandidate {
-  const { candidateId, status } = object(value);
-  return { candidateId: text(candidateId), status: known(candidateStatuses, status) };
+  const { candidateId, status, reason } = object(value);
+  return {
+    candidateId: text(candidateId),
+    status: known(candidateStatuses, status),
+    ...(typeof reason === 'string' ? { reason } : {}),
+  };
 }
 
 function picturePolicy(value: unknown): PicturePolicy {
-  const { policy, animation } = object(value);
+  const { policy, animation, temporaryInput: temporaryLimits } = object(value);
   const { admission, temporaryInput } = object(policy);
   const { maxFrames, maxPixels } = object(animation);
   const { squareSize, maxBytes, sourceModels } = object(admission);
   if (!Array.isArray(sourceModels) || !sourceModels.includes('sdr-webp')) throw malformed();
   const size = positive(squareSize);
+  const framed = sourceModels.flatMap((model) =>
+    typeof model === 'string' && Object.hasOwn(framedModels, model) ? [framedModels[model]] : []
+  );
   return {
     ...localEditor,
     output: { width: size, height: size, mimeType: 'image/webp', colorSpace: 'srgb' },
     maxOutputBytes: positive(maxBytes),
-    maxTemporaryInputBytes: positive(object(temporaryInput).maxBytes),
+    temporaryInput: {
+      models: framed.map(({ model }) => model),
+      formats: [...new Set(framed.map(({ format }) => format))],
+      maxBytes: positive(object(temporaryInput).maxBytes),
+      maxPixels: positive(object(temporaryLimits).maxPixels),
+    },
     animation: {
       available: sourceModels.includes('animated-sdr-webp'),
       maxFrames: Math.min(positive(maxFrames), Math.floor(positive(maxPixels) / (size * size))),
@@ -104,6 +125,16 @@ function picturePolicy(value: unknown): PicturePolicy {
 function requestError(status: number, reason: string): PictureSaveError {
   if (status === 401)
     return new PictureSaveError('unavailable', 'Your session expired. Sign in again.');
+  if (status === 408)
+    return new PictureSaveError(
+      'unavailable',
+      'The connection was lost or is too slow. Your edit is still here. Try again.'
+    );
+  if (status === 503 && reason === 'processing-busy')
+    return new PictureSaveError(
+      'unavailable',
+      'Other pictures are being processed right now. Your edit is still here. Try again in a moment.'
+    );
   if (status === 404)
     return new PictureSaveError('missing', 'Your saved picture is no longer available.');
   if (status === 409 && reason === 'candidate-count-limit')
@@ -161,7 +192,7 @@ async function request(
     });
   } catch (cause) {
     if (rest.signal?.aborted) throw cause;
-    throw requestError(503, '');
+    throw requestError(408, '');
   }
   if (!response.ok) throw requestError(response.status, await problemReason(response));
   return response.json();
@@ -184,6 +215,8 @@ function savingApi(tokenProvider: TokenProvider): PictureSavingApi<Blob> {
       throw cause;
     }
   };
+  const send = async (url: string, bytes: Blob, signal: AbortSignal) =>
+    candidate(await request(tokenProvider, url, { method: 'PUT', bytes, signal }));
   return {
     identifier: browserUuid,
     begin: async (key, expectedVersion) =>
@@ -220,11 +253,15 @@ function savingApi(tokenProvider: TokenProvider): PictureSavingApi<Blob> {
         .filter(({ status }) => unfinished.includes(status))
         .map(({ candidateId }) => candidateId);
     },
-    upload: async (assetId, id, picture, signal) =>
+    upload: (assetId, id, picture, signal) =>
+      send(`${candidatePath(assetId, id)}/bytes`, picture, signal),
+    uploadOriginal: (assetId, id, original, signal) =>
+      send(`${candidatePath(assetId, id)}/temporary-picture`, original, signal),
+    crop: async (assetId, id, region, signal) =>
       candidate(
-        await request(tokenProvider, `${candidatePath(assetId, id)}/bytes`, {
-          method: 'PUT',
-          bytes: picture,
+        await request(tokenProvider, `${candidatePath(assetId, id)}/crop`, {
+          method: 'POST',
+          json: region,
           signal,
         })
       ),
@@ -265,15 +302,16 @@ export const pictureStorage = {
   },
 
   /** Returns the Profile that shows the saved picture. */
-  async save(command: {
-    picture: Blob;
-    expectedVersion: number;
-    asset: PictureAsset | null;
-    profile: Profile;
-    tokenProvider: TokenProvider;
-    signal: AbortSignal;
-    onCommit: () => void;
-  }): Promise<Profile> {
+  async save(
+    command: EditedPicture<Blob> & {
+      expectedVersion: number;
+      asset: PictureAsset | null;
+      profile: Profile;
+      tokenProvider: TokenProvider;
+      signal: AbortSignal;
+      onCommit: () => void;
+    }
+  ): Promise<Profile> {
     const { profile, tokenProvider, asset } = command;
     const assetId = await savePicture(savingApi(tokenProvider), command, command);
     let saved: Profile;

@@ -28,7 +28,7 @@ const profile: Profile = {
   updatedAt: '2026-07-12T12:00:00.000Z',
 };
 const fixtures = import.meta.glob<string>(
-  ['../fixtures/**/*.{avif,heic,jpg,png,gif,webp}', '../../../web-e2e/fixtures/*.png'],
+  ['../fixtures/**/*.{avif,heic,jpg,png,gif,webp}', '../../../web-e2e/fixtures/*.{png,avif}'],
   { query: '?url', import: 'default', eager: true }
 );
 let client: QueryClient;
@@ -52,12 +52,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function drop(path: string) {
+async function drop(path: string, change: (bytes: Uint8Array) => void = () => undefined) {
   const response = await fetch(fixtures[path] ?? path);
   expect(response.ok).toBe(true);
   const transfer = new DataTransfer();
   const name = path.slice(path.lastIndexOf('/') + 1);
-  const bytes = await response.blob();
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  change(bytes);
   const type = `image/${name.slice(name.lastIndexOf('.') + 1).replace('jpg', 'jpeg')}`;
   transfer.items.add(new File([bytes], name, { type }));
   screen
@@ -71,8 +72,11 @@ const selected = () => page.getByRole('img', { name: 'Selected avatar' });
 const alertText = () => screen.queryByRole('alert')?.textContent;
 
 it.each([
-  { file: 'profile-hdr/pq.avif', message: 'This is an HDR picture' },
-  { file: 'profile-jpeg-colors/apple_gainmap_old.jpg', message: 'This is an HDR picture' },
+  { file: 'profile-hdr/animated-pq.avif', message: 'do not support this kind of HDR picture' },
+  {
+    file: 'profile-jpeg-colors/apple_gainmap_old.jpg',
+    message: 'do not support this kind of HDR picture',
+  },
   { file: 'profile-pq.png', message: 'This kind of HDR picture is not supported' },
   { file: 'profile-hdr/still.heic', message: 'HEIC pictures are not supported' },
 ])('explains the refusal of $file', uiCompositionTests, async ({ file, message }) => {
@@ -83,26 +87,30 @@ it.each([
   expect(pictureStorage.save).not.toHaveBeenCalled();
 });
 
-it('keeps an open edit when an HDR picture is dropped on it', uiCompositionTests, async () => {
-  await drop('../../../web-e2e/fixtures/profile-small.png');
-  await expect.element(selected()).toBeVisible();
-  const zoom = screen.getByRole<HTMLInputElement>('slider', { name: 'Zoom' });
-  zoom.focus();
-  await userEvent.keyboard('{ArrowRight}');
-  const edit = { zoom: zoom.value, preview: selected().element().getAttribute('src') };
-  await drop('../fixtures/profile-hdr/pq.avif');
-  await expect.poll(alertText).toContain('This is an HDR picture');
-  expect(zoom.isConnected).toBe(true);
-  expect({ zoom: zoom.value, preview: selected().element().getAttribute('src') }).toEqual(edit);
-  await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  expect(pictureStorage.save).not.toHaveBeenCalled();
-});
+it(
+  'keeps an open edit when an unsupported picture is dropped on it',
+  uiCompositionTests,
+  async () => {
+    await drop('../../../web-e2e/fixtures/profile-small.png');
+    await expect.element(selected()).toBeVisible();
+    const zoom = screen.getByRole<HTMLInputElement>('slider', { name: 'Zoom' });
+    zoom.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    const edit = { zoom: zoom.value, preview: selected().element().getAttribute('src') };
+    await drop('../fixtures/profile-hdr/animated-pq.avif');
+    await expect.poll(alertText).toContain('do not support this kind of HDR picture');
+    expect(zoom.isConnected).toBe(true);
+    expect({ zoom: zoom.value, preview: selected().element().getAttribute('src') }).toEqual(edit);
+    await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+    expect(pictureStorage.save).not.toHaveBeenCalled();
+  }
+);
 
 it('scrolls to the refusal when the open edit fills the dialog', uiCompositionTests, async () => {
   await page.viewport(1280, 720);
   await drop('../../../web-e2e/fixtures/profile-small.png');
   await expect.element(selected()).toBeVisible();
-  await drop('../fixtures/profile-hdr/pq.avif');
+  await drop('../fixtures/profile-hdr/animated-pq.avif');
   await expect.element(page.getByRole('alert')).toBeInViewport({ ratio: 1 });
 });
 
@@ -129,4 +137,64 @@ it('converts a wide-gamut PNG color code to sRGB', uiCompositionTests, async () 
   const [red, green] = context?.getImageData(0, 0, 1, 1).data ?? [];
   expect(red).toBeGreaterThan(210);
   expect(green).toBeLessThan(97);
+});
+
+const pq = '../../../web-e2e/fixtures/profile-pq.avif';
+
+it.each([pq, '../../../web-e2e/fixtures/profile-hlg-turned.avif'])(
+  'frames %s as it is displayed and saves the original with that frame',
+  uiCompositionTests,
+  async (file) => {
+    await drop(file);
+    await expect.element(selected()).toBeVisible();
+    const image = screen.getByRole<HTMLImageElement>('img', { name: 'Selected avatar' });
+    await image.decode();
+    expect([image.naturalWidth, image.naturalHeight]).toEqual([600, 400]);
+    const context = new OffscreenCanvas(600, 400).getContext('2d');
+    context?.drawImage(image, 0, 0);
+    const strongest = (x: number, y: number) => {
+      const [red, green, blue] = context?.getImageData(x, y, 1, 1).data ?? [];
+      if (Math.max(red, green, blue) - Math.min(red, green, blue) < 20) return 'gray';
+      return red > green && red > blue ? 'red' : green > blue ? 'green' : 'blue';
+    };
+    expect([
+      strongest(150, 100),
+      strongest(450, 100),
+      strongest(150, 300),
+      strongest(450, 300),
+    ]).toEqual(['red', 'green', 'blue', 'gray']);
+    const notice = page.getByText(/^This is an HDR picture\. Its brightness can look different/);
+    await expect.element(notice).toBeInViewport({ ratio: 1 });
+    await userEvent.click(page.getByRole('button', { name: 'Apply', exact: true }));
+    await expect.poll(() => vi.mocked(pictureStorage.save).mock.calls.length).toBe(1);
+    const [command] = vi.mocked(pictureStorage.save).mock.calls[0];
+    expect(command.region).toEqual({ x: 1 / 6, y: 0, width: 2 / 3, height: 1 });
+    const original = await (await fetch(fixtures[file])).arrayBuffer();
+    expect(new Uint8Array(await command.picture.arrayBuffer())).toEqual(new Uint8Array(original));
+    expect(openPictureSource).not.toHaveBeenCalled();
+    await expect.poll(alertText).toContain('Nothing should be uploaded.');
+    await expect.element(selected()).toBeVisible();
+  }
+);
+
+it('keeps the edit when the browser cannot decode a preview', uiCompositionTests, async () => {
+  await drop('../../../web-e2e/fixtures/profile-small.png');
+  await expect.element(selected()).toBeVisible();
+  const preview = selected().element().getAttribute('src');
+  // The coded picture is the last part of the file.
+  await drop(pq, (bytes) => bytes.fill(255, bytes.length - 200));
+  await expect.poll(alertText).toContain('cannot show a preview of this HDR picture');
+  expect(selected().element().getAttribute('src')).toBe(preview);
+  await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+});
+
+it('refuses more pixels than Asset can crop', uiCompositionTests, async () => {
+  const view = new TextEncoder().encode('ispe');
+  await drop(pq, (bytes) => {
+    const at = bytes.findIndex((_, index) => view.every((byte, n) => bytes[index + n] === byte));
+    // 65536 pixels wide instead of 600.
+    bytes.set([0, 1, 0, 0], at + 8);
+  });
+  await expect.poll(alertText).toContain('more than 16 million pixels');
+  expect(selected().query()).toBeNull();
 });

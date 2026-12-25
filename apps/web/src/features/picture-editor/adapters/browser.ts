@@ -1,7 +1,9 @@
-import type { PictureDecodedLimits, PictureSource } from '../index';
+import type { FramedPictureSource, LocalPictureSource, PictureDecodedLimits } from '../index';
 import type { PictureJob, PictureJobResult } from './protocol';
 import { gifPictureJob } from './gif';
 import { staticPictureJob } from './static';
+import { pictureBytes } from './recognition/bytes';
+import { avifPixels } from './recognition/heif';
 import { yieldPictureWork } from './yield';
 import { validateSourceDimensions } from './source';
 import { validateCompleteJpeg } from './jpeg';
@@ -212,7 +214,7 @@ export async function openPictureSource(
   file: Blob,
   signal: AbortSignal,
   limits?: PictureDecodedLimits
-): Promise<PictureSource<Blob>> {
+): Promise<LocalPictureSource<Blob>> {
   await validateSource(file, signal);
   const preview = await runJob({ action: 'preview', file, limits }, signal);
   let disposed = false;
@@ -251,4 +253,26 @@ export async function openPictureSource(
       work.clear();
     },
   };
+}
+
+/** Decodes an HDR picture as this browser shows it, only to frame it. Asset crops the original. */
+export async function openHdrPictureSource(
+  file: Blob,
+  signal: AbortSignal,
+  { maxPixels }: { readonly maxPixels: number }
+): Promise<FramedPictureSource<Blob>> {
+  if ((await avifPixels(pictureBytes(file, signal))) > maxPixels)
+    throw new Error(
+      `This HDR picture has more than ${Math.floor(maxPixels / 1_000_000)} million pixels. Choose a smaller picture.`
+    );
+  try {
+    const { width, height, blob } = await runJob({ action: 'preview', file }, signal);
+    return { width, height, preview: blob, original: file, dispose: () => undefined };
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    throw new Error(
+      'This browser cannot show a preview of this HDR picture. Try another browser or choose another picture.',
+      { cause }
+    );
+  }
 }

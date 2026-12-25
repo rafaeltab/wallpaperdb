@@ -13,7 +13,7 @@ import {
   PictureSaveError,
   type PictureSaveResult,
 } from '../index';
-import { openPictureSource } from './browser';
+import { openHdrPictureSource, openPictureSource } from './browser';
 import { recognizePicture } from './recognition';
 import { pictureStorage } from './storage';
 
@@ -116,6 +116,7 @@ export function usePictureEditor(profile: Profile, tokenProvider: TokenProvider)
           notify: (message) => toast.success(message),
           recognize: recognizePicture,
           openSource: openPictureSource,
+          openHdrSource: openHdrPictureSource,
           previews: {
             create: (preview) => URL.createObjectURL(preview),
             release: (url) => URL.revokeObjectURL(url),

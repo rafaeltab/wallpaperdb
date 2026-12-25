@@ -1,6 +1,10 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import type { ErasureStore } from '../../src/capabilities/erasure/index.js';
+import {
+  type ErasureCommand,
+  type ErasureStore,
+  receiptTokenLimit,
+} from '../../src/capabilities/erasure/index.js';
 
 export interface ErasureStoreFixture {
   store: ErasureStore;
@@ -9,6 +13,24 @@ export interface ErasureStoreFixture {
 }
 const run = Effect.runPromise;
 const at = (minutes: number) => new Date(Date.UTC(2040, 0, 1, 0, minutes));
+
+const later = (now: Date) => new Date(now.getTime() + 1);
+/** Claims every command that is due at now. */
+async function claimAll(store: ErasureStore, now: Date) {
+  const claimed: ErasureCommand[] = [];
+  for (;;) {
+    const command = await run(store.claimCommand(now, later(now)));
+    if (!command) return claimed.sort((a, b) => a.target.localeCompare(b.target));
+    claimed.push(command);
+  }
+}
+const confirm = (store: ErasureStore, { id, target }: ErasureCommand, now: Date, count = 0) =>
+  run(store.confirmCommand({ commandId: id, target, count }, now));
+async function confirmAll(store: ErasureStore, now: Date) {
+  const commands = await claimAll(store, now);
+  for (const command of commands) await confirm(store, command, now);
+  return commands;
+}
 
 const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<void> }> = [
   {
@@ -41,7 +63,7 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
     id: 'never restarts a confirmed deletion while the fence holds',
     async check({ store, isErased }) {
       await run(store.begin('erased', at(0)));
-      await run(store.confirmIdentityDeletion('erased', at(10)));
+      await run(store.confirmIdentityDeletion('erased', at(1), at(10)));
       await run(store.begin('erased', at(1)));
       await run(store.retryIdentityDeletion('erased', at(1)));
       expect(await run(store.claimIdentityDeletion(at(9), at(10)))).toBeNull();
@@ -53,12 +75,173 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
     async check({ store, isErased }) {
       await run(store.begin('unconfirmed', at(0)));
       await run(store.begin('confirmed', at(0)));
-      await run(store.confirmIdentityDeletion('confirmed', at(10)));
-      await run(store.removeExpired(at(9)));
+      await run(store.confirmIdentityDeletion('confirmed', at(1), at(10)));
+      await confirmAll(store, at(2));
+      await run(store.removeExpired(at(9), at(0)));
       expect(await isErased('confirmed')).toBe(true);
-      await run(store.removeExpired(at(10)));
+      await run(store.removeExpired(at(10), at(0)));
       expect(await isErased('confirmed')).toBe(false);
       expect(await isErased('unconfirmed')).toBe(true);
+    },
+  },
+  {
+    id: 'makes one command for each target due, however often the erasure begins',
+    async check({ store }) {
+      await run(store.begin('erased', at(0)));
+      await run(store.begin('erased', at(0)));
+      const commands = await claimAll(store, at(0));
+      expect(commands).toEqual([
+        { id: expect.any(String), profileId: 'erased', target: 'assets', attempts: 0 },
+        { id: expect.any(String), profileId: 'erased', target: 'wallpapers', attempts: 0 },
+      ]);
+      expect(new Set(commands.map(({ id }) => id)).size).toBe(2);
+    },
+  },
+  {
+    id: 'hands an unconfirmed command out again after its lease or delay, with the same identity',
+    async check({ store }) {
+      await run(store.begin('erased', at(0)));
+      const [first] = await claimAll(store, at(0));
+      if (!first) throw new Error('fixture command missing');
+      const [again] = await claimAll(store, at(1));
+      expect(again).toEqual({ ...first, attempts: 1 });
+      await run(store.postponeCommand(first.id, at(5)));
+      expect((await claimAll(store, at(4))).map(({ id }) => id)).not.toContain(first.id);
+      expect(await claimAll(store, at(5))).toContainEqual({ ...first, attempts: 2 });
+    },
+  },
+  {
+    id: 'counts a confirmation once and only for the target of its command',
+    async check({ store }) {
+      await run(store.begin('erased', at(0), 'hash'));
+      const [assets, wallpapers] = await claimAll(store, at(0));
+      if (!assets || !wallpapers) throw new Error('fixture commands missing');
+      expect(await confirm(store, { ...assets, target: 'wallpapers' }, at(1), 9)).toBe(false);
+      expect(await confirm(store, wallpapers, at(1), 3)).toBe(true);
+      expect(await confirm(store, wallpapers, at(1), 3)).toBe(false);
+      expect(await run(store.receipt('hash'))).toEqual({
+        deletedWallpapers: 3,
+        withdrawnAssets: null,
+        identityDeleted: false,
+        completedAt: null,
+      });
+      expect((await claimAll(store, at(9))).map(({ id }) => id)).toEqual([assets.id]);
+    },
+  },
+  {
+    id: 'completes only after both targets confirmed the commands made when the identity was gone',
+    async check({ store }) {
+      await run(store.begin('erased', at(0), 'hash'));
+      const first = await confirmAll(store, at(0));
+      await run(store.confirmIdentityDeletion('erased', at(3), at(20)));
+      const second = await claimAll(store, at(3));
+      expect(second.map(({ target }) => target)).toEqual(['assets', 'wallpapers']);
+      expect(first.map(({ id }) => id)).not.toContain(second[0]?.id);
+      for (const [index, command] of second.entries()) {
+        expect(await run(store.receipt('hash'))).toMatchObject({ completedAt: null });
+        await confirm(store, command, at(4 + index), 2);
+      }
+      expect(await run(store.receipt('hash'))).toEqual({
+        deletedWallpapers: 2,
+        withdrawnAssets: 2,
+        identityDeleted: true,
+        completedAt: at(5),
+      });
+    },
+  },
+  {
+    id: 'waits for the first commands too when the identity was gone before they were confirmed',
+    async check({ store }) {
+      await run(store.begin('erased', at(0), 'hash'));
+      const early = await claimAll(store, at(0));
+      await run(store.confirmIdentityDeletion('erased', at(1), at(20)));
+      const known = new Set(early.map(({ id }) => id));
+      const all = await claimAll(store, at(1));
+      for (const command of all.filter(({ id }) => !known.has(id)))
+        await confirm(store, command, at(2));
+      expect(await run(store.receipt('hash'))).toMatchObject({ completedAt: null });
+      for (const command of early) await confirm(store, command, at(3));
+      expect(await run(store.receipt('hash'))).toMatchObject({ completedAt: at(3) });
+    },
+  },
+  {
+    id: 'completes when the last confirmations arrive together',
+    async check({ store }) {
+      for (let round = 0; round < 10; round++) {
+        await run(store.begin(`erased-${round}`, at(0), `hash-${round}`));
+        await run(store.confirmIdentityDeletion(`erased-${round}`, at(0), at(20)));
+        const commands = await claimAll(store, at(0));
+        await Promise.all(commands.map((command) => confirm(store, command, at(1))));
+        expect(await run(store.receipt(`hash-${round}`))).toMatchObject({ completedAt: at(1) });
+      }
+    },
+  },
+  {
+    id: 'gives a refused command a new identity that is due later',
+    async check({ store }) {
+      await run(store.begin('erased', at(0)));
+      const [assets, wallpapers] = await claimAll(store, at(0));
+      if (!assets || !wallpapers) throw new Error('fixture commands missing');
+      await confirm(store, wallpapers, at(0));
+      expect(await run(store.replaceCommand(assets.id, at(5)))).toBe(true);
+      expect(await run(store.replaceCommand(assets.id, at(5)))).toBe(false);
+      expect(await claimAll(store, at(4))).toEqual([]);
+      const [replacement] = await claimAll(store, at(5));
+      expect(replacement).toMatchObject({ target: 'assets', profileId: 'erased' });
+      expect(replacement?.id).not.toBe(assets.id);
+      expect(await confirm(store, assets, at(6))).toBe(false);
+    },
+  },
+  {
+    id: 'gives every erasure of the same User unrelated command identities',
+    async check({ store }) {
+      const ids: string[] = [];
+      for (let round = 0; round < 2; round++) {
+        await run(store.begin('user_private', at(0)));
+        const [refused] = await claimAll(store, at(0));
+        await run(store.replaceCommand(refused?.id ?? '', at(0)));
+        await run(store.confirmIdentityDeletion('user_private', at(1), at(2)));
+        ids.push(refused?.id ?? '', ...(await confirmAll(store, at(1))).map(({ id }) => id));
+        await run(store.removeExpired(at(2), at(0)));
+      }
+      expect(ids).toHaveLength(10);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.filter((id) => id.includes('private'))).toEqual([]);
+    },
+  },
+  {
+    id: 'opens one receipt with the newest tokens only',
+    async check({ store }) {
+      const tokens = Array.from({ length: receiptTokenLimit + 1 }, (_, index) => `hash-${index}`);
+      for (const token of tokens) await run(store.begin('erased', at(0), token));
+      await run(store.begin('other', at(0), 'other'));
+      const [command] = (await claimAll(store, at(0))).filter(
+        ({ profileId, target }) => profileId === 'erased' && target === 'assets'
+      );
+      if (!command) throw new Error('fixture command missing');
+      await confirm(store, command, at(0), 4);
+      const [oldest, ...newest] = tokens;
+      expect(await run(store.receipt(oldest ?? ''))).toBeNull();
+      for (const token of newest)
+        expect(await run(store.receipt(token))).toMatchObject({ withdrawnAssets: 4 });
+      expect(await run(store.receipt('other'))).toMatchObject({ withdrawnAssets: null });
+      expect(await run(store.receipt('unknown'))).toBeNull();
+    },
+  },
+  {
+    id: 'keeps a fence while a command is unconfirmed, and an unfinished receipt for good',
+    async check({ store, isErased }) {
+      await run(store.begin('erased', at(0), 'hash'));
+      await run(store.confirmIdentityDeletion('erased', at(0), at(1)));
+      await run(store.removeExpired(at(50), at(50)));
+      expect(await isErased('erased')).toBe(true);
+      expect(await run(store.receipt('hash'))).not.toBeNull();
+      await confirmAll(store, at(51));
+      await run(store.removeExpired(at(52), at(50)));
+      expect(await isErased('erased')).toBe(false);
+      expect(await run(store.receipt('hash'))).toMatchObject({ completedAt: at(51) });
+      await run(store.removeExpired(at(52), at(51)));
+      expect(await run(store.receipt('hash'))).toBeNull();
     },
   },
 ];

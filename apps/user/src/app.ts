@@ -9,7 +9,13 @@ import {
   EventsHealth,
   ConsumerHealth,
 } from './adapters/events/index.js';
-import { clerkIdentityDeletionLayer, erasureStoreLayer } from './adapters/erasure/index.js';
+import {
+  clerkIdentityDeletionLayer,
+  ErasureBrokerHealth,
+  erasureBrokerLayer,
+  erasureStoreLayer,
+  receiptTokensLayer,
+} from './adapters/erasure/index.js';
 import { ownedRecordsLayer, profileRecordStoreLayer } from './adapters/access-export/index.js';
 import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
 import { pictureCodecLayer } from './adapters/pictures/index.js';
@@ -20,7 +26,14 @@ import {
 } from './adapters/picture-imports/index.js';
 import { accessExportsLayer } from './capabilities/access-export/index.js';
 import { Identities, profilesLayer } from './capabilities/profile/index.js';
-import { Erasures, erasuresLayer, IdentityDeletion } from './capabilities/erasure/index.js';
+import {
+  ErasureDispatch,
+  erasureDispatchLayer,
+  erasureResultsLayer,
+  Erasures,
+  erasuresLayer,
+  IdentityDeletion,
+} from './capabilities/erasure/index.js';
 import { picturesLayer } from './capabilities/pictures/index.js';
 import { PictureImports, pictureImportsLayer } from './capabilities/picture-imports/index.js';
 import { Maintenance, maintenanceLayer } from './capabilities/maintenance/index.js';
@@ -49,6 +62,38 @@ const attachmentPersistence = (workflow: NonNullable<Config['attachmentWorkflow'
     ...workflow,
     leaseMs: 30000,
   });
+const idleErasureLayer = Layer.merge(
+  Layer.succeed(ErasureDispatch, {
+    sendDue: () => Effect.succeed({ completed: 0, failed: 0 }),
+  }),
+  Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) })
+);
+
+/** The workflow file holds the logins for Wallpaper and Asset. */
+const unconfiguredErasureLayer = Layer.merge(
+  idleErasureLayer,
+  Layer.effectDiscard(
+    Effect.logWarning(
+      'USER_ASSET_WORKFLOW_FILE is not set: User erasures wait and stay unfinished until it is'
+    )
+  )
+);
+
+function erasureTransportLayer({ attachmentWorkflow, natsUrl }: Config) {
+  if (!attachmentWorkflow) return unconfiguredErasureLayer;
+  const { credential, contributorErasure, ...delivery } = attachmentWorkflow;
+  return erasureDispatchLayer.pipe(
+    Layer.provideMerge(
+      erasureBrokerLayer({
+        ...delivery,
+        natsUrl,
+        asset: credential,
+        wallpaper: contributorErasure.credential,
+      }).pipe(Layer.provide(erasureResultsLayer))
+    )
+  );
+}
+
 export function userLayer(config: Config, options: AppOptions = {}) {
   const database = databaseLayer({ databaseUrl: config.databaseUrl });
   const profilePolicy = {
@@ -80,16 +125,22 @@ export function userLayer(config: Config, options: AppOptions = {}) {
       )
     )
   );
+  const erasureStore = erasureStoreLayer.pipe(Layer.provide(database));
   const erasures = erasuresLayer.pipe(
     Layer.provide(
-      Layer.merge(
-        erasureStoreLayer.pipe(Layer.provide(database)),
+      Layer.mergeAll(
+        erasureStore,
+        receiptTokensLayer,
         options.identityDeletion
           ? Layer.succeed(IdentityDeletion, options.identityDeletion)
           : clerkIdentityDeletionLayer({ clerkSecretKey: config.clerkSecretKey })
       )
     )
   );
+  const erasureTransport =
+    options.workers === false
+      ? idleErasureLayer
+      : erasureTransportLayer(config).pipe(Layer.provide(erasureStore));
   const pictures = picturesLayer({
     profilePictureMaxBytes: config.profilePictureMaxBytes,
   }).pipe(
@@ -158,6 +209,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
             const jobs = yield* Maintenance;
             const pictureImports = yield* PictureImports;
             const erasure = yield* Erasures;
+            const dispatch = yield* ErasureDispatch;
             return workerLayer(
               [
                 {
@@ -203,6 +255,17 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                       .pipe(Effect.map((result) => result.failed === 0)),
                 },
                 {
+                  name: 'erasure-commands',
+                  intervalMs: 1000,
+                  run: (stopping) =>
+                    dispatch.sendDue(stopping).pipe(Effect.map((result) => result.failed === 0)),
+                },
+                {
+                  name: 'deleted-wallpaper-retention',
+                  intervalMs: 60_000,
+                  run: () => jobs.forgetDeletedWallpapers(new Date()).pipe(Effect.as(true)),
+                },
+                {
                   name: 'erasure-retention',
                   intervalMs: 60_000,
                   run: () => erasure.removeExpired().pipe(Effect.as(true)),
@@ -211,7 +274,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
               options.shutdownTimeoutMs
             );
           })
-        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports, erasures)));
+        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports, erasures, erasureTransport)));
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
@@ -219,22 +282,25 @@ export function userLayer(config: Config, options: AppOptions = {}) {
       const brokerHealth = yield* EventsHealth;
       const consumerHealth = yield* ConsumerHealth;
       const workerHealth = yield* Workers;
+      const erasureHealth = yield* ErasureBrokerHealth;
       return AvailabilityProbe.of({
         inspect: () =>
           Effect.all(
             {
               database: db.check,
               nats: brokerHealth.check(),
-              workers: Effect.all([consumerHealth.check(), workerHealth.check()]).pipe(
-                Effect.map((checks) => checks.every(Boolean))
-              ),
+              workers: Effect.all([
+                consumerHealth.check(),
+                workerHealth.check(),
+                erasureHealth.check(),
+              ]).pipe(Effect.map((checks) => checks.every(Boolean))),
               otel: Effect.succeed(!config.otelEndpoint || options.otelHealthy === true),
             },
             { concurrency: 'unbounded' }
           ),
       });
     })
-  ).pipe(Layer.provide(Layer.mergeAll(database, broker, consumer, workers)));
+  ).pipe(Layer.provide(Layer.mergeAll(database, broker, consumer, workers, erasureTransport)));
   const services = Layer.mergeAll(
     profiles,
     pictures,
@@ -264,13 +330,16 @@ export function createApp(config: Config, options: AppOptions = {}) {
         ? async (app) => {
             const workflow = config.attachmentWorkflow;
             if (!workflow) return;
-            const persistence = attachmentPersistence(workflow).pipe(
-              Layer.provide(databaseLayer({ databaseUrl: config.databaseUrl }))
+            const database = databaseLayer({ databaseUrl: config.databaseUrl });
+            const persistence = attachmentPersistence(workflow).pipe(Layer.provide(database));
+            const erasureResults = erasureResultsLayer.pipe(
+              Layer.provide(erasureStoreLayer),
+              Layer.provide(database)
             );
             const attachments = pictureAttachmentsLayer.pipe(Layer.provide(persistence));
             const services = attachmentBrokerLayer({ ...workflow, natsUrl: config.natsUrl }).pipe(
               Layer.provideMerge(attachments),
-              Layer.provide(persistence),
+              Layer.provide(Layer.merge(persistence, erasureResults)),
               Layer.provideMerge(tracingLayer)
             );
             await registerAttachmentHttp(app, services, true);

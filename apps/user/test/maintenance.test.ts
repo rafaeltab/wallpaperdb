@@ -36,6 +36,8 @@ it(
           Layer.mergeAll(
             Layer.succeed(MaintenanceStore, {
               dueAliases: () => Effect.succeed([]),
+              removeWallpaperOwnership: () => Effect.die('unexpected'),
+              forgetDeletedWallpapers: () => Effect.die('unexpected'),
               recordWallpaperOwnership: () => Effect.void,
               recordAssetCapabilities: () => Effect.void,
               expiredEvents: () => Effect.succeed([]),
@@ -96,6 +98,8 @@ it(
           Layer.mergeAll(
             Layer.succeed(MaintenanceStore, {
               dueAliases: () => Effect.succeed([]),
+              removeWallpaperOwnership: () => Effect.die('unexpected'),
+              forgetDeletedWallpapers: () => Effect.die('unexpected'),
               recordWallpaperOwnership: () => Effect.void,
               recordAssetCapabilities: () => Effect.void,
               pendingEvents: () => Effect.succeed([]),
@@ -160,6 +164,8 @@ it(
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
               prunePublishedAttachments: () => Effect.succeed(0),
+              removeWallpaperOwnership: () => Effect.die('unexpected'),
+              forgetDeletedWallpapers: () => Effect.die('unexpected'),
               recordWallpaperOwnership: () => Effect.void,
               recordAssetCapabilities: () => Effect.void,
               dueAliases: () =>
@@ -223,6 +229,8 @@ it(
               expiredEvents: () => Effect.succeed([]),
               deleteExpiredEvent: () => Effect.succeed(false),
               prunePublishedAttachments: () => Effect.succeed(0),
+              removeWallpaperOwnership: () => Effect.die('unexpected'),
+              forgetDeletedWallpapers: () => Effect.die('unexpected'),
               recordWallpaperOwnership: () => Effect.void,
               recordAssetCapabilities: () => Effect.void,
               pendingEvents: (after) =>
@@ -271,6 +279,54 @@ it(
       expect(await runtime.runPromise(publish)).toEqual({ completed: 1, failed: 0 });
       expect([...accepted]).toEqual(['event-100']);
       expect(pending.size).toBe(100);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);
+
+it(
+  'remembers a deleted Wallpaper for 28 days after its deletion notice',
+  capabilityTests,
+  async () => {
+    const removed: [string, Date][] = [];
+    const cutoffs: Date[] = [];
+    const unexpected = () => Effect.die('Unexpected maintenance operation');
+    const runtime = ManagedRuntime.make(
+      maintenanceLayer({ retentionDays: 30 }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(MaintenanceStore, {
+              dueAliases: unexpected,
+              pendingEvents: unexpected,
+              markPublished: unexpected,
+              expiredEvents: unexpected,
+              deleteExpiredEvent: unexpected,
+              prunePublishedAttachments: unexpected,
+              recordWallpaperOwnership: unexpected,
+              recordAssetCapabilities: unexpected,
+              removeWallpaperOwnership: (wallpaperId, at) =>
+                Effect.sync(() => void removed.push([wallpaperId, at])),
+              forgetDeletedWallpapers: (cutoff) => Effect.sync(() => void cutoffs.push(cutoff)),
+            }),
+            Layer.succeed(ProfileEvents, { publish: unexpected }),
+            Layer.succeed(Profiles, profiles)
+          )
+        )
+      )
+    );
+    try {
+      const before = Date.now();
+      await runtime.runPromise(Maintenance.use((service) => service.wallpaperDeleted('wp_1')));
+      const [[wallpaperId, at] = []] = removed;
+      expect(wallpaperId).toBe('wp_1');
+      expect(at?.getTime()).toBeGreaterThanOrEqual(before);
+      await runtime.runPromise(
+        Maintenance.use((service) =>
+          service.forgetDeletedWallpapers(new Date('2030-01-29T00:00:00.000Z'))
+        )
+      );
+      expect(cutoffs).toEqual([new Date('2030-01-01T00:00:00.000Z')]);
     } finally {
       await runtime.dispose();
     }

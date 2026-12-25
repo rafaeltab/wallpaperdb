@@ -15,7 +15,11 @@ import {
   ownershipConsumerLayer,
 } from '../src/adapters/events/index.js';
 import { clerkIdentitiesLayer, profileStoreLayer } from '../src/adapters/profiles/index.js';
-import { maintenanceLayer, MaintenanceStore } from '../src/capabilities/maintenance/index.js';
+import {
+  maintenanceLayer,
+  MaintenanceStore,
+  WallpaperHistory,
+} from '../src/capabilities/maintenance/index.js';
 import {
   type ProfilePolicy,
   ProfileStore,
@@ -147,7 +151,8 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
             Layer.provide(Layer.merge(profiles, clerkIdentitiesLayer({})))
           ),
           store,
-          eventPublisherLayer().pipe(Layer.provide(Layer.merge(db, broker)))
+          eventPublisherLayer().pipe(Layer.provide(Layer.merge(db, broker))),
+          Layer.succeed(WallpaperHistory, { oldest: () => Effect.succeed(null) })
         )
       )
     );

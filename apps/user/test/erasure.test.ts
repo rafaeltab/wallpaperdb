@@ -1,11 +1,18 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  type ErasureCommand,
+  ErasureCommands,
+  ErasureDispatch,
+  erasureDispatchLayer,
   ErasureFailure,
+  ErasureResults,
+  erasureResultsLayer,
   ErasureStore,
   Erasures,
   erasuresLayer,
   IdentityDeletion,
+  ReceiptTokens,
 } from '../src/capabilities/erasure/index.js';
 import { controlledErasures } from './helpers/erasures.js';
 import { controlledProfiles } from './helpers/profiles.js';
@@ -14,14 +21,34 @@ import { capabilityTests } from './helpers/tags.js';
 const start = new Date('2040-01-01T00:00:00.000Z');
 const offline = Effect.fail(new ErasureFailure({ operation: 'delete-identity', cause: 'offline' }));
 
-function erasures(erase: IdentityDeletion['delete'] = () => Effect.void) {
+function erasures(
+  erase: IdentityDeletion['delete'] = () => Effect.void,
+  deliver: ErasureCommands['send'] = () => Effect.void
+) {
   const controlled = controlledErasures();
   const deletions: string[] = [];
+  const sent: ErasureCommand[] = [];
+  let issued = 0;
   const runtime = ManagedRuntime.make(
-    erasuresLayer.pipe(
+    Layer.mergeAll(erasuresLayer, erasureDispatchLayer, erasureResultsLayer).pipe(
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           Layer.succeed(ErasureStore, controlled.store),
+          Layer.succeed(ReceiptTokens, {
+            issue: () =>
+              Effect.sync(() => {
+                const token = `token-${++issued}`;
+                return { token, hash: `hash of ${token}` };
+              }),
+            hash: (token) => (token.startsWith('token-') ? `hash of ${token}` : null),
+          }),
+          Layer.succeed(ErasureCommands, {
+            send: (command) =>
+              Effect.suspend(() => {
+                sent.push(command);
+                return deliver(command);
+              }),
+          }),
           Layer.succeed(IdentityDeletion, {
             delete: (profileId) =>
               Effect.suspend(() => {
@@ -33,11 +60,26 @@ function erasures(erase: IdentityDeletion['delete'] = () => Effect.void) {
       )
     )
   );
+  const run = <A, E>(use: (service: Erasures) => Effect.Effect<A, E>) =>
+    runtime.runPromise(Erasures.use(use));
+  const results = <A, E>(use: (service: ErasureResults) => Effect.Effect<A, E>) =>
+    runtime.runPromise(ErasureResults.use(use));
   return {
     ...controlled,
     deletions,
-    run: <A, E>(use: (service: Erasures) => Effect.Effect<A, E>) =>
-      runtime.runPromise(Erasures.use(use)),
+    sent,
+    run,
+    results,
+    dispatch: (isStopping?: () => boolean) =>
+      runtime.runPromise(ErasureDispatch.use((dispatch) => dispatch.sendDue(isStopping))),
+    confirm: ({ id, target }: ErasureCommand, count = 0) =>
+      results((service) => service.confirmed({ commandId: id, target, count })),
+    request: async (profileId = 'owner') => {
+      const outcome = await run((e) => e.request({ profileId }));
+      if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);
+      return outcome.receiptToken;
+    },
+    receipt: (token: string) => run((e) => e.receipt(token)),
   };
 }
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
@@ -53,7 +95,10 @@ describe('User erasure', capabilityTests, () => {
 
   it('erases the authenticated User and deletes their identity', async () => {
     const test = erasures();
-    expect(await test.run((e) => e.request({ profileId: 'owner' }))).toEqual({ _tag: 'Accepted' });
+    expect(await test.run((e) => e.request({ profileId: 'owner' }))).toEqual({
+      _tag: 'Accepted',
+      receiptToken: 'token-1',
+    });
     expect(await test.isErased('owner')).toBe(true);
     expect(test.deletions).toEqual([]);
     expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 0 });
@@ -134,12 +179,162 @@ describe('User erasure', capabilityTests, () => {
     await test.run((e) => e.removeExpired());
     expect(await test.isErased('owner')).toBe(true);
     await test.run((e) => e.deleteIdentities());
+    await test.dispatch();
+    for (const command of test.sent) await test.confirm(command);
     later(14 * DAY - 1);
     await test.run((e) => e.removeExpired());
     expect(await test.isErased('owner')).toBe(true);
     later(1);
     await test.run((e) => e.removeExpired());
     expect(await test.isErased('owner')).toBe(false);
+  });
+});
+
+describe('User erasure across services', capabilityTests, () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const targets = (commands: readonly ErasureCommand[]) =>
+    commands.map(({ target }) => target).sort();
+
+  it('completes only after both services confirm again once the identity is gone', async () => {
+    const test = erasures();
+    const token = await test.request();
+    expect(await test.dispatch()).toEqual({ completed: 2, failed: 0 });
+    const first = test.sent.splice(0);
+    expect(targets(first)).toEqual(['assets', 'wallpapers']);
+    for (const command of first) expect(command.profileId).toBe('owner');
+    for (const command of first) expect(await test.confirm(command, 3)).toBe('applied');
+    expect(await test.receipt(token)).toEqual({
+      deletedWallpapers: 3,
+      withdrawnAssets: 3,
+      identityDeleted: false,
+      completedAt: null,
+    });
+
+    await test.run((e) => e.deleteIdentities());
+    expect(await test.dispatch()).toEqual({ completed: 2, failed: 0 });
+    const second = test.sent.splice(0);
+    expect(targets(second)).toEqual(['assets', 'wallpapers']);
+    expect(second.map(({ id }) => id)).not.toEqual(expect.arrayContaining([first[0]?.id]));
+    expect(await test.receipt(token)).toMatchObject({ identityDeleted: true, completedAt: null });
+    for (const command of second) await test.confirm(command);
+    expect(await test.receipt(token)).toMatchObject({ deletedWallpapers: 3, completedAt: start });
+    later(DAY);
+    expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+  });
+
+  it('sends a command again until it is confirmed, ever less often but at least every 6 hours', async () => {
+    const test = erasures();
+    await test.request();
+    await test.dispatch();
+    const [asset] = test.sent.filter(({ target }) => target === 'assets');
+    const [wallpaper] = test.sent.splice(0).filter(({ target }) => target === 'wallpapers');
+    if (!asset || !wallpaper) throw new Error('fixture commands missing');
+    await test.confirm(wallpaper);
+    for (const minutes of [1, 2, 4, 8, 16, 32, 64, 128, 256, 360, 360]) {
+      later(minutes * 60_000 - 1);
+      expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+      later(1);
+      expect(await test.dispatch()).toEqual({ completed: 1, failed: 0 });
+    }
+    expect(new Set(test.sent.map(({ id }) => id))).toEqual(new Set([asset.id]));
+    expect(new Set(test.sent.map(({ attempts }) => attempts)).size).toBe(11);
+  });
+
+  it('tries an undeliverable command again soon and still delivers the others', async () => {
+    const test = erasures(undefined, ({ target }) => (target === 'assets' ? offline : Effect.void));
+    await test.request();
+    expect(await test.dispatch()).toEqual({ completed: 1, failed: 1 });
+    later(29_999);
+    expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+    later(1);
+    expect(await test.dispatch()).toEqual({ completed: 0, failed: 1 });
+  });
+
+  it('sends a command that a crashed worker left claimed', async () => {
+    const test = erasures();
+    await test.request();
+    for (const _target of ['assets', 'wallpapers'])
+      await Effect.runPromise(test.store.claimCommand(new Date(), new Date(Date.now() + 60_000)));
+    expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+    later(60_000);
+    expect(await test.dispatch()).toEqual({ completed: 2, failed: 0 });
+  });
+
+  it('starts no further command once stopping', async () => {
+    const test = erasures();
+    await test.request();
+    expect(await test.dispatch(() => test.sent.length > 0)).toEqual({ completed: 1, failed: 0 });
+  });
+
+  it('asks again with a new command an hour after a refusal', async () => {
+    const test = erasures();
+    await test.request();
+    await test.dispatch();
+    const [refused] = test.sent.splice(0).filter(({ target }) => target === 'assets');
+    if (!refused) throw new Error('fixture command missing');
+    expect(await test.results((r) => r.refused(refused.id))).toBe('applied');
+    expect(await test.results((r) => r.refused(refused.id))).toBe('ignored');
+    expect(await test.confirm(refused)).toBe('ignored');
+    later(3_599_999);
+    await test.dispatch();
+    expect(targets(test.sent)).not.toContain('assets');
+    later(1);
+    await test.dispatch();
+    const [next] = test.sent.filter(({ target }) => target === 'assets');
+    expect(next?.id).not.toBe(refused.id);
+    expect(next).toBeDefined();
+  });
+
+  it('runs an erasure that started at the identity provider, and lets the User open its receipt', async () => {
+    const test = erasures();
+    await test.run((e) => e.identityDeleted('owner'));
+    await test.dispatch();
+    for (const command of test.sent.splice(0)) await test.confirm(command, 2);
+    const token = await test.request();
+    expect(await test.receipt(token)).toMatchObject({ deletedWallpapers: 2, withdrawnAssets: 2 });
+  });
+
+  it('gives a repeated request another token for the same receipt', async () => {
+    const test = erasures();
+    const lost = await test.request();
+    const token = await test.request();
+    expect(token).not.toBe(lost);
+    await test.dispatch();
+    expect(test.sent).toHaveLength(2);
+    for (const command of test.sent) await test.confirm(command, 1);
+    const receipt = await test.receipt(token);
+    expect(receipt).toMatchObject({ deletedWallpapers: 1 });
+    expect(await test.receipt(lost)).toEqual(receipt);
+  });
+
+  it('keeps the receipt for 14 days after completion, however long the erasure took', async () => {
+    const test = erasures();
+    const token = await test.request();
+    later(100 * DAY);
+    await test.run((e) => e.removeExpired());
+    expect(await test.receipt(token)).not.toBeNull();
+    await test.run((e) => e.deleteIdentities());
+    await test.dispatch();
+    for (const command of test.sent) await test.confirm(command);
+    later(14 * DAY - 1);
+    await test.run((e) => e.removeExpired());
+    expect(await test.receipt(token)).toMatchObject({ identityDeleted: true });
+    later(1);
+    expect(await test.receipt(token)).toBeNull();
+    await test.run((e) => e.removeExpired());
+    expect(await Effect.runPromise(test.store.receipt(`hash of ${token}`))).toBeNull();
+  });
+
+  it('answers unknown and impossible tokens alike', async () => {
+    const test = erasures();
+    await test.request();
+    expect(await test.receipt('token-unknown')).toBeNull();
+    expect(await test.receipt('impossible')).toBeNull();
   });
 });
 

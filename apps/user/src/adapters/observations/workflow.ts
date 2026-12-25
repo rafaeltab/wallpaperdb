@@ -71,7 +71,7 @@ export function observeWorkflow<A extends string, E, R>(
             'event.duration_ms': (yield* Clock.currentTimeMillis) - started,
           };
           yield* Effect.annotateCurrentSpan(outcome);
-          yield* Effect.logInfo('Picture attachment durable workflow transition', outcome);
+          yield* Effect.logInfo('Durable workflow transition', outcome);
         })
       )
     );

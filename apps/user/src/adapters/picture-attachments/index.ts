@@ -7,9 +7,10 @@ import {
   AttachmentFailure,
   AttachmentHealth,
 } from '../../capabilities/picture-attachments/index.js';
+import { type ErasureFailure, ErasureResults } from '../../capabilities/erasure/index.js';
 import type { AttachmentConfig } from '../../attachment-config.js';
 import { decodeConfirmation, type Confirmation } from './translation.js';
-import { observeWorkflow } from './observation.js';
+import { observeWorkflow } from '../observations/index.js';
 class OperatorNotificationRejectedError extends Data.TaggedError(
   'OperatorNotificationRejectedError'
 )<{
@@ -19,47 +20,81 @@ class OperatorNotificationRejectedError extends Data.TaggedError(
 interface Options extends Omit<AttachmentConfig, 'contributorErasure'> {
   readonly natsUrl: string;
 }
+function commandResultOperation(
+  attachments: PictureAttachments,
+  erasures: ErasureResults,
+  delivery: AttachmentDelivery,
+  { result }: Extract<Confirmation, { kind: 'result' }>,
+  identity: string,
+  bytes: Uint8Array
+) {
+  const attachment = attachments.assetResult(result).pipe(
+    Effect.flatMap((outcome) =>
+      outcome === 'requires-attention'
+        ? delivery
+            .quarantine(identity, new TextDecoder().decode(bytes), 'rejected-confirmation', {
+              kind: 'intent',
+              id: result.attachmentId,
+            })
+            .pipe(Effect.as('quarantined-rejection'))
+        : Effect.succeed(outcome)
+    )
+  );
+  // A refusal doesn't say which kind of command it answers.
+  return result.outcome === 'rejected'
+    ? erasures
+        .refused(result.commandId)
+        .pipe(
+          Effect.flatMap((outcome) =>
+            outcome === 'applied' ? Effect.succeed('erasure-refused') : attachment
+          )
+        )
+    : attachment;
+}
+
 function confirmationOperation(
   attachments: PictureAttachments,
+  erasures: ErasureResults,
   delivery: AttachmentDelivery,
   decoded: Confirmation,
   identity: string,
   bytes: Uint8Array
-) {
-  return decoded.kind === 'result'
-    ? attachments.assetResult(decoded.result).pipe(
-        Effect.flatMap((outcome) =>
-          outcome === 'requires-attention'
-            ? delivery
-                .quarantine(identity, new TextDecoder().decode(bytes), 'rejected-confirmation', {
-                  kind: 'intent',
-                  id: decoded.result.attachmentId,
-                })
-                .pipe(Effect.as('quarantined-rejection'))
-            : Effect.succeed(outcome)
-        )
-      )
-    : decoded.kind === 'source'
-      ? attachments.sourceAccepted(decoded.confirmation)
-      : delivery.quarantine(identity, new TextDecoder().decode(bytes), 'invalid-confirmation');
+): Effect.Effect<string, AttachmentFailure | ErasureFailure> {
+  switch (decoded.kind) {
+    case 'result':
+      return commandResultOperation(attachments, erasures, delivery, decoded, identity, bytes);
+    case 'source':
+      return attachments.sourceAccepted(decoded.confirmation).pipe(Effect.as('applied'));
+    case 'owner-erased':
+      return erasures.confirmed(decoded.erasure);
+    case 'invalid':
+      return delivery
+        .quarantine(identity, new TextDecoder().decode(bytes), 'invalid-confirmation')
+        .pipe(Effect.as('quarantined-invalid'));
+  }
 }
 
 function confirmationAttributes(
   decoded: Confirmation,
   identity: string
 ): Readonly<Record<string, string>> {
-  return decoded.kind === 'result'
-    ? {
+  switch (decoded.kind) {
+    case 'result':
+      return {
         'attachment.id': decoded.result.attachmentId,
         ...(decoded.result.assetId ? { 'asset.id': decoded.result.assetId } : {}),
-      }
-    : decoded.kind === 'source'
-      ? {
-          'asset.id': decoded.confirmation.assetId,
-          'source.id': decoded.confirmation.sourceId,
-          'candidate.id': decoded.confirmation.candidateId,
-        }
-      : { 'quarantine.id': identity };
+      };
+    case 'source':
+      return {
+        'asset.id': decoded.confirmation.assetId,
+        'source.id': decoded.confirmation.sourceId,
+        'candidate.id': decoded.confirmation.candidateId,
+      };
+    case 'owner-erased':
+      return { 'command.id': decoded.erasure.commandId };
+    case 'invalid':
+      return { 'quarantine.id': identity };
+  }
 }
 
 export function attachmentBrokerLayer(options: Options) {
@@ -68,6 +103,7 @@ export function attachmentBrokerLayer(options: Options) {
     Effect.gen(function* () {
       const attachments = yield* PictureAttachments;
       const delivery = yield* AttachmentDelivery;
+      const erasures = yield* ErasureResults;
       const attempt = <A>(operation: string, run: () => Promise<A>) =>
         Effect.tryPromise({
           try: run,
@@ -112,7 +148,7 @@ export function attachmentBrokerLayer(options: Options) {
       const alive = yield* Ref.make(2);
       const worker = (
         name: string,
-        work: Effect.Effect<void, AttachmentFailure>,
+        work: Effect.Effect<void, AttachmentFailure | ErasureFailure>,
         healthy: Ref.Ref<boolean>
       ) =>
         Effect.gen(function* () {
@@ -218,6 +254,7 @@ export function attachmentBrokerLayer(options: Options) {
               : { kind: 'invalid' as const };
           const operation = confirmationOperation(
             attachments,
+            erasures,
             delivery,
             decoded,
             identity,
@@ -237,7 +274,7 @@ export function attachmentBrokerLayer(options: Options) {
                         : undefined
                   )
                   .pipe(Effect.as('quarantined-exhausted'))
-              : operation.pipe(Effect.map((outcome) => outcome ?? 'quarantined-invalid'));
+              : operation;
           yield* observeWorkflow(
             'user.workflow.consume-confirmation',
             decoded.kind === 'invalid' ? undefined : decoded.context,

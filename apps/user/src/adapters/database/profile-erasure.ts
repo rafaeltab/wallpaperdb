@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { PROFILE_DELETED_SUBJECT, type ProfileDeletedEvent } from '@wallpaperdb/events';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { ulid } from 'ulid';
 import {
+  erasureCommands,
+  erasureReceipts,
   handleClaims,
   outboxEvents,
   pictureAssetCapabilities,
@@ -35,26 +38,44 @@ export async function isProfileErased(
   return rows.length > 0;
 }
 
+export const erasureCommandId = () => `erase_${randomUUID()}`;
+
+/** The caller holds the lock on the fence. */
+export async function addErasureCommands(tx: DatabaseTransaction, profileId: string, dueAt: Date) {
+  await tx.insert(erasureCommands).values(
+    (['wallpapers', 'assets'] as const).map((target) => ({
+      id: erasureCommandId(),
+      profileId,
+      target,
+      nextAttemptAt: dueAt,
+    }))
+  );
+}
+
+/** Returns the receipt of the erasure, whether it started now or earlier. */
 export async function eraseProfile(
   tx: DatabaseTransaction,
   profileId: string,
   now: Date,
   metadata: ProfileEventTraceMetadata
-) {
+): Promise<string> {
   await lockProfileIdentity(tx, profileId);
-  const fenced = await tx
-    .insert(profileErasures)
-    .values({ profileId, nextAttemptAt: now })
-    .onConflictDoNothing()
-    .returning({ id: profileErasures.profileId });
-  if (!fenced.length) return;
+  const [fence] = await tx
+    .select({ receiptId: profileErasures.receiptId })
+    .from(profileErasures)
+    .where(eq(profileErasures.profileId, profileId));
+  if (fence) return fence.receiptId;
+  const receiptId = randomUUID();
+  await tx.insert(erasureReceipts).values({ id: receiptId });
+  await tx.insert(profileErasures).values({ profileId, nextAttemptAt: now, receiptId });
+  await addErasureCommands(tx, profileId, now);
   await tx.delete(wallpaperOwnership).where(eq(wallpaperOwnership.profileId, profileId));
   const [profile] = await tx
     .select({ version: profiles.version, pictureAssetId: profiles.pictureAssetId })
     .from(profiles)
     .where(eq(profiles.id, profileId))
     .for('update');
-  if (!profile) return;
+  if (!profile) return receiptId;
   const attachmentAssets = await tx
     .select({ assetId: pictureAttachmentIntents.assetId })
     .from(pictureAttachmentIntents)
@@ -92,4 +113,5 @@ export async function eraseProfile(
     createdAt: now,
     ...metadata,
   });
+  return receiptId;
 }

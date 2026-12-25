@@ -20,6 +20,7 @@ import {
   MaintenanceStore,
   ProfileEvents,
 } from '../src/capabilities/maintenance/index.js';
+import { unusedMaintenance } from './helpers/maintenance.js';
 import { drivenAdapterIntegrationTests, drivingAdapterIntegrationTests } from './helpers/tags.js';
 
 let database: StartedPostgreSqlContainer;
@@ -117,11 +118,7 @@ const no = () => Effect.die('Unexpected');
 const maintenanceStub = (
   recordWallpaperOwnership: Maintenance['recordWallpaperOwnership'] = no
 ): Maintenance => ({
-  publishPending: no,
-  cleanupEvents: no,
-  prunePublications: no,
-  expireAliases: no,
-  recordAssetCapabilities: no,
+  ...unusedMaintenance,
   recordWallpaperOwnership,
 });
 

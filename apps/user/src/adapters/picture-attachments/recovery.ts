@@ -3,8 +3,9 @@ import {
   PictureAttachments,
   AttachmentDelivery,
 } from '../../capabilities/picture-attachments/index.js';
+import { ErasureResults } from '../../capabilities/erasure/index.js';
 import { decodeConfirmation } from './translation.js';
-import { observeWorkflow } from './observation.js';
+import { observeWorkflow } from '../observations/index.js';
 /** Only trusted operator composition exposes replay of retained valid input. */
 export const recoverConfirmation = (id: string) =>
   Effect.gen(function* () {
@@ -14,6 +15,7 @@ export const recoverConfirmation = (id: string) =>
     const decoded = decodeConfirmation(new TextEncoder().encode(payload));
     if (decoded.kind === 'invalid') return false;
     const attachments = yield* PictureAttachments;
+    const erasures = yield* ErasureResults;
     const result = yield* observeWorkflow(
       'user.workflow.recover-confirmation',
       decoded.context,
@@ -25,7 +27,9 @@ export const recoverConfirmation = (id: string) =>
       Effect.gen(function* () {
         const outcome = yield* decoded.kind === 'result'
           ? attachments.assetResult(decoded.result)
-          : attachments.sourceAccepted(decoded.confirmation);
+          : decoded.kind === 'owner-erased'
+            ? erasures.confirmed(decoded.erasure)
+            : attachments.sourceAccepted(decoded.confirmation);
         if (outcome !== 'requires-attention') yield* delivery.confirmationRecovered(id);
         return outcome;
       })

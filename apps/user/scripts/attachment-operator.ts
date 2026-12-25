@@ -10,6 +10,8 @@ import {
   AttachmentDelivery,
   pictureAttachmentsLayer,
 } from '../src/capabilities/picture-attachments/index.js';
+import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
+import { erasureResultsLayer } from '../src/capabilities/erasure/index.js';
 import { loadConfig } from '../src/config.js';
 /** Trusted local operator entry point. No author HTTP route exposes recovery. */
 export async function runAttachmentOperator(
@@ -28,10 +30,16 @@ export async function runAttachmentOperator(
     extra.length
   )
     throw new Error('Expected recover-outbox|recover-confirmation and one retained identity');
+  const database = databaseLayer(options);
   const store = attachmentPostgresLayer({ ...options, leaseMs: 30000 }).pipe(
-    Layer.provide(databaseLayer(options))
+    Layer.provide(database)
   );
-  const runtime = ManagedRuntime.make(pictureAttachmentsLayer.pipe(Layer.provideMerge(store)));
+  const runtime = ManagedRuntime.make(
+    Layer.merge(
+      pictureAttachmentsLayer.pipe(Layer.provideMerge(store)),
+      erasureResultsLayer.pipe(Layer.provide(erasureStoreLayer), Layer.provide(database))
+    )
+  );
   try {
     return {
       recovered: await runtime.runPromise(

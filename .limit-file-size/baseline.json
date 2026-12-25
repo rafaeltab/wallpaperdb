@@ -43,7 +43,7 @@
     "apps/gateway/test/search/opensearch.test.ts": [22000],
     "apps/gateway/test/search/server.test.ts": [21655],
     "apps/user/src/adapters/pictures/picture-encoder.mts": [28041],
-    "apps/user/test/events.test.ts": [36733],
+    "apps/user/test/events.test.ts": [36699],
     "apps/user/test/picture-attachment-roundtrip.test.ts": [25818],
     "apps/user/test/picture-attachment-store.test.ts": [57789],
     "apps/user/test/profile-capability.test.ts": [38430],

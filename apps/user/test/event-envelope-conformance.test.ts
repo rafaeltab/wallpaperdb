@@ -12,6 +12,7 @@ import {
   ownershipConsumerLayer,
 } from '../src/adapters/events/index.js';
 import { Maintenance, type WallpaperOwnership } from '../src/capabilities/maintenance/index.js';
+import { unusedMaintenance } from './helpers/maintenance.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
 const Tester = createDefaultTesterBuilder()
@@ -31,21 +32,16 @@ beforeAll(async () => {
     stream: 'WALLPAPER',
     serviceName: 'user-envelope-conformance',
   };
-  const unused = () => Effect.die('Unexpected maintenance task');
   runtime = ManagedRuntime.make(
     ownershipConsumerLayer(options).pipe(
       Layer.provide(brokerLayer(options)),
       Layer.provide(
         Layer.succeed(Maintenance, {
-          publishPending: unused,
-          cleanupEvents: unused,
-          prunePublications: unused,
-          expireAliases: unused,
+          ...unusedMaintenance,
           recordWallpaperOwnership: (ownership) =>
             Effect.sync(() => {
               accepted.push(ownership);
             }),
-          recordAssetCapabilities: unused,
         })
       )
     )

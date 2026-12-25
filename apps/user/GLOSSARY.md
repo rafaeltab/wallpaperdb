@@ -48,9 +48,13 @@ Published event details expire after the configured rolling retention window (30
 _Avoid_: Event-sourced Profile, permanent history
 
 **User erasure**:
-The permanent removal of a User's Profile, Handle aliases, Profile events and pictures from the User service, together with their Clerk identity. The User can request it here or delete their account in Clerk.
+The permanent removal of a User's Profile, Handle aliases, Profile events, pictures, Wallpapers, Assets and Clerk identity. It is complete once Wallpaper, Asset and Clerk have confirmed their part. The User can request it here or delete their account in Clerk.
 _Avoid_: Account deletion, deactivation
 
 **Erasure fence**:
 The Profile ID kept after a User erasure so that late requests and events cannot bring the Profile back.
 _Avoid_: Tombstone, erased Profile
+
+**Erasure receipt**:
+The progress of one User erasure, which names nobody. Whoever holds its token can read it without signing in, because the User's account is gone by then.
+_Avoid_: Erasure certificate, proof of deletion

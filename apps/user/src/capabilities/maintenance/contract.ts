@@ -53,12 +53,16 @@ export interface MaintenanceStore {
    * the cutoff. Zero means none remain. Work that is not published is never eligible. */
   prunePublishedAttachments(cutoff: Date): Effect.Effect<number, MaintenanceFailure>;
   /** The first accepted owner remains immutable under concurrent duplicates and later conflicting
-   * facts. Facts about an erased Profile are dropped. */
+   * facts. Facts about an erased Profile or a deleted Wallpaper are dropped. */
   recordWallpaperOwnership(ownership: WallpaperOwnership): Effect.Effect<void, MaintenanceFailure>;
   /** Records the latest revision of an Asset's compact HDR picture facts; terminal snapshots are final. */
   recordAssetCapabilities(
     capabilities: AssetPictureCapabilities
   ): Effect.Effect<void, MaintenanceFailure>;
+  /** Removes the ownership and remembers the Wallpaper ID as deleted from now. */
+  removeWallpaperOwnership(wallpaperId: string, now: Date): Effect.Effect<void, MaintenanceFailure>;
+  /** Forgets Wallpapers whose latest deletion notice arrived at or before the cutoff. */
+  forgetDeletedWallpapers(cutoff: Date): Effect.Effect<void, MaintenanceFailure>;
 }
 
 export const MaintenanceStore = Context.Service<MaintenanceStore>(
@@ -93,6 +97,9 @@ export interface Maintenance {
   recordAssetCapabilities(
     capabilities: AssetPictureCapabilities
   ): Effect.Effect<void, MaintenanceFailure>;
+  wallpaperDeleted(wallpaperId: string): Effect.Effect<void, MaintenanceFailure>;
+  /** Forgets deleted Wallpapers once no publication of them can still arrive. */
+  forgetDeletedWallpapers(now: Date): Effect.Effect<void, MaintenanceFailure>;
 }
 
 export const Maintenance = Context.Service<Maintenance>('wallpaperdb.user.maintenance.Maintenance');

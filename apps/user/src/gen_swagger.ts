@@ -32,6 +32,7 @@ const services = Layer.mergeAll(
   Layer.succeed(Erasures, {
     request: unavailable,
     identityDeleted: unavailable,
+    receipt: unavailable,
     deleteIdentities: unavailable,
     removeExpired: unavailable,
   }),

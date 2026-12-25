@@ -47,6 +47,8 @@ async function restartWithQuarantineAge(maxAge: number) {
             prunePublications: () => Effect.die('no input'),
             expireAliases: () => Effect.die('no input'),
             recordAssetCapabilities: () => Effect.die('no input'),
+            wallpaperDeleted: () => Effect.die('unexpected'),
+            forgetDeletedWallpapers: () => Effect.die('unexpected'),
             recordWallpaperOwnership: () => Effect.die('no input'),
           })
         ),

@@ -1,16 +1,15 @@
 # Color extractor
 
-Color Extractor measures still images so users can discover wallpapers by color. It reads immutable originals accepted by Ingestor and the first Default Source of each Wallpaper Asset, and publishes the complete measurements for consumers to calculate their own search utilities.
+Color Extractor measures still images so users can discover wallpapers by color. It reads the first Default Source of each Wallpaper Asset from Asset over HTTP and publishes the complete measurements for consumers to calculate their own search utilities.
 
 ## Core capabilities
 
 - Measures overlapping color anchors at five match-quality cutoffs and preserves named visual properties from the [selected method](../../docs/research/color-querying/METHOD.md).
-- Processes still-image uploads automatically and skips videos. Transparency composites onto black, including fully transparent originals.
-- Resolves producer-owned originals through immutable asset references while retaining support for historical upload events.
-- Publishes extracted colors durably before marking an upload as processed.
-- Retries failed extraction or publication and retains invalid or repeatedly failing messages with their original bytes and CloudEvent metadata for investigation and replay.
+- Composites transparency onto black, including fully transparent Sources.
+- Records measurements in PostgreSQL before publishing them so replays do not reread bytes.
+- Retries failed analysis or publication and retains invalid or repeatedly failing messages with their original bytes and CloudEvent metadata for investigation and operator recovery.
 
-Sharp decodes and resamples images in an isolated process so deadlines and shutdown can stop native image work. Complete measurement bytes travel inline in retained NATS JetStream events, allowing replay without rereading the original. The [event contract](../../packages/events/src/schemas/wallpaper-colors-extracted.ts) binds measurements to their original image hash and frozen descriptor definition. Gateway owns utility calculation and search ranking.
+Sharp decodes and resamples images in an isolated process so deadlines and shutdown can stop native image work. Complete measurement bytes travel inline in retained NATS JetStream events, allowing replay without rereading the Source. The [event contract](../../packages/events/src/schemas/wallpaper-colors-extracted.ts) binds measurements to the Asset, Source, original digest, and frozen descriptor definition. Gateway owns utility calculation and search ranking.
 
 See the [domain context](GLOSSARY.md) and the decisions on [decoding isolation](docs/adr/0001-isolate-native-image-decoding.md) and [reading Sources from Asset](docs/adr/0002-read-first-default-sources-from-asset.md).
 

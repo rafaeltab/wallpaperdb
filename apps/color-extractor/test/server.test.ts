@@ -4,42 +4,48 @@ import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   NatsTesterBuilder,
-  S3TesterBuilder,
+  PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Effect, Schema } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
 import { startColorExtractor } from '../src/server.js';
+import { migrateMeasurements } from './fixtures/database.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
-  .with(S3TesterBuilder)
+  .with(PostgresTesterBuilder)
   .with(NatsTesterBuilder)
   .build();
 const tester = new Tester()
-  .withS3()
-  .withS3Bucket('wallpapers')
-
+  .withPostgres()
   .withNats((nats) => nats.withJetstream())
-  .withStream('WALLPAPER');
-beforeAll(() => tester.setup());
+  .withStream('WALLPAPER')
+  .withStream('ASSET');
+beforeAll(async () => {
+  await tester.setup();
+  await migrateMeasurements(tester.postgres.config.connectionStrings.fromHost);
+});
 afterAll(() => tester.destroy());
 
 function config(port: number): Config {
-  const s3 = tester.s3.config;
   return {
     nodeEnv: 'test',
     port,
-    s3Endpoint: s3.endpoints.fromHost,
-    s3AccessKeyId: s3.options.accessKey,
-    s3SecretAccessKey: s3.options.secretKey,
-    s3Bucket: 'wallpapers',
-    s3Region: 'us-east-1',
     natsUrl: tester.nats.config.endpoints.fromHost,
     natsStream: 'WALLPAPER',
     assetStream: 'ASSET',
     otelServiceName: 'color-extractor-server-contract',
+    analysis: {
+      assetServiceUrl: 'http://127.0.0.1:3003',
+      serviceToken: 'test-analysis-token',
+      databaseUrl: tester.postgres.config.connectionStrings.fromHost,
+      operatorNotification: {
+        url: 'http://127.0.0.1:3012/events',
+        token: 'test-inbox-token',
+      },
+    },
   };
 }
 const decodeConnections = Schema.decodeUnknownSync(Schema.Struct({ num_connections: Schema.Int }));

@@ -1,13 +1,14 @@
 import {
   type AddMethodsType,
   BaseTesterBuilder,
-  type S3TesterBuilder,
   type NatsTesterBuilder,
+  type PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import type { FastifyInstance } from 'fastify';
 import { createApp } from '../../src/app.js';
 import type { Config } from '../../src/config.js';
 import { createTestLogger } from '@wallpaperdb/test-logger';
+import { migrateMeasurements } from '../fixtures/database.js';
 
 const logger = createTestLogger('InProcessColorExtractorBuilder');
 
@@ -18,7 +19,7 @@ export interface InProcessColorExtractorOptions {
 
 export class InProcessColorExtractorTesterBuilder extends BaseTesterBuilder<
   'InProcessColorExtractor',
-  [S3TesterBuilder, NatsTesterBuilder]
+  [PostgresTesterBuilder, NatsTesterBuilder]
 > {
   readonly name = 'InProcessColorExtractor' as const;
   private options: InProcessColorExtractorOptions;
@@ -28,7 +29,9 @@ export class InProcessColorExtractorTesterBuilder extends BaseTesterBuilder<
     this.options = options;
   }
 
-  addMethods<TBase extends AddMethodsType<[S3TesterBuilder, NatsTesterBuilder]>>(Base: TBase) {
+  addMethods<TBase extends AddMethodsType<[PostgresTesterBuilder, NatsTesterBuilder]>>(
+    Base: TBase
+  ) {
     const options = this.options;
 
     return class extends Base {
@@ -45,21 +48,26 @@ export class InProcessColorExtractorTesterBuilder extends BaseTesterBuilder<
         this.addSetupHook(async () => {
           logger.debug('[InProcessColorExtractor] Creating app via setup hook');
 
-          const s3 = this.getS3();
+          const postgres = this.postgres.config;
           const nats = this.getNats();
-          if (!s3 || !nats) throw new Error('S3 and NATS are required');
+          if (!postgres || !nats) throw new Error('Postgres and NATS are required');
+          await migrateMeasurements(postgres.connectionStrings.fromHost);
           const config: Config = {
             nodeEnv: 'test',
             port: 3007,
-            s3Endpoint: s3.endpoints.fromHost,
-            s3AccessKeyId: s3.options.accessKey,
-            s3SecretAccessKey: s3.options.secretKey,
-            s3Bucket: s3.buckets[0] ?? 'wallpapers',
-            s3Region: 'us-east-1',
             natsUrl: nats.endpoints.fromHost,
             natsStream: nats.streams[0] ?? 'WALLPAPER',
             assetStream: 'ASSET',
             otelServiceName: 'color-extractor-test',
+            analysis: {
+              assetServiceUrl: 'http://127.0.0.1:3003',
+              serviceToken: 'test-analysis-token',
+              databaseUrl: postgres.connectionStrings.fromHost,
+              operatorNotification: {
+                url: 'http://127.0.0.1:3012/events',
+                token: 'test-inbox-token',
+              },
+            },
             ...options.configOverrides,
           };
 

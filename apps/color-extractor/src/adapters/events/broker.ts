@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Semaphore } from 'effect';
 import { connect, type JetStreamClient, type JetStreamManager, type NatsConnection } from 'nats';
 import { SourceColorEvents } from '../../capabilities/analysis/index.js';
-import { ColorEvents, type ExtractionUnavailable } from '../../capabilities/extraction/index.js';
+import type { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 import { colorEvents } from './colors.js';
 
@@ -28,7 +28,7 @@ export const NatsBroker = Context.Service<NatsBroker>(
 );
 export function natsEventsLayer(
   options: NatsEventsOptions
-): Layer.Layer<ColorEvents | SourceColorEvents | EventsHealth | NatsBroker, ExtractionUnavailable> {
+): Layer.Layer<SourceColorEvents | EventsHealth | NatsBroker, ExtractionUnavailable> {
   return Layer.effectContext(
     Effect.gen(function* () {
       const connection = yield* Effect.acquireRelease(
@@ -48,8 +48,7 @@ export function natsEventsLayer(
       yield* broker('inspect-event-stream', () => manager.streams.info(options.stream));
       const client = connection.jetstream({ timeout: 5000 });
       const colors = colorEvents(client, options.stream, yield* Semaphore.make(1));
-      return Context.make(ColorEvents, colors.uploads).pipe(
-        Context.add(SourceColorEvents, colors.sources),
+      return Context.make(SourceColorEvents, colors).pipe(
         Context.add(NatsBroker, { connection, client, manager }),
         Context.add(EventsHealth, {
           check: () =>

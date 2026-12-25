@@ -27,7 +27,7 @@
     "apps/asset/test/source-renditions.test.ts": [171491],
     "apps/asset/test/source-storage.test.ts": [38749],
     "apps/asset/test/sources-decisions.test.ts": [66771],
-    "apps/color-extractor/test/events-consumer.test.ts": [32128],
+    "apps/color-extractor/test/events-consumer.test.ts": [30924],
     "apps/factory/README.md": [20821],
     "apps/factory/src/composition/implementation.ts": [38187],
     "apps/factory/test/composition.test.ts": [28389],

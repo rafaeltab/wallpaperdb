@@ -7,9 +7,9 @@ import {
 } from '../src/capabilities/availability/index.js';
 import { capabilityTests } from './helpers/tags.js';
 it.each([
-  [{ s3: true, nats: true, otel: true, consumer: true }, 'healthy'],
-  [{ s3: false, nats: true, otel: true, consumer: true }, 'degraded'],
-  [{ s3: false, nats: false, otel: false, consumer: false }, 'unhealthy'],
+  [{ database: true, nats: true, otel: true, consumer: true }, 'healthy'],
+  [{ database: false, nats: true, otel: true, consumer: true }, 'degraded'],
+  [{ database: false, nats: false, otel: false, consumer: false }, 'unhealthy'],
 ] as const)('reports dependency health %j', capabilityTests, async (checks, status) => {
   const layer = availabilityLayer.pipe(
     Layer.provide(Layer.succeed(AvailabilityProbe, { inspect: () => Effect.succeed(checks) }))

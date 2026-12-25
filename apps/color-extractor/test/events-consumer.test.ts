@@ -1,5 +1,5 @@
 import { planQuarantine, decodeQuarantineReplay } from '@wallpaperdb/asset-core/quarantine';
-import { uploadEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
+import { publicationEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
@@ -8,91 +8,98 @@ import {
 import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
 import { headers } from 'nats';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import { natsEventsLayer } from '../src/adapters/events/index.js';
-import { ConsumerHealth, natsConsumerLayer } from '../src/adapters/events/index.js';
 import {
-  ExtractColors,
-  ExtractionUnavailable,
-  type ExtractionInput,
-} from '../src/capabilities/extraction/index.js';
+  AnalysisConsumerHealth,
+  natsAnalysisConsumerLayer,
+  natsEventsLayer,
+} from '../src/adapters/events/index.js';
+import { AnalyzeSource, type AnalysisRequest } from '../src/capabilities/analysis/index.js';
+import { ExtractionUnavailable } from '../src/capabilities/extraction/index.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+
 const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
   .with(NatsTesterBuilder)
   .build();
-const tester = new Tester().withNats((n) => n.withJetstream()).withStream('WALLPAPER');
+const tester = new Tester()
+  .withNats((n) => n.withJetstream())
+  .withStream('WALLPAPER')
+  .withStream('ASSET');
 beforeAll(() => tester.setup());
 afterAll(() => tester.destroy());
 afterEach(async () => {
   await tester.nats.purgeAllStreams();
   const manager = await (await tester.nats.getConnection()).jetstreamManager();
   await manager.streams.purge('COLOR_EXTRACTOR_QUARANTINE');
-  await manager.consumers.delete('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer');
+  await manager.consumers.delete('ASSET', 'color-extractor-analysis-input-consumer');
 });
-function upload(id: string, fileType: 'image' | 'video' = 'image') {
+
+function analysisInput(id: string) {
   return {
-    eventId: id,
-    eventType: 'wallpaper.uploaded',
-    timestamp: '2026-09-24T10:00:00.000Z',
-    wallpaper: {
-      id: 'wp',
-      userId: 'user',
-      fileType,
-      mimeType: 'image/png',
-      fileSizeBytes: 20,
-      width: 2,
-      height: 2,
-      aspectRatio: 1,
-      storageBucket: 'wallpapers',
-      storageKey: 'wp.png',
-      originalFilename: 'wp.png',
-      uploadedAt: '2026-09-24T10:00:00.000Z',
+    specversion: '1.0',
+    source: 'https://wallpaperdb/asset',
+    id,
+    type: 'asset.analysis-input.accepted',
+    time: '2026-09-24T10:00:00.000Z',
+    datacontenttype: 'application/json',
+    data: {
+      assetId: `asset-${id}`,
+      sourceId: `source-${id}`,
+      purpose: 'wallpaper-colors',
+      analysisInputId: id,
     },
   };
 }
+
+const brokerOptions = (serviceName: string, extra = {}) => ({
+  url: tester.nats.config.endpoints.fromHost,
+  stream: 'WALLPAPER',
+  serviceName,
+  ...extra,
+});
+const analysisOptions = (serviceName: string, extra = {}) => ({
+  url: tester.nats.config.endpoints.fromHost,
+  stream: 'ASSET',
+  serviceName,
+  ...extra,
+});
+
 it(
-  'translates broker input, acknowledges successful and skipped extraction, and closes idle workers',
+  'translates broker input, acknowledges completed analysis, and closes idle workers',
   drivingAdapterIntegrationTests,
   async () => {
-    const calls: ExtractionInput[] = [];
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'consumer-contract',
-      retryDelayMs: 10,
-      shutdownTimeoutMs: 200,
-    };
+    const calls: AnalysisRequest[] = [];
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(
+        analysisOptions('consumer-contract', { retryDelayMs: 10, shutdownTimeoutMs: 200 })
+      ).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('consumer-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: (input) =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: (input) =>
               Effect.sync(() => {
                 calls.push(input);
-                return { _tag: input.fileType === 'video' ? 'Skipped' : 'Extracted' };
+                return { _tag: input.analysisInputId === 'denied' ? 'Denied' : 'Analyzed' };
               }),
           })
         )
       )
     );
     try {
-      expect(await runtime.runPromise(Effect.flatMap(ConsumerHealth, (h) => h.check()))).toBe(true);
+      expect(
+        await runtime.runPromise(Effect.flatMap(AnalysisConsumerHealth, (h) => h.check()))
+      ).toBe(true);
       const js = await tester.nats.getJsClient();
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('image')));
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('video', 'video')));
+      await js.publish('asset.analysis-input.accepted', JSON.stringify(analysisInput('image')));
+      await js.publish('asset.analysis-input.accepted', JSON.stringify(analysisInput('denied')));
       await expect.poll(() => calls.length).toBe(2);
-      expect(calls[0]?.storage).toEqual({ bucket: 'wallpapers', key: 'wp.png' });
+      expect(calls[0]?.assetId).toBe('asset-image');
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).num_ack_pending
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .num_ack_pending
         )
         .toBe(0);
     } finally {
@@ -100,23 +107,18 @@ it(
     }
   }
 );
+
 it(
   'quarantines invalid input and exhausted failures after exactly three delayed attempts',
   drivingAdapterIntegrationTests,
   async () => {
     const attempts: number[] = [];
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'consumer-contract',
-      retryDelayMs: 30,
-    };
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(analysisOptions('consumer-contract', { retryDelayMs: 30 })).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('consumer-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: () =>
               Effect.suspend(() => {
                 attempts.push(Date.now());
                 return Effect.fail(
@@ -128,17 +130,15 @@ it(
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       const js = await tester.nats.getJsClient();
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('failed')));
-      await js.publish('wallpaper.uploaded', 'invalid json');
+      await js.publish('asset.analysis-input.accepted', JSON.stringify(analysisInput('failed')));
+      await js.publish('asset.analysis-input.accepted', 'invalid json');
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(
           async () => (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages,
-          {
-            timeout: 5000,
-          }
+          { timeout: 5000 }
         )
         .toBe(2);
       expect(attempts).toHaveLength(3);
@@ -151,12 +151,8 @@ it(
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).num_ack_pending
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .num_ack_pending
         )
         .toBe(0);
     } finally {
@@ -170,18 +166,12 @@ it(
   drivingAdapterIntegrationTests,
   async () => {
     let attempts = 0;
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'consumer-contract',
-      retryDelayMs: 10,
-    };
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(analysisOptions('consumer-contract', { retryDelayMs: 10 })).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('consumer-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: () =>
               Effect.suspend(() => {
                 attempts++;
                 return Effect.fail(
@@ -193,39 +183,34 @@ it(
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       const js = await tester.nats.getJsClient();
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msgs: 1 });
       await js.publish('color-extractor.quarantine', 'full');
-      await js.publish('wallpaper.uploaded', JSON.stringify(upload('retry-quarantine')));
+      await js.publish(
+        'asset.analysis-input.accepted',
+        JSON.stringify(analysisInput('retry-quarantine'))
+      );
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).delivered.consumer_seq,
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .delivered.consumer_seq,
           { timeout: 5000 }
         )
         .toBeGreaterThanOrEqual(4);
       expect(attempts).toBe(3);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
+        (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
           .num_ack_pending
       ).toBe(1);
       await manager.streams.purge('COLOR_EXTRACTOR_QUARANTINE');
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).num_ack_pending,
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .num_ack_pending,
           { timeout: 5000 }
         )
         .toBe(0);
@@ -233,7 +218,7 @@ it(
       const stored = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
         last_by_subj: 'color-extractor.quarantine',
       });
-      expect(stored.json()).toEqual(upload('retry-quarantine'));
+      expect(stored.json()).toEqual(analysisInput('retry-quarantine'));
       expect(stored.header.get('ce-reason')).toBe('Exhausted');
       await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msgs: -1 });
     } finally {
@@ -241,25 +226,21 @@ it(
     }
   }
 );
+
 it(
-  'interrupts unfinished extraction at the shutdown bound and leaves input retryable',
+  'interrupts unfinished analysis at the shutdown bound and leaves input retryable',
   drivingAdapterIntegrationTests,
   async () => {
     let started = false;
     let interrupted = false;
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'consumer-contract',
-      retryDelayMs: 10,
-      shutdownTimeoutMs: 30,
-    };
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(
+        analysisOptions('consumer-contract', { retryDelayMs: 10, shutdownTimeoutMs: 30 })
+      ).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('consumer-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: () =>
               Effect.sync(() => {
                 started = true;
               }).pipe(
@@ -275,10 +256,10 @@ it(
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
-        JSON.stringify(upload('shutdown'))
+        'asset.analysis-input.accepted',
+        JSON.stringify(analysisInput('shutdown'))
       );
       await expect.poll(() => started).toBe(true);
       const before = Date.now();
@@ -287,7 +268,7 @@ it(
       expect(interrupted).toBe(true);
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       expect(
-        (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
+        (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
           .num_ack_pending
       ).toBe(1);
     } finally {
@@ -295,23 +276,18 @@ it(
     }
   }
 );
+
 it(
-  'quarantines malformed 64 KiB payloads byte for byte without invoking extraction',
+  'quarantines malformed 64 KiB payloads byte for byte without invoking analysis',
   drivingAdapterIntegrationTests,
   async () => {
-    const calls: ExtractionInput[] = [];
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'consumer-contract',
-      retryDelayMs: 10,
-    };
+    const calls: AnalysisRequest[] = [];
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(analysisOptions('consumer-contract', { retryDelayMs: 10 })).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('consumer-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: (input) =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: (input) =>
               Effect.sync(() => {
                 calls.push(input);
               }).pipe(Effect.andThen(Effect.die('Invalid input must not cross the driving port'))),
@@ -320,9 +296,9 @@ it(
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       const payload = new Uint8Array(64 * 1024).fill(255);
-      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      await (await tester.nats.getJsClient()).publish('asset.analysis-input.accepted', payload);
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(async () => (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages)
@@ -343,49 +319,49 @@ it(
   'preserves binary occurrence metadata through quarantine and successful operator replay',
   drivingAdapterIntegrationTests,
   async () => {
-    const calls: ExtractionInput[] = [];
+    const calls: AnalysisRequest[] = [];
     let unavailable = true;
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'binary-replay-contract',
-      retryDelayMs: 10,
-    };
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(
+        analysisOptions('binary-replay-contract', { retryDelayMs: 10 })
+      ).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('binary-replay-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: (input) =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: (input) =>
               Effect.suspend(() => {
                 calls.push(input);
                 return unavailable
                   ? Effect.fail(
                       new ExtractionUnavailable({ operation: 'controlled', cause: 'offline' })
                     )
-                  : Effect.succeed({ _tag: 'Extracted' as const });
+                  : Effect.succeed({ _tag: 'Analyzed' as const });
               }),
           })
         )
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
-      const event = upload('binary-replay');
+      await runtime.runPromise(AnalysisConsumerHealth);
+      const event = {
+        ...analysisInput('binary-replay'),
+        correlationid: 'upload-flow',
+        causationid: 'upload-command',
+      };
       const metadata = headers();
       const originalHeaders = {
         specversion: '1.0',
-        source: 'https://wallpaperdb/ingestor',
-        id: event.eventId,
-        type: event.eventType,
-        time: event.timestamp,
-        correlationid: 'upload-flow',
-        causationid: 'upload-command',
+        source: event.source,
+        id: event.id,
+        type: event.type,
+        time: event.time,
+        correlationid: event.correlationid,
+        causationid: event.causationid,
       };
       for (const [key, value] of Object.entries(originalHeaders)) metadata.set(`ce-${key}`, value);
       const js = await tester.nats.getJsClient();
       const bytes = new TextEncoder().encode(JSON.stringify(event));
-      await js.publish('wallpaper.uploaded', bytes, { headers: metadata });
+      await js.publish('asset.analysis-input.accepted', bytes, { headers: metadata });
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       await expect
         .poll(async () => (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages)
@@ -395,7 +371,7 @@ it(
       });
       expect(calls).toHaveLength(3);
       expect(calls[0]).toMatchObject({
-        occurrence: { source: originalHeaders.source, id: event.eventId },
+        occurrence: { source: originalHeaders.source, id: event.id },
         correlationId: 'upload-flow',
       });
       expect(stored.data).toEqual(bytes);
@@ -405,18 +381,14 @@ it(
         replayHeaders.set(`ce-${key}`, stored.header.get(`original-ce-${key}`));
       }
       unavailable = false;
-      await js.publish('wallpaper.uploaded', stored.data, { headers: replayHeaders });
+      await js.publish('asset.analysis-input.accepted', stored.data, { headers: replayHeaders });
       await expect.poll(() => calls.length).toBe(4);
       expect(calls[3]).toEqual(calls[0]);
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).num_ack_pending
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .num_ack_pending
         )
         .toBe(0);
     } finally {
@@ -429,21 +401,16 @@ it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_sub
   'refuses incompatible quarantine policy %j without overwriting it',
   drivingAdapterIntegrationTests,
   async (override) => {
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'quarantine-config-contract',
-    };
     const makeRuntime = () =>
       ManagedRuntime.make(
-        natsConsumerLayer(options).pipe(
-          Layer.provide(natsEventsLayer(options)),
-          Layer.provide(Layer.succeed(ExtractColors, { extract: () => Effect.die('no input') }))
+        natsAnalysisConsumerLayer(analysisOptions('quarantine-config-contract')).pipe(
+          Layer.provide(natsEventsLayer(brokerOptions('quarantine-config-contract'))),
+          Layer.provide(Layer.succeed(AnalyzeSource, { analyze: () => Effect.die('no input') }))
         )
       );
     const initial = makeRuntime();
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    await initial.runPromise(ConsumerHealth);
+    await initial.runPromise(AnalysisConsumerHealth);
     await initial.dispose();
     const config = (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).config;
     expect(config).toMatchObject({
@@ -456,7 +423,7 @@ it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_sub
     await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', override);
     const incompatible = makeRuntime();
     try {
-      await expect(incompatible.runPromise(ConsumerHealth)).rejects.toMatchObject({
+      await expect(incompatible.runPromise(AnalysisConsumerHealth)).rejects.toMatchObject({
         _tag: 'ExtractionUnavailable',
         operation: 'configure-quarantine',
       });
@@ -484,43 +451,36 @@ const decodeManifest = Schema.decodeUnknownSync(
     sequences: Schema.Array(Schema.Number),
   })
 );
+
 it(
   'durably quarantines an invalid body at the broker payload limit without losing bytes',
   drivingAdapterIntegrationTests,
   async () => {
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'quarantine-limit-contract',
-      retryDelayMs: 10,
-    };
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(
+        analysisOptions('quarantine-limit-contract', { retryDelayMs: 10 })
+      ).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('quarantine-limit-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () => Effect.die('Invalid input must not cross the driving port'),
+          Layer.succeed(AnalyzeSource, {
+            analyze: () => Effect.die('Invalid input must not cross the driving port'),
           })
         )
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       const connection = await tester.nats.getConnection();
       const limit = connection.info?.max_payload;
       if (!limit) throw new Error('Broker did not advertise its payload limit');
       const payload = new Uint8Array(limit).fill(255);
       const manager = await connection.jetstreamManager();
-      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      await (await tester.nats.getJsClient()).publish('asset.analysis-input.accepted', payload);
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).ack_floor.consumer_seq,
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .ack_floor.consumer_seq,
           { timeout: 3000 }
         )
         .toBe(1);
@@ -530,7 +490,7 @@ it(
       });
       const manifest = decodeManifest(manifestMessage.json());
       expect(manifestMessage.header.get('ce-type')).toBe(
-        'color-extractor.upload.quarantine-manifest'
+        'color-extractor.analysis-input.quarantine-manifest'
       );
       const chunks: Uint8Array[] = [];
       for (let sequence = info.state.first_seq; sequence < info.state.last_seq; sequence++) {
@@ -554,19 +514,15 @@ it.each([false, true])(
   drivingAdapterIntegrationTests,
   async (purgePartial) => {
     let attempts = 0;
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'quarantine-partial-contract',
-      retryDelayMs: 20,
-    };
     const makeRuntime = () =>
       ManagedRuntime.make(
-        natsConsumerLayer(options).pipe(
-          Layer.provide(natsEventsLayer(options)),
+        natsAnalysisConsumerLayer(
+          analysisOptions('quarantine-partial-contract', { retryDelayMs: 20 })
+        ).pipe(
+          Layer.provide(natsEventsLayer(brokerOptions('quarantine-partial-contract'))),
           Layer.provide(
-            Layer.succeed(ExtractColors, {
-              extract: () =>
+            Layer.succeed(AnalyzeSource, {
+              analyze: () =>
                 Effect.suspend(() => {
                   attempts++;
                   return Effect.fail(
@@ -580,49 +536,38 @@ it.each([false, true])(
     let runtime = makeRuntime();
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', {
         max_msg_size: 2048,
         max_msgs: 1,
       });
-      const event = upload('partial-quarantine');
-      event.wallpaper.originalFilename = 'x'.repeat(8192);
-      const payload = new TextEncoder().encode(JSON.stringify(event));
-      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      const event = { ...analysisInput('partial-quarantine'), correlationid: 'x'.repeat(1024) };
+      const payload = new TextEncoder().encode(JSON.stringify(event).padEnd(8192, ' '));
+      await (await tester.nats.getJsClient()).publish('asset.analysis-input.accepted', payload);
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).delivered.consumer_seq,
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .delivered.consumer_seq,
           { timeout: 5000 }
         )
         .toBeGreaterThanOrEqual(4);
-      // Delivery does not mean the failed handoff has finished. Drain the writer before
-      // changing capacity or purging partial records that it may still be verifying.
       await runtime.dispose();
       expect(attempts).toBe(3);
       expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages).toBe(1);
       expect(
-        (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
+        (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
           .num_ack_pending
       ).toBe(1);
       if (purgePartial) await manager.streams.purge('COLOR_EXTRACTOR_QUARANTINE');
       await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msgs: -1 });
       runtime = makeRuntime();
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).num_ack_pending,
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .num_ack_pending,
           { timeout: 5000 }
         )
         .toBe(0);
@@ -658,24 +603,19 @@ it.each(['single', 'chunked'])(
   'preserves repeated CloudEvent values through %s quarantine and replay',
   drivingAdapterIntegrationTests,
   async (mode) => {
-    const fixture = uploadEnvelopeConformance().find(
+    const fixture = publicationEnvelopeConformance().find(
       (entry) => entry.name === 'repeated binary source'
     );
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
     fixture.metadata.set('ce-customextension', 'retained-extension');
     const originalHeaders = fixture.metadata;
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'repeated-header-replay',
-    };
     let calls = 0;
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(analysisOptions('repeated-header-replay')).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('repeated-header-replay'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () =>
+          Layer.succeed(AnalyzeSource, {
+            analyze: () =>
               Effect.sync(() => {
                 calls++;
                 throw new Error('Ambiguous input reached capability');
@@ -686,7 +626,7 @@ it.each(['single', 'chunked'])(
     );
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       if (mode === 'chunked')
         await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: 4096 });
       let payload =
@@ -701,18 +641,16 @@ it.each(['single', 'chunked'])(
       const originalBytes = payload;
       let metadata = originalHeaders;
       for (let replay = 0; replay < 2; replay++) {
-        const ack = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload, {
-          headers: metadata,
-        });
+        const ack = await (await tester.nats.getJsClient()).publish(
+          'asset.analysis-input.accepted',
+          payload,
+          { headers: metadata }
+        );
         await expect
           .poll(
             async () =>
-              (
-                await manager.consumers.info(
-                  'WALLPAPER',
-                  'color-extractor-wallpaper-uploaded-consumer'
-                )
-              ).ack_floor.stream_seq
+              (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+                .ack_floor.stream_seq
           )
           .toBe(ack.seq);
         const stored = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
@@ -749,22 +687,17 @@ it(
   'repairs a deduplicated legacy quarantine receipt that lost repeated headers',
   drivingAdapterIntegrationTests,
   async () => {
-    const fixture = uploadEnvelopeConformance().find(
+    const fixture = publicationEnvelopeConformance().find(
       (entry) => entry.name === 'repeated binary source'
     );
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'quarantine-header-upgrade',
-    };
     const makeRuntime = () =>
       ManagedRuntime.make(
-        natsConsumerLayer(options).pipe(
-          Layer.provide(natsEventsLayer(options)),
+        natsAnalysisConsumerLayer(analysisOptions('quarantine-header-upgrade')).pipe(
+          Layer.provide(natsEventsLayer(brokerOptions('quarantine-header-upgrade'))),
           Layer.provide(
-            Layer.succeed(ExtractColors, {
-              extract: () => Effect.die('Ambiguous input reached capability'),
+            Layer.succeed(AnalyzeSource, {
+              analyze: () => Effect.die('Ambiguous input reached capability'),
             })
           )
         )
@@ -774,22 +707,19 @@ it(
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const js = await tester.nats.getJsClient();
     try {
-      await initialize.runPromise(ConsumerHealth);
+      await initialize.runPromise(AnalysisConsumerHealth);
       await initialize.dispose();
-      const inputAck = await js.publish('wallpaper.uploaded', fixture.payload, {
+      const inputAck = await js.publish('asset.analysis-input.accepted', fixture.payload, {
         headers: fixture.metadata,
       });
-      const consumer = await js.consumers.get(
-        'WALLPAPER',
-        'color-extractor-wallpaper-uploaded-consumer'
-      );
+      const consumer = await js.consumers.get('ASSET', 'color-extractor-analysis-input-consumer');
       const message = await consumer.next({ expires: 1000 });
       if (!message) throw new Error('Missing original delivery');
       const legacy = planQuarantine(
         {
           stream: 'COLOR_EXTRACTOR_QUARANTINE',
           source: 'https://wallpaperdb/color-extractor',
-          eventTypePrefix: 'color-extractor.upload',
+          eventTypePrefix: 'color-extractor.analysis-input',
         },
         message,
         'Invalid',
@@ -803,16 +733,12 @@ it(
         expect: { streamName: 'COLOR_EXTRACTOR_QUARANTINE' },
       });
       message.nak();
-      await replay.runPromise(ConsumerHealth);
+      await replay.runPromise(AnalysisConsumerHealth);
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).ack_floor.stream_seq
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .ack_floor.stream_seq
         )
         .toBe(inputAck.seq);
       const repaired = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
@@ -835,7 +761,7 @@ it(
   'durably quarantines an accepted input whose original headers nearly fill the broker header limit',
   drivingAdapterIntegrationTests,
   async () => {
-    const fixture = uploadEnvelopeConformance().find(
+    const fixture = publicationEnvelopeConformance().find(
       (entry) => entry.name === 'repeated binary source'
     );
     if (!fixture?.metadata) throw new Error('Missing ambiguous-envelope fixture');
@@ -847,36 +773,27 @@ it(
     const remaining =
       limit - fixture.payload.byteLength - Buffer.byteLength(metadata.toString()) - 1;
     metadata.set('ce-customextension', 'x'.repeat(remaining));
-    const options = {
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
-      serviceName: 'header-budget-contract',
-    };
     const runtime = ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
+      natsAnalysisConsumerLayer(analysisOptions('header-budget-contract')).pipe(
+        Layer.provide(natsEventsLayer(brokerOptions('header-budget-contract'))),
         Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () => Effect.die('Ambiguous input reached capability'),
+          Layer.succeed(AnalyzeSource, {
+            analyze: () => Effect.die('Ambiguous input reached capability'),
           })
         )
       )
     );
     try {
-      await runtime.runPromise(ConsumerHealth);
+      await runtime.runPromise(AnalysisConsumerHealth);
       const ack = await connection
         .jetstream()
-        .publish('wallpaper.uploaded', fixture.payload, { headers: metadata });
+        .publish('asset.analysis-input.accepted', fixture.payload, { headers: metadata });
       const manager = await connection.jetstreamManager();
       await expect
         .poll(
           async () =>
-            (
-              await manager.consumers.info(
-                'WALLPAPER',
-                'color-extractor-wallpaper-uploaded-consumer'
-              )
-            ).ack_floor.stream_seq,
+            (await manager.consumers.info('ASSET', 'color-extractor-analysis-input-consumer'))
+              .ack_floor.stream_seq,
           { timeout: 5000 }
         )
         .toBe(ack.seq);

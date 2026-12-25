@@ -6,7 +6,6 @@ import {
   DockerTesterBuilder,
   NatsTesterBuilder,
   PostgresTesterBuilder,
-  S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -19,13 +18,10 @@ import { serviceCompositionTests } from './helpers/tags.js';
 
 const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
-  .with(S3TesterBuilder)
   .with(NatsTesterBuilder)
   .with(PostgresTesterBuilder)
   .build();
 const tester = new Tester()
-  .withS3()
-  .withS3Bucket('wallpapers')
   .withPostgres()
   .withNats((n) => n.withJetstream())
   .withStream('WALLPAPER')
@@ -44,11 +40,6 @@ const start = () =>
     {
       nodeEnv: 'test',
       port: 0,
-      s3Endpoint: tester.getS3().endpoints.fromHost,
-      s3AccessKeyId: tester.getS3().options.accessKey,
-      s3SecretAccessKey: tester.getS3().options.secretKey,
-      s3Bucket: 'wallpapers',
-      s3Region: 'us-east-1',
       natsUrl: tester.nats.config.endpoints.fromHost,
       natsStream: 'WALLPAPER',
       assetStream: 'ASSET',
@@ -238,12 +229,11 @@ it('quarantines an invalid analysis input', serviceCompositionTests, async () =>
 });
 
 it(
-  'gives up on a notice after ten refusals and keeps quarantined uploads out of the inbox',
+  'gives up on a notice after ten refusals and continues delivering later notices',
   serviceCompositionTests,
   async () => {
     const seen = notices.length;
     const js = await tester.nats.getJsClient();
-    await js.publish('wallpaper.uploaded', '{}');
     refusals = 10;
     await js.publish('asset.analysis-input.accepted', '{}');
     await expect.poll(() => refusals, patience).toBe(0);

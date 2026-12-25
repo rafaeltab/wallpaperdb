@@ -5,8 +5,8 @@ import { recordCounter } from '@wallpaperdb/telemetry';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
-  S3TesterBuilder,
   NatsTesterBuilder,
+  PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Effect, ManagedRuntime } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -17,7 +17,7 @@ import { serviceCompositionTests } from './helpers/tags.js';
 
 const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
-  .with(S3TesterBuilder)
+  .with(PostgresTesterBuilder)
   .with(NatsTesterBuilder)
   .with(InProcessColorExtractorTesterBuilder)
   .build();
@@ -33,11 +33,10 @@ afterEach(() => {
 describe('Production telemetry composition', serviceCompositionTests, () => {
   it('exports traces, logs and shared core metrics before its owning scope closes', async () => {
     const tester = new Tester()
-      .withS3()
-      .withS3Bucket('wallpapers')
-
+      .withPostgres()
       .withNats((nats) => nats.withJetstream())
       .withStream('WALLPAPER')
+      .withStream('ASSET')
       .withInProcessApp();
     const exported = new Map<string, string[]>();
     const collector = createServer((request, response) => {

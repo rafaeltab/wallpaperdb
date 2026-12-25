@@ -54,7 +54,11 @@ function possibleRows(limits: Partial<RenditionLimits>) {
         { sourceId: 'any', facts, inspection: { status: 'inspected', facts: supplementary } },
       ],
     });
-    for (const entry of snapshot.limits) distinctLimits.set(entry.fits.join(','), entry);
+    for (const entry of snapshot.limits)
+      distinctLimits.set(
+        `${entry.fits.join(',')}|${entry.maxAnimationFrames}|${entry.maxAnimationPixels}`,
+        entry
+      );
     const qualified = new Set<string>();
     for (const row of snapshot.capabilities) {
       const key = JSON.stringify(row);

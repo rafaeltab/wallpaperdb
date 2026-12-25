@@ -178,3 +178,56 @@ it('announces no SDR output for an AVIF Source outside the HDR class', capabilit
   const sdr = rowsOf(true, hdrAsset({ ...pq10, range: 'sdr', gamut: 'srgb' }));
   expect(sdr.filter((row) => row.kind === 'qualified')).toEqual([]);
 });
+
+it(
+  'announces animated HDR outputs up to 95 frames / 25 MP and static-only above either bound',
+  capabilityTests,
+  () => {
+    const animatedAsset = (frames: number, size: number): InspectedAsset => ({
+      assetId: 'asset_anim_hdr',
+      deliveryRevision: '1',
+      defaultSourceId: 'source_anim_hdr',
+      sources: [
+        {
+          sourceId: 'source_anim_hdr',
+          facts: {
+            model: 'animated-hdr-pq-avif',
+            mimeType: 'image/avif',
+            width: size,
+            height: size,
+            animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
+            byteLength: 1000,
+            digest: 'd'.repeat(64),
+          },
+          inspection: { status: 'inspected', facts: pq10 },
+        },
+      ],
+    });
+    const describe = describeCapabilities({ hdrTools: true });
+    const atLimit = describe(animatedAsset(95, 512));
+    expect(atLimit.limits).toMatchObject([
+      {
+        fits: ['inside', 'cover', 'fill'],
+        maxAnimationFrames: 10000,
+        maxAnimationPixels: 50000000,
+      },
+      { fits: ['inside', 'cover', 'fill'], maxAnimationFrames: 95, maxAnimationPixels: 25000000 },
+    ]);
+    const animatedRow = atLimit.capabilities.find(
+      (row) => row.kind === 'qualified' && row.motion === 'animated'
+    );
+    expect(animatedRow?.coverage).toEqual([{ nativeIndex: 0, limitsIndex: 1 }]);
+
+    for (const over of [animatedAsset(96, 512), animatedAsset(96, 128), animatedAsset(90, 540)]) {
+      const snapshot = describe(over);
+      expect(
+        snapshot.capabilities.some((row) => row.kind === 'qualified' && row.motion === 'animated')
+      ).toBe(false);
+      expect(
+        snapshot.capabilities.some(
+          (row) => row.kind === 'original-only' && row.motion === 'animated'
+        )
+      ).toBe(true);
+    }
+  }
+);

@@ -252,6 +252,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
       initialRenditionLimits
     );
     const hdrFits = ['inside', 'cover', 'fill'];
+    const hdrAnimationLimits = { maxAnimationFrames: 95, maxAnimationPixels: 25000000 };
     expect(all).toEqual(
       expect.arrayContaining([
         {
@@ -271,6 +272,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
           depth: { kind: 'single', bits: 10 },
           alpha: 'fractional',
           fits: hdrFits,
+          animationLimits: hdrAnimationLimits,
         },
         {
           format: 'avif',
@@ -289,6 +291,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
           depth: { kind: 'single', bits: 12 },
           alpha: 'fractional',
           fits: hdrFits,
+          animationLimits: hdrAnimationLimits,
         },
         {
           format: 'webp',
@@ -307,6 +310,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
           depth: { kind: 'single', bits: 8 },
           alpha: 'fractional',
           fits: hdrFits,
+          animationLimits: hdrAnimationLimits,
         },
       ])
     );

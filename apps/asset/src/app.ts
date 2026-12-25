@@ -51,6 +51,7 @@ import { publishedOutboxLayer, retentionWorkerLayer } from './adapters/retention
 import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
 import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
 import {
+  resolveHdrCropAnimationLimits,
   resolveRenditionLimits,
   sourcesLayer,
   temporaryPicturesLayer,
@@ -188,7 +189,11 @@ function authorityComposition(config: Config) {
     renditionLimits: authority.renditionProcessing,
     reuseQualityGate: authority.renditionReuse,
   }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
-  const temporaryPictures = temporaryPicturesLayer({ types }).pipe(
+  const hdrCropAnimationLimits = resolveHdrCropAnimationLimits(authority.renditionProcessing);
+  const temporaryPictures = temporaryPicturesLayer({
+    types,
+    animationLimits: hdrCropAnimationLimits,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         sourcePersistence,
@@ -196,7 +201,7 @@ function authorityComposition(config: Config) {
         pictureCropLayer({
           timeoutMs: authority.renditionProcessing.timeoutMs,
           stagedBudget,
-          animationLimits: authority.renditionProcessing,
+          animationLimits: hdrCropAnimationLimits,
           ...hdrTools,
         }).pipe(Layer.provide(native))
       )

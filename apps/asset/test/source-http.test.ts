@@ -1,11 +1,15 @@
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
-import { createHttpApp } from '../src/http/index.js';
-import { Sources, SourceFailure } from '../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
+import {
+  initialSourcePolicies,
+  SourceFailure,
+  Sources,
+} from '../src/capabilities/sources/index.js';
+import { createHttpApp } from '../src/http/index.js';
 import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './helpers/tags.js';
+
 it(
   'authenticates byte-free discovery and preserves candidate intent/revision/idempotency on author routes',
   drivingAdapterUnitTests,
@@ -62,7 +66,10 @@ it(
                 kind: 'policy',
                 policy: initialSourcePolicies.wallpaper,
                 animation: { maxFrames: 100, maxPixels: 5000000 },
-                temporaryInput: { maxPixels: 16777216 },
+                temporaryInput: {
+                  maxPixels: 16777216,
+                  animation: { maxFrames: 95, maxPixels: 5000000 },
+                },
                 revision: 'revision-1',
               }),
             list: (_owner, _asset, cursor) => {
@@ -136,7 +143,7 @@ it(
         revision: 'revision-1',
         policy: { maxCandidates: 2 },
         animation: { maxFrames: 100, maxPixels: 5000000 },
-        temporaryInput: { maxPixels: 16777216 },
+        temporaryInput: { maxPixels: 16777216, animation: { maxFrames: 95, maxPixels: 5000000 } },
       });
       const saved = await app.inject({
         url: '/assets/asset_1/sources',

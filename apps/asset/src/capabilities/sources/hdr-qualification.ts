@@ -44,6 +44,28 @@ interface HdrAvifSource {
  * pixel of scratch space and more in memory, so this bounds both until they are measured. */
 export const maxHdrSourcePixels = 16777216;
 
+/** Measured animated HDR picture crop bounds: 95 frames at 512x512 (24.9 MP) peaked at
+ * 222.3 MiB of the 256 MiB staged budget and finished in 37.6 s worst case (10 fps 1% grain)
+ * within the 60 s deadline. Capping frames at 95 = floor(25 MP / 512^2) refuses sub-512x512
+ * high-frame-count uploads early before staging. */
+export const hdrPictureCropAnimationLimits: AnimationLimits = {
+  maxAnimationFrames: 95,
+  maxAnimationPixels: 25000000,
+};
+
+export function resolveHdrCropAnimationLimits(limits: AnimationLimits): AnimationLimits {
+  return {
+    maxAnimationFrames: Math.min(
+      limits.maxAnimationFrames,
+      hdrPictureCropAnimationLimits.maxAnimationFrames
+    ),
+    maxAnimationPixels: Math.min(
+      limits.maxAnimationPixels,
+      hdrPictureCropAnimationLimits.maxAnimationPixels
+    ),
+  };
+}
+
 const validAvifAnimation = (facts: SourceFacts) =>
   facts.model === 'animated-hdr-pq-avif' &&
   facts.animation !== undefined &&
@@ -280,9 +302,14 @@ const hdrToSdrQualification = (format: SdrFormat): RenditionQualification => ({
   outputs: (facts, supplementary, limits) => {
     const src = hdrAvifSource(facts, supplementary);
     if (!src || !sdrAlphaAllowed(format, src.alpha)) return [];
-    return offeredMotions(facts, src, limits)
+    const animationLimits = resolveHdrCropAnimationLimits(limits);
+    return offeredMotions(facts, src, animationLimits)
       .filter((motion) => sdrMotionAllowed(format, motion))
-      .map((motion) => ({ ...sdrOutput(format, src.alpha, motion), fits: hdrFits }));
+      .map((motion) => ({
+        ...sdrOutput(format, src.alpha, motion),
+        fits: hdrFits,
+        ...(motion === 'animated' ? { animationLimits } : {}),
+      }));
   },
 });
 
@@ -293,7 +320,8 @@ function hdrAvifOutputs(
 ): readonly QualifiedOutput[] {
   const src = hdrAvifSource(facts, supplementary);
   if (!src) return [];
-  return offeredMotions(facts, src, limits).map((motion) => ({
+  const animationLimits = resolveHdrCropAnimationLimits(limits);
+  return offeredMotions(facts, src, animationLimits).map((motion) => ({
     format: 'avif',
     motion,
     range: 'hdr',
@@ -301,6 +329,7 @@ function hdrAvifOutputs(
     depth: { kind: 'single', bits: src.bits },
     alpha: src.alpha,
     fits: hdrFits,
+    ...(motion === 'animated' ? { animationLimits } : {}),
   }));
 }
 

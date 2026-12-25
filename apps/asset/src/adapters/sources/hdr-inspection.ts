@@ -193,18 +193,20 @@ function inspectHdrAvifCandidate(run: HdrInspection) {
 export function hdrAvifInspection(options: HdrInspectionOptions) {
   return Effect.promise(() => openHdrToolchain(options.hdrToolchainDir)).pipe(
     Effect.map(
-      (toolchain) => (admission: Admission, open: OpenCandidate) =>
-        toolchain
-          ? inspectHdrAvifCandidate({
-              ...options,
-              toolchain,
-              admission,
-              open,
-            })
-          : Effect.succeed({
-              kind: 'rejected' as const,
-              reason: 'unsupported-source-model' as const,
-            })
+      (toolchain) =>
+        (admission: Admission, open: OpenCandidate, animationLimits?: AnimationLimits) =>
+          toolchain
+            ? inspectHdrAvifCandidate({
+                ...options,
+                ...(animationLimits ? { animationLimits } : {}),
+                toolchain,
+                admission,
+                open,
+              })
+            : Effect.succeed({
+                kind: 'rejected' as const,
+                reason: 'unsupported-source-model' as const,
+              })
     )
   );
 }

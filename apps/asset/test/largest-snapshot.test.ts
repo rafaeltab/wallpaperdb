@@ -87,8 +87,24 @@ it('grows with the Sources, axis length and limits of the policy', capabilityTes
     { width: 998, height: 999 },
   ]);
   expect(snapshot.limits).toMatchObject([
-    { maxWidth: 1234, fits: ['inside', 'contain', 'cover', 'fill'] },
-    { maxWidth: 1234, fits: ['inside', 'cover', 'fill'] },
+    {
+      maxWidth: 1234,
+      maxAnimationFrames: 10000,
+      maxAnimationPixels: 50000000,
+      fits: ['inside', 'contain', 'cover', 'fill'],
+    },
+    {
+      maxWidth: 1234,
+      maxAnimationFrames: 10000,
+      maxAnimationPixels: 50000000,
+      fits: ['inside', 'cover', 'fill'],
+    },
+    {
+      maxWidth: 1234,
+      maxAnimationFrames: 95,
+      maxAnimationPixels: 25000000,
+      fits: ['inside', 'cover', 'fill'],
+    },
   ]);
   expect(snapshot.capabilities.filter(({ kind }) => kind === 'original-only')).toHaveLength(2);
   const covered = snapshot.capabilities.flatMap(({ coverage }) => coverage);

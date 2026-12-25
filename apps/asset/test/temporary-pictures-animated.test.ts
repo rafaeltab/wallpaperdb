@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
-  initialRenditionLimits,
+  hdrPictureCropAnimationLimits,
   Sources,
   TemporaryPictures,
 } from '../src/capabilities/sources/index.js';
@@ -306,6 +306,40 @@ describe('animated temporary pictures in the composed service', serviceCompositi
     }
   });
 
+  it('accepts a 95-frame 512x512 (24.9 MP) animated PQ crop at the measured limit within 60 s', {
+    timeout: 120000,
+  }, async () => {
+    const asset = service();
+    try {
+      const frames = hdrPictureCropAnimationLimits.maxAnimationFrames;
+      const flat: Raster = {
+        width: 512,
+        height: 512,
+        data: new Float64Array(512 * 512 * 4).fill(0.5),
+      };
+      const delaysMs = Array.from({ length: frames }, () => 40);
+      const body = await animate(
+        Array.from({ length: frames }, () => flat),
+        delaysMs
+      );
+      const assetId = await createPicture(asset);
+      const candidateId = await sendOriginal(asset, assetId, body);
+      expect(
+        await crop(asset, assetId, candidateId, { x: 0, y: 0, width: 1, height: 1 })
+      ).toMatchObject({ candidate: { status: 'ready' } });
+      await accept(asset, assetId, candidateId);
+      const { facts } = await acceptedBytes(asset, assetId);
+      expect(facts).toMatchObject({
+        model: 'animated-hdr-pq-avif',
+        width: 512,
+        height: 512,
+        animation: { frames, loop: 3, delaysMs },
+      });
+    } finally {
+      await asset.dispose();
+    }
+  });
+
   it.each([
     {
       name: 'animated HLG',
@@ -313,9 +347,10 @@ describe('animated temporary pictures in the composed service', serviceCompositi
       reason: 'unsupported-source-model',
     },
     {
-      name: 'more animated pixels than Asset processes',
+      name: 'more animated pixels than the HDR crop limit (96 x 512^2)',
       body: () => {
-        const frames = Math.floor(initialRenditionLimits.maxAnimationPixels / (512 * 512)) + 1;
+        const frames =
+          Math.floor(hdrPictureCropAnimationLimits.maxAnimationPixels / (512 * 512)) + 1;
         const flat: Raster = {
           width: 512,
           height: 512,
@@ -323,7 +358,23 @@ describe('animated temporary pictures in the composed service', serviceCompositi
         };
         return animate(
           Array.from({ length: frames }, () => flat),
-          Array.from({ length: frames }, () => 20)
+          Array.from({ length: frames }, () => 40)
+        );
+      },
+      reason: 'geometry-limit',
+    },
+    {
+      name: 'more frames than the HDR crop limit even at small dimensions (96 x 128^2)',
+      body: () => {
+        const frames = hdrPictureCropAnimationLimits.maxAnimationFrames + 1;
+        const flat: Raster = {
+          width: 128,
+          height: 128,
+          data: new Float64Array(128 * 128 * 4).fill(0.5),
+        };
+        return animate(
+          Array.from({ length: frames }, () => flat),
+          Array.from({ length: frames }, () => 40)
         );
       },
       reason: 'geometry-limit',

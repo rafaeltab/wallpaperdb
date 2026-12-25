@@ -27,6 +27,10 @@ class UploadCancelledError extends Data.TaggedError('UploadCancelledError')<{
 /** What the uploaded bytes are for. */
 interface UploadPurpose {
   readonly temporary: boolean;
+  readonly animationLimits?: {
+    readonly maxAnimationFrames: number;
+    readonly maxAnimationPixels: number;
+  };
   /** The policy the bytes themselves must meet, or nothing when the type takes none. */
   readonly admits: (policy: SourcePolicy) => SourcePolicy | undefined;
   /** Records the verified bytes, or names why they cannot be used. */
@@ -114,7 +118,11 @@ export function candidateUpload({
     if (reserved.kind !== 'candidate' || reserved.candidate.status !== 'inspecting')
       return reserved;
     yield* storage.put(id, input.buffer, input.digest);
-    const inspected = yield* inspection.inspect(id, policy);
+    const inspected = yield* inspection.inspect(
+      id,
+      policy,
+      purpose.animationLimits ? { animationLimits: purpose.animationLimits } : undefined
+    );
     return yield* changes.candidate(
       owner,
       assetId,

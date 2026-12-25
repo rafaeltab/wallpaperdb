@@ -3,12 +3,14 @@ import { Cause, Context, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import {
   SourceAcceptanceOutbox,
-  SourceFailure,
   type SourceConfirmation,
+  SourceFailure,
 } from '../../capabilities/sources/index.js';
 import { assetBrokerTransport } from '../nats/index.js';
 import { observeWorkflow } from '../telemetry/index.js';
 import { encodeSourceConfirmation } from './confirmation.js';
+
+const batchSize = 10;
 export class SourceConfirmationHealth extends Context.Service<
   SourceConfirmationHealth,
   { readonly check: () => Effect.Effect<boolean> }
@@ -46,7 +48,7 @@ function attributes(c: SourceConfirmation) {
     ...(c.context.correlationId ? { 'event.correlation_id': c.context.correlationId } : {}),
   };
 }
-export function sourceConfirmationsLayer(options: Options) {
+export function sourceConfirmationsLayer(options: Options, connectToBroker = connect) {
   return Layer.effect(
     SourceConfirmationHealth,
     Effect.gen(function* () {
@@ -55,7 +57,7 @@ export function sourceConfirmationsLayer(options: Options) {
       for (const app of Object.values(options.applications)) {
         const connection = yield* Effect.acquireRelease(
           broker('connect', () =>
-            connect({
+            connectToBroker({
               ...assetBrokerTransport(options.url),
               user: app.serviceUser,
               pass: options.credential.password,
@@ -78,9 +80,9 @@ export function sourceConfirmationsLayer(options: Options) {
       const alive = yield* Ref.make(true);
       const worker = yield* Effect.gen(function* () {
         while (yield* Ref.get(accepting)) {
-          const successful = yield* Effect.gen(function* () {
+          const { successful, full } = yield* Effect.gen(function* () {
             let successful = true;
-            const pending = yield* outbox.claim(10);
+            const pending = yield* outbox.claim(batchSize);
             for (const publication of pending) {
               const confirmation = publication.confirmation;
               const connection = connections.get(confirmation.applicationId);
@@ -146,17 +148,17 @@ export function sourceConfirmationsLayer(options: Options) {
                 })
               );
             }
-            return successful;
+            return { successful, full: pending.length === batchSize };
           }).pipe(
             Effect.catch((error) =>
               Effect.logError('Source confirmation dispatcher unavailable', {
                 operation: error.operation,
                 cause: error.cause,
-              }).pipe(Effect.as(false))
+              }).pipe(Effect.as({ successful: false, full: false }))
             )
           );
           yield* Ref.set(healthy, successful);
-          yield* Effect.sleep(options.pollMs);
+          if (!successful || !full) yield* Effect.sleep(options.pollMs);
         }
       }).pipe(
         Effect.catchCause((cause) =>
